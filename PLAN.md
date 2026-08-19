@@ -151,9 +151,9 @@ PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾�
 
 ## 发布执行(最后一公里)
 
-- [ ] 实际上传 0.5.0 到 Prefix `mojo-force` channel:设置 `PREFIX_API_KEY` 后执行 `make build` → `make upload`(或 `pixi run publish`),产物来自 `output/**/*.conda`。
-- [ ] 安装验证:在干净环境 `pixi add --channel https://prefix.dev/mojo-force nova` 并跑冒烟测试(发布流程第 6 步)。
-- [ ] 接入 GitHub:创建远程仓库、打 tag `v0.5.0`、发 Release(引用 CHANGELOG 0.5.0 段),启用源码分发渠道。
+- [ ] 实际上传 0.5.0 到 Prefix `mojo-force` channel:设置 `PREFIX_API_KEY` 后执行 `make build` → `make upload`(或 `pixi run publish`),产物来自 `output/**/*.conda`。**按用户决策 2026-08-19 跳过**(暂不公开 conda 渠道;`docs/release.md` 主渠道保持此路径待续)。本地打包已就绪:`rattler-build` 产出 `output/linux-64/nova-0.5.0-hb0f4dca_0.conda`,smoke 门禁通过。
+- [x] 安装验证:在干净环境安装并跑冒烟测试(2026-08-19,本地等价验证,因不实际上传改用本地产物):全新 pixi 项目 + `pixi add output/.../nova-0.5.0-*.conda`(本地 .conda 绝对路径),解析/安装成功(含 mojo/max 传递依赖),`smoke_test.mojo` 编译运行输出 `nova smoke test: ok`。**打包验证额外收益:暴露 5 处被遗漏的弃用警告**(static.mojo 2 处 + vendored flare/http 3 处,`mojo precompile` 全包路径才可见),已全部修复,`mojo precompile nova` 现在 0 警告。
+- [x] 接入 GitHub:远程仓库 `mojothon/nova`(PRIVATE)已接入——提交 `eea35aa`(feat: nova 0.5.0)推送至 main,tag `v0.5.0` 已推送,Release 已创建:https://github.com/mojothon/nova/releases/tag/v0.5.0(引用 CHANGELOG 0.5.0 段,非 draft)。源码分发渠道启用。
 
 ## 全量测试整跑
 

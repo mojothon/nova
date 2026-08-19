@@ -24,7 +24,7 @@ Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-
 Nova 的发布渠道形态：
 
 1. **Prefix conda channel（主渠道）**：通过 `rattler-build` 打包并上传到 prefix.dev 上的 `mojo-force` channel。这是 Mojo 生态的标准分发方式，用户通过 `pixi add --channel ... nova` 或 conda 安装。
-2. **GitHub Releases（源码分发，规划中）**：打 tag + 源码 tarball + release notes。当前仓库尚无 git 远程，接入 GitHub 后启用。
+2. **GitHub Releases（源码分发，已启用 2026-08-19）**：远程仓库 `mojothon/nova`，tag `v0.5.0` 已打并推送，Release 引用 CHANGELOG 对应段（见 https://github.com/mojothon/nova/releases/tag/v0.5.0）。
 
 纯 Mojo 项目不发布到 PyPI；如未来提供 Python 绑定再评估 PyPI 渠道。
 
@@ -45,7 +45,7 @@ Nova 的发布渠道形态：
 4. **打包**：`make build`（`rattler-build build -r src`，channels 含 `mojo-force` / `modular-community` / modular 官方 / conda-forge），产物在 `output/`。
 5. **上传**：`make upload` 或 `pixi run publish`（`scripts/publish.sh` 逐个上传 `output/**/*.conda` 到 Prefix `mojo-force` channel）。需要环境变量 `PREFIX_API_KEY`。
 6. **验证**：`pixi add --channel https://prefix.dev/mojo-force nova` 到干净环境安装并跑冒烟测试。
-7. **（GitHub 启用后）打 tag + Release**：tag `vX.Y.Z`，release notes 引用 CHANGELOG 对应段，源码 tarball 附上；安全修复按 SECURITY 流程同步公告。
+7. **（已启用）打 tag + Release**：tag `vX.Y.Z`，release notes 引用 CHANGELOG 对应段，源码 tarball 附上；安全修复按 SECURITY 流程同步公告。
 
 ## 回滚策略
 
