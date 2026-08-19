@@ -1,0 +1,629 @@
+"""MCP (Model Context Protocol) type definitions.
+
+Implements JSON-RPC 2.0 message types and MCP-specific protocol types
+for the Streamable HTTP transport (2025 spec).
+
+All structs use ``Movable`` + ``Copyable`` (no ``ImplicitlyCopyable``)
+because that trait generates synthesized ``__init__`` that conflict with
+user-defined keyword constructors in Mojo 1.0b2.  Field assignments use
+``.copy()`` explicitly.
+"""
+
+from std.collections import List, Dict, Optional
+from std.python import Python, PythonObject
+from json.value import Value
+from json.prelude import loads, dumps
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# JSON-RPC 2.0 Types
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct JsonRpcRequest(Movable):
+    """Parsed JSON-RPC 2.0 request."""
+
+    var jsonrpc: String
+    var method: String
+    var has_id: Bool
+    var id: Int
+    var has_params: Bool
+    var params_json: String
+    var raw_json: String
+
+    def __init__(
+        out self,
+        jsonrpc: String = "2.0",
+        method: String = "",
+        has_id: Bool = False,
+        id: Int = 0,
+        has_params: Bool = False,
+        params_json: String = "{}",
+        raw_json: String = "",
+    ):
+        self.jsonrpc = jsonrpc
+        self.method = method
+        self.has_id = has_id
+        self.id = id
+        self.has_params = has_params
+        self.params_json = params_json
+        self.raw_json = raw_json
+
+    @staticmethod
+    def parse(json_str: String) raises -> Optional[JsonRpcRequest]:
+        try:
+            var val = loads(json_str)
+            return JsonRpcRequest._from_value(val, json_str)
+        except e:
+            return Optional[JsonRpcRequest]()
+
+    @staticmethod
+    def _from_value(val: Value, raw: String) raises -> Optional[JsonRpcRequest]:
+        if not val.is_object():
+            return Optional[JsonRpcRequest]()
+
+        var method: String
+        try:
+            method = val["method"].string_value()
+        except:
+            return Optional[JsonRpcRequest]()
+
+        var jsonrpc = "2.0"
+        try:
+            jsonrpc = val["jsonrpc"].string_value()
+        except:
+            pass
+
+        var has_id = False
+        var id: Int = 0
+        try:
+            var id_val = val["id"]
+            if not id_val.is_null() and id_val.is_int():
+                id = Int(id_val.int_value())
+                has_id = True
+        except:
+            pass
+
+        var has_params = False
+        var params_json: String = "{}"
+        try:
+            var pval = val["params"]
+            if not pval.is_null():
+                params_json = dumps(pval)
+                has_params = True
+        except:
+            pass
+
+        var req = JsonRpcRequest(
+            jsonrpc=jsonrpc,
+            method=method,
+            has_id=has_id,
+            id=id,
+            has_params=has_params,
+            params_json=params_json,
+            raw_json=raw,
+        )
+        return Optional(req^)
+
+    def params(self) raises -> Value:
+        if self.has_params:
+            return loads(self.params_json)
+        return _new_object()
+
+
+struct JsonRpcResponse(Movable):
+    """JSON-RPC 2.0 successful response.
+
+    Uses pre-serialized JSON for ``result`` to keep ``__init__``
+    ``raises``-free.  Always create via ``new()`` factory.
+    """
+
+    var jsonrpc: String
+    var id: Int
+    var result_json: String
+
+    def __init__(out self):
+        self.jsonrpc = ""
+        self.id = 0
+        self.result_json = "{}"
+
+    @staticmethod
+    def new(id: Int, result: Value) raises -> JsonRpcResponse:
+        var resp = JsonRpcResponse()
+        resp.jsonrpc = "2.0"
+        resp.id = id
+        resp.result_json = dumps(result)
+        return resp^
+
+    def to_json(self) raises -> String:
+        var obj = _new_object()
+        obj.set("jsonrpc", Value(self.jsonrpc))
+        obj.set("id", Value(self.id))
+        obj.set("result", loads(self.result_json))
+        return dumps(obj)
+
+
+struct JsonRpcErrorResponse(Movable):
+    """JSON-RPC 2.0 error response."""
+
+    var jsonrpc: String
+    var id: Int
+    var code: Int
+    var message: String
+
+    def __init__(
+        out self,
+        jsonrpc: String = "2.0",
+        id: Int = 0,
+        code: Int = 0,
+        message: String = "",
+    ):
+        self.jsonrpc = jsonrpc
+        self.id = id
+        self.code = code
+        self.message = message
+
+    def to_json(self) raises -> String:
+        var obj = _new_object()
+        obj.set("jsonrpc", Value(self.jsonrpc))
+        obj.set("id", Value(self.id))
+        var err = _new_object()
+        err.set("code", Value(self.code))
+        err.set("message", Value(self.message))
+        obj.set("error", err)
+        return dumps(obj)
+
+    @staticmethod
+    def new(id: Int, code: Int, message: String) raises -> JsonRpcErrorResponse:
+        return JsonRpcErrorResponse(jsonrpc="2.0", id=id, code=code, message=message)
+
+    @staticmethod
+    def method_not_found(id: Int) raises -> JsonRpcErrorResponse:
+        return JsonRpcErrorResponse.new(id, -32601, "Method not found")
+
+    @staticmethod
+    def invalid_params(id: Int) raises -> JsonRpcErrorResponse:
+        return JsonRpcErrorResponse.new(id, -32602, "Invalid params")
+
+    @staticmethod
+    def internal_error(id: Int) raises -> JsonRpcErrorResponse:
+        return JsonRpcErrorResponse.new(id, -32603, "Internal error")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MCP Protocol Constants (compile-time)
+# ══════════════════════════════════════════════════════════════════════════════
+
+comptime MCP_PROTO_VERSION = "2024-11-05"
+comptime MCP_INITIALIZE = "initialize"
+comptime MCP_INITIALIZED = "notifications/initialized"
+comptime MCP_TOOLS_LIST = "tools/list"
+comptime MCP_TOOLS_CALL = "tools/call"
+comptime MCP_RESOURCES_LIST = "resources/list"
+comptime MCP_RESOURCES_READ = "resources/read"
+comptime MCP_RESOURCES_TEMPLATES_LIST = "resources/templates/list"
+comptime MCP_PROMPTS_LIST = "prompts/list"
+comptime MCP_PROMPTS_GET = "prompts/get"
+comptime MCP_PING = "ping"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MCP Server Configuration
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct McpServerInfo(Movable, Copyable):
+    """Metadata about this MCP server."""
+    var name: String
+    var version: String
+
+    def __init__(out self, name: String = "Nova MCP Server", version: String = "1.0.0"):
+        self.name = name
+        self.version = version
+
+    def to_value(self) raises -> Value:
+        var v = _new_object()
+        v.set("name", Value(self.name))
+        v.set("version", Value(self.version))
+        return v^
+
+
+struct McpServerCapabilities(Movable, Copyable):
+    """Capabilities declared by this MCP server."""
+    var has_tools: Bool
+    var has_resources: Bool
+    var has_prompts: Bool
+    var has_logging: Bool
+
+    def __init__(
+        out self,
+        tools: Bool = False,
+        resources: Bool = False,
+        prompts: Bool = False,
+        logging: Bool = False,
+    ):
+        self.has_tools = tools
+        self.has_resources = resources
+        self.has_prompts = prompts
+        self.has_logging = logging
+
+    def to_value(self) raises -> Value:
+        var caps = _new_object()
+        if self.has_tools:
+            caps.set("tools", _new_object())
+        if self.has_resources:
+            caps.set("resources", _new_object())
+        if self.has_prompts:
+            caps.set("prompts", _new_object())
+        if self.has_logging:
+            caps.set("logging", _new_object())
+        return caps^
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MCP Tool Definition  (Copyable for List/Dict storage)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct ToolInputProperty(Movable, Copyable):
+    """A single property in a tool's input schema."""
+    var name: String
+    var type_name: String
+    var description: String
+    var required: Bool
+
+    def __init__(
+        out self,
+        name: String = "",
+        type_name: String = "string",
+        description: String = "",
+        required: Bool = False,
+    ):
+        self.name = name
+        self.type_name = type_name
+        self.description = description
+        self.required = required
+
+    def to_value(self) raises -> Value:
+        var v = _new_object()
+        v.set("type", Value(self.type_name))
+        if self.description != "":
+            v.set("description", Value(self.description))
+        return v^
+
+
+struct ToolInputSchema(Movable, Copyable):
+    """JSON Schema for a tool's input parameters."""
+    var properties: Dict[String, ToolInputProperty]
+    var required_fields: List[String]
+    var _prop_keys: List[String]  # Track key order for iteration
+
+    def __init__(out self):
+        self.properties = Dict[String, ToolInputProperty]()
+        self.required_fields = List[String]()
+        self._prop_keys = List[String]()
+
+    def add_property(mut self, prop: ToolInputProperty):
+        if prop.required:
+            self.required_fields.append(prop.name)
+        self._prop_keys.append(prop.name)
+        self.properties[prop.name] = prop.copy()
+
+    def to_value(self) raises -> Value:
+        var schema = _new_object()
+        schema.set("type", Value("object"))
+        var props = _new_object()
+
+        for i in range(len(self._prop_keys)):
+            var k = self._prop_keys[i]
+            props.set(k, self.properties[k].to_value())
+
+        schema.set("properties", props)
+        if len(self.required_fields) > 0:
+            var req_arr = _new_array()
+            for i in range(len(self.required_fields)):
+                req_arr.append(Value(self.required_fields[i]))
+            schema.set("required", req_arr)
+        return schema^
+
+
+struct McpTool(Movable, Copyable):
+    """Registered MCP tool definition.
+
+    Handler is a Python callable stored in ``sys._nova_mcp``,
+    looked up by ``handler_name`` at call time.
+    """
+    var name: String
+    var description: String
+    var input_schema: ToolInputSchema
+    var handler_name: String
+
+    def __init__(
+        out self,
+        name: String = "",
+        description: String = "",
+        input_schema: ToolInputSchema = ToolInputSchema(),
+        handler_name: String = "",
+    ):
+        self.name = name
+        self.description = description
+        self.input_schema = input_schema.copy()
+        self.handler_name = handler_name
+
+    def to_value(self) raises -> Value:
+        var v = _new_object()
+        v.set("name", Value(self.name))
+        v.set("description", Value(self.description))
+        v.set("inputSchema", self.input_schema.to_value())
+        return v^
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MCP Resource / Prompt Definitions
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct McpResource(Movable, Copyable):
+    """Registered MCP resource definition."""
+    var uri: String
+    var name: String
+    var description: String
+    var mime_type: String
+    var handler_name: String
+
+    def __init__(
+        out self,
+        uri: String = "",
+        name: String = "",
+        description: String = "",
+        mime_type: String = "text/plain",
+        handler_name: String = "",
+    ):
+        self.uri = uri
+        self.name = name
+        self.description = description
+        self.mime_type = mime_type
+        self.handler_name = handler_name
+
+    def to_value(self) raises -> Value:
+        var v = _new_object()
+        v.set("uri", Value(self.uri))
+        v.set("name", Value(self.name))
+        if self.description != "":
+            v.set("description", Value(self.description))
+        if self.mime_type != "":
+            v.set("mimeType", Value(self.mime_type))
+        return v^
+
+
+struct McpPrompt(Movable, Copyable):
+    """Registered MCP prompt template."""
+    var name: String
+    var description: String
+    var arguments: List[ToolInputProperty]
+    var handler_name: String
+
+    def __init__(
+        out self,
+        name: String = "",
+        description: String = "",
+        arguments: List[ToolInputProperty] = List[ToolInputProperty](),
+        handler_name: String = "",
+    ):
+        self.name = name
+        self.description = description
+        self.arguments = arguments.copy()
+        self.handler_name = handler_name
+
+    def to_value(self) raises -> Value:
+        var v = _new_object()
+        v.set("name", Value(self.name))
+        if self.description != "":
+            v.set("description", Value(self.description))
+        if len(self.arguments) > 0:
+            var args = _new_array()
+            for i in range(len(self.arguments)):
+                args.append(self.arguments[i].to_value())
+            v.set("arguments", args)
+        return v^
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Utility: Build JSON Values
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _new_object() raises -> Value:
+    return loads("{}")
+
+
+def _new_array() raises -> Value:
+    return loads("[]")
+
+
+def build_text_content(text: String) raises -> Value:
+    var block = _new_object()
+    block.set("type", Value("text"))
+    block.set("text", Value(text))
+    return block^
+
+
+def build_tool_result(content_blocks: Value, is_error: Bool = False) raises -> Value:
+    var result = _new_object()
+    result.set("content", content_blocks)
+    if is_error:
+        result.set("isError", Value(True))
+    return result^
+
+
+def try_get_string(val: Value, key: String) raises -> Optional[String]:
+    try:
+        var v = val[key]
+        if v.is_string():
+            return Optional[String](v.string_value())
+    except:
+        pass
+    return Optional[String]()
+
+
+def try_get_int(val: Value, key: String) raises -> Optional[Int]:
+    try:
+        var v = val[key]
+        if v.is_int():
+            return Optional[Int](Int(v.int_value()))
+    except:
+        pass
+    return Optional[Int]()
+
+
+def try_get_value(val: Value, key: String) raises -> Optional[Value]:
+    try:
+        var v = val[key]
+        return Optional[Value](v^)
+    except:
+        pass
+    return Optional[Value]()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Python-backed MCP state store
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _mcp_store() raises -> PythonObject:
+    """Get or create the MCP state store in sys._nova_mcp."""
+    var sys = Python.import_module("sys")
+    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_mcp'))")(sys)
+    if Int(py=has_it) == 0:
+        Python.evaluate("lambda s: setattr(s, '_nova_mcp', {})")(sys)
+    return Python.evaluate("lambda s: s._nova_mcp")(sys)
+
+
+def mcp_set_tools(tools_json: String) raises:
+    var store = _mcp_store()
+    Python.evaluate("lambda d,v: d.__setitem__('tools', v)")(
+        store, PythonObject(tools_json)
+    )
+
+
+def mcp_get_tools_json() raises -> String:
+    var store = _mcp_store()
+    var result = Python.evaluate("lambda d: d.get('tools', '[]')")(store)
+    return String(result)
+
+
+def _bool_str(b: Bool) -> String:
+    if b:
+        return "True"
+    return "False"
+
+
+def mcp_set_server_info(name: String, version: String, has_tools: Bool,
+                        has_resources: Bool, has_prompts: Bool) raises:
+    var store = _mcp_store()
+    var info = Python.dict()
+    var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
+    _set(info, PythonObject("name"), PythonObject(name))
+    _set(info, PythonObject("version"), PythonObject(version))
+    _set(info, PythonObject("has_tools"), PythonObject(_bool_str(has_tools)))
+    _set(info, PythonObject("has_resources"), PythonObject(_bool_str(has_resources)))
+    _set(info, PythonObject("has_prompts"), PythonObject(_bool_str(has_prompts)))
+    _set(store, PythonObject("server_info"), info)
+
+
+def mcp_get_server_info() raises -> PythonObject:
+    var store = _mcp_store()
+    return Python.evaluate("lambda d: d.get('server_info', {})")(store)
+
+
+def mcp_set_handler(name: String, handler: PythonObject) raises:
+    var store = _mcp_store()
+    var handlers_key = PythonObject("handlers")
+    var has_handlers = Python.evaluate("lambda d,k: int(k in d)")(store, handlers_key)
+    if Int(py=has_handlers) == 0:
+        Python.evaluate("lambda d,k: d.__setitem__(k, {})")(store, handlers_key)
+    var handlers = Python.evaluate("lambda d: d['handlers']")(store)
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(handlers, PythonObject(name), handler)
+
+
+def mcp_call_handler(name: String, args: PythonObject) raises -> PythonObject:
+    var store = _mcp_store()
+    var handlers = Python.evaluate("lambda d: d.get('handlers', {})")(store)
+    var handler = Python.evaluate("lambda d,k: d[k]")(handlers, PythonObject(name))
+    return Python.evaluate("lambda h,a: h(a)")(handler, args)
+
+
+def mcp_get_handler(name: String) raises -> PythonObject:
+    """Fetch a registered handler by key (raises KeyError if missing)."""
+    var store = _mcp_store()
+    var handlers = Python.evaluate("lambda d: d.get('handlers', {})")(store)
+    return Python.evaluate("lambda d,k: d[k]")(handlers, PythonObject(name))
+
+
+def mcp_set_resources(resources_json: String) raises:
+    var store = _mcp_store()
+    Python.evaluate("lambda d,v: d.__setitem__('resources', v)")(
+        store, PythonObject(resources_json)
+    )
+
+
+def mcp_get_resources_json() raises -> String:
+    var store = _mcp_store()
+    return String(Python.evaluate("lambda d: d.get('resources', '[]')")(store))
+
+
+def mcp_set_prompts(prompts_json: String) raises:
+    var store = _mcp_store()
+    Python.evaluate("lambda d,v: d.__setitem__('prompts', v)")(
+        store, PythonObject(prompts_json)
+    )
+
+
+def mcp_get_prompts_json() raises -> String:
+    var store = _mcp_store()
+    return String(Python.evaluate("lambda d: d.get('prompts', '[]')")(store))
+
+
+def mcp_set_timeout_ms(ms: Int) raises:
+    var store = _mcp_store()
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        store, PythonObject("tool_timeout_ms"), PythonObject(ms)
+    )
+
+
+def mcp_get_timeout_ms() raises -> Int:
+    var store = _mcp_store()
+    return Int(py=Python.evaluate("lambda d: d.get('tool_timeout_ms', 0)")(store))
+
+
+def mcp_set_lookup(lookup: PythonObject) raises:
+    """Store the uri/name → handler-name mapping (resources + prompts)."""
+    var store = _mcp_store()
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        store, PythonObject("lookup"), lookup
+    )
+
+
+def mcp_get_lookup(key: String) raises -> String:
+    """Resolve a resource uri or prompt name to its handler name."""
+    var store = _mcp_store()
+    var mapping = Python.evaluate("lambda d: d.get('lookup', {})")(store)
+    return String(Python.evaluate("lambda d,k: d.get(k, '')")(mapping, PythonObject(key)))
+
+
+def mcp_lookup_resolve(uri: String) raises -> String:
+    """Resolve *uri* to a handler name, exact match first.
+
+    When no exact key matches, the longest registered key that is a
+    prefix of *uri* is used — this is what lets template resources
+    (e.g. the built-in ``file://`` provider) serve any ``file:///...``
+    read request.  Returns "" when nothing matches.
+    """
+    var store = _mcp_store()
+    var mapping = Python.evaluate("lambda d: d.get('lookup', {})")(store)
+    return String(Python.evaluate(
+        "lambda m, u: "
+        "(m[u] if u in m else "
+        "  (lambda ks: (m[ks[-1]] if ks else ''))"
+        "    (sorted([k for k in m if u.startswith(k)], key=len)))"
+    )(mapping, PythonObject(uri)))

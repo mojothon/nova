@@ -1,0 +1,327 @@
+# ── ConnectionPool ───────────────────────────────────────────────────
+# Database connection pool for Nova ORM.
+#
+# Wraps Python's thread-safe connection pooling primitives behind a
+# unified ``ConnectionPool`` API.  Supports SQLite (queue-based pool
+# built on ``queue.Queue``) and PostgreSQL (via ``psycopg2.pool``).
+#
+# The design keeps the Mojo layer minimal: the pool itself lives in
+# Python, acquired connections are raw Python connection objects, and
+# drivers wrap/unwrap them as needed.  This avoids the complexity of
+# generic dispatch across ``SQLiteDriver`` / ``PostgresDriver`` in
+# Mojo 1.0b2.
+#
+# Usage::
+#
+#     # SQLite pool
+#     var pool = ConnectionPool.connect(
+#         "sqlite:///app.db", min_size=2, max_size=5,
+#     )
+#     var eng = Engine.from_pool(pool)
+#     eng.save(user)
+#     pool.close()
+#
+#     # PostgreSQL pool
+#     var pg_pool = ConnectionPool.connect(
+#         "postgresql://user:pass@localhost:5432/db", min_size=2, max_size=10,
+#     )
+#     var pg_eng = Engine.from_pool(pg_pool)
+#     pg_eng.save(user)
+#     pg_pool.close()
+
+from std.python import Python, PythonObject
+
+
+struct ConnectionPool(Copyable, ImplicitlyCopyable):
+    """Thread-safe database connection pool via Python interop.
+
+    ``Copyable`` / ``ImplicitlyCopyable`` because ``PythonObject``
+    is reference-counted — copies share the same underlying pool.
+    """
+
+    var _pool: PythonObject     # Python pool / queue.Queue instance
+    var _dialect: String        # "sqlite" | "postgresql"
+    var _db_url: String         # original connection URL
+    var _closed: Bool
+
+    # ── Constructors ───────────────────────────────────────────────
+
+    def __init__(
+        out self,
+        pool: PythonObject,
+        dialect: String,
+        db_url: String,
+    ):
+        self._pool = pool
+        self._dialect = dialect
+        self._db_url = db_url
+        self._closed = False
+
+    @staticmethod
+    def connect(
+        url: String,
+        min_size: Int = 2,
+        max_size: Int = 5,
+        timeout: Float64 = 30.0,
+    ) raises -> ConnectionPool:
+        """Create a connection pool from a database URL.
+
+        Recognised URL schemes:
+
+        * ``sqlite:///path/to/db.sqlite`` — queue‑based pool
+        * ``postgresql://user:pass@host:port/dbname`` — psycopg2.pool
+
+        Args:
+            url: Database URL (same format as driver ``connect()``).
+            min_size: Minimum idle connections (SQLite: ignored —
+                      connections are created lazily).
+            max_size: Maximum total connections.
+            timeout: Connection acquisition timeout in seconds
+                     (SQLite only — blocks forever if 0).
+
+        Returns:
+            A ready-to-use ``ConnectionPool``.
+
+        Raises:
+            Error: If the URL scheme is unsupported.
+        """
+        if url.startswith("sqlite:///"):
+            return ConnectionPool._create_sqlite_pool(
+                url, min_size, max_size, timeout,
+            )
+        if url.startswith("postgresql://"):
+            return ConnectionPool._create_postgres_pool(
+                url, min_size, max_size,
+            )
+        raise Error(
+            "ConnectionPool.connect: unsupported URL scheme.  "
+            "Expected sqlite:///... or postgresql://..., got: "
+            + url,
+        )
+
+    # ── SQLite pool (queue.Queue) ──────────────────────────────────
+
+    @staticmethod
+    def _create_sqlite_pool(
+        url: String,
+        min_size: Int,
+        max_size: Int,
+        timeout: Float64,
+    ) raises -> ConnectionPool:
+        """Build a queue‑based pool for SQLite connections.
+
+        Each connection opens in WAL mode with foreign keys enabled
+        and ``isolation_level=None``, matching ``SQLiteDriver.connect()``.
+        """
+        # Parse db_path from URL
+        var prefix = "sqlite:///"
+        var db_path = _url_to_path(url, prefix)
+
+        # Normalise relative paths
+        if not db_path.startswith("/") and db_path != ":memory:":
+            db_path = "./" + db_path
+
+        var queue_mod = Python.import_module("queue")
+        var sqlite3_mod = Python.import_module("sqlite3")
+
+        # Create a thread-safe Queue
+        var py_max = PythonObject(max_size)
+        var q = queue_mod.Queue(maxsize=py_max)
+
+        # Factory lambda: creates a new SQLite connection
+        var factory = Python.evaluate(
+            "lambda path: __import__('sqlite3').connect("
+            "path, timeout=5.0, isolation_level=None"
+            ")"
+        )
+        # Seed the pool with min_size connections
+        for _ in range(min_size):
+            var conn = factory(db_path)
+            _ = conn.execute("PRAGMA journal_mode=WAL")
+            _ = conn.execute("PRAGMA foreign_keys=ON")
+            _ = q.put(conn, block=False)
+
+        # Store everything in a Python dict for the pool
+        var pool_info = Python.dict()
+        var store = Python.evaluate(
+            "lambda d,k,v: d.__setitem__(k, v)"
+        )
+        _ = store(pool_info, "queue", q)
+        _ = store(pool_info, "factory", factory)
+        _ = store(pool_info, "db_path", PythonObject(db_path))
+        _ = store(pool_info, "timeout", PythonObject(timeout))
+        _ = store(pool_info, "max_size", PythonObject(max_size))
+        _ = store(pool_info, "dialect", PythonObject("sqlite"))
+
+        return ConnectionPool(pool_info, "sqlite", url)
+
+    # ── PostgreSQL pool (psycopg2.pool) ────────────────────────────
+
+    @staticmethod
+    def _create_postgres_pool(
+        url: String,
+        min_size: Int,
+        max_size: Int,
+    ) raises -> ConnectionPool:
+        """Build a pool using ``psycopg2.pool.ThreadedConnectionPool``.
+
+        Each connection has ``autocommit=False``, matching
+        ``PostgresDriver.connect()``.
+        """
+        var prefix = "postgresql://"
+        var conn_str = _url_to_path(url, prefix)
+        var full_conn_str = "postgresql://" + String(conn_str)
+
+        var psycopg2_pool = Python.import_module("psycopg2.pool")
+        var py_min = PythonObject(min_size)
+        var py_max = PythonObject(max_size)
+
+        var pool = psycopg2_pool.ThreadedConnectionPool(
+            py_min, py_max, full_conn_str,
+        )
+
+        # Pre‑seed: open min_size connections with autocommit=False
+        var set_autocommit = Python.evaluate(
+            "lambda c, v: c.__setattr__('autocommit', v)"
+        )
+        for _ in range(min_size):
+            var conn = pool.getconn()
+            _ = set_autocommit(conn, False)
+            _ = pool.putconn(conn, close=False)
+
+        return ConnectionPool(pool, "postgresql", url)
+
+    # ── Acquire / Release ──────────────────────────────────────────
+
+    def acquire(self) raises -> PythonObject:
+        """Borrow a raw Python connection from the pool.
+
+        Returns:
+            A Python connection object (``sqlite3.Connection`` or
+            ``psycopg2.connection``).
+
+        Raises:
+            Error: If the pool is closed or exhausted (SQLite timeout).
+        """
+        if self._closed:
+            raise Error("ConnectionPool.acquire: pool is closed")
+
+        if self._dialect == "sqlite":
+            return self._acquire_sqlite()
+        if self._dialect == "postgresql":
+            return self._acquire_postgres()
+        raise Error(
+            "ConnectionPool.acquire: unsupported dialect: "
+            + self._dialect,
+        )
+
+    def _acquire_sqlite(self) raises -> PythonObject:
+        """Acquire from the SQLite queue‑based pool."""
+        var getter = Python.evaluate(
+            "lambda d: d['queue'].get("
+            "block=True, timeout=d['timeout']"
+            ")"
+        )
+        return getter(self._pool)
+
+    def _acquire_postgres(self) raises -> PythonObject:
+        """Acquire from the psycopg2 pool."""
+        var pool = self._pool
+        return pool.getconn()
+
+    def release(self, conn: PythonObject) raises:
+        """Return a borrowed connection to the pool.
+
+        Args:
+            conn: The Python connection previously obtained from
+                  ``acquire()``.
+
+        Raises:
+            Error: If the pool is already closed.
+        """
+        if self._closed:
+            raise Error("ConnectionPool.release: pool is closed")
+
+        if self._dialect == "sqlite":
+            self._release_sqlite(conn)
+        elif self._dialect == "postgresql":
+            self._release_postgres(conn)
+        else:
+            raise Error(
+                "ConnectionPool.release: unsupported dialect: "
+                + self._dialect,
+            )
+
+    def _release_sqlite(self, conn: PythonObject) raises:
+        """Return a connection to the SQLite queue."""
+        var putter = Python.evaluate(
+            "lambda d, c: d['queue'].put(c, block=False)"
+        )
+        _ = putter(self._pool, conn)
+
+    def _release_postgres(self, conn: PythonObject) raises:
+        """Return a connection to the psycopg2 pool."""
+        _ = self._pool.putconn(conn, close=False)
+
+    # ── Lifecycle ──────────────────────────────────────────────────
+
+    def close(mut self) raises:
+        """Close the pool and all managed connections.
+
+        After calling ``close()``, ``acquire()`` and ``release()``
+        will raise ``Error``.  Safe to call multiple times.
+        """
+        if self._closed:
+            return
+        self._closed = True
+
+        if self._dialect == "sqlite":
+            self._close_sqlite()
+        elif self._dialect == "postgresql":
+            self._close_postgres()
+
+    def _close_sqlite(self) raises:
+        """Drain and close all SQLite connections in the queue."""
+        var drainer = Python.evaluate(
+            "lambda d: [d['queue'].get_nowait() for _ in "
+            "range(d['queue'].qsize())]"
+        )
+        try:
+            var idle_conns = drainer(self._pool)
+            for i in range(len(idle_conns)):
+                var conn = idle_conns[i]
+                _ = conn.close()
+        except:
+            pass  # queue empty or already drained
+
+    def _close_postgres(self) raises:
+        """Close the psycopg2 pool."""
+        _ = self._pool.closeall()
+
+    # ── Introspection ──────────────────────────────────────────────
+
+    def dialect(self) -> String:
+        """Return the driver dialect (``"sqlite"`` or ``"postgresql"``)."""
+        return String(self._dialect)
+
+    def db_url(self) -> String:
+        """Return the original connection URL."""
+        return String(self._db_url)
+
+    def is_closed(self) -> Bool:
+        """Return True if ``close()`` has been called."""
+        return self._closed
+
+
+# ── Helpers ───────────────────────────────────────────────────────────
+
+
+def _url_to_path(url: String, prefix: String) raises -> String:
+    """Strip the scheme prefix from *url* and return the remainder.
+
+    ``sqlite:///abs/path.db`` → ``/abs/path.db``
+    ``postgresql://user:pass@host/db`` → ``user:pass@host/db``
+    """
+    var path_start = prefix.byte_length()
+    var raw_slice = url[byte=path_start:]
+    return String(raw_slice)

@@ -49,7 +49,7 @@ def _has_substring(s: String, sub: String) -> Bool:
     for i in range(sn - subn + 1):
         var matched = True
         for j in range(subn):
-            if sp[i + j] != sbp[j]:
+            if sp.unsafe_offset(i + j)[] != sbp.unsafe_offset(j)[]:
                 matched = False
                 break
         if matched:

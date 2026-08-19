@@ -83,6 +83,7 @@ except e:
 """
 
 from std.format import Writable, Writer
+from std.memory import ArcPointer
 
 from .request import Request
 
@@ -273,7 +274,9 @@ struct TemplateNode(Copyable, Movable):
     var text: String
     var name: String
     var loop_var: String
-    var children: List[TemplateNode]
+    # 递归类型:children 用 ArcPointer 打破 List[TemplateNode] 声明循环
+    # (Mojo 1.0 中直接递归字段非 Deinitable)。解引用用 ``arr[i][]``。
+    var children: List[ArcPointer[TemplateNode]]
 
 
 # ── Context ────────────────────────────────────────────────────────────────
@@ -321,8 +324,8 @@ struct TemplateContext(Copyable, Defaultable, Movable):
 
 
 def _dict_get_blocks(
-    d: Dict[String, List[TemplateNode]], name: String
-) raises TemplateError -> List[TemplateNode]:
+    d: Dict[String, List[ArcPointer[TemplateNode]]], name: String
+) raises TemplateError -> List[ArcPointer[TemplateNode]]:
     """Look up a block override list after a ``__contains__``
     check. Mirrors :func:`_dict_get_string` for the inheritance
     map; absorbs Mojo's typed ``DictKeyError`` and re-raises as
@@ -393,7 +396,7 @@ def _dict_pop_string(
 
 def _parse_segment(
     src: String, mut pos: Int, until_tags: List[String]
-) raises TemplateError -> List[TemplateNode]:
+) raises TemplateError -> List[ArcPointer[TemplateNode]]:
     """Parse template body from ``pos`` until one of
     ``until_tags`` is encountered. Returns the parsed nodes;
     leaves ``pos`` pointing at the first byte of the matched
@@ -405,7 +408,7 @@ def _parse_segment(
     Any control tag whose name is not in ``until_tags`` is
     treated as a fresh nested control block.
     """
-    var out = List[TemplateNode]()
+    var out = List[ArcPointer[TemplateNode]]()
     var n = src.byte_length()
     var p = src.unsafe_ptr()
     while pos < n:
@@ -424,12 +427,14 @@ def _parse_segment(
                 for j in range(pos, n):
                     t += chr(Int(p.unsafe_offset(j)[]))
                 out.append(
-                    TemplateNode(
-                        _NODE_TEXT,
-                        t^,
-                        String(""),
-                        String(""),
-                        List[TemplateNode](),
+                    ArcPointer[TemplateNode](
+                        TemplateNode(
+                            _NODE_TEXT,
+                            t^,
+                            String(""),
+                            String(""),
+                            List[ArcPointer[TemplateNode]](),
+                        )
                     )
                 )
             pos = n
@@ -439,12 +444,14 @@ def _parse_segment(
             for j in range(pos, open_pos):
                 t += chr(Int(p.unsafe_offset(j)[]))
             out.append(
-                TemplateNode(
-                    _NODE_TEXT,
-                    t^,
-                    String(""),
-                    String(""),
-                    List[TemplateNode](),
+                ArcPointer[TemplateNode](
+                    TemplateNode(
+                        _NODE_TEXT,
+                        t^,
+                        String(""),
+                        String(""),
+                        List[ArcPointer[TemplateNode]](),
+                    )
                 )
             )
         var second = Int(p.unsafe_offset(open_pos + 1)[])
@@ -475,12 +482,14 @@ def _parse_segment(
                 )
             var kind = _NODE_VAR_SAFE if safe else _NODE_VAR
             out.append(
-                TemplateNode(
-                    kind,
-                    String(""),
-                    name_part^,
-                    String(""),
-                    List[TemplateNode](),
+                ArcPointer[TemplateNode](
+                    TemplateNode(
+                        kind,
+                        String(""),
+                        name_part^,
+                        String(""),
+                        List[ArcPointer[TemplateNode]](),
+                    )
                 )
             )
             pos = close + 2
@@ -513,12 +522,14 @@ def _parse_segment(
                 var children = _parse_segment(src, pos, _list("endif"))
                 pos = _skip_tag(src, pos)
                 out.append(
-                    TemplateNode(
-                        _NODE_IF,
-                        String(""),
-                        tokens[1].copy(),
-                        String(""),
-                        children^,
+                    ArcPointer[TemplateNode](
+                        TemplateNode(
+                            _NODE_IF,
+                            String(""),
+                            tokens[1].copy(),
+                            String(""),
+                            children^,
+                        )
                     )
                 )
             elif head == String("for"):
@@ -529,12 +540,14 @@ def _parse_segment(
                 var children = _parse_segment(src, pos, _list("endfor"))
                 pos = _skip_tag(src, pos)
                 out.append(
-                    TemplateNode(
-                        _NODE_FOR,
-                        String(""),
-                        iter_n^,
-                        loop_v^,
-                        children^,
+                    ArcPointer[TemplateNode](
+                        TemplateNode(
+                            _NODE_FOR,
+                            String(""),
+                            iter_n^,
+                            loop_v^,
+                            children^,
+                        )
                     )
                 )
             elif head == String("block"):
@@ -552,12 +565,14 @@ def _parse_segment(
                 var children = _parse_segment(src, pos, _list("endblock"))
                 pos = _skip_tag(src, pos)
                 out.append(
-                    TemplateNode(
-                        _NODE_BLOCK,
-                        String(""),
-                        block_name^,
-                        String(""),
-                        children^,
+                    ArcPointer[TemplateNode](
+                        TemplateNode(
+                            _NODE_BLOCK,
+                            String(""),
+                            block_name^,
+                            String(""),
+                            children^,
+                        )
                     )
                 )
             elif (
@@ -679,13 +694,13 @@ def _skip_tag(src: String, pos: Int) raises TemplateError -> Int:
 
 
 def _render_nodes(
-    nodes: List[TemplateNode],
+    nodes: List[ArcPointer[TemplateNode]],
     mut ctx: TemplateContext,
-    child_blocks: Dict[String, List[TemplateNode]],
+    child_blocks: Dict[String, List[ArcPointer[TemplateNode]]],
 ) raises TemplateError -> String:
     var out = String(capacity=256)
     for i in range(len(nodes)):
-        var node = nodes[i].copy()
+        var node = nodes[i][].copy()
         if node.kind == _NODE_TEXT:
             out += node.text
         elif node.kind == _NODE_VAR:
@@ -724,10 +739,10 @@ def _render_nodes(
                 # override resolve to their own defaults instead
                 # of looping back into the child registry.
                 var override = _dict_get_blocks(child_blocks, node.name)
-                var empty = Dict[String, List[TemplateNode]]()
+                var empty = Dict[String, List[ArcPointer[TemplateNode]]]()
                 out += _render_nodes(override, ctx, empty)
             else:
-                var empty2 = Dict[String, List[TemplateNode]]()
+                var empty2 = Dict[String, List[ArcPointer[TemplateNode]]]()
                 out += _render_nodes(node.children, ctx, empty2)
         else:
             raise TemplateError(
@@ -799,8 +814,8 @@ def _detect_extends(src: String, mut pos: Int) raises TemplateError -> String:
 
 
 def _collect_blocks(
-    nodes: List[TemplateNode],
-    mut out: Dict[String, List[TemplateNode]],
+    nodes: List[ArcPointer[TemplateNode]],
+    mut out: Dict[String, List[ArcPointer[TemplateNode]]],
 ):
     """Walk a parsed tree and populate ``out`` with every
     ``{% block %}`` definition encountered (top-level + nested).
@@ -812,7 +827,7 @@ def _collect_blocks(
     template-authoring layer, not at parse-time.
     """
     for i in range(len(nodes)):
-        var node = nodes[i].copy()
+        var node = nodes[i][].copy()
         if node.kind == _NODE_BLOCK:
             out[node.name.copy()] = node.children.copy()
             _collect_blocks(node.children, out)
@@ -873,7 +888,7 @@ struct Template(Copyable, Movable):
     the complexity.
     """
 
-    var nodes: List[TemplateNode]
+    var nodes: List[ArcPointer[TemplateNode]]
     """Top-level parse tree. Always present even for child
     templates that ``extend`` -- a child's nodes still contain
     its own block definitions for resolution against the
@@ -885,7 +900,7 @@ struct Template(Copyable, Movable):
     responsibility (file system, in-memory registry, etc.) --
     the engine intentionally has no path resolver."""
 
-    var blocks: Dict[String, List[TemplateNode]]
+    var blocks: Dict[String, List[ArcPointer[TemplateNode]]]
     """Named-block override map. Populated at compile-time from
     each ``{% block <name> %}`` encountered. When this template
     is the *child* in an extends relationship, the renderer
@@ -918,7 +933,7 @@ struct Template(Copyable, Movable):
         # If extends was detected, ``pos`` advanced past the
         # ``{% extends %}`` tag inside the helper.
         var nodes = _parse_segment(src, pos, List[String]())
-        var blocks = Dict[String, List[TemplateNode]]()
+        var blocks = Dict[String, List[ArcPointer[TemplateNode]]]()
         _collect_blocks(nodes, blocks)
         return Template(nodes^, extends_target^, blocks^)
 
@@ -945,7 +960,7 @@ struct Template(Copyable, Movable):
         - ``UNKNOWN_NODE`` -- internal: parsed tree contained a
           node kind the renderer doesn't handle.
         """
-        var empty = Dict[String, List[TemplateNode]]()
+        var empty = Dict[String, List[ArcPointer[TemplateNode]]]()
         return _render_nodes(self.nodes, ctx, empty)
 
     def render_extending(

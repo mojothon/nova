@@ -25,7 +25,7 @@ def _bytes(s: String) raises -> List[UInt8]:
     var out = List[UInt8](capacity=s.byte_length())
     var p = s.unsafe_ptr()
     for i in range(s.byte_length()):
-        out.append(p[i])
+        out.append(p.unsafe_offset(i)[])
     return out^
 
 

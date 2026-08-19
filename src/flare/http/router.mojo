@@ -1,4 +1,3 @@
-from std.memory.alloc import unsafe_alloc
 """HTTP request router with method dispatch + path parameters.
 
 A ``Router`` is a ``Handler`` that dispatches each request to a

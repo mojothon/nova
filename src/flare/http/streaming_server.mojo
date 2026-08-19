@@ -1,4 +1,3 @@
-from std.memory.alloc import unsafe_alloc
 """Typed streaming-handler surface.
 
 A custom multiplexing / streaming front -- the shape a streaming

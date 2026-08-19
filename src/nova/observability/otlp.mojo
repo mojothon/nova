@@ -1,0 +1,329 @@
+"""OpenTelemetry OTLP/HTTP exporter for Nova spans.
+
+Zero-SDK OTLP 导出 —— 与 :mod:`nova.observability.trace` 同哲学:不依赖
+``opentelemetry-python``,只用 Python 标准库(``base64``/``json``/
+``urllib``)把内存 span store 序列化为 OTLP/HTTP+JSON
+``ExportTraceServiceRequest`` 并 POST 到 OTLP collector,让 Nova 的
+W3C TraceContext 数据可被任何标准可观测性后端消费:
+
+- OpenTelemetry Collector(HTTP 接收器,默认 4318 端口)
+- Grafana Tempo(OTLP HTTP 端点)
+- Jaeger v2(OTLP HTTP)
+- 各类 SaaS(Honeycomb / Splunk OTel Collector / New Relic 等)
+
+Quick start::
+
+    from nova.observability import OtlpExporter
+
+    var exp = OtlpExporter(endpoint="http://localhost:4318/v1/traces")
+    print(exp.export())          # 同步导出,2xx 后清空 span store
+
+    exp.export_async()           # 后台线程导出,不阻塞请求线程
+
+或使用环境变量默认配置(便捷函数)::
+
+    NOVA_OTLP_ENDPOINT=http://collector:4318/v1/traces
+    NOVA_OTLP_SERVICE_NAME=payments
+    from nova.observability import otlp_export_now
+    print(otlp_export_now())
+
+OTLP/HTTP 编码要点(OTLP v1.1,protobuf JSON 映射):
+
+- ``POST /v1/traces``,``Content-Type: application/json``
+- ``traceId``/``spanId``/``parentSpanId`` 是 base64 编码的原始字节
+- ``startTimeUnixNano``/``endTimeUnixNano`` 是字符串形式的 uint64 纳秒
+- ``kind = 2``(SERVER);``status.code`` 1=OK / 2=ERROR
+- 未闭合 span 在导出时以当前时间闭合(``endNs == 0``)
+"""
+
+from std.collections import Dict
+from std.python import Python, PythonObject
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Python helper — payload 构建 / HTTP POST / 后台导出(模块级单例)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _py_helper_code() -> String:
+    """Return the embedded Python helper source (built lazily per call)."""
+    return String(
+        """
+import base64
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+
+def _b64(hex_str):
+    \"\"\"16/32-char hex id -> standard base64 of the raw bytes.\"\"\"
+    try:
+        return base64.b64encode(bytes.fromhex(hex_str)).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _final_end_ns(rec, now_ns):
+    \"\"\"Closed span end time, or *now* for unclosed spans.\"\"\"
+    end = rec.get("endNs") or 0
+    return end if end else now_ns
+
+
+def build_payload(store, service_name, sdk_version):
+    \"\"\"Serialize the span store as an OTLP/HTTP+JSON ExportTraceServiceRequest.\"\"\"
+    now_ns = time.time_ns()
+    resource_attrs = [
+        {"key": "service.name", "value": {"stringValue": service_name}},
+        {"key": "telemetry.sdk.name", "value": {"stringValue": "nova"}},
+        {"key": "telemetry.sdk.language", "value": {"stringValue": "mojo"}},
+        {"key": "telemetry.sdk.version", "value": {"stringValue": sdk_version}},
+    ]
+    spans = []
+    for rec in store:
+        try:
+            span = {
+                "traceId": _b64(str(rec["traceId"])),
+                "spanId": _b64(str(rec["spanId"])),
+                "name": str(rec["name"]),
+                "kind": 2,
+                "startTimeUnixNano": str(rec["startTimeUnixNano"]),
+                "endTimeUnixNano": str(_final_end_ns(rec, now_ns)),
+            }
+        except Exception:
+            continue
+        parent = rec.get("parentSpanId") or ""
+        if parent:
+            span["parentSpanId"] = _b64(str(parent))
+        attrs = rec.get("attrs") or {}
+        attr_list = [
+            {"key": str(k), "value": {"stringValue": str(v)}}
+            for k, v in attrs.items()
+        ]
+        if attr_list:
+            span["attributes"] = attr_list
+        status = rec.get("status") or "ok"
+        span["status"] = {"code": 1 if status != "error" else 2}
+        spans.append(span)
+    return json.dumps(
+        {
+            "resourceSpans": [
+                {
+                    "resource": {"attributes": resource_attrs},
+                    "scopeSpans": [
+                        {
+                            "scope": {"name": "nova.trace", "version": sdk_version},
+                            "spans": spans,
+                        }
+                    ],
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+
+
+def post(url, body, headers, timeout):
+    \"\"\"POST *body* to *url*; returns (status, response_text).\"\"\"
+    req = urllib.request.Request(
+        url, data=body.encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:
+        return 0, str(e)
+
+
+def export_background(endpoint, service_name, headers, timeout, store, sdk_version):
+    \"\"\"Fire-and-forget export in a daemon thread; clears store on 2xx.\"\"\"
+    def _run():
+        try:
+            body = build_payload(store, service_name, sdk_version)
+            hdrs = {"Content-Type": "application/json"}
+            hdrs.update(headers or {})
+            status, _ = post(endpoint, body, hdrs, timeout)
+            if 200 <= status < 300:
+                store.clear()
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+"""
+    )
+
+
+def _get_ns() raises -> PythonObject:
+    """Return the helper module, creating and registering it on first use.
+
+    Mojo 无全局可变变量;helper 模块注册进 ``sys.modules`` 后,模块级
+    状态跨调用保留(与 :mod:`nova.llm.max_engine` 同模式)。
+    """
+    var ensure = Python.evaluate(
+        "lambda code: __import__('sys').modules.get('_nova_otlp_helper')"
+        " or (lambda m: ("
+        "exec(code, m.__dict__),"
+        "__import__('sys').modules.__setitem__('_nova_otlp_helper', m),"
+        "m)[-1])(__import__('types').ModuleType('_nova_otlp_helper'))"
+    )
+    return ensure(PythonObject(_py_helper_code()))
+
+
+def _env_or(key: String, default: String) raises -> String:
+    """Read an environment variable with a fallback default."""
+    var os = Python.import_module("os")
+    var v = os.getenv(key)
+    var is_none = Int(py=Python.evaluate("lambda x: x is None")(v))
+    if is_none == 1:
+        return default
+    var s = String(v)
+    if s.byte_length() == 0:
+        return default
+    return s
+
+
+def _sdk_version() -> String:
+    """Nova SDK version embedded in the ``telemetry.sdk.version`` resource attr."""
+    return "0.4.1"
+
+
+def _snapshot_spans() raises -> PythonObject:
+    """The shared span store (``sys._nova_trace_spans``), lazily created.
+
+    The same store that :func:`nova.observability.trace.trace_export_ndjson`
+    serializes — OTLP export is an alternative consumer of the same data.
+    """
+    var sys = Python.import_module("sys")
+    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_trace_spans'))")(sys)
+    if Int(py=Python.int(has_it)) == 0:
+        Python.evaluate("lambda s: setattr(s, '_nova_trace_spans', [])")(sys)
+    return Python.evaluate("lambda s: s._nova_trace_spans")(sys)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# OtlpExporter
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct OtlpExporter(Movable, Copyable):
+    """Exports the in-memory span store to an OTLP/HTTP collector.
+
+    Args:
+        endpoint: Full OTLP traces URL (default ``http://localhost:4318/v1/traces``).
+        service_name: Value of the ``service.name`` resource attribute.
+        timeout_s: HTTP request timeout in seconds.
+        headers: Extra request headers (e.g. ``x-otlp-api-key``) — sent
+            alongside ``Content-Type: application/json``.
+    """
+
+    var endpoint: String
+    var service_name: String
+    var timeout_s: Float64
+    var headers: Dict[String, String]
+
+    def __init__(
+        out self,
+        endpoint: String = "http://localhost:4318/v1/traces",
+        service_name: String = "nova",
+        timeout_s: Float64 = 5.0,
+        headers: Dict[String, String] = Dict[String, String](),
+    ):
+        self.endpoint = endpoint
+        self.service_name = service_name
+        self.timeout_s = timeout_s
+        self.headers = headers.copy()
+
+    def build_payload(mut self) raises -> String:
+        """Serialize the current span store as an OTLP/HTTP+JSON request body.
+
+        Pure serialization — no network I/O.  Unclosed spans are closed
+        with the current time.
+        """
+        var store = _snapshot_spans()
+        var payload = Python.evaluate(
+            "lambda m, s, n, v: m.build_payload(s, n, v)"
+        )(_get_ns(), store, PythonObject(self.service_name), PythonObject(_sdk_version()))
+        return String(payload)
+
+    def export(mut self) raises -> String:
+        """POST all recorded spans to the collector endpoint.
+
+        Returns a ``"<status>: <body>"`` summary.  The span store is
+        cleared only after a successful (2xx) export — a failed export
+        keeps the spans so a retry can resend them.  Returns
+        ``"(no spans)"`` without sending when the store is empty.
+        """
+        var store = _snapshot_spans()
+        var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(store)))
+        if n == 0:
+            return "(no spans)"
+        var body = self.build_payload()
+        var hdrs = Python.dict()
+        _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
+            hdrs, PythonObject("Content-Type"), PythonObject("application/json")
+        )
+        for kv in self.headers.items():
+            _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
+                hdrs, PythonObject(kv.key), PythonObject(kv.value)
+            )
+        var result = Python.evaluate("lambda m, u, b, h, t: m.post(u, b, h, t)")(
+            _get_ns(),
+            PythonObject(self.endpoint),
+            PythonObject(body),
+            hdrs,
+            Python.float(self.timeout_s),
+        )
+        var status = Int(py=Python.int(Python.evaluate("lambda r: r[0]")(result)))
+        var resp_body = String(Python.evaluate("lambda r: r[1]")(result))
+        if status >= 200 and status < 300:
+            _ = Python.evaluate("lambda l: l.clear()")(store)
+        return String(status) + ": " + resp_body
+
+    def export_async(mut self) raises:
+        """Export in a background daemon thread (fire-and-forget).
+
+        The store, endpoint, headers and timeout are snapshotted into the
+        worker thread, so the calling request handler never blocks on
+        network I/O.  The store is cleared by the worker on a 2xx
+        response.
+        """
+        var store = _snapshot_spans()
+        var hdrs = Python.dict()
+        for kv in self.headers.items():
+            _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
+                hdrs, PythonObject(kv.key), PythonObject(kv.value)
+            )
+        _ = Python.evaluate(
+            "lambda m, e, s, h, t, st, v: m.export_background(e, s, h, t, st, v)"
+        )(
+            _get_ns(),
+            PythonObject(self.endpoint),
+            PythonObject(self.service_name),
+            hdrs,
+            Python.float(self.timeout_s),
+            store,
+            PythonObject(_sdk_version()),
+        )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Convenience — environment-configured one-shot export
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def otlp_export_now() raises -> String:
+    """One-shot export with environment-configured defaults.
+
+    Reads ``NOVA_OTLP_ENDPOINT`` (default ``http://localhost:4318/v1/traces``),
+    ``NOVA_OTLP_SERVICE_NAME`` (default ``nova``) and
+    ``NOVA_OTLP_TIMEOUT_S`` (default ``5``).  Equivalent to constructing an
+    :class:`OtlpExporter` from the environment and calling :meth:`export`.
+    """
+    var endpoint = _env_or("NOVA_OTLP_ENDPOINT", "http://localhost:4318/v1/traces")
+    var svc = _env_or("NOVA_OTLP_SERVICE_NAME", "nova")
+    var timeout = Float64(_env_or("NOVA_OTLP_TIMEOUT_S", "5"))
+    var exp = OtlpExporter(endpoint=endpoint, service_name=svc, timeout_s=timeout)
+    return exp.export()

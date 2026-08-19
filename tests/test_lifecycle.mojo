@@ -21,22 +21,22 @@ from nova.testing.client import TestClient, body_text
 # ═══════════════════════════════════════════════════════════════════
 
 def _hook_log() raises -> PythonObject:
-    sys = Python.import_module("sys")
-    key = PythonObject("_nova_lifecycle_log")
-    has = Python.evaluate("lambda s, k: hasattr(s, k)")(sys, key)
+    var sys = Python.import_module("sys")
+    var key = PythonObject("_nova_lifecycle_log")
+    var has = Python.evaluate("lambda s, k: hasattr(s, k)")(sys, key)
     if not has:
-        empty = Python.evaluate("lambda: []")()
+        var empty = Python.evaluate("lambda: []")()
         Python.evaluate("lambda s, k, v: setattr(s, k, v)")(sys, key, empty)
     return Python.evaluate("lambda s, k: getattr(s, k)")(sys, key)
 
 
 def _reset_hook_log() raises:
-    log = _hook_log()
+    var log = _hook_log()
     Python.evaluate("lambda l: l.clear()")(log)
 
 
 def _log_len() raises -> Int:
-    log = _hook_log()
+    var log = _hook_log()
     return Int(py=Python.int(Python.evaluate("lambda l: len(l)")(log)))
 
 

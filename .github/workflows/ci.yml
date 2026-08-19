@@ -28,6 +28,8 @@ jobs:
           pixi run mojo build -I src tests/test_router.mojo
           pixi run mojo build -I src tests/test_orm.mojo
           pixi run mojo build -I src tests/test_middleware.mojo
+      - name: Zero-deprecation-warning gate
+        run: bash scripts/zero_warning_gate.sh
 
   test-core:
     name: Tests (core)

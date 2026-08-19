@@ -1,42 +1,52 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
-
+# 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "0.1.0"
+  version: "0.5.0"
 
 package:
   name: "nova"
-  version: 0.1.0
+  version: 0.5.0
 
 source:
   - path: .
   - path: ../LICENSE
   - path: ../tests
+  - path: ../pixi.toml
+  - path: ../pixi.lock
 
 build:
   script:
     - mkdir -p ${PREFIX}/lib/mojo
     - pixi run mojo precompile nova
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
+    # nova.mojoc 引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
+    # 二者必须随包分发到 lib/mojo/,加载时与 std.mojoc 同目录解析。
+    - cp -r flare ${PREFIX}/lib/mojo/flare
+    - cp -r json ${PREFIX}/lib/mojo/json
 requirements:
   run:
-    - mojo >= 1.0.0b2
+    # 上限 <2 排除 Modular 25.x 老 dev 版(25 > 1 会被 conda 排序优先选中,
+    # 导致测试环境拿到 25.6.0.dev* 而非 1.0.0 final,语法/模块解析均不兼容)。
+    - mojo >= 1.0.0,<2
+    # nova.mojoc 公开闭包经 nova.llm.max_engine 引用 max.pipelines(与 pixi.toml
+    # 的 max 依赖一致);缺它时加载 nova.mojoc 报 "unable to locate module 'max'"。
+    - max >= 26.5.0,<27
 
 tests:
   - script:
-      # commands to run to test the package. If any of the commands
-      # returns with an error code, the test is considered failed.
-      - pixi run test
+      # Lightweight publish gate: build + run a smoke test against the
+      # packaged nova.mojoc.  Full 57-section suite lives in CI (pixi run test).
+      - mojo build -o /tmp/nova_smoke -I ${PREFIX}/lib/mojo smoke_test.mojo
+      - /tmp/nova_smoke
 
     files:
       # Extra files to be copied to the test directory from the "work directory"
       source:
-        - nova.mojoc
-        - pixi.toml
-        - tests
+        - smoke_test.mojo
 
 about:
-  homepage: https://github.com/llango/nova
+  homepage: https://github.com/mojothon/nova
   license: MIT
   license_file: LICENSE
-  summary: a web framework using mojo language.. https://github.com/llango/nova
-  repository: https://github.com/llango/nova
+  summary: a web framework using mojo language. https://github.com/mojothon/nova
+  repository: https://github.com/mojothon/nova

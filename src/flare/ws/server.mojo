@@ -717,7 +717,7 @@ def _ws_worker_entry(arg: _OpaquePtr) -> _OpaquePtr:
     var raw = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=ctx_addr
     )
-    var ctx_ptr = raw.bitcast[_WsWorkerCtx]()
+    var ctx_ptr = raw.unsafe_bitcast[_WsWorkerCtx]()
     try:
         while True:
             var stream = ctx_ptr[].listener.accept()
@@ -784,8 +784,8 @@ def _ws_serve_multicore(
             "_ws_serve_multicore: unsafe_alloc[_WsWorkerCtx] returned NULL on worker ",
             i,
         )
-        ctx_ptr.init_pointee_move(ctx^)
-        var arg = ctx_ptr.bitcast[UInt8]()
+        ctx_ptr.unsafe_write(ctx^)
+        var arg = ctx_ptr.unsafe_bitcast[UInt8]()
         var addr_int = Int(arg)
         ctx_addrs.append(addr_int)
         var th = ThreadHandle.spawn[_ws_worker_entry](
@@ -793,7 +793,7 @@ def _ws_serve_multicore(
                 unsafe_from_address=addr_int
             )
         )
-        (threads_ptr + i).init_pointee_move(th^)
+        threads_ptr.unsafe_offset(i).unsafe_write(th^)
 
     # Workers run forever; this join blocks until each pthread
     # exits (normally never, since the per-worker listener
@@ -801,7 +801,7 @@ def _ws_serve_multicore(
     # would unblock the worker's accept call -- the intended
     # graceful-shutdown handle once WsServer grows a drain API.
     for i in range(num_workers):
-        (threads_ptr + i)[].join()
+        threads_ptr.unsafe_offset(i)[].join()
     # Free per-worker contexts now the threads are joined.
     for i in range(len(ctx_addrs)):
         debug_assert[assert_mode="safe"](
@@ -812,6 +812,6 @@ def _ws_serve_multicore(
         var raw = Pointer[UInt8, MutUntrackedOrigin](
             unsafe_from_address=ctx_addrs[i]
         )
-        raw.bitcast[_WsWorkerCtx]().destroy_pointee()
-        raw.free()
-    threads_ptr.free()
+        raw.unsafe_bitcast[_WsWorkerCtx]().unsafe_deinit_pointee()
+        raw.unsafe_free()
+    threads_ptr.unsafe_free()

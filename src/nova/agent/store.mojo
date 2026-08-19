@@ -1,0 +1,461 @@
+"""SQLite persistence for agent runs, approvals, and SSE event history.
+
+Durability layer for the Human-in-the-loop surface: approvals survive
+process restarts, every ``POST /agent`` run is recorded as a task, and
+published SSE events can be replayed to a fresh subscriber after a
+restart.
+
+The layer is a thin wrapper over Python's ``sqlite3`` (the same strategy
+as ``nova.orm.sqlite``): ``AgentPersistence`` opens the connection and
+ensures the schema, then module-level ``persist_*`` helpers run the
+individual statements.  ``nova.agent.http`` keeps one shared connection
+in ``sys._nova_agent['persist_conn']`` and passes it to every helper.
+
+Schema::
+
+    agent_approvals(approval_id PK, message, tool_name, tool_args,
+                    tool_call_id, task_id, status, decided, created_at)
+    agent_tasks(task_id PK, message, status, approval_id, content,
+                error, created_at, updated_at)
+    agent_events(seq PK, event, created_at)
+
+Quick start::
+
+    from nova.agent.store import AgentPersistence, persist_upsert_approval
+
+    var p = AgentPersistence("/tmp/nova-agent.db")
+    persist_upsert_approval(p.conn, "appr-abc", "hi", "add", "{}", "c1",
+                            "task-x", "pending", "no")
+"""
+
+from std.python import Python, PythonObject
+
+
+def _now_iso() raises -> String:
+    """Return the current time as an ISO-8601 string (local tz)."""
+    return String(
+        Python.evaluate(
+            "lambda: __import__('datetime').datetime.now().isoformat()"
+        )()
+    )
+
+
+def _params(items: PythonObject) raises -> PythonObject:
+    """Return *items* unchanged (alias for call-site clarity)."""
+    return items
+
+
+struct AgentPersistence(Movable):
+    """SQLite-backed persistence for agent approvals/tasks/events.
+
+    Args:
+        db_path: Filesystem path of the SQLite database.  The parent
+            directory must exist; the file is created on first use.
+    """
+
+    var db_path: String
+    var conn: PythonObject
+
+    def __init__(out self, db_path: String) raises:
+        self.db_path = db_path
+        var sqlite3 = Python.import_module("sqlite3")
+        var conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
+        _ = conn.execute("PRAGMA journal_mode=WAL")
+        self.conn = conn
+        self._ensure_schema()
+
+    def _ensure_schema(mut self) raises:
+        """Create the three tables if they do not already exist."""
+        _ = self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS agent_approvals ("
+            "approval_id TEXT PRIMARY KEY,"
+            "message TEXT NOT NULL,"
+            "tool_name TEXT NOT NULL,"
+            "tool_args TEXT NOT NULL,"
+            "tool_call_id TEXT NOT NULL,"
+            "task_id TEXT NOT NULL DEFAULT '',"
+            "status TEXT NOT NULL,"
+            "decided TEXT NOT NULL,"
+            "created_at TEXT NOT NULL)"
+        )
+        _ = self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS agent_tasks ("
+            "task_id TEXT PRIMARY KEY,"
+            "message TEXT NOT NULL,"
+            "status TEXT NOT NULL,"
+            "approval_id TEXT NOT NULL DEFAULT '',"
+            "content TEXT NOT NULL DEFAULT '',"
+            "error TEXT NOT NULL DEFAULT '',"
+            "created_at TEXT NOT NULL,"
+            "updated_at TEXT NOT NULL)"
+        )
+        _ = self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS agent_events ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "event TEXT NOT NULL,"
+            "created_at TEXT NOT NULL)"
+        )
+        _ = self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS agent_pipeline_runs ("
+            "run_id TEXT PRIMARY KEY,"
+            "name TEXT NOT NULL,"
+            "input TEXT NOT NULL,"
+            "status TEXT NOT NULL,"
+            "output TEXT NOT NULL DEFAULT '',"
+            "error TEXT NOT NULL DEFAULT '',"
+            "created_at TEXT NOT NULL,"
+            "updated_at TEXT NOT NULL)"
+        )
+
+    def close(mut self) raises:
+        """Close the underlying SQLite connection."""
+        _ = self.conn.close()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Approvals
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _approval_cols() -> String:
+    """Column list for the agent_approvals table (SQL snippet)."""
+    return (
+        "approval_id, message, tool_name, tool_args, tool_call_id, "
+        "task_id, status, decided, created_at"
+    )
+
+
+def persist_upsert_approval(
+    conn: PythonObject,
+    approval_id: String,
+    message: String,
+    tool_name: String,
+    tool_args: String,
+    tool_call_id: String,
+    task_id: String,
+    status: String,
+    decided: String,
+) raises:
+    """Insert or replace one approval row (created_at refreshed)."""
+    var sql = (
+        "INSERT OR REPLACE INTO agent_approvals ("
+        + _approval_cols()
+        + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    var params = Python.list()
+    params.append(PythonObject(approval_id))
+    params.append(PythonObject(message))
+    params.append(PythonObject(tool_name))
+    params.append(PythonObject(tool_args))
+    params.append(PythonObject(tool_call_id))
+    params.append(PythonObject(task_id))
+    params.append(PythonObject(status))
+    params.append(PythonObject(decided))
+    params.append(PythonObject(_now_iso()))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_update_approval(
+    conn: PythonObject,
+    approval_id: String,
+    status: String,
+    decided: String,
+) raises:
+    """Update an approval's status/decided (approve/reject/complete/fail)."""
+    var sql = (
+        "UPDATE agent_approvals SET status = ?, decided = ? "
+        "WHERE approval_id = ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(status))
+    params.append(PythonObject(decided))
+    params.append(PythonObject(approval_id))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def _approval_row_to_dict(row: PythonObject) raises -> PythonObject:
+    """Convert one approval tuple row to a dict (or Python None)."""
+    return Python.evaluate(
+        "lambda r: None if r is None else {"
+        "'approval_id': r[0], 'message': r[1], 'tool_name': r[2],"
+        "'tool_args': r[3], 'tool_call_id': r[4], 'task_id': r[5],"
+        "'status': r[6], 'decided': r[7], 'created_at': r[8]}"
+    )(row)
+
+
+def persist_load_approval(
+    conn: PythonObject, approval_id: String
+) raises -> PythonObject:
+    """Return one approval as a dict, or Python None if unknown."""
+    var sql = "SELECT " + _approval_cols() + " FROM agent_approvals WHERE approval_id = ?"
+    var params = Python.list()
+    params.append(PythonObject(approval_id))
+    var cursor = conn.execute(sql, _params(params))
+    var row = cursor.fetchone()
+    return _approval_row_to_dict(row)
+
+
+def persist_load_pending(conn: PythonObject) raises -> PythonObject:
+    """Return all ``pending``/``approved`` approvals as a list of dicts."""
+    var sql = (
+        "SELECT " + _approval_cols()
+        + " FROM agent_approvals WHERE status IN ('pending', 'approved')"
+        + " ORDER BY created_at"
+    )
+    var cursor = conn.execute(sql, Python.list())
+    var rows = cursor.fetchall()
+    return Python.evaluate(
+        "lambda rs: [{'approval_id': r[0], 'message': r[1], 'tool_name': r[2],"
+        "'tool_args': r[3], 'tool_call_id': r[4], 'task_id': r[5],"
+        "'status': r[6], 'decided': r[7], 'created_at': r[8]} for r in rs]"
+    )(rows)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Tasks
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _task_cols() -> String:
+    """Column list for the agent_tasks table (SQL snippet)."""
+    return (
+        "task_id, message, status, approval_id, content, error, "
+        "created_at, updated_at"
+    )
+
+
+def persist_save_task(
+    conn: PythonObject,
+    task_id: String,
+    message: String,
+    status: String,
+    approval_id: String,
+    content: String,
+    error: String,
+) raises:
+    """Insert or replace one task row (created_at/updated_at = now)."""
+    var sql = (
+        "INSERT OR REPLACE INTO agent_tasks ("
+        + _task_cols()
+        + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    var now = _now_iso()
+    var params = Python.list()
+    params.append(PythonObject(task_id))
+    params.append(PythonObject(message))
+    params.append(PythonObject(status))
+    params.append(PythonObject(approval_id))
+    params.append(PythonObject(content))
+    params.append(PythonObject(error))
+    params.append(PythonObject(now))
+    params.append(PythonObject(now))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_update_task(
+    conn: PythonObject,
+    task_id: String,
+    status: String,
+    content: String,
+    error: String,
+) raises:
+    """Update a task's status/content/error and bump updated_at."""
+    var sql = (
+        "UPDATE agent_tasks SET status = ?, content = ?, error = ?, "
+        "updated_at = ? WHERE task_id = ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(status))
+    params.append(PythonObject(content))
+    params.append(PythonObject(error))
+    params.append(PythonObject(_now_iso()))
+    params.append(PythonObject(task_id))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_link_task_approval(
+    conn: PythonObject,
+    task_id: String,
+    approval_id: String,
+) raises:
+    """Link a task to its approval and bump updated_at.
+
+    Called when a run pauses: the task was recorded as ``running``, then
+    the approval is minted and this helper records which approval the
+    task is waiting on (visible via ``GET /agent/tasks/{id}``).
+    """
+    var sql = "UPDATE agent_tasks SET approval_id = ?, updated_at = ? WHERE task_id = ?"
+    var params = Python.list()
+    params.append(PythonObject(approval_id))
+    params.append(PythonObject(_now_iso()))
+    params.append(PythonObject(task_id))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def _task_row_to_dict(row: PythonObject) raises -> PythonObject:
+    """Convert one task tuple row to a dict (or Python None)."""
+    return Python.evaluate(
+        "lambda r: None if r is None else {"
+        "'task_id': r[0], 'message': r[1], 'status': r[2],"
+        "'approval_id': r[3], 'content': r[4], 'error': r[5],"
+        "'created_at': r[6], 'updated_at': r[7]}"
+    )(row)
+
+
+def persist_load_task(
+    conn: PythonObject, task_id: String
+) raises -> PythonObject:
+    """Return one task as a dict, or Python None if unknown."""
+    var sql = "SELECT " + _task_cols() + " FROM agent_tasks WHERE task_id = ?"
+    var params = Python.list()
+    params.append(PythonObject(task_id))
+    var cursor = conn.execute(sql, _params(params))
+    var row = cursor.fetchone()
+    return _task_row_to_dict(row)
+
+
+def persist_list_tasks(conn: PythonObject, limit: Int) raises -> PythonObject:
+    """Return up to *limit* tasks, newest first, as a list of dicts."""
+    var sql = (
+        "SELECT " + _task_cols()
+        + " FROM agent_tasks ORDER BY created_at DESC LIMIT ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(String(limit)))
+    var cursor = conn.execute(sql, _params(params))
+    var rows = cursor.fetchall()
+    return Python.evaluate(
+        "lambda rs: [{'task_id': r[0], 'message': r[1], 'status': r[2],"
+        "'approval_id': r[3], 'content': r[4], 'error': r[5],"
+        "'created_at': r[6], 'updated_at': r[7]} for r in rs]"
+    )(rows)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SSE events
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def persist_append_event(conn: PythonObject, frame: String) raises:
+    """Append one already-formatted SSE frame to the event history."""
+    var sql = "INSERT INTO agent_events (event, created_at) VALUES (?, ?)"
+    var params = Python.list()
+    params.append(PythonObject(frame))
+    params.append(PythonObject(_now_iso()))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_load_events(conn: PythonObject) raises -> PythonObject:
+    """Return all persisted event frames in publish order (list of str)."""
+    var sql = "SELECT event FROM agent_events ORDER BY seq"
+    var cursor = conn.execute(sql, Python.list())
+    var rows = cursor.fetchall()
+    return Python.evaluate("lambda rs: [r[0] for r in rs]")(rows)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Pipeline runs
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _pipeline_run_cols() -> String:
+    """Column list for the agent_pipeline_runs table (SQL snippet)."""
+    return "run_id, name, input, status, output, error, created_at, updated_at"
+
+
+def _pipeline_run_row_to_dict(row: PythonObject) raises -> PythonObject:
+    """Convert one pipeline-run tuple row to a dict (or Python None)."""
+    return Python.evaluate(
+        "lambda r: None if r is None else {"
+        "'run_id': r[0], 'name': r[1], 'input': r[2], 'status': r[3],"
+        "'output': r[4], 'error': r[5],"
+        "'created_at': r[6], 'updated_at': r[7]}"
+    )(row)
+
+
+def persist_save_pipeline_run(
+    conn: PythonObject,
+    run_id: String,
+    name: String,
+    input: String,
+    created_at: String,
+) raises:
+    """Insert a new pipeline run in ``running`` state."""
+    var sql = (
+        "INSERT INTO agent_pipeline_runs (run_id, name, input, status, "
+        "output, error, created_at, updated_at) VALUES (?, ?, ?, 'running', "
+        "'', '', ?, ?)"
+    )
+    var params = Python.list()
+    params.append(PythonObject(run_id))
+    params.append(PythonObject(name))
+    params.append(PythonObject(input))
+    params.append(PythonObject(created_at))
+    params.append(PythonObject(created_at))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_update_pipeline_run(
+    conn: PythonObject,
+    run_id: String,
+    status: String,
+    output: String,
+    error: String,
+    updated_at: String,
+) raises:
+    """Update a pipeline run's terminal state (completed / failed)."""
+    var sql = (
+        "UPDATE agent_pipeline_runs SET status = ?, output = ?, error = ?, "
+        "updated_at = ? WHERE run_id = ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(status))
+    params.append(PythonObject(output))
+    params.append(PythonObject(error))
+    params.append(PythonObject(updated_at))
+    params.append(PythonObject(run_id))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_load_pipeline_run(
+    conn: PythonObject, run_id: String
+) raises -> PythonObject:
+    """Return one pipeline run as a dict, or Python None if unknown."""
+    var sql = (
+        "SELECT " + _pipeline_run_cols()
+        + " FROM agent_pipeline_runs WHERE run_id = ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(run_id))
+    var cursor = conn.execute(sql, _params(params))
+    var row = cursor.fetchone()
+    return _pipeline_run_row_to_dict(row)
+
+
+def persist_list_pipeline_runs(
+    conn: PythonObject, name: String, limit: Int
+) raises -> PythonObject:
+    """Return up to *limit* runs of pipeline *name*, newest first."""
+    var sql = (
+        "SELECT " + _pipeline_run_cols()
+        + " FROM agent_pipeline_runs WHERE name = ? "
+        + "ORDER BY created_at DESC LIMIT ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(name))
+    params.append(PythonObject(String(limit)))
+    var cursor = conn.execute(sql, _params(params))
+    var rows = cursor.fetchall()
+    return Python.evaluate(
+        "lambda rs: [{'run_id': r[0], 'name': r[1], 'input': r[2],"
+        "'status': r[3], 'output': r[4], 'error': r[5],"
+        "'created_at': r[6], 'updated_at': r[7]} for r in rs]"
+    )(rows)

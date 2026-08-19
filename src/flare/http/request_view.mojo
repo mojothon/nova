@@ -208,7 +208,7 @@ struct RequestView[origin: Origin](Movable):
         if self.body_len > 0:
             unsafe_memcpy(
                 dest=body_owned.unsafe_ptr(),
-                src=self.buf.unsafe_ptr() + self.body_start,
+                src=self.buf.unsafe_ptr().unsafe_offset(self.body_start),
                 count=self.body_len,
             )
         var url_owned = String(

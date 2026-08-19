@@ -440,7 +440,7 @@ struct Request(Movable):
             return 0
         var result = 0
         for i in range(cl.byte_length()):
-            var c = Int(cl.unsafe_ptr()[i])
+            var c = Int(cl.unsafe_ptr().unsafe_offset(i)[])
             if c < 48 or c > 57:
                 break
             result = result * 10 + (c - 48)
@@ -511,7 +511,7 @@ struct Request(Movable):
             return False
         var lower = String(capacity=conn.byte_length())
         for i in range(conn.byte_length()):
-            var c = conn.unsafe_ptr()[i]
+            var c = conn.unsafe_ptr().unsafe_offset(i)[]
             if c >= 65 and c <= 90:
                 lower += chr(Int(c) + 32)
             else:

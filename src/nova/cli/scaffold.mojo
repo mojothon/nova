@@ -1,0 +1,324 @@
+"""Scaffold commands: ``create`` and ``make:model``.
+
+Uses Python interop for filesystem operations since Mojo 1.0b2
+file-IO is still limited.
+"""
+
+from std.python import Python, PythonObject
+
+
+# ── create myapp ───────────────────────────────────────────────────────
+
+
+def create_project(name: String) raises:
+    """Scaffold a new Nova project in ``./<name>/``.
+
+    Creates:
+        <name>/
+            pixi.toml
+            src/
+                main.mojo
+                app/
+                    __init__.mojo
+                    models.mojo
+                    controllers/
+                        __init__.mojo
+    """
+    var pathlib = Python.import_module("pathlib")
+    var root = pathlib.Path(name)
+
+    if root.exists().__bool__():
+        print("Error: directory '" + name + "' already exists.")
+        return
+
+    print("Creating Nova project: " + name + " ...")
+    root.mkdir(parents=True)
+    var src_dir = pathlib.Path(name + "/src")
+    src_dir.mkdir(parents=True)
+    var app_dir = pathlib.Path(name + "/src/app")
+    app_dir.mkdir(parents=True)
+    var ctrl_dir = pathlib.Path(name + "/src/app/controllers")
+    ctrl_dir.mkdir(parents=True)
+
+    _py_write(name + "/pixi.toml", _tmpl_replace(_PIXI_TEMPLATE, name))
+    _py_write(name + "/src/__init__.mojo", "")
+    _py_write(name + "/src/main.mojo", _MAIN_TEMPLATE)
+    _py_write(name + "/src/app/__init__.mojo", "")
+    _py_write(name + "/src/app/controllers/__init__.mojo", "")
+    _py_write(name + "/src/app/models.mojo", _MODELS_TEMPLATE)
+
+    print("")
+    print("Project created! Next steps:")
+    print("  cd " + name)
+    print("  pixi install")
+    print("  nova run --reload")
+
+
+# ── make:model Name field:Type ... ─────────────────────────────────────
+
+
+def make_model(args: List[String]) raises:
+    """Generate a ``NovaModel`` struct from CLI arguments.
+
+    Usage: ``nova make:model User name:String email:String role:String``
+
+    Parses ``Name fieldName:Type ...`` and writes a model snippet.
+    The generated code is placed in ``src/app/<name>_model.mojo``.
+    """
+    if len(args) < 1:
+        print("Usage: nova make:model <ModelName> [field:Type ...]")
+        print("Example: nova make:model User name:String email:String")
+        return
+
+    var name = args[0]
+    var table = _to_snake(name) + "s"
+
+    # Parse fields using Python lists (Mojo tuples can't be PythonObject)
+    var py_builtins = Python.import_module("builtins")
+    var fields = Python.list()  # list of Python lists [fname, ftype]
+
+    for i in range(1, len(args)):
+        var raw = args[i]
+        var entry = Python.list()
+        var colon = raw.byte_length()
+        for j in range(raw.byte_length()):
+            if raw[byte=j] == ":":
+                colon = j
+                break
+        if colon < raw.byte_length():
+            var fname = raw[byte=0:colon]
+            var ftype = raw[byte=colon + 1 : raw.byte_length()]
+            entry.append(fname)
+            entry.append(ftype)
+        else:
+            entry.append(raw)
+            entry.append("String")
+        fields.append(entry)
+
+    var code = _generate_model_code(name, table, fields, py_builtins)
+
+    var pathlib = Python.import_module("pathlib")
+    var out_dir = pathlib.Path("src/app")
+    if not out_dir.exists().__bool__():
+        out_dir.mkdir(parents=True)
+
+    var out_path = "src/app/" + _to_snake(name) + "_model.mojo"
+    _py_write(out_path, code)
+
+    print("Model created: " + out_path)
+    print("")
+    print("Don't forget to:")
+    print("  1. Import in src/app/__init__.mojo")
+    print("  2. Register: engine.create_table[" + name + "]()")
+
+
+# ── Model code generation ──────────────────────────────────────────────
+
+
+def _generate_model_code(
+    name: String, table: String, fields: PythonObject, py: PythonObject
+) raises -> String:
+    """Generate a complete ``NovaModel`` struct Mojo source file."""
+    var lines = Python.list()
+
+    lines.append('"""Auto-generated model: ' + name + ' — table ``' + table + '``.')
+    lines.append('')
+    lines.append('"""')
+    lines.append('')
+    lines.append('from std.python import Python, PythonObject')
+    lines.append('from nova.orm import NovaModel')
+    lines.append('')
+    lines.append('')
+    lines.append('struct ' + name + '(NovaModel):')
+    lines.append('    """ORM model mapping to ``' + table + '`` table."""')
+    lines.append('')
+    lines.append('    var id: Int')
+
+    var flen = Int(py=py.len(fields))
+    for i in range(flen):
+        var entry = fields[i]
+        var fname = String(entry[0])
+        var ftype = String(entry[1])
+        lines.append('    var ' + fname + ': ' + ftype)
+
+    lines.append('')
+    lines.append('    def __init__(out self):')
+    lines.append('        self.id = 0')
+    for i in range(flen):
+        var entry = fields[i]
+        var fname = String(entry[0])
+        var ftype = String(entry[1])
+        if ftype == "String":
+            lines.append('        self.' + fname + ' = ""')
+        elif ftype == "Int":
+            lines.append('        self.' + fname + ' = 0')
+        elif ftype == "Bool":
+            lines.append('        self.' + fname + ' = False')
+        elif ftype == "Float64" or ftype == "Float":
+            lines.append('        self.' + fname + ' = 0.0')
+        else:
+            lines.append('        self.' + fname + ' = ""')
+
+    lines.append('')
+    lines.append('    @staticmethod')
+    lines.append('    def table_name() -> String:')
+    lines.append('        return "' + table + '"')
+    lines.append('')
+    lines.append('    def values(self) raises -> PythonObject:')
+
+    # Docstring
+    var col_note = '        """Columns: ``'
+    for i in range(flen):
+        col_note += String(fields[i][0])
+        if i < flen - 1:
+            col_note += '``, ``'
+    col_note += '``."""'
+    lines.append(col_note)
+
+    lines.append('        var v = Python.list()')
+    for i in range(flen):
+        lines.append('        _ = v.append(self.' + String(fields[i][0]) + ')')
+    lines.append('        return v')
+
+    lines.append('')
+    lines.append('    @staticmethod')
+    lines.append('    def columns() raises -> PythonObject:')
+    lines.append('        var v = Python.list()')
+    for i in range(flen):
+        lines.append('        _ = v.append("' + String(fields[i][0]) + '")')
+    lines.append('        return v')
+
+    return String(Python.evaluate('"\\n".join')(lines))
+
+
+# ── Helpers ────────────────────────────────────────────────────────────
+
+
+def _to_snake(name: String) raises -> String:
+    """Convert CamelCase to snake_case via Python re.sub (e.g. ``BlogPost`` → ``blog_post``)."""
+    var re = Python.import_module("re")
+    var result = re.sub(r"(?<!^)(?=[A-Z])", "_", name)
+    return String(result.lower())
+
+
+def _py_write(path: String, content: String) raises:
+    """Write a file via Python open()."""
+    var _open = Python.evaluate("lambda p, m: open(p, m)")
+    var f = _open(path, "w")
+    f.write(content)
+    f.close()
+
+
+def _tmpl_replace(template: StringLiteral, name: String) raises -> String:
+    """Replace ``%NAME%`` placeholder using Python string replace."""
+    var result = Python.evaluate(
+        "lambda t, n: t.replace('%NAME%', n)"
+    )(template, name)
+    return String(result)
+
+
+# ── Templates ──────────────────────────────────────────────────────────
+
+
+comptime _PIXI_TEMPLATE = """[project]
+name = "%NAME%"
+version = "0.1.0"
+description = "Nova web application"
+channels = ["conda-forge", "https://conda.modular.com/max"]
+
+[tasks]
+mojo = "mojo run -I src src/main.mojo"
+build = "mojo build src/main.mojo -o server"
+serve = "./server"
+
+[dependencies]
+python = ">=3.10"
+mojo = {version = ">=24.5", channel = "https://conda.modular.com/max"}
+"""
+
+comptime _MAIN_TEMPLATE = '''"""%NAME% application entry point.
+
+Run::
+
+    pixi run mojo
+    nova run --reload
+"""
+
+from std.python import Python
+from nova import Nova
+from nova.http import HTTPMethod
+from app.models import User
+
+
+def main() raises:
+    var app = Nova()
+
+    # ── Routes ──────────────────────────────────────
+
+    def index():
+        return {"message": "Welcome to %NAME%!"}
+
+    app.get("/", index)
+
+    # ── Start ────────────────────────────────────────
+    app.run("127.0.0.1", 8080)
+'''
+
+comptime _MODELS_TEMPLATE = '''"""Application models for %NAME%.
+
+Add your models here::
+
+    struct Post(NovaModel):
+        var id: Int
+        var title: String
+        var body: String
+
+        @staticmethod
+        def table_name() -> String:
+            return "posts"
+
+        def values(self) raises -> PythonObject:
+            var v = Python.list()
+            _ = v.append(self.title)
+            _ = v.append(self.body)
+            return v
+
+        @staticmethod
+        def columns() raises -> PythonObject:
+            var v = Python.list()
+            _ = v.append("title")
+            _ = v.append("body")
+            return v
+"""
+
+from std.python import Python, PythonObject
+from nova.orm import NovaModel
+
+
+struct User(NovaModel):
+    var id: Int
+    var name: String
+    var email: String
+
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.email = ""
+
+    @staticmethod
+    def table_name() -> String:
+        return "users"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.name)
+        _ = v.append(self.email)
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("name")
+        _ = v.append("email")
+        return v
+'''

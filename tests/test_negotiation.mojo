@@ -100,7 +100,7 @@ def test_html_with_spaces() raises:
 
 
 def test_negotiate_response_json() raises:
-    """negotiate_response with JSON accept → JSON Content-Type."""
+    """Negotiate_response with JSON accept → JSON Content-Type."""
     var resp = negotiate_response(
         "application/json",
         json_data='{"msg":"hello"}',
@@ -113,7 +113,7 @@ def test_negotiate_response_json() raises:
 
 
 def test_negotiate_response_html() raises:
-    """negotiate_response with HTML accept → HTML Content-Type."""
+    """Negotiate_response with HTML accept → HTML Content-Type."""
     var resp = negotiate_response(
         "text/html",
         json_data='{"msg":"hello"}',
@@ -126,7 +126,7 @@ def test_negotiate_response_html() raises:
 
 
 def test_negotiate_response_text() raises:
-    """negotiate_response with text/plain accept → text/plain Content-Type."""
+    """Negotiate_response with text/plain accept → text/plain Content-Type."""
     var resp = negotiate_response(
         "text/plain",
         json_data='{"msg":"hello"}',

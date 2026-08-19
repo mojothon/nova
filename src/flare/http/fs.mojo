@@ -67,7 +67,7 @@ def _cstr(path: String) -> List[UInt8]:
     return buf^
 
 
-def _fs_open_rdonly(lib: OwnedDLHandle, path: String) -> Int:
+def _fs_open_rdonly(lib: OwnedDLHandle, path: String) raises -> Int:
     var fn_open = lib.get_function[c_int](
         "flare_fs_open_rdonly"
     )
@@ -78,7 +78,7 @@ def _fs_open_rdonly(lib: OwnedDLHandle, path: String) -> Int:
     return rc
 
 
-def _fs_close(lib: OwnedDLHandle, fd: Int):
+def _fs_close(lib: OwnedDLHandle, fd: Int) raises:
     var fn_close = lib.get_function[c_int](
         "flare_fs_close"
     )
@@ -87,12 +87,12 @@ def _fs_close(lib: OwnedDLHandle, fd: Int):
 
 def _fs_pread(
     lib: OwnedDLHandle, fd: Int, buf_addr: Int, n: Int, offset: Int
-) -> Int:
+) raises -> Int:
     var fn_read = lib.get_function[Int64]("flare_fs_pread")
     return Int(fn_read(c_int(fd), buf_addr, n, Int64(offset)))
 
 
-def _fs_size(lib: OwnedDLHandle, path: String) -> Int:
+def _fs_size(lib: OwnedDLHandle, path: String) raises -> Int:
     var fn_size = lib.get_function[Int64](
         "flare_fs_size"
     )

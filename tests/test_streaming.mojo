@@ -44,7 +44,7 @@ def _bytes_to_str(bytes: List[UInt8]) raises -> String:
     var s = String(capacity=len(bytes) + 1)
     var p = bytes.unsafe_ptr()
     for i in range(len(bytes)):
-        s += chr(Int(p[i]))
+        s += chr(Int(p.unsafe_offset(i)[]))
     return s^
 
 

@@ -214,7 +214,7 @@ def test_server_register_tool() raises:
 
 
 def test_mcp_integration_initialize() raises:
-    """initialize request returns server info + capabilities."""
+    """Initialize request returns server info + capabilities."""
     var caps = McpServerCapabilities(tools=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
@@ -245,7 +245,7 @@ def test_mcp_integration_initialize() raises:
 
 
 def test_mcp_integration_tools_list() raises:
-    """tools/list returns registered tools."""
+    """Tools/list returns registered tools."""
     var caps = McpServerCapabilities(tools=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
@@ -272,7 +272,7 @@ def test_mcp_integration_tools_list() raises:
 
 
 def test_mcp_integration_tools_call() raises:
-    """tools/call invokes the handler and returns result."""
+    """Tools/call invokes the handler and returns result."""
     var caps = McpServerCapabilities(tools=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
@@ -306,7 +306,7 @@ def test_mcp_integration_tools_call() raises:
 
 
 def test_mcp_integration_ping() raises:
-    """ping returns empty object."""
+    """Ping returns empty object."""
     var caps = McpServerCapabilities()
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     mcp_init_server(server^)
@@ -361,7 +361,7 @@ def _resource_server(handler: PythonObject) raises -> McpServer:
 
 
 def test_mcp_integration_resources_list() raises:
-    """resources/list returns registered resources."""
+    """Resources/list returns registered resources."""
     var server = _resource_server(
         Python.evaluate("lambda params: [{'uri': 'file:///readme', 'mimeType': 'text/plain', 'text': 'hello resource'}]")
     )
@@ -386,7 +386,7 @@ def test_mcp_integration_resources_list() raises:
 
 
 def test_mcp_integration_resources_read() raises:
-    """resources/read dispatches to the handler for the requested uri."""
+    """Resources/read dispatches to the handler for the requested uri."""
     var server = _resource_server(
         Python.evaluate("lambda params: [{'uri': 'file:///readme', 'mimeType': 'text/plain', 'text': 'hello resource'}]")
     )
@@ -428,7 +428,7 @@ def _prompt_server(handler: PythonObject) raises -> McpServer:
 
 
 def test_mcp_integration_prompts_list() raises:
-    """prompts/list returns registered prompts."""
+    """Prompts/list returns registered prompts."""
     var server = _prompt_server(
         Python.evaluate("lambda params: [{'role': 'user', 'content': {'type': 'text', 'text': 'Hello ' + params.get('name', 'there')}}]")
     )
@@ -453,7 +453,7 @@ def test_mcp_integration_prompts_list() raises:
 
 
 def test_mcp_integration_prompts_get() raises:
-    """prompts/get dispatches to the handler and returns messages."""
+    """Prompts/get dispatches to the handler and returns messages."""
     var server = _prompt_server(
         Python.evaluate(
             "lambda params: [{'role': 'user', 'content': {'type': 'text', 'text': 'Hello ' + params.get('arguments', {}).get('name', 'there')}}]"
@@ -564,7 +564,7 @@ def test_mcp_tool_timeout() raises:
 
 
 def test_build_text_content() raises:
-    """build_text_content creates valid MCP content block."""
+    """Build_text_content creates valid MCP content block."""
     var block = build_text_content("Hello")
     assert_true(block.is_object(), "should be an object")
     assert_true(block["type"].string_value() == "text", "type should be text")
@@ -572,7 +572,7 @@ def test_build_text_content() raises:
 
 
 def test_build_tool_result() raises:
-    """build_tool_result wraps content with isError support."""
+    """Build_tool_result wraps content with isError support."""
     var content = _new_array()
     content.append(build_text_content("OK"))
 
@@ -715,7 +715,7 @@ def test_builtin_http_handler() raises:
 
 
 def test_mcp_integration_builtin_resources() raises:
-    """register_builtin_resources serves list + prefix-resolved reads."""
+    """Register_builtin_resources serves list + prefix-resolved reads."""
     var f = "/tmp/nova_mcp_integration.txt"
     var db = "/tmp/nova_mcp_integration.db"
     _rm_file(f)

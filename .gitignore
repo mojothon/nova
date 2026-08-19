@@ -176,10 +176,14 @@ output
 
 .vscode/*
 
+# Mojo/pixi build artifacts
 output/*
 
-packages
-
+# packages 仅忽略编译产物 .so,保留 Python 源码(mojo_bcrypt)供 CI/测试使用
+packages/*
+!packages/mojo-bcrypt/
+packages/mojo-bcrypt/*.so
+packages/mojo-bcrypt/**/*.so
 
 # .env files
 .env
@@ -188,8 +192,13 @@ packages
 .env.test.local
 .env.production.local
 
-nova
-nova.db
-nova.db-shm
-nova.db-wal
+# 根目录编译产物二进制(锚定根,避免误伤 src/nova/ 源码包)
+/nova
+/nova.db
+/nova.db-shm
+/nova.db-wal
+
+# 本地调试遗留(不入库)
+tests/nova
+tests/probe_agent_compile.mojo
 

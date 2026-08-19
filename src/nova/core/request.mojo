@@ -1,0 +1,291 @@
+"""Nova Layer 4: Request wrapper.
+
+Wraps flare's ``Request`` and adds path-param extraction, query-string
+parsing, form/multipart parsing, and cookie access so that handlers
+receive a single ``NovaRequest`` with all request data already resolved.
+"""
+
+from std.python import Python, PythonObject
+from flare.http import Request, FormData, parse_form_urlencoded
+from flare.http import MultipartForm, MultipartPart, parse_multipart_form_data
+from flare.http import Cookie, CookieJar, parse_cookie_header
+from json.prelude import loads, Value
+from std.collections import Dict, List, Optional
+
+
+struct NovaRequest(Movable):
+    """Nova request: copies key fields from flare ``Request`` + route params.
+
+    ``Movable`` but NOT ``Copyable`` — avoids accidental deep copies of
+    the body bytes and ``Dict`` fields.
+    """
+    var method: String
+    var url: String
+    var body: List[UInt8]
+    """Raw request body bytes. Same type as ``flare.http.Request.body``."""
+    var path_params: Dict[String, String]
+    var query_params: Dict[String, String]
+    var headers: Dict[String, String]
+    """Copied request headers. Populated by middleware, not from flare
+    ``HeaderMap`` (which has no public iteration API)."""
+    var state: Dict[String, String]
+    """Request-scoped context bag for middleware-to-handler data flow."""
+    var di: PythonObject
+    """Dependency injection scope — Python dict ``{key: value}``.
+    Populated by DI middleware before the handler runs.  Use typed
+    helpers like ``di_get_engine()`` to extract values."""
+    var di_overrides: PythonObject
+    """Request-level DI overrides — Python dict ``{key: value}``.
+    Populated by user middlewares before ``di_middleware`` runs.
+    Each key-value pair overwrites the corresponding entry in
+    ``req.di`` after scope resolution but before the handler.
+    Use ``req.di_override(key, value)`` to register overrides."""
+    var _cookie_header: String
+    """Cached ``Cookie`` request header for lazy cookie parsing."""
+
+    def __init__(
+        out self, req: Request, var path_params: Dict[String, String]
+    ) raises:
+        self.method = req.method
+        self.url = req.url
+        self.body = req.body.copy()
+        self.path_params = path_params^
+        self.query_params = Dict[String, String]()
+        self.headers = Dict[String, String]()
+        self.state = Dict[String, String]()
+        self.di = Python.dict()
+        self.di_overrides = Python.dict()
+        self._cookie_header = ""
+
+        self._parse_query()
+
+        # Copy commonly-used request headers into the Nova dict.
+        # HeaderMap has no public iteration API, so each known key is
+        # probed individually. TestClient and middleware depend on these
+        # being available via req.header().
+        # (Order kept to minimise diff — add new names after Cookie.)
+        var auth = req.headers.get("Authorization")
+        if auth != "":
+            self.headers["Authorization"] = auth
+
+        var ct = req.headers.get("Content-Type")
+        if ct != "":
+            self.headers["Content-Type"] = ct
+
+        var cookie_hdr = req.headers.get("Cookie")
+        if cookie_hdr != "":
+            self._cookie_header = cookie_hdr
+
+        # Extended headers for TestClient / debugging convenience.
+        self._grab_header(req, "Accept")
+        self._grab_header(req, "User-Agent")
+        self._grab_header(req, "X-Request-ID")
+        self._grab_header(req, "X-Request-Id")
+        self._grab_header(req, "Origin")
+        self._grab_header(req, "Referer")
+        self._grab_header(req, "Content-Length")
+        self._grab_header(req, "Content-Type")
+        self._grab_header(req, "Authorization")
+        self._grab_header(req, "Host")
+        # CORS preflight headers
+        self._grab_header(req, "Access-Control-Request-Method")
+        self._grab_header(req, "Access-Control-Request-Headers")
+        # Compression negotiation header
+        self._grab_header(req, "Accept-Encoding")
+        # Distributed tracing headers (W3C TraceContext — traceparent and
+        # tracestate; case-insensitive on the Flare side; stored lowercase so
+        # req.header("traceparent") / req.header("tracestate") hits).
+        self._grab_header(req, "traceparent")
+        self._grab_header(req, "tracestate")
+
+    def _grab_header(mut self, req: Request, name: String):
+        """Copy a single header from a Flare ``Request`` into
+        ``self.headers`` if present (no-op when absent).
+        Key is stored in original casing from the function argument."""
+        var val = req.headers.get(name)
+        if val != "":
+            self.headers[name] = val
+    
+    def _parse_query(mut self) raises:
+        """解析 URL 中的 Query String (如 ?key=value&name=nova)."""
+        var qmark = self.url.find("?")
+        if qmark == -1:
+            return
+            
+        # 截取 ? 之后的部分
+        var query_str = self.url[byte=qmark+1:self.url.byte_length()]
+        var pairs = query_str.split("&")
+        
+        for i in range(len(pairs)):
+            var pair = pairs[i]
+            if pair.byte_length() == 0:
+                continue
+                
+            var eq = pair.find("=")
+            if eq != -1:
+                var key = pair[byte=0:eq]
+                var val = pair[byte=eq+1:pair.byte_length()]
+                self.query_params[String(key)] = String(val)
+            else:
+                # 处理只有 key 没有 value 的情况，如 ?debug
+                self.query_params[String(pair)] = ""
+
+    def param(self, key: String) -> String:
+        """
+        获取路由路径中的动态参数.
+        例如路由为 /users/{id}，请求为 /users/123，则 req.param("id") 返回 "123".
+        如果参数不存在，返回空字符串.
+        """
+        var opt_val = self.path_params.find(key)
+        if opt_val:
+            return opt_val.value()
+        return ""
+    
+    def query(self, key: String) -> String:
+        """
+        获取 URL 查询参数.
+        例如请求为 /users?role=admin，则 req.query("role") 返回 "admin".
+        如果参数不存在，返回空字符串.
+        """
+        var opt_val = self.query_params.find(key)
+        if opt_val:
+            return opt_val.value()
+        return ""
+        
+    def query_opt(self, key: String) -> Optional[String]:
+        var opt_val = self.query_params.find(key)
+        if opt_val:
+            return opt_val.value()
+        return None
+
+    def body_text(self) raises -> String:
+        """Return body bytes as an ASCII-safe String.
+
+        NUL and non-ASCII bytes are replaced with ``?``, keeping one
+        output character per input byte — safe for logging, echoing,
+        and byte-position arithmetic.  Uses the same pattern as
+        flare's internal ``_bytes_to_str``.
+        """
+        var s = String(capacity=len(self.body) + 1)
+        for b in self.body:
+            var c = Int(b)
+            if c == 0 or c >= 128:
+                s += "?"
+            else:
+                s += chr(c)
+        return s^
+    
+    def header(self, key: String, default: String = "") -> String:
+        """获取 HTTP 请求头 (case-insensitive)."""
+        # Try exact match first
+        var opt_val = self.headers.find(key)
+        if opt_val:
+            return opt_val.value()
+        # Fallback: try lowercased key
+        var lower_key = key.lower()
+        if lower_key != key:
+            var opt_val2 = self.headers.find(lower_key)
+            if opt_val2:
+                return opt_val2.value()
+        return default
+    
+    def json(self) raises -> Value:
+        """Parses the request body into a high-performance JSON Value."""
+        return loads(self.body_text())
+
+    # ── Content-Type & Form/Multipart ─────────────────────────────────
+
+    def content_type(self) -> String:
+        """Return the ``Content-Type`` header value, or ``""`` if absent."""
+        return self.header("Content-Type")
+
+    def form(self) raises -> FormData:
+        """Parse ``application/x-www-form-urlencoded`` request body.
+
+        Returns a ``FormData`` multimap.  The body is decoded via
+        ``body_text()`` (ASCII-safe), then parsed per the WHATWG
+        application/x-www-form-urlencoded algorithm.
+
+        Returns:
+            ``FormData`` with decoded name-value pairs in insertion order.
+
+        Raises:
+            ``Error`` if a percent-escape is malformed.
+        """
+        return parse_form_urlencoded(self.body_text())
+
+    def multipart(self) raises -> MultipartForm:
+        """Parse ``multipart/form-data`` request body.
+
+        Extracts the boundary from the ``Content-Type`` header and
+        decodes all parts (text fields and file uploads).
+
+        Returns:
+            ``MultipartForm`` containing all parts in receive order.
+
+        Raises:
+            ``Error`` if the boundary is missing or the body is malformed.
+        """
+        var ct = self.content_type()
+        if ct == "":
+            raise Error("multipart: missing Content-Type header")
+        return parse_multipart_form_data(self.body, ct)
+
+    # ── Cookie access ────────────────────────────────────────────────
+
+    def cookies(self) raises -> CookieJar:
+        """Parse the ``Cookie`` request header into a ``CookieJar``.
+
+        Returns an empty ``CookieJar`` when no ``Cookie`` header is
+        present.
+        """
+        if self._cookie_header == "":
+            return CookieJar()
+        var cookie_list = parse_cookie_header(self._cookie_header)
+        var jar = CookieJar()
+        for i in range(len(cookie_list)):
+            jar.set(cookie_list[i].copy())
+        return jar^
+
+    def cookie(self, name: String) raises -> String:
+        """Return the value of the cookie named ``name``, or ``""`` if absent.
+
+        Shorthand for ``req.cookies().get(name)``.
+        """
+        return self.cookies().get(name)
+
+    def cookie_opt(self, name: String) raises -> Optional[String]:
+        """Return ``Some(value)`` if cookie ``name`` exists, else ``None``."""
+        var jar = self.cookies()
+        var v = jar.get(name)
+        if v != "":
+            return Optional[String](v)
+        return Optional[String]()
+
+    # ── DI overrides ────────────────────────────────────────────────
+
+    def di_override(mut self, key: String, value: PythonObject) raises:
+        """Register a request-level DI override.
+
+        Overrides the ``key`` entry in ``req.di`` with *value* after
+        scope resolution but before the route handler executes.
+        Must be called from a middleware that runs **before**
+        ``di_middleware`` in the registration order.
+
+        Args:
+            key: Dependency key (e.g. ``"db"``, ``"config"``).
+            value: Replacement Python object.
+
+        Usage in a test/hook middleware::
+
+            def test_mw(var req, pipeline) raises -> Response:
+                # Override the database with an in-memory mock
+                var mock = _make_mock_db()
+                req.di_override("db", mock)
+                return pipeline.next(req^)
+
+            # Register BEFORE di_middleware
+            app.add_middleware(MiddlewareHandler(test_mw))
+        """
+        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
+        _ = _set(self.di_overrides, PythonObject(key), value)
