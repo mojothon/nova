@@ -1,0 +1,364 @@
+"""Unit tests for Nova LLM provider types.
+
+Validates:
+- Message construction (system/user/assistant) and to_dict()
+- ChatRequest construction and to_dict()
+- ChatResponse.from_openai() parsing
+- StreamChunk.from_openai_chunk() parsing
+- OpenAIProvider construction (native HTTP — no openai package needed)
+
+Note: Provider construction is offline; live API round-trips live in
+``tests/test_llm_openai_e2e.mojo`` (mock server) and
+``tests/test_llm_anthropic.mojo``.
+"""
+
+from std.collections import List
+from std.python import Python, PythonObject
+
+from nova.llm.types import (
+    Message, ChatRequest, ChatResponse, StreamChunk,
+)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _make_py_dict() raises -> PythonObject:
+    """Create an empty Python dict."""
+    return Python.dict()
+
+
+def _make_py_list() raises -> PythonObject:
+    """Create an empty Python list."""
+    return Python.list()
+
+
+def _setitem(d: PythonObject, key: String, value: PythonObject) raises:
+    """Set a key-value pair on a Python dict."""
+    _ = d.__setitem__(key, value=value)
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 1: Message types
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_message_system() raises:
+    """Message.system() creates a system message."""
+    var msg = Message.system("You are helpful")
+    assert_true(msg.role == "system", "role should be system")
+    assert_true(msg.content == "You are helpful", "content should match")
+
+
+def test_message_user() raises:
+    """Message.user() creates a user message."""
+    var msg = Message.user("Hello")
+    assert_true(msg.role == "user", "role should be user")
+    assert_true(msg.content == "Hello", "content should match")
+
+
+def test_message_assistant() raises:
+    """Message.assistant() creates an assistant message."""
+    var msg = Message.assistant("Hi there")
+    assert_true(msg.role == "assistant", "role should be assistant")
+
+
+def test_message_to_dict() raises:
+    """To_dict() produces a Python dict with role+content."""
+    var msg = Message.system("Instructions")
+    var d = msg.to_dict()
+    var role = String(d["role"])
+    assert_true(role == "system", "dict role should be system")
+    var content = String(d["content"])
+    assert_true(content == "Instructions", "dict content should match")
+
+
+def test_message_with_name() raises:
+    """Message with optional name field."""
+    var msg = Message(role="user", content="Hi", name="Alice")
+    assert_true(msg.name == "Alice", "name should be set")
+    var d = msg.to_dict()
+    var name = String(d["name"])
+    assert_true(name == "Alice", "dict name should match")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 2: ChatRequest
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_chat_request_basic() raises:
+    """ChatRequest with messages produces valid dict."""
+    var msgs = List[Message]()
+    msgs.append(Message.system("S"))
+    msgs.append(Message.user("U"))
+
+    var req = ChatRequest(model="gpt-4o", messages=msgs, stream=False)
+    var d = req.to_dict()
+    assert_true(String(d["model"]) == "gpt-4o", "model should match")
+    var is_stream = Int(py=Python.evaluate("lambda v: int(v)")(d["stream"]))
+    assert_true(is_stream == 0, "stream should be false")
+
+
+def test_chat_request_stream() raises:
+    """ChatRequest stream=True."""
+    var req = ChatRequest(stream=True, temperature=0.0)
+    var d = req.to_dict()
+    var is_stream = Int(py=Python.evaluate("lambda v: int(v)")(d["stream"]))
+    assert_true(is_stream == 1, "stream should be true")
+    var temp = Float64(py=Python.evaluate("lambda v: float(v)")(d["temperature"]))
+    assert_true(temp == 0.0, "temperature should be 0")
+
+
+def test_chat_request_defaults() raises:
+    """ChatRequest defaults."""
+    var req = ChatRequest()
+    assert_true(req.model == "gpt-4o", "default model gpt-4o")
+    assert_true(req.temperature == 0.7, "default temperature 0.7")
+    assert_true(req.max_tokens == 4096, "default max_tokens 4096")
+    assert_true(req.stream, "default stream True")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 3: ChatResponse.from_openai
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_chat_response_from_openai() raises:
+    """Parse a realistic OpenAI response dict."""
+    var msg = _make_py_dict()
+    _setitem(msg, "role", PythonObject("assistant"))
+    _setitem(msg, "content", PythonObject("Hello!"))
+
+    var choice = _make_py_dict()
+    _setitem(choice, "index", PythonObject(0))
+    _setitem(choice, "message", msg)
+    _setitem(choice, "finish_reason", PythonObject("stop"))
+
+    var usage = _make_py_dict()
+    _setitem(usage, "prompt_tokens", PythonObject(10))
+    _setitem(usage, "completion_tokens", PythonObject(5))
+    _setitem(usage, "total_tokens", PythonObject(15))
+
+    var choices_list = _make_py_list()
+    _ = choices_list.append(choice)
+
+    var response = _make_py_dict()
+    _setitem(response, "model", PythonObject("gpt-4o"))
+    _setitem(response, "choices", choices_list)
+    _setitem(response, "usage", usage)
+
+    var parsed = ChatResponse.from_openai(response)
+    assert_true(parsed.content == "Hello!", "content should match")
+    assert_true(parsed.model == "gpt-4o", "model should match")
+    assert_true(parsed.finish_reason == "stop", "finish_reason should be stop")
+    assert_true(parsed.prompt_tokens == 10, "prompt_tokens should be 10")
+    assert_true(parsed.completion_tokens == 5, "completion_tokens should be 5")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 4: StreamChunk.from_openai_chunk
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_stream_chunk_parse_content() raises:
+    """Parse an OpenAI streaming chunk with content delta."""
+    var delta = _make_py_dict()
+    _setitem(delta, "content", PythonObject("Hello"))
+
+    var choice = _make_py_dict()
+    _setitem(choice, "index", PythonObject(0))
+    _setitem(choice, "delta", delta)
+    _setitem(choice, "finish_reason", PythonObject(""))
+
+    var choices_list = _make_py_list()
+    _ = choices_list.append(choice)
+
+    var chunk = _make_py_dict()
+    _setitem(chunk, "id", PythonObject("chatcmpl-123"))
+    _setitem(chunk, "choices", choices_list)
+
+    var parsed = StreamChunk.from_openai_chunk(chunk)
+    assert_true(parsed is not None, "should parse successfully")
+    var s = parsed.value().copy()
+    assert_true(s.content == "Hello", "content should be Hello")
+    assert_true(s.finish_reason == "", "finish_reason should be empty")
+
+
+def test_stream_chunk_parse_final() raises:
+    """Parse final chunk with finish_reason."""
+    var delta = _make_py_dict()
+    _setitem(delta, "content", PythonObject(""))
+
+    var choice = _make_py_dict()
+    _setitem(choice, "index", PythonObject(0))
+    _setitem(choice, "delta", delta)
+    _setitem(choice, "finish_reason", PythonObject("stop"))
+
+    var choices_list = _make_py_list()
+    _ = choices_list.append(choice)
+
+    var chunk = _make_py_dict()
+    _setitem(chunk, "choices", choices_list)
+
+    var parsed = StreamChunk.from_openai_chunk(chunk)
+    assert_true(parsed is not None, "should parse final chunk")
+    var s = parsed.value().copy()
+    assert_true(s.content == "", "content should be empty")
+    assert_true(s.finish_reason == "stop", "finish_reason should be stop")
+
+
+def test_stream_chunk_parse_empty_choices() raises:
+    """Empty choices list returns None."""
+    var chunk = _make_py_dict()
+    _setitem(chunk, "choices", _make_py_list())
+    var parsed = StreamChunk.from_openai_chunk(chunk)
+    assert_true(parsed is None, "empty choices should return None")
+
+
+def test_stream_chunk_parse_no_content() raises:
+    """Chunk without content delta returns None."""
+    var delta = _make_py_dict()  # no "content" key
+
+    var choice = _make_py_dict()
+    _setitem(choice, "index", PythonObject(0))
+    _setitem(choice, "delta", delta)
+    _setitem(choice, "finish_reason", PythonObject(""))
+
+    var choices_list = _make_py_list()
+    _ = choices_list.append(choice)
+
+    var chunk = _make_py_dict()
+    _setitem(chunk, "choices", choices_list)
+
+    var parsed = StreamChunk.from_openai_chunk(chunk)
+    # Should return None since no content delta
+    assert_true(parsed is None, "no content should return None")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 5: Message sequence construction
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_message_sequence() raises:
+    """Build a full conversation sequence."""
+    var msgs = List[Message]()
+    msgs.append(Message.system("You are a translator"))
+    msgs.append(Message.user("Hello"))
+    msgs.append(Message.assistant("你好"))
+    msgs.append(Message.user("Thank you"))
+
+    assert_true(len(msgs) == 4, "should have 4 messages")
+    assert_true(msgs[0].role == "system", "first role system")
+    assert_true(msgs[1].role == "user", "second role user")
+    assert_true(msgs[2].role == "assistant", "third role assistant")
+    assert_true(msgs[3].content == "Thank you", "fourth content matches")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 6: OpenAIProvider construction (smoke test)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_openai_provider_construction() raises:
+    """OpenAIProvider constructs natively (no openai package required)."""
+    from nova.llm.provider import OpenAIProvider
+
+    # Construct with no API key (reads env var)
+    var provider = OpenAIProvider()
+    assert_true(provider.default_model == "gpt-4o", "default model gpt-4o")
+
+
+def test_openai_provider_custom() raises:
+    """OpenAIProvider with custom settings."""
+    from nova.llm.provider import OpenAIProvider
+
+    var provider = OpenAIProvider(
+        api_key="sk-test",
+        base_url="https://api.openai.com/v1",
+        default_model="gpt-3.5-turbo",
+    )
+    assert_true(provider.default_model == "gpt-3.5-turbo", "custom default model")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Runner
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def main() raises:
+    var total = 0
+    var passed = 0
+
+    var tests = List[String]()
+    tests.append("test_message_system")
+    tests.append("test_message_user")
+    tests.append("test_message_assistant")
+    tests.append("test_message_to_dict")
+    tests.append("test_message_with_name")
+    tests.append("test_chat_request_basic")
+    tests.append("test_chat_request_stream")
+    tests.append("test_chat_request_defaults")
+    tests.append("test_chat_response_from_openai")
+    tests.append("test_stream_chunk_parse_content")
+    tests.append("test_stream_chunk_parse_final")
+    tests.append("test_stream_chunk_parse_empty_choices")
+    tests.append("test_stream_chunk_parse_no_content")
+    tests.append("test_message_sequence")
+    tests.append("test_openai_provider_construction")
+    tests.append("test_openai_provider_custom")
+
+    for i in range(len(tests)):
+        var name = tests[i]
+        total += 1
+        try:
+            if name == "test_message_system":
+                test_message_system()
+            if name == "test_message_user":
+                test_message_user()
+            if name == "test_message_assistant":
+                test_message_assistant()
+            if name == "test_message_to_dict":
+                test_message_to_dict()
+            if name == "test_message_with_name":
+                test_message_with_name()
+            if name == "test_chat_request_basic":
+                test_chat_request_basic()
+            if name == "test_chat_request_stream":
+                test_chat_request_stream()
+            if name == "test_chat_request_defaults":
+                test_chat_request_defaults()
+            if name == "test_chat_response_from_openai":
+                test_chat_response_from_openai()
+            if name == "test_stream_chunk_parse_content":
+                test_stream_chunk_parse_content()
+            if name == "test_stream_chunk_parse_final":
+                test_stream_chunk_parse_final()
+            if name == "test_stream_chunk_parse_empty_choices":
+                test_stream_chunk_parse_empty_choices()
+            if name == "test_stream_chunk_parse_no_content":
+                test_stream_chunk_parse_no_content()
+            if name == "test_message_sequence":
+                test_message_sequence()
+            if name == "test_openai_provider_construction":
+                test_openai_provider_construction()
+            if name == "test_openai_provider_custom":
+                test_openai_provider_custom()
+            passed += 1
+            print("  PASS " + name)
+        except e:
+            print("  FAIL " + name + ": " + String(e))
+
+    print("")
+    print(String(passed) + "/" + String(total) + " tests passed")
+    if passed < total:
+        raise Error("Some tests FAILED")

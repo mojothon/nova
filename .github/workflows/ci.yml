@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: Compile application entry
+        run: pixi run mojo build -I src src/main.mojo -o /tmp/nova
+      - name: Compile representative tests
+        run: |
+          pixi run mojo build -I src tests/test_router.mojo
+          pixi run mojo build -I src tests/test_orm.mojo
+          pixi run mojo build -I src tests/test_middleware.mojo
+
+  test-core:
+    name: Tests (core)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: Core framework tests
+        run: |
+          set -e
+          pixi run test-serialization
+          pixi run test-orm
+          pixi run test-rel-mig
+          pixi run test-di
+          pixi run test-router
+          pixi run test-middleware
+          pixi run test-jwt
+          pixi run test-openapi
+          pixi run test-validation
+          pixi run test-security
+          pixi run test-migration-v2
+          pixi run test-response-cache
+          pixi run test-api-versioning
+          pixi run test-lifecycle
+          pixi run test-background-tasks
+          pixi run test-event-bus
+          pixi run test-graphql
+          pixi run test-websocket
+
+  test-protocol:
+    name: Tests (protocol & streaming)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: Protocol & streaming tests
+        run: |
+          set -e
+          pixi run test-sse
+          pixi run test-sse-streaming
+          pixi run test-sse-auth-heartbeat
+          pixi run test-streaming
+          pixi run test-tracing
+          pixi run test-logfile
+          pixi run test-tracestate
+          pixi run test-package-facade
+          pixi run test-observability
+
+  test-agent:
+    name: Tests (AI agent stack)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: AI agent stack tests
+        run: |
+          set -e
+          pixi run test-llm
+          pixi run test-llm-anthropic
+          pixi run test-llm-extra
+          pixi run test-mcp
+          pixi run test-mcp-client
+          pixi run test-a2a
+          pixi run test-a2a-client
+          pixi run test-agent
+          pixi run test-agent-http
+          pixi run test-agent-hitl
+          pixi run test-agent-persist
+          pixi run test-agent-peers
+          pixi run test-agent-pipeline
+          pixi run test-agent-pipeline-http
+          pixi run test-agent-multi
+
+  benchmark:
+    name: Performance regression (manual dispatch)
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: Install wrk (keep-alive load client)
+        run: sudo apt-get update && sudo apt-get install -y wrk
+      - name: Build server binary
+        run: pixi run mojo build -I src src/main.mojo -o nova
+      - name: Multi-worker scalability gate (wrk, min 60k QPS)
+        run: |
+          export LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib"
+          export PYTHONPATH="$PWD/packages/mojo-bcrypt"
+          # Scale workers to runner cores (4-worker target ~118k QPS on 8 cores)
+          CORES=$(nproc)
+          WORKERS=$(( CORES > 4 ? 4 : CORES ))
+          ./nova --workers "$WORKERS" > /tmp/nova_bench.log 2>&1 &
+          PID=$!
+          trap "kill $PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8080/ > /dev/null 2>&1 && break
+            sleep 1
+          done
+          # Smoke gate: raw-connect mode (HTTP/1.0, new conn per request)
+          python3 tests/bench.py --requests 5000 --concurrency 100 --min-qps 8000
+          # Scalability gate: keep-alive mode must stay near 100k+ target
+          QPS=$(wrk -t4 -c200 -d10s http://127.0.0.1:8080/ 2>/dev/null | awk '/Requests\/sec:/{print $2}')
+          echo "wrk QPS = $QPS"
+          python3 -c "import sys; sys.exit(0 if float('$QPS') >= 60000 else 1)" \
+            || { echo "FAIL: wrk QPS $QPS < 60000 (4-worker target ~118k on 8 cores)"; exit 1; }

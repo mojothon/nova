@@ -1,0 +1,362 @@
+# ── Nova AsyncEngine integration test ────────────────────────────────
+# Verifies the asyncpg-backed ``AsyncEngine`` end-to-end against a real
+# PostgreSQL server.
+#
+# If asyncpg is missing OR no reachable PostgreSQL is found, the whole
+# file prints SKIP and exits 0 (so CI without a PG service stays green).
+#
+# Candidate DSNs are probed in order:
+#   1. NOVA_TEST_PG_URL  env var
+#   2. unix socket, current OS user (peer auth):  postgresql:///postgres?host=/var/run/postgresql
+#   3. unix socket, explicit common users
+#   4. TCP localhost, user postgres (trust/md5 with no password)
+#
+# Each test drops and recreates its own table, leaving no residue.
+
+from std.collections import List
+from std.python import Python, PythonObject
+
+from nova.orm import (
+    AsyncEngine,
+    NovaModel,
+)
+
+
+# ── Test model ─────────────────────────────────────────────────────
+
+struct User(NovaModel):
+    var id: Int
+    var name: String
+    var email: String
+    var role: String
+
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.email = ""
+        self.role = "user"
+
+    @staticmethod
+    def table_name() -> String:
+        return "async_users"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.name)
+        _ = v.append(self.email)
+        _ = v.append(self.role)
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("name")
+        _ = v.append("email")
+        _ = v.append("role")
+        return v
+
+    @staticmethod
+    def id_column() -> String:
+        return "id"
+
+
+struct Post(NovaModel):
+    var id: Int
+    var title: String
+
+    def __init__(out self):
+        self.id = 0
+        self.title = ""
+
+    @staticmethod
+    def table_name() -> String:
+        return "async_posts"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.title)
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("title")
+        return v
+
+    @staticmethod
+    def id_column() -> String:
+        return "id"
+
+
+# ── Assertion helpers ──────────────────────────────────────────────
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+def _py_len(obj: PythonObject) raises -> Int:
+    return Int(py=Python.int(Python.evaluate("lambda o: len(o)")(obj)))
+
+
+def _py_idx(obj: PythonObject, i: Int) raises -> PythonObject:
+    return Python.evaluate("lambda o, i: o[i]")(obj, Python.int(i))
+
+
+def _py_is_none(obj: PythonObject) raises -> Bool:
+    return Int(py=Python.int(
+        Python.evaluate("lambda o: int(o is None)")(obj)
+    )) == 1
+
+
+# ── Connectivity probing ────────────────────────────────────────────
+
+def _candidate_dsns() raises -> PythonObject:
+    """Return an ordered Python list of candidate DSN strings."""
+    var dsn = Python.list()
+    var env = Python.import_module("os").environ
+    var env_url = Python.evaluate("lambda e: e.get('NOVA_TEST_PG_URL', '')")(env)
+    if not _py_is_none(env_url):
+        var s = String(env_url)
+        if s != "":
+            _ = dsn.append(env_url)
+
+    # unix socket + peer auth: current OS user
+    _ = dsn.append("postgresql:///postgres?host=/var/run/postgresql")
+    _ = dsn.append("postgresql://root@/postgres?host=/var/run/postgresql")
+    # TCP localhost, common default users
+    _ = dsn.append("postgresql://postgres@127.0.0.1:5432/postgres")
+    _ = dsn.append("postgresql://postgres@localhost:5432/postgres")
+    return dsn
+
+
+def _try_connect(dsn: String) raises -> AsyncEngine:
+    """Attempt an AsyncEngine.connect; raise the underlying Error."""
+    return AsyncEngine.connect(dsn, min_size=1, max_size=3, timeout=8.0)
+
+
+def _find_engine() raises -> AsyncEngine:
+    """Probe candidate DSNs; return the first working engine.
+
+    Raises:
+        Error: if no DSN connects (caller maps this to SKIP).
+    """
+    var dsns = _candidate_dsns()
+    var last_err = "no candidates"
+    for i in range(_py_len(dsns)):
+        var dsn = String(_py_idx(dsns, i))
+        try:
+            return _try_connect(dsn)
+        except e:
+            last_err = dsn + ": " + String(e)
+    raise Error("AsyncEngine: no reachable PostgreSQL (" + last_err + ")")
+
+
+def _try_find() raises -> Optional[AsyncEngine]:
+    """Probe candidate DSNs; None means no server reachable."""
+    try:
+        return Optional[AsyncEngine](_find_engine())
+    except e:
+        return Optional[AsyncEngine]()
+
+
+# ── Tests ───────────────────────────────────────────────────────────
+
+def test_create_and_save(mut engine: AsyncEngine) raises:
+    engine.async_drop_table[User]()
+    engine.async_create_table[User]()
+
+    var u = User()
+    u.name = "Alice"
+    u.email = "alice@example.com"
+    u.role = "admin"
+    var uid = engine.async_save[User](u)
+    assert_true(uid >= 1, "save returns auto-increment id, got " + String(uid))
+
+    var row = engine.async_find_by_id[User](uid)
+    assert_true(not _py_is_none(row), "find_by_id returns a row")
+    assert_true(String(_py_idx(row, 1)) == "Alice", "name round-trips")
+    assert_true(String(_py_idx(row, 2)) == "alice@example.com", "email round-trips")
+
+    var n = engine.async_count[User]()
+    assert_true(n == 1, "count == 1 after one save, got " + String(n))
+
+    var rows = engine.async_find_all[User]()
+    assert_true(_py_len(rows) == 1, "find_all returns 1 row")
+    engine.async_drop_table[User]()
+
+
+def test_multi_save_and_delete(mut engine: AsyncEngine) raises:
+    engine.async_drop_table[User]()
+    engine.async_create_table[User]()
+
+    var names = Python.list()
+    _ = names.append("Bob")
+    _ = names.append("Carol")
+    _ = names.append("Dave")
+    for i in range(3):
+        var u = User()
+        u.name = String(names[i])
+        u.email = String(names[i]) + "@example.com"
+        u.role = "user"
+        _ = engine.async_save[User](u)
+
+    var n = engine.async_count[User]()
+    assert_true(n == 3, "count == 3, got " + String(n))
+
+    # Delete one row, verify it's gone and others remain.
+    var first = engine.async_find_by_id[User](1)
+    _ = first  # sanity: row exists (checked via count)
+    var deleted = engine.async_delete_by_id[User](1)
+    assert_true(deleted == 1, "delete returns 1 affected, got " + String(deleted))
+    var missing = engine.async_find_by_id[User](1)
+    assert_true(_py_is_none(missing), "deleted row is gone")
+    var n2 = engine.async_count[User]()
+    assert_true(n2 == 2, "count == 2 after delete, got " + String(n2))
+    engine.async_drop_table[User]()
+
+
+def test_create_all(mut engine: AsyncEngine) raises:
+    engine.async_drop_table[User]()
+    engine.async_drop_table[Post]()
+    engine.async_create_all[User, Post]()
+
+    var p = Post()
+    p.title = "Hello Nova"
+    var pid = engine.async_save[Post](p)
+    assert_true(pid >= 1, "post saved with id " + String(pid))
+    var rows = engine.async_find_all[Post]()
+    assert_true(_py_len(rows) == 1, "one post row")
+    assert_true(String(_py_idx(_py_idx(rows, 0), 1)) == "Hello Nova", "post title")
+
+    engine.async_drop_table[User]()
+    engine.async_drop_table[Post]()
+
+
+def test_raw_sql(mut engine: AsyncEngine) raises:
+    engine.async_drop_table[User]()
+    engine.async_create_table[User]()
+
+    # Placeholder translation: ? -> $1 (asyncpg numbering).
+    var st = engine.async_exec(
+        "INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)",
+        _mk_params(["Zoe", "zoe@example.com", "viewer"]),
+    )
+    assert_true(String(st).find("INSERT") >= 0, "exec returns INSERT status, got " + String(st))
+
+    var val = engine.async_fetch_val("SELECT COUNT(*) FROM async_users")
+    assert_true(Int(py=Python.int(val)) == 1, "fetch_val returns count")
+
+    var one = engine.async_fetch_one("SELECT name FROM async_users WHERE email = ?", _mk_params(["zoe@example.com"]))
+    assert_true(not _py_is_none(one), "fetch_one returns a row")
+    assert_true(String(_py_idx(one, 0)) == "Zoe", "param binding works")
+    engine.async_drop_table[User]()
+
+
+def test_transaction_rollback(mut engine: AsyncEngine) raises:
+    engine.async_drop_table[User]()
+    engine.async_create_table[User]()
+
+    # Successful multi-statement transaction.
+    var stmts = Python.list()
+    var s1 = Python.list()
+    _ = s1.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = s1.append(_mk_params(["T1", "t1@example.com", "user"]))
+    _ = stmts.append(s1)
+    var s2 = Python.list()
+    _ = s2.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = s2.append(_mk_params(["T2", "t2@example.com", "user"]))
+    _ = stmts.append(s2)
+    var results = engine.async_transaction(stmts)
+    assert_true(_py_len(results) == 2, "transaction returns per-statement statuses")
+    var n = engine.async_count[User]()
+    assert_true(n == 2, "both inserts committed, got " + String(n))
+
+    # Failing statement rolls back the whole transaction.
+    var bad = Python.list()
+    var b1 = Python.list()
+    _ = b1.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = b1.append(_mk_params(["T3", "t3@example.com", "user"]))
+    _ = bad.append(b1)
+    var b2 = Python.list()
+    _ = b2.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = b2.append(_mk_params(["T4", "t4@example.com", "user"]))
+    _ = bad.append(b2)
+    var b3 = Python.list()
+    _ = b3.append("INSERT INTO non_existent_table (x) VALUES (?)")
+    _ = b3.append(_mk_params([1]))
+    _ = bad.append(b3)
+    var raised = False
+    try:
+        _ = engine.async_transaction(bad)
+    except:
+        raised = True
+    assert_true(raised, "transaction with failing statement raises")
+    var n2 = engine.async_count[User]()
+    assert_true(n2 == 2, "failed transaction rolled back (still 2), got " + String(n2))
+    engine.async_drop_table[User]()
+
+
+def _mk_params(values: PythonObject) raises -> PythonObject:
+    """Build a Python list of params (identity wrapper)."""
+    return values
+
+
+# ── main ────────────────────────────────────────────────────────────
+
+def main() raises:
+    print("=== Nova AsyncEngine Tests (asyncpg) ===")
+
+    # Probe asyncpg availability first (import failure == SKIP).
+    try:
+        _ = Python.import_module("asyncpg")
+    except:
+        print("SKIP: asyncpg not installed — AsyncEngine tests skipped")
+        return
+
+    # Probe PostgreSQL connectivity; no reachable server == SKIP.
+    var maybe = _try_find()
+    if not maybe:
+        print("SKIP: no reachable PostgreSQL")
+        return
+    var eng = maybe.take()
+
+    var tests = List[String]()
+    tests.append("test_create_and_save")
+    tests.append("test_multi_save_and_delete")
+    tests.append("test_create_all")
+    tests.append("test_raw_sql")
+    tests.append("test_transaction_rollback")
+
+    var passed = 0
+    var total = len(tests)
+    for i in range(total):
+        var name = tests[i]
+        try:
+            if name == "test_create_and_save":
+                test_create_and_save(eng)
+            elif name == "test_multi_save_and_delete":
+                test_multi_save_and_delete(eng)
+            elif name == "test_create_all":
+                test_create_all(eng)
+            elif name == "test_raw_sql":
+                test_raw_sql(eng)
+            elif name == "test_transaction_rollback":
+                test_transaction_rollback(eng)
+            else:
+                raise Error("unknown test: " + name)
+            print("PASS: " + name)
+            passed += 1
+        except e:
+            print("FAIL: " + name + " — " + String(e))
+
+    try:
+        eng.close()
+    except:
+        pass
+
+    print("")
+    print(String(passed) + "/" + String(total) + " tests passed")
+    if passed != total:
+        raise Error("Some tests FAILED")

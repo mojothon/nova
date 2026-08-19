@@ -1,0 +1,422 @@
+"""Tests for Nova built-in middlewares.
+
+Tests CORS, Logger, Recovery, RateLimit, RequestID middlewares
+in isolation and in combination via TestClient.
+"""
+
+from std.collections import List
+from std.python import Python, PythonObject
+from flare.http import Response, HeaderMap
+
+from nova.core.request import NovaRequest
+from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.app import Nova
+from nova.http.responses import text
+from nova.testing.client import TestClient, body_text
+from nova.middlewares.cors import CORSMiddleware, CorsConfig
+from nova.middlewares.logger import LoggerMiddleware, LOG_LEVEL_INFO
+from nova.middlewares.recovery import RecoveryMiddleware
+from nova.middlewares.ratelimit import RateLimitMiddleware
+from nova.middlewares.requestid import RequestIDMiddleware
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────
+
+def assert_true(cond: Bool, msg: String) raises:
+    if not cond:
+        raise Error("FAIL: " + msg)
+
+
+def assert_eq_str(a: String, b: String, msg: String) raises:
+    if a != b:
+        raise Error(
+            "FAIL: " + msg + " (expected '" + b + "', got '" + a + "')"
+        )
+
+
+def assert_contains(s: String, sub: String, msg: String) raises:
+    if not _has_substring(s, sub):
+        raise Error("FAIL: " + msg + " (missing '" + sub + "' in '" + s + "')")
+
+
+def _has_substring(s: String, sub: String) -> Bool:
+    var sn = s.byte_length()
+    var subn = sub.byte_length()
+    if subn > sn or subn == 0:
+        return subn == 0
+    var sp = s.unsafe_ptr()
+    var sbp = sub.unsafe_ptr()
+    for i in range(sn - subn + 1):
+        var matched = True
+        for j in range(subn):
+            if sp[i + j] != sbp[j]:
+                matched = False
+                break
+        if matched:
+            return True
+    return False
+
+
+def _body_str(resp: Response) -> String:
+    var out = String("")
+    for i in range(len(resp.body)):
+        out += chr(Int(resp.body[i]))
+    return out^
+
+
+def _cors_headers(origin: String, acrm: String = "") raises -> HeaderMap:
+    """Build HeaderMap with CORS preflight headers."""
+    var h = HeaderMap()
+    h.set("Origin", origin)
+    if acrm != "":
+        h.set("Access-Control-Request-Method", acrm)
+    return h^
+
+
+# ── Handlers ─────────────────────────────────────────────────────────────
+
+def _ok(req: NovaRequest) raises -> Response:
+    return text("ok", 200)
+
+
+def _crash(req: NovaRequest) raises -> Response:
+    raise Error("simulated crash")
+
+
+# ── Test: CorsConfig ─────────────────────────────────────────────────────
+
+def test_cors_config_default() raises:
+    var cfg = CorsConfig()
+    assert_true(len(cfg.allowed_origins) == 0, "default no origins")
+    assert_true(len(cfg.allowed_methods) == 3, "default 3 methods")
+    assert_true(not cfg.allow_credentials, "default no creds")
+    print("[PASS] cors_config_default")
+
+
+def test_cors_config_permissive() raises:
+    var cfg = CorsConfig.permissive()
+    assert_true(cfg.allowed_origins[0] == "*", "permissive wildcard")
+    print("[PASS] cors_config_permissive")
+
+
+# ── Test: CORSMiddleware ─────────────────────────────────────────────────
+
+def test_cors_preflight_permissive() raises:
+    var app = Nova()
+    var cors = CORSMiddleware.permissive()
+    app.add_middleware(cors.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var h = _cors_headers("https://example.com", "POST")
+    var resp = client.options("/hi", headers=h^)
+    assert_true(resp.status == 204, "preflight → 204")
+    var ao = String(resp.headers.get("Access-Control-Allow-Origin"))
+    assert_eq_str(ao, "*", "preflight Allow-Origin")
+    var am = String(resp.headers.get("Access-Control-Allow-Methods"))
+    assert_true(am != "", "preflight Allow-Methods")
+    print("[PASS] cors_preflight_permissive")
+
+
+def test_cors_normal_request_permissive() raises:
+    var app = Nova()
+    var cors = CORSMiddleware.permissive()
+    app.add_middleware(cors.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var h = _cors_headers("https://example.com")
+    var resp = client.get("/hi", headers=h^)
+    assert_true(resp.status == 200, "normal → 200")
+    var ao = String(resp.headers.get("Access-Control-Allow-Origin"))
+    assert_eq_str(ao, "*", "normal Allow-Origin")
+    print("[PASS] cors_normal_request_permissive")
+
+
+def test_cors_custom_origin_allowed() raises:
+    var cfg = CorsConfig()
+    cfg.allowed_origins.append("https://myapp.com")
+    var cors = CORSMiddleware(cfg^)
+    var app = Nova()
+    app.add_middleware(cors.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var h = _cors_headers("https://myapp.com")
+    var resp = client.get("/hi", headers=h^)
+    assert_true(resp.status == 200, "allowed origin → 200")
+    var ao = String(resp.headers.get("Access-Control-Allow-Origin"))
+    assert_eq_str(ao, "https://myapp.com", "echoed origin")
+    print("[PASS] cors_custom_origin_allowed")
+
+
+def test_cors_custom_origin_denied() raises:
+    var cfg = CorsConfig()
+    cfg.allowed_origins.append("https://myapp.com")
+    var cors = CORSMiddleware(cfg^)
+    var app = Nova()
+    app.add_middleware(cors.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var h = _cors_headers("https://evil.com")
+    var resp = client.get("/hi", headers=h^)
+    assert_true(resp.status == 200, "denied still reaches handler")
+    var ao = String(resp.headers.get("Access-Control-Allow-Origin"))
+    assert_eq_str(ao, "", "denied no Allow-Origin")
+    print("[PASS] cors_custom_origin_denied")
+
+
+def test_cors_preflight_denied_origin() raises:
+    var cfg = CorsConfig()
+    cfg.allowed_origins.append("https://myapp.com")
+    var cors = CORSMiddleware(cfg^)
+    var app = Nova()
+    app.add_middleware(cors.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var h = _cors_headers("https://evil.com", "POST")
+    var resp = client.options("/hi", headers=h^)
+    assert_true(resp.status == 403, "denied preflight → 403")
+    print("[PASS] cors_preflight_denied_origin")
+
+
+# ── Test: LoggerMiddleware ───────────────────────────────────────────────
+
+def test_logger_basic() raises:
+    var app = Nova()
+    var logger = LoggerMiddleware("[nova]", LOG_LEVEL_INFO)
+    app.add_middleware(logger.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "logger → 200")
+    print("[PASS] logger_basic")
+
+
+def test_logger_custom_prefix() raises:
+    var logger = LoggerMiddleware("[myapi]", 0)
+    var app = Nova()
+    app.add_middleware(logger.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "custom logger → 200")
+    print("[PASS] logger_custom_prefix")
+
+
+def test_logger_development() raises:
+    var logger = LoggerMiddleware.development()
+    var app = Nova()
+    app.add_middleware(logger.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "dev logger → 200")
+    print("[PASS] logger_development")
+
+
+# ── Test: RecoveryMiddleware ─────────────────────────────────────────────
+
+def test_recovery_catches() raises:
+    var recovery = RecoveryMiddleware(False, False)
+    var app = Nova()
+    app.add_middleware(recovery.install())
+    app.get("/crash", _crash)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/crash")
+    assert_true(resp.status == 500, "recovery → 500")
+    assert_contains(_body_str(resp), "Internal Server Error", "recovery body")
+    print("[PASS] recovery_catches")
+
+
+def test_recovery_ok_passthrough() raises:
+    var recovery = RecoveryMiddleware(False, False)
+    var app = Nova()
+    app.add_middleware(recovery.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "recovery ok → 200")
+    print("[PASS] recovery_ok_passthrough")
+
+
+def test_recovery_include_detail() raises:
+    var recovery = RecoveryMiddleware(True, False)
+    var app = Nova()
+    app.add_middleware(recovery.install())
+    app.get("/crash", _crash)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/crash")
+    assert_true(resp.status == 500, "detail → 500")
+    assert_contains(_body_str(resp), "detail", "includes detail")
+    print("[PASS] recovery_include_detail")
+
+
+# ── Test: RateLimitMiddleware ────────────────────────────────────────────
+
+def test_ratelimit_allows() raises:
+    var rl = RateLimitMiddleware(rate=100000, burst=100000)
+    var app = Nova()
+    app.add_middleware(rl.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    for _ in range(10):
+        var resp = client.get("/hi")
+        assert_true(resp.status == 200, "rl pass")
+    print("[PASS] ratelimit_allows")
+
+
+def test_ratelimit_tight_burst() raises:
+    var rl = RateLimitMiddleware(rate=100000, burst=2)
+    var app = Nova()
+    app.add_middleware(rl.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var passed = 0
+    var blocked = 0
+    for _ in range(10):
+        var resp = client.get("/hi")
+        if resp.status == 200:
+            passed += 1
+        elif resp.status == 429:
+            blocked += 1
+
+    assert_true(blocked > 0, "tight burst blocks: " + String(blocked))
+    assert_true(passed >= 1, "tight burst passes: " + String(passed))
+    print("[PASS] ratelimit_tight_burst (" + String(passed) + "/" + String(blocked) + ")")
+
+
+# ── Test: RequestIDMiddleware ────────────────────────────────────────────
+
+def test_requestid_echo() raises:
+    var rid = RequestIDMiddleware()
+    var app = Nova()
+    app.add_middleware(rid.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "rid → 200")
+    var rid_v = String(resp.headers.get("X-Request-ID"))
+    assert_true(rid_v != "", "X-Request-ID present")
+    assert_true(rid_v.startswith("req-"), "starts with req-")
+    print("[PASS] requestid_echo")
+
+
+def test_requestid_passthrough() raises:
+    var rid = RequestIDMiddleware()
+    var app = Nova()
+    app.add_middleware(rid.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var h = HeaderMap()
+    h.set("X-Request-ID", "abc-123-trace")
+    var resp = client.get("/hi", headers=h^)
+    var rid_v = String(resp.headers.get("X-Request-ID"))
+    assert_eq_str(rid_v, "abc-123-trace", "passthrough")
+    print("[PASS] requestid_passthrough")
+
+
+def test_requestid_custom_header() raises:
+    var rid = RequestIDMiddleware("X-Correlation-Id", True, "req-")
+    var app = Nova()
+    app.add_middleware(rid.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    var rid_v = String(resp.headers.get("X-Correlation-Id"))
+    assert_true(rid_v != "", "custom header present")
+    print("[PASS] requestid_custom_header")
+
+
+# ── Test: Composition ────────────────────────────────────────────────────
+
+def test_composition_basic() raises:
+    var app = Nova()
+
+    var rid = RequestIDMiddleware()
+    app.add_middleware(rid.install())
+
+    var recovery = RecoveryMiddleware(False, False)
+    app.add_middleware(recovery.install())
+
+    var logger = LoggerMiddleware("[nova]", LOG_LEVEL_INFO)
+    app.add_middleware(logger.install())
+
+    var cors = CORSMiddleware.permissive()
+    app.add_middleware(cors.install())
+
+    var rl = RateLimitMiddleware(rate=100000, burst=100000)
+    app.add_middleware(rl.install())
+
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "composition → 200")
+    var rid_v = String(resp.headers.get("X-Request-ID"))
+    assert_true(rid_v != "", "composition rid")
+    print("[PASS] composition_basic")
+
+
+def test_composition_with_crash() raises:
+    var app = Nova()
+
+    var recovery = RecoveryMiddleware(False, False)
+    app.add_middleware(recovery.install())
+
+    var logger = LoggerMiddleware("[nova]", LOG_LEVEL_INFO)
+    app.add_middleware(logger.install())
+
+    app.get("/crash", _crash)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/crash")
+    assert_true(resp.status == 500, "composition crash → 500")
+    print("[PASS] composition_with_crash")
+
+
+# ── Main ─────────────────────────────────────────────────────────────────
+
+def main() raises:
+    print("=== Nova Middleware Tests ===\n")
+
+    # CorsConfig
+    test_cors_config_default()
+    test_cors_config_permissive()
+
+    # CORSMiddleware
+    test_cors_preflight_permissive()
+    test_cors_normal_request_permissive()
+    test_cors_custom_origin_allowed()
+    test_cors_custom_origin_denied()
+    test_cors_preflight_denied_origin()
+
+    # LoggerMiddleware
+    test_logger_basic()
+    test_logger_custom_prefix()
+    test_logger_development()
+
+    # RecoveryMiddleware
+    test_recovery_catches()
+    test_recovery_ok_passthrough()
+    test_recovery_include_detail()
+
+    # RateLimitMiddleware
+    test_ratelimit_allows()
+    test_ratelimit_tight_burst()
+
+    # RequestIDMiddleware
+    test_requestid_echo()
+    test_requestid_passthrough()
+    test_requestid_custom_header()
+
+    # Composition
+    test_composition_basic()
+    test_composition_with_crash()
+
+    print("\n=== ALL MIDDLEWARE TESTS PASSED (" + String(20) + " tests) ===")

@@ -1,0 +1,436 @@
+"""Human-in-the-loop tests for the /agent endpoint (src/nova/agent/http.mojo).
+
+Spawns the same two mock servers as test_agent.mojo and drives the full
+approval surface through Nova's in-process TestClient:
+
+- ``tests/mcp_mock_server.py`` — MCP server advertising ``greet``/``add``
+- ``tests/openai_mock_server.py`` — tool mode (LLM asks for a tool once,
+  then answers after the tool result)
+
+Validates the approval lifecycle:
+
+- POST /agent with require_approval → 202 awaiting_approval (tool NOT run)
+- GET /agent/{id} → pending
+- POST /agent/{id}/approve → 200 completed (replay with recorded decision)
+- GET /agent/{id} → completed
+- double decision → 409
+- reject flow → 200 rejected (tool never invoked)
+- unknown approval id → 404
+"""
+
+from std.collections import List, Optional
+from std.python import Python, PythonObject
+from json.prelude import loads
+
+from flare.http.cancel import Cancel, CancelCell
+
+from nova.app import Nova
+from nova.agent import Agent, agent_init, register_agent
+from nova.agent.agent import _str_to_bytes
+from nova.agent.http import AgentEventSource, _bytes_to_str
+from nova.mcp.client import McpClient
+from nova.testing.client import TestClient, body_text
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers (mirror test_agent_http.mojo)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+def _set_sys(key: String, value: PythonObject) raises:
+    var sys = Python.import_module("sys")
+    Python.evaluate("lambda s, k, v: s.__setattr__(k, v)")(
+        sys, PythonObject(key), value
+    )
+
+
+def _get_sys(key: String) raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(sys, PythonObject(key))
+
+
+def _has_sys(key: String) raises -> Bool:
+    var sys = Python.import_module("sys")
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(sys, PythonObject(key))
+    return Int(py=has) == 1
+
+
+def _start_mcp_server() raises:
+    if _has_sys("_nova_test_mcp_port"):
+        return
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/mcp_mock_server.py"))
+    args.append(PythonObject("0"))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    _set_sys("_nova_test_mcp_port", PythonObject(port))
+    _set_sys("_nova_test_mcp_proc", proc)
+
+
+def _mcp_port() raises -> Int:
+    var port = _get_sys("_nova_test_mcp_port")
+    return Int(py=Python.int(port))
+
+
+def _start_llm_server(mode: String) raises -> String:
+    var key = "_nova_agent_hitl_llm_" + mode
+    if _has_sys(key):
+        var port = _get_sys(key)
+        return "http://127.0.0.1:" + String(port) + "/v1"
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/openai_mock_server.py"))
+    args.append(PythonObject("0"))
+    args.append(PythonObject(mode))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    _set_sys(key, PythonObject(port))
+    _set_sys(key + "_proc", proc)
+    return "http://127.0.0.1:" + port + "/v1"
+
+
+def _stop_servers() raises:
+    var suffixes = List[String]()
+    suffixes.append("_nova_test_mcp_proc")
+    suffixes.append("_nova_agent_hitl_llm_tool_proc")
+    for suffix in suffixes:
+        if _has_sys(suffix):
+            var proc = _get_sys(suffix)
+            Python.evaluate("lambda p: p.terminate()")(proc)
+
+
+def _configure(llm_url: String, on_pause: Optional[PythonObject] = None) raises:
+    """Persist an agent (approval required) bound to the MCP mock.
+
+    *on_pause* (optional) forwards the pause callback to ``agent_init``.
+    """
+    var agent = Agent(llm_url=llm_url, model="mock-gpt", max_turns=8, timeout_ms=8_000)
+    var mcp = McpClient("http://127.0.0.1:" + String(_mcp_port()) + "/mcp")
+    agent.add_mcp(mcp)
+    if on_pause:
+        agent_init(agent, require_approval=True, on_pause=on_pause)
+    else:
+        agent_init(agent, require_approval=True)
+
+
+def _json_field(text: String, key: String) raises -> String:
+    var val = loads(text)
+    return val[key].string_value()
+
+
+def _agent_store() raises -> PythonObject:
+    """Return the live ``sys._nova_agent`` store dict."""
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s: s._nova_agent")(sys)
+
+
+def _subscribers() raises -> PythonObject:
+    return Python.evaluate("lambda d: d.get('sse_subscribers', [])")(_agent_store())
+
+
+def _history() raises -> PythonObject:
+    return Python.evaluate("lambda d: d.get('sse_events', [])")(_agent_store())
+
+
+def _sub_queue(i: Int) raises -> PythonObject:
+    return Python.evaluate("lambda s, i: s[i]['queue']")(_subscribers(), PythonObject(i))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Tests
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_agent_hitl() raises:
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+
+    # 1. Not configured → 503 everywhere.
+    var r0 = client.post("/agent", body=_str_to_bytes('{"message":"hi"}'))
+    assert_true(r0.status == 503, "unconfigured agent → 503, got " + String(r0.status))
+    var r0a = client.post("/agent/nope/approve")
+    assert_true(r0a.status == 503, "unconfigured approve → 503, got " + String(r0a.status))
+    var r0b = client.get("/agent/nope")
+    assert_true(r0b.status == 503, "unconfigured status → 503, got " + String(r0b.status))
+
+    # 2. Configure with approval required, run → paused at 202.
+    _configure(llm_tool)
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "tool run → 202 awaiting, got " + String(r1.status))
+    var t1 = body_text(r1)
+    assert_true(t1.find("awaiting_approval") >= 0, "202 names the state: " + t1)
+    assert_true(t1.find('"approval_id":"appr-') >= 0, "202 carries an approval id: " + t1)
+    assert_true(t1.find('"name":"add"') >= 0, "202 names the paused tool: " + t1)
+    assert_true(t1.find('"tool_calls"') < 0, "tool was not executed: " + t1)
+    var aid1 = _json_field(t1, "approval_id")
+
+    # 3. Status while pending.
+    var rs = client.get("/agent/" + aid1)
+    assert_true(rs.status == 200, "status → 200, got " + String(rs.status))
+    var ts = body_text(rs)
+    assert_true(ts.find('"status":"pending"') >= 0, "pending state: " + ts)
+
+    # 4. Approve → replay completes the run.
+    var ra = client.post("/agent/" + aid1 + "/approve")
+    assert_true(ra.status == 200, "approve → 200, got " + String(ra.status))
+    var ta = body_text(ra)
+    assert_true(ta.find('"status":"completed"') >= 0, "completed state: " + ta)
+    assert_true(ta.find('"tool_calls":1') >= 0, "one tool call on replay: " + ta)
+    assert_true(
+        ta.find('"content":"The sum of 1 and 2 is 3."') >= 0, "answer echoed: " + ta
+    )
+
+    # 5. Status after approval → completed.
+    var rs2 = client.get("/agent/" + aid1)
+    var ts2 = body_text(rs2)
+    assert_true(ts2.find('"status":"completed"') >= 0, "completed after approve: " + ts2)
+
+    # 6. Double decision → 409.
+    var rdup = client.post("/agent/" + aid1 + "/approve")
+    assert_true(rdup.status == 409, "re-approve → 409, got " + String(rdup.status))
+    var rdup2 = client.post("/agent/" + aid1 + "/reject")
+    assert_true(rdup2.status == 409, "reject after approve → 409, got " + String(rdup2.status))
+
+    # 7. Unknown approval id → 404.
+    var r404 = client.post("/agent/appr-nonexistent/approve")
+    assert_true(r404.status == 404, "unknown approve → 404, got " + String(r404.status))
+    var r404b = client.get("/agent/appr-nonexistent")
+    assert_true(r404b.status == 404, "unknown status → 404, got " + String(r404b.status))
+
+    # 8. Reject flow: run again → 202 → reject → 200 rejected, tool never run.
+    var r2 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r2.status == 202, "second run → 202, got " + String(r2.status))
+    var aid2 = _json_field(body_text(r2), "approval_id")
+    var rr = client.post("/agent/" + aid2 + "/reject")
+    assert_true(rr.status == 200, "reject → 200, got " + String(rr.status))
+    var tr = body_text(rr)
+    assert_true(tr.find('"status":"rejected"') >= 0, "rejected state: " + tr)
+    assert_true(tr.find('"name":"add"') >= 0, "rejection names the tool: " + tr)
+    var rs3 = client.get("/agent/" + aid2)
+    var ts3 = body_text(rs3)
+    assert_true(ts3.find('"status":"rejected"') >= 0, "rejected persists: " + ts3)
+    var rr2 = client.post("/agent/" + aid2 + "/approve")
+    assert_true(rr2.status == 409, "approve after reject → 409, got " + String(rr2.status))
+
+
+def test_agent_hitl_on_pause() raises:
+    """A registered on_pause callback fires when a run pauses."""
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+
+    # Capture callback invocations (approval_id, tool_name, tool_args).
+    var calls = Python.list()
+    var cb = Python.evaluate(
+        "lambda cl: (lambda aid, name, args: cl.append((aid, name, args)))"
+    )(calls)
+    _configure(llm_tool, on_pause=cb)
+
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
+    var t1 = body_text(r1)
+    var aid1 = _json_field(t1, "approval_id")
+
+    # The callback fired exactly once, with the approval context.
+    assert_true(len(calls) == 1, "on_pause fired once, got " + String(len(calls)))
+    var call = calls[0]
+    var call_aid = String(call[0])
+    var call_name = String(call[1])
+    var call_args = String(call[2])
+    assert_true(call_aid == aid1, "callback approval_id matches: " + call_aid)
+    assert_true(call_name == "add", "callback tool name: " + call_name)
+    assert_true(call_args.find("1") >= 0, "callback args include a=1: " + call_args)
+
+    # Deciding the approval does not re-fire the callback.
+    var ra = client.post("/agent/" + aid1 + "/approve")
+    assert_true(ra.status == 200, "approve → 200, got " + String(ra.status))
+    assert_true(len(calls) == 1, "on_pause not re-fired after approve")
+
+
+def test_agent_hitl_sse_events() raises:
+    """SSE approval event bus: subscribe, publish, replay, close."""
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    _configure(llm_tool)
+
+    # Reset the event bus: earlier tests in this process already
+    # published paused events (same in-process sys._nova_agent store).
+    Python.evaluate("lambda d: d.__setitem__('sse_events', list())")(_agent_store())
+    Python.evaluate("lambda d: d.__setitem__('sse_subscribers', list())")(
+        _agent_store()
+    )
+
+    # 1. Subscribe → 200 + SSE content-type; subscriber registered.
+    var r = client.get("/agent/events")
+    assert_true(r.status == 200, "events → 200, got " + String(r.status))
+    var ct = r.headers.get("Content-Type")
+    assert_true(
+        ct.find("text/event-stream") >= 0, "SSE content-type: " + ct
+    )
+    var subs = _subscribers()
+    assert_true(len(subs) == 1, "one subscriber, got " + String(len(subs)))
+    assert_true(len(_history()) == 0, "no history yet")
+
+    # 2. Pause → 202; history + subscriber queue both carry a paused frame.
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
+    var aid1 = _json_field(body_text(r1), "approval_id")
+    var hist = _history()
+    assert_true(len(hist) == 1, "one published event, got " + String(len(hist)))
+    var h0 = String(hist[0])
+    assert_true(
+        h0.find("event: approval.paused") >= 0, "paused frame: " + h0
+    )
+    assert_true(
+        h0.find('"approval_id":"' + aid1) >= 0, "paused names the id: " + h0
+    )
+    assert_true(h0.find('"tool"') >= 0, "paused carries the tool: " + h0)
+    var q0 = _sub_queue(0)
+    assert_true(len(q0) == 1, "subscriber got the event, got " + String(len(q0)))
+    assert_true(String(q0[0]) == h0, "subscriber frame matches history")
+
+    # 3. A second subscriber replays the published history.
+    var r2 = client.get("/agent/events")
+    assert_true(r2.status == 200, "second subscribe → 200, got " + String(r2.status))
+    assert_true(len(_subscribers()) == 2, "two subscribers")
+    var q2 = _sub_queue(1)
+    assert_true(len(q2) == 1, "replay delivered history, got " + String(len(q2)))
+    assert_true(String(q2[0]) == h0, "replay frame matches history")
+
+    # 4. Approve → approved + completed frames fan out to both subscribers.
+    var ra = client.post("/agent/" + aid1 + "/approve")
+    assert_true(ra.status == 200, "approve → 200, got " + String(ra.status))
+    var hist2 = _history()
+    assert_true(
+        len(hist2) == 3,
+        "paused + approved + completed, got " + String(len(hist2)),
+    )
+    var h1 = String(hist2[1])
+    assert_true(h1.find("event: approval.approved") >= 0, "approved frame: " + h1)
+    var h2 = String(hist2[2])
+    assert_true(h2.find("event: approval.completed") >= 0, "completed frame: " + h2)
+    assert_true(h2.find('"content"') >= 0, "completed carries content: " + h2)
+    var qa = _sub_queue(0)
+    assert_true(len(qa) == 3, "subscriber 0 got all three, got " + String(len(qa)))
+    var qb = _sub_queue(1)
+    assert_true(len(qb) == 3, "subscriber 1 got all three, got " + String(len(qb)))
+
+    # 5. Reject path → a rejected frame is published.
+    var r3 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r3.status == 202, "reject run pauses → 202, got " + String(r3.status))
+    var aid2 = _json_field(body_text(r3), "approval_id")
+    var rr = client.post("/agent/" + aid2 + "/reject")
+    assert_true(rr.status == 200, "reject → 200, got " + String(rr.status))
+    var hist3 = _history()
+    var hlast = String(hist3[len(hist3) - 1])
+    assert_true(hlast.find("event: approval.rejected") >= 0, "rejected frame: " + hlast)
+
+    # 6. A closed subscriber is frozen; open ones keep receiving.
+    var qa_before = len(_sub_queue(0))
+    var qb_before = len(_sub_queue(1))
+    Python.evaluate("lambda s: s[0].__setitem__('closed', True)")(_subscribers())
+    var r4 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r4.status == 202, "third run pauses → 202, got " + String(r4.status))
+    var qa2 = _sub_queue(0)
+    assert_true(
+        len(qa2) == qa_before,
+        "closed subscriber frozen, got " + String(len(qa2)),
+    )
+    var qb2 = _sub_queue(1)
+    assert_true(
+        len(qb2) == qb_before + 1,
+        "open subscriber grew, got " + String(len(qb2)),
+    )
+
+
+def test_agent_event_source() raises:
+    """AgentEventSource drains queued frames, heartbeats, and closes."""
+    var sub = Python.dict()
+    Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
+    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
+    var src = AgentEventSource(sub.copy())
+    var cancel = Cancel.never()
+
+    # Empty open queue → heartbeat comment line.
+    var m1 = src.next(cancel)
+    if not m1:
+        raise Error("open source produces heartbeat")
+    var hb = _bytes_to_str(m1.value().copy())
+    assert_true(hb.find(": keep-alive") >= 0, "heartbeat frame: " + hb)
+
+    # A queued frame is drained next.
+    Python.evaluate(
+        "lambda s: s['queue'].append('event: approval.paused\\ndata: {}\\n\\n')"
+    )(sub)
+    var m2 = src.next(cancel)
+    if not m2:
+        raise Error("queued event produces a frame")
+    var ev = _bytes_to_str(m2.value().copy())
+    assert_true(ev.find("event: approval.paused") >= 0, "event frame: " + ev)
+
+    # Queue drained again → heartbeat.
+    var m3 = src.next(cancel)
+    if not m3:
+        raise Error("drained queue heartbeats again")
+    var hb2 = _bytes_to_str(m3.value().copy())
+    assert_true(hb2.find(": keep-alive") >= 0, "second heartbeat: " + hb2)
+
+    # Closed + drained → end of stream.
+    Python.evaluate("lambda s: s.__setitem__('closed', True)")(sub)
+    var m4 = src.next(cancel)
+    if m4:
+        raise Error("closed + drained should end the stream")
+
+    # A cancelled token ends the stream even with queued frames.
+    var cell = CancelCell()
+    var cancelled = cell.handle()
+    var m5 = src.next(cancelled)
+    if m5:
+        raise Error("cancelled should end the stream")
+
+
+def main() raises:
+    try:
+        test_agent_hitl()
+        print("test_agent_hitl: PASS (approval lifecycle)")
+        test_agent_hitl_on_pause()
+        print("test_agent_hitl: PASS (on_pause callback)")
+        test_agent_hitl_sse_events()
+        print("test_agent_hitl: PASS (SSE approval event bus)")
+        test_agent_event_source()
+        print("test_agent_hitl: PASS (AgentEventSource)")
+    except e:
+        _stop_servers()
+        print("test_agent_hitl: FAIL — " + String(e))
+        raise Error("test_agent_hitl FAILED")
+    _stop_servers()

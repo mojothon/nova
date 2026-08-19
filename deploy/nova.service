@@ -1,0 +1,50 @@
+# Nova Web Framework — systemd unit
+#
+# 部署位置：/etc/systemd/system/nova.service
+# 二进制与环境需就位于 /opt/nova（见下方注释的安装说明）。
+#
+# 安装步骤：
+#   sudo mkdir -p /opt/nova
+#   sudo cp -r src packages pixi.toml pixi.lock /opt/nova/
+#   cd /opt/nova && pixi install && pixi run mojo build -I src src/main.mojo -o /opt/nova/nova
+#   sudo cp deploy/nova.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now nova
+
+[Unit]
+Description=Nova Web Framework server (Mojo)
+Documentation=file:///opt/nova/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/nova
+# 多 worker 模式：内核级 SO_REUSEPORT 连接分发
+ExecStart=/opt/nova/nova --workers 4
+Restart=on-failure
+RestartSec=3
+
+# Mojo 运行时依赖：共享库与 Python 辅助包
+Environment=LD_LIBRARY_PATH=/opt/nova/.pixi/envs/default/lib
+Environment=PYTHONPATH=/opt/nova/packages/mojo-bcrypt
+
+# 资源与连接上限
+LimitNOFILE=65536
+LimitNPROC=65536
+
+# 优雅关闭：SIGTERM → 最多等 10s → SIGKILL
+TimeoutStopSec=15
+KillSignal=SIGTERM
+KillMode=mixed
+
+# 安全加固（可选，按部署环境调整）
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nova /tmp
+
+[Install]
+WantedBy=multi-user.target

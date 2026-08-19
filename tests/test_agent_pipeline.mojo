@@ -1,0 +1,207 @@
+"""Pipeline orchestration tests for ``nova.agent.pipeline``.
+
+Validates the declarative multi-step workflow:
+
+- sequential steps compose: each step's output feeds the next input
+- an empty pipeline echoes its input
+- a parallel group runs handlers concurrently and aggregates
+  ``{"<sub-name>": "<output>"}`` as the step output
+- ``output(name)``/``step_count()``/``names()`` inspect step results
+- a raising handler propagates (sequential and parallel)
+"""
+
+from std.python import Python, PythonObject
+
+from nova.agent import AgentPipeline
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+def _py_strip() raises -> PythonObject:
+    return Python.evaluate("lambda s: s.strip()")
+
+
+def _py_lower() raises -> PythonObject:
+    return Python.evaluate("lambda s: s.lower()")
+
+
+def _py_raise() raises -> PythonObject:
+    return Python.evaluate("lambda s: (_ for _ in ()).throw(RuntimeError('boom'))")
+
+
+def _make_fan() raises -> PythonObject:
+    """A parallel fan dict: two named handlers."""
+    var fan = Python.dict()
+    _ = fan.__setitem__("a", value=Python.evaluate("lambda s: s.upper()"))
+    _ = fan.__setitem__("b", value=Python.evaluate("lambda s: s + '!'"))
+    return fan
+
+
+def _make_fan_raise() raises -> PythonObject:
+    var fan = Python.dict()
+    _ = fan.__setitem__("ok", value=Python.evaluate("lambda s: 'ok:' + s"))
+    _ = fan.__setitem__("bad", value=_py_raise())
+    return fan
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Tests
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_empty_pipeline() raises:
+    """An empty pipeline echoes its input unchanged."""
+    var pipe = AgentPipeline()
+    var out = pipe.run("hello")
+    assert_true(out == "hello", "empty pipeline echoes input: " + out)
+    var n = pipe.step_count()
+    assert_true(n == 0, "no steps registered, got " + String(n))
+
+
+def test_sequential_composition() raises:
+    """Steps run in order; each output feeds the next input."""
+    var pipe = AgentPipeline()
+    pipe.add_step("clean", _py_strip())
+    pipe.add_step("case", _py_lower())
+    pipe.add_step(
+        "wrap",
+        Python.evaluate("lambda s: '[' + s"),
+        description="wrap in brackets",
+    )
+    var out = pipe.run("  Hello  ")
+    assert_true(out == "[hello", "chained output: " + out)
+    assert_true(pipe.step_count() == 3, "three steps registered")
+    var names = pipe.names()
+    assert_true(
+        String(Python.evaluate("lambda l: l[0]")(names)) == "clean",
+        "first step name is clean",
+    )
+    assert_true(
+        String(Python.evaluate("lambda l: l[2]")(names)) == "wrap",
+        "third step name is wrap",
+    )
+
+
+def test_output_recording() raises:
+    """Return each step's recorded output by name after a run."""
+    var pipe = AgentPipeline()
+    pipe.add_step("clean", _py_strip())
+    pipe.add_step("case", _py_lower())
+    _ = pipe.run("  HELLO  ")
+    assert_true(
+        pipe.output("clean") == "HELLO",
+        "clean output: " + pipe.output("clean"),
+    )
+    assert_true(
+        pipe.output("case") == "hello",
+        "case output: " + pipe.output("case"),
+    )
+    assert_true(pipe.output("nope") == "", "unknown step yields empty string")
+
+
+def test_parallel_group() raises:
+    """A parallel group runs handlers concurrently and aggregates."""
+    var pipe = AgentPipeline()
+    pipe.add_parallel("fan", _make_fan())
+    pipe.add_step("tail", Python.evaluate("lambda s: s + '!'"))
+    var out = pipe.run("hi")
+    # Step output is a JSON object {"a": "HI", "b": "hi!"}; the tail
+    # appends "!" to that raw string.
+    assert_true(
+        out.find('{"a":"HI","b":"hi!"}') >= 0,
+        "parallel group aggregated then tailed: " + out,
+    )
+    var fan = pipe.output("fan")
+    assert_true(
+        fan.find('"a":"HI"') >= 0 and fan.find('"b":"hi!"') >= 0,
+        "fan recorded both sub-results: " + fan,
+    )
+
+
+def test_parallel_group_uses_python_dict_order() raises:
+    """Aggregation preserves the dict insertion order of sub-handlers."""
+    var pipe = AgentPipeline()
+    pipe.add_parallel("fan", _make_fan())
+    var out = pipe.run("x")
+    assert_true(
+        out.find('"a"') < out.find('"b"'),
+        "dict insertion order preserved: " + out,
+    )
+
+
+def test_sequential_error_propagates() raises:
+    """A raising sequential handler aborts the pipeline with the error."""
+    var pipe = AgentPipeline()
+    pipe.add_step("ok", Python.evaluate("lambda s: s + '!'"))
+    pipe.add_step("bad", _py_raise())
+    var raised = False
+    try:
+        _ = pipe.run("go")
+    except e:
+        raised = True
+        assert_true(
+            String(e).find("boom") >= 0,
+            "error mentions the raised cause: " + String(e),
+        )
+    assert_true(raised, "sequential error should propagate")
+
+
+def test_parallel_error_propagates() raises:
+    """A raising parallel handler aborts the group with the error."""
+    var pipe = AgentPipeline()
+    pipe.add_parallel("fan", _make_fan_raise())
+    var raised = False
+    try:
+        _ = pipe.run("x")
+    except e:
+        raised = True
+        assert_true(
+            String(e).find("boom") >= 0,
+            "error mentions the raised cause: " + String(e),
+        )
+    assert_true(raised, "parallel error should propagate")
+
+
+def test_run_twice_recomputes() raises:
+    """Re-running recomputes every step and refreshes recorded outputs."""
+    var pipe = AgentPipeline()
+    pipe.add_step("clean", _py_strip())
+    var first = pipe.run("  a  ")
+    var second = pipe.run("  bb  ")
+    assert_true(first == "a", "first run: " + first)
+    assert_true(second == "bb", "second run: " + second)
+    assert_true(pipe.output("clean") == "bb", "output refreshed: " + pipe.output("clean"))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Runner
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def main() raises:
+    test_empty_pipeline()
+    print("  PASS test_empty_pipeline")
+    test_sequential_composition()
+    print("  PASS test_sequential_composition")
+    test_output_recording()
+    print("  PASS test_output_recording")
+    test_parallel_group()
+    print("  PASS test_parallel_group")
+    test_parallel_group_uses_python_dict_order()
+    print("  PASS test_parallel_group_uses_python_dict_order")
+    test_sequential_error_propagates()
+    print("  PASS test_sequential_error_propagates")
+    test_parallel_error_propagates()
+    print("  PASS test_parallel_error_propagates")
+    test_run_twice_recomputes()
+    print("  PASS test_run_twice_recomputes")
+    print("test_agent_pipeline: PASS (8 tests)")

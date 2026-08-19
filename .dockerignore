@@ -1,0 +1,30 @@
+# 环境与构建产物
+.pixi/
+src/build/
+__pycache__/
+*.pyc
+*.so
+
+# 版本控制
+.git/
+.gitignore
+
+# 测试与开发资产
+tests/
+notebooks/
+output/
+
+# 运行时数据
+nova.db
+nova.db-shm
+nova.db-wal
+*.log
+
+# 文档
+docs/
+*.md
+mkdocs.yml
+
+# 临时文件
+*.tmp
+/tmp/

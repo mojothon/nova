@@ -1,0 +1,173 @@
+1. 响应模型自动序列化（Response Model）[已完成]
+
+这是当前最大的 DX 缺口。FastAPI 的 response_model 让开发者只需返回 Pydantic model/struct，框架自动序列化为 JSON；Gin 有 c.JSON() 绑定 struct tag。Nova 目前需要手动拼接 JSON 字符串。应该实现 json_response[T](model: T) -> Response，通过 comptime reflect 遍历 struct 字段自动生成 JSON，同时支持 NovaModel 到 dict 的转换。参考：FastAPI response_model、Gin c.JSON()。
+
+2. 内置 TestClient[已完成]
+
+没有测试客户端意味着 CI 中 API 集成测试必须启动真实服务器进程（目前是 Python 脚本启停 nova 二进制 + HTTP 请求）。应该实现 TestClient(Nova)，复用 NovaAppHandler.serve() 路径，绕过 TCP 直接构造 Request → 拿到 Response。这是 FastAPI/Starlette 和 Express 的标配能力。参考：Starlette TestClient、Flare testing/fork_server.mojo（已有 fork-server 模式可复用）。
+
+3. 全局异常处理体系（Error Handler）[已完成]
+
+目前只有 Pipeline 中的 Recovery 中间件概念，没有统一的异常 → HTTP 状态码映射。应该支持 app.add_exception_handler(SomeError, handler) 注册自定义异常处理器，类似 FastAPI 的 @app.exception_handler() 和 Express 的 error-handling middleware。需要在 Nova struct 上维护 exception_handlers 注册表，在 Pipeline 中 catch 后查表分发。
+
+4. 请求生命周期钩子（Lifecycle Hooks）[已完成]
+
+FastAPI/Starlette 支持 before_request / after_request 事件；Express 有 app.use() 的前置/后置语义；Gin 有中间件的 c.Next() 前后钩子。Nova 目前只有全局中间件，建议在 Nova 上增加 on_startup / on_shutdown 事件（如 FastAPI 的 lifespan），以及 before_request / after_request 钩子。Flare 已有 HttpServer.drain() 用于优雅关闭，可以在此基础上封装。
+
+5. 请求级别的 DI 作用域覆盖[已完成]
+
+当前 DIContainer 只支持全局注册（seeded dict 在 NovaRequest._di_scope 中），但无法在请求中间件中按需覆盖。应该支持 request.di.override(SomeService, mock_instance) 模式，类似 FastAPI 的 app.dependency_overrides。这对单元测试至关重要。
+
+第二梯队：生产就绪能力（中等优先级）
+6. 内置中间件库[已完成]
+
+README 声称有 Recovery/Logger/Timing/CORS/Auth 内置中间件，但源码中只有 Pipeline 框架 + MiddlewareHandler 包装器。需要将这些中间件实现在 src/nova/middlewares/ 下：
+
+CORSMiddleware（参考 Express cors）
+LoggerMiddleware（结构化日志，参考 Gin Logger()）
+RecoveryMiddleware（panic recover → 500，参考 Gin Recovery()）
+CompressionMiddleware（gzip/brotli，参考 Express compression）
+RateLimitMiddleware（参考 Express express-rate-limit）
+RequestIDMiddleware（X-Request-ID 追踪，参考 FastAPI）
+7. 数据库连接池
+
+当前 SQLiteDriver 和 PostgresDriver 都是单连接模式。生产环境必须支持连接池。由于 Mojo 1.0b2 的泛型限制，可以通过 Python interop 封装 sqlite3 的连接池逻辑，或为 PostgreSQL 使用 psycopg2.pool。参考：SQLAlchemy QueuePool、GORM 连接池。
+
+8. MySQL 驱动实现
+
+DatabaseDriver trait 已定义了完整契约，PostgresDriver 提供了 ? → %s 转换的参考实现。MySQL 驱动类似地基于 Python mysql-connector-python 或 pymysql interop，将 ? 转换为 %s，实现 begin/commit/rollback。工作量较小，主要是 SQL 方言适配。参考：GORM MySQL driver。
+
+9. ORM 异步支持[passed, 暂时不实现]
+
+当前所有 ORM 操作都是同步的（通过 Python sqlite3/psycopg2 阻塞调用）。在高并发场景下，这会阻塞 Flare 的 event loop。应该为 PostgreSQL 提供异步路径（通过 Python asyncpg interop），并在 Engine 上提供 async_save/async_find_all 等方法。参考：SQLAlchemy 2.0 asyncio、Encore。
+
+10. 请求体大小限制
+
+Express 的 body-parser 有 limit 选项防止内存溢出，Starlette 也有 max_request_size。Nova 当前从 Flare 底层读取请求体时不限制大小，攻击者可以发送超大 body 耗尽内存。应该在 NovaRequest 解析 body 时增加 max_body_size 参数。
+
+11. 内容协商（Content Negotiation）
+
+根据 Accept 请求头自动选择响应格式（JSON vs HTML vs plain text）。Gin 有 c.NegotiateFormat()，Express 有 res.format()。Nova 目前硬编码返回格式，应该在 Response 构建器上增加 content-negotiation 逻辑。
+
+第三梯队：生态与运维能力（后续规划）
+12. 静态文件服务
+
+Nova 目前完全无法 serve 静态文件（HTML/CSS/JS/图片）。应该基于 Flare 的 serve_static 能力（Flare 文档中提到了 HttpServer.serve_static 和 precompute_response），封装为 app.mount("/static", StaticFiles("public/"))。参考：Starlette StaticFiles、Express express.static()。
+
+13. 模板引擎集成
+
+Web 应用需要服务端渲染能力。可以通过 Python interop 集成 Jinja2，封装 TemplateResponse("index.html", context)。参考：FastAPI Jinja2Templates、Express ejs。
+
+14. HTTPS/TLS 支持[已完成]
+
+Flare 底层已有完整的 TLS 实现（flare/tls/ 模块），但 Nova 的 _serve() 没有暴露 TLS 配置参数。应该在 Nova.run() 上增加 ssl_certfile / ssl_keyfile 参数，透传至 Flare 的 TLS acceptor。参考：FastAPI uvicorn.run(ssl_keyfile=...)。
+
+2026-08-18 完成：Nova.run(ssl_certfile=..., ssl_keyfile=...) 全参数生效（二者必须同时设置），新增 src/nova/http/tls_server.mojo（serve_tls：TlsAcceptor 阻塞握手 + TlsStream 借位包装 owns_ctx=False + 复用 Flare 同款 _parse_http_request_bytes / serialize_response_into，wire 级与普通 HTTP 一致；HTTP/1.1 keep-alive；ALPN 仅广告 http/1.1）。配套 Flare 小改动：TcpStream.raw_fd()、TlsStream owns_ctx 参数、TlsAcceptor.ctx_addr()。端到端测试 section 53（tests/https_server.mojo + tests/test_https.py，自签证书 + Python http.client/ssl，12 项断言：GET/JSON/POST/404/keep-alive/Connection:close/明文拒收）。剩余 #15 HTTP/2 仍依赖 Flare reactor 的 STATE_TLS_HANDSHAKE 状态机（formal follow-up），继续 defer。
+
+15. HTTP/2 支持[已完成]
+
+Flare 内部已声称 HTTP 版本感知（HttpServer is HTTP-version-aware），但 Nova 目前只暴露 HTTP/1.1。需要调研 Flare 的 HTTP/2 支持状态并暴露对应配置。参考：Gin 通过 http.Server 自动支持 H2。
+
+2026-08-18 完成：h2-over-TLS（ALPN）随 Nova.run(ssl_certfile=..., ssl_keyfile=...) 自动生效，无需新参数。serve_tls 的 ALPN 列表改为 ["h2", "http/1.1"]，握手后按 tls.alpn_selected() 分发：h2 连接由 Flare 的 sans-I/O Http2Connection 驱动（feed/drain/take_completed_streams/take_request/emit_response），走与 HTTP/1.1 完全相同的 handler.serve 管线；其余回落 HTTP/1.1 循环。Http2Config 显式开启 allow_huffman_decode（现代客户端如 curl/nghttp2、Python hpack、浏览器默认用 Huffman 编码 HPACK 头，Flare 保守默认拒绝）。流式响应（SSE/chunked）是驱动已知限制（单缓冲 DATA 帧）。端到端测试接入 section 53（tests/test_h2.py，Python h2 4.x 库客户端：GET/JSON/POST/404/同连接多请求/多路复用并发流）。PLAN.md 全部 31 项完成。
+
+16. WebSocket 路由与广播
+
+当前 WebSocket 是独立于 HTTP 路由的单独服务（run_ws_server），只有单一 handler。应该将 WS 集成到 Router 中（app.websocket("/ws/{room}")），并支持房间广播（类似 socket.io）。Flare 的 flare.ws 提供了完整的 WS 协议实现，只需在上层做路由和房间管理。参考：FastAPI @app.websocket()。
+
+17. 自动化 API 文档增强
+
+OpenAPI 生成已有基础（RouteDesc + emit_openapi_json），但缺少：request body 的 JSON Schema 生成（从 struct 字段类型推断）、response schema 描述、security scheme 的完整文档。应该在 OpenAPI gen 中增加 comptime schema 推导。参考：FastAPI 自动 OpenAPI。
+
+18. 项目文档 [已完成]
+
+当前 docs/ 几乎为空，MkDocs 配置了但没有内容。应该编写完整的架构文档、API 参考、教程和迁移指南。
+
+
+第四梯队：AI Agent 原生 + 生产增强 + 开发体验（2026 新规划）
+
+详细分析见 `docs/plans/strategy-v1.md`。
+
+主题 A：AI Agent 原生支持（最高优先级）
+
+19. MCP Server 原生集成
+Nova 应成为首个内置 MCP 协议栈的 Web 框架。提供 `app.mcp("/mcp")` 注册端点，声明式 API 注册 tools/resources/prompts（`app.mcp_tool("search", handler)`），内部自动处理 JSON-RPC 分发、Schema 生成（复用现有 Schema+FieldConfig 校验体系）、SSE 流式响应、MCP-Session-Id 会话管理。复用：SSE 流式（已有）、JSON 解析（已有）、路由系统（已有）。新增 `src/nova/mcp/` 模块。
+
+20. A2A 协议支持
+提供 `app.a2a("/a2a")` 注册 Agent 端点。自动生成 AgentCard（/.well-known/agent-card.json），实现 Task 生命周期管理（8 状态状态机，SQLite 持久化），SSE 流式任务更新（TaskStatusUpdateEvent + TaskArtifactUpdateEvent）。复用：路由系统、SSE 流式、ORM。新增 `src/nova/a2a/` 模块。
+
+21. Streaming Response 增强
+当前 SSE 仅支持同步 producer（`nova_sse_stream`）。需增加：异步/后台 producer 模式（handler 返回后持续推送）、NDJSON 流式响应（`application/x-ndjson`）、分块传输通用抽象（`StreamingResponse`）、背压处理。修改 `src/nova/http/sse.mojo`，新增 `src/nova/http/streaming.mojo`。
+
+22. 统一 LLM Provider 接口
+提供 `LLMProvider` trait + 内置 OpenAI/Anthropic 实现。利用 Mojo 编译优势，token 流处理零开销。与 SSE 流式响应原生集成。新增 `src/nova/ai/` 模块。
+
+主题 B：生产运维增强（高优先级）
+
+23. 后台任务系统
+全局线程池（Python concurrent.futures）或 SQLite 任务队列。支持任务状态查询、重试策略、定时调度。新增 `src/nova/tasks/` 模块。
+
+24. 响应缓存
+HTTP 条件请求（ETag/If-None-Match、Last-Modified/If-Modified-Since）。`@cache_response(ttl_seconds=60)` 装饰器语义。可插拔缓存后端（内存/Redis）。新增 `src/nova/cache/` 模块。
+
+25. 安全加固
+CSRF 保护中间件（双提交 Cookie）、安全响应头中间件（CSP/HSTS/X-Frame-Options/X-Content-Type-Options）、输入清洗工具、LLM API Token 使用追踪。新增 `src/nova/security/` 模块。
+
+26. 事件总线
+内部 Pub/Sub 系统（同步/异步处理器、通配符匹配、命名空间隔离）。为 Agent 间协作提供基础设施。新增 `src/nova/events/` 模块。
+
+27. API 版本管理
+路由级别版本控制（Header/Query/Path 三种策略）。`app.group("/api/v1")` 与 `app.group("/api/v2")`。修改 `src/nova/routing/` 模块。
+
+主题 C：开发者体验升级（中等优先级）
+
+28. 热重载开发服务器
+文件变更检测 + 自动重编译重启。`nova dev --reload app.mojo`。新增 `src/nova/cli/dev.mojo`。
+
+29. 数据库迁移增强
+自动迁移生成（diff schema → SQL）、迁移历史追踪（`_migrations` 表）、回滚到指定版本、种子数据加载。修改 `src/nova/orm/migration.mojo`。
+
+30. Admin 面板 / DevTools
+路由列表 + 测试界面、请求/响应日志查看器、ORM 查询分析器、中间件执行时间线。优先 JSON API（供外部 UI 消费）。新增 `src/nova/devtools/` 模块。
+
+31. GraphQL 支持
+Schema-first 开发（SDL → 类型生成）、Query/Mutation/Subscription、DataLoader 模式、内省。基于 Flare HTTP/2 + gRPC 底层能力。`src/nova/graphql/` 模块（约 1500-2000 行）。
+
+
+第一优先:GPU/MAX Engine 推理集成(方向二)。这是 strategy-v1 里 Nova 差异化定位的核心——"AI-Native Web Framework",在 Mojo 进程内直接调用 MAX Engine 推理,消除 FastAPI→vLLM 的 IPC 开销。目前只有编译通过的代码路径,建议在 NVIDIA 硬件上做端到端实测(你有 GTX TITAN X + CUDA 12.2 环境),验证 max.engine 推理 + Nova SSE 流式响应的完整链路。这是把"框架品类叙事"兑现成可演示能力的关键一步。
+
+第二优先:机械性弃用警告批量清理。虽然无语义影响,但 253 处 __getitem__ 会让每次 lint 都有噪音,掩盖真正的问题。今天已经清掉了 src 全目录,按同样模式把 Flare/JSON 的剩余清理掉,能让项目进入"零警告"的干净状态,CI 里可以加"0 弃用警告"门禁。
+
+第三优先:生产运维收尾。README 与研究报告点名的几项:OpenTelemetry 导出(现有 W3C traceparent 只是本地追踪)、公开性能基准报告(用 117k QPS 实测数据产出可对外发布的基准)、包发布与贡献者治理(目前是单作者、无安全公告渠道)。
+
+第四优先:异步 ORM(方向三)。PLAN #9 标了 "passed, 暂时不实现"——通过 asyncpg interop 提供异步路径,解除高并发下 ORM 阻塞事件循环的问题。这是纯功能增强,风险低、边界清晰。
+
+第五优先:WASM(方向五)与生态/文档(方向六)。WASM 是技术验证性质,优先级靠后;文档主要是补齐迁移指南和版本化文档。
+
+---
+
+# 收尾清单(0.5.0 之后)
+
+PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾事项。勾选完成的项请在方括号内填 `x`。
+
+## 发布执行(最后一公里)
+
+- [ ] 实际上传 0.5.0 到 Prefix `mojo-force` channel:设置 `PREFIX_API_KEY` 后执行 `make build` → `make upload`(或 `pixi run publish`),产物来自 `output/**/*.conda`。
+- [ ] 安装验证:在干净环境 `pixi add --channel https://prefix.dev/mojo-force nova` 并跑冒烟测试(发布流程第 6 步)。
+- [ ] 接入 GitHub:创建远程仓库、打 tag `v0.5.0`、发 Release(引用 CHANGELOG 0.5.0 段),启用源码分发渠道。
+
+## 全量测试整跑
+
+- [ ] `pixi run test`(57 sections)在无 300s 限制的环境完整跑一遍,确认外部依赖测试(SKIP)与全部 section 状态,修正 CI 门禁基线。
+
+## 核心差异化能力实测(方向二,第一优先)
+
+- [ ] GPU/MAX Engine 推理端到端实测:在 GTX TITAN X + CUDA 12.2 环境验证 `max.engine` 推理 + Nova SSE 流式响应完整链路,把"AI-Native Web Framework"叙事兑现为可演示能力。
+
+## CI 门禁固化
+
+- [ ] 机械性弃用警告已全库清零(src + tests),在 CI 中加入「0 弃用警告」门禁,防止回归。
+
+## 技术验证与生态(低优先)
+
+- [ ] WASM 支持(方向五,技术验证性质)。
+- [ ] 迁移指南与版本化文档(方向六,文档补齐)。

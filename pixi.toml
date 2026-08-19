@@ -1,0 +1,78 @@
+[workspace]
+authors = ["llango<rontomai@gmail.com>"]
+channels = [
+    "https://conda.modular.com/max/", 
+    "conda-forge", 
+    "https://repo.prefix.dev/modular-community", 
+    "https://prefix.dev/mojo-force",
+    "https://conda.modular.com/max-nightly"
+]
+description = "a web framework using mojo language."
+name = "nova"
+# 暂时注释掉 preview，避免触发不稳定的本地源码编译
+# preview = ["pixi-build"]
+platforms = ["linux-64"]
+version = "0.5.0"
+
+[tasks]
+test = "bash tests/run_tests.sh"
+test-serialization = "pixi run mojo run -I src tests/test_serialization.mojo"
+test-orm = "pixi run mojo run -I src tests/test_orm.mojo"
+test-rel-mig = "pixi run mojo run -I src tests/test_rel_mig.mojo"
+test-di = "pixi run mojo run -I src tests/test_di.mojo"
+test-router = "pixi run mojo run -I src tests/test_router.mojo"
+test-middleware = "pixi run mojo run -I src tests/test_middleware.mojo"
+test-jwt = "pixi run mojo run -I src tests/test_jwt.mojo"
+test-openapi = "pixi run mojo run -I src tests/test_openapi.mojo"
+test-sse = "pixi run mojo run -I src tests/test_sse.mojo"
+test-sse-streaming = "pixi run mojo run -I src tests/test_sse_streaming.mojo"
+test-sse-auth-heartbeat = "pixi run mojo run -I src tests/test_sse_auth_heartbeat.mojo"
+test-streaming = "pixi run mojo run -I src tests/test_streaming.mojo"
+test-tracing = "pixi run mojo run -I src tests/test_tracing.mojo"
+test-logfile = "pixi run mojo run -I src tests/test_logfile.mojo"
+test-tracestate = "pixi run mojo run -I src tests/test_tracestate.mojo"
+test-otlp = "pixi run mojo run -I src tests/test_otlp.mojo"
+test-async-orm = "pixi run mojo run -I src tests/test_async_orm.mojo"
+test-validation = "pixi run mojo run -I src tests/test_validation.mojo"
+test-package-facade = "pixi run mojo run -I src tests/test_package_facade.mojo"
+test-llm = "pixi run mojo run -I src tests/test_llm_provider.mojo"
+test-llm-anthropic = "pixi run mojo run -I src tests/test_llm_anthropic.mojo"
+test-llm-openai-e2e = "pixi run mojo run -I src tests/test_llm_openai_e2e.mojo"
+test-llm-extra = "pixi run mojo run -I src tests/test_llm_extra.mojo"
+test-mcp = "pixi run mojo run -I src tests/test_mcp.mojo"
+test-websocket = "pixi run mojo run -I src tests/test_wsroom.mojo"
+test-lifecycle = "pixi run mojo run -I src tests/test_lifecycle.mojo"
+test-background-tasks = "pixi run mojo run -I src tests/test_background_tasks.mojo"
+test-event-bus = "pixi run mojo run -I src tests/test_event_bus.mojo"
+test-security = "pixi run mojo run -I src tests/test_security.mojo"
+test-response-cache = "pixi run mojo run -I src tests/test_response_cache.mojo"
+test-api-versioning = "pixi run mojo run -I src tests/test_api_versioning.mojo"
+test-hot-reload = "pixi run mojo run -I src tests/test_hot_reload.mojo"
+test-migration-v2 = "pixi run mojo run -I src tests/test_migration_v2.mojo"
+test-devtools = "pixi run mojo run -I src tests/test_devtools.mojo"
+test-graphql = "pixi run mojo run -I src tests/test_graphql.mojo"
+test-a2a = "pixi run mojo run -I src tests/test_a2a.mojo"
+test-observability = "pixi run mojo run -I src tests/test_observability.mojo"
+test-mcp-client = "pixi run mojo run -I src tests/test_mcp_client.mojo"
+test-agent = "pixi run mojo run -I src tests/test_agent.mojo"
+test-agent-http = "pixi run mojo run -I src tests/test_agent_http.mojo"
+test-agent-hitl = "pixi run mojo run -I src tests/test_agent_hitl.mojo"
+test-agent-persist = "pixi run mojo run -I src tests/test_agent_persist.mojo"
+test-a2a-client = "pixi run mojo run -I src tests/test_a2a_client.mojo"
+test-agent-peers = "pixi run mojo run -I src tests/test_agent_peers.mojo"
+test-agent-pipeline = "pixi run mojo run -I src tests/test_agent_pipeline.mojo"
+test-agent-pipeline-http = "pixi run mojo run -I src tests/test_agent_pipeline_http.mojo"
+test-agent-multi = "pixi run mojo run -I src tests/test_agent_multi.mojo"
+build = "rattler-build build -r src -c https://conda.modular.com/max/ -c https://prefix.dev/mojo-force -c https://repo.prefix.dev/modular-community -c conda-forge --skip-existing=all"
+publish = { cmd = "bash scripts/publish.sh", env = { PREFIX_API_KEY = "$PREFIX_API_KEY" } }
+
+[activation.env]
+PYTHONPATH = "packages/mojo-bcrypt"
+
+[dependencies]
+mojo = ">=1.0.0"
+python = ">=3.10,<=3.14"
+max = ">=26.5.0,<27"
+watchdog = ">=6.0.0,<7"
+bcrypt = ">=5.0.0,<6"
+jinja2 = ">=3.1.6,<4"

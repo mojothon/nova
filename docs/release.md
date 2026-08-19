@@ -1,0 +1,71 @@
+# 发布策略与流程 (Release Policy & Process)
+
+Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。本页是发布决策与执行的标准流程（即 RELEASING 文档），与 [版本与兼容性承诺](../README.md) 一脉相承。
+
+## 版本决策规则
+
+- **MAJOR (X.0.0)**：存在不兼容 API 变更时递增，随发布提供迁移指南。
+- **MINOR (0.X.0)**：以向后兼容方式新增功能时递增。0.x 阶段（1.0.0 之前）MINOR 可包含不兼容变更，但必须在 release notes 中逐条标注。
+- **PATCH (0.0.X)**：向后兼容的缺陷修复时递增，保证不引入破坏性变更。
+- 版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档必须与之同步。
+
+### 何时发布
+
+满足任一条件即可启动发布流程：
+
+- `[Unreleased]` 段累积了多个功能级变更（建议累积 1 个 MINOR 里程碑或 2+ 个独立 feature 后发布）。
+- 存在需要公开的安全修复（PATCH，发布同时按 [SECURITY.md](../SECURITY.md) 公告）。
+- 社区有明确需求的稳定化节点（例如公共 API 承诺、生态接入）。
+
+发布前必须通过发布就绪检查清单（见下）。
+
+## 发布渠道
+
+Nova 的发布渠道形态：
+
+1. **Prefix conda channel（主渠道）**：通过 `rattler-build` 打包并上传到 prefix.dev 上的 `mojo-force` channel。这是 Mojo 生态的标准分发方式，用户通过 `pixi add --channel ... nova` 或 conda 安装。
+2. **GitHub Releases（源码分发，规划中）**：打 tag + 源码 tarball + release notes。当前仓库尚无 git 远程，接入 GitHub 后启用。
+
+纯 Mojo 项目不发布到 PyPI；如未来提供 Python 绑定再评估 PyPI 渠道。
+
+## 发布就绪检查清单
+
+- [ ] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目。
+- [ ] 全量测试通过：`pixi run test`（57 sections；外部依赖测试优雅 SKIP 不影响发布）。
+- [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova` 编译无警告，src + tests lint 为 0。
+- [ ] 新功能文档已注册到 `mkdocs.yml` 导航。
+- [ ] README 徽章 / 版本段与 `VERSION` 一致。
+- [ ] `docs/release.md` 中本次版本说明草案已归档为正式 release notes。
+
+## 发布流程
+
+1. **整理 CHANGELOG**：将 `## [Unreleased]` 改写为 `## [X.Y.Z] - YYYY-MM-DD — <副标题>`，保留/整理 Added / Changed / Fixed / Docs 小节，并在顶部重新建立空的 `## [Unreleased]` 段。
+2. **Bump 版本**：同步更新 `VERSION` 与 `pixi.toml` 的 `version` 字段。
+3. **跑门禁**：全量测试 + 零警告构建（见检查清单）。
+4. **打包**：`make build`（`rattler-build build -r src`，channels 含 `mojo-force` / `modular-community` / modular 官方 / conda-forge），产物在 `output/`。
+5. **上传**：`make upload` 或 `pixi run publish`（`scripts/publish.sh` 逐个上传 `output/**/*.conda` 到 Prefix `mojo-force` channel）。需要环境变量 `PREFIX_API_KEY`。
+6. **验证**：`pixi add --channel https://prefix.dev/mojo-force nova` 到干净环境安装并跑冒烟测试。
+7. **（GitHub 启用后）打 tag + Release**：tag `vX.Y.Z`，release notes 引用 CHANGELOG 对应段，源码 tarball 附上；安全修复按 SECURITY 流程同步公告。
+
+## 回滚策略
+
+发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 0.5.0 Release Notes（归档）
+
+**2026-08-19 发布 0.5.0**——可观测性、异步 ORM 与发布流程就绪。
+
+新增：
+
+- OTLP/HTTP 导出（`nova.observability.otlp`，零 SDK）：span store 序列化 `ExportTraceServiceRequest`，同步/异步导出到标准 collector，环境变量默认配置。
+- 异步 ORM（`nova.orm.async_engine.AsyncEngine`）：asyncpg 连接池 + 后台 asyncio 事件循环线程，`?` → `$N` 占位符转换，PG 方言 DDL，事务原子回滚。
+- 公开性能基准报告（`docs/benchmarks.md`）：单 Worker 31,182 / 4 Worker 117,614 QPS，3.77x 近线性扩展，含复现与限制。
+- 贡献者治理资产：CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / issue·PR 模板，README「贡献与治理」段落。
+
+流程：
+
+- 发布策略与流程文档化（本文档）；Prefix conda channel 渠道确认（`mojo-force`）。
+
+兼容性：
+
+- 0.x 阶段 MINOR 可含不兼容变更；本版本无已知破坏性变更，均为新增能力。

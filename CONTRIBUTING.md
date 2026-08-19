@@ -1,0 +1,97 @@
+# 贡献指南 (Contributing Guide)
+
+感谢你对 **Nova** 的兴趣。本指南描述如何参与开发：环境搭建、构建测试、编码规范、提交与发布流程。参与本项目即表示你同意遵守 [行为准则](CODE_OF_CONDUCT.md)；安全漏洞请按 [SECURITY.md](SECURITY.md) 报告，不要公开披露。
+
+## 目录
+
+- [开发环境](#开发环境)
+- [构建](#构建)
+- [测试](#测试)
+- [编码规范](#编码规范)
+- [提交规范 (Conventional Commits)](#提交规范-conventional-commits)
+- [分支与 Pull Request](#分支与-pull-request)
+- [发布流程](#发布流程)
+- [安全与行为准则](#安全与行为准则)
+
+## 开发环境
+
+- Mojo 1.0.0+（包管理使用 pixi，见 `pixi.toml`）
+- Python 3.10–3.14（Python 互操作运行时）
+- 依赖：`max >= 26.5.0,<27`、`watchdog`、`bcrypt`、`jinja2`
+
+首次使用：
+
+```bash
+pixi install        # 安装依赖
+pixi run mojo build -I src src/main.mojo -o nova   # 构建主二进制
+```
+
+## 构建
+
+```bash
+pixi run mojo build -I src src/main.mojo -o nova
+```
+
+## 测试
+
+全量测试（`tests/run_tests.sh`，57 个 section，含单元 / 集成 / 性能回归）：
+
+```bash
+pixi run test
+```
+
+单个模块测试：
+
+```bash
+pixi run mojo run -I src tests/test_<module>.mojo
+```
+
+常用入口已注册为 pixi task（`pixi run test-router`、`pixi run test-orm`、`pixi run test-mcp` 等，见 `pixi.toml` 的 `[tasks]`）。
+
+CI 门禁（`.github/workflows/ci.yml`）：
+
+- lint + 编译 0 error（src 与 tests 零弃用 / docstring 警告门禁）。
+- 全量单元与集成测试。
+- 性能回归：smoke `bench.py` min 8k QPS + wrk 4-worker keep-alive min 60k QPS。
+
+新增行为必须先写失败测试（test-driven）：在 `tests/` 增加测试，再实现。依赖外部服务（PostgreSQL/asyncpg、OpenAI/Anthropic mock、PG 实例等）的测试应优雅跳过并退出 0，保证无外部环境时 CI 保持绿色（参考 `tests/test_async_orm.mojo` 的 SKIP 模式）。
+
+## 编码规范
+
+- **零警告门禁**：新增 / 修改的 `.mojo` 文件必须保持 lint 0（编译器弃用警告与 docstring 警告都算）。提交前用 `mojo build` / IDE lint 确认。
+- **docstring**：首字母大写；`Args` / `Returns` 参数名与签名完全一致；索引参数用 `index` 而非 `i`。
+- **包结构**：每个包必须有 `__init__.mojo`（0 字节也是必需包标记，删除即编译失败）；公开 API 一律经 subpackage `__init__.mojo` re-export。
+- **版本单一来源**：根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段与之同步；变更记录遵循 Keep a Changelog（`CHANGELOG.md`）。
+- **零 SDK 哲学**：新增能力优先用 Mojo 原生实现或 Python 标准库；确需第三方 Python 包时，在文档中注明安装方式（如 asyncpg），不加入 pixi 默认依赖。
+- **模块边界**：遵循单向分层（core → http/routing → 业务模块），避免循环依赖。
+
+## 提交规范 (Conventional Commits)
+
+```
+<type>(<scope>): <subject>
+```
+
+- `type`：`feat` / `fix` / `docs` / `perf` / `refactor` / `test` / `build` / `ci` / `chore`
+- `scope`：模块名，如 `core` / `http` / `routing` / `orm` / `security` / `observability` / `mcp` / `llm` / `agent` / `worker` / `cli`
+- 原子提交：一个逻辑变更一个 commit；body 说明动机与影响。
+- 示例：`feat(orm): add AsyncEngine asyncpg-backed async ORM`
+
+## 分支与 Pull Request
+
+- 分支命名：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`。
+- 提交 PR 前：本地相关测试通过、lint 0；如涉及用户可见行为变更，同步更新 CHANGELOG.md 与文档。
+- PR 模板见 `.github/PULL_REQUEST_TEMPLATE.md`；CI 全绿后合并。
+
+## 发布流程
+
+1. 更新 CHANGELOG.md（将 `[Unreleased]` 内容整理为版本号段，遵循 Keep a Changelog）。
+2. bump 根目录 `VERSION` 文件，并同步 `pixi.toml` 的 `version` 字段。
+3. 打 tag（格式 `v<semver>`，如 `v0.5.0`）。
+4. 构建产物并验证：`pixi run mojo build -I src src/main.mojo -o nova`。
+
+版本语义遵循 README「版本与兼容性承诺」（SemVer 2.0.0；0.x 阶段 `0.x.y → 0.x.z` 内不引入破坏性变更）。
+
+## 安全与行为准则
+
+- 安全漏洞报告见 [SECURITY.md](SECURITY.md)——请勿在公开 issue 中披露。
+- 参与社区需遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

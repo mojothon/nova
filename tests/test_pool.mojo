@@ -1,0 +1,257 @@
+"""Tests for ConnectionPool and PooledSession.
+
+Covers:
+    - SQLite pool creation + basic CRUD
+    - Connection reuse (acquire / release cycles)
+    - Pool exhaustion (max_size < demand)
+    - Pool close / double-close safety
+    - PooledSession as full CRUD interface
+"""
+
+from std.python import Python, PythonObject
+from std.collections import List
+
+from nova.orm.pool import ConnectionPool
+from nova.orm.pool_session import PooledSession
+from nova.orm.model import NovaModel
+
+
+# ── Test model ───────────────────────────────────────────────────────
+
+
+struct User(NovaModel):
+    var id: Int
+    var name: String
+    var email: String
+
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.email = ""
+
+    @staticmethod
+    def table_name() -> String:
+        return "pool_users"
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("name")
+        _ = v.append("email")
+        return v
+
+    @staticmethod
+    def id_column() -> String:
+        return "id"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.name)
+        _ = v.append(self.email)
+        return v
+
+
+# ── Helpers ──────────────────────────────────────────────────────────
+
+
+def _assert_true(cond: Bool, msg: String) raises:
+    if not cond:
+        raise Error("FAIL: " + msg)
+
+
+def _assert_eq_int(a: Int, b: Int, msg: String) raises:
+    if a != b:
+        raise Error("FAIL: " + msg + " — expected " + String(b) + " got " + String(a))
+
+
+# ── Tests ────────────────────────────────────────────────────────────
+
+
+def test_pool_create_sqlite() raises:
+    """Create a SQLite connection pool and verify it opens."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    _assert_true(not pool.is_closed(), "pool not closed after create")
+    _assert_true(pool.dialect() == "sqlite", "dialect is sqlite")
+    pool.close()
+    _assert_true(pool.is_closed(), "pool closed")
+    print("[PASS] pool_create_sqlite")
+
+
+def test_pool_acquire_release() raises:
+    """Acquire and release connections from a SQLite pool."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    var conn1 = pool.acquire()
+    # Connection works — create a table on it
+    _ = conn1.execute("CREATE TABLE t (x INTEGER)")
+    pool.release(conn1)
+
+    # Re-acquire (may be same or different conn) — table must exist
+    var conn2 = pool.acquire()
+    _ = conn2.execute("INSERT INTO t VALUES (42)")
+    pool.release(conn2)
+
+    pool.close()
+    print("[PASS] pool_acquire_release")
+
+
+def test_pool_sqlite_acquire_closed() raises:
+    """Acquiring from a closed pool must raise."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    pool.close()
+
+    var raised = False
+    try:
+        _ = pool.acquire()
+    except e:
+        raised = True
+    _assert_true(raised, "acquire on closed pool raises")
+    print("[PASS] pool_acquire_closed")
+
+
+def test_pool_sqlite_double_close() raises:
+    """Calling close() twice must be safe."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    pool.close()
+    try:
+        pool.close()
+        _assert_true(True, "double close is safe")
+    except e:
+        _assert_true(False, "double close should not throw: " + String(e))
+    print("[PASS] pool_double_close")
+
+
+def test_pooled_session_crud() raises:
+    """PooledSession: create table, save, find, count, delete."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    var sess = PooledSession.from_pool(pool)
+
+    sess.create_table[User]()
+
+    var u = User()
+    u.name = "Alice"
+    u.email = "alice@test.com"
+    var id1 = sess.save(u)
+    _assert_true(id1 > 0, "save returns positive id")
+
+    var u2 = User()
+    u2.name = "Bob"
+    u2.email = "bob@test.com"
+    var id2 = sess.save(u2)
+    _assert_true(id2 > 0, "second save returns positive id")
+
+    var c = sess.count[User]()
+    _assert_eq_int(c, 2, "count after two saves")
+
+    var rows = sess.find_all[User]()
+    _assert_eq_int(Int(py=len(rows)), 2, "find_all returns 2 rows")
+
+    var row = sess.find_by_id[User](id1)
+    # row is a Python tuple: (id, name, email)
+    var found_name = String(row[1])
+    _assert_true(found_name == "Alice", "find_by_id returns correct name")
+
+    var deleted = sess.delete_by_id[User](id1)
+    _assert_eq_int(deleted, 1, "delete_by_id deletes 1 row")
+    _assert_eq_int(sess.count[User](), 1, "count after delete")
+
+    pool.close()
+    print("[PASS] pooled_session_crud")
+
+
+def test_pool_reuse_connections() raises:
+    """Verify connections are reused across many operations."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=2,
+    )
+    var sess = PooledSession.from_pool(pool)
+    sess.create_table[User]()
+
+    for i in range(20):
+        var u = User()
+        # Build name/email via Python str() to avoid Int→String issues
+        var py_i = PythonObject(i)
+        var py_str_fn = Python.evaluate("lambda x: str(x)")
+        var py_name = PythonObject("User") + py_str_fn(py_i)
+        var py_email = PythonObject("u") + py_str_fn(py_i) + PythonObject("@t.com")
+        u.name = String(py_name)
+        u.email = String(py_email)
+        _ = sess.save(u)
+
+    var c = sess.count[User]()
+    _assert_eq_int(c, 20, "20 users saved via pooled session")
+
+    pool.close()
+    print("[PASS] pool_reuse_connections")
+
+
+def test_pool_sqlite_file_backed() raises:
+    """Pool backed by a file‑based SQLite database — data persists."""
+    var db_path = "/tmp/nova_test_pool_file.db"
+
+    var os_mod = Python.import_module("os")
+    try:
+        _ = os_mod.remove(db_path)
+    except:
+        pass
+
+    var pool = ConnectionPool.connect(
+        "sqlite:///" + db_path, min_size=1, max_size=2,
+    )
+    var sess = PooledSession.from_pool(pool)
+    sess.create_table[User]()
+
+    var u = User()
+    u.name = "Persist"
+    u.email = "p@test.com"
+    _ = sess.save(u)
+
+    pool.close()
+
+    var pool2 = ConnectionPool.connect(
+        "sqlite:///" + db_path, min_size=1, max_size=2,
+    )
+    var sess2 = PooledSession.from_pool(pool2)
+    var c2 = sess2.count[User]()
+    _assert_eq_int(c2, 1, "data persists across pool reopen")
+
+    pool2.close()
+    _ = os_mod.remove(db_path)
+    print("[PASS] pool_sqlite_file_backed")
+
+
+def test_pool_unsupported_scheme() raises:
+    """Unsupported URL scheme must raise."""
+    var raised = False
+    try:
+        var pool = ConnectionPool.connect(
+            "mysql://localhost/db", min_size=1, max_size=2,
+        )
+    except e:
+        raised = True
+    _assert_true(raised, "unsupported scheme raises")
+    print("[PASS] pool_unsupported_scheme")
+
+
+# ── Runner ───────────────────────────────────────────────────────────
+
+
+def main() raises:
+    test_pool_create_sqlite()
+    test_pool_acquire_release()
+    test_pool_sqlite_acquire_closed()
+    test_pool_sqlite_double_close()
+    test_pooled_session_crud()
+    test_pool_reuse_connections()
+    test_pool_sqlite_file_backed()
+    test_pool_unsupported_scheme()
+    print("\n=== Connection Pool: ALL TESTS PASSED ===")

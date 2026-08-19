@@ -1,0 +1,129 @@
+# 中间件体系
+
+Nova 的中间件采用洋葱模型（Onion Architecture），请求从外向内穿过所有中间件层，到达核心处理器后再逐层向外返回响应。
+
+## 内置中间件
+
+所有内置中间件位于 `nova.middlewares` 包：
+
+```mojo
+from nova.middlewares import (
+    CORSMiddleware, LoggerMiddleware, RecoveryMiddleware,
+    CompressionMiddleware, RateLimitMiddleware, RequestIDMiddleware,
+)
+from nova.middlewares.cors import CorsConfig
+```
+
+### CORS 中间件
+
+```mojo
+# 宽松模式（允许所有来源）
+app.add_middleware(CORSMiddleware())
+
+# 自定义配置
+var cors_config = CorsConfig()
+cors_config.allowed_origins = ["https://example.com"]
+cors_config.allowed_methods = ["GET", "POST", "PUT"]
+cors_config.allowed_headers = ["Content-Type", "Authorization"]
+cors_config.max_age = 86400
+app.add_middleware(CORSMiddleware(cors_config))
+```
+
+### 日志中间件
+
+```mojo
+# 默认日志
+app.add_middleware(LoggerMiddleware())
+
+# 自定义前缀
+app.add_middleware(LoggerMiddleware(prefix="[MyApp]"))
+
+# 开发模式（详细输出）
+app.add_middleware(LoggerMiddleware(level="dev"))
+```
+
+### 异常恢复中间件
+
+```mojo
+# 捕获 panic → 500（推荐放在最外层）
+app.add_middleware(RecoveryMiddleware())
+
+# 包含错误详情（不推荐生产环境）
+app.add_middleware(RecoveryMiddleware(include_detail=True))
+
+# 自定义错误消息
+app.add_middleware(RecoveryMiddleware(detail="Internal Server Error"))
+```
+
+### 压缩中间件
+
+```mojo
+app.add_middleware(CompressionMiddleware())  # gzip
+```
+
+### 限流中间件
+
+```mojo
+# 每秒 100 请求
+app.add_middleware(RateLimitMiddleware(limit=100, window_seconds=1))
+```
+
+### 请求 ID 中间件
+
+```mojo
+app.add_middleware(RequestIDMiddleware())                  # 生成 X-Request-ID
+app.add_middleware(RequestIDMiddleware("X-Correlation-ID")) # 自定义 header
+```
+
+## 自定义中间件
+
+```mojo
+from nova.core.middleware import MiddlewareHandler, Pipeline
+
+def auth_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    var token = req.header("Authorization")
+    if token == "":
+        return json('{"error": "unauthorized"}', 401)
+
+    # 调用下一个中间件或最终处理器
+    var resp = pipeline.next(req^)
+    resp.headers.set("X-Auth-User", "42")
+    return resp^
+
+app.add_middleware(MiddlewareHandler(auth_mw))
+```
+
+中间件函数签名为 `def(var NovaRequest, Pipeline) raises -> Response`，其中 `Pipeline.next(req)` 将请求传递给内层。
+
+## 中间件执行顺序
+
+中间件按注册顺序从外到内执行，响应从内到外返回：
+
+```
+请求 → Middleware 1 → Middleware 2 → ... → Middleware N → Handler
+响应 ← Middleware 1 ← Middleware 2 ← ... ← Middleware N ← Handler
+```
+
+推荐注册顺序（由外到内）：
+
+1. RecoveryMiddleware（最外层，捕获所有异常）
+2. RequestIDMiddleware（请求 ID 注入）
+3. LoggerMiddleware（记录请求）
+4. CORSMiddleware（CORS 处理）
+5. CompressionMiddleware（响应压缩）
+6. RateLimitMiddleware（限流）
+7. 自定义业务中间件
+
+## 中间件链中断
+
+中间件可以通过直接返回响应来中断请求链（跳过内层中间件和 handler）：
+
+```mojo
+def cache_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    var cached = check_cache(req.url)
+    if cached is not None:
+        return cached                         # 直接返回缓存，跳过内层
+    var resp = pipeline.next(req^)            # 继续执行内层
+    store_cache(req.url, resp)
+    return resp^
+```

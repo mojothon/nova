@@ -1,0 +1,309 @@
+"""SQLite persistence tests for the /agent surface (src/nova/agent).
+
+Spawns the same two mock servers as test_agent_hitl.mojo and drives the
+HTTP surface through Nova's in-process TestClient, but with
+``agent_init(..., db_path=<tmp db>)`` so the HITL state is durable:
+
+- approvals survive a simulated restart (lazy recovery from SQLite)
+- every POST /agent run is recorded as a task (GET /agent/tasks)
+- SSE event history is replayed to a fresh subscriber after a restart
+
+A "restart" is simulated in-process by resetting ``sys._nova_agent`` /
+``sys._nova_agent_approvals`` to empty dicts (fresh-process semantics)
+and re-running ``agent_init`` against the same db file.
+"""
+
+from std.collections import List
+from std.python import Python, PythonObject
+from json.prelude import loads
+
+from nova.app import Nova
+from nova.agent import Agent, agent_init, register_agent
+from nova.agent.agent import _str_to_bytes
+from nova.mcp.client import McpClient
+from nova.testing.client import TestClient, body_text
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers (mirror test_agent_hitl.mojo)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _set_sys(key: String, value: PythonObject) raises:
+    var sys = Python.import_module("sys")
+    Python.evaluate("lambda s, k, v: s.__setattr__(k, v)")(
+        sys, PythonObject(key), value
+    )
+
+
+def _get_sys(key: String) raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(sys, PythonObject(key))
+
+
+def _has_sys(key: String) raises -> Bool:
+    var sys = Python.import_module("sys")
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(sys, PythonObject(key))
+    return Int(py=has) == 1
+
+
+def _start_mcp_server() raises:
+    if _has_sys("_nova_test_mcp_port"):
+        return
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/mcp_mock_server.py"))
+    args.append(PythonObject("0"))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    _set_sys("_nova_test_mcp_port", PythonObject(port))
+    _set_sys("_nova_test_mcp_proc", proc)
+
+
+def _mcp_port() raises -> Int:
+    var port = _get_sys("_nova_test_mcp_port")
+    return Int(py=Python.int(port))
+
+
+def _start_llm_server(mode: String) raises -> String:
+    var key = "_nova_agent_persist_llm_" + mode
+    if _has_sys(key):
+        var port = _get_sys(key)
+        return "http://127.0.0.1:" + String(port) + "/v1"
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/openai_mock_server.py"))
+    args.append(PythonObject("0"))
+    args.append(PythonObject(mode))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    _set_sys(key, PythonObject(port))
+    _set_sys(key + "_proc", proc)
+    return "http://127.0.0.1:" + port + "/v1"
+
+
+def _stop_servers() raises:
+    var suffixes = List[String]()
+    suffixes.append("_nova_test_mcp_proc")
+    suffixes.append("_nova_agent_persist_llm_tool_proc")
+    for suffix in suffixes:
+        if _has_sys(suffix):
+            var proc = _get_sys(suffix)
+            Python.evaluate("lambda p: p.terminate()")(proc)
+
+
+def _reset_stores() raises:
+    """Simulate a restart: fresh in-process stores (empty dicts)."""
+    var sys = Python.import_module("sys")
+    Python.evaluate("lambda s: setattr(s, '_nova_agent', {})")(sys)
+    Python.evaluate("lambda s: setattr(s, '_nova_agent_approvals', {})")(sys)
+
+
+def _agent_store() raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s: s._nova_agent")(sys)
+
+
+def _subscribers() raises -> PythonObject:
+    return Python.evaluate("lambda d: d.get('sse_subscribers', [])")(_agent_store())
+
+
+def _remove_if_exists(path: String) raises:
+    Python.evaluate(
+        "lambda p: __import__('os').remove(p)"
+        " if __import__('os').path.exists(p) else None"
+    )(PythonObject(path))
+
+
+def _build_agent(llm_url: String) raises -> Agent:
+    var agent = Agent(llm_url=llm_url, model="mock-gpt", max_turns=8, timeout_ms=8_000)
+    var mcp = McpClient("http://127.0.0.1:" + String(_mcp_port()) + "/mcp")
+    agent.add_mcp(mcp)
+    return agent^
+
+
+def _json_field(text: String, key: String) raises -> String:
+    var val = loads(text)
+    return val[key].string_value()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Tests
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_agent_persist_approval_recovery() raises:
+    """A pending approval survives a restart (lazy SQLite recovery)."""
+    _reset_stores()
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+    var db = "/tmp/nova_persist_approval.db"
+    _remove_if_exists(db)
+
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
+
+    # 1. Run pauses → 202 carrying both approval_id and task_id.
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
+    var t1 = body_text(r1)
+    assert_true(t1.find('"task_id":"task-') >= 0, "202 carries a task_id: " + t1)
+    var aid1 = _json_field(t1, "approval_id")
+
+    # 2. Simulate a restart: fresh stores + re-init against the same db.
+    _reset_stores()
+    var app2 = Nova()
+    register_agent(app2)
+    var client2 = TestClient.from_app(app2)
+    agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
+
+    # 3. The approval is recovered from SQLite → poll shows pending.
+    var rs = client2.get("/agent/" + aid1)
+    assert_true(rs.status == 200, "recovered status → 200, got " + String(rs.status))
+    var ts = body_text(rs)
+    assert_true(
+        ts.find('"status":"pending"') >= 0, "recovered approval is pending: " + ts
+    )
+
+    # 4. Approving the recovered approval replays and completes.
+    var ra = client2.post("/agent/" + aid1 + "/approve")
+    assert_true(ra.status == 200, "recovered approve → 200, got " + String(ra.status))
+    var ta = body_text(ra)
+    assert_true(ta.find('"status":"completed"') >= 0, "completed: " + ta)
+    assert_true(
+        ta.find('"content":"The sum of 1 and 2 is 3."') >= 0, "answer echoed: " + ta
+    )
+
+    # 5. Status now completed; double decision → 409.
+    var rs2 = client2.get("/agent/" + aid1)
+    assert_true(
+        body_text(rs2).find('"status":"completed"') >= 0, "completed after approve"
+    )
+    var rd = client2.post("/agent/" + aid1 + "/approve")
+    assert_true(rd.status == 409, "re-approve after recovery → 409, got " + String(rd.status))
+
+
+def test_agent_persist_task_records() raises:
+    """Every run is recorded; GET /agent/tasks poll the lifecycle."""
+    _reset_stores()
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+    var db = "/tmp/nova_persist_tasks.db"
+    _remove_if_exists(db)
+
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+
+    # 1. Without db_path → /agent/tasks answers 503.
+    agent_init(_build_agent(llm_tool), require_approval=True)
+    var rt = client.get("/agent/tasks")
+    assert_true(rt.status == 503, "tasks w/o persistence → 503, got " + String(rt.status))
+
+    # 2. Configure persistence; run → 202; task recorded awaiting_approval.
+    agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
+    var t1 = body_text(r1)
+    var task_id = _json_field(t1, "task_id")
+    var aid1 = _json_field(t1, "approval_id")
+    assert_true(task_id.startswith("task-"), "task id minted: " + t1)
+
+    # 3. GET /agent/tasks/{task_id} → awaiting_approval + approval link.
+    var rt2 = client.get("/agent/tasks/" + task_id)
+    assert_true(rt2.status == 200, "task → 200, got " + String(rt2.status))
+    var tt = body_text(rt2)
+    assert_true(tt.find('"status":"awaiting_approval"') >= 0, "awaiting: " + tt)
+    assert_true(tt.find('"approval_id":"' + aid1) >= 0, "approval link: " + tt)
+
+    # 4. Approve → the linked task completes with the answer content.
+    var ra = client.post("/agent/" + aid1 + "/approve")
+    assert_true(ra.status == 200, "approve → 200, got " + String(ra.status))
+    var rt3 = client.get("/agent/tasks/" + task_id)
+    var tt3 = body_text(rt3)
+    assert_true(tt3.find('"status":"completed"') >= 0, "task completed: " + tt3)
+    assert_true(
+        tt3.find('"content":"The sum of 1 and 2 is 3."') >= 0,
+        "task carries the answer: " + tt3,
+    )
+
+    # 5. GET /agent/tasks lists it.
+    var rl = client.get("/agent/tasks")
+    assert_true(rl.status == 200, "list → 200, got " + String(rl.status))
+    assert_true(body_text(rl).find(task_id) >= 0, "list includes the task")
+
+    # 6. Unknown task → 404.
+    var r404 = client.get("/agent/tasks/task-nonexistent")
+    assert_true(r404.status == 404, "unknown task → 404, got " + String(r404.status))
+
+
+def test_agent_persist_sse_replay() raises:
+    """SSE history is replayed from SQLite after a restart."""
+    _reset_stores()
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+    var db = "/tmp/nova_persist_sse.db"
+    _remove_if_exists(db)
+
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
+
+    # Publish a paused event (persisted to SQLite).
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
+    var aid1 = _json_field(body_text(r1), "approval_id")
+
+    # Simulate a restart: fresh stores + a fresh subscriber.
+    _reset_stores()
+    var app2 = Nova()
+    register_agent(app2)
+    var client2 = TestClient.from_app(app2)
+    agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
+
+    var r2 = client2.get("/agent/events")
+    assert_true(r2.status == 200, "events → 200, got " + String(r2.status))
+    var subs = _subscribers()
+    assert_true(len(subs) == 1, "one subscriber, got " + String(len(subs)))
+    var q0 = Python.evaluate("lambda s: s[0]['queue']")(subs)
+    var n = Int(py=Python.evaluate("lambda q: len(q)")(q0))
+    assert_true(n >= 1, "history replayed from SQLite, got " + String(n))
+    var h0 = String(Python.evaluate("lambda q: q[0]")(q0))
+    assert_true(h0.find("event: approval.paused") >= 0, "paused frame: " + h0)
+    assert_true(h0.find('"approval_id":"' + aid1) >= 0, "names the id: " + h0)
+
+
+def main() raises:
+    try:
+        test_agent_persist_approval_recovery()
+        print("test_agent_persist: PASS (approval restart recovery)")
+        test_agent_persist_task_records()
+        print("test_agent_persist: PASS (task records + /agent/tasks)")
+        test_agent_persist_sse_replay()
+        print("test_agent_persist: PASS (SSE history replay)")
+    except e:
+        _stop_servers()
+        print("test_agent_persist: FAIL — " + String(e))
+        raise Error("test_agent_persist FAILED")
+    _stop_servers()

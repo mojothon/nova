@@ -1,0 +1,447 @@
+"""Unit tests for nova.llm.extra — multi-vendor providers, token estimation,
+cost tracking, and fallback composition.
+
+Validates (all offline, no network):
+- OpenAICompatProvider construction (defaults + custom + env key resolution)
+- Vendor factory functions (deepseek/qwen/gemini/mistral/ollama defaults)
+- OpenAI-compatible payload mapping via build_payload passthrough
+- estimate_tokens / estimate_request_tokens
+- CostLedger cost math (gpt-4o prices), totals, unknown-model handling, summary
+- FallbackProvider: primary-down → backup, primary-ok → no fallback, streams
+
+Run: pixi run mojo run -I src tests/test_llm_extra.mojo
+"""
+
+from std.collections import List, Optional
+
+from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
+from nova.llm.extra import (
+    ChatProvider,
+    Fallbackable,
+    OpenAICompatProvider,
+    deepseek_provider,
+    qwen_provider,
+    gemini_provider,
+    mistral_provider,
+    ollama_provider,
+    estimate_tokens,
+    estimate_request_tokens,
+    ModelPricing,
+    default_pricing,
+    CostLedger,
+    FallbackProvider,
+)
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+def assert_close(actual: Float64, expected: Float64, msg: String = "") raises:
+    """Float64 comparison with a tiny epsilon (cost math is binary-inexact)."""
+    if abs(actual - expected) > 1e-12:
+        var detail = msg if msg != "" else "float not close"
+        raise Error(detail + ": got " + String(actual) + " expected " + String(expected))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Stub providers for FallbackProvider tests (module-level, thin, offline)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct _FailingProvider(Fallbackable, Copyable, ImplicitlyCopyable):
+    """Always raises — simulates an unreachable/errored upstream."""
+
+    def __init__(out self):
+        pass
+
+    def chat(self, request: ChatRequest) raises -> ChatResponse:
+        raise Error("primary down")
+
+    def chat_stream(self, request: ChatRequest) raises -> List[StreamChunk]:
+        raise Error("primary down")
+
+
+struct _OkProvider(Fallbackable, Copyable, ImplicitlyCopyable):
+    """Always returns a fixed response — simulates a healthy upstream."""
+
+    def __init__(out self):
+        pass
+
+    def chat(self, request: ChatRequest) raises -> ChatResponse:
+        return ChatResponse(content="ok-from-backup", model="ok-model", finish_reason="stop")
+
+    def chat_stream(self, request: ChatRequest) raises -> List[StreamChunk]:
+        var chunks = List[StreamChunk]()
+        chunks.append(StreamChunk(content="hello", finish_reason=""))
+        chunks.append(StreamChunk(content="", finish_reason="stop"))
+        return chunks^
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 1: OpenAICompatProvider construction
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_compat_provider_defaults() raises:
+    """OpenAICompatProvider defaults."""
+    var p = OpenAICompatProvider()
+    assert_true(p.default_model == "gpt-4o", "default model gpt-4o")
+    assert_true(p.base_url == "https://api.openai.com/v1", "default base_url")
+    assert_true(p.env_var == "OPENAI_API_KEY", "default env var")
+
+
+def test_compat_provider_custom() raises:
+    """OpenAICompatProvider with custom settings."""
+    var p = OpenAICompatProvider(
+        api_key="sk-x",
+        base_url="http://localhost:11434/v1",
+        default_model="llama3.1",
+        env_var="LOCAL_KEY",
+    )
+    assert_true(p.api_key == "sk-x", "api key kept")
+    assert_true(p.base_url == "http://localhost:11434/v1", "custom base_url")
+    assert_true(p.default_model == "llama3.1", "custom model")
+    assert_true(p.timeout_ms == 60_000, "default timeout")
+
+
+def test_compat_provider_key_resolution() raises:
+    """Blank api_key falls back to the env var (unset → empty, no crash)."""
+    var p = OpenAICompatProvider(env_var="NOVA_TEST_DOES_NOT_EXIST")
+    var key = p._resolve_key()
+    assert_true(key == "", "unset env var yields empty key")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 2: Vendor factory functions
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_deepseek_factory() raises:
+    var p = deepseek_provider()
+    assert_true(p.base_url == "https://api.deepseek.com", "deepseek base_url")
+    assert_true(p.default_model == "deepseek-chat", "deepseek model")
+    assert_true(p.env_var == "DEEPSEEK_API_KEY", "deepseek env var")
+
+
+def test_qwen_factory() raises:
+    var p = qwen_provider()
+    assert_true(p.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen base_url")
+    assert_true(p.default_model == "qwen-plus", "qwen model")
+    assert_true(p.env_var == "DASHSCOPE_API_KEY", "qwen env var")
+
+
+def test_gemini_factory() raises:
+    var p = gemini_provider()
+    assert_true(p.default_model == "gemini-2.0-flash", "gemini model")
+    assert_true(p.env_var == "GEMINI_API_KEY", "gemini env var")
+
+
+def test_mistral_factory() raises:
+    var p = mistral_provider()
+    assert_true(p.default_model == "mistral-large-latest", "mistral model")
+    assert_true(p.env_var == "MISTRAL_API_KEY", "mistral env var")
+
+
+def test_ollama_factory() raises:
+    var p = ollama_provider()
+    assert_true(p.base_url == "http://localhost:11434/v1", "ollama base_url")
+    assert_true(p.default_model == "llama3.1", "ollama model")
+    assert_true(p.env_var == "", "ollama no key env var")
+    assert_true(p.api_key == "", "ollama no key")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 3: OpenAI-compatible payload mapping (build_payload passthrough)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_payload_basic() raises:
+    """Payload carries model, messages and stream flag."""
+    var msgs = List[Message]()
+    msgs.append(Message.system("Be concise"))
+    msgs.append(Message.user("Hi"))
+    var req = ChatRequest(model="deepseek-chat", messages=msgs, stream=False)
+    var body = OpenAICompatProvider.build_payload(req, "fallback-model", False)
+    assert_true(body.find('"model":"deepseek-chat"') >= 0, "model present: " + body)
+    assert_true(body.find('"role":"system"') >= 0, "system role present")
+    assert_true(body.find('"role":"user"') >= 0, "user role present")
+    assert_true(body.find('"stream":false') >= 0, "stream false")
+
+
+def test_payload_default_model() raises:
+    """Blank request model uses the default."""
+    var req = ChatRequest(model="")
+    var body = OpenAICompatProvider.build_payload(req, "qwen-plus", True)
+    assert_true(body.find('"model":"qwen-plus"') >= 0, "default model used")
+    assert_true(body.find('"stream":true') >= 0, "stream true")
+
+
+def test_payload_tool_message() raises:
+    """Tool message maps with tool_call_id; assistant tool_calls pass through."""
+    var msgs = List[Message]()
+    msgs.append(Message(role="tool", content="result", tool_call_id="call_1"))
+    msgs.append(Message(role="assistant", content="", tool_calls='[{"id":"call_1","type":"function"}]'))
+    var req = ChatRequest(model="gpt-4o", messages=msgs)
+    var body = OpenAICompatProvider.build_payload(req, "gpt-4o", False)
+    assert_true(body.find('"tool_call_id":"call_1"') >= 0, "tool_call_id present")
+    assert_true(body.find('"tool_calls":[{') >= 0, "tool_calls passthrough")
+
+
+def test_payload_tools_schema() raises:
+    """OpenAICompatProvider forwards the tools schema (agent channel)."""
+    var msgs = List[Message]()
+    msgs.append(Message.user("What is 1 + 2?"))
+    var req = ChatRequest(
+        model="gpt-4o",
+        messages=msgs,
+        tools='[{"type":"function","function":{"name":"add"}}]',
+    )
+    var body = OpenAICompatProvider.build_payload(req, "gpt-4o", False)
+    assert_true(body.find('"tools":[{"type":"function"') >= 0, "tools schema: " + body)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 4: Token estimation
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_estimate_tokens_ascii() raises:
+    """4 ASCII chars ≈ 1 token, rounded up."""
+    assert_true(estimate_tokens("") == 0, "empty → 0")
+    assert_true(estimate_tokens("Hello world") == 3, "11 ascii → 3")
+    assert_true(estimate_tokens("Hello") == 2, "5 ascii → 2")
+
+
+def test_estimate_tokens_unicode() raises:
+    """Non-ASCII codepoints count 1 each."""
+    assert_true(estimate_tokens("你好世界") == 4, "4 CJK → 4")
+    assert_true(estimate_tokens("Hi 你好") == 3, "mixed → 1 ascii token + 2")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 5: Request token estimation
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_estimate_request_tokens_basic() raises:
+    """Single user message: content + 4 framing overhead."""
+    var msgs = List[Message]()
+    msgs.append(Message.user("Hello"))
+    var req = ChatRequest(model="x", messages=msgs)
+    # "Hello" → 2 tokens + 4 overhead = 6
+    assert_true(estimate_request_tokens(req) == 6, "single user msg → 6")
+
+
+def test_estimate_request_tokens_system() raises:
+    """System message adds a steering surcharge."""
+    var msgs = List[Message]()
+    msgs.append(Message.system("Be concise"))  # 10 chars → 3 tokens + 4 + 4
+    var req = ChatRequest(model="x", messages=msgs)
+    assert_true(estimate_request_tokens(req) == 11, "system msg → 11")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 6: Cost ledger
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_cost_ledger_single() raises:
+    """GPT-4o: 10 prompt (2.5/1M) + 5 completion (10/1M) → $0.000075."""
+    var ledger = CostLedger()
+    var resp = ChatResponse(content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5)
+    var cost = ledger.record(resp, default_pricing())
+    # (10 * 2.5 + 5 * 10) / 1e6 = 75e-6
+    assert_true(cost == 0.000075, "single call cost")
+    assert_true(ledger.total_cost() == 0.000075, "total equals single call")
+    assert_true(ledger.total_prompt_tokens() == 10, "prompt tokens")
+    assert_true(ledger.total_completion_tokens() == 5, "completion tokens")
+    assert_true(ledger.call_count() == 1, "one call recorded")
+
+
+def test_cost_ledger_accumulates() raises:
+    """Two calls accumulate cost and tokens."""
+    var ledger = CostLedger()
+    var r1 = ChatResponse(content="a", model="gpt-4o", prompt_tokens=10, completion_tokens=5)
+    var r2 = ChatResponse(content="b", model="deepseek-chat", prompt_tokens=100, completion_tokens=50)
+    _ = ledger.record(r1, default_pricing())
+    _ = ledger.record(r2, default_pricing())
+    # deepseek-chat: (100 * 0.27 + 50 * 1.10) / 1e6 = (27 + 55) / 1e6 = 82e-6
+    var expected = 0.000075 + 0.000082
+    assert_close(ledger.total_cost(), expected, "accumulated cost")
+    assert_true(ledger.total_prompt_tokens() == 110, "accumulated prompt")
+    assert_true(ledger.total_completion_tokens() == 55, "accumulated completion")
+    assert_true(ledger.call_count() == 2, "two calls")
+
+
+def test_cost_ledger_unknown_model() raises:
+    """Unknown model costs $0 and does not crash."""
+    var ledger = CostLedger()
+    var resp = ChatResponse(content="x", model="brand-new-model", prompt_tokens=10, completion_tokens=5)
+    var cost = ledger.record(resp, default_pricing())
+    assert_true(cost == 0.0, "unknown model → $0")
+
+
+def test_cost_ledger_summary() raises:
+    """Summary mentions model, per-call cost and call count."""
+    var ledger = CostLedger()
+    var resp = ChatResponse(content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5)
+    _ = ledger.record(resp, default_pricing())
+    var s = ledger.summary()
+    assert_true(s.find("gpt-4o") >= 0, "summary names model")
+    assert_true(s.find("0.000075") >= 0, "summary shows cost")
+    assert_true(s.find("1 calls") >= 0, "summary shows call count")
+
+
+def test_default_pricing_known() raises:
+    """Default pricing covers the built-in vendors."""
+    var pricing = default_pricing()
+    var found = 0
+    for i in range(len(pricing)):
+        if pricing[i].model == "gpt-4o":
+            found += 1
+        if pricing[i].model == "deepseek-chat":
+            found += 1
+        if pricing[i].model == "qwen-plus":
+            found += 1
+    assert_true(found == 3, "gpt-4o + deepseek-chat + qwen-plus present")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Test 7: FallbackProvider
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_fallback_primary_down() raises:
+    """Primary raises → backup answers."""
+    var fb = FallbackProvider[_FailingProvider, _OkProvider](_FailingProvider(), _OkProvider())
+    var resp = fb.chat(ChatRequest())
+    assert_true(resp.content == "ok-from-backup", "fallback content")
+    assert_true(resp.model == "ok-model", "fallback model")
+
+
+def test_fallback_primary_ok() raises:
+    """Primary succeeds → no fallback (content identical, no error)."""
+    var fb = FallbackProvider[_OkProvider, _FailingProvider](_OkProvider(), _FailingProvider())
+    var resp = fb.chat(ChatRequest())
+    assert_true(resp.content == "ok-from-backup", "primary content used")
+
+
+def test_fallback_primary_down_stream() raises:
+    """Streams fall back to the backup provider too."""
+    var fb = FallbackProvider[_FailingProvider, _OkProvider](_FailingProvider(), _OkProvider())
+    var chunks = fb.chat_stream(ChatRequest())
+    assert_true(len(chunks) == 2, "two stream chunks from backup")
+    assert_true(chunks[0].content == "hello", "first delta")
+    assert_true(chunks[1].finish_reason == "stop", "final stop")
+
+
+def test_fallback_primary_ok_stream() raises:
+    """Stream from a healthy primary passes through untouched."""
+    var fb = FallbackProvider[_OkProvider, _FailingProvider](_OkProvider(), _FailingProvider())
+    var chunks = fb.chat_stream(ChatRequest())
+    assert_true(len(chunks) == 2, "stream from primary")
+    assert_true(chunks[0].content == "hello", "delta from primary")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Runner
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def main() raises:
+    var total = 0
+    var passed = 0
+
+    var tests = List[String]()
+    tests.append("test_compat_provider_defaults")
+    tests.append("test_compat_provider_custom")
+    tests.append("test_compat_provider_key_resolution")
+    tests.append("test_deepseek_factory")
+    tests.append("test_qwen_factory")
+    tests.append("test_gemini_factory")
+    tests.append("test_mistral_factory")
+    tests.append("test_ollama_factory")
+    tests.append("test_payload_basic")
+    tests.append("test_payload_default_model")
+    tests.append("test_payload_tool_message")
+    tests.append("test_payload_tools_schema")
+    tests.append("test_estimate_tokens_ascii")
+    tests.append("test_estimate_tokens_unicode")
+    tests.append("test_estimate_request_tokens_basic")
+    tests.append("test_estimate_request_tokens_system")
+    tests.append("test_cost_ledger_single")
+    tests.append("test_cost_ledger_accumulates")
+    tests.append("test_cost_ledger_unknown_model")
+    tests.append("test_cost_ledger_summary")
+    tests.append("test_default_pricing_known")
+    tests.append("test_fallback_primary_down")
+    tests.append("test_fallback_primary_ok")
+    tests.append("test_fallback_primary_down_stream")
+    tests.append("test_fallback_primary_ok_stream")
+
+    for i in range(len(tests)):
+        var name = tests[i]
+        total += 1
+        try:
+            if name == "test_compat_provider_defaults":
+                test_compat_provider_defaults()
+            if name == "test_compat_provider_custom":
+                test_compat_provider_custom()
+            if name == "test_compat_provider_key_resolution":
+                test_compat_provider_key_resolution()
+            if name == "test_deepseek_factory":
+                test_deepseek_factory()
+            if name == "test_qwen_factory":
+                test_qwen_factory()
+            if name == "test_gemini_factory":
+                test_gemini_factory()
+            if name == "test_mistral_factory":
+                test_mistral_factory()
+            if name == "test_ollama_factory":
+                test_ollama_factory()
+            if name == "test_payload_basic":
+                test_payload_basic()
+            if name == "test_payload_default_model":
+                test_payload_default_model()
+            if name == "test_payload_tool_message":
+                test_payload_tool_message()
+            if name == "test_payload_tools_schema":
+                test_payload_tools_schema()
+            if name == "test_estimate_tokens_ascii":
+                test_estimate_tokens_ascii()
+            if name == "test_estimate_tokens_unicode":
+                test_estimate_tokens_unicode()
+            if name == "test_estimate_request_tokens_basic":
+                test_estimate_request_tokens_basic()
+            if name == "test_estimate_request_tokens_system":
+                test_estimate_request_tokens_system()
+            if name == "test_cost_ledger_single":
+                test_cost_ledger_single()
+            if name == "test_cost_ledger_accumulates":
+                test_cost_ledger_accumulates()
+            if name == "test_cost_ledger_unknown_model":
+                test_cost_ledger_unknown_model()
+            if name == "test_cost_ledger_summary":
+                test_cost_ledger_summary()
+            if name == "test_default_pricing_known":
+                test_default_pricing_known()
+            if name == "test_fallback_primary_down":
+                test_fallback_primary_down()
+            if name == "test_fallback_primary_ok":
+                test_fallback_primary_ok()
+            if name == "test_fallback_primary_down_stream":
+                test_fallback_primary_down_stream()
+            if name == "test_fallback_primary_ok_stream":
+                test_fallback_primary_ok_stream()
+            passed += 1
+            print("  PASS " + name)
+        except e:
+            print("  FAIL " + name + ": " + String(e))
+
+    print("")
+    print(String(passed) + "/" + String(total) + " tests passed")
+    if passed < total:
+        raise Error("Some tests FAILED")

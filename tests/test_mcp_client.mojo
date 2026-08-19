@@ -1,0 +1,287 @@
+"""Unit tests for Nova MCP Client (src/nova/mcp/client.mojo).
+
+Spawns ``tests/mcp_mock_server.py`` (a Python ``http.server`` based MCP
+mock) on a random port, then drives ``McpClient`` against it end to end.
+
+Validates:
+- initialize handshake (server info + capabilities + session id capture)
+- tools/list discovery
+- tools/call invocation (text join, JSON argument passing)
+- resources/list + resources/read
+- ping
+- raw ``request()`` for vendor methods
+- SSE-framed response extraction
+- JSON-RPC error responses and HTTP/connection failures
+- lifecycle guards (not connected / closed)
+"""
+
+from std.collections import List, Dict, Optional
+from std.python import Python, PythonObject
+from json.value import Value
+from json.prelude import loads, dumps
+
+from nova.mcp.client import McpClient
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+def _set_sys(key: String, value: PythonObject) raises:
+    var sys = Python.import_module("sys")
+    Python.evaluate("lambda s, k, v: s.__setattr__(k, v)")(
+        sys, PythonObject(key), value
+    )
+
+
+def _get_sys(key: String) raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(sys, PythonObject(key))
+
+
+def _has_sys(key: String) raises -> Bool:
+    var sys = Python.import_module("sys")
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(sys, PythonObject(key))
+    return Int(py=has) == 1
+
+
+def _start_mock_server() raises:
+    """Spawn mcp_mock_server.py and record its port in sys."""
+    if _has_sys("_nova_test_mcp_port"):
+        return
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/mcp_mock_server.py"))
+    args.append(PythonObject("0"))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    _set_sys("_nova_test_mcp_port", PythonObject(port))
+    _set_sys("_nova_test_mcp_proc", proc)
+
+
+def _stop_mock_server() raises:
+    if _has_sys("_nova_test_mcp_proc"):
+        var proc = _get_sys("_nova_test_mcp_proc")
+        Python.evaluate("lambda p: p.terminate()")(proc)
+
+
+def _mock_port() raises -> Int:
+    var port = _get_sys("_nova_test_mcp_port")
+    return Int(py=Python.int(port))
+
+
+def _new_client() raises -> McpClient:
+    var url = "http://127.0.0.1:" + String(_mock_port()) + "/mcp"
+    return McpClient(url)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Tests
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_connect_handshake() raises:
+    """Initialize returns server info + capabilities; session id captured."""
+    var client = _new_client()
+    client.connect()
+    assert_true(client.connected, "connected flag")
+    assert_true(client.server_name == "MockServer", "server name")
+    assert_true(client.server_version == "2.0", "server version")
+    assert_true(client.has_tools, "tools capability")
+    assert_true(client.has_resources, "resources capability")
+    assert_true(not client.has_prompts, "no prompts capability")
+    assert_true(client.session_id == "sess-123", "session id captured")
+
+
+def test_list_tools() raises:
+    """Tools/list returns the two advertised tools."""
+    var client = _new_client()
+    client.connect()
+    var tools = client.list_tools()
+    assert_true(len(tools) == 2, "two tools")
+    assert_true(tools[0].name == "greet", "first tool name")
+    assert_true(tools[0].description == "Greet a user", "first tool description")
+    assert_true(tools[1].name == "add", "second tool name")
+
+
+def test_call_tool_greet() raises:
+    """Tools/call with text content joins to one string."""
+    var client = _new_client()
+    client.connect()
+    var out = client.call_tool("greet", '{"name":"Nova"}')
+    assert_true(out == "Hello, Nova!", "greet result")
+
+
+def test_call_tool_add() raises:
+    """Tools/call passes JSON arguments through correctly."""
+    var client = _new_client()
+    client.connect()
+    var out = client.call_tool("add", '{"a":3,"b":4}')
+    assert_true(out == "7", "add result")
+
+
+def test_ping() raises:
+    """Ping returns True."""
+    var client = _new_client()
+    client.connect()
+    assert_true(client.ping(), "ping ok")
+
+
+def test_list_resources() raises:
+    """Resources/list returns the advertised resource."""
+    var client = _new_client()
+    client.connect()
+    var resources = client.list_resources()
+    assert_true(len(resources) == 1, "one resource")
+    assert_true(resources[0].uri == "file:///readme", "resource uri")
+    assert_true(resources[0].name == "README", "resource name")
+
+
+def test_read_resource() raises:
+    """Resources/read returns the resource body."""
+    var client = _new_client()
+    client.connect()
+    var body = client.read_resource("file:///readme")
+    assert_true(body == "resource body", "resource body")
+
+
+def test_request_unknown_method() raises:
+    """A JSON-RPC error response surfaces as a Mojo Error."""
+    var client = _new_client()
+    client.connect()
+    var raised = False
+    try:
+        var r = client.request("nonexistent", "{}")
+    except e:
+        raised = True
+        assert_true(
+            String(e).find("Method not found") >= 0,
+            "error message: " + String(e),
+        )
+    assert_true(raised, "should raise on JSON-RPC error")
+
+
+def test_request_sse_response() raises:
+    """SSE-framed responses are parsed transparently."""
+    var client = _new_client()
+    client.connect()
+    var r = client.request("test/sse", "{}")
+    assert_true(r["sse"].bool_value(), "sse flag parsed")
+
+
+def test_not_connected_guard() raises:
+    """Operations before connect() raise a clear error."""
+    var client = McpClient("http://127.0.0.1:1/mcp")
+    var raised = False
+    try:
+        var out = client.call_tool("greet", "{}")
+    except e:
+        raised = True
+        assert_true(
+            String(e).find("not connected") >= 0,
+            "guard message: " + String(e),
+        )
+    assert_true(raised, "should raise when not connected")
+
+
+def test_connection_failure() raises:
+    """Connecting to a dead endpoint raises."""
+    var client = McpClient("http://127.0.0.1:1/mcp", timeout_ms=2_000)
+    var raised = False
+    try:
+        client.connect()
+    except:
+        raised = True
+    assert_true(raised, "should raise on connection failure")
+
+
+def test_close_resets_state() raises:
+    """Close() clears state and re-connect works."""
+    var client = _new_client()
+    client.connect()
+    client.close()
+    assert_true(not client.connected, "disconnected after close")
+    assert_true(client.server_name == "", "server name cleared")
+    assert_true(client.session_id == "", "session id cleared")
+
+    client.connect()
+    assert_true(client.connected, "reconnect works")
+    assert_true(client.server_name == "MockServer", "re-handshake")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Runner
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def main() raises:
+    _start_mock_server()
+    var total = 0
+    var passed = 0
+
+    var tests = List[String]()
+    tests.append("test_connect_handshake")
+    tests.append("test_list_tools")
+    tests.append("test_call_tool_greet")
+    tests.append("test_call_tool_add")
+    tests.append("test_ping")
+    tests.append("test_list_resources")
+    tests.append("test_read_resource")
+    tests.append("test_request_unknown_method")
+    tests.append("test_request_sse_response")
+    tests.append("test_not_connected_guard")
+    tests.append("test_connection_failure")
+    tests.append("test_close_resets_state")
+
+    for i in range(len(tests)):
+        var name = tests[i]
+        total += 1
+        try:
+            if name == "test_connect_handshake":
+                test_connect_handshake()
+            elif name == "test_list_tools":
+                test_list_tools()
+            elif name == "test_call_tool_greet":
+                test_call_tool_greet()
+            elif name == "test_call_tool_add":
+                test_call_tool_add()
+            elif name == "test_ping":
+                test_ping()
+            elif name == "test_list_resources":
+                test_list_resources()
+            elif name == "test_read_resource":
+                test_read_resource()
+            elif name == "test_request_unknown_method":
+                test_request_unknown_method()
+            elif name == "test_request_sse_response":
+                test_request_sse_response()
+            elif name == "test_not_connected_guard":
+                test_not_connected_guard()
+            elif name == "test_connection_failure":
+                test_connection_failure()
+            elif name == "test_close_resets_state":
+                test_close_resets_state()
+            passed += 1
+            print("  PASS " + name)
+        except e:
+            print("  FAIL " + name + ": " + String(e))
+
+    _stop_mock_server()
+
+    print("")
+    print(String(passed) + "/" + String(total) + " tests passed")
+    if passed < total:
+        raise Error("Some tests FAILED")

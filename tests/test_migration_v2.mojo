@@ -1,0 +1,325 @@
+# ── Migration V2 tests ───────────────────────────────────────────────
+# Tests for rollback_to, get_history, seed, generate_create_table,
+# generate_migration_sql.
+
+from std.python import Python, PythonObject
+from nova.orm import (
+    NovaModel,
+    SQLiteDriver,
+    Engine,
+    Migration,
+    MigrationManager,
+    _mig_to_py_dict,
+)
+
+
+# ── Test model ──────────────────────────────────────────────────────
+
+
+struct User(NovaModel):
+    var id: Int
+    var name: String
+    var email: String
+
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.email = ""
+
+    @staticmethod
+    def table_name() -> String:
+        return "users"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.name)
+        _ = v.append(self.email)
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("name")
+        _ = v.append("email")
+        return v
+
+
+# ── Helpers ─────────────────────────────────────────────────────────
+
+
+def _make_migration(ver: String, desc: String) raises -> PythonObject:
+    var d = Python.dict()
+    _ = d.__setitem__("version", value=PythonObject(ver))
+    _ = d.__setitem__("description", value=PythonObject(desc))
+    var up = Python.list()
+    var up_sql = "CREATE TABLE IF NOT EXISTS " + ver + "_t (id INTEGER PRIMARY KEY)"
+    _ = up.append(PythonObject(up_sql))
+    _ = d.__setitem__("up", value=up)
+    var down = Python.list()
+    var down_sql = "DROP TABLE IF EXISTS " + ver + "_t"
+    _ = down.append(PythonObject(down_sql))
+    _ = d.__setitem__("down", value=down)
+    return d
+
+
+def _assert_true(v: Bool, msg: String) raises:
+    if not v:
+        raise Error("FAIL: " + msg)
+
+
+def _assert_equal_int(a: Int, b: Int, msg: String) raises:
+    if a != b:
+        raise Error("FAIL: " + msg + " (expected " + String(
+            Python.evaluate("lambda x: str(x)")(Python.int(a))
+        ) + " == " + String(
+            Python.evaluate("lambda x: str(x)")(Python.int(b))
+        ) + ")")
+
+
+def _assert_equal_str(a: String, b: String, msg: String) raises:
+    if a != b:
+        raise Error("FAIL: " + msg)
+
+
+def _check(v: Bool) raises:
+    _assert_true(v, "check failed")
+
+
+# ── Tests ───────────────────────────────────────────────────────────
+
+
+def test_get_history() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+
+    var up = Python.list()
+    _ = up.append("CREATE TABLE IF NOT EXISTS hist_test (id INTEGER PRIMARY KEY)")
+    var down = Python.list()
+    _ = down.append("DROP TABLE IF EXISTS hist_test")
+    var m = Migration("001_hist", "history test", up, down)
+    mgr.apply(m)
+
+    var history = mgr.get_history()
+    _assert_equal_int(len(history), 1, "history count")
+    var entry = history[0]
+    _assert_equal_str(String(entry["version"]), "001_hist", "history version")
+    _assert_equal_str(String(entry["description"]), "history test", "history desc")
+    _assert_true(String(entry["applied_at"]).byte_length() > 0, "applied_at not empty")
+
+    engine.close()
+    print("[OK] test_get_history passed")
+
+
+def test_get_latest_version() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+
+    var up = Python.list()
+    _ = up.append("CREATE TABLE IF NOT EXISTS v1_t (id INTEGER PRIMARY KEY)")
+    var down = Python.list()
+    _ = down.append("DROP TABLE IF EXISTS v1_t")
+    mgr.apply(Migration("001_v", "v1", up, down))
+    mgr.apply(Migration("002_v", "v2", up, down))
+
+    var latest = mgr.get_latest_version()
+    _assert_true(len(latest) > 0, "latest not empty")
+    _assert_equal_str(String(latest), "002_v", "latest version")
+
+    engine.close()
+    print("[OK] test_get_latest_version passed")
+
+
+def test_rollback_to() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+
+    # Create tables with distinct names using raw SQL (no PythonObject round-trip issues)
+    var up1 = Python.list()
+    _ = up1.append(PythonObject("CREATE TABLE IF NOT EXISTS rb1_t (id INTEGER PRIMARY KEY)"))
+    var down1 = Python.list()
+    _ = down1.append(PythonObject("DROP TABLE IF EXISTS rb1_t"))
+    var up2 = Python.list()
+    _ = up2.append(PythonObject("CREATE TABLE IF NOT EXISTS rb2_t (id INTEGER PRIMARY KEY)"))
+    var down2 = Python.list()
+    _ = down2.append(PythonObject("DROP TABLE IF EXISTS rb2_t"))
+    var up3 = Python.list()
+    _ = up3.append(PythonObject("CREATE TABLE IF NOT EXISTS rb3_t (id INTEGER PRIMARY KEY)"))
+    var down3 = Python.list()
+    _ = down3.append(PythonObject("DROP TABLE IF EXISTS rb3_t"))
+
+    var m1 = Migration("001_rb", "RB test 1", up1, down1)
+    var m2 = Migration("002_rb", "RB test 2", up2, down2)
+    var m3 = Migration("003_rb", "RB test 3", up3, down3)
+    mgr.apply(m1)
+    mgr.apply(m2)
+    mgr.apply(m3)
+    _assert_equal_int(len(mgr.get_applied()), 3, "3 migrations applied")
+
+    # Build dict list for rollback_to (matching the above SQL)
+    var mig_list = Python.list()
+    var d1 = Python.dict()
+    _ = d1.__setitem__("version", value=PythonObject("001_rb"))
+    _ = d1.__setitem__("description", value=PythonObject("RB test 1"))
+    _ = d1.__setitem__("up", value=up1)
+    _ = d1.__setitem__("down", value=down1)
+    _ = mig_list.append(d1)
+    var d2 = Python.dict()
+    _ = d2.__setitem__("version", value=PythonObject("002_rb"))
+    _ = d2.__setitem__("description", value=PythonObject("RB test 2"))
+    _ = d2.__setitem__("up", value=up2)
+    _ = d2.__setitem__("down", value=down2)
+    _ = mig_list.append(d2)
+    var d3 = Python.dict()
+    _ = d3.__setitem__("version", value=PythonObject("003_rb"))
+    _ = d3.__setitem__("description", value=PythonObject("RB test 3"))
+    _ = d3.__setitem__("up", value=up3)
+    _ = d3.__setitem__("down", value=down3)
+    _ = mig_list.append(d3)
+
+    # Rollback to 001_rb: should keep 001, remove 002 and 003
+    mgr.rollback_to("001_rb", mig_list)
+    var applied = mgr.get_applied()
+    _assert_equal_int(len(applied), 1, "rolled back to 1")
+    var _in_list = Python.evaluate("lambda lst, v: int(v in lst)")
+    _assert_true(Int(py=_in_list(applied, "001_rb")) == 1, "001_rb kept")
+    _assert_true(Int(py=_in_list(applied, "002_rb")) == 0, "002_rb removed")
+    _assert_true(Int(py=_in_list(applied, "003_rb")) == 0, "003_rb removed")
+
+    engine.close()
+    print("[OK] test_rollback_to passed")
+
+
+def test_seed_data() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    var mgr = MigrationManager(engine)
+
+    var data = Python.list()
+    var row1 = Python.dict()
+    _ = row1.__setitem__("name", value=PythonObject("Alice"))
+    _ = row1.__setitem__("email", value=PythonObject("alice@x.com"))
+    _ = data.append(row1)
+    var row2 = Python.dict()
+    _ = row2.__setitem__("name", value=PythonObject("Bob"))
+    _ = row2.__setitem__("email", value=PythonObject("bob@x.com"))
+    _ = data.append(row2)
+
+    var count = mgr.seed[User](data)
+    _assert_equal_int(count, 2, "seed count")
+
+    var all_rows = engine.find_all[User]()
+    _assert_equal_int(len(all_rows), 2, "users count after seed")
+    _assert_equal_str(String(all_rows[0][1]), "Alice", "first user name")
+    _assert_equal_str(String(all_rows[1][1]), "Bob", "second user name")
+
+    engine.close()
+    print("[OK] test_seed_data passed")
+
+
+def test_generate_create_table() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+
+    # Table doesn't exist yet → default column types
+    var sql = mgr.generate_create_table[User]()
+    _assert_true(sql.byte_length() > 0, "generate_create_table non-empty")
+
+    # Verify table name
+    var has_create = Int(py=Python.int(
+        Python.evaluate("lambda s: int(s.find('CREATE TABLE') != -1)")(PythonObject(sql))
+    ))
+    _assert_true(has_create != 0, "contains CREATE TABLE")
+
+    # Create the table using the generated SQL
+    _ = engine.driver.execute(sql, Python.list())
+    _assert_true(mgr.table_exists("users"), "table created from SQL")
+
+    engine.close()
+    print("[OK] test_generate_create_table passed")
+
+
+def test_generate_migration_sql_no_table() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    var sql = mgr.generate_migration_sql[User]()
+    var found = Int(py=Python.int(
+        Python.evaluate("lambda s: int(s.find('does not exist') != -1)")(PythonObject(sql))
+    ))
+    _assert_true(found != 0, "table not exist hint")
+
+    engine.close()
+    print("[OK] test_generate_migration_sql_no_table passed")
+
+
+def test_generate_migration_sql_no_changes() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    var mgr = MigrationManager(engine)
+    var sql = mgr.generate_migration_sql[User]()
+    var found = Int(py=Python.int(
+        Python.evaluate("lambda s: int(s.find('No schema changes') != -1)")(PythonObject(sql))
+    ))
+    _assert_true(found != 0, "no changes hint")
+
+    engine.close()
+    print("[OK] test_generate_migration_sql_no_changes passed")
+
+
+def test_generate_migration_sql_with_changes() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    # Create table with manually specified columns (not using model)
+    _ = engine.driver.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
+        Python.list(),
+    )
+    var mgr = MigrationManager(engine)
+
+    var sql = mgr.generate_migration_sql[User]()
+    # Verify non-empty SQL result
+    _assert_true(sql.byte_length() > 0, "migration SQL non-empty")
+
+    engine.close()
+    print("[OK] test_generate_migration_sql_with_changes passed")
+
+
+def test_seed_empty_data() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    var mgr = MigrationManager(engine)
+    var data = Python.list()
+    var count = mgr.seed[User](data)
+    _assert_equal_int(count, 0, "seed empty = 0")
+    engine.close()
+    print("[OK] test_seed_empty_data passed")
+
+
+def test_get_history_empty() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+    var history = mgr.get_history()
+    _assert_equal_int(len(history), 0, "empty history")
+    engine.close()
+    print("[OK] test_get_history_empty passed")
+
+
+def main() raises:
+    print("=== Migration V2 Tests ===")
+    print()
+    test_get_history()
+    test_get_latest_version()
+    test_rollback_to()
+    test_seed_data()
+    test_seed_empty_data()
+    test_get_history_empty()
+    test_generate_create_table()
+    test_generate_migration_sql_no_table()
+    test_generate_migration_sql_no_changes()
+    test_generate_migration_sql_with_changes()
+    print()
+    print("─" * 60)
+    print("ALL MIGRATION V2 TESTS PASSED (10/10)")

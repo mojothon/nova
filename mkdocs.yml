@@ -1,0 +1,69 @@
+site_name: Nova
+site_author: llango
+site_description: a web framework using mojo language. 
+site_favicon: favicon.ico
+
+repo_url: https://github.com/llango/Nova
+edit_uri: edit/master/docs/docs
+copyright: Copyright &copy; <a target=_blanks href="https://www.github.com/llango">llango</a>
+
+theme:
+  name: shadocs
+  logo: '/images/logo.png'
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - navigation.instant
+    - navigation.tabs
+  language: cn
+  highlightjs: true
+  hljs_languages:
+    - python 
+    - javascript
+    - shell
+    - django
+  
+
+# Footer
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/llango
+      name: llango 
+
+markdown_extensions:
+  - admonition
+  - toc:
+      toc_depth: 2
+      permalink: True
+
+# Page tree
+nav:
+  - 首页: index.md
+  - 快速入门:
+    - 安装与起步: getting-started.md
+    - 教程: 代办事项 API: tutorial.md
+  - 核心功能:
+    - 路由系统: routing.md
+    - 请求处理: requests.md
+    - 响应构建: responses.md
+    - 中间件体系: middleware.md
+    - 异常处理: exception-handling.md
+    - 生命周期钩子: lifecycle.md
+  - 高级功能:
+    - 静态文件服务: static-files.md
+    - 模板引擎: templates.md
+    - WebSocket: websockets.md
+    - OpenAPI 文档: openapi.md
+    - 依赖注入: di.md
+    - 测试客户端: testing.md
+  - 数据库 ORM:
+    - ORM 概述: orm.md
+    - 查询构建器: orm-query.md
+    - 会话与会话池: orm-session.md
+  - 架构:
+    - 架构设计: architecture.md
+    - 多 Worker 模型: worker.md
+  - 性能基准: benchmarks.md
+  - 版本记录: version.md
+  - 发布流程: release.md
