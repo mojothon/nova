@@ -4,18 +4,18 @@
 </div>
 
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/Mojo-1.0+-FF4B4B.svg?style=flat-square&logo=mojo" alt="Mojo Version"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Mojo-1.0.0%20final-FF4B4B.svg?style=flat-square&logo=mojo" alt="Mojo Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Version-0.5.0-blue.svg?style=flat-square" alt="Nova Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Engine-Flare-blue.svg?style=flat-square" alt="Engine"></a>
   <a href="#"><img src="https://img.shields.io/badge/Performance-118k%2B%20QPS%20(4-Worker)-brightgreen.svg?style=flat-square" alt="Performance"></a>
-  <a href="#"><img src="https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square" alt="License"></a>
 </p>
 
 ## 📖 简介 (Introduction)
 
-**Nova** 是一个基于 [Mojo 🔥](https://www.modular.com/mojo) 语言构建的下一代高性能 Web 框架。它旨在打破传统 Web 开发中"开发效率"与"运行性能"的二元对立。
+**Nova** 是一个基于 [Mojo 🔥](https://www.modular.com/mojo) 语言构建的下一代高性能 Web 框架，已完整运行于 **Mojo 1.0.0 final**（编译 0 error、全库 0 弃用警告）。它旨在打破传统 Web 开发中"开发效率"与"运行性能"的二元对立。
 
-借助 Mojo 的系统级性能（零成本抽象、内存安全）与极佳的 Python 互操作性，Nova 提供了类似 **FastAPI** 的优雅开发者体验，同时在单核性能上实现了对传统 Python 框架的降维打击。
+借助 Mojo 的系统级性能（零成本抽象、内存安全）与极佳的 Python 互操作性，Nova 提供了类似 **FastAPI** 的优雅开发者体验，同时在单核性能上实现了对传统 Python 框架的降维打击。除 Web 框架本体外，Nova 还内置了 ORM、GraphQL、WebSocket、可观测性、安全套件与一整套 **AI Agent 栈**（MCP / A2A / LLM Provider / Agent 编排）。
 
 ## 🧭 版本与兼容性承诺 (Versioning & Backward Compatibility)
 
@@ -27,16 +27,23 @@
 - 版本号单一来源为根目录 `VERSION` 文件，`pixi.toml` 与文档同步维护。
 - 在 `1.0.0` 之前（0.x 阶段），任何 0.x.y → 0.x.z 升级都视为可包含不兼容变更的版本，但在 **同一次版本号内**（例如 0.4.0 → 0.4.1）保证不引入破坏性变更。
 - 变更明细始终记录于 [CHANGELOG.md](CHANGELOG.md)，遵循 Keep a Changelog 规范。
-- 发布决策规则与端到端发布流程见 [docs/release.md](docs/release.md)；当前发布渠道为 Prefix conda channel（`mojo-force`），GitHub Releases 源码分发规划中。
-- **0.5.0（2026-08-19）**：新增 OTLP/HTTP 导出、异步 ORM（`AsyncEngine`）、公开性能基准报告与贡献者治理资产；无已知破坏性变更。
+- 发布决策规则与端到端发布流程见 [docs/release.md](docs/release.md)。当前分发渠道：**GitHub Releases 源码分发已启用**（仓库 `mojothon/nova`，tag `v0.5.0` 已发布）；Prefix conda channel（`mojo-force`）本地打包产物与发布流程已就绪，实际上传按项目决策暂缓，待公开后启用。
+- **0.5.0（2026-08-19）**：零 SDK 的 OTLP/HTTP 导出、异步 ORM（`AsyncEngine`，asyncpg）、公开性能基准报告与贡献者治理资产（CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / issue&PR 模板）；无已知破坏性变更。
 
 ## ✨ 核心特性 (Key Features)
 
-- ⚡ **极致性能 (Blazing Fast)**: 基于 Flare 异步 I/O 引擎 + SO_REUSEPORT 内核级分发，单 Worker 实测 **31,000+ QPS**，4 Worker 扩展至 **117,000+ QPS**（近线性 3.8x），达成 100k+ 目标，逼近 Go/Rust 级别性能。
-- 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie** (基于内存池的基数树)，完美支持动态路径参数（如 `/users/{id}`），实现 $O(K)$ 级极速路由匹配。
-- 🧅 **洋葱模型中间件 (Onion Architecture)**: 强大的中间件管道，内置 `Recovery` (异常恢复)、`Logger`、`Timing`、`CORS` (跨域) 与 `Auth` (鉴权)，支持上下文状态传递。
-- 🐍 **无缝 Python 生态 (Python Interop)**: 零成本调用 Python 标准库与第三方包。现已完美集成 `sqlite3`，轻松实现数据持久化。
-- 🛠️ **企业级工程化 (Enterprise Ready)**: 原生支持 MVC 风格的路由组 (`RouterGroup`) 与控制器分离，代码结构清晰，易于扩展。
+- ⚡ **极致性能 (Blazing Fast)**: 基于 Flare 异步 I/O 引擎 + SO_REUSEPORT 内核级分发，单 Worker 实测 **31,000+ QPS**，4 Worker 扩展至 **117,000+ QPS**（近线性 3.77x），达成 100k+ 目标，逼近 Go/Rust 级别性能。
+- 🧵 **多 Worker 进程模型 (3 Modes)**: `nova worker.mojo` 提供单进程（默认）、`--worker` 从属、`--workers N` 主从监督三种运行时模式；master 每 500ms 监控、崩溃自动重启，优雅停机（SIGTERM → 10s → SIGKILL）。
+- 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie**（基于内存池的基数树），支持动态路径参数、路由组（`RouterGroup`）、版本化路由（`VersionedGroup`），$O(K)$ 级极速匹配。
+- 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression` 中间件，支持上下文状态传递与自定义中间件。
+- 🌐 **HTTP/2 + TLS + 流式 (Protocol)**: 基于 Flare sans-I/O 的 HTTP/2（ALPN h2），TLS 阻塞握手、HTTP/1.1 keep-alive、SSE / NDJSON / 流式响应与后台任务。
+- 🗄️ **ORM 全家桶 (Data Layer)**: 同步 ORM 支持 SQLite / PostgreSQL / MySQL，含连接池、关系、Migration v2；**异步 ORM**（`AsyncEngine`，asyncpg 驱动 + 专用事件循环线程）解除高并发下同步 ORM 阻塞事件循环的问题。另有 `ETag/304` 与 `ResponseCache` 缓存层。
+- 📈 **可观测性 (Observability)**: metrics / health（liveness + readiness）/ 结构化日志轮转 / W3C 分布式追踪，以及 **零 SDK 的 OTLP/HTTP 导出**（对接 OpenTelemetry Collector / Grafana Tempo / Jaeger）。
+- 🛡️ **安全套件 (Security)**: JWT、bcrypt 风格哈希、CSRF、Security Headers、请求校验（Schema → 422）、API 版本化。
+- 🤖 **AI Agent 栈 (AI Stack)**: MCP Server/Client（tools / resources / prompts 全量）、A2A（Agent Card / Task / 持久化）、LLM 多厂商 Provider（OpenAI / Anthropic 零 SDK 原生客户端 + Fallback + CostLedger）、ReAct Agent 编排 / HITL / SSE / 多智能体（`MultiAgentOrchestrator`）。
+- 🕸️ **实时与扩展 (Realtime & Extensions)**: WebSocket 房间（单/多核）、纯 Mojo 递归下降 GraphQL 引擎、DI 容器、事件总线、后台任务、OpenAPI 派生。
+- 🐍 **无缝 Python 生态 (Python Interop)**: 零成本调用 Python 标准库与第三方包（sqlite3 / asyncpg / MAX Engine），`nova.llm` 提供 MAX Engine 推理集成（CPU 实测端到端可用）。
+- 🛠️ **企业级工程化 (Enterprise Ready)**: MVC 风格路由组、会话管理、依赖注入；CI 双层性能门禁 + 全库零警告门禁，保证回归安全。
 
 ## 🏗️ 架构设计 (Architecture)
 
@@ -47,7 +54,7 @@ graph TD
     subgraph Layer 4: Application & Ergonomics
         C[Controllers / Handlers]
         DI[Context & State Management]
-        PY[Python Interop: SQLite/JSON]
+        PY[Python Interop: SQLite/asyncpg/MAX]
     end
 
     subgraph Layer 3: Service & Routing
@@ -57,7 +64,7 @@ graph TD
     end
 
     subgraph Layer 2: Protocol
-        P[Zero-copy HTTP Parser]
+        P[Zero-copy HTTP Parser / H2]
         REQ[NovaRequest] --- RES[Response]
     end
 
@@ -65,11 +72,34 @@ graph TD
         F[Flare Event Loop / Reactor]
     end
 
-    Client((Client)) <-->|HTTP/1.1| F
+    Client((Client)) <-->|HTTP/1.1 / HTTP/2| F
     F <--> P
     P <--> M1
     R <--> C
     C <--> PY
+```
+
+在 Layer 1 之上，`worker.mojo` 通过 SO_REUSEPORT 让多个进程共享同一监听端口，由内核完成连接级负载分发——这是 4 Worker 近线性扩展到 117k+ QPS 的关键。完整的协议、中间件与路由文档见 [docs/architecture.md](docs/architecture.md)。
+
+## 🗺️ 生态模块地图 (Module Map)
+
+```text
+nova/
+├── core/          请求、中间件管道、异常处理、生命周期钩子
+├── app.mojo       Nova facade: 路由/中间件/静态挂载/metrics/health/run()
+├── http/          HTTP/1.1 + HTTP/2 + TLS、responses、StaticFiles、模板、SSE/NDJSON、流式
+├── routing/       Segment Trie、RouterGroup、RouteRecord、版本化路由 + validation/ 校验
+├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression
+├── observability/ metrics、health、NDJSON 结构化日志（W3C trace）、OTLP/HTTP 导出
+├── security/      JWT、bcrypt 风格、CSRF、SecurityHeaders
+├── cache/         ETag + 304、ResponseCache
+├── orm/           同步 ORM（SQLite/PG/MySQL、连接池、关系、Migration v2）+ 异步 AsyncEngine
+├── serialization/ 原生序列化 ·  di/ DI 容器 ·  tasks/ 后台任务 ·  events/ 事件总线
+├── graphql/       纯 Mojo 递归下降引擎 ·  ws/ WebSocket 房间
+├── mcp/           MCP Server（tools|resources|prompts）+ Client
+├── a2a/           Agent Card / Task / SQLite 持久化
+├── llm/           多厂商 Provider（OpenAI/Anthropic）、Fallback、CostLedger、MAX Engine
+└── agent/         ReAct 循环、HITL、SSE、AgentPipeline、MultiAgentOrchestrator、SQLite store
 ```
 
 ## 📊 性能基准测试 (Benchmarks)
@@ -99,60 +129,73 @@ Latency      3.83ms   (97.30% < 84.71ms)
 | **底层运行时** | Flare (epoll/kqueue) | Uvicorn / asyncio |
 | **路由算法** | Arena Segment Trie | 正则表达式匹配 |
 | **类型系统** | 严格编译期检查 | 运行时 Pydantic 校验 |
-| **数据库集成** | 零成本 Python Interop | 原生 Python ORM |
+| **数据库集成** | 原生 ORM（同步 + 异步 asyncpg） | SQLAlchemy / asyncpg |
+| **AI 生态** | 内置 MCP / A2A / LLM / Agent | 需自行组装 |
 
 ## 🚀 快速开始 (Quick Start)
 
-### 1. 目录结构
+### 1. 环境与安装
 
-```text
-nova_project/
-├── src/
-│   ├── app/
-│   │   ├── controllers/    # 业务逻辑 (如 user.mojo)
-│   │   ├── middlewares/    # 自定义中间件
-│   │   ├── routers/        # 路由注册 (如 api.mojo)
-│   │   └── database.mojo   # 数据库初始化
-│   ├── nova/               # 框架核心源码
-│   └── main.mojo           # 应用入口
+需要 [Mojo 1.0.0 final](https://www.modular.com/mojo) 与 [pixi](https://pixi.sh)：
+
+```bash
+git clone https://github.com/mojothon/nova.git
+cd nova
+
+# 安装依赖（mojo / max / bcrypt 等，见 pixi.toml）
+pixi install
+
+# 验证安装
+pixi run mojo run -I src -e "from nova import Nova; print('Nova OK')"
 ```
 
 ### 2. 编写你的第一个 API
 
 ```mojo
-# src/app/controllers/user.mojo
-from nova.core.request import NovaRequest
+# main.mojo
+from nova import Nova, NovaRequest, Response, text
 from nova.http.responses import json
-from python import Python
 
-def get_user_by_id(req: NovaRequest) raises -> Response:
-    # 1. 获取动态路由参数
-    var uid = req.param("id")
-    
-    # 2. 无缝调用 Python sqlite3
-    var sqlite3 = Python.import_module("sqlite3")
-    var conn = sqlite3.connect("nova.db")
-    var cursor = conn.cursor()
-    
-    cursor.execute("SELECT id, name FROM users WHERE id = ?", (uid,))
-    var row = cursor.fetchone()
-    
-    if Python.is_type(row, Python.none()):
-        return json('{"error": "Not found"}', 404)
-        
-    # 3. 返回 JSON 响应
-    return json('{"id": ' + String(row[0]) + ', "name": "' + String(row[1]) + '"}')
+def hello(req: NovaRequest) raises -> Response:
+    return text("Hello, Nova!")
+
+def health(req: NovaRequest) raises -> Response:
+    return json('{"status": "ok"}')
+
+def main() raises:
+    var app = Nova()
+    app.get("/hello", hello)
+    app.get("/health", health)
+    app.run(port=8080)
 ```
+
+如需 Python 生态互操作，可直接 `Python.import_module("sqlite3")` 等，零成本调用。
 
 ### 3. 启动服务器
 
 ```bash
-mojo src/main.mojo
+pixi run mojo run -I src main.mojo
 ```
+
 ```text
-[NovaMain] INFO: Initializing database...
 [NovaMain] INFO: Starting Nova server on http://127.0.0.1:8080
 ```
+
+访问 `http://localhost:8080/hello` 即可看到响应。更完整的入门教程见 [docs/getting-started.md](docs/getting-started.md) 与 [docs/tutorial.md](docs/tutorial.md)。
+
+### 4. 多 Worker 扩展
+
+```bash
+pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（SO_REUSEPORT 内核分发）
+```
+
+运行时模式、监控与优雅停机细节见 [docs/worker.md](docs/worker.md)。
+
+## 🧪 测试与质量保障 (Testing & Quality)
+
+- **全量测试**：`pixi run test`（57 sections，63 个 Mojo 测试文件）整跑通过 —— **60 passed / 0 failed / 1 skipped**（2026-08-19），覆盖 HTTPS/TLS 12/12、HTTP/2 25/25、API 60/60、benchmark min 8000 QPS、OTLP 8 项、AsyncORM 5 项等。
+- **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（含 vendored flare/json）；当前 src + tests 全库 0 警告。
+- **CI**：`.github/workflows/ci.yml` 含构建、零警告门禁、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
 
 ## 🗺️ 演进路线图 (Roadmap)
 
@@ -163,12 +206,14 @@ PLAN.md 中规划的 31/31 项能力已全部落地：
 - [x] **V0.3**: 多 Worker 进程模型（`--workers N`）、SO_REUSEPORT 内核级分发。
 - [x] **V1.0 方向**: OpenAPI 自动派生、安全套件（JWT/CSRF/安全头）、Validation、API Versioning。
 - [x] **AI Agent 栈**: MCP Server/Client、A2A、LLM 多厂商 Provider、Agent 编排/HITL/SSE/多智能体。
-- [x] **可观测性**: metrics / health（liveness+readiness）/ 结构化日志轮转 / W3C 分布式追踪。
+- [x] **可观测性**: metrics / health / 结构化日志 / W3C 追踪 / **OTLP/HTTP 导出**。
+- [x] **发布与治理**: Mojo 1.0 迁移、CI 门禁、公开性能基准、GitHub Releases 接入、贡献者治理资产。
 
-下一步升华方向（详见 [PLAN.md](PLAN.md) 与研究报告）：CI 门禁落地、Mojo 1.0 迁移、OpenTelemetry 导出、公开性能基准、包发布与贡献者治理。
+剩余低优先项（详见 [PLAN.md](PLAN.md) 收尾清单）：WASM 技术验证（方向五）、迁移指南与版本化文档（方向六）、`run_tests.sh` 端口就绪检查健壮性（建议就绪检查改为 curl `/health`）、以及 Prefix conda 渠道的公开上传（待决策）。
 
 ## 🤝 贡献与治理 (Contributing & Governance)
 
+- 仓库：https://github.com/mojothon/nova（当前为私有仓库，发布渠道以 GitHub Releases 为准）。
 - [贡献指南](CONTRIBUTING.md)：环境搭建、构建测试、编码规范、提交规范（Conventional Commits）、发布流程。
 - [安全策略](SECURITY.md)：漏洞报告渠道（GitHub 私有漏洞报告 / 邮件）与协调披露流程。
 - [行为准则](CODE_OF_CONDUCT.md)：贡献者公约 2.1。
