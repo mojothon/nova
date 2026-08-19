@@ -1,27 +1,34 @@
 # 多 Worker 模型
 
-Nova 支持多 Worker 进程模型，利用 `SO_REUSEPORT` 实现内核级连接分发，突破单核性能瓶颈。
+Nova 支持多 Worker 进程模型，利用 `SO_REUSEPORT` 实现内核级连接分发，突破单核性能瓶颈。CLI 参数通过 `/proc/self/cmdline` 读取（Mojo 编译后 `sys.argv` 为空）。
 
-## 运行时模式
+## 运行时模式（三模式）
 
-### Single Process（默认）
-
-```bash
-pixi run mojo run -I src main.mojo
-```
-
-单进程运行，适合开发调试。
-
-### Worker 模式
+### 1. Single Process（默认）
 
 ```bash
-# 启动 4 个 Worker 进程
-nova_cli --workers 4
+pixi run mojo run -I src src/main.mojo
 ```
 
-Master 进程管理 Worker 生命周期，每个 Worker 独立 accept 连接。
+单进程运行，适合开发调试。无需额外参数。
 
-### Master-Worker 架构
+### 2. Worker 模式（`--worker`）
+
+```bash
+pixi run mojo run -I src src/main.mojo --worker
+```
+
+以从属进程方式运行：当前进程作为 worker 加入由外部 master 管理的进程组，自身不承担监督职责。
+
+### 3. Master-Worker 模式（`--workers N`）
+
+```bash
+pixi run mojo run -I src src/main.mojo --workers 4
+```
+
+当前进程成为 master，监督 N 个 worker 子进程：每 500ms 轮询 worker 存活状态，崩溃自动重启；优雅停机（SIGTERM → 等待 10s → SIGKILL）。
+
+## Master-Worker 架构
 
 ```
 ┌────────────────────────────────────┐
@@ -52,18 +59,18 @@ Master 进程管理 Worker 生命周期，每个 Worker 独立 accept 连接。
 - **进程隔离**：Worker 崩溃不影响其他 Worker
 - **自动重启**：Master 每 500ms 轮询，崩溃 Worker 自动拉起
 - **优雅关闭**：SIGTERM → 等待 10s → SIGKILL
-- **QPS 提升**：单 Worker ~23k，4 Worker ~100k+
+- **QPS 提升**：单 Worker 31,182，4 Worker 117,614（扩展比 3.77x，近线性）
 
 ## 使用方式
 
 ```bash
-# CLI
-nova_cli --workers 4
-
-# 直接运行
+# 主从监督模式（推荐，SO_REUSEPORT 内核分发）
 pixi run mojo run -I src src/main.mojo --workers 4
 
-# 启动脚本
+# 从属 worker 模式
+pixi run mojo run -I src src/main.mojo --worker
+
+# 启动脚本（start_workers.sh）
 bash start_workers.sh
 ```
 

@@ -1,11 +1,11 @@
 site_name: Nova
-site_author: llango
-site_description: a web framework using mojo language. 
+site_author: mojothon
+site_description: a web framework using mojo language.
 site_favicon: favicon.ico
 
-repo_url: https://github.com/llango/Nova
-edit_uri: edit/master/docs/docs
-copyright: Copyright &copy; <a target=_blanks href="https://www.github.com/llango">llango</a>
+repo_url: https://github.com/mojothon/nova
+edit_uri: edit/main/docs
+copyright: Copyright &copy; <a target=_blanks href="https://github.com/mojothon/nova">mojothon/nova</a>
 
 theme:
   name: shadocs
@@ -28,8 +28,8 @@ theme:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/llango
-      name: llango 
+      link: https://github.com/mojothon
+      name: mojothon 
 
 markdown_extensions:
   - admonition
@@ -57,6 +57,9 @@ nav:
     - OpenAPI 文档: openapi.md
     - 依赖注入: di.md
     - 测试客户端: testing.md
+    - 安全套件: security.md
+  - 可观测性: observability.md
+  - AI Agent 栈: ai-stack.md
   - 数据库 ORM:
     - ORM 概述: orm.md
     - 查询构建器: orm-query.md

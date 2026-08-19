@@ -1,3 +1,14 @@
-# Nova
+# 版本记录 (Version History)
 
-project version: 0.1.0。
+当前版本：**0.5.0**（2026-08-19）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+
+| 版本 | 日期 | 里程碑 |
+|------|------|--------|
+| **0.5.0** | 2026-08-19 | OTLP 可观测性导出、异步 ORM（AsyncEngine）、公开性能基准、贡献者治理资产、GitHub Releases 接入 |
+| 0.4.1 | 2026-08-18 | 117,614 QPS 性能里程碑、版本号单一来源 |
+| 0.4.0 | 2026-08-18 | 治理化基线：SemVer 2.0.0、CI 门禁、生产部署资产 |
+| 0.3.0 | 2026-08 | 多 Worker 进程模型、SO_REUSEPORT 内核级分发 |
+| 0.2.x | - | ORM、GraphQL、WebSocket、原生序列化 |
+| 0.1.x | - | 核心路由树、洋葱中间件、SQLite 集成 |
+
+版本策略与兼容性承诺见 [README 版本段](../README.md)；完整变更明细见 [CHANGELOG.md](../CHANGELOG.md)。

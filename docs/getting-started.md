@@ -2,15 +2,15 @@
 
 ## 环境要求
 
-- Mojo 1.0.0b2 或更高版本
+- Mojo 1.0.0 final 或更高版本
 - pixi 包管理器（推荐）或 pip
 
 ## 安装
 
 ```bash
 # 克隆仓库
-git clone https://github.com/llango/Nova.git
-cd Nova
+git clone https://github.com/mojothon/nova.git
+cd nova
 
 # 使用 pixi 安装依赖
 pixi install

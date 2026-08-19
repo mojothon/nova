@@ -36,7 +36,7 @@ Nova 采用严格的分层架构，从底层异步 I/O 到顶层应用开发体�
 
 ## Layer 1: Flare Event Loop
 
-Nova 基于 [Flare](https://github.com/llango/Flare) 异步 I/O 运行时。Flare 提供：
+Nova 基于 vendored 的 [Flare](https://github.com/llango/Flare) 异步 I/O 运行时（源码位于仓库 `src/flare`）。Flare 提供：
 
 - 基于 epoll / kqueue 的事件循环
 - 零拷贝 HTTP 协议解析
@@ -44,6 +44,8 @@ Nova 基于 [Flare](https://github.com/llango/Flare) 异步 I/O 运行时。Flar
 - TCP / TLS / WebSocket 协议支持
 
 Nova 不直接操作 socket，而是通过 Flare 的 `Handler` trait 接口接入。
+
+此外，`nova.worker` 通过 `SO_REUSEPORT` 让多个进程共享同一监听端口，由内核完成连接级负载分发（4 Worker 实测近线性扩展到 117k+ QPS）；进程模型详见 [worker.md](worker.md)。
 
 ## Layer 2: 协议层
 
@@ -105,7 +107,9 @@ Nova 不直接操作 socket，而是通过 Flare 的 `Handler` trait 接口接�
 - **Python 互操作**：通过 `Python.import_module()` 零成本调用 Python 库
 - **Lifecycle hooks**：Startup / Shutdown / Before / After
 - **Exception handler**：统一的 HTTP 异常处理
-- **ORM**：NovaModel trait + Engine + Session + Query
+- **ORM**：NovaModel trait + Engine + Session + Query + 异步 AsyncEngine
+
+除 Web 框架本体外，Layer 4 之上还提供了完整的生产能力：可观测性（metrics / health / 结构化日志 / W3C trace / OTLP 导出，见 [observability.md](observability.md)）、安全套件（JWT / CSRF / 安全头，见 [security.md](security.md)）与 AI Agent 栈（MCP / A2A / LLM / Agent 编排，见 [ai-stack.md](ai-stack.md)）。
 
 ## 性能设计原则
 
