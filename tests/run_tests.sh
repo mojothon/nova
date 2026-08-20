@@ -47,6 +47,44 @@ log_pass()  { echo -e "${GREEN}[PASS]${NC} $1"; PASS=$((PASS + 1)); }
 log_fail()  { echo -e "${RED}[FAIL]${NC} $1"; FAIL=$((FAIL + 1)); }
 log_skip()  { echo -e "${YELLOW}[SKIP]${NC} $1"; SKIP=$((SKIP + 1)); }
 
+NOVA_HEALTH_URL="http://127.0.0.1:8080/health"
+
+# Fail fast if port 8080 is already occupied — a stale server from a
+# previous run would otherwise answer the health probe below and silently
+# corrupt results (see research_report_nova_production_grade.md §端口检查).
+check_port_free() {
+    if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then
+        exec 3>&- 3<&- 2>/dev/null || true
+        echo "ERROR: port 8080 is already in use before the test server starts."
+        echo "  A stale Nova process is likely running — kill it first, e.g.:"
+        echo "    pkill -f '$PROJECT_ROOT/nova'  # or: kill <pid>"
+        return 2
+    fi
+    return 0
+}
+
+# Wait until the launched Nova instance answers GET /health with the
+# liveness payload '{"status":"ok"}'. Probing the bare port (or any HTTP
+# 200) is not enough: a stale server on :8080 would pass and corrupt the
+# section. $1 = PID, $2 = logfile, $3 = label.
+wait_for_nova() {
+    local pid=$1 logfile=$2 label=$3
+    local body
+    for i in $(seq 1 20); do
+        body=$(curl -s --max-time 2 "$NOVA_HEALTH_URL" 2>/dev/null || true)
+        if echo "$body" | grep -q '"status":"ok"'; then
+            echo "$label ready (PID $pid)"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "ERROR: $label failed to become healthy"
+    cat "$logfile" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    return 2
+}
+
 echo "=========================================="
 echo "  Nova CI Test Suite"
 echo "  Project: $PROJECT_ROOT"
@@ -704,21 +742,15 @@ if [ "$RUN_API" -eq 1 ]; then
         "$PROJECT_ROOT/nova" > /tmp/nova_server_test.log 2>&1 &
     SERVER_PID=$!
 
-    # Wait for server to be ready
-    for i in $(seq 1 20); do
-        if curl -s http://127.0.0.1:8080/ > /dev/null 2>&1; then
-            echo "Server ready (PID $SERVER_PID)"
-            break
-        fi
-        if [ "$i" -eq 20 ]; then
-            echo "ERROR: Server failed to start"
-            cat /tmp/nova_server_test.log
-            kill $SERVER_PID 2>/dev/null || true
-            log_fail "server startup"
-            exit 2
-        fi
-        sleep 1
-    done
+    # Pre-check port free, then wait for the /health liveness payload.
+    if ! check_port_free; then
+        log_fail "server startup"
+        exit 2
+    fi
+    if ! wait_for_nova "$SERVER_PID" /tmp/nova_server_test.log "Server"; then
+        log_fail "server startup"
+        exit 2
+    fi
 
     # Run API tests (disable proxy — urllib respects *_proxy env vars
     # even for localhost, which breaks when no proxy is running)
@@ -920,12 +952,11 @@ if [ "$RUN_API" -eq 1 ]; then
         "$PROJECT_ROOT/nova" --workers 4 > /tmp/nova_bench.log 2>&1 &
     SERVER_PID=$!
 
-    for i in $(seq 1 20); do
-        if curl -s http://127.0.0.1:8080/ > /dev/null 2>&1; then
-            break
-        fi
-        sleep 1
-    done
+    # 4-worker master: same liveness contract as the single-process section.
+    if ! wait_for_nova "$SERVER_PID" /tmp/nova_bench.log "Benchmark server"; then
+        log_fail "benchmark server startup"
+        exit 2
+    fi
 
     # Run benchmark (reduced for CI speed — 10000 req, 200 concurrency)
     if HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
