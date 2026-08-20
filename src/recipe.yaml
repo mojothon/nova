@@ -15,16 +15,16 @@ source:
   - path: ../pixi.lock
 
 build:
+  # hb0f4dca_0 是 vendored flare 的旧版(已发布到 mojo-force,prefix.dev 不可覆盖)。
+  # number 递增使 build hash 变化,保证切 flare/json 独立依赖的新版可发布且 pixi 解析到最新。
+  number: 1
   script:
     - mkdir -p ${PREFIX}/lib/mojo
     # nova.mojoc 惰性引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
-    # 三者必须随包分发到 lib/mojo/,加载时与 std.mojoc 同目录解析。
-    # 分发预编译 .mojoc 而非源码:用户环境零编译、不暴露源码(与 std.mojoc 同模式)。
-    - pixi run mojo precompile flare
-    - pixi run mojo precompile json
+    # flare/json 均已独立发布(pixi.toml 依赖 flare>=0.1.0 / json>=0.1.0),
+    # 其 flare.mojoc/json.mojoc 由各自包安装到 ${PREFIX}/lib/mojo/,
+    # 加载时与 std.mojoc 同目录解析。这里只需 precompile nova。
     - pixi run mojo precompile nova
-    - cp flare.mojoc ${PREFIX}/lib/mojo/flare.mojoc
-    - cp json.mojoc ${PREFIX}/lib/mojo/json.mojoc
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
 requirements:
   run:
@@ -34,6 +34,10 @@ requirements:
     # nova.mojoc 公开闭包经 nova.llm.max_engine 引用 max.pipelines(与 pixi.toml
     # 的 max 依赖一致);缺它时加载 nova.mojoc 报 "unable to locate module 'max'"。
     - max >= 26.5.0,<27
+    # nova.mojoc 惰性引用 json 顶层包:json.mojoc 由独立发布的 json 包提供。
+    - json >= 0.1.0,<0.2
+    # nova.mojoc 惰性引用 flare 顶层包:flare.mojoc 由独立发布的 flare 包提供。
+    - flare >= 0.1.0,<0.2
 
 tests:
   - script:
