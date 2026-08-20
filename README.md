@@ -194,7 +194,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 ## 🧪 测试与质量保障 (Testing & Quality)
 
 - **全量测试**：`pixi run test`（57 sections，63 个 Mojo 测试文件）整跑通过 —— **60 passed / 0 failed / 1 skipped**（2026-08-19），覆盖 HTTPS/TLS 12/12、HTTP/2 25/25、API 60/60、benchmark min 8000 QPS、OTLP 8 项、AsyncORM 5 项等。
-- **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（含 vendored flare/json）；当前 src + tests 全库 0 警告。
+- **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（flare/json 走独立发布的 pixi 依赖）；当前 src + tests 全库 0 警告。
 - **CI**：`.github/workflows/ci.yml` 含构建、零警告门禁、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
 
 ## 🗺️ 演进路线图 (Roadmap)

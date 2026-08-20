@@ -36,7 +36,7 @@ Nova 采用严格的分层架构，从底层异步 I/O 到顶层应用开发体�
 
 ## Layer 1: Flare Event Loop
 
-Nova 基于 vendored 的 [Flare](https://github.com/llango/Flare) 异步 I/O 运行时（源码位于仓库 `src/flare`）。Flare 提供：
+Nova 基于独立发布的 [Flare](https://github.com/llango/Flare) 异步 I/O 运行时（`flare >= 0.1.0` 由 pixi 依赖安装，precompiled `flare.mojoc` 位于 `lib/mojo/`）。Flare 提供：
 
 - 基于 epoll / kqueue 的事件循环
 - 零拷贝 HTTP 协议解析
