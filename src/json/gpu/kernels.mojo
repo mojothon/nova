@@ -22,7 +22,6 @@ from std.gpu import thread_idx, block_idx, block_dim
 from max.gpu import barrier
 from std.gpu.globals import MAX_THREADS_PER_BLOCK_METADATA
 from max.gpu.host import DeviceContext
-from std.gpu.memory import AddressSpace
 from std.memory import Pointer
 from std.utils.static_tuple import StaticTuple
 from ..types import (

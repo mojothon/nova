@@ -65,14 +65,14 @@ def compute_depth_delta_kernel(
     if gid >= Int(n):
         return
 
-    var c = char_types[gid]
+    var c = char_types[unsafe_offset=gid]
     var delta: Int32 = 0
     if is_open(c):
         delta = 1
     elif is_close(c):
         delta = -1
 
-    depth_deltas[gid] = delta
+    depth_deltas[unsafe_offset=gid] = delta
 
 
 # ===== Kernel 2: Parallel block-local exclusive prefix sum for depths =====
@@ -103,21 +103,21 @@ def depth_prefix_sum_kernel(
 
     var val: Int32 = 0
     if gid < Int(n):
-        val = depth_deltas[gid]
+        val = depth_deltas[unsafe_offset=gid]
 
     var prefix = block.prefix_sum[exclusive=True, block_size=BLOCK_SIZE_OPT](
         val
     )
 
     if gid < Int(n):
-        depth_prefix[gid] = prefix
+        depth_prefix[unsafe_offset=gid] = prefix
 
     # Last active thread in the block writes the block total.
     var block_end = min((bid + 1) * Int(block_dim.x), Int(n))
     var last_in_block = block_end - 1 - bid * Int(block_dim.x)
 
     if tid == last_in_block:
-        block_totals[bid] = prefix + val
+        block_totals[unsafe_offset=bid] = prefix + val
 
 
 # ===== Kernel 3: Add block offsets to depths =====
@@ -148,8 +148,10 @@ def add_depth_offsets_kernel(
     if gid >= Int(n):
         return
 
-    depths_out[gid] = (
-        depth_prefix_excl[gid] + block_offsets[bid] + depth_deltas[gid]
+    depths_out[unsafe_offset=gid] = (
+        depth_prefix_excl[unsafe_offset=gid]
+        + block_offsets[unsafe_offset=bid]
+        + depth_deltas[unsafe_offset=gid]
     )
 
 
@@ -170,9 +172,9 @@ def adjust_open_depths_kernel(
     if gid >= Int(n):
         return
 
-    var c = char_types[gid]
+    var c = char_types[unsafe_offset=gid]
     if is_open(c):
-        depths[gid] = depths[gid] - 1
+        depths[unsafe_offset=gid] = depths[unsafe_offset=gid] - 1
 
 
 # ===== Helper: Shift per-block inclusive scan so it adds to a buffer =====
@@ -191,14 +193,14 @@ def _shift_in_place_kernel(
     var gid = bid * Int(block_dim.x) + Int(thread_idx.x)
     if gid >= Int(n):
         return
-    values[gid] = values[gid] + offsets[bid]
+    values[unsafe_offset=gid] = values[unsafe_offset=gid] + offsets[unsafe_offset=bid]
 
 
 # ===== Helper: Exclusive prefix sum over block totals (hierarchical) =====
 def _exclusive_scan_block_totals(
     ctx: DeviceContext,
-    d_block_totals: Pointer[Int32, MutAnyOrigin],
-    d_block_offsets: Pointer[Int32, MutAnyOrigin],
+    d_block_totals: Pointer[Int32, _],
+    d_block_offsets: Pointer[Int32, _],
     num_blocks: Int,
 ) raises:
     """Compute `d_block_offsets` = exclusive prefix of `d_block_totals`.
