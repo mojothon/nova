@@ -1484,7 +1484,7 @@ struct QuicListener(Movable):
         _ = self.schedule_idle_timeout(slot)
         return slot
 
-    def _new_session_slot(mut self, local_cid: ConnectionId) -> _SessionSlot:
+    def _new_session_slot(mut self, local_cid: ConnectionId) raises -> _SessionSlot:
         """Materialize a per-slot rustls QUIC session.
 
         Empty-PEM configurations (the default

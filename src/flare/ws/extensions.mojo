@@ -153,11 +153,9 @@ def _parse_one_offer(piece: String) raises -> ExtensionOffer:
                 var first = pvalue.as_bytes()[0]
                 var last = pvalue.as_bytes()[pvalue.byte_length() - 1]
                 if first == UInt8(0x22) and last == UInt8(0x22):
-                    pvalue = String(
-                        unsafe_from_utf8=pvalue.as_bytes()[
-                            1 : pvalue.byte_length() - 1
-                        ]
-                    )
+                    var inner = pvalue.as_bytes()[1 : pvalue.byte_length() - 1]
+                    var unquoted = String(unsafe_from_utf8=inner)
+                    pvalue = unquoted^
         offer.params.append(ExtensionParameter(pname, pvalue))
     return offer^
 

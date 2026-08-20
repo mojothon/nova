@@ -197,9 +197,10 @@ struct GrpcClient(Movable):
     # ── Streaming RPCs ──────────────────────────────────────────────────────
 
     def _normalize_path(self, service_method: String) -> String:
-        if service_method.byte_length() == 0 or service_method.unsafe_ptr().unsafe_offset()[]
-            0
-        ] != UInt8(ord("/")):
+        if (
+            service_method.byte_length() == 0
+            or service_method.unsafe_ptr().unsafe_offset(0)[] != UInt8(ord("/"))
+        ):
             return String("/") + service_method
         return service_method
 

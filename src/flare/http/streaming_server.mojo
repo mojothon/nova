@@ -626,7 +626,7 @@ struct StreamConn(Movable):
         single-connection driver."""
         if self.out_pos < len(self.out_buf):
             var rem = Span[UInt8, _](
-                ptr=self.out_buf.unsafe_ptr().unsafe_offset(self.out_pos),
+                unsafe_ptr=self.out_buf.unsafe_ptr().unsafe_offset(self.out_pos),
                 length=len(self.out_buf) - self.out_pos,
             )
             self.client.write_all(rem)
@@ -696,9 +696,8 @@ struct StreamConn(Movable):
         return self._inbound_enabled
 
     def read_body(mut self, max_bytes: Int = 65536) raises -> ChunkPoll:
-        """Read up to ``max_bytes`` of the inbound request body, without
-        blocking, as a ``ChunkPoll`` (so inbound and outbound share
-        one tri-state shape):
+        """Read up to ``max_bytes`` of the inbound request body without blocking, 
+        as a ``ChunkPoll`` (so inbound and outbound share one tri-state shape).
 
         - ``ready(bytes)`` -- a body chunk is available now;
         - ``eof()`` -- the client finished the body (clean FIN);

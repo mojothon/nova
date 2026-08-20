@@ -879,6 +879,7 @@ def run_unified_reactor_loop[
             via a fresh :class:`Pointer` so the optimiser
             cannot LICM-hoist the load (the multicore Scheduler
             mutates it from another thread).
+        ws_hooks: Optional WebSocket hooks for HTTP/2 connections.
 
     Delegates to :func:`_run_unified_loop_for_fd[H, False]` after
     extracting the listener fd; identical to the shared variant

@@ -205,9 +205,10 @@ def parse_cache_control(value: String) -> CacheControl:
             # Strip surrounding quotes on the value, if any.
             if val.byte_length() >= 2:
                 var vp = val.unsafe_ptr()
-                if vp.unsafe_offset(0)[] == UInt8(ord('"')) and vp.unsafe_offset()[]
-                    val.byte_length() - 1
-                ] == UInt8(ord('"')):
+                if (
+                    vp.unsafe_offset(0)[] == UInt8(ord('"'))
+                    and vp.unsafe_offset(val.byte_length() - 1)[] == UInt8(ord('"'))
+                ):
                     var unq = String()
                     for j in range(1, val.byte_length() - 1):
                         unq += chr(Int(vp.unsafe_offset(j)[]))

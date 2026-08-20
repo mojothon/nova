@@ -416,7 +416,10 @@ struct TlsSession(Movable):
 
     def __deinit__(deinit self):
         if self._addr != 0:
-            _do_ssl_session_free(self._lib, self._addr)
+            try:
+                _do_ssl_session_free(self._lib, self._addr)
+            except:
+                pass
 
     def session_addr(self) -> Int:
         """Underlying ``SSL_SESSION*`` as an ``Int``. For
@@ -819,7 +822,10 @@ struct TlsStream(Movable, Readable):
             E.g. ``"TLSv1.3"`` or ``"TLSv1.2"``. Returns ``"unknown"`` if
             called before the handshake or if the library cannot be loaded.
         """
-        return _do_ssl_get_version(self._lib, self._ssl)
+        try:
+            return _do_ssl_get_version(self._lib, self._ssl)
+        except:
+            return String("unknown")
 
     def cipher_suite(self) -> String:
         """Return the negotiated cipher suite name.
@@ -827,7 +833,10 @@ struct TlsStream(Movable, Readable):
         Returns:
             E.g. ``"TLS_AES_256_GCM_SHA384"`` or ``"unknown"``.
         """
-        return _do_ssl_get_cipher(self._lib, self._ssl)
+        try:
+            return _do_ssl_get_cipher(self._lib, self._ssl)
+        except:
+            return String("unknown")
 
     def peer_cert_subject(self) raises -> String:
         """Return the subject DN of the server's certificate.
@@ -930,7 +939,10 @@ struct TlsStream(Movable, Readable):
         handshake skipped). Mirrors OpenSSL's
         ``SSL_session_reused``.
         """
-        return _do_ssl_session_reused(self._lib, self._ssl) == 1
+        try:
+            return _do_ssl_session_reused(self._lib, self._ssl) == 1
+        except:
+            return False
 
     @staticmethod
     def connect_resumed(
