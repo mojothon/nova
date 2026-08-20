@@ -17,12 +17,15 @@ source:
 build:
   script:
     - mkdir -p ${PREFIX}/lib/mojo
+    # nova.mojoc 惰性引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
+    # 三者必须随包分发到 lib/mojo/,加载时与 std.mojoc 同目录解析。
+    # 分发预编译 .mojoc 而非源码:用户环境零编译、不暴露源码(与 std.mojoc 同模式)。
+    - pixi run mojo precompile flare
+    - pixi run mojo precompile json
     - pixi run mojo precompile nova
+    - cp flare.mojoc ${PREFIX}/lib/mojo/flare.mojoc
+    - cp json.mojoc ${PREFIX}/lib/mojo/json.mojoc
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
-    # nova.mojoc 引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
-    # 二者必须随包分发到 lib/mojo/,加载时与 std.mojoc 同目录解析。
-    - cp -r flare ${PREFIX}/lib/mojo/flare
-    - cp -r json ${PREFIX}/lib/mojo/json
 requirements:
   run:
     # 上限 <2 排除 Modular 25.x 老 dev 版(25 > 1 会被 conda 排序优先选中,

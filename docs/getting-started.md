@@ -5,7 +5,12 @@
 - Mojo 1.0.0 final 或更高版本
 - pixi 包管理器（推荐）或 pip
 
-## 安装
+## 两种使用方式
+
+- **方式 A（开发者模式）**：克隆 nova 仓库，以 `-I src` 引用源码，适合框架开发与调试。
+- **方式 B（独立项目，推荐）**：把 nova 作为已发布的 conda 依赖装入全新项目，构建自己的应用，无需携带框架源码。
+
+## 方式 A：开发者模式（克隆仓库源码）
 
 ```bash
 # 克隆仓库
@@ -17,6 +22,89 @@ pixi install
 
 # 验证安装
 pixi run mojo run -I src -e "from nova import Nova; print('Nova OK')"
+```
+
+## 方式 B：作为已发布依赖创建独立应用（推荐）
+
+nova 以 conda 包发布（内含预编译的 `nova.mojoc`，以及惰性引用的 `flare.mojoc`/`json.mojoc`，三者随包分发到 `lib/mojo/`，与 `std.mojoc` 同目录解析）。独立应用项目只需把 nova 装为依赖，**不能也不需要在自己的项目里复制框架源码**。
+
+### 1. 准备 nova 包（channel）
+
+从本仓库构建产物获得本地 channel（产物目录 `output/linux-64/` 即一个标准 conda channel）：
+
+```bash
+cd nova
+pixi run build   # 生成 output/linux-64/nova-<version>-*.conda 与 repodata.json
+```
+
+也可直接使用线上发布的 nova channel（见 docs/release.md）。
+
+### 2. 创建并初始化独立项目
+
+在 nova 仓库**之外**新建目录（不要在 nova 项目内创建应用）：
+
+```bash
+pixi init myapp
+cd myapp
+```
+
+### 3. 配置 pixi.toml 的 channels
+
+把 nova 所在的 channel（本地绝对路径或线上地址）加入 channels，并保留 nova 运行所需的系统 channel：
+
+```toml
+[workspace]
+channels = [
+    "https://conda.modular.com/max/",
+    "conda-forge",
+    "https://repo.prefix.dev/modular-community",
+    "https://prefix.dev/mojo-force",
+    "/absolute/path/to/nova/output",   # nova 包 channel（本地构建产物目录）
+]
+```
+
+### 4. 安装依赖
+
+```bash
+pixi add mojo "max>=26.5.0,<27" nova
+pixi install
+```
+
+验证安装：
+
+```bash
+pixi run mojo build -I ${PREFIX}/lib/mojo -e "from nova import Nova; print('Nova OK')"
+```
+
+### 5. 编写应用入口
+
+创建 `main.mojo`：
+
+```mojo
+from nova import Nova, NovaRequest, Response, text
+
+def hello(req: NovaRequest) raises -> Response:
+    return text("Hello, Nova!")
+
+def main() raises:
+    var app = Nova()
+    app.get("/hello", hello)
+    app.run(port=8080)
+```
+
+### 6. 编译并运行
+
+编译时用 `-I ${PREFIX}/lib/mojo` 指向预编译包所在目录（`${PREFIX}` 在 pixi run 环境下即 `.pixi/envs/default`）：
+
+```bash
+pixi run mojo build -I ${PREFIX}/lib/mojo -o app main.mojo
+./app
+```
+
+访问 `http://localhost:8080/hello` 即可看到响应。多 worker 模式直接加参数：
+
+```bash
+./app --workers 4
 ```
 
 ## 第一个 Nova 应用
@@ -41,11 +129,13 @@ def main() raises:
     app.run(port=8080)
 ```
 
-运行：
+运行（方式 A 开发者模式）：
 
 ```bash
 pixi run mojo run -I src main.mojo
 ```
+
+若为方式 B 独立项目，则改为编译产物运行：`pixi run mojo build -I ${PREFIX}/lib/mojo -o app main.mojo && ./app`。
 
 访问 `http://localhost:8080/hello` 即可看到响应。
 
