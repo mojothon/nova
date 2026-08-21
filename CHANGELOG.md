@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-08-21 — 推理模型流式修复与超时修正
+
+### Fixed
+
+- **SSE 流式传输被写超时截断**（`nova.app._serve`）：Flare `ServerConfig.write_timeout_ms` 默认 5000ms，handler 同步阻塞（如 LLM 全量缓冲上游 SSE 流后才返回）超过 5s 即触发写超时，连接在响应写出前几帧后被清理——实测表现为 2 帧断流 + curl exit 18。与既有 `idle_timeout_ms` 同步提升到 120s。
+
+### Added
+
+- **推理模型 reasoning 字段透传**（`nova.llm.types`）：Qwen3 / DeepSeek-R1 等推理模型流式响应 `delta.content` 大部分帧为 `null`，思维链走 `reasoning_content` / `reasoning` 字段；`ChatResponse.from_openai_json` 与 `StreamChunk.from_openai_sse` 此前丢弃这些帧，导致 188 帧中仅剩 2 个 content 事件。现在 `content` 为空时依次回退 `reasoning_content` → `reasoning`，保留完整思维链。
+
 ## [0.5.0] - 2026-08-19 — 可观测性、异步 ORM 与发布流程就绪
 
 ### Added
