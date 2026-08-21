@@ -48,6 +48,20 @@ def _object_has(obj: Value, key: String) raises -> Bool:
     return False
 
 
+def _object_string(obj: Value, key: String) raises -> String:
+    """Return ``obj[key]`` as a string, or ``""`` when missing or not a
+    string (e.g. ``content: null`` on reasoning models)."""
+    try:
+        if not _object_has(obj, key):
+            return String("")
+        var v = obj[key]
+        if v.is_string():
+            return v.string_value()
+    except:
+        pass
+    return String("")
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Message
 # ══════════════════════════════════════════════════════════════════════════════
@@ -333,9 +347,12 @@ struct ChatResponse(Movable, Copyable):
             }
 
         A ``content`` of ``null`` (tool-calling models) yields an empty
-        string; missing ``usage`` yields zero token counts.  The assistant
-        ``message.tool_calls`` array (when present) is serialized back to
-        JSON in :attr:`tool_calls`.
+        string; missing ``usage`` yields zero token counts.  Reasoning
+        models (Qwen3 / DeepSeek-R1 / ...) return ``content: null`` and
+        stream their chain of thought in ``reasoning_content`` /
+        ``reasoning`` — when ``content`` is empty those fields are used
+        as the reply.  The assistant ``message.tool_calls`` array (when
+        present) is serialized back to JSON in :attr:`tool_calls`.
         """
         var content = ""
         var finish = "stop"
@@ -349,6 +366,11 @@ struct ChatResponse(Movable, Copyable):
                         var cv = msg["content"]
                         if cv.is_string():
                             content = cv.string_value()
+                    if content == "":
+                        var reasoning = _object_string(msg, "reasoning_content")
+                        if reasoning == "":
+                            reasoning = _object_string(msg, "reasoning")
+                        content = reasoning
                 if _object_has(choice, "finish_reason"):
                     var fr = choice["finish_reason"]
                     if fr.is_string():
@@ -559,9 +581,13 @@ struct StreamChunk(Movable, Copyable):
         for frames whose delta carries ``tool_calls`` fragments (the
         call arguments stream split across frames — each frame is a
         separate chunk whose :attr:`tool_calls_delta` holds that frame's
-        fragments).  Returns ``None`` for frames with none of these
-        (the caller skips the ``[DONE]`` sentinel before calling — this
-        method also treats it as ``None`` defensively).
+        fragments).  Reasoning models (Qwen3 / DeepSeek-R1 / ...) stream
+        their chain of thought in ``delta.reasoning_content`` /
+        ``delta.reasoning`` while ``content`` stays empty — those deltas
+        are surfaced as content chunks too.  Returns ``None`` for frames
+        with none of these (the caller skips the ``[DONE]`` sentinel
+        before calling — this method also treats it as ``None``
+        defensively).
         """
         if data == "[DONE]":
             return Optional[Self]()
@@ -581,14 +607,19 @@ struct StreamChunk(Movable, Copyable):
             var choice = choices[0].copy()
             if _object_has(choice, "delta"):
                 var delta = choice["delta"]
-                if delta.is_object() and _object_has(delta, "content"):
-                    var cv = delta["content"]
-                    if cv.is_string():
-                        content = cv.string_value()
-                if _object_has(delta, "tool_calls"):
-                    var tc = delta["tool_calls"]
-                    if tc.is_array() and tc.array_count() > 0:
-                        tool_calls_delta = dumps(tc)
+                if delta.is_object():
+                    if _object_has(delta, "content"):
+                        var cv = delta["content"]
+                        if cv.is_string():
+                            content = cv.string_value()
+                    if content == "":
+                        content = _object_string(delta, "reasoning_content")
+                        if content == "":
+                            content = _object_string(delta, "reasoning")
+                    if _object_has(delta, "tool_calls"):
+                        var tc = delta["tool_calls"]
+                        if tc.is_array() and tc.array_count() > 0:
+                            tool_calls_delta = dumps(tc)
             if _object_has(choice, "finish_reason"):
                 var fr = choice["finish_reason"]
                 if fr.is_string():
