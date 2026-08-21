@@ -532,7 +532,23 @@ def _serve(var handler: NovaAppHandler, host: String, port: Int, reuse_port: Boo
     # errors under sustained load (e.g. wrk) and extra TCP setup latency.
     # Nova apps are expected to hold connections open; raise the cap to a
     # near-unbounded value.
-    var config = ServerConfig(max_keepalive_requests=1_000_000)
+    # idle_timeout_ms: Flare defaults to 500ms. Handlers that block while
+    # reading an upstream stream (e.g. LLM chat proxying via Flare's own
+    # HttpClient, which runs on a separate event loop) leave the client
+    # connection with no I/O for seconds; the 500ms idle timer then kills
+    # the connection mid-stream. Raise to 120s to tolerate long upstream
+    # waits while still recycling truly idle keep-alive connections.
+    # write_timeout_ms: defaults to 5000ms in Flare. A handler that blocks
+    # for longer than 5s (synchronous upstream fetch, e.g. an LLM call that
+    # buffers the full SSE stream before returning) trips the write timer;
+    # the connection is then torn down after only the first few bytes are
+    # flushed — observed as a 2-frame SSE stream followed by curl exit 18.
+    # Keep it in step with idle_timeout_ms for blocking handlers.
+    var config = ServerConfig(
+        max_keepalive_requests=1_000_000,
+        idle_timeout_ms=120_000,
+        write_timeout_ms=120_000,
+    )
     var server = HttpServer(listener^, config^)
 
     print("Nova Framework is running!")
