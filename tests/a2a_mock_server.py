@@ -132,7 +132,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json({"error": "unknown path " + self.path}, 404)
 
-    def log_message(self, fmt, *args):  # silence request logging
+    def log_message(self, fmt, *args):  # type: ignore # silence request logging
         pass
 
 
