@@ -34,6 +34,7 @@ from flare.http.client import HttpClient
 from flare.http.request import Request, Method
 from flare.http.response import Response
 from flare.http.headers import HeaderMap
+from flare.http import Cancel, ChunkSource
 from flare.http.sse import stream_response
 from json.prelude import loads, Value
 
@@ -243,9 +244,16 @@ struct OpenAIProvider(Movable):
 
         Unlike :meth:`chat_to_sse` (which collects the whole upstream
         stream and then forwards it in one burst), this hands the
-        reactor an :class:`~nova.llm.streaming.OpenAISseSource`: each
-        writable edge pulls one SSE frame straight off the incremental
-        upstream download, so the client sees a typewriter effect.
+        reactor a :class:`ContentDeltaSseSource`: each writable edge
+        pulls one SSE frame straight off the incremental upstream
+        download, so the client sees a typewriter effect.
+
+        Every upstream ``chat.completion.chunk`` is re-framed into a
+        compact ``data: {"content":"<delta>"}`` event — the raw chunk
+        metadata (``id``, ``model``, ``obfuscation``,
+        ``system_fingerprint``, ...) is dropped, and frames with no
+        content (the leading role announcement, usage, the ``[DONE]``
+        sentinel) are skipped.
 
         The upstream connection is TLS HTTP/1.1 with a 60s read bound
         (``SO_RCVTIMEO``) — a stalled model surfaces as an error instead
@@ -274,11 +282,85 @@ struct OpenAIProvider(Movable):
             raise Error(
                 "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
             )
-        var resp = stream_response(OpenAISseSource(dl^))
+        var resp = stream_response(
+            ContentDeltaSseSource(OpenAISseSource(dl^))
+        )
         resp.headers.set("Content-Type", "text/event-stream")
         resp.headers.set("Cache-Control", "no-cache")
         resp.headers.set("X-Accel-Buffering", "no")
         return resp^
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# OpenAI chunk -> content-delta re-framing
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _sse_data_payload(frame: List[UInt8]) -> String:
+    """Extract the ``data:`` payload from a single SSE frame.
+
+    A frame includes its trailing blank line and may use ``\r\n`` line
+    endings.  OpenAI sends one JSON object per frame, so only the first
+    ``data:`` line is considered.
+    """
+    var text = String(unsafe_from_utf8=Span[UInt8, _](frame))
+    var lines = text.split("\n")
+    for i in range(len(lines)):
+        var raw = String(lines[i])
+        var line = raw
+        if raw.endswith("\r"):
+            line = String(raw[byte=0:raw.byte_length() - 1])
+        if line.startswith("data:"):
+            var payload = String(line[byte=5:])
+            if payload.startswith(" "):
+                payload = String(payload[byte=1:]).copy().copy()
+            return payload^
+    return String("")
+
+
+struct ContentDeltaSseSource(ChunkSource, Movable):
+    """Re-frame :class:`~nova.llm.streaming.OpenAISseSource` deltas.
+
+    The upstream frames are OpenAI ``chat.completion.chunk`` JSON
+    (``id`` / ``model`` / ``obfuscation`` / ``system_fingerprint`` / ...).
+    Clients only consume the incremental text, so every frame is rewritten
+    to ``data: {"content":"<delta>"}`` and frames with no content — the
+    leading role announcement, the usage trailer, the ``[DONE]`` sentinel
+    — are dropped entirely.
+
+    The delta is JSON-escaped (``_json_escape``), so embedded newlines and
+    quotes cannot corrupt the SSE frame boundary; the client ``JSON.parse``
+    s the payload to recover the exact text.
+    """
+
+    var inner: OpenAISseSource
+
+    def __init__(out self, var inner: OpenAISseSource):
+        self.inner = inner^
+
+    def next(mut self, cancel: Cancel) raises -> Optional[List[UInt8]]:
+        while True:
+            var frame = self.inner.next(cancel)
+            if not frame:
+                return Optional[List[UInt8]]()
+            var parsed = StreamChunk.from_openai_sse(
+                _sse_data_payload(frame.value())
+            )
+            if not parsed:
+                continue
+            var content = parsed.value().content
+            if content == "":
+                continue
+            var wire = (
+                String("data: {\"content\":\"")
+                + _json_escape(content)
+                + String("\"}\n\n")
+            )
+            var out = List[UInt8](capacity=wire.byte_length())
+            var p = wire.unsafe_ptr()
+            for k in range(wire.byte_length()):
+                out.append(p[unsafe_offset=k])
+            return Optional[List[UInt8]](out^)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

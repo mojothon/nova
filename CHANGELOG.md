@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-08-24 — 流式 SSE 帧格式精简
+
+### Fixed
+
+- **`chat_to_sse_stream` 帧格式精简**（新增 `nova.llm.provider.ContentDeltaSseSource` 包装 `nova.llm.streaming.OpenAISseSource`）：此前流式响应逐帧透传上游 OpenAI chunk，每帧 `data:` 携带 `id` / `created` / `model` / `system_fingerprint` / `service_tier` / `obfuscation` 等冗余字段，首帧还是 `created:0` / `id:""` 的空帧，客户端必须解析完整 JSON。现在改为逐帧提取 `delta.content`（含 reasoning 回退链路），重组为 `data: {"content":"<json_escape(delta)>"}` 帧，role 帧 / usage 帧 / `[DONE]` / 空 content 帧一律丢弃，typewriter 效果不变。
+- 帧负载以 `_json_escape` 转义，SSE 帧边界（引号/换行/控制符）不受 delta 内容污染。
+
+### Changed
+
+- **0.5.5 发布**：`VERSION` 与 `pixi.toml` / `src/recipe.yaml` 同步 bump 至 0.5.5。注意帧格式为行为变更（此前是上游 OpenAI chunk 原样透传），直接消费 `nova.llm.provider.chat_to_sse_stream` 输出的客户端需按新帧格式适配；非流式 `chat_to_sse` 与 `/api/chat` 不受影响。
+
 ## [0.5.4] - 2026-08-24 — 真流式 SSE 与 UTF-8 修复
 
 ### Added
