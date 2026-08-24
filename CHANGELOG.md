@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-08-24 — 真流式 SSE 与 UTF-8 修复
+
+### Added
+
+- **真流式 SSE（typewriter 效果）**（`nova.llm.provider.OpenAIProvider.chat_to_sse_stream` / `nova.llm.extra.OpenAICompatProvider.chat_to_sse_stream` / 新增 `nova.llm.streaming.OpenAISseSource`）：此前的 `chat_to_sse` 会先把整个上游流缓冲完再一次性转发（handler 同步阻塞超过写超时曾导致 2 帧断流）；现在把增量上游下载交给 reactor，每个 writable edge 通过 `next()` 逐帧拉取（`HttpClient.post_streaming`，TLS HTTP/1.1，`SO_RCVTIMEO` 60s 读超时），内容 delta 随模型产出即时到达客户端。
+  - 帧边界（空行 `\n\n`）边读边检测：一个帧可跨多个上游 chunk、一个 chunk 可含多帧；EOF 时无最终空行的尾部字节原样 flush。
+  - 待处理字节超过 64KiB 时压缩已消费前缀，避免长流内存膨胀。
+  - 依赖 flare ≥ 0.1.5（`post_streaming`）。
+
+### Fixed
+
+- **`_json_escape` UTF-8 双重编码**（`nova.llm.provider`）：逐字节 `chr(b)` 会把 UTF-8 字节 0xE7 当作码点 U+00E7 再重编码为 C3 A7。改为字节区间整段复制，仅在转义集（引号/反斜杠/控制符）处切分，run 边界恒落在 ASCII 字节上，多字节 UTF-8 字符原样保留。
+
+### Changed
+
+- **发布 0.5.4**：`VERSION` 与 `pixi.toml` / `src/recipe.yaml` 同步 bump 至 0.5.4；recipe 依赖收紧为 `flare >= 0.1.5,<0.2`。
+
 ## [0.5.1] - 2026-08-21 — 推理模型流式修复与超时修正
 
 ### Fixed
