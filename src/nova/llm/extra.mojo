@@ -31,6 +31,7 @@ from std.python import Python, PythonObject
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
 from nova.llm.provider import OpenAIProvider
 from nova.http.sse import SseChannel, SseEvent
+from flare.http.response import Response
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -139,6 +140,14 @@ struct OpenAICompatProvider(Fallbackable, Copyable, ImplicitlyCopyable):
     def chat_to_sse(self, request: ChatRequest) raises -> SseChannel:
         """Stream the reply as Nova SSE events (see ``OpenAIProvider``)."""
         return self._client().chat_to_sse(request)
+
+    def chat_to_sse_stream(self, request: ChatRequest) raises -> Response:
+        """True streaming: forward each delta as the model produces it.
+
+        Delegates to :meth:`OpenAIProvider.chat_to_sse_stream` — a
+        pull-driven SSE ``Response`` over ``HttpClient.post_streaming``.
+        """
+        return self._client().chat_to_sse_stream(request)
 
     @staticmethod
     def build_payload(

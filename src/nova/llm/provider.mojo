@@ -33,9 +33,12 @@ from std.os import getenv
 from flare.http.client import HttpClient
 from flare.http.request import Request, Method
 from flare.http.response import Response
+from flare.http.headers import HeaderMap
+from flare.http.sse import stream_response
 from json.prelude import loads, Value
 
 from nova.http.sse import SseChannel, SseEvent
+from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
 
 
@@ -235,6 +238,48 @@ struct OpenAIProvider(Movable):
         ch.close()
         return ch^
 
+    def chat_to_sse_stream(self, request: ChatRequest) raises -> Response:
+        """Stream the OpenAI reply as Nova SSE **as it is produced**.
+
+        Unlike :meth:`chat_to_sse` (which collects the whole upstream
+        stream and then forwards it in one burst), this hands the
+        reactor an :class:`~nova.llm.streaming.OpenAISseSource`: each
+        writable edge pulls one SSE frame straight off the incremental
+        upstream download, so the client sees a typewriter effect.
+
+        The upstream connection is TLS HTTP/1.1 with a 60s read bound
+        (``SO_RCVTIMEO``) — a stalled model surfaces as an error instead
+        of blocking the reactor forever. Note the reactor is
+        single-threaded: while ``next()`` waits on the upstream socket,
+        other connections are not served.
+
+        Args:
+            request: ``ChatRequest`` (stream is forced on).
+
+        Returns:
+            A streaming ``Response`` (``text/event-stream``) whose body
+            ends when the upstream stream does.
+        """
+        var body = Self.build_payload(request, self.default_model, True)
+        var url = self.base_url
+        if url.endswith("/"):
+            var trimmed = String(url[byte=0:url.byte_length() - 1])
+            url = trimmed^
+        url += "/chat/completions"
+        var hm = HeaderMap()
+        if self.api_key.byte_length() > 0:
+            hm.set("Authorization", "Bearer " + self.api_key)
+        var dl = self._http.post_streaming(url, body, hm)
+        if dl.status < 200 or dl.status >= 300:
+            raise Error(
+                "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
+            )
+        var resp = stream_response(OpenAISseSource(dl^))
+        resp.headers.set("Content-Type", "text/event-stream")
+        resp.headers.set("Cache-Control", "no-cache")
+        resp.headers.set("X-Accel-Buffering", "no")
+        return resp^
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Anthropic wire helpers
@@ -255,28 +300,38 @@ def _json_escape(s: String) -> String:
     var p = s.unsafe_ptr()
     var hex_chars = String("0123456789abcdef")
     var hp = hex_chars.unsafe_ptr()
+    # Plain bytes are copied in verbatim runs; only the escape set below
+    # splits a run.  Every split point is an ASCII byte, so run boundaries
+    # always fall on codepoint boundaries and multi-byte UTF-8 characters
+    # survive untouched (chr(b) per byte would map 0xE7 to code point U+00E7
+    # and re-encode on output as C3 A7 -- the double-encoding bug).
+    var run_start = 0
     for i in range(n):
         var b = Int(p[unsafe_offset=i])
-        if b == ord('"'):
-            out += '\\"'
-        elif b == ord("\\"):
-            out += "\\\\"
-        elif b == 0x08:
-            out += "\\b"
-        elif b == 0x09:
-            out += "\\t"
-        elif b == 0x0A:
-            out += "\\n"
-        elif b == 0x0C:
-            out += "\\f"
-        elif b == 0x0D:
-            out += "\\r"
-        elif b < 0x20:
-            out += "\\u00"
-            out += chr(Int(hp[unsafe_offset=(b >> 4) & 0xF]))
-            out += chr(Int(hp[unsafe_offset=b & 0xF]))
-        else:
-            out += chr(b)
+        if b == ord('"') or b == ord("\\") or b < 0x20:
+            if run_start < i:
+                out += s[byte = run_start:i]
+            if b == ord('"'):
+                out += '\\"'
+            elif b == ord("\\"):
+                out += "\\\\"
+            elif b == 0x08:
+                out += "\\b"
+            elif b == 0x09:
+                out += "\\t"
+            elif b == 0x0A:
+                out += "\\n"
+            elif b == 0x0C:
+                out += "\\f"
+            elif b == 0x0D:
+                out += "\\r"
+            else:
+                out += "\\u00"
+                out += chr(Int(hp[unsafe_offset=(b >> 4) & 0xF]))
+                out += chr(Int(hp[unsafe_offset=b & 0xF]))
+            run_start = i + 1
+    if run_start < n:
+        out += s[byte = run_start:n]
     return out^
 
 
