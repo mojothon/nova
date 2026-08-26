@@ -74,6 +74,50 @@ def handler(req) raises -> Response:
     return stream_sse_response(ch^)
 ```
 
+### 结构化输出（Schema 约束 + 类型化解码 + 自纠重试）
+
+`nova.llm.structured`：用 JSON Schema 约束模型输出，并把结果直接解码为 Mojo 类型。
+
+```mojo
+from nova.llm import chat_structured, JsonSchema, Message, ChatRequest
+from nova.llm.types import ChatResponse
+from json.reflection import JsonDeserializable
+from json.prelude import Value
+
+struct Person(JsonDeserializable, Movable):
+    var name: String
+    var age: Int
+
+    def __init__(out self, name: String, age: Int):
+        self.name = name
+        self.age = age
+
+    @staticmethod
+    def from_json_value(json: Value) raises -> Self:
+        return Self(name=json["name"].string_value(), age=Int(json["age"].int_value()))
+
+# 1) 链式构建 schema
+var schema = (
+    JsonSchema.object("Person")
+    .prop("name", JsonSchema.string().min_length(1))
+    .prop("age", JsonSchema.integer().minimum(0.0))
+)
+
+# 2) 调用：校验失败自动追加 schema+错误自纠重试，成功解码为 Person
+var msgs = List[Message]()
+msgs.append(Message.user("Extract the person from the text."))
+var result = chat_structured[Person](
+    client, ChatRequest(model="gpt-4o", messages=msgs), schema
+)
+print(result.value.name, result.value.age)   # 类型化结果
+print(result.attempts)                       # 1 = 首轮通过, >1 = 自纠触发
+```
+
+- **`JsonSchema` 构建器**：`object` / `array` / `string` / `integer` / `number` / `boolean` / `null` / `enum` / `any_of` / `all_of`，加上 `prop(required)` / `min_length` / `max_length` / `pattern` / `minimum` / `maximum` / `exclusive_minimum` / `exclusive_maximum` / `min_items` / `max_items` / `unique_items` / `description` / `title`。
+- **`ChatRequest.response_format`**：接受五种形式——空串、`"json_object"`、`"json_schema"`、裸 JSON Schema `{...}`、或完整 `{"type":"json_schema","json_schema":{...}}` 对象。
+- **`chat_structured[T, P](client, request, schema, max_retries=3) -> StructuredResult[T]`**：附加 `response_format` → 校验输出 → 失败时把 schema + 精确校验错误追加为用户消息重试；`StructuredResult` 携带 `value`（解码结果）、`response`（原始响应）、`attempts`。
+- **跨厂商**：OpenAI 原生 `response_format`；Anthropic 无原生字段，自动转为强制 `tool_use` 调用（`tool_choice`）；任何 `ChatProvider`（含 `FallbackProvider` / `OpenAICompatProvider`）都可用。
+
 ## Agent 编排
 
 `nova.agent`：ReAct 风格 Agent，通过 MCP 服务器发现并执行工具。

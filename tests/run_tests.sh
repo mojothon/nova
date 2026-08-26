@@ -377,6 +377,19 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 22b. MCP server→client SSE 长连接 (P0 #4)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 22b. MCP SSE 长连接 ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_sse.mojo" 2>&1 | tee /tmp/nova_mcp_sse_test.log; then
+    log_pass "MCP SSE 长连接"
+else
+    log_fail "MCP SSE 长连接"
+    cat /tmp/nova_mcp_sse_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # 23. LLM Provider (Phase 1: AI Agent 原生)
 # ---------------------------------------------------------------------------
 echo ""
@@ -693,6 +706,13 @@ if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/n
 else
     log_fail "agent-http (POST /agent endpoint over TestClient)"
     cat /tmp/nova_agent_http_test.log
+fi
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_as_tool.mojo" 2>&1 | tee /tmp/nova_agent_as_tool_test.log; then
+    log_pass "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)"
+else
+    log_fail "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)"
+    cat /tmp/nova_agent_as_tool_test.log
 fi
 
 if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_hitl.mojo" 2>&1 | tee /tmp/nova_agent_hitl_test.log; then
