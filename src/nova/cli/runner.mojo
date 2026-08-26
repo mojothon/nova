@@ -1,5 +1,20 @@
+from std.ffi import c_int, external_call
 from std.python import Python, PythonObject
 from nova.utils.logging import Logger, LOG_LEVEL_INFO
+
+
+def _system(cmd: String) -> Int:
+    """Run *cmd* via libc ``system(3)`` (no Python hop).
+
+    Returns the raw wait status, matching the previous ``os.system``
+    semantics: ``0`` means the shell completed the command.  Mojo
+    ``String`` buffers are NUL-terminated, so ``unsafe_ptr()`` can be
+    passed straight to the C ABI without copying.
+    """
+    var rc = external_call["system", c_int](
+        cmd.unsafe_ptr().unsafe_bitcast[NoneType]()
+    )
+    return Int(rc)
 
 
 struct Runner:
@@ -34,14 +49,15 @@ struct Runner:
         self.logger  = Logger("NovaCLI", LOG_LEVEL_INFO)
 
     def build(self) raises -> Bool:
-        """编译 Mojo 源码，返回是否成功."""
-        var os = Python.import_module("os")
+        """Compile the Mojo entry point (native libc ``system(3)``)."""
         self.logger.info("Building " + self.entry + " ...")
 
         var cmd = "mojo build " + self.entry + " -o " + self.binary
-        var ret = os.system(cmd)
 
-        if Int(py=ret) != 0:
+        # Native libc system(3) — no Python hop for the build step.
+        var ret = _system(cmd)
+
+        if ret != 0:
             self.logger.info("Build FAILED. Server not restarted.")
             return False
 

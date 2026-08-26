@@ -1,0 +1,164 @@
+"""P2 ⑨⑩ — Built-in toolset + three-tier permission model.
+
+Covers:
+- The six built-in tools register with correct names, permission tiers and
+  JSON-Schema parameters (Tool trait, compile-time static dispatch).
+- invoke_builtin executes read_file/write_file/glob/grep inside a
+  workspace root, and bash outside it.
+- Path confinement: absolute/``../`` paths escaping the root are rejected.
+- Agent policy gates: permission ceiling hides over-ceiling tools from
+  tools/list and refuses them at call time; deny_tool blacklists a name;
+  pre-hooks refuse before execution; post-hooks rewrite the result.
+"""
+
+from std.python import Python, PythonObject
+from std.collections import List
+
+from nova.agent.agent import Agent
+from nova.agent.toolkit import (
+    ToolPermission,
+    builtin_specs,
+    is_builtin,
+    builtin_permission,
+    permission_level,
+    invoke_builtin,
+)
+
+
+def _assert_true(condition: Bool, msg: String) raises:
+    if not condition:
+        raise Error("assertion failed: " + msg)
+
+
+def _mk_ws() raises -> String:
+    """Create a temp workspace root with one file in it."""
+    var py = Python.import_module("tempfile")
+    var root = String(py.mkdtemp(prefix="nova_toolkit_"))
+    var py_os = Python.import_module("os")
+    _ = Python.evaluate("lambda p, t: open(p, 'w').write(t)")(
+        PythonObject(root + "/a.txt"), PythonObject("hello from nova\n")
+    )
+    return root
+
+
+def _call_tool(name: String, args: String, root: String) raises -> String:
+    """invoke_builtin wrapper used where a Python helper would be awkward."""
+    return invoke_builtin(name, args, root)
+
+
+def _assert_raises_escape(name: String, args: String, root: String, msg: String) raises:
+    """Assert invoke_builtin raises (path escape / scheme rejection)."""
+    var raised = False
+    try:
+        var out = invoke_builtin(name, args, root)
+        _ = out
+    except:
+        raised = True
+    _assert_true(raised, msg)
+
+
+def test_builtin_specs() raises:
+    var specs = builtin_specs()
+    _assert_true(len(specs) == 6, "six built-in tools")
+    var names = List[String]()
+    for s in specs:
+        names.append(s.name)
+    for expect in ["read_file", "write_file", "glob", "grep", "bash", "web_fetch"]:
+        var found = False
+        for n in names:
+            if n == expect:
+                found = True
+        _assert_true(found, "tool " + expect + " registered")
+    _assert_true(
+        builtin_permission("read_file") == ToolPermission.read_only(), "read_file read_only"
+    )
+    _assert_true(
+        builtin_permission("write_file") == ToolPermission.workspace_write(),
+        "write_file workspace_write",
+    )
+    _assert_true(builtin_permission("bash") == ToolPermission.full(), "bash full")
+    _assert_true(is_builtin("bash"), "is_builtin bash")
+    _assert_true(not is_builtin("nope"), "is_builtin rejects unknown")
+    _assert_true(permission_level(ToolPermission.read_only()) == 1, "level read=1")
+    _assert_true(permission_level(ToolPermission.workspace_write()) == 2, "level write=2")
+    _assert_true(permission_level(ToolPermission.full()) == 3, "level full=3")
+
+
+def test_builtin_io() raises:
+    var root = _mk_ws()
+    var read = invoke_builtin("read_file", '{"path":"a.txt"}', root)
+    _assert_true(read == "hello from nova\n", "read_file reads workspace file")
+    var w = invoke_builtin(
+        "write_file", '{"path":"sub/b.txt","content":"hi"}', root
+    )
+    _assert_true("wrote" in w, "write_file created nested file")
+    var read2 = invoke_builtin("read_file", '{"path":"sub/b.txt"}', root)
+    _assert_true(read2 == "hi", "round-trip write→read")
+    var g = invoke_builtin("glob", '{"pattern":"**/*.txt"}', root)
+    _assert_true("a.txt" in g, "glob finds a.txt")
+    _assert_true("sub/b.txt" in g, "glob finds nested b.txt")
+    var gr = invoke_builtin("grep", '{"pattern":"nova"}', root)
+    _assert_true("a.txt:1" in gr, "grep matches line with path:line")
+    var bash = invoke_builtin("bash", '{"command":"printf hi"}', root)
+    _assert_true(bash == "hi", "bash runs command and captures stdout")
+
+
+def test_path_confinement() raises:
+    var root = _mk_ws()
+    _assert_raises_escape("read_file", '{"path":"/etc/hostname"}', root, "absolute escape")
+    _assert_raises_escape(
+        "write_file", '{"path":"../../escape.txt","content":"x"}', root, "../ escape"
+    )
+    _assert_raises_escape(
+        "web_fetch", '{"url":"file:///etc/passwd"}', root, "file:// scheme rejected"
+    )
+
+
+def test_agent_policy() raises:
+    var root = _mk_ws()
+    var agent = Agent(llm_url="http://127.0.0.1:1/v1")
+    # 1. read-only ceiling: bash + write_file hidden from tools/list
+    agent.add_builtin_tools(root, ToolPermission.read_only())
+    var tools = agent._collect_tools_json()
+    _assert_true("read_file" in tools, "read-only ceiling lists read_file")
+    _assert_true("bash" not in tools, "read-only ceiling hides bash")
+    _assert_true("write_file" not in tools, "read-only ceiling hides write_file")
+    # 2. workspace_write ceiling: write_file callable, bash still refused
+    agent.set_tool_permission(ToolPermission.workspace_write())
+    var w = agent._invoke_tool("write_file", '{"path":"c.txt","content":"x"}')
+    _assert_true("wrote" in w, "workspace_write ceiling permits write_file")
+    var bash_refused = agent._invoke_tool("bash", '{"command":"pwd"}')
+    _assert_true("[policy]" in bash_refused, "workspace_write refuses bash with policy error")
+    # 3. full ceiling: bash works
+    agent.set_tool_permission(ToolPermission.full())
+    var b = agent._invoke_tool("bash", '{"command":"printf hi"}')
+    _assert_true(b == "hi", "full ceiling permits bash")
+    # 4. blacklist
+    agent.deny_tool("glob")
+    var g = agent._invoke_tool("glob", '{"pattern":"*.txt"}')
+    _assert_true("[policy]" in g and "blacklist" in g, "denied tool refused")
+    agent.allow_tool("glob")
+    var g2 = agent._invoke_tool("glob", '{"pattern":"*.txt"}')
+    _assert_true("a.txt" in g2, "allowed tool runs again")
+    # 5. pre-hook refusal
+    agent.add_tool_pre_hook(
+        Python.evaluate(
+            "lambda name, args: 'read-only for security' if name == 'write_file' else ''"
+        )
+    )
+    var r = agent._invoke_tool("write_file", '{"path":"d.txt","content":"y"}')
+    _assert_true("[policy]" in r and "security" in r, "pre-hook refusal surfaces")
+    # 6. post-hook rewrite
+    agent.add_tool_post_hook(
+        Python.evaluate("lambda name, args, result: result + ' [REDACTED]'")
+    )
+    var rr = agent._invoke_tool("read_file", '{"path":"a.txt"}')
+    _assert_true("[REDACTED]" in rr, "post-hook rewrites result")
+
+
+def main() raises:
+    test_builtin_specs()
+    test_builtin_io()
+    test_path_confinement()
+    test_agent_policy()
+    print("ALL PASS")
