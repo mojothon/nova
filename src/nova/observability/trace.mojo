@@ -44,6 +44,8 @@ from std.collections import List, Dict, Optional
 from std.python import Python, PythonObject
 from flare.http import Response
 
+from nova.core.clock import wall_clock_ns
+from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 
@@ -93,19 +95,22 @@ def _is_py_none(obj: PythonObject) raises -> Bool:
     return Int(py=Python.int(_is_none(obj))) != 0
 
 
-def _now_ns() raises -> PythonObject:
-    """Wall-clock nanoseconds since epoch (Python int)."""
-    var tm = Python.import_module("time")
-    return tm.time_ns()
+def _now_ns() -> Int:
+    """Wall-clock nanoseconds since the Unix epoch — native.
+
+    Reads ``CLOCK_REALTIME`` directly (no Python ``time`` round-trip);
+    see :func:`nova.core.clock.wall_clock_ns`.
+    """
+    return wall_clock_ns()
 
 
 def _new_hex_id(byte_len: Int) raises -> String:
     """Random hex string of ``2 * byte_len`` chars.
 
     16 bytes → 32-char trace id; 8 bytes → 16-char span id (W3C sizes).
+    Drawn natively from the OS CSPRNG (``/dev/urandom``).
     """
-    var secrets = Python.import_module("secrets")
-    return String(secrets.token_hex(byte_len))
+    return random_hex(byte_len)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -129,18 +134,32 @@ struct TraceContext(Movable, Copyable):
         self.sampled = sampled
 
 
-def _is_hex_str(s: String, n: Int) raises -> Bool:
-    """True when *s* is exactly *n* hex characters (case-insensitive)."""
-    var ok = Python.evaluate(
-        "lambda s, n: int(len(s) == n and all(c in '0123456789abcdefABCDEF' for c in s))"
-    )(PythonObject(s), Python.int(n))
-    return Int(py=Python.int(ok)) == 1
+def _is_hex_str(s: String, n: Int) -> Bool:
+    """True when *s* is exactly *n* hex characters (case-insensitive).
+
+    Byte-wise check over the UTF-8 payload — any byte outside the hex
+    alphabet (including any multibyte sequence) fails immediately.
+    """
+    if s.byte_length() != n:
+        return False
+    var p = s.unsafe_ptr()
+    for i in range(n):
+        var b = Int(p[unsafe_offset=i])
+        var is_digit = b >= 48 and b <= 57      # '0'..'9'
+        var is_lower = b >= 97 and b <= 102     # 'a'..'f'
+        var is_upper = b >= 65 and b <= 70      # 'A'..'F'
+        if not (is_digit or is_lower or is_upper):
+            return False
+    return True
 
 
-def _all_zero_hex(s: String) raises -> Bool:
+def _all_zero_hex(s: String) -> Bool:
     """True when *s* is all ``0`` characters (invalid per W3C)."""
-    var ok = Python.evaluate("lambda s: int(set(s) == {'0'})")(PythonObject(s))
-    return Int(py=Python.int(ok)) == 1
+    var p = s.unsafe_ptr()
+    for i in range(s.byte_length()):
+        if Int(p[unsafe_offset=i]) != 48:
+            return False
+    return True
 
 
 def trace_parse_traceparent(header: String) raises -> Optional[TraceContext]:
@@ -220,29 +239,102 @@ struct TraceState(Movable, Copyable):
         self.entries = entries.copy()
 
 
-def _tracestate_regexes() raises -> PythonObject:
-    """W3C tracestate key/value regexes, compiled once on ``sys``.
+def _ts_ok_char(b: Int) -> Bool:
+    """True when byte *b* is in ``[a-z0-9-_.*]`` (ASCII)."""
+    if b >= 97 and b <= 122:
+        return True
+    if b >= 48 and b <= 57:
+        return True
+    if b == 45 or b == 95 or b == 46 or b == 42:  # - _ . *
+        return True
+    return False
 
-    ``(simple_key, tenant_id, system_id, value)`` tuple per the W3C
-    TraceContext spec (mirroring the OpenTelemetry Python validators):
-    simple keys start with a lower-case letter or digit and contain
-    ``[a-z0-9-_.*]``; tenant ids ``[a-z0-9-_.*]`` up to 127 chars;
-    system ids ``[a-z][a-z0-9-_.*]`` up to 14 chars; values are
-    printable ASCII (0x20-0x7e), 1-256 chars (``,``/``=`` are checked
-    separately since they fall inside that range).
+
+def _ts_simple_key_ok(k: String) -> Bool:
+    """True when *k* matches ``[a-z0-9][a-z0-9-_.*]{0,255}`` (W3C simple-key)."""
+    if k.byte_length() == 0 or k.byte_length() > 256:
+        return False
+    var p = k.unsafe_ptr()
+    var b0 = Int(p[unsafe_offset=0])
+    if not ((b0 >= 97 and b0 <= 122) or (b0 >= 48 and b0 <= 57)):
+        return False
+    for i in range(1, k.byte_length()):
+        if not _ts_ok_char(Int(p[unsafe_offset=i])):
+            return False
+    return True
+
+
+def _ts_tenant_ok(t: String) -> Bool:
+    """True when *t* matches ``[a-z0-9][a-z0-9-_.*]{0,126}`` (W3C tenant id)."""
+    if t.byte_length() == 0 or t.byte_length() > 127:
+        return False
+    var p = t.unsafe_ptr()
+    var b0 = Int(p[unsafe_offset=0])
+    if not ((b0 >= 97 and b0 <= 122) or (b0 >= 48 and b0 <= 57)):
+        return False
+    for i in range(1, t.byte_length()):
+        if not _ts_ok_char(Int(p[unsafe_offset=i])):
+            return False
+    return True
+
+
+def _ts_system_ok(s: String) -> Bool:
+    """True when *s* matches ``[a-z][a-z0-9-_.*]{0,13}`` (W3C system id)."""
+    if s.byte_length() == 0 or s.byte_length() > 14:
+        return False
+    var p = s.unsafe_ptr()
+    var b0 = Int(p[unsafe_offset=0])
+    if not (b0 >= 97 and b0 <= 122):
+        return False
+    for i in range(1, s.byte_length()):
+        if not _ts_ok_char(Int(p[unsafe_offset=i])):
+            return False
+    return True
+
+
+def _ts_value_ok(v: String) -> Bool:
+    """True when *v* is printable ASCII 1-256 chars (0x20-0x7e).
+
+    The W3C ``,``/``=`` exclusions are enforced separately in
+    :func:`_ts_member_ok` since both fall inside the printable range.
     """
-    var sys = Python.import_module("sys")
-    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_ts_re'))")(sys)
-    if Int(py=Python.int(has_it)) == 0:
-        var re_mod = Python.import_module("re")
-        Python.evaluate(
-            "lambda s, re: setattr(s, '_nova_ts_re', ("
-            "re.compile(r'^[a-z0-9][a-z0-9\\-_.*]{0,255}$'),"
-            "re.compile(r'^[a-z0-9][a-z0-9\\-_.*]{0,126}$'),"
-            "re.compile(r'^[a-z][a-z0-9\\-_.*]{0,13}$'),"
-            "re.compile(r'^[\\x20-\\x7e]{1,256}$')))"
-        )(sys, re_mod)
-    return Python.evaluate("lambda s: s._nova_ts_re")(sys)
+    if v.byte_length() == 0 or v.byte_length() > 256:
+        return False
+    var p = v.unsafe_ptr()
+    for i in range(v.byte_length()):
+        var b = Int(p[unsafe_offset=i])
+        if b < 0x20 or b > 0x7E:
+            return False
+    return True
+
+
+def _ts_member_ok(member: String) -> Bool:
+    """True when *member* is a valid ``key=value`` tracestate pair.
+
+    The key is either a W3C ``simple-key`` or a ``tenant@system``
+    two-part key; the value is printable ASCII (1-256 chars) excluding
+    ``,`` and ``=``.  Mirrors the OpenTelemetry Python validators with
+    pure-Mojo byte checks (no ``re`` dependency).
+    """
+    var eq = member.find("=")
+    if eq == -1:
+        return False
+    var key = String(member[byte=0:eq])
+    var value = String(member[byte=eq + 1:])
+    if key.byte_length() == 0 or value.byte_length() == 0:
+        return False
+    if key.byte_length() > 256 or value.byte_length() > 256:
+        return False
+    if value.find(",") != -1 or value.find("=") != -1:
+        return False
+    if not _ts_value_ok(value):
+        return False
+    var at = key.find("@")
+    if at == -1:
+        return _ts_simple_key_ok(key)
+    var tenant = String(key[byte=0:at])
+    var system = String(key[byte=at + 1:])
+    return _ts_tenant_ok(tenant) and _ts_system_ok(system)
 
 
 def _py_ts_to_state(ts: PythonObject) raises -> TraceState:
@@ -294,48 +386,36 @@ def trace_parse_tracestate(header: String) raises -> Optional[TraceState]:
     """
     if header.byte_length() == 0:
         return None
-    # Outer shape: total length cap, no empty members (leading/trailing/
-    # doubled commas), then split into members.
-    var split = Python.evaluate(
-        "lambda h: None if (len(h) > 512 or h[0] == ',' or h[-1] == ',' or ',,' in h) else h.split(',')"
-    )
-    var parts = split(PythonObject(header))
-    if _is_py_none(parts):
+    # Outer shape: total length cap, no leading/trailing/doubled commas
+    # (a doubled comma yields an empty member below, which is rejected),
+    # then split into members (native ``String.split``).
+    if header.byte_length() > 512:
         return None
-    var n = Int(py=Python.int(Python.evaluate("lambda p: len(p)")(parts)))
-    if n == 0 or n > 32:
+    if header.startswith(",") or header.endswith(","):
+        return None
+    var parts = header.split(",")
+    if len(parts) == 0 or len(parts) > 32:
         return None
 
-    var rex = _tracestate_regexes()
-    var k_re = Python.evaluate("lambda r: r[0]")(rex)
-    var t_re = Python.evaluate("lambda r: r[1]")(rex)
-    var s_re = Python.evaluate("lambda r: r[2]")(rex)
-    var v_re = Python.evaluate("lambda r: r[3]")(rex)
-    # Split once, then validate.  A member is valid when its key is a
-    # simple-key OR a two-part tenant@system key, and its value passes the
-    # printable-ASCII regex plus the explicit ','/'=' exclusion.
-    var split_kv = Python.evaluate("lambda p: p.split('=', 1) if '=' in p else None")
-    var check = Python.evaluate(
-        "lambda kv, K, T, S, V: (None if (not kv[0] or not kv[1] or len(kv[0]) > 256 or len(kv[1]) > 256 or ',' in kv[1] or '=' in kv[1]) else "
-        "(kv if ('@' not in kv[0] and K.match(kv[0]) and V.match(kv[1])) else "
-        "(kv if ('@' in kv[0] and len(kv[0].split('@')) == 2 and T.match(kv[0].split('@')[0]) and S.match(kv[0].split('@')[1]) and V.match(kv[1])) else None)))"
-    )
-
-    var d = Python.dict()
-    for i in range(n):
-        var part = String(Python.evaluate("lambda p, i: p[i]")(parts, Python.int(i)))
-        var kv = split_kv(PythonObject(part))
-        if _is_py_none(kv):
+    var state = TraceState()
+    for i in range(len(parts)):
+        var member = String(parts[i])
+        if member.byte_length() == 0:
+            return None  # doubled comma -> empty member
+        if not _ts_member_ok(member):
             return None
-        var ok = check(kv, k_re, t_re, s_re, v_re)
-        if _is_py_none(ok):
-            return None
-        var key = String(Python.evaluate("lambda kv: kv[0]")(ok))
-        var value = String(Python.evaluate("lambda kv: kv[1]")(ok))
-        _ = Python.evaluate("lambda d, k, v: d.setdefault(k, v)")(
-            d, PythonObject(key), PythonObject(value)
-        )
-    return Optional[TraceState](_py_ts_to_state(d))
+        var eq = member.find("=")
+        var key = String(member[byte=0:eq])
+        var value = String(member[byte=eq + 1:])
+        # Duplicate keys keep their first occurrence (W3C "ignore later").
+        var dup = False
+        for j in range(len(state.entries)):
+            if state.entries[j].key == key:
+                dup = True
+                break
+        if not dup:
+            state.entries.append(TraceStateEntry(key, value))
+    return Optional[TraceState](state^)
 
 
 def trace_build_tracestate(state: TraceState) raises -> String:
@@ -443,7 +523,7 @@ def _record_to_dict(
     _set_dict(rec, "spanId", PythonObject(span_id))
     _set_dict(rec, "parentSpanId", PythonObject(parent_id))
     _set_dict(rec, "name", PythonObject(name))
-    _set_dict(rec, "startTimeUnixNano", _now_ns())
+    _set_dict(rec, "startTimeUnixNano", PythonObject(_now_ns()))
     _set_dict(rec, "endNs", Python.int(0))
     _set_dict(rec, "status", PythonObject("ok"))
     var attrs_py = Python.dict()
@@ -478,7 +558,9 @@ def _span_start_with_parent(
 def _current_context() raises -> PythonObject:
     """The thread's current ``{traceId, spanId}`` dict, or Python None."""
     var tls = _trace_tls()
-    return Python.evaluate("lambda t: t.current")(tls)
+    # getattr: a thread that never ran TraceMiddleware has no ``current``
+    # attribute yet (standalone trace_span_start use) — treat as no context.
+    return Python.evaluate("lambda t: getattr(t, 'current', None)")(tls)
 
 
 def _set_context(trace_id: String, span_id: String) raises:

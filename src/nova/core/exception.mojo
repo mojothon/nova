@@ -131,21 +131,33 @@ def _default_error_response(
     from nova.http.responses import json
 
     var body = String('{"status":') + String(status) + ',"detail":"'
-    # Escape double-quotes and backslashes in the detail text.
+    # Escape double-quotes and backslashes in the detail text, copying
+    # non-ASCII UTF-8 through as verbatim byte runs (never chr() per byte,
+    # which would double-encode multibyte characters).
     var safe = ""
     var d_bytes = detail.as_bytes()
-    for i in range(detail.byte_length()):
+    var n = detail.byte_length()
+    var run_start = 0
+    for i in range(n):
         var b = d_bytes[i]
         if b == UInt8(ord('"')):
+            safe += detail[byte=run_start:i]
             safe += '\\"'
+            run_start = i + 1
         elif b == UInt8(ord("\\")):
+            safe += detail[byte=run_start:i]
             safe += "\\\\"
+            run_start = i + 1
         elif b == UInt8(ord("\n")):
+            safe += detail[byte=run_start:i]
             safe += "\\n"
+            run_start = i + 1
         elif b == UInt8(ord("\t")):
+            safe += detail[byte=run_start:i]
             safe += "\\t"
-        else:
-            safe += chr(Int(b))
+            run_start = i + 1
+    if run_start < n:
+        safe += detail[byte=run_start:n]
     body += safe + '"}'
     return json(body, status)
 

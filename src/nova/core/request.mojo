@@ -97,6 +97,8 @@ struct NovaRequest(Movable):
         # req.header("traceparent") / req.header("tracestate") hits).
         self._grab_header(req, "traceparent")
         self._grab_header(req, "tracestate")
+        # MCP SSE long-lived stream session id (GET /mcp handshake).
+        self._grab_header(req, "MCP-Session-Id")
 
     def _grab_header(mut self, req: Request, name: String):
         """Copy a single header from a Flare ``Request`` into
@@ -159,21 +161,20 @@ struct NovaRequest(Movable):
         return None
 
     def body_text(self) raises -> String:
-        """Return body bytes as an ASCII-safe String.
+        """Return body bytes as a UTF-8-preserving String.
 
-        NUL and non-ASCII bytes are replaced with ``?``, keeping one
-        output character per input byte — safe for logging, echoing,
-        and byte-position arithmetic.  Uses the same pattern as
-        flare's internal ``_bytes_to_str``.
+        NUL bytes are replaced with ``?``; all other bytes — including
+        multi-byte UTF-8 sequences — are copied through verbatim, so
+        JSON request bodies with Chinese/emoji content survive
+        byte-exactly (no double-encoding, no ``?`` mangling).
         """
-        var s = String(capacity=len(self.body) + 1)
+        var acc = List[UInt8](capacity=len(self.body))
         for b in self.body:
-            var c = Int(b)
-            if c == 0 or c >= 128:
-                s += "?"
+            if Int(b) == 0:
+                acc.append(UInt8(ord("?")))
             else:
-                s += chr(c)
-        return s^
+                acc.append(b)
+        return String(unsafe_from_utf8=Span[UInt8, _](acc))
     
     def header(self, key: String, default: String = "") -> String:
         """获取 HTTP 请求头 (case-insensitive)."""

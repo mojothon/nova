@@ -37,6 +37,7 @@ OTLP/HTTP 编码要点(OTLP v1.1,protobuf JSON 映射):
 """
 
 from std.collections import Dict
+from std.os import getenv
 from std.python import Python, PythonObject
 
 
@@ -173,16 +174,11 @@ def _get_ns() raises -> PythonObject:
 
 
 def _env_or(key: String, default: String) raises -> String:
-    """Read an environment variable with a fallback default."""
-    var os = Python.import_module("os")
-    var v = os.getenv(key)
-    var is_none = Int(py=Python.evaluate("lambda x: x is None")(v))
-    if is_none == 1:
+    """Read an environment variable with a fallback default (native)."""
+    var v = getenv(key, default)
+    if v.byte_length() == 0:
         return default
-    var s = String(v)
-    if s.byte_length() == 0:
-        return default
-    return s
+    return v
 
 
 def _sdk_version() -> String:

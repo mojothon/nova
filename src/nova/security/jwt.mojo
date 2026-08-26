@@ -32,6 +32,8 @@ Usage::
 from flare.crypto.hmac import hmac_sha256, base64url_encode, base64url_decode
 from std.python import Python, PythonObject
 
+from nova.core.clock import wall_clock_s
+
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
@@ -52,10 +54,13 @@ def _to_uint8_list(s: String) -> List[UInt8]:
     return _to_bytes(s)
 
 
-def _now_unix() raises -> Int:
-    """Return the current Unix timestamp via Python ``time.time()``."""
-    var time = Python.import_module("time")
-    return Int(py=Python.int(time.time()))
+def _now_unix() -> Int:
+    """Return the current Unix epoch second — native.
+
+    Reads ``CLOCK_REALTIME`` directly (no Python ``time`` round-trip);
+    see :func:`nova.core.clock.wall_clock_s`.
+    """
+    return wall_clock_s()
 
 
 # ── JWT creation ────────────────────────────────────────────────────
@@ -207,14 +212,10 @@ def _find(s: String, ch: String, start: Int) -> Int:
 
 
 def _slice(s: String, start: Int, end: Int) -> String:
-    """Return ``s[start:end]`` as a new String."""
+    """Return ``s[start:end]`` as a new String (byte-exact UTF-8)."""
     if start >= end:
         return ""
-    var out = String(capacity=end - start)
-    var p = s.unsafe_ptr()
-    for i in range(start, end):
-        out += chr(Int(p[unsafe_offset=i]))
-    return out^
+    return String(unsafe_from_utf8=s.as_bytes()[start:end])
 
 
 def _b64url_to_string(b64: String) raises -> String:
@@ -224,8 +225,4 @@ def _b64url_to_string(b64: String) raises -> String:
     and converts byte‑by‑byte to a Mojo ``String``.
     """
     var raw = base64url_decode(b64)
-    var n = len(raw)
-    var out = String(capacity=n)
-    for i in range(n):
-        out += chr(Int(raw[i]))
-    return out^
+    return String(unsafe_from_utf8=Span[UInt8, _](raw))

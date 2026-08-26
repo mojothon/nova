@@ -17,6 +17,7 @@ from flare.http import Response
 from std.collections import List
 from std.python import Python, PythonObject
 
+from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
@@ -53,12 +54,12 @@ struct CsrfConfig(Movable, Copyable):
 
 
 def _generate_token(n_bytes: Int) raises -> String:
-    """Generate a cryptographically random hex token."""
-    var _gen = Python.evaluate(
-        "lambda n: __import__('secrets').token_hex(n)"
-    )
-    var py_token = _gen(PythonObject(n_bytes))
-    return String(py_token)
+    """Generate a cryptographically random hex token.
+
+    Native: draws from the OS CSPRNG via
+    :func:`nova.core.rand.random_hex` — no Python round-trip.
+    """
+    return random_hex(n_bytes)
 
 
 # ── Helper: config → Python dict ───────────────────────────────────────
@@ -123,14 +124,8 @@ def _csrf_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     if cookie_token != "" and cookie_token == header_token:
         return pipeline.next(req^)
 
-    var err_body = Python.dict()
-    _ = err_body.__setitem__(
-        "error", value=PythonObject("CSRF token missing or invalid"),
-    )
-    var err_json = String(Python.evaluate(
-        "lambda d: __import__('json').dumps(d)"
-    )(err_body))
-    return json(err_json, status=403)
+    # Static JSON body — no need for a serializer round-trip.
+    return json('{"error":"CSRF token missing or invalid"}', status=403)
 
 
 # ── Set-cookie helper for route handlers ───────────────────────────────

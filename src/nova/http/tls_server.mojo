@@ -103,7 +103,7 @@ def serve_tls[
     print("Listening on https://" + addr_str)
     if reuse_port:
         print("SO_REUSEPORT enabled — ready for multi-process scaling.")
-    print("Powered by Flare Async I/O Engine")
+    print("Powered by Nova Team")
 
     var date_cache = DateCache()
     while True:

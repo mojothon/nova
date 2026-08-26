@@ -117,11 +117,13 @@ def test_tampered_signature() raises:
                 dot2 = i
                 break
     
-    # Tamper: flip first char of signature
+    # Tamper: flip first char of signature (XOR 1 guarantees a byte change —
+    # a fixed "X" would collide with a signature whose first base64url char
+    # happens to be "X", making the "tamper" a no-op ~1/64 of the time).
     var tampered = String(capacity=token.byte_length())
     for i in range(token.byte_length()):
         if i == dot2 + 1:
-            tampered += "X"  # flip signature byte
+            tampered += chr(Int(tp.unsafe_offset(i)[]) ^ 1)  # flip signature byte
         else:
             tampered += chr(Int(tp.unsafe_offset(i)[]))
     

@@ -20,7 +20,7 @@ Features:
 """
 
 from std.collections import List
-from std.python import Python, PythonObject
+from std.os import path
 
 from flare.http import Response
 
@@ -149,43 +149,41 @@ def _is_safe_path(path: String) -> Bool:
     return True
 
 
-# ── Python file helpers (replaces std.os which isn't available) ─────
+# ── Native file helpers (std.os.path + builtin open) ────────────────
 
 
-def _py_file_exists(path: String) raises -> Bool:
-    """Check existence via Python ``os.path.isfile``."""
-    var py_fn = Python.evaluate(
-        "lambda p: __import__('os').path.isfile(p)"
-    )
-    return Int(py=Python.int(py_fn(PythonObject(path)))) == 1
+def _native_file_exists(p: String) raises -> Bool:
+    """Check if *p* is a regular file via ``std.os.path.isfile``."""
+    return path.isfile(p)
 
 
-def _py_is_dir(path: String) raises -> Bool:
-    """Check if path is a directory via Python ``os.path.isdir``."""
-    var py_fn = Python.evaluate(
-        "lambda p: __import__('os').path.isdir(p)"
-    )
-    return Int(py=Python.int(py_fn(PythonObject(path)))) == 1
+def _native_is_dir(p: String) raises -> Bool:
+    """Check if *p* is a directory via ``std.os.path.isdir``."""
+    return path.isdir(p)
 
 
-def _py_path_join(base: String, rel: String) raises -> String:
-    """Join paths via Python ``os.path.join``."""
-    var py_fn = Python.evaluate(
-        "lambda b, r: __import__('os').path.join(b, r)"
-    )
-    return String(py_fn(PythonObject(base), PythonObject(rel)))
+def _native_path_join(base: String, rel: String) raises -> String:
+    """Join *base* and *rel* with a single ``/`` separator."""
+    return path.join(base, rel)
 
 
-def _py_read_file(path: String) raises -> List[UInt8]:
-    """Read a file as bytes via Python ``open``."""
-    var py_fn = Python.evaluate("lambda p: open(p, 'rb').read()")
-    var data = py_fn(PythonObject(path))
-    var n = Int(py=Python.int(Python.evaluate("lambda d: len(d)")(data)))
+def _native_read_file(p: String) raises -> List[UInt8]:
+    """Read *p* as raw bytes via the builtin ``open`` (no Python hop).
+
+    Reads in 64 KiB chunks until EOF, which keeps memory bounded for
+    large static assets and works for binary files (no UTF-8 decoding).
+    """
     var body = List[UInt8]()
-    if n > 0:
-        body.resize(n, UInt8(0))
-        for i in range(n):
-            body[i] = UInt8(Int(py=Python.int(data[i])))
+    with open(p, "r") as f:
+        while True:
+            var chunk = f.read_bytes(65536)
+            var n = len(chunk)
+            if n == 0:
+                break
+            var start = len(body)
+            body.resize(start + n, UInt8(0))
+            for i in range(n):
+                body[start + i] = chunk[i]
     return body^
 
 
@@ -243,24 +241,24 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         if not _is_safe_path(rel):
             return Response(status=403, reason="Forbidden")
 
-        var fs_path = _py_path_join(self.base_dir, rel)
+        var fs_path = _native_path_join(self.base_dir, rel)
 
         # Index file resolution
-        if _py_is_dir(fs_path):
+        if _native_is_dir(fs_path):
             if self.index.byte_length() > 0:
-                var idx_path = _py_path_join(fs_path, self.index)
-                if _py_file_exists(idx_path):
+                var idx_path = _native_path_join(fs_path, self.index)
+                if _native_file_exists(idx_path):
                     return self._serve_file(idx_path^)
             return Response(status=404, reason="Not Found")
 
-        if not _py_file_exists(fs_path):
+        if not _native_file_exists(fs_path):
             return Response(status=404, reason="Not Found")
 
         return self._serve_file(fs_path^)
 
     def _serve_file(self, fs_path: String) raises -> Response:
         """Read ``fs_path`` from disk and build a Response."""
-        var body = _py_read_file(fs_path)
+        var body = _native_read_file(fs_path)
 
         # Determine MIME type from extension
         var ext = _path_ext(fs_path)

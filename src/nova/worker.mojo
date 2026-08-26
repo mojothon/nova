@@ -46,6 +46,10 @@ def _psutil() raises -> PythonObject:
     return Python.import_module("psutil")
 
 
+def _signal() raises -> PythonObject:
+    return Python.import_module("signal")
+
+
 def _read_arg_list() raises -> PythonObject:
     """Return command-line arguments as a Python ``list[str]``.
 
@@ -201,6 +205,17 @@ def master_monitor(workers: PythonObject) raises:
     var num_workers = Int(py=Python.int(get_len(workers)))
 
     print("[Master] Monitoring", num_workers, "workers... (Ctrl+C to stop)")
+
+    # Route SIGTERM through the same graceful path as Ctrl+C.  Python's
+    # default SIGTERM handler exits the master immediately, skipping the
+    # `except` cleanup below and leaking every worker child — exactly what
+    # happened when the test harness `kill`ed the master PID: four
+    # `--worker` processes survived and kept :8080 occupied.  Installing
+    # `default_int_handler` for SIGTERM turns it into a KeyboardInterrupt,
+    # which the monitor loop already handles (SIGTERM → workers → 10s →
+    # SIGKILL).
+    var signal_mod = _signal()
+    _ = signal_mod.signal(signal_mod.SIGTERM, signal_mod.default_int_handler)
 
     var cmd_template = PythonObject()
     if num_workers > 0:

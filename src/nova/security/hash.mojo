@@ -28,6 +28,8 @@ Usage::
 
 from std.python import Python, PythonObject
 
+from nova.core.rand import constant_time_compare, random_bytes, random_hex
+
 # ── Default KDF rounds (linear, NOT log2) ────────────────────────────
 # 50 rounds means every bcrypt_pbkdf block runs through the full
 # SHA-512 -> bcrypt_hash chain 50× with independent salt counters,
@@ -67,17 +69,25 @@ def _legacy_bcrypt() raises -> PythonObject:
 
 
 def _urandom(n: Int) raises -> PythonObject:
-    """Return ``n`` random bytes from ``os.urandom``."""
-    return Python.import_module("os").urandom(n)
+    """Return ``n`` OS-CSPRNG bytes as a Python ``bytes`` object.
+
+    The bytes themselves are drawn natively from ``/dev/urandom``
+    (:func:`nova.core.rand.random_bytes`); the Python ``bytes`` wrapper
+    exists only because ``mojo_bcrypt.kdf`` is reached through Python
+    interop and consumes ``bytes``.  No entropy passes through Python.
+    """
+    var hex_str = random_hex(n)
+    return Python.evaluate("lambda h: bytes.fromhex(h)")(PythonObject(hex_str))
 
 
-def _compare_digest(a: PythonObject, b: PythonObject) raises -> Bool:
-    """Constant‑time string comparison via ``secrets.compare_digest``."""
-    return Int(
-        py=Python.int(
-            Python.import_module("secrets").compare_digest(a, b)
-        )
-    ) == 1
+def _compare_digest(a: String, b: String) -> Bool:
+    """Constant‑time byte comparison — native Mojo.
+
+    Mirrors ``secrets.compare_digest`` with a fixed-timing loop over
+    both byte payloads (no early exit); see
+    :func:`nova.core.rand.constant_time_compare`.
+    """
+    return constant_time_compare(a, b)
 
 
 # ── Public API ──────────────────────────────────────────────────────
@@ -87,7 +97,8 @@ def hash_password(plaintext: String) raises -> String:
     """Hash a plaintext password with mojo-bcrypt's native KDF.
 
     Steps:
-    1. Generate 16 random salt bytes via ``os.urandom``.
+    1. Generate 16 random salt bytes via the native OS CSPRNG
+       (``/dev/urandom``).
     2. Derive a 32‑byte key via ``mojo_bcrypt.kdf(password, salt, 32, 50)``.
     3. Encode salt and key as hex; assemble the hash string.
 
@@ -189,9 +200,7 @@ def _verify_nova_bcrypt(plaintext: String, hashed: String) raises -> Bool:
 
     var key = _mbc().kdf(py_pw, salt, KEY_BYTES, rounds, True)
     var computed_hash_hex = String(key.hex())
-    var py_stored = PythonObject(stored_hash_hex)
-    var py_computed = PythonObject(computed_hash_hex)
-    return _compare_digest(py_stored, py_computed)
+    return _compare_digest(stored_hash_hex, computed_hash_hex)
 
 
 def _verify_legacy_bcrypt(plaintext: String, hashed: String) raises -> Bool:

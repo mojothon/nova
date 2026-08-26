@@ -21,6 +21,9 @@ The ``_fields`` helper below builds one from key/value strings.
 
 from std.collections import Optional
 from std.python import Python, PythonObject
+from std.sys import stderr
+
+from nova.core.clock import iso8601_utc_ms, wall_clock_ns
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -45,26 +48,18 @@ def log_json(
     deployments can keep both console and file output in sync.
     """
     var sys_mod = Python.import_module("sys")
-    var json_mod = Python.import_module("json")
-    var dt_mod = Python.import_module("datetime")
     var fields_val = Python.dict()
     if fields:
         fields_val = fields.value().copy()
     # Build the NDJSON line once (no trailing newline), then fan it out.
-    # Single eval-able expressions — every dependency is passed explicitly,
-    # so there are no cross-eval globals or exec namespace pitfalls.
-    var build_line = Python.evaluate(
-        "lambda j, dt, lvl, msg, fs: j.dumps("
-        "{'ts': dt.datetime.now(dt.timezone.utc)"
-        ".isoformat(timespec='milliseconds'), 'level': lvl, 'msg': msg, **fs},"
-        "ensure_ascii=False)"
-    )
-    var line = String(build_line(json_mod, dt_mod, PythonObject(level), PythonObject(msg), fields_val))
+    # The timestamp and record skeleton are assembled natively (native
+    # wall clock + native JSON escaping) — Python remains only for the
+    # size-rotating file sink below.
+    var line = _build_ndjson_line(level, msg, fields_val)
 
-    # 1) stderr (original behaviour preserved).
-    _ = Python.evaluate("lambda s, ln: s.stderr.write(ln + chr(10))")(
-        sys_mod, PythonObject(line)
-    )
+    # 1) stderr — native ``std.sys.stderr``, no Python hop.
+    var err = stderr
+    err.write(line + "\n")
 
     # 2) File sink, when configured (size-rotating).
     var logger = Python.evaluate("lambda s: getattr(s, '_nova_log_file_logger', None)")(sys_mod)
@@ -92,6 +87,110 @@ def _level_to_py_num(level: String) -> Int:
     if level == "error":
         return 40
     return 20
+
+
+def _hex4(v: Int) -> String:
+    """Two-digit lowercase hex of byte *v* (for ``\\uXXXX`` escapes)."""
+    var h = "0123456789abcdef"
+    return String(h[byte=v >> 4]) + String(h[byte=v & 0xF])
+
+
+def _json_str(s: String) -> String:
+    """JSON-encode *s* as a double-quoted string (``ensure_ascii=False``).
+
+    Multibyte UTF-8 runs are copied verbatim as byte ranges — never via
+    ``chr(byte)`` (that re-encodes a UTF-8 byte as a code point and
+    double-encodes the text, the exact bug fixed repo-wide in 2026-08).
+    """
+    var out = String(capacity=s.byte_length() + 8)
+    out += '"'
+    var n = s.byte_length()
+    var p = s.unsafe_ptr()
+    var run_start = 0
+    for i in range(n):
+        var b = Int(p[unsafe_offset=i])
+        var esc = ""
+        var is_esc = True
+        if b == 34:  # "
+            esc = '\\"'
+        elif b == 92:  # backslash
+            esc = "\\\\"
+        elif b == 10:
+            esc = "\\n"
+        elif b == 13:
+            esc = "\\r"
+        elif b == 9:
+            esc = "\\t"
+        elif b == 8:
+            esc = "\\b"
+        elif b == 12:
+            esc = "\\f"
+        elif b < 0x20:
+            esc = "\\u00" + _hex4(b)
+        else:
+            is_esc = False
+        if is_esc:
+            if i > run_start:
+                out += s[byte=run_start:i]
+            out += esc
+            run_start = i + 1
+    if run_start < n:
+        out += s[byte=run_start:n]
+    out += '"'
+    return out^
+
+
+def _field_value_json(v: PythonObject) raises -> String:
+    """Render one structured-field value as JSON.
+
+    Scalars (str/int/float/bool/None) are formatted natively; nested
+    lists/dicts — rare in log records — fall back to Python
+    ``json.dumps(ensure_ascii=False)``.
+    """
+    var t = String(Python.evaluate("lambda v: type(v).__name__")(v))
+    if t == "str":
+        return _json_str(String(v))
+    if t == "int":
+        return String(Int(py=Python.int(v)))
+    if t == "bool":
+        var b = Int(py=Python.int(Python.evaluate("lambda v: int(v)")(v)))
+        if b != 0:
+            return "true"
+        return "false"
+    if t == "float":
+        return String(Float64(py=Python.float(v)))
+    if t == "NoneType":
+        return "null"
+    return String(
+        Python.evaluate("lambda v: __import__('json').dumps(v, ensure_ascii=False)")(v)
+    )
+
+
+def _build_ndjson_line(level: String, msg: String, fields_val: PythonObject) raises -> String:
+    """Build one NDJSON record natively.
+
+    The layout matches Python's ``json.dumps({...}, ensure_ascii=False)``
+    with default separators (``, `` / ``: ``) and the ``+00:00`` UTC
+    suffix Python's ``isoformat(timespec='milliseconds')`` emits:
+
+    ``{"ts": "<iso>", "level": "<lvl>", "msg": "<msg>"[, "<k>": <v>...]}``
+
+    Key order is fixed: ``ts``, ``level``, ``msg``, then the caller's
+    fields in insertion order.
+    """
+    var out = String(capacity=msg.byte_length() + 64)
+    var ts = iso8601_utc_ms(wall_clock_ns())
+    if ts.endswith("Z"):
+        ts = String(ts[byte=0:ts.byte_length() - 1]) + "+00:00"
+    out += '{"ts": "' + ts + '", "level": ' + _json_str(level) + ', "msg": ' + _json_str(msg)
+    var keys = Python.evaluate("lambda d: list(d.keys())")(fields_val)
+    var nk = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(keys)))
+    for i in range(nk):
+        var k = String(Python.evaluate("lambda l, i: l[i]")(keys, Python.int(i)))
+        var v = Python.evaluate("lambda d, k: d[k]")(fields_val, PythonObject(k))
+        out += ", " + _json_str(k) + ": " + _field_value_json(v)
+    out += "}"
+    return out^
 
 
 def log_debug(msg: String, fields: Optional[PythonObject] = None) raises:

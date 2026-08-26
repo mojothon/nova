@@ -50,6 +50,8 @@ from flare.http.body import ChunkSource
 from flare.http.cancel import Cancel
 from std.collections import List
 from std.python import Python, PythonObject
+from nova.core.clock import wall_clock_ms
+from nova.core.rand import constant_time_compare
 from nova.core.request import NovaRequest
 from nova.http.streaming import StreamingResponse as _StreamingResponse
 
@@ -99,13 +101,13 @@ struct SseHelper:
 # ── SSE authentication ────────────────────────────────────────────────────────
 
 
-def _constant_time_eq(a: String, b: String) raises -> Bool:
-    """Constant-time string equality via ``hmac.compare_digest``."""
-    var hmac = Python.import_module("hmac")
-    var ok = Python.evaluate(
-        "lambda h, x, y: h.compare_digest(x, y)"
-    )(hmac, PythonObject(a), PythonObject(b))
-    return Int(py=Python.int(ok)) != 0
+def _constant_time_eq(a: String, b: String) -> Bool:
+    """Constant-time byte equality — native Mojo.
+
+    Mirrors ``hmac.compare_digest`` (fixed-timing loop, no early exit);
+    see :func:`nova.core.rand.constant_time_compare`.
+    """
+    return constant_time_compare(a, b)
 
 
 def sse_bearer_ok(req: NovaRequest, token: String) raises -> Bool:
@@ -323,10 +325,9 @@ struct HeartbeatSseChannel(ChunkSource, Movable):
         self._event_name = config.event_name
         self._last_hb_ms = -1
 
-    def _now_ms(self) raises -> Int:
-        """Wall-clock milliseconds via Python ``time.time()``."""
-        var tm = Python.import_module("time")
-        return Int(py=Python.int(tm.time() * 1000.0))
+    def _now_ms(self) -> Int:
+        """Wall-clock milliseconds — native ``clock_gettime``."""
+        return wall_clock_ms()
 
     @staticmethod
     def _comment_frame() raises -> List[UInt8]:

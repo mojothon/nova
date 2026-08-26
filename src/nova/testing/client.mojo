@@ -49,15 +49,8 @@ from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook
 
 @always_inline
 def _bytes_to_string(bytes: List[UInt8]) raises -> String:
-    """Bulk-copy ``List[UInt8]`` into a ``String``.
-
-    Uses the same append-per-byte pattern as
-    ``NovaRequest.body_text()`` to avoid mutable-pointer issues.
-    """
-    var s = String(capacity=len(bytes) + 1)
-    for b in bytes:
-        s += chr(Int(b))
-    return s^
+    """Bulk-copy ``List[UInt8]`` into a ``String`` (byte-exact UTF-8)."""
+    return String(unsafe_from_utf8=Span[UInt8, _](bytes))
 
 
 def body_text(resp: Response) raises -> String:
