@@ -35,6 +35,10 @@ from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
+from flare.http.body import ChunkSource
+from flare.http.cancel import Cancel
+from flare.http.response import stream_response
+
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
 from nova.http.sse import (
@@ -54,8 +58,10 @@ from nova.mcp.types import (
     mcp_set_prompts, mcp_get_prompts_json,
     mcp_set_timeout_ms, mcp_get_timeout_ms,
     mcp_set_lookup, mcp_get_lookup, mcp_lookup_resolve,
+    mcp_set_agent_tool, mcp_get_agent_tool,
     mcp_set_server_info, mcp_get_server_info,
     mcp_set_handler, mcp_get_handler, mcp_call_handler,
+    _mcp_store,
     MCP_PROTO_VERSION,
     MCP_INITIALIZE, MCP_INITIALIZED,
     MCP_TOOLS_LIST, MCP_TOOLS_CALL,
@@ -198,6 +204,9 @@ def mcp_init_server(var server: McpServer) raises:
 
     mcp_set_timeout_ms(server.tool_timeout_ms)
 
+    # Ensure the live SSE subscriber pool exists (long-lived connections).
+    _ = _mcp_subscribers()
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Route handlers
@@ -207,15 +216,121 @@ def mcp_init_server(var server: McpServer) raises:
 def mcp_handler(req: NovaRequest) raises -> Response:
     """MCP POST handler — JSON-RPC dispatch.
 
-    Use with ``app.post("/mcp", mcp_handler)``.
+    Use with ``app.post("/mcp", mcp_handler)``.  When a rate limit is
+    configured (:func:`mcp_set_rate_limit`) or OAuth is required
+    (:func:`nova.mcp.oauth.mcp_set_oauth_required`) the gate runs first:
+    a drained token bucket answers ``429`` and a missing/invalid bearer
+    token answers ``401``.
     """
+    if not _mcp_rate_allowed():
+        return nova_json(
+            '{"jsonrpc":"2.0","error":{"code":-32029,"message":"rate limit exceeded"}}',
+            status=429,
+        )
+    if _mcp_oauth_required():
+        var auth = req.header("Authorization", "")
+        if not _mcp_oauth_check(auth):
+            return nova_json(
+                '{"jsonrpc":"2.0","error":{"code":-32001,"message":"unauthorized"}}',
+                status=401,
+            )
     return _dispatch_json_rpc(req)
 
 
-def mcp_handler_get(req: NovaRequest) raises -> Response:
-    """MCP GET handler — SSE streaming for server→client notifications.
+# ── Rate limiting (MCP-level token bucket) ──────────────────────────────
 
-    Use with ``app.get("/mcp", mcp_handler_get)``.
+
+def mcp_set_rate_limit(requests_per_minute: Int) raises:
+    """Enable a per-process token bucket on :func:`mcp_handler`.
+
+    The bucket holds ``requests_per_minute`` tokens and refills at
+    ``rpm / 60`` tokens per second; a drained bucket answers ``429``.
+    ``requests_per_minute <= 0`` disables the limiter (the default).
+    """
+    var store = _mcp_store()
+    var cfg = Python.dict()
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        cfg, PythonObject("rpm"), PythonObject(requests_per_minute)
+    )
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        cfg, PythonObject("tokens"), PythonObject(requests_per_minute)
+    )
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        cfg, PythonObject("last"), PythonObject(0.0)
+    )
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        store, PythonObject("rate_limit"), cfg
+    )
+
+
+def mcp_rate_limit_reset() raises:
+    """Disable the rate limiter and drop its bucket (tests)."""
+    var store = _mcp_store()
+    Python.evaluate("lambda d,k: d.__setitem__(k, None)")(
+        store, PythonObject("rate_limit")
+    )
+
+
+def _mcp_rate_allowed() raises -> Bool:
+    """Token-bucket check — True admits the request, False ⇒ 429."""
+    var store = _mcp_store()
+    var cfg = Python.evaluate("lambda d: d.get('rate_limit')")(store)
+    var is_none = Int(
+        py=Python.int(Python.evaluate("lambda o: int(o is None)")(cfg))
+    )
+    if is_none != 0:
+        return True
+    var rpm = Int(py=Python.evaluate("lambda c: int(c['rpm'])")(cfg))
+    if rpm <= 0:
+        return True
+    var now = Float64(py=Python.float(
+        Python.evaluate("lambda: __import__('time').time()")()
+    ))
+    var last = Float64(py=Python.float(Python.evaluate("lambda c: float(c['last'])")(cfg)))
+    var tokens = Float64(py=Python.float(Python.evaluate("lambda c: float(c['tokens'])")(cfg)))
+    var elapsed = now - last if last > 0.0 else 60.0
+    var cap = Float64(rpm)
+    var refill = elapsed * (Float64(rpm) / 60.0)
+    tokens += refill
+    if tokens > cap:
+        tokens = cap
+    Python.evaluate("lambda c,t: c.__setitem__('tokens', t)")(
+        cfg, Python.float(tokens)
+    )
+    Python.evaluate("lambda c,n: c.__setitem__('last', n)")(cfg, Python.float(now))
+    if tokens < 1.0:
+        return False
+    Python.evaluate("lambda c,t: c.__setitem__('tokens', t)")(
+        cfg, Python.float(tokens - 1.0)
+    )
+    return True
+
+
+# ── OAuth gate (bridge — implementation lives in nova.mcp.oauth) ────────
+
+
+def _mcp_oauth_required() raises -> Bool:
+    from nova.mcp.oauth import mcp_oauth_required
+
+    return mcp_oauth_required()
+
+
+def _mcp_oauth_check(auth: String) raises -> Bool:
+    from nova.mcp.oauth import mcp_oauth_check_auth
+
+    return mcp_oauth_check_auth(auth)
+
+
+def mcp_handler_get(req: NovaRequest) raises -> Response:
+    """MCP GET handler — long-lived SSE stream for server→client
+    notifications.
+
+    Use with ``app.get("/mcp", mcp_handler_get)``.  The stream stays
+    open (the reactor flushes a ``: keep-alive`` heartbeat on idle
+    writable edges) and server-side notifications published via
+    :func:`mcp_notify` are broadcast to every active subscriber in the
+    pool.  Subscribers whose client has gone away (cancelled) are marked
+    closed and pruned lazily on the next broadcast.
     """
     var sid = req.header("MCP-Session-Id", "")
     if sid == "":
@@ -224,12 +339,114 @@ def mcp_handler_get(req: NovaRequest) raises -> Response:
             status=400,
         )
 
-    var ch = SseChannel()
-    ch.push(SseEvent.message(
-        '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"SSE stream connected"}}'
-    ))
-    ch.close()
-    return stream_sse_response(ch^)
+    var sub = Python.dict()
+    Python.evaluate("lambda s: s.__setitem__('queue', [])")(sub)
+    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
+    Python.evaluate("lambda s, sid: s.__setitem__('session', sid)")(sub, PythonObject(sid))
+
+    var subs = _mcp_subscribers()
+    Python.evaluate("lambda l, s: l.append(s)")(subs, sub)
+
+    # Connected notification (kept for backwards compatibility).
+    var hello = (
+        '{"jsonrpc":"2.0","method":"notifications/message",'
+        '"params":{"level":"info","data":"SSE stream connected"}}'
+    )
+    Python.evaluate("lambda s, f: s['queue'].append(f)")(sub, PythonObject("data: " + hello + "\n\n"))
+
+    var src = McpEventSource(sub.copy())
+    var resp = stream_response[McpEventSource](src^)
+    resp.headers.set("Content-Type", "text/event-stream")
+    resp.headers.set("Cache-Control", "no-cache")
+    return resp^
+
+
+struct McpEventSource(ChunkSource, Movable):
+    """A ``ChunkSource`` that drains pre-formatted MCP SSE frames.
+
+    Each ``next(cancel)`` pulls the next buffered frame from the
+    subscriber's Python queue (``{"queue": [...frames...], "closed":
+    bool}``).  When the queue is empty the source emits a ``:
+    keep-alive`` heartbeat so the reactor always has bytes to flush;
+    when the subscriber is marked closed AND drained it returns ``None``
+    to end the stream.  A cancelled client is marked ``closed`` so the
+    pool prunes it on the next broadcast.
+
+    Frames are stored as fully-formatted SSE text (``data: <json>\\n\\n``)
+    by :func:`mcp_notify`, so this source needs no re-serialisation —
+    it just moves bytes.
+    """
+
+    var _sub: PythonObject
+
+    def __init__(out self, sub: PythonObject):
+        self._sub = sub.copy()
+
+    def next(mut self, cancel: Cancel) raises -> Optional[List[UInt8]]:
+        if cancel.cancelled():
+            Python.evaluate("lambda s: s.__setitem__('closed', True)")(self._sub)
+            return Optional[List[UInt8]]()
+        var q = Python.evaluate("lambda s: s.get('queue', [])")(self._sub)
+        var n = Int(py=Python.evaluate("lambda l: int(len(l))")(q))
+        if n > 0:
+            var ev = Python.evaluate("lambda l: l.pop(0)")(q)
+            var text = String(ev)
+            var bytes = List[UInt8](capacity=text.byte_length())
+            var p = text.unsafe_ptr()
+            for i in range(text.byte_length()):
+                bytes.append(p[unsafe_offset=i])
+            return Optional[List[UInt8]](bytes^)
+        var closed = Int(
+            py=Python.evaluate("lambda s: int(s.get('closed', False))")(self._sub)
+        )
+        if closed != 0:
+            return Optional[List[UInt8]]()
+        var heartbeat = String(": keep-alive\n\n")
+        var hb = List[UInt8](capacity=heartbeat.byte_length())
+        var hp = heartbeat.unsafe_ptr()
+        for i in range(heartbeat.byte_length()):
+            hb.append(hp[unsafe_offset=i])
+        return Optional[List[UInt8]](hb^)
+
+
+def _mcp_subscribers() raises -> PythonObject:
+    """Get or create the live SSE subscriber pool in ``sys._nova_mcp``."""
+    var store = _mcp_store()
+    var has_it = Python.evaluate(
+        "lambda d: int('sse_subscribers' in d)"
+    )(store)
+    if Int(py=has_it) == 0:
+        Python.evaluate("lambda d: d.__setitem__('sse_subscribers', [])")(store)
+    return Python.evaluate("lambda d: d['sse_subscribers']")(store)
+
+
+def mcp_notify(method: String, params: String = "{}") raises:
+    """Broadcast a server→client notification to every active SSE
+    subscriber.
+
+    The frame is ``{"jsonrpc":"2.0","method":<method>,"params":<params>}``
+    delivered as a single ``data:`` SSE event.  Subscribers marked
+    ``closed`` are pruned lazily from the pool.
+
+    Example::
+
+        mcp_notify(
+            "notifications/message",
+            '{"level":"info","data":"tool finished"}',
+        )
+    """
+    var full = "data: " + (
+        '{"jsonrpc":"2.0","method":"' + method + '","params":' + params + "}"
+    ) + "\n\n"
+    var subs = _mcp_subscribers()
+    # Prune closed subscribers (iterate a copy, mutate in place).
+    Python.evaluate(
+        "lambda l: [l.remove(s) for s in l.copy() if s.get('closed', False)]"
+    )(subs)
+    # Broadcast to every survivor.
+    Python.evaluate(
+        "lambda l, f: [s['queue'].append(f) for s in l]"
+    )(subs, PythonObject(full))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -355,6 +572,10 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
     if not rpc_req.has_params:
         raise Error("Missing params for tools/call")
 
+    # Function-scope import keeps nova.mcp decoupled from nova.agent at
+    # module load (agent imports mcp.client) — resolved only on dispatch.
+    from nova.agent.tool import run_agent_tool
+
     var params = rpc_req.params()
     var tool_name = params["name"].string_value()
 
@@ -370,6 +591,24 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
     var args_py = Python.evaluate(
         "lambda mod, s: mod.loads(s)"
     )(py_json, PythonObject(args_json))
+
+    # Agent-backed tool (Agent-as-MCP-tool)?  Run the wrapped agent
+    # in-process instead of dispatching to a Python handler.  The agent
+    # is rebuilt per call from its config snapshot (see nova.agent.tool).
+    var agent_conf = mcp_get_agent_tool(tool_name)
+    var is_agent = Int(
+        py=Python.int(Python.evaluate("lambda o: int(o is not None)")(agent_conf))
+    )
+    if is_agent != 0:
+        var reply = run_agent_tool(agent_conf, args_py)
+        var agent_result = _new_object()
+        var agent_block = _new_object()
+        agent_block.set("type", Value("text"))
+        agent_block.set("text", Value(reply))
+        var agent_content = _new_array()
+        agent_content.append(agent_block)
+        agent_result.set("content", agent_content^)
+        return agent_result^
 
     var handler = mcp_get_handler(tool_name)
     var result_py: PythonObject = Python.evaluate("lambda: None")()

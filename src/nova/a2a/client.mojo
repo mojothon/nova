@@ -75,6 +75,21 @@ def _join_url(base: String, path: String) -> String:
     return b + "/" + path
 
 
+def _split_lines(s: String) raises -> List[String]:
+    """Split *s* on '\\n' (SSE frame boundaries)."""
+    var spans = s.split("\n")
+    var out = List[String]()
+    for i in range(len(spans)):
+        out.append(String(spans[i]))
+    return out^
+
+
+def _trim_ws(s: String) raises -> String:
+    """Strip leading/trailing ASCII whitespace from *s*."""
+    var py_trim = Python.evaluate("lambda x: x.strip(' \\r\\t')")
+    return String(py_trim(PythonObject(s)))
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # A2AClient
 # ══════════════════════════════════════════════════════════════════════════════
@@ -151,6 +166,30 @@ struct A2AClient(Movable, Copyable):
                 if part.is_object() and _object_has(part, "text"):
                     out += part["text"].string_value()
         return out
+
+    def stream_task(mut self, task_id: String) raises -> List[String]:
+        """Fetch a task's SSE event stream; return event payloads in order.
+
+        GET ``tasks/{id}/stream``.  The server emits ``data: {...}``
+        SSE lines and closes the connection once the task reaches a
+        terminal state, so a single request yields the whole event
+        sequence — this replaces poll-the-status looping with one
+        streaming read.  ``data: [DONE]`` and blank lines are skipped.
+        """
+        var text = self._get(
+            _join_url(self.base_url, "tasks/" + task_id + "/stream")
+        )
+        var events = List[String]()
+        var lines = _split_lines(text)
+        for i in range(len(lines)):
+            var line = lines[i]
+            if not line.startswith("data:"):
+                continue
+            var payload = _trim_ws(String(line[byte=5:]))
+            if payload == "" or payload == "[DONE]":
+                continue
+            events.append(payload)
+        return events^
 
     # ── transport ─────────────────────────────────────────────────────────
 

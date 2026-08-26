@@ -37,6 +37,9 @@ from flare.http.headers import HeaderMap
 from nova.mcp.types import (
     McpTool,
     McpResource,
+    ToolInputSchema,
+    ToolInputProperty,
+    JsonSchema,
     MCP_PROTO_VERSION,
     MCP_INITIALIZE,
     MCP_INITIALIZED,
@@ -97,6 +100,62 @@ def _object_has(obj: Value, key: String) raises -> Bool:
     return False
 
 
+def _parse_input_schema(val: Value) raises -> ToolInputSchema:
+    """Best-effort flat parse of an MCP ``inputSchema`` document.
+
+    Only object schemas with scalar-typed properties are representable
+    in :class:`ToolInputSchema`; anything else (nested objects, arrays,
+    ``$ref``) degrades to an empty schema so callers advertise no
+    parameters rather than wrong ones.  The raw ``inputSchema`` is
+    intentionally *not* preserved here — ``outputSchema`` is the field
+    that keeps its document verbatim (see :class:`JsonSchema`).
+    """
+    var schema = ToolInputSchema()
+    try:
+        if not val.is_object():
+            return schema^
+        var required = List[String]()
+        if _object_has(val, "required"):
+            var req = val["required"]
+            if req.is_array():
+                var req_items = req.array_items()
+                for i in range(len(req_items)):
+                    var rv = req_items[i].copy()
+                    if rv.is_string():
+                        required.append(rv.string_value())
+        if _object_has(val, "properties"):
+            var props = val["properties"]
+            if props.is_object():
+                var keys = props.object_keys()
+                for i in range(len(keys)):
+                    var k = keys[i]
+                    var pv = props[k]
+                    var ptype = "string"
+                    var pdesc = ""
+                    if pv.is_object():
+                        if _object_has(pv, "type"):
+                            var tv = pv["type"]
+                            if tv.is_string():
+                                ptype = tv.string_value()
+                        if _object_has(pv, "description"):
+                            var dv = pv["description"]
+                            if dv.is_string():
+                                pdesc = dv.string_value()
+                    var is_required = False
+                    for r in range(len(required)):
+                        if required[r] == k:
+                            is_required = True
+                    schema.add_property(ToolInputProperty(
+                        name=k,
+                        type_name=ptype,
+                        description=pdesc,
+                        required=is_required,
+                    ))
+    except:
+        pass
+    return schema^
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # McpClient
 # ══════════════════════════════════════════════════════════════════════════════
@@ -105,17 +164,26 @@ def _object_has(obj: Value, key: String) raises -> Bool:
 struct McpClient(Movable, Copyable):
     """A client connection to one remote MCP server.
 
-    Thread/connection model: each RPC opens a fresh one-shot
-    ``HttpClient`` (connection: close).  MCP tool calls are low-rate
-    operations (an LLM makes at most a handful per turn), so the
-    per-call dial cost is negligible and we avoid connection pooling
-    state entirely.
+    Thread/connection model: each RPC opens its own ``HttpClient``.
+    With ``use_pool=False`` (default) the client is one-shot
+    (``connection: close``) — ideal for low-rate LLM-driven tool calls
+    where the per-call dial cost is negligible.  With ``use_pool=True``
+    each RPC uses a keep-alive-pooled ``HttpClient`` (flare
+    ``with_pool``), which keeps the TCP connection warm for cleartext
+    ``http://`` servers across the request lifecycle.
+
+    Note: flare's ``HttpClient`` is Move-only and its ``ClientPool`` is
+    single-owner, so a pooled connection cannot currently be *shared*
+    across RPCs by one client instance.  The server-side SSE subscriber
+    pool (``mcp_notify`` / ``mcp_handler_get``) is the connection pool
+    with real cross-session reuse.
     """
 
     var base_url: String
     var client_name: String
     var client_version: String
     var timeout_ms: Int
+    var use_pool: Bool
     var server_name: String
     var server_version: String
     var has_tools: Bool
@@ -124,6 +192,7 @@ struct McpClient(Movable, Copyable):
     var session_id: String
     var connected: Bool
     var next_id: Int
+    var bearer_token: String
 
     def __init__(
         out self,
@@ -131,8 +200,17 @@ struct McpClient(Movable, Copyable):
         client_name: String = "nova-mcp-client",
         client_version: String = "1.0.0",
         timeout_ms: Int = 10_000,
+        use_pool: Bool = False,
     ):
         """Create a client bound to *base_url* (e.g. ``http://h:p/mcp``).
+
+        Args:
+            base_url: MCP server endpoint.
+            client_name: Client name sent in ``initialize``.
+            client_version: Client version sent in ``initialize``.
+            timeout_ms: Per-RPC HTTP timeout in milliseconds.
+            use_pool: Use a keep-alive-pooled ``HttpClient`` per RPC
+                instead of a one-shot connection.
 
         Does not touch the network — call ``connect()`` first.
         """
@@ -140,6 +218,7 @@ struct McpClient(Movable, Copyable):
         self.client_name = client_name
         self.client_version = client_version
         self.timeout_ms = timeout_ms
+        self.use_pool = use_pool
         self.server_name = ""
         self.server_version = ""
         self.has_tools = False
@@ -148,6 +227,31 @@ struct McpClient(Movable, Copyable):
         self.session_id = ""
         self.connected = False
         self.next_id = 0
+        self.bearer_token = ""
+
+    def with_bearer(mut self, token: String) raises -> McpClient:
+        """Attach a ``Bearer`` access token to every RPC (OAuth client).
+
+        Returns ``self`` for chaining (copies — the caller keeps using
+        its own instance).
+        """
+        var copy = McpClient(
+            base_url=self.base_url,
+            client_name=self.client_name,
+            client_version=self.client_version,
+            timeout_ms=self.timeout_ms,
+            use_pool=self.use_pool,
+        )
+        copy.server_name = self.server_name
+        copy.server_version = self.server_version
+        copy.has_tools = self.has_tools
+        copy.has_resources = self.has_resources
+        copy.has_prompts = self.has_prompts
+        copy.session_id = self.session_id
+        copy.connected = self.connected
+        copy.next_id = self.next_id
+        copy.bearer_token = token
+        return copy^
 
     # ── handshake ──────────────────────────────────────────────────────────
 
@@ -192,6 +296,11 @@ struct McpClient(Movable, Copyable):
     def list_tools(mut self) raises -> List[McpTool]:
         """Return the tools advertised by the server (``tools/list``).
 
+        Each tool's ``inputSchema`` is best-effort parsed into a flat
+        :class:`ToolInputSchema` (non-flat documents degrade to an empty
+        schema); the raw ``outputSchema`` (if any) is preserved verbatim
+        in ``output_schema`` so callers can validate tool results.
+
         Raises:
             Error: If not connected or the server has no tools capability.
         """
@@ -208,7 +317,24 @@ struct McpClient(Movable, Copyable):
                 desc = t["description"].string_value()
             except:
                 pass
-            tools.append(McpTool(name=name, description=desc))
+            var input_schema = ToolInputSchema()
+            var output_schema = JsonSchema()
+            try:
+                if _object_has(t, "inputSchema"):
+                    input_schema = _parse_input_schema(t["inputSchema"])
+            except:
+                pass
+            try:
+                if _object_has(t, "outputSchema"):
+                    output_schema = JsonSchema(dumps(t["outputSchema"]))
+            except:
+                pass
+            tools.append(McpTool(
+                name=name,
+                description=desc,
+                input_schema=input_schema,
+                output_schema=output_schema,
+            ))
         return tools^
 
     def call_tool(
@@ -357,6 +483,19 @@ struct McpClient(Movable, Copyable):
         body += "}"
         _ = self._post(body)
 
+    def _new_client(mut self) raises -> HttpClient:
+        """Build the per-RPC Flare client.
+
+        ``HttpClient`` is Move-only and ``with_pool`` moves ``self``
+        in/out, so the pooled variant is produced here instead of being
+        reassigned at the call site.  The pool lives for the lifetime of
+        this client — with redirects enabled that is one logical request.
+        """
+        var http = HttpClient(timeout_ms=self.timeout_ms)
+        if self.use_pool:
+            return http^.with_pool()
+        return http^
+
     def _post(mut self, body: String) raises -> String:
         """POST a raw JSON-RPC payload and return the response body.
 
@@ -369,9 +508,11 @@ struct McpClient(Movable, Copyable):
         req.headers.set("MCP-Protocol-Version", MCP_PROTO_VERSION)
         if self.session_id != "":
             req.headers.set("MCP-Session-Id", self.session_id)
+        if self.bearer_token != "":
+            req.headers.set("Authorization", "Bearer " + self.bearer_token)
         req.body = _str_to_bytes(body)
 
-        var http = HttpClient(timeout_ms=self.timeout_ms)
+        var http = self._new_client()
         var resp = http.send(req^)
 
         if not resp.ok():

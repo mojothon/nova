@@ -12,6 +12,14 @@ Simulates an LLM with configurable behavior (``mode``):
 - ``unknown``: requests a tool that no MCP client provides.
 - ``loop``: always requests a tool call (never answers) — used to test
   the ``max_turns`` guard.
+- ``parallel``: the first request returns TWO tool calls at once (``add``
+  and ``greet``, OpenAI parallel function calling); once both tool
+  results are in the history it answers "Parallel: <result1> | <result2>"
+  — used to test the agent's parallel tool executor.
+- ``tool_bad``: like ``tool`` but the first request calls ``add`` with the
+  ``bad`` flag, so the MCP mock returns output that violates ``add``'s
+  declared integer outputSchema — used to test the agent's tool-result
+  schema-validation payload.
 - ``fail``: always answers with HTTP 500 — used as the primary endpoint
   when testing the agent's backup-endpoint failover.
 
@@ -183,6 +191,67 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 ],
             }
+        elif _State.mode == "tool_bad":
+            # First request calls add with the "bad" flag so the MCP mock
+            # returns non-JSON ("not-a-number") that violates add's declared
+            # integer outputSchema — proving the agent feeds back a
+            # schema-mismatch payload instead of raw text, then answers.
+            if has_tool_result:
+                finish = "stop"
+                message = {
+                    "role": "assistant",
+                    "content": "The sum of 1 and 2 is 3.",
+                }
+            else:
+                finish = "tool_calls"
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_bad_1",
+                            "type": "function",
+                            "function": {
+                                "name": "add",
+                                "arguments": '{"a": 1, "b": 2, "bad": true}',
+                            },
+                        }
+                    ],
+                }
+        elif _State.mode == "parallel":
+            if has_tool_result:
+                tool_msgs = [
+                    str(m.get("content", "")) for m in messages if m.get("role") == "tool"
+                ]
+                finish = "stop"
+                message = {
+                    "role": "assistant",
+                    "content": "Parallel: " + " | ".join(tool_msgs),
+                }
+            else:
+                finish = "tool_calls"
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_par_1",
+                            "type": "function",
+                            "function": {
+                                "name": "add",
+                                "arguments": '{"a": 1, "b": 2}',
+                            },
+                        },
+                        {
+                            "id": "call_par_2",
+                            "type": "function",
+                            "function": {
+                                "name": "greet",
+                                "arguments": '{"name": "World"}',
+                            },
+                        },
+                    ],
+                }
         elif has_tool_result:
             # The model saw the tool result and now answers.
             finish = "stop"
@@ -263,6 +332,36 @@ class Handler(BaseHTTPRequestHandler):
             )
             resp += frame(
                 {"tool_calls": [{"index": 0, "function": {"arguments": ', "b": 2}'}}]},
+                None,
+            )
+            resp += frame({}, "tool_calls")
+        elif _State.mode == "parallel" and not has_tool_result:
+            resp += frame(
+                {"tool_calls": [{"index": 0, "id": "call_par_1", "type": "function"}]},
+                None,
+            )
+            resp += frame(
+                {"tool_calls": [{"index": 0, "function": {"name": "add"}}]},
+                None,
+            )
+            resp += frame(
+                {"tool_calls": [{"index": 0, "function": {"arguments": '{"a": 1'}}]},
+                None,
+            )
+            resp += frame(
+                {"tool_calls": [{"index": 0, "function": {"arguments": ', "b": 2}'}}]},
+                None,
+            )
+            resp += frame(
+                {"tool_calls": [{"index": 1, "id": "call_par_2", "type": "function"}]},
+                None,
+            )
+            resp += frame(
+                {"tool_calls": [{"index": 1, "function": {"name": "greet"}}]},
+                None,
+            )
+            resp += frame(
+                {"tool_calls": [{"index": 1, "function": {"arguments": '{"name": "World"}'}}]},
                 None,
             )
             resp += frame({}, "tool_calls")

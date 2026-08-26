@@ -94,7 +94,33 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
         if self.path.startswith("/a2a/tasks/"):
-            task_id = self.path[len("/a2a/tasks/"):]
+            rest = self.path[len("/a2a/tasks/"):]
+            if rest.endswith("/stream"):
+                # SSE event stream: replay the task lifecycle then close.
+                task_id = rest[: -len("/stream")]
+                task = TASKS.get(task_id)
+                if task is None:
+                    self._send_json({"error": "task not found: " + task_id}, 404)
+                    return
+                events = [{"type": "task:created", "taskId": task_id}]
+                for h in task.get("history", []):
+                    events.append(
+                        {"type": "task:status", "taskId": task_id, "status": h["status"]}
+                    )
+                for art in task.get("artifacts", []):
+                    events.append(
+                        {"type": "task:artifact", "taskId": task_id, "artifact": art}
+                    )
+                events.append({"type": "task:completed", "taskId": task_id})
+                body = "".join("data: " + json.dumps(e) + "\n\n" for e in events)
+                data = body.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            task_id = rest
             task = TASKS.get(task_id)
             if task is None:
                 self._send_json({"error": "task not found: " + task_id}, 404)

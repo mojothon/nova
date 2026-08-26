@@ -132,10 +132,46 @@ def test_a2a_client() raises:
     assert_true(empty == "", "no artifacts → empty string")
 
 
+def test_a2a_stream_task() raises:
+    """SSE streaming mode: one request yields the whole event sequence."""
+    var base = _start_server()
+    var client = A2AClient(base, timeout_ms=8_000)
+    var task_id = client.create_task("stream me")
+    var events = client.stream_task(task_id)
+    assert_true(
+        len(events) >= 4,
+        "at least created/status/artifact/completed: " + String(len(events)),
+    )
+    var joined = ""
+    for i in range(len(events)):
+        joined += events[i] + "\n"
+    assert_true(
+        joined.find('"type": "task:created"') >= 0,
+        "created event: " + joined,
+    )
+    assert_true(
+        joined.find('"type": "task:status"') >= 0,
+        "status event: " + joined,
+    )
+    assert_true(
+        joined.find('"type": "task:artifact"') >= 0,
+        "artifact event: " + joined,
+    )
+    assert_true(
+        joined.find('"type": "task:completed"') >= 0,
+        "completed event: " + joined,
+    )
+    assert_true(
+        events[0].find(task_id) >= 0,
+        "created event carries the task id: " + events[0],
+    )
+
+
 def main() raises:
     try:
         test_a2a_client()
-        print("test_a2a_client: PASS (8 cases)")
+        test_a2a_stream_task()
+        print("test_a2a_client: PASS (8 cases + stream)")
     except e:
         _stop_server()
         print("test_a2a_client: FAIL — " + String(e))

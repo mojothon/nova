@@ -17,17 +17,43 @@ Implements just enough of the MCP Streamable HTTP transport
 Every JSON response carries a ``MCP-Session-Id: sess-123`` header so the
 client's session-id capture/echo path is covered.
 
-Usage: python3 mcp_mock_server.py [port]   (prints the bound port to stdout)
+Usage: python3 mcp_mock_server.py [port] [--sleep SECONDS]
+       (prints the bound port to stdout; --sleep adds a per-tools/call
+        delay so the agent's parallel tool executor is measurable)
 """
 
 import json
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _ERR = object()
 
 _PROTO = "2024-11-05"
 _SESSION = "sess-123"
+
+# Optional per-tools/call delay plus a concurrency gauge: the parallel
+# tool-call test asserts peak in-flight requests (``test/stats``) to prove
+# calls overlap instead of queueing.
+_SLEEP = 0.0
+_ACTIVE = 0
+_MAX_CONCURRENT = 0
+_LOCK = threading.Lock()
+
+
+def _enter():
+    global _ACTIVE, _MAX_CONCURRENT
+    with _LOCK:
+        _ACTIVE += 1
+        if _ACTIVE > _MAX_CONCURRENT:
+            _MAX_CONCURRENT = _ACTIVE
+
+
+def _leave():
+    global _ACTIVE
+    with _LOCK:
+        _ACTIVE -= 1
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -45,8 +71,12 @@ class _Handler(BaseHTTPRequestHandler):
 
         method = req.get("method", "")
         if "id" not in req:
-            # JSON-RPC notification
+            # JSON-RPC notification — HTTP/1.1 keep-alive responses MUST
+            # carry a Content-Length (or Transfer-Encoding); without it the
+            # client cannot delimit the message and pooled/keep-alive
+            # connections hang reading the body.
             self.send_response(202)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         rid = req.get("id")
@@ -80,19 +110,34 @@ class _Handler(BaseHTTPRequestHandler):
                  "inputSchema": {"type": "object",
                                  "properties": {"name": {"type": "string"}}}},
                 {"name": "add", "description": "Add two integers",
-                 "inputSchema": {"type": "object"}},
+                 "inputSchema": {"type": "object"},
+                 # Declares an integer result so agent tests can prove
+                 # output-schema validation (and its mismatch payload).
+                 "outputSchema": {"type": "integer"}},
             ]}
         if method == "tools/call":
-            name = params.get("name", "")
-            args = params.get("arguments", {}) or {}
-            if name == "greet":
-                return {"content": [{"type": "text",
-                                     "text": "Hello, " + str(args.get("name", "World")) + "!"}]}
-            if name == "add":
-                a = args.get("a", 0) or 0
-                b = args.get("b", 0) or 0
-                return {"content": [{"type": "text", "text": str(a + b)}]}
-            return {"content": [{"type": "text", "text": "unknown tool"}], "isError": True}
+            _enter()
+            try:
+                if _SLEEP > 0:
+                    time.sleep(_SLEEP)
+                name = params.get("name", "")
+                args = params.get("arguments", {}) or {}
+                if name == "greet":
+                    return {"content": [{"type": "text",
+                                         "text": "Hello, " + str(args.get("name", "World")) + "!"}]}
+                if name == "add":
+                    a = args.get("a", 0) or 0
+                    b = args.get("b", 0) or 0
+                    if args.get("bad"):
+                        # Deliberately violates add's declared integer
+                        # outputSchema ("not-a-number" is not JSON) so agent
+                        # tests can assert the schema-mismatch payload.
+                        return {"content": [{"type": "text",
+                                             "text": "not-a-number"}]}
+                    return {"content": [{"type": "text", "text": str(a + b)}]}
+                return {"content": [{"type": "text", "text": "unknown tool"}], "isError": True}
+            finally:
+                _leave()
         if method == "resources/list":
             return {"resources": [
                 {"uri": "file:///readme", "name": "README",
@@ -103,6 +148,8 @@ class _Handler(BaseHTTPRequestHandler):
                  "text": "resource body"}]}
         if method == "ping":
             return {}
+        if method == "test/stats":
+            return {"maxConcurrent": _MAX_CONCURRENT}
         return _ERR
 
     def _send_json(self, obj):
@@ -120,7 +167,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    server = HTTPServer(("127.0.0.1", port), _Handler)
+    if "--sleep" in sys.argv:
+        idx = sys.argv.index("--sleep")
+        if idx + 1 < len(sys.argv):
+            global _SLEEP
+            _SLEEP = float(sys.argv[idx + 1])
+    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     print(server.server_address[1], flush=True)
     try:
         server.serve_forever()

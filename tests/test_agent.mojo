@@ -14,6 +14,9 @@ Validates:
 - unknown-tool error propagation
 - max_turns guard
 - LLM endpoint failure
+- parallel tool-call execution: a multi-call batch runs concurrently when
+  ``parallel_tools=True`` (proven by the mock's in-flight gauge) and stays
+  sequential otherwise
 """
 
 from std.collections import List, Dict, Optional
@@ -23,6 +26,8 @@ from nova.agent import Agent, approval_prefix
 from nova.agent.agent import _vendor_defaults
 from nova.mcp.client import McpClient
 from nova.llm.extra import ModelPricing
+from nova.observability.metrics import metrics_render, metrics_reset
+from nova.observability.trace import trace_export_ndjson, trace_reset
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -117,15 +122,65 @@ def _start_llm_server(mode: String, require_tools: Bool = False) raises -> Strin
     return "http://127.0.0.1:" + port + "/v1"
 
 
+def _start_slow_mcp_server(sleep_sec: Float64) raises -> Int:
+    """Spawn a dedicated mcp_mock_server.py with a per-tools/call delay.
+
+    The shared MCP mock is shared across tests, so the parallel test uses
+    a private instance whose concurrency gauge starts clean.  Only
+    ``tools/call`` sleeps; ``initialize``/``tools/list`` stay fast.
+    """
+    if not _has_sys("_nova_test_mcp_slow_port"):
+        var sub = Python.import_module("subprocess")
+        var args = Python.list()
+        args.append(PythonObject("python"))
+        args.append(PythonObject("tests/mcp_mock_server.py"))
+        args.append(PythonObject("0"))
+        args.append(PythonObject("--sleep"))
+        args.append(PythonObject(String(sleep_sec)))
+        var proc = sub.Popen(
+            args,
+            stdout=sub.PIPE,
+            universal_newlines=PythonObject(True),
+        )
+        var line = proc.stdout.readline()
+        var port = String(line).strip()
+        _set_sys("_nova_test_mcp_slow_port", PythonObject(port))
+        _set_sys("_nova_test_mcp_slow_proc", proc)
+    var port = _get_sys("_nova_test_mcp_slow_port")
+    return Int(py=Python.int(port))
+
+
+def _mcp_stats(port: Int) raises -> Int:
+    """Query the mock MCP server's peak in-flight tools/call gauge."""
+    var code = String(
+        "def _stats(port):\n"
+        "    import http.client, json\n"
+        "    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)\n"
+        "    body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'test/stats', 'params': {}})\n"
+        "    conn.request('POST', '/mcp', body=body, headers={'Content-Type': 'application/json'})\n"
+        "    resp = conn.getresponse()\n"
+        "    raw = resp.read().decode('utf-8')\n"
+        "    conn.close()\n"
+        "    return int(json.loads(raw).get('result', {}).get('maxConcurrent', 0))\n"
+    )
+    var ns = Python.dict()
+    _ = Python.evaluate("lambda ns, c: exec(c, ns)")(ns, PythonObject(code))
+    var v = Python.evaluate("lambda ns: ns['_stats']")(ns)(PythonObject(port))
+    return Int(py=Python.int(v))
+
+
 def _stop_servers() raises:
     var suffixes = List[String]()
     suffixes.append("_nova_test_mcp_proc")
+    suffixes.append("_nova_test_mcp_slow_proc")
     suffixes.append("_nova_agent_llm_tool_proc")
     suffixes.append("_nova_agent_llm_direct_proc")
     suffixes.append("_nova_agent_llm_fail_proc")
     suffixes.append("_nova_agent_llm_unknown_proc")
     suffixes.append("_nova_agent_llm_loop_proc")
     suffixes.append("_nova_agent_llm_tool_rt_proc")
+    suffixes.append("_nova_agent_llm_parallel_proc")
+    suffixes.append("_nova_agent_llm_tool_bad_proc")
     for suffix in suffixes:
         if _has_sys(suffix):
             var proc = _get_sys(suffix)
@@ -504,6 +559,147 @@ def test_run_stream_tool() raises:
     )
 
 
+def test_run_parallel_tools() raises:
+    """Run a multi-call batch concurrently with ``parallel_tools=True``.
+
+    The LLM mock answers with TWO tool calls at once (OpenAI parallel
+    function calling).  The dedicated MCP mock delays each tools/call by
+    0.5s and counts peak in-flight requests: a parallel dispatch must
+    overlap (peak >= 2) while a default agent must still invoke both
+    calls sequentially.
+    """
+    var llm_url = _start_llm_server("parallel")
+    var slow_port = _start_slow_mcp_server(0.5)
+
+    var agent = Agent(
+        llm_url=llm_url,
+        model="gpt-4o",
+        max_turns=8,
+        timeout_ms=8_000,
+        parallel_tools=True,
+    )
+    var mcp = McpClient("http://127.0.0.1:" + String(slow_port) + "/mcp")
+    agent.add_mcp(mcp)
+
+    var result = agent.run("Run add and greet at the same time")
+    assert_true(
+        result.tool_calls == 2,
+        "both tools invoked, got " + String(result.tool_calls),
+    )
+    assert_true(
+        result.content.find("Parallel:") >= 0,
+        "final answer echoes both results: " + result.content,
+    )
+    assert_true(len(result.trace) == 2, "two trace entries")
+    assert_true(
+        result.audit[0].tool_name != result.audit[1].tool_name,
+        "trace records both tools",
+    )
+    assert_true(
+        _mcp_stats(slow_port) >= 2,
+        "peak in-flight tools/call requests prove concurrency",
+    )
+
+    # Default agent (sequential) must still drive the same two-call batch.
+    var seq = Agent(
+        llm_url=llm_url,
+        model="gpt-4o",
+        max_turns=8,
+        timeout_ms=8_000,
+    )
+    seq.add_mcp(mcp)
+    var seq_result = seq.run("Run add and greet at the same time")
+    assert_true(
+        seq_result.tool_calls == 2,
+        "sequential batch still invokes both tools",
+    )
+    assert_true(
+        seq_result.content.find("Parallel:") >= 0,
+        "sequential batch reaches the final answer: " + seq_result.content,
+    )
+
+
+def test_agent_observability() raises:
+    """The agent loop emits metrics and trace spans automatically.
+
+    A direct-answer run must record at least one ``agent.turn`` span, one
+    ``agent.llm`` span, and the ``nova_agent_*`` metrics family without
+    any explicit instrumentation from the caller.
+    """
+    metrics_reset()
+    trace_reset()
+    var llm_url = _start_llm_server("direct")
+    var agent = _make_agent(llm_url)
+    var result = agent.run("Hi!")
+    assert_true(
+        result.content == "Hello, Nova agent!",
+        "direct content: '" + result.content + "'",
+    )
+    var m = metrics_render()
+    assert_true(
+        m.find("nova_agent_turns_total") >= 0, "turns metric present:\n" + m
+    )
+    assert_true(
+        m.find("nova_agent_llm_calls_total") >= 0, "llm-calls metric present:\n" + m
+    )
+    assert_true(
+        m.find("nova_agent_llm_duration_seconds") >= 0,
+        "llm-duration histogram present:\n" + m,
+    )
+    assert_true(
+        m.find("nova_agent_tokens_total") >= 0, "tokens metric present:\n" + m
+    )
+    var t = trace_export_ndjson()
+    assert_true(t.find("agent.turn") >= 0, "agent.turn span present:\n" + t)
+    assert_true(t.find("agent.llm") >= 0, "agent.llm span present:\n" + t)
+    metrics_reset()
+    trace_reset()
+
+
+def test_tool_output_schema_validation() raises:
+    """Tool results are checked against the tool's declared outputSchema.
+
+    ``add`` advertises ``outputSchema: {"type": "integer"}``.  A valid
+    result ("3") passes through verbatim; an invalid one (the mock's
+    ``bad`` flag returns the non-JSON text "not-a-number") is replaced by
+    a machine-readable schema-mismatch payload instead of raw text, so
+    the LLM can self-correct — and it does: the run still reaches the
+    final answer.
+    """
+    # Happy path: "3" satisfies {"type": "integer"} and flows through.
+    var llm_url = _start_llm_server("tool")
+    var agent = _make_agent(llm_url)
+    var result = agent.run("What is 1 + 2?")
+    assert_true(result.tool_calls == 1, "valid tool call invoked")
+    assert_true(
+        result.trace[0].tool_result == "3",
+        "valid output passes through verbatim: " + result.trace[0].tool_result,
+    )
+    assert_true(
+        result.content == "The sum of 1 and 2 is 3.",
+        "final content: '" + result.content + "'",
+    )
+
+    # Mismatch path: the mock returns non-JSON for the `bad` flag.
+    var bad_url = _start_llm_server("tool_bad")
+    var bad = _make_agent(bad_url)
+    var bad_result = bad.run("What is 1 + 2?")
+    assert_true(bad_result.tool_calls == 1, "invalid tool call still invoked")
+    var payload = bad_result.trace[0].tool_result
+    assert_true(
+        payload.find("expected_schema") >= 0,
+        "payload names the expected schema: " + payload,
+    )
+    assert_true(
+        payload.find("not-a-number") >= 0,
+        "payload preserves the offending output: " + payload,
+    )
+    assert_true(
+        bad_result.content == "The sum of 1 and 2 is 3.",
+        "LLM still reaches the final answer: " + bad_result.content,
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
@@ -533,6 +729,9 @@ def main() raises:
     tests.append("test_vendor_defaults")
     tests.append("test_run_vendor_ollama")
     tests.append("test_run_stream_tool")
+    tests.append("test_run_parallel_tools")
+    tests.append("test_tool_output_schema_validation")
+    tests.append("test_agent_observability")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -572,6 +771,10 @@ def main() raises:
                 test_run_vendor_ollama()
             elif name == "test_run_stream_tool":
                 test_run_stream_tool()
+            elif name == "test_run_parallel_tools":
+                test_run_parallel_tools()
+            elif name == "test_tool_output_schema_validation":
+                test_tool_output_schema_validation()
             passed += 1
             print("  PASS " + name)
         except e:

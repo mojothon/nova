@@ -327,15 +327,42 @@ struct ToolInputSchema(Movable, Copyable):
         return schema^
 
 
+struct JsonSchema(Movable, Copyable):
+    """A generic JSON Schema document kept as raw JSON text.
+
+    MCP ``outputSchema`` (and client-discovered ``inputSchema``) are
+    arbitrary JSON Schema documents — nested objects, arrays, bare
+    scalars — that :class:`ToolInputSchema` (a server-side *builder* for
+    flat input objects) cannot represent.  Keeping the raw text lets
+    validation (``json.schema.validate``) and forwarding stay byte-exact.
+    An empty document means "no schema declared" — validation is skipped.
+    """
+    var raw: String
+
+    def __init__(out self, raw: String = ""):
+        self.raw = raw
+
+    def is_empty(self) -> Bool:
+        return self.raw.byte_length() == 0
+
+    def to_value(self) raises -> Value:
+        if self.is_empty():
+            return _new_object()
+        return loads(self.raw)
+
+
 struct McpTool(Movable, Copyable):
     """Registered MCP tool definition.
 
     Handler is a Python callable stored in ``sys._nova_mcp``,
-    looked up by ``handler_name`` at call time.
+    looked up by ``handler_name`` at call time.  ``output_schema`` is an
+    optional JSON Schema the tool's result must satisfy; when set, agent
+    callers validate tool output against it before feeding it back.
     """
     var name: String
     var description: String
     var input_schema: ToolInputSchema
+    var output_schema: JsonSchema
     var handler_name: String
 
     def __init__(
@@ -343,11 +370,13 @@ struct McpTool(Movable, Copyable):
         name: String = "",
         description: String = "",
         input_schema: ToolInputSchema = ToolInputSchema(),
+        output_schema: JsonSchema = JsonSchema(),
         handler_name: String = "",
     ):
         self.name = name
         self.description = description
         self.input_schema = input_schema.copy()
+        self.output_schema = output_schema.copy()
         self.handler_name = handler_name
 
     def to_value(self) raises -> Value:
@@ -355,6 +384,8 @@ struct McpTool(Movable, Copyable):
         v.set("name", Value(self.name))
         v.set("description", Value(self.description))
         v.set("inputSchema", self.input_schema.to_value())
+        if not self.output_schema.is_empty():
+            v.set("outputSchema", self.output_schema.to_value())
         return v^
 
 
@@ -558,6 +589,36 @@ def mcp_get_handler(name: String) raises -> PythonObject:
     var store = _mcp_store()
     var handlers = Python.evaluate("lambda d: d.get('handlers', {})")(store)
     return Python.evaluate("lambda d,k: d[k]")(handlers, PythonObject(name))
+
+
+# ── Agent-backed tools (Agent-as-MCP-tool) ──────────────────────────────
+
+
+def mcp_set_agent_tool(name: String, conf: PythonObject) raises:
+    """Store an agent snapshot for an agent-backed MCP tool.
+
+    ``nova.agent.tool.register_agent_tool`` copies the wrapped agent's
+    connection config here; when a ``tools/call`` names the tool the
+    dispatcher rebuilds a fresh :class:`Agent` from the snapshot and runs
+    it in-process (the same snapshot-and-rebuild pattern as
+    ``nova.agent.http``).
+    """
+    var store = _mcp_store()
+    var key = PythonObject("agent_tools")
+    var has = Python.evaluate("lambda d,k: int(k in d)")(store, key)
+    if Int(py=has) == 0:
+        Python.evaluate("lambda d,k: d.__setitem__(k, {})")(store, key)
+    var tools = Python.evaluate("lambda d: d['agent_tools']")(store)
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        tools, PythonObject(name), conf
+    )
+
+
+def mcp_get_agent_tool(name: String) raises -> PythonObject:
+    """Return the agent snapshot for an agent-backed tool, else ``None``."""
+    var store = _mcp_store()
+    var tools = Python.evaluate("lambda d: d.get('agent_tools', {})")(store)
+    return Python.evaluate("lambda d,k: d.get(k)")(tools, PythonObject(name))
 
 
 def mcp_set_resources(resources_json: String) raises:

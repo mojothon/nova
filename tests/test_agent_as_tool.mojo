@@ -1,0 +1,353 @@
+"""P1 ⑦⑧ — Agent-as-MCP-tool / Agent-as-A2A-tool / MCP OAuth PKCE / MCP rate limit.
+
+Covers:
+- register_agent_tool wraps a Mojo Agent as an MCP tool; ``tools/call``
+  runs the agent in-process and returns its final answer as text.
+- register_as_a2a_skill wraps a Mojo Agent as an A2A skill;
+  ``execute_skill`` runs the agent and returns the answer.
+- mount_oauth: RFC 7591 dynamic client registration → PKCE authorize →
+  token exchange → ``mcp_handler`` rejects a missing bearer (401) and
+  accepts a valid one.
+- mcp_set_rate_limit: token bucket admits one request then answers 429,
+  and mcp_rate_limit_reset restores normal dispatch.
+"""
+
+from std.collections import List, Dict, Optional
+from std.memory import unsafe_memcpy
+from std.python import Python, PythonObject
+
+from flare.http import HeaderMap
+
+from nova.app import Nova
+from nova.http.responses import Response
+from nova.testing.client import TestClient, body_text, body_json
+
+from nova.mcp.types import (
+    McpServerInfo, McpServerCapabilities, McpTool,
+)
+from nova.mcp.server import (
+    McpServer, mcp_init_server, mcp_handler,
+    mcp_set_rate_limit, mcp_rate_limit_reset,
+)
+from nova.mcp.oauth import (
+    mount_oauth, pkce_pair, pkce_challenge,
+    mcp_set_oauth_required, mcp_oauth_required, mcp_oauth_check_auth,
+)
+
+from nova.agent.agent import Agent
+from nova.agent.tool import register_agent_tool, register_as_a2a_skill
+from nova.a2a.types import A2AAgent
+
+
+def _assert_true(condition: Bool, msg: String) raises:
+    if not condition:
+        raise Error("assertion failed: " + msg)
+
+
+def _str_to_bytes(s: String) raises -> List[UInt8]:
+    var n = s.byte_length()
+    var body_bytes = List[UInt8]()
+    if n == 0:
+        return body_bytes^
+    body_bytes.resize(n, UInt8(0))
+    var src = s.as_bytes()
+    unsafe_memcpy(dest=body_bytes.unsafe_ptr(), src=src.unsafe_ptr(), count=n)
+    return body_bytes^
+
+
+def _set_sys(key: String, value: PythonObject) raises:
+    var sys = Python.import_module("sys")
+    Python.evaluate("lambda s, k, v: s.__setattr__(k, v)")(
+        sys, PythonObject(key), value
+    )
+
+
+def _get_sys(key: String) raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(
+        sys, PythonObject(key)
+    )
+
+
+def _has_sys(key: String) raises -> Bool:
+    var sys = Python.import_module("sys")
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(
+        sys, PythonObject(key)
+    )
+    return Int(py=has) == 1
+
+
+def _start_llm(mode: String) raises -> String:
+    """Spawn openai_mock_server.py in *mode*; return its base URL (cached)."""
+    var key = "_nova_at_llm_" + mode
+    if _has_sys(key):
+        var port = _get_sys(key)
+        return "http://127.0.0.1:" + String(port) + "/v1"
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/openai_mock_server.py"))
+    args.append(PythonObject("0"))
+    args.append(PythonObject(mode))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    _set_sys(key, PythonObject(port))
+    _set_sys(key + "_proc", proc)
+    return "http://127.0.0.1:" + port + "/v1"
+
+
+def _stop_mock_servers() raises:
+    """Terminate every spawned mock LLM server.
+
+    The Popen'd mock inherits this process's stdout (the tee pipe in
+    run_tests.sh); leaving it alive would hold the pipe write-end open
+    and stall the harness forever.
+    """
+    var sys = Python.import_module("sys")
+    for mode in ["direct", "tools"]:
+        var key = "_nova_at_llm_" + mode + "_proc"
+        var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(
+            sys, PythonObject(key)
+        )
+        if Int(py=has) == 0:
+            continue
+        var proc = Python.evaluate("lambda s, k: s.__getattribute__(k)")(
+            sys, PythonObject(key)
+        )
+        _ = Python.evaluate("lambda p: p.terminate()")(proc)
+
+
+def _json_headers() raises -> HeaderMap:
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    return headers^
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ⑦-1 Agent-as-MCP-tool
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def test_agent_as_mcp_tool() raises:
+    """Wrapping an agent as an MCP tool: tools/list + tools/call run it."""
+    var llm_url = _start_llm("direct")
+    var caps = McpServerCapabilities(tools=True)
+    var server = McpServer(McpServerInfo("ToolAgents", "1.0"), caps)
+    var agent = Agent(llm_url=llm_url, model="mock-gpt")
+    var tool = register_agent_tool(
+        server, agent^, "research", "Run a research agent"
+    )
+    _assert_true(tool.name == "research", "registered tool name")
+    _assert_true(tool.description == "Run a research agent", "tool description")
+    mcp_init_server(server^)
+
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+
+    # tools/list includes the agent tool
+    var list_body = _str_to_bytes('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
+    var resp = client.post("/mcp", body=list_body^, headers=_json_headers())
+    _assert_true(resp.status == 200, "tools/list 200")
+    var raw = body_text(resp)
+    _assert_true("research" in raw, "tools/list exposes the agent tool")
+
+    # tools/call runs the agent against the mock LLM
+    var call_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call",'
+        '"params":{"name":"research","arguments":{"message":"hello"}}}'
+    )
+    var resp2 = client.post("/mcp", body=call_body^, headers=_json_headers())
+    _assert_true(resp2.status == 200, "tools/call 200")
+    var parsed = body_json(resp2)
+    var content = parsed["result"]["content"]
+    _assert_true(content.is_array(), "content array")
+    var block = content[Int(0)]
+    _assert_true(block["type"].string_value() == "text", "text block")
+    _assert_true(
+        block["text"].string_value() == "Hello, Nova agent!",
+        "agent answer from mock LLM",
+    )
+    print("[OK] test_agent_as_mcp_tool passed")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ⑦-2 Agent-as-A2A-tool
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def test_agent_as_a2a_skill() raises:
+    """Wrapping an agent as an A2A skill: execute_skill runs it."""
+    var llm_url = _start_llm("direct")
+    var a2a = A2AAgent(name="nova", url="http://localhost/a2a")
+    var agent = Agent(llm_url=llm_url, model="mock-gpt")
+    register_as_a2a_skill(
+        a2a, agent^, "research", "Research", "Run a research agent"
+    )
+    _assert_true(len(a2a.card.skills) == 1, "1 skill registered")
+    _assert_true(
+        String(a2a.card.skills[0]["id"]) == "research", "skill id"
+    )
+
+    var tid = a2a.create_task()
+    var params = Python.dict()
+    _ = params.__setitem__("message", value=PythonObject("hello"))
+    var result = a2a.execute_skill(tid, "research", params)
+    _assert_true(String(result) == "Hello, Nova agent!", "skill answer")
+    _assert_true(a2a.get_task_status(tid) == "completed", "task completed")
+    print("[OK] test_agent_as_a2a_skill passed")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ⑧-1 MCP OAuth PKCE
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def test_mcp_oauth_pkce() raises:
+    """Register → authorize → token exchange → bearer gate on mcp_handler."""
+    var app = Nova()
+    mount_oauth(app)
+
+    var caps = McpServerCapabilities(tools=True)
+    var server = McpServer(McpServerInfo("OAuthServer", "1.0"), caps)
+    server.register_tool(
+        McpTool(name="greet", description="Greet a user", handler_name="greet"),
+        Python.evaluate("lambda args: [{'type': 'text', 'text': 'hi'}]"),
+    )
+    mcp_init_server(server^)
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+
+    # 1. RFC 7591 dynamic client registration
+    var reg_body = _str_to_bytes(
+        '{"client_name":"test-client","redirect_uris":["urn:ietf:wg:oauth:2.0:oob"]}'
+    )
+    var resp = client.post("/oauth/register", body=reg_body^, headers=_json_headers())
+    _assert_true(resp.status == 201, "register 201")
+    var parsed = body_json(resp)
+    var client_id = String(parsed["client_id"].string_value())
+    _assert_true(client_id != "", "client_id issued")
+
+    # 2. PKCE pair + authorize (oob redirect)
+    var pair = pkce_pair()
+    var verifier = String(pair["verifier"])
+    var challenge = String(pair["challenge"])
+    _assert_true(verifier.byte_length() == 43, "verifier is 43 chars")
+    _assert_true(challenge == pkce_challenge(verifier), "S256 challenge matches")
+
+    var redirect_uri = "urn:ietf:wg:oauth:2.0:oob"
+    var auth_path = (
+        "/oauth/authorize?response_type=code&client_id=" + client_id
+        + "&redirect_uri=" + redirect_uri
+        + "&code_challenge=" + challenge
+        + "&code_challenge_method=S256&state=xyz"
+    )
+    var resp_auth = client.get(auth_path)
+    _assert_true(resp_auth.status == 200, "authorize 200")
+    var parsed_auth = body_json(resp_auth)
+    var code = String(parsed_auth["code"].string_value())
+    _assert_true(code != "", "authorization code issued")
+    _assert_true(String(parsed_auth["state"].string_value()) == "xyz", "state echoed")
+
+    # 3. token exchange (form POST) — PKCE S256 must verify
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&client_id=" + client_id
+        + "&code_verifier=" + verifier
+        + "&redirect_uri=" + redirect_uri
+    )
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var resp_tok = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    _assert_true(resp_tok.status == 200, "token exchange 200")
+    var parsed_tok = body_json(resp_tok)
+    var access_token = String(parsed_tok["access_token"].string_value())
+    _assert_true(access_token != "", "access token issued")
+    _assert_true(
+        parsed_tok["token_type"].string_value() == "Bearer", "Bearer token type"
+    )
+    _assert_true(mcp_oauth_check_auth("Bearer " + access_token), "token validates")
+
+    # 4. gate: no bearer → 401; valid bearer → 200
+    mcp_set_oauth_required(True)
+    _assert_true(mcp_oauth_required(), "gate enabled")
+    var ping = _str_to_bytes('{"jsonrpc":"2.0","id":1,"method":"ping"}')
+    var resp_no = client.post("/mcp", body=ping^, headers=_json_headers())
+    _assert_true(resp_no.status == 401, "401 without bearer token")
+
+    var auth_headers = HeaderMap()
+    auth_headers.set("Content-Type", "application/json")
+    auth_headers.set("Authorization", "Bearer " + access_token)
+    var ping2 = _str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"ping"}')
+    var resp_yes = client.post("/mcp", body=ping2^, headers=auth_headers^)
+    _assert_true(resp_yes.status == 200, "200 with bearer token")
+
+    var bogus_headers = HeaderMap()
+    bogus_headers.set("Content-Type", "application/json")
+    bogus_headers.set("Authorization", "Bearer bogus")
+    var ping3 = _str_to_bytes('{"jsonrpc":"2.0","id":3,"method":"ping"}')
+    var resp_bad = client.post("/mcp", body=ping3^, headers=bogus_headers^)
+    _assert_true(resp_bad.status == 401, "401 with bogus token")
+
+    mcp_set_oauth_required(False)
+    _assert_true(not mcp_oauth_required(), "gate disabled")
+    print("[OK] test_mcp_oauth_pkce passed")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ⑧-2 MCP rate limit
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def test_mcp_rate_limit() raises:
+    """Token bucket: admit → 429 → reset → admit."""
+    mcp_rate_limit_reset()
+    var caps = McpServerCapabilities()
+    var server = McpServer(McpServerInfo("RlServer", "1.0"), caps)
+    mcp_init_server(server^)
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+
+    var body = _str_to_bytes('{"jsonrpc":"2.0","id":1,"method":"ping"}')
+    var resp0 = client.post("/mcp", body=body^, headers=_json_headers())
+    _assert_true(resp0.status == 200, "no limit configured → 200")
+
+    mcp_set_rate_limit(1)
+    var resp1 = client.post(
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"ping"}'),
+        headers=_json_headers(),
+    )
+    _assert_true(resp1.status == 200, "first request allowed")
+    var resp2 = client.post(
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0","id":3,"method":"ping"}'),
+        headers=_json_headers(),
+    )
+    _assert_true(resp2.status == 429, "second request rate limited")
+
+    mcp_rate_limit_reset()
+    var resp3 = client.post(
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0","id":4,"method":"ping"}'),
+        headers=_json_headers(),
+    )
+    _assert_true(resp3.status == 200, "reset restores dispatch")
+    print("[OK] test_mcp_rate_limit passed")
+
+
+def main() raises:
+    test_agent_as_mcp_tool()
+    test_agent_as_a2a_skill()
+    test_mcp_oauth_pkce()
+    test_mcp_rate_limit()
+    _stop_mock_servers()
+    print("ALL PASS")

@@ -11,6 +11,9 @@
 
 from std.python import Python, PythonObject
 
+from nova.core.rand import random_hex
+from nova.app import Nova
+
 
 # ── SQLite persistence (A2A task store) ─────────────────────────────
 
@@ -276,6 +279,15 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         skill.description = description
         skill.handler = handler
         _ = self.card.skills.append(skill.to_py())
+        # Keep the handler alongside the card dict (to_py() drops it) so
+        # execute_skill can dispatch it.
+        var has_handlers = Int(py=Python.int(
+            Python.evaluate("lambda s: int('skill_handlers' in s)")(self._store)
+        ))
+        if has_handlers == 0:
+            _ = self._store.__setitem__(PythonObject("skill_handlers"), value=Python.dict())
+        var h2 = Python.evaluate("lambda s: s['skill_handlers']")(self._store)
+        _ = h2.__setitem__(PythonObject(skill_id), value=handler)
 
     # ── Agent Card ──────────────────────────────────────────────────
 
@@ -287,10 +299,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def create_task(mut self, context_id: String = "") raises -> String:
         """Create a new task with auto-generated ID. Returns task ID."""
-        var uid = Python.evaluate(
-            "lambda: __import__('uuid').uuid4().hex[:12]"
-        )()
-        var task_id = "task-" + String(uid)
+        var task_id = "task-" + random_hex(6)
         var task = Task(task_id=task_id)
         task.context_id = context_id
         task.status = "submitted"
@@ -398,6 +407,10 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
         Returns skill result as PythonObject.
         """
+        # Function-scope import keeps nova.a2a decoupled from nova.agent
+        # at module load — resolved only when an agent-backed skill runs.
+        from nova.agent.tool import run_agent_tool
+
         var task_py = self.get_task(task_id)
         var is_none = Int(py=Python.int(
             Python.evaluate("lambda o: int(o is None)")(task_py)
@@ -419,10 +432,38 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         if sk_none != 0:
             raise Error("Skill not found: " + skill_id)
 
-        # Execute
-        var handler = found_skill["handler"] if len(found_skill) > 0 else Python.evaluate("lambda: None")()
-        # Skills are stored as to_py() dicts without handler — look up from agent's skill list
-        # For now, execute via a simple path
+        # Agent-backed skill (Agent-as-A2A-tool)?  Run the wrapped agent
+        # in-process from its config snapshot (see nova.agent.tool).
+        var agent_conf = Python.evaluate("lambda s, k: s.get('agent_skills', {}).get(k)")(
+            self._store, PythonObject(skill_id)
+        ) if Int(py=Python.int(
+            Python.evaluate(
+                "lambda s: int('agent_skills' in s)"
+            )(self._store)
+        )) != 0 else Python.evaluate("lambda: None")()
+        var is_agent = Int(py=Python.int(
+            Python.evaluate("lambda o: int(o is not None)")(agent_conf)
+        ))
+        if is_agent != 0:
+            self.update_task_status(task_id, "working")
+            try:
+                var reply = run_agent_tool(agent_conf, params)
+                self.update_task_status(task_id, "completed")
+                return PythonObject(reply)
+            except:
+                self.update_task_status(task_id, "failed")
+                raise Error("Agent skill execution failed: " + skill_id)
+
+        # Regular skill — handler lives in the store (to_py() drops it)
+        var handler = Python.evaluate(
+            "lambda s: s.get('skill_handlers', {}).get(k)"
+        )(self._store, PythonObject(skill_id))
+        var handler_none = Int(py=Python.int(
+            Python.evaluate("lambda o: int(o is None)")(handler)
+        ))
+        if handler_none != 0:
+            raise Error("Skill handler not found: " + skill_id)
+
         self.update_task_status(task_id, "working")
         try:
             var result = handler(params, task_py)
@@ -552,3 +593,28 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
             _db_exec(conn, "DELETE FROM a2a_tasks", Python.list())
             _db_commit_close(conn)
         return n
+
+    def mount(mut self, mut app: Nova, path: String = "/a2a") raises:
+        """Register this agent's HTTP surface on *app* under *path*.
+
+        Routes (the Nova A2A wire contract, mirrored by
+        ``tests/a2a_mock_server.py``):
+
+        - GET  {path}/card                -> AgentCard JSON
+        - POST {path}/tasks               -> {"message": ...} -> {"task_id", "status"}
+        - GET  {path}/tasks/{id}          -> full task JSON
+        - POST {path}/tasks/{id}/message  -> append a message, echo task JSON
+        - GET  {path}/tasks/{id}/stream   -> SSE event stream (data: lines)
+
+        The agent's mutable state (card, task dict, db_path) is snapshotted
+        into the module-global HTTP store (see ``nova.a2a.http``); handlers
+        are module-level functions operating on that snapshot in pure
+        Python, so no Mojo object is shared across requests and the surface
+        is safe to mount on the shared router.
+        """
+        var agent_py = Python.dict()
+        _ = agent_py.__setitem__("card", value=self.get_agent_card_json())
+        _ = agent_py.__setitem__("tasks", value=self.tasks)
+        _ = agent_py.__setitem__("db_path", value=PythonObject(self.db_path))
+        from nova.a2a.http import a2a_mount
+        a2a_mount(agent_py, app, path)

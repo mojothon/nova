@@ -9,6 +9,7 @@ Validates:
 - tools/call invocation (text join, JSON argument passing)
 - resources/list + resources/read
 - ping
+- keep-alive-pooled transport (``use_pool=True``)
 - raw ``request()`` for vendor methods
 - SSE-framed response extraction
 - JSON-RPC error responses and HTTP/connection failures
@@ -88,6 +89,17 @@ def _new_client() raises -> McpClient:
     return McpClient(url)
 
 
+def _has_key(obj: Value, key: String) raises -> Bool:
+    """Return True if *obj* (a JSON object) contains *key*."""
+    if not obj.is_object():
+        return False
+    var keys = obj.object_keys()
+    for i in range(len(keys)):
+        if keys[i] == key:
+            return True
+    return False
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Tests
 # ══════════════════════════════════════════════════════════════════════════════
@@ -107,7 +119,7 @@ def test_connect_handshake() raises:
 
 
 def test_list_tools() raises:
-    """Tools/list returns the two advertised tools."""
+    """Tools/list returns the two advertised tools; schemas parsed."""
     var client = _new_client()
     client.connect()
     var tools = client.list_tools()
@@ -115,6 +127,22 @@ def test_list_tools() raises:
     assert_true(tools[0].name == "greet", "first tool name")
     assert_true(tools[0].description == "Greet a user", "first tool description")
     assert_true(tools[1].name == "add", "second tool name")
+    # inputSchema best-effort parse: greet's `name` property surfaces as
+    # a flat, optional string property.
+    assert_true(len(tools[0].input_schema.properties) == 1, "greet input props")
+    assert_true(
+        not tools[0].input_schema.properties["name"].required, "name is optional"
+    )
+    assert_true(
+        tools[0].input_schema.properties["name"].type_name == "string",
+        "name type is string",
+    )
+    # outputSchema preserved verbatim for add; greet declares none.
+    assert_true(not tools[1].output_schema.is_empty(), "add carries an output schema")
+    var osv = tools[1].output_schema.to_value()
+    assert_true(_has_key(osv, "type"), "output schema has a type")
+    assert_true(osv["type"].string_value() == "integer", "output schema type")
+    assert_true(tools[0].output_schema.is_empty(), "greet has no output schema")
 
 
 def test_call_tool_greet() raises:
@@ -131,6 +159,20 @@ def test_call_tool_add() raises:
     client.connect()
     var out = client.call_tool("add", '{"a":3,"b":4}')
     assert_true(out == "7", "add result")
+
+
+def test_call_tool_with_pool() raises:
+    """Use_pool=True still speaks the MCP wire protocol end to end."""
+    var url = "http://127.0.0.1:" + String(_mock_port()) + "/mcp"
+    var client = McpClient(url, use_pool=True)
+    client.connect()
+    assert_true(client.connected, "pooled client connects")
+    assert_true(client.session_id == "sess-123", "session id captured")
+    var tools = client.list_tools()
+    assert_true(len(tools) == 2, "pooled tools/list")
+    var out = client.call_tool("add", '{"a":10,"b":32}')
+    assert_true(out == "42", "pooled call_tool result")
+    assert_true(client.ping(), "pooled ping ok")
 
 
 def test_ping() raises:
@@ -237,6 +279,7 @@ def main() raises:
     tests.append("test_list_tools")
     tests.append("test_call_tool_greet")
     tests.append("test_call_tool_add")
+    tests.append("test_call_tool_with_pool")
     tests.append("test_ping")
     tests.append("test_list_resources")
     tests.append("test_read_resource")
@@ -258,6 +301,8 @@ def main() raises:
                 test_call_tool_greet()
             elif name == "test_call_tool_add":
                 test_call_tool_add()
+            elif name == "test_call_tool_with_pool":
+                test_call_tool_with_pool()
             elif name == "test_ping":
                 test_ping()
             elif name == "test_list_resources":
