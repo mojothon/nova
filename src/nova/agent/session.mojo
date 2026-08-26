@@ -57,21 +57,12 @@ struct AgentSession(Movable):
         self.keep_recent = keep_recent
         self.messages = Python.list()
 
-    def __copyinit__(out self, other: Self):
-        # Python list shallow-copy semantics: independent top-level list,
-        # shared message dicts (read-only in practice after construction).
-        self.session_id = other.session_id
-        self.title = other.title
-        self.token_budget = other.token_budget
-        self.keep_recent = other.keep_recent
-        self.messages = Python.evaluate("lambda l: list(l)")(other.messages)
-
-    def __moveinit__(out self, owned existing: Self):
-        self.session_id = existing.session_id
-        self.title = existing.title
-        self.token_budget = existing.token_budget
-        self.keep_recent = existing.keep_recent
-        self.messages = existing.messages
+    def __init__(out self, *, deinit move: Self):
+        self.session_id = move.session_id
+        self.title = move.title
+        self.token_budget = move.token_budget
+        self.keep_recent = move.keep_recent
+        self.messages = move.messages^
 
     def add_user(mut self, text: String) raises:
         self._append("user", text)

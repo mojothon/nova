@@ -142,7 +142,7 @@ def mcp_oauth_check_auth(auth_header: String) raises -> Bool:
 
 
 def mount_oauth(mut app: Nova, path: String = "/oauth") raises:
-    """Register the OAuth endpoints on *app*:
+    """Register the OAuth endpoints on *app*.
 
     - ``POST {path}/register``  — RFC 7591 dynamic client registration
     - ``GET  {path}/authorize`` — PKCE authorization (S256/plain)
