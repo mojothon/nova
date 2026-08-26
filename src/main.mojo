@@ -13,6 +13,8 @@ Three runtime modes:
 Powered by the Flare Async I/O Engine.
 """
 
+from std.os import getenv
+
 from flare.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -340,16 +342,11 @@ def _register_middlewares(mut app: Nova, logger: Logger) raises:
 
 
 def _env_or(key: String, default: String) raises -> String:
-    """Read an environment variable with a fallback default."""
-    var os = Python.import_module("os")
-    var v = os.getenv(key)
-    var is_none = Int(py=Python.evaluate("lambda x: x is None")(v))
-    if is_none == 1:
+    """Read an environment variable with a fallback default (native)."""
+    var v = getenv(key, default)
+    if v.byte_length() == 0:
         return default
-    var s = String(v)
-    if s.byte_length() == 0:
-        return default
-    return s
+    return v
 
 
 def _default_llm_provider() raises -> MaxEngineProvider:
@@ -444,10 +441,9 @@ def _framework_version() raises -> String:
     (e.g. bare binary run outside the repo).
     """
     try:
-        var builtins = Python.import_module("builtins")
-        var f = builtins.open("VERSION", "r")
-        var raw = String(f.read())
-        f.close()
+        var raw: String
+        with open("VERSION", "r") as f:
+            raw = f.read()
         var v = String(raw.strip())
         if v.byte_length() > 0:
             return v

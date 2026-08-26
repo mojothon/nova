@@ -53,14 +53,12 @@ from flare.http.cancel import Cancel
 from flare.http.response import stream_response
 
 from nova.app import Nova
+from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
 from nova.http.sse import (
     sse_bearer_ok,
     sse_unauthorized,
-    SseChannel,
-    SseEvent,
-    stream_sse_response,
 )
 
 from nova.agent.agent import Agent, AgentResult, approval_prefix
@@ -102,12 +100,8 @@ from nova.agent.store import (
 
 
 def _bytes_to_str(bytes: List[UInt8]) raises -> String:
-    """Convert raw bytes to a ``String`` (byte-exact; ASCII-safe)."""
-    var s = String(capacity=len(bytes) + 1)
-    var p = bytes.unsafe_ptr()
-    for i in range(len(bytes)):
-        s += chr(Int(p[unsafe_offset=i]))
-    return s^
+    """Convert raw bytes to a ``String`` (byte-exact UTF-8, no re-encoding)."""
+    return String(unsafe_from_utf8=Span[UInt8, _](bytes))
 
 
 struct AgentEventSource(ChunkSource, Movable):
@@ -444,9 +438,8 @@ def _persist_conn() raises -> PythonObject:
 
 
 def _new_task_id() raises -> String:
-    """Mint a fresh task id (``task-<uuid-hex-12>``)."""
-    var uid = Python.evaluate("lambda: __import__('uuid').uuid4().hex[:12]")()
-    return "task-" + String(uid)
+    """Mint a fresh task id (``task-<12 hex chars>``) via native CSPRNG."""
+    return "task-" + random_hex(6)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -582,10 +575,10 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     (``{status, approval_id, tool}``) and the pause is recorded exactly
     as in the JSON path.
 
-    NOTE: the current implementation buffers the deltas (the agent runs
-    to completion before the response is returned); the SSE wire format
-    is final and clients can consume it unchanged once the provider
-    layer streams frame-by-frame.  ``503`` when the agent was not
+    The whole chain is frame-by-frame: the provider yields content
+    deltas, the agent forwards each delta to ``on_delta``, and the SSE
+    frame is queued immediately (no buffering) — the reactor flushes it
+    on the next writable edge.  ``503`` when the agent was not
     configured with ``agent_init()``; ``400`` for a missing/empty
     ``message``.
     """
@@ -616,38 +609,50 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     if not _is_none(persist_conn):
         persist_save_task(persist_conn, task_id, message, "running", "", "", "")
 
-    # on_delta is a Python closure appending each content delta to buf;
-    # the channel is filled after the run completes (buffered stream —
-    # see the NOTE above).  Approval pauses keep the JSON path's
-    # semantics: the pause is recorded and broadcast, then surfaced as
-    # an SSE event instead of a ``202``.
-    var ch = SseChannel()
-    var buf = Python.list()
-    var on_delta = Python.evaluate("lambda b: (lambda d: b.append(d))")(buf)
+    # Frame-by-frame streaming: on_delta is a Python closure that
+    # appends a fully-formatted SSE frame (``data: <line>`` per content
+    # line, per WHATWG §9.2.4) straight to the subscriber queue — no
+    # buffering.  The channel is filled as the provider yields deltas,
+    # the reactor flushes frames on every writable edge, and the stream
+    # ends with a ``done`` frame + closed flag.  Approval pauses keep
+    # the JSON path's semantics: the pause is recorded and broadcast,
+    # then surfaced as an ``approval.paused`` SSE event instead of a
+    # ``202``.
+    var frames = Python.list()
+    var on_delta = Python.evaluate(
+        "lambda f: (lambda d: f.append('data: ' + d.replace('\\n', '\\ndata: ') + '\\n\\n'))"
+    )(frames)
+    var sub = Python.dict()
+    Python.evaluate("lambda s, q: s.__setitem__('queue', q)")(sub, frames)
+    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
     try:
         var result = agent.run_stream(
             message, Optional[PythonObject](on_delta)
         )
-        var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(buf)))
-        for i in range(n):
-            var delta = String(
-                Python.evaluate("lambda l, i: l[i]")(buf, PythonObject(i))
-            )
-            ch.push(SseEvent.message(delta))
         if not _is_none(persist_conn):
             persist_update_task(persist_conn, task_id, "completed", result.content, "")
-        ch.push(SseEvent.named("done", _result_to_json(result, task_id)))
+        Python.evaluate(
+            "lambda s, p: s['queue'].append('event: done\\ndata: ' + p + '\\n\\n')"
+        )(sub, PythonObject(_result_to_json(result, task_id)))
     except e:
         var em = String(e)
         if require == "1" and em.find(approval_prefix()) >= 0:
             var paused = _pause_for_approval(message, em, task_id)
-            ch.push(SseEvent.named("approval.paused", _bytes_to_str(paused.body)))
+            Python.evaluate(
+                "lambda s, p: s['queue'].append('event: approval.paused\\ndata: ' + p + '\\n\\n')"
+            )(sub, PythonObject(_bytes_to_str(paused.body)))
         else:
             if not _is_none(persist_conn):
                 persist_update_task(persist_conn, task_id, "failed", "", em)
-            ch.push(SseEvent.named("error", '{"error":"' + em + '"}'))
-    ch.close()
-    return stream_sse_response(ch^)
+            Python.evaluate(
+                "lambda s, e: s['queue'].append('event: error\\ndata: ' + e + '\\n\\n')"
+            )(sub, PythonObject('{"error":"' + em + '"}'))
+    Python.evaluate("lambda s: s.__setitem__('closed', True)")(sub)
+    var src = AgentEventSource(sub.copy())
+    var resp = stream_response[AgentEventSource](src^)
+    resp.headers.set("Content-Type", "text/event-stream")
+    resp.headers.set("Cache-Control", "no-cache")
+    return resp^
 
 
 def agent_approve_handler(req: NovaRequest) raises -> Response:
@@ -868,9 +873,8 @@ def _pipeline_runs() raises -> PythonObject:
 
 
 def _new_pipeline_run_id() raises -> String:
-    """Mint a fresh pipeline run id (``pipeline-<uuid-hex-12>``)."""
-    var uid = Python.evaluate("lambda: __import__('uuid').uuid4().hex[:12]")()
-    return "pipeline-" + String(uid)
+    """Mint a fresh pipeline run id (``pipeline-<12 hex chars>``)."""
+    return "pipeline-" + random_hex(6)
 
 
 def _pipeline_worker_fn() raises -> PythonObject:
@@ -1188,8 +1192,7 @@ def _entry_id_for_message(store: PythonObject, message: String) raises -> String
 
 
 def _new_approval_id() raises -> String:
-    var uid = Python.evaluate("lambda: __import__('uuid').uuid4().hex[:12]")()
-    return "appr-" + String(uid)
+    return "appr-" + random_hex(6)
 
 
 def _pause_for_approval(message: String, em: String, task_id: String) raises -> Response:

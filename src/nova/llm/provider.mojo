@@ -39,6 +39,7 @@ from flare.http.sse import stream_response
 from json.prelude import loads, Value
 
 from nova.http.sse import SseChannel, SseEvent
+from nova.llm.structured import render_response_format, extract_schema
 from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
 
@@ -151,6 +152,11 @@ struct OpenAIProvider(Movable):
         out += ',"messages":[' + msgs_json + "]"
         if request.tools != "":
             out += ',"tools":' + request.tools
+        if request.response_format != "":
+            out += (
+                ',"response_format":'
+                + render_response_format(request.response_format)
+            )
         out += ',"stream":' + ("true" if stream else "false")
         out += "}"
         return out^
@@ -701,12 +707,34 @@ struct AnthropicProvider(Movable):
         var temp_str = String(
             py=Python.evaluate("lambda f: str(f)")(PythonObject(request.temperature))
         )
+
+        # Structured output: Anthropic has no native ``response_format``; a
+        # concrete JSON Schema is expressed as a forced ``tool_use`` call,
+        # and the keyword forms fall back to a system-prompt hint.
+        var schema_json = ""
+        if request.response_format != "":
+            schema_json = extract_schema(request.response_format)
+            if schema_json == "":
+                if system_text != "":
+                    system_text += "\n\n"
+                system_text += (
+                    "Respond with only valid JSON (no prose, no markdown "
+                    "fences)."
+                )
+
         var out = '{"model":"' + _json_escape(model) + '"'
         out += ',"max_tokens":' + String(request.max_tokens)
         out += ',"temperature":' + temp_str
         if system_text != "":
             out += ',"system":"' + _json_escape(system_text) + '"'
         out += ',"messages":[' + msgs_json + "]"
+        if schema_json != "":
+            out += (
+                ',"tools":[{"name":"structured_output","description":"Return '
+                'exactly one JSON object matching the input schema.",'
+                '"input_schema":' + schema_json + '}]'
+                ',"tool_choice":{"type":"tool","name":"structured_output"}'
+            )
         out += ',"stream":' + ("true" if stream else "false")
         out += "}"
         return out^

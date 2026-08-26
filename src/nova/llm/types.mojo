@@ -155,6 +155,11 @@ struct ChatRequest(Movable, Copyable):
         stream: Whether to stream the response (default True).
         tools: JSON-serialized OpenAI ``tools`` array (function-calling
             schemas).  Empty (default) omits ``tools`` from the payload.
+        response_format: Structured output control.  One of: ``""`` (no
+            constraint), ``"json_object"``, ``"json_schema"``, a bare JSON
+            Schema object, or a full ``{"type":...}`` response_format object.
+            See :func:`nova.llm.structured.render_response_format`.  Empty
+            (default) omits ``response_format`` from the payload.
     """
     var model: String
     var messages: List[Message]
@@ -162,6 +167,7 @@ struct ChatRequest(Movable, Copyable):
     var max_tokens: Int
     var stream: Bool
     var tools: String
+    var response_format: String
 
     def __init__(
         out self,
@@ -171,6 +177,7 @@ struct ChatRequest(Movable, Copyable):
         max_tokens: Int = 4096,
         stream: Bool = True,
         tools: String = "",
+        response_format: String = "",
     ) raises:
         self.model = model
         self.messages = messages.copy()
@@ -178,6 +185,7 @@ struct ChatRequest(Movable, Copyable):
         self.max_tokens = max_tokens
         self.stream = stream
         self.tools = tools
+        self.response_format = response_format
 
     def to_dict(self) raises -> PythonObject:
         """Convert to Python dict for API interop."""
@@ -276,11 +284,15 @@ struct ChatResponse(Movable, Copyable):
               "usage": {"input_tokens": 12, "output_tokens": 6}
             }
 
-        Text content blocks are concatenated in order; non-text blocks
-        (``tool_use`` etc.) are skipped.  ``stop_reason`` is mapped to the
+        Text content blocks are concatenated in order.  ``tool_use`` blocks
+        (including forced structured-output calls) are normalized into the
+        neutral ``tool_calls`` JSON array in OpenAI-compatible shape, so
+        callers see ``[{"type":"function","function":{"name":...,"arguments":
+        "..."}}]`` regardless of provider.  ``stop_reason`` is mapped to the
         neutral finish reason via :func:`_map_anthropic_stop`.
         """
         var content = ""
+        var tool_calls_arr = loads("[]")
         try:
             var content_val = val["content"]
             if content_val.is_array():
@@ -294,10 +306,41 @@ struct ChatResponse(Movable, Copyable):
                         var text_val = blk["text"]
                         if text_val.is_string():
                             content += text_val.string_value()
+                    elif (
+                        type_val.is_string()
+                        and type_val.string_value() == "tool_use"
+                    ):
+                        var tc_entry = loads("{}")
+                        var tc_id = ""
+                        var tc_name = ""
+                        var tc_args = "{}"
+                        try:
+                            tc_id = blk["id"].string_value()
+                        except:
+                            pass
+                        try:
+                            tc_name = blk["name"].string_value()
+                        except:
+                            pass
+                        try:
+                            tc_args = dumps(blk["input"])
+                        except:
+                            pass
+                        tc_entry.set("id", Value(tc_id))
+                        tc_entry.set("type", Value("function"))
+                        var tc_fn = loads("{}")
+                        tc_fn.set("name", Value(tc_name))
+                        tc_fn.set("arguments", Value(tc_args))
+                        tc_entry.set("function", tc_fn)
+                        tool_calls_arr.append(tc_entry)
             elif content_val.is_string():
                 content = content_val.string_value()
         except:
             pass
+
+        var tool_calls = ""
+        if tool_calls_arr.array_count() > 0:
+            tool_calls = dumps(tool_calls_arr)
 
         var model = ""
         try:
@@ -327,6 +370,7 @@ struct ChatResponse(Movable, Copyable):
             finish_reason=finish,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            tool_calls=tool_calls,
         )
 
     @staticmethod

@@ -1,0 +1,244 @@
+"""Agent-as-tool bridge — wrap a Mojo :class:`Agent` as an MCP tool or an
+A2A skill with a one-line API.
+
+The wrapped agent runs **in-process** via a config snapshot: the register
+helpers copy the agent's connection config into the MCP store (or the A2A
+agent's store) and the dispatchers rebuild a fresh :class:`Agent` per call —
+the same snapshot-and-rebuild pattern as :mod:`nova.agent.http`.  Because a
+Python callable cannot re-enter Mojo, the MCP/A2A dispatchers intercept
+agent-backed invocations in Mojo and hand them to :func:`run_agent_tool`.
+
+Quick start (Agent-as-MCP-tool)::
+
+    from nova.agent import Agent
+    from nova.agent.tool import register_agent_tool
+    from nova.mcp import McpServer, McpServerInfo, McpServerCapabilities
+    from nova.mcp import mcp_init_server, mcp_handler
+
+    var server = McpServer(McpServerInfo("Agents", "1.0"), McpServerCapabilities(tools=True))
+    var agent = Agent(llm_url="http://127.0.0.1:9000/v1")
+    _ = register_agent_tool(mut server, agent^, "research", "Run a research agent")
+    mcp_init_server(server^)
+    app.post("/mcp", mcp_handler)
+
+Quick start (Agent-as-A2A-skill)::
+
+    from nova.a2a import A2AAgent
+    from nova.agent.tool import register_as_a2a_skill
+
+    var a2a = A2AAgent("worker", "http://localhost:8080/a2a")
+    var agent = Agent(llm_url="http://127.0.0.1:9000/v1")
+    register_as_a2a_skill(mut a2a, agent^, "research", "Run a research agent")
+"""
+
+from std.python import Python, PythonObject
+
+from nova.mcp.server import McpServer
+from nova.mcp.types import (
+    McpTool,
+    ToolInputProperty,
+    ToolInputSchema,
+    mcp_set_agent_tool,
+)
+from nova.mcp.client import McpClient
+from nova.a2a.client import A2AClient
+from nova.a2a.types import A2AAgent
+from nova.agent.agent import Agent
+
+# ── Python-dict helpers ─────────────────────────────────────────────────
+
+
+def _is_none(o: PythonObject) raises -> Bool:
+    var n = Python.int(Python.evaluate("lambda o: int(o is None)")(o))
+    return Int(py=n) != 0
+
+
+def _set(d: PythonObject, key: String, value: PythonObject) raises:
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        d, PythonObject(key), value
+    )
+
+
+def _get_str(d: PythonObject, key: String, default: String = "") raises -> String:
+    var v = Python.evaluate("lambda d,k,v: d.get(k, v)")(
+        d, PythonObject(key), PythonObject(default)
+    )
+    return String(v)
+
+
+def _get_int(d: PythonObject, key: String, default: Int = 0) raises -> Int:
+    var v = Python.evaluate("lambda d,k,v: int(d.get(k, v))")(
+        d, PythonObject(key), PythonObject(default)
+    )
+    return Int(py=Python.int(v))
+
+
+def _get_bool(d: PythonObject, key: String, default: Bool = False) raises -> Bool:
+    var v = Python.evaluate("lambda d,k,v: bool(d.get(k, v))")(
+        d, PythonObject(key), PythonObject(default)
+    )
+    return Bool(py=Python.int(v))
+
+
+# ── Snapshot / rebuild ──────────────────────────────────────────────────
+
+
+def _agent_conf(agent: Agent) raises -> PythonObject:
+    """Copy an agent's connection config into a Python snapshot dict."""
+    var conf = Python.dict()
+    _set(conf, "llm_url", PythonObject(agent.llm_url))
+    _set(conf, "api_key", PythonObject(agent.api_key))
+    _set(conf, "model", PythonObject(agent.model))
+    _set(conf, "system_prompt", PythonObject(agent.system_prompt))
+    _set(conf, "max_turns", PythonObject(String(agent.max_turns)))
+    _set(conf, "timeout_ms", PythonObject(String(agent.timeout_ms)))
+    _set(conf, "backup_llm_url", PythonObject(agent.backup_llm_url))
+    _set(conf, "backup_api_key", PythonObject(agent.backup_api_key))
+    _set(conf, "llm_vendor", PythonObject(agent.llm_vendor))
+    _set(conf, "parallel_tools", PythonObject("1" if agent.parallel_tools else "0"))
+    var urls = Python.list()
+    for i in range(len(agent.clients)):
+        _ = urls.append(PythonObject(agent.clients[i].base_url))
+    _set(conf, "mcp_urls", urls)
+    var peers = Python.list()
+    for i in range(len(agent.peers)):
+        var pd = Python.dict()
+        _ = pd.__setitem__("name", value=PythonObject(agent.peers[i].name))
+        _ = pd.__setitem__(
+            "url", value=PythonObject(agent.peers[i].client.base_url)
+        )
+        _ = pd.__setitem__(
+            "description", value=PythonObject(agent.peers[i].description)
+        )
+        _ = peers.append(pd)
+    _set(conf, "peers", peers)
+    return conf
+
+
+def _build_agent(conf: PythonObject) raises -> Agent:
+    """Rebuild a fresh :class:`Agent` from a config snapshot."""
+    var agent = Agent(
+        llm_url=_get_str(conf, "llm_url"),
+        api_key=_get_str(conf, "api_key"),
+        model=_get_str(conf, "model"),
+        system_prompt=_get_str(conf, "system_prompt"),
+        max_turns=_get_int(conf, "max_turns", 8),
+        timeout_ms=_get_int(conf, "timeout_ms", 30_000),
+        backup_llm_url=_get_str(conf, "backup_llm_url"),
+        backup_api_key=_get_str(conf, "backup_api_key"),
+        llm_vendor=_get_str(conf, "llm_vendor"),
+        parallel_tools=_get_bool(conf, "parallel_tools"),
+    )
+    var urls = Python.evaluate("lambda d: d.get('mcp_urls', [])")(conf)
+    var n = Int(py=Python.evaluate("lambda u: len(u)")(urls))
+    for i in range(n):
+        var url = String(Python.evaluate("lambda u, i: u[i]")(urls, PythonObject(i)))
+        agent.add_mcp(McpClient(url))
+    var peer_list = Python.evaluate("lambda d: d.get('peers', [])")(conf)
+    var pn = Int(py=Python.evaluate("lambda u: len(u)")(peer_list))
+    for i in range(pn):
+        var pname = String(
+            Python.evaluate("lambda u, i: u[i].get('name', '')")(
+                peer_list, PythonObject(i)
+            )
+        )
+        var purl = String(
+            Python.evaluate("lambda u, i: u[i].get('url', '')")(
+                peer_list, PythonObject(i)
+            )
+        )
+        var pdesc = String(
+            Python.evaluate("lambda u, i: u[i].get('description', '')")(
+                peer_list, PythonObject(i)
+            )
+        )
+        if pname != "" and purl != "":
+            agent.add_peer(pname, A2AClient(purl), pdesc)
+    return agent^
+
+
+# ── Registration APIs ───────────────────────────────────────────────────
+
+
+def register_agent_tool(
+    mut server: McpServer,
+    agent: Agent,
+    name: String,
+    description: String = "",
+) raises -> McpTool:
+    """Wrap *agent* as an MCP tool on *server* (Agent-as-MCP-tool).
+
+    The agent's connection config is snapshotted; each ``tools/call``
+    rebuilds a fresh agent from it and runs ``agent.run(message)`` where
+    ``message`` comes from the tool argument ``{"message": ...}``.
+
+    Returns the registered :class:`McpTool` (already present in
+    ``tools/list``).
+    """
+    var conf = _agent_conf(agent)
+    mcp_set_agent_tool(name, conf)
+
+    var schema = ToolInputSchema()
+    schema.add_property(
+        ToolInputProperty(
+            name="message",
+            type_name="string",
+            description="The user message to run the agent with",
+            required=True,
+        )
+    )
+    var tool = McpTool(
+        name=name,
+        description=description,
+        input_schema=schema,
+        handler_name=name,
+    )
+    # Never invoked — the dispatcher intercepts agent-backed tools before
+    # reaching the Python handler path.
+    var dummy = Python.evaluate("lambda args: [{'type': 'text', 'text': ''}]")
+    server.register_tool(tool, dummy)
+    return tool^
+
+
+def register_as_a2a_skill(
+    mut a2a: A2AAgent,
+    agent: Agent,
+    skill_id: String,
+    name: String = "",
+    description: String = "",
+) raises:
+    """Wrap *agent* as an A2A skill on *a2a* (Agent-as-A2A-tool).
+
+    The skill executes ``agent.run(params["message"])`` and returns the
+    final answer text.  ``name`` defaults to ``skill_id`` when empty.
+    """
+    var conf = _agent_conf(agent)
+    var has = Python.evaluate("lambda s: int('agent_skills' in s)")(a2a._store)
+    if Int(py=has) == 0:
+        _set(a2a._store, "agent_skills", Python.dict())
+    var skills2 = Python.evaluate("lambda s: s['agent_skills']")(a2a._store)
+    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
+        skills2, PythonObject(skill_id), conf
+    )
+    var display = name if name != "" else skill_id
+    var dummy = Python.evaluate("lambda p, t: ''")
+    a2a.add_skill(skill_id, display, dummy, description)
+
+
+# ── Execution bridge ────────────────────────────────────────────────────
+
+
+def run_agent_tool(conf: PythonObject, args_py: PythonObject) raises -> String:
+    """Run the wrapped agent for an MCP ``tools/call`` or A2A skill call.
+
+    The tool arguments dict may carry ``message`` (MCP convention) or be a
+    plain string (A2A skill params); the agent runs to completion and its
+    final answer text is returned.
+    """
+    var msg_py = Python.evaluate(
+        "lambda a: a.get('message', '') if isinstance(a, dict) else str(a)"
+    )(args_py)
+    var message = String(msg_py)
+    var agent = _build_agent(conf)
+    var result = agent.run(message)
+    return result.content

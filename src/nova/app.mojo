@@ -555,7 +555,7 @@ def _serve(var handler: NovaAppHandler, host: String, port: Int, reuse_port: Boo
     print("Listening on http://" + addr_str)
     if reuse_port:
         print("SO_REUSEPORT enabled — ready for multi-process scaling.")
-    print("Powered by Flare Async I/O Engine")
+    print("Powered by Nova Team.")
 
     server.serve(handler^)
 

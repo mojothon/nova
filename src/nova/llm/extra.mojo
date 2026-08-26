@@ -28,8 +28,17 @@ from std.collections import List, Optional
 from std.os import getenv
 from std.python import Python, PythonObject
 
+from json.prelude import loads, Value
+from json.schema import validate as schema_validate
+from json.reflection import JsonDeserializable
+
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
 from nova.llm.provider import OpenAIProvider
+from nova.llm.structured import (
+    JsonSchema,
+    build_self_correct_message,
+    build_invalid_json_message,
+)
 from nova.http.sse import SseChannel, SseEvent
 from flare.http.response import Response
 
@@ -502,3 +511,134 @@ struct FallbackProvider[P0: Fallbackable, P1: Fallbackable](ChatProvider, Movabl
             return self.primary.chat_stream(request)
         except:
             return self.backup.chat_stream(request)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Structured / typed output — schema-constrained chat with self-correction
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+struct StructuredResult[T: JsonDeserializable & Movable & Deinitable]:
+    """A schema-valid typed completion plus the raw response.
+
+    ``chat_structured`` returns this so callers get both the decoded value
+    and the provider's raw response (for cost/token tracking or audit).
+
+    Args:
+        value: The decoded typed value (via ``T.from_json_value``).
+        response: The raw :class:`ChatResponse` that validated.
+        attempts: Total chat calls made (1 = validated on the first try;
+            >1 means self-correction fired).
+    """
+    var value: Self.T
+    var response: ChatResponse
+    var attempts: Int
+
+    def __init__(
+        out self, var value: Self.T, var response: ChatResponse, attempts: Int
+    ):
+        self.value = value^
+        self.response = response^
+        self.attempts = attempts
+
+
+def _extract_structured_json(resp: ChatResponse) raises -> String:
+    """Extract the model's JSON payload from a completion.
+
+    OpenAI ``json_schema`` mode returns the JSON directly in ``content``;
+    OpenAI function calling and Anthropic forced ``tool_use`` structured
+    output return it inside a tool call's ``function.arguments``.  This
+    tries ``content`` first, then the first tool call's arguments.
+    """
+    if resp.content != "":
+        try:
+            var cv = loads(resp.content)
+            if cv.is_object() or cv.is_array():
+                return resp.content
+        except:
+            pass
+    if resp.tool_calls != "":
+        try:
+            var tcv = loads(resp.tool_calls)
+            if tcv.is_array() and tcv.array_count() > 0:
+                var first = tcv[0].copy()
+                if first.is_object():
+                    var fn_obj = first["function"]
+                    if fn_obj.is_object():
+                        return fn_obj["arguments"].string_value()
+        except:
+            pass
+    return resp.content
+
+
+def chat_structured[
+    T: JsonDeserializable & Movable & Deinitable,
+    P: ChatProvider,
+](
+    client: P,
+    request: ChatRequest,
+    schema: JsonSchema,
+    max_retries: Int = 3,
+) raises -> StructuredResult[T]:
+    """Chat with a JSON Schema constraint and decode the result into ``T``.
+
+    Attaches *schema* to the request as ``response_format``, calls
+    ``client.chat``, and validates the completion against the schema.  On a
+    mismatch the assistant's raw output plus a self-correction message
+    (the schema and the exact validation errors) are appended to the
+    conversation and the call is retried — up to ``max_retries`` extra
+    attempts.  The first schema-valid response is decoded via
+    ``T.from_json_value``.
+
+    Works with any :class:`ChatProvider`: OpenAI natively, Anthropic via a
+    forced ``tool_use`` call, and any ``OpenAICompatProvider`` /
+    ``FallbackProvider``.
+
+    Args:
+        client: Any ``ChatProvider`` implementation.
+        request: The chat request (its ``response_format`` is overwritten
+            from *schema*).
+        schema: The JSON Schema the model's output must satisfy.
+        max_retries: Extra attempts after the first validation failure
+            (default 3).
+
+    Returns:
+        A :class:`StructuredResult` with the decoded value, the raw
+        response, and the attempt count.
+
+    Raises:
+        Error: If no attempt produced schema-valid JSON (or ``T`` could
+            not be decoded).
+    """
+    var work = request.copy()
+    work.response_format = schema.to_response_format()
+
+    var schema_val = schema.to_value()
+    var attempts = 0
+    var last_error = "no schema-valid response"
+    while attempts <= max_retries:
+        attempts += 1
+        var resp = client.chat(work)
+        var raw = _extract_structured_json(resp)
+        var doc = loads("null")
+        var parse_failed = False
+        try:
+            doc = loads(raw)
+        except:
+            parse_failed = True
+        if parse_failed:
+            work.messages.append(Message.assistant(resp.content))
+            work.messages.append(build_invalid_json_message())
+            continue
+        var result = schema_validate(doc, schema_val)
+        if result.valid:
+            var typed = T.from_json_value(doc)
+            return StructuredResult[T](typed^, resp^, attempts)
+        work.messages.append(Message.assistant(resp.content))
+        work.messages.append(
+            build_self_correct_message(result.errors, schema.to_json())
+        )
+    raise Error(
+        "chat_structured: " + last_error + " after " + String(attempts)
+        + " attempt(s) against schema " + schema.to_json()
+    )

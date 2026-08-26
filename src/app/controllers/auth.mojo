@@ -15,6 +15,8 @@ old ``Schema.validate()`` → ``Dict`` pattern.
 
 from std.python import Python, PythonObject
 from std.collections import List
+from std.os import getenv
+from std.sys import stderr
 from flare.http import Response
 from nova.core.request import NovaRequest
 from nova.http.responses import json
@@ -32,15 +34,14 @@ from app.models import User, UserRegister, UserLogin
 
 
 def _jwt_secret() raises -> String:
-    """Read ``JWT_SECRET`` from env, with a dev‑only fallback."""
-    try:
-        var os_mod = Python.import_module("os")
-        var env = os_mod.environ
-        if Python.evaluate("lambda d: 'JWT_SECRET' in d")(env):
-            return String(env["JWT_SECRET"])
+    """Read ``JWT_SECRET`` from env via native ``std.os.getenv``.
+
+    Falls back to a dev-only default when unset or empty.
+    """
+    var v = getenv("JWT_SECRET", "nova-dev-secret-change-in-production")
+    if v.byte_length() == 0:
         return "nova-dev-secret-change-in-production"
-    except:
-        return "nova-dev-secret-change-in-production"
+    return v
 
 
 def _token_expires_in() -> Int:
@@ -52,10 +53,9 @@ def _token_expires_in() -> Int:
 
 
 def _stderr(msg: String) raises:
-    """Write diagnostics to stderr with explicit flush."""
-    var sys = Python.import_module("sys")
-    _ = sys.stderr.write(msg)
-    _ = sys.stderr.flush()
+    """Write diagnostics to stderr via native unbuffered ``std.sys.stderr``."""
+    var err = stderr
+    err.write(msg)
 
 
 # ── JSON helpers ────────────────────────────────────────────────────
@@ -69,8 +69,8 @@ def _json_error(msg: String, status: Int) raises -> Response:
 
 
 def _str_to_int(s: String) raises -> Int:
-    """Convert a Mojo String to Int via Python interop."""
-    return Int(py=Python.int(PythonObject(s)))
+    """Convert a Mojo String to Int natively (raises on non-numeric)."""
+    return Int(s)
 
 
 # ── DB helpers ──────────────────────────────────────────────────────

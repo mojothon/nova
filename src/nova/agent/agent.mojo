@@ -45,7 +45,25 @@ from nova.llm.extra import (
     estimate_tokens,
 )
 from nova.mcp.client import McpClient
+from nova.mcp.types import JsonSchema
 from nova.a2a.client import A2AClient
+from nova.agent.toolkit import (
+    ToolPermission,
+    ToolSpec,
+    builtin_specs,
+    is_builtin,
+    builtin_permission,
+    permission_level,
+    invoke_builtin,
+)
+from json.schema import validate as schema_validate
+from nova.observability.trace import trace_span_start, trace_span_end
+from nova.observability.metrics import (
+    metrics_inc,
+    metrics_observe,
+    metrics_histogram,
+    metrics_counter,
+)
 
 
 # Human-in-the-loop: when an approval resolver answers "wait", the engine
@@ -72,6 +90,36 @@ def _wall_clock_ms() raises -> Int:
     return Int(py=v)
 
 
+def _register_agent_metrics() raises:
+    """Register the agent's built-in metrics (idempotent).
+
+    Called on every instrumented entry point; ``metrics_counter`` /
+    ``metrics_histogram`` are no-ops once the name exists, so this is
+    cheap enough to call unconditionally.
+    """
+    metrics_counter(
+        "nova_agent_turns_total", "Agent loop turns executed."
+    )
+    metrics_counter(
+        "nova_agent_llm_calls_total", "LLM round trips issued by the agent."
+    )
+    metrics_counter(
+        "nova_agent_tool_calls_total", "Tool invocations issued by the agent."
+    )
+    metrics_counter(
+        "nova_agent_fallbacks_total", "Failover to the backup LLM endpoint."
+    )
+    metrics_counter(
+        "nova_agent_tokens_total", "Tokens consumed by the agent across LLM calls."
+    )
+    metrics_histogram(
+        "nova_agent_llm_duration_seconds", "LLM round-trip latency.", List[String]()
+    )
+    metrics_histogram(
+        "nova_agent_tool_duration_seconds", "Tool-call latency.", List[String]()
+    )
+
+
 def _monotonic_ms() raises -> Int:
     """Monotonic milliseconds for tool-call duration measurement.
 
@@ -80,6 +128,76 @@ def _monotonic_ms() raises -> Int:
     """
     var v = Python.evaluate("int(__import__('time').monotonic() * 1000)")
     return Int(py=v)
+
+
+def _parallel_call_tools(requests: PythonObject, proto: String) raises -> PythonObject:
+    """Run MCP ``tools/call`` requests concurrently over Python threads.
+
+    *requests* is a Python list of ``[id, name, arguments_json,
+    endpoint]`` where *endpoint* is ``base_url|session_id|timeout_ms``.
+    Returns a Python list of ``[id, ok, text, duration_ms]`` aligned
+    with *requests* (submission order preserved).  A worker never
+    raises: failures are reported as ``ok=False`` with the error text
+    so the caller can apply sequential-path failure semantics.
+
+    Python's ``http.client`` releases the GIL during socket I/O, so the
+    calls overlap instead of queueing — the only form of real
+    concurrency Mojo 1.0 offers (no threads, no ``@python_embed``).
+    """
+    var code = String(
+        "def _go(reqs, proto):\n"
+        "    import http.client, json, time\n"
+        "    from concurrent.futures import ThreadPoolExecutor\n"
+        "    from urllib.parse import urlsplit\n"
+        "\n"
+        "    def _one(req):\n"
+        "        cid, name, args_json, ep = req\n"
+        "        base, sid, timeout_ms = ep.split('|')\n"
+        "        timeout = (int(timeout_ms) / 1000.0) if timeout_ms else 10.0\n"
+        "        p = urlsplit(base)\n"
+        "        params = {'name': name, 'arguments': json.loads(args_json) if args_json else {}}\n"
+        "        body = json.dumps({'jsonrpc': '2.0', 'id': 0, 'method': 'tools/call', 'params': params}, ensure_ascii=False)\n"
+        "        headers = {\n"
+        "            'Content-Type': 'application/json',\n"
+        "            'Accept': 'application/json, text/event-stream',\n"
+        "            'MCP-Protocol-Version': proto,\n"
+        "        }\n"
+        "        if sid:\n"
+        "            headers['MCP-Session-Id'] = sid\n"
+        "        t0 = time.monotonic()\n"
+        "        try:\n"
+        "            conn = http.client.HTTPConnection(p.hostname, p.port, timeout=timeout)\n"
+        "            conn.request('POST', p.path or '/', body=body, headers=headers)\n"
+        "            resp = conn.getresponse()\n"
+        "            raw = resp.read()\n"
+        "            conn.close()\n"
+        "            text = raw.decode('utf-8', 'replace').strip()\n"
+        "            if text.startswith('data:'):\n"
+        "                data = [ln[5:].strip() for ln in text.splitlines() if ln.startswith('data:')]\n"
+        "                if data:\n"
+        "                    text = data[-1]\n"
+        "            obj = json.loads(text)\n"
+        "            if 'error' in obj:\n"
+        "                return [cid, False, json.dumps(obj['error'], ensure_ascii=False), int((time.monotonic() - t0) * 1000)]\n"
+        "            res = obj.get('result', {})\n"
+        "            content = ' '.join(b.get('text', '') for b in res.get('content', []))\n"
+        "            if res.get('isError'):\n"
+        "                return [cid, False, content, int((time.monotonic() - t0) * 1000)]\n"
+        "            return [cid, True, content, int((time.monotonic() - t0) * 1000)]\n"
+        "        except Exception as exc:\n"
+        "            return [cid, False, str(exc), int((time.monotonic() - t0) * 1000)]\n"
+        "\n"
+        "    if not reqs:\n"
+        "        return []\n"
+        "    ex = ThreadPoolExecutor(max_workers=len(reqs))\n"
+        "    try:\n"
+        "        return list(ex.map(_one, reqs))\n"
+        "    finally:\n"
+        "        ex.shutdown(wait=True)\n"
+    )
+    var ns = Python.dict()
+    _ = Python.evaluate("lambda ns, c: exec(c, ns)")(ns, PythonObject(code))
+    return Python.evaluate("lambda ns: ns['_go']")(ns)(requests, PythonObject(proto))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -186,6 +304,73 @@ struct AgentTurn(Movable, Copyable):
         self.duration_ms = duration_ms
         self.ok = ok
         self.decision = decision
+
+
+def _schema_error_payload(
+    schema: JsonSchema, output: String, reason: String
+) raises -> String:
+    """Build a machine-readable tool-output schema-mismatch payload.
+
+    Returned (instead of raw tool text) when a tool result violates its
+    declared ``outputSchema``; the LLM can read ``expected_schema`` and
+    ``reason`` to fix its next call.  ``tool_output`` carries the raw
+    (possibly non-JSON) text so nothing is lost.
+    """
+    var obj = loads("{}")
+    obj.set("error", Value("tool output failed schema validation"))
+    obj.set("reason", Value(reason))
+    obj.set("expected_schema", schema.to_value())
+    obj.set("tool_output", Value(output))
+    return dumps(obj)
+
+
+def _validate_tool_output(text: String, schema: JsonSchema) raises -> String:
+    """Validate a tool result against its declared output schema.
+
+    Schema-less tools (``schema.is_empty()``) pass through untouched —
+    the classic plain-text tool-result behavior.  When a schema is
+    declared the output must parse as JSON and satisfy it; a mismatch
+    yields :func:`_schema_error_payload` instead of raw text, so the LLM
+    receives a fixable error rather than garbage.
+    """
+    if schema.is_empty():
+        return text
+    var doc = loads("null")
+    var parse_failed = False
+    try:
+        doc = loads(text)
+    except:
+        parse_failed = True
+    if parse_failed:
+        return _schema_error_payload(
+            schema, text, "tool output is not valid JSON"
+        )
+    var result = schema_validate(doc, schema.to_value())
+    if result.valid:
+        return text
+    var errs = ""
+    for i in range(len(result.errors)):
+        errs += "- " + result.errors[i].path + ": " + result.errors[i].message + "\n"
+    return _schema_error_payload(schema, text, errs)
+
+
+struct _ParallelOutcome(Movable, Copyable):
+    """One tool result produced by the parallel executor (internal).
+
+    Args:
+        id: Tool call id (echoed back in the ``role="tool"`` message).
+        content: Tool result text (or the rejection payload).
+    """
+    var id: String
+    var content: String
+
+    def __init__(
+        out self,
+        id: String = "",
+        content: String = "",
+    ):
+        self.id = id
+        self.content = content
 
 
 struct PeerAgent(Movable, Copyable):
@@ -384,6 +569,14 @@ struct Agent(Movable):
             rejection to the LLM without invoking), or ``"wait"`` (pause
             the run — see ``APPROVAL_PREFIX``).  Defaults to an
             auto-approve resolver (no gating).
+        parallel_tools: When True, a single LLM reply that requests more
+            than one MCP tool call executes them concurrently (Python
+            threads; Python's ``http.client`` releases the GIL during
+            socket I/O) so a tool round costs the slowest call instead
+            of the sum.  Batches that mix in a ``call_agent`` peer
+            delegation or an unresolvable tool name fall back to
+            sequential execution automatically.  Default False (pure-
+            Mojo sequential execution).
 
     Cost accounting: every LLM round trip is recorded in :attr:`ledger`
     (token usage parsed from the response ``usage`` when reported, else
@@ -411,6 +604,13 @@ struct Agent(Movable):
     var pricing: List[ModelPricing]
     var fallback_count: Int
     var audit_log: List[AgentTurn]
+    var parallel_tools: Bool
+    var builtin_enabled: Bool
+    var tool_root: String
+    var tool_permission: ToolPermission
+    var denied_tools: List[String]
+    var tool_pre_hooks: List[PythonObject]
+    var tool_post_hooks: List[PythonObject]
 
     def __init__(
         out self,
@@ -426,6 +626,7 @@ struct Agent(Movable):
         backup_llm_url: String = "",
         backup_api_key: String = "",
         llm_vendor: String = "",
+        parallel_tools: Bool = False,
     ) raises:
         self.llm_url = llm_url
         self.api_key = api_key
@@ -443,6 +644,13 @@ struct Agent(Movable):
         self.pricing = default_pricing()
         self.fallback_count = 0
         self.audit_log = List[AgentTurn]()
+        self.parallel_tools = parallel_tools
+        self.builtin_enabled = False
+        self.tool_root = ""
+        self.tool_permission = ToolPermission.read_only()
+        self.denied_tools = List[String]()
+        self.tool_pre_hooks = List[PythonObject]()
+        self.tool_post_hooks = List[PythonObject]()
 
     # ── tool registry ───────────────────────────────────────────────────────
 
@@ -468,6 +676,82 @@ struct Agent(Movable):
         var tools_json = self._collect_tools_json()
         var val = loads(tools_json)
         return val.array_count()
+
+    # ── built-in toolset + policy ────────────────────────────────────────────
+
+    def add_builtin_tools(
+        mut self,
+        workspace_root: String = "",
+        permission: ToolPermission = ToolPermission.read_only(),
+    ):
+        """Enable the built-in toolset (file/glob/grep/web_fetch + write/bash).
+
+        *workspace_root* confines every file-touching built-in tool to that
+        directory (empty = the process CWD).  *permission* is the ceiling
+        applied at call time; a tool whose :attr:`ToolSpec.permission`
+        exceeds it is refused with a policy error fed back to the LLM.
+        """
+        self.builtin_enabled = True
+        self.tool_root = workspace_root
+        self.tool_permission = permission
+
+    def set_tool_permission(mut self, permission: ToolPermission):
+        """Raise/lower the permission ceiling applied to built-in tools."""
+        self.tool_permission = permission
+
+    def deny_tool(mut self, name: String):
+        """Blacklist a tool by name (built-in or MCP): calls are refused.
+
+        Denied calls feed a policy error back to the LLM so it can pick
+        another approach, and are recorded in the audit log.
+        """
+        for d in self.denied_tools:
+            if d == name:
+                return
+        self.denied_tools.append(name)
+
+    def allow_tool(mut self, name: String):
+        """Remove a tool from the blacklist."""
+        var kept = List[String]()
+        for d in self.denied_tools:
+            if d != name:
+                kept.append(d)
+        self.denied_tools = kept^
+
+    def add_tool_pre_hook(mut self, hook: PythonObject):
+        """Register a pre-call hook ``(tool_name, arguments_json) -> str``.
+
+        A non-empty return refuses the call (the string is the policy
+        error fed back to the LLM).  Hooks run in registration order
+        before any tool executes.
+        """
+        self.tool_pre_hooks.append(hook)
+
+    def add_tool_post_hook(mut self, hook: PythonObject):
+        """Register a post-call hook ``(tool_name, arguments_json, result) -> str``.
+
+        The return value replaces the tool result seen by the LLM (return
+        the input *result* unchanged to keep it).  Hooks run in
+        registration order after a successful built-in or MCP call.
+        """
+        self.tool_post_hooks.append(hook)
+
+    def _run_pre_hooks(mut self, name: String, arguments: String) raises -> String:
+        """Run pre-call hooks; the first refusal string wins."""
+        for h in self.tool_pre_hooks:
+            var refusal = String(h(PythonObject(name), PythonObject(arguments)))
+            if refusal != "":
+                return refusal
+        return ""
+
+    def _run_post_hooks(
+        mut self, name: String, arguments: String, result: String
+    ) raises -> String:
+        """Run post-call hooks; each may rewrite the result."""
+        var out = result
+        for h in self.tool_post_hooks:
+            out = String(h(PythonObject(name), PythonObject(arguments), PythonObject(out)))
+        return out
 
     # ── cost accounting ──────────────────────────────────────────────────────
 
@@ -553,7 +837,14 @@ struct Agent(Movable):
         var stream_mode = False
         if on_delta:
             stream_mode = True
+        var last_span = ""
         for turn in range(self.max_turns):
+            _register_agent_metrics()
+            metrics_inc("nova_agent_turns_total")
+            var turn_span = trace_span_start(
+                "agent.turn", {"turn": String(turn), "model": self.model}
+            )
+            last_span = turn_span
             var reply = self._llm_chat(
                 messages, tools_json, stream_mode, on_delta
             )
@@ -578,11 +869,30 @@ struct Agent(Movable):
             )
             run_prompt_tokens += p_tok
             run_completion_tokens += c_tok
+            metrics_inc("nova_agent_tokens_total", p_tok + c_tok)
             if reply.finish_reason == "tool_calls" and len(reply.tool_calls) > 0:
                 # Assistant message with the requested tool calls.
                 messages.append(
                     Message(role="assistant", content="", tool_calls=reply.tool_calls_json)
                 )
+                if self.parallel_tools and len(reply.tool_calls) > 1:
+                    # Parallel path: an empty outcome list means the batch
+                    # was not parallelizable (peer/unknown tool) — fall
+                    # back to the sequential loop below.
+                    var outcomes = self._invoke_parallel(
+                        reply.tool_calls, tool_calls_count, trace, turn
+                    )
+                    if len(outcomes) > 0:
+                        for oi in range(len(outcomes)):
+                            messages.append(
+                                Message(
+                                    role="tool",
+                                    content=outcomes[oi].content,
+                                    tool_call_id=outcomes[oi].id,
+                                )
+                            )
+                        trace_span_end(turn_span, "ok")
+                        continue
                 for i in range(len(reply.tool_calls)):
                     var tc = reply.tool_calls[i].copy()
                     var result = self._decide_and_invoke(
@@ -592,11 +902,13 @@ struct Agent(Movable):
                     messages.append(
                         Message(role="tool", content=result, tool_call_id=tc.id)
                     )
+                trace_span_end(turn_span, "ok")
                 continue
 
             var audit = List[AgentTurn]()
             for ai in range(run_audit_start, len(self.audit_log)):
                 audit.append(self.audit_log[ai].copy())
+            trace_span_end(turn_span, "ok")
             return AgentResult(
                 content=reply.content,
                 turns=turn + 1,
@@ -609,6 +921,8 @@ struct Agent(Movable):
                 audit=audit,
             )
 
+        if last_span != "":
+            trace_span_end(last_span, "error")
         raise Error(
             "Agent exceeded max_turns ("
             + String(self.max_turns)
@@ -713,13 +1027,213 @@ struct Agent(Movable):
         self.audit_log.append(entry^)
         return result
 
+    def _invoke_parallel(
+        mut self,
+        calls: List[ToolCall],
+        mut tool_calls_count: Int,
+        mut trace: List[AgentTurn],
+        turn: Int,
+    ) raises -> List[_ParallelOutcome]:
+        """Execute a batch of MCP tool calls concurrently.
+
+        Only MCP tools are parallelized.  When any call in the batch is a
+        ``call_agent`` peer delegation or a name no MCP client exposes,
+        the batch is handed back as an empty list so the caller falls
+        back to the sequential path — those cases keep their sequential
+        semantics (peer polling, unknown-tool errors) unchanged.
+
+        Approval gating and audit/trace bookkeeping mirror
+        :meth:`_decide_and_invoke`: ``reject`` yields the rejection
+        payload without invoking, ``wait`` raises the HITL pause error,
+        and a tool failure aborts the run with the first error.  Every
+        attempt is appended to :attr:`audit_log` exactly like the
+        sequential path.
+
+        The concurrent HTTP work runs in Python threads (Python's
+        ``http.client`` releases the GIL during socket I/O) — the only
+        real concurrency Mojo 1.0 exposes, and the same
+        ``ThreadPoolExecutor`` pattern the multi-agent orchestrator
+        already uses.
+        """
+        # 1) Resolve every call to an MCP endpoint before touching any
+        #    bookkeeping: any miss (peer delegation or unknown tool)
+        #    falls back to the sequential path with zero side effects.
+        var ids = List[String]()
+        var names = List[String]()
+        var args = List[String]()
+        var eps = List[String]()  # "base_url|session_id|timeout_ms"
+        var schemas = List[JsonSchema]()  # output schemas, aligned with ids
+        for i in range(len(calls)):
+            var c = calls[i].copy()
+            if c.name == "call_agent":
+                return List[_ParallelOutcome]()
+            var found = False
+            for ci in range(len(self.clients)):
+                if not self.clients[ci].connected:
+                    self.clients[ci].connect()
+                var tools = self.clients[ci].list_tools()
+                for ti in range(len(tools)):
+                    if tools[ti].name == c.name:
+                        ids.append(c.id)
+                        names.append(c.name)
+                        args.append(c.arguments)
+                        eps.append(
+                            self.clients[ci].base_url
+                            + "|"
+                            + self.clients[ci].session_id
+                            + "|"
+                            + String(self.clients[ci].timeout_ms)
+                        )
+                        schemas.append(tools[ti].output_schema.copy())
+                        found = True
+                        break
+                if found:
+                    break
+            if not found:
+                # Sequential path raises the proper "no client provides
+                # this tool" error; keep that behavior.
+                return List[_ParallelOutcome]()
+
+        # 2) Approval gate, sequentially (cheap, mirrors _decide_and_invoke).
+        var decisions = List[String]()
+        for i in range(len(ids)):
+            decisions.append(
+                String(
+                    self.approval(
+                        PythonObject(names[i]),
+                        PythonObject(args[i]),
+                        PythonObject(ids[i]),
+                    )
+                )
+            )
+
+        var ts = _wall_clock_ms()
+        var approved = List[Int]()
+        for i in range(len(decisions)):
+            if decisions[i] == "wait":
+                var pause = loads("{}")
+                pause.set("name", Value(names[i]))
+                pause.set("arguments", Value(args[i]))
+                pause.set("id", Value(ids[i]))
+                var pause_json = dumps(pause)
+                var paused = AgentTurn(
+                    step=turn + 1,
+                    tool_name=names[i],
+                    tool_args=args[i],
+                    tool_result=pause_json,
+                    ts_ms=ts,
+                    duration_ms=0,
+                    ok=False,
+                    decision="wait",
+                )
+                trace.append(paused.copy())
+                self.audit_log.append(paused^)
+                raise Error(approval_prefix() + pause_json)
+            if decisions[i] == "approve":
+                approved.append(i)
+
+        # 3) Dispatch approved calls concurrently via Python threads.
+        var py_reqs = Python.evaluate("[]")
+        for ai in range(len(approved)):
+            var i = approved[ai]
+            var item = Python.evaluate("lambda a, b, c, d: [a, b, c, d]")(
+                PythonObject(ids[i]),
+                PythonObject(names[i]),
+                PythonObject(args[i]),
+                PythonObject(eps[i]),
+            )
+            _ = py_reqs.append(item)
+        var py_results = _parallel_call_tools(py_reqs, "2024-11-05")
+        # py_results[i] = [id, ok, text, duration_ms] aligned with `approved`.
+
+        # 4) Bookkeeping + outcome assembly (mirrors _decide_and_invoke).
+        var outcomes = List[_ParallelOutcome]()
+        for i in range(len(ids)):
+            if decisions[i] == "reject":
+                var rej = '{"error":"tool call rejected by user"}'
+                var rejected = AgentTurn(
+                    step=turn + 1,
+                    tool_name=names[i],
+                    tool_args=args[i],
+                    tool_result=rej,
+                    ts_ms=ts,
+                    duration_ms=0,
+                    ok=False,
+                    decision="reject",
+                )
+                trace.append(rejected.copy())
+                self.audit_log.append(rejected^)
+                outcomes.append(_ParallelOutcome(id=ids[i], content=rej))
+                continue
+            var pos = -1
+            for ai in range(len(approved)):
+                if approved[ai] == i:
+                    pos = ai
+            var res = Python.evaluate("lambda l, j: l[j]")(py_results, PythonObject(pos))
+            var ok = Int(py=Python.int(Python.evaluate("lambda r: int(r[1])")(res))) != 0
+            var text = String(Python.evaluate("lambda r: r[2]")(res))
+            var dur = Int(py=Python.int(Python.evaluate("lambda r: int(r[3])")(res)))
+            if not ok:
+                var failed = AgentTurn(
+                    step=turn + 1,
+                    tool_name=names[i],
+                    tool_args=args[i],
+                    tool_result='{"error":"tool call failed: ' + text + '"}',
+                    ts_ms=ts,
+                    duration_ms=dur,
+                    ok=False,
+                    decision="approve",
+                )
+                trace.append(failed.copy())
+                self.audit_log.append(failed^)
+                raise Error("tool call failed: " + text)
+            tool_calls_count += 1
+            _register_agent_metrics()
+            metrics_inc("nova_agent_tool_calls_total")
+            metrics_observe(
+                "nova_agent_tool_duration_seconds", Float64(dur) / 1000.0
+            )
+            var content = _validate_tool_output(text, schemas[i].copy())
+            var entry = AgentTurn(
+                step=turn + 1,
+                tool_name=names[i],
+                tool_args=args[i],
+                tool_result=content,
+                ts_ms=ts,
+                duration_ms=dur,
+                ok=True,
+                decision="approve",
+            )
+            trace.append(entry.copy())
+            self.audit_log.append(entry^)
+            outcomes.append(_ParallelOutcome(id=ids[i], content=content))
+        return outcomes^
+
     def _collect_tools_json(mut self) raises -> String:
-        """Build the OpenAI ``tools`` array from every MCP client.
+        """Build the OpenAI ``tools`` array from built-ins + MCP clients.
 
         Each tool becomes ``{"type":"function","function":{name, description,
-        parameters}}`` where ``parameters`` is the MCP ``inputSchema``.
+        parameters}}`` where ``parameters`` is the MCP ``inputSchema`` (or
+        the built-in's JSON-Schema string).
         """
         var arr = loads("[]")
+        # Built-in tools first (only those allowed by the permission ceiling;
+        # a tool above the ceiling is omitted so the LLM never proposes it).
+        if self.builtin_enabled:
+            for spec in builtin_specs():
+                if permission_level(spec.permission) > permission_level(
+                    self.tool_permission
+                ):
+                    continue
+                var fn_obj = loads("{}")
+                fn_obj.set("name", Value(spec.name))
+                fn_obj.set("description", Value(spec.description))
+                var params = loads(spec.parameters_schema)
+                fn_obj.set("parameters", params)
+                var entry = loads("{}")
+                entry.set("type", Value("function"))
+                entry.set("function", fn_obj)
+                arr.append(entry)
         for ci in range(len(self.clients)):
             if not self.clients[ci].connected:
                 self.clients[ci].connect()
@@ -779,7 +1293,72 @@ struct Agent(Movable):
         return dumps(arr)
 
     def _invoke_tool(mut self, name: String, arguments: String) raises -> String:
-        """Route a tool call: ``call_agent`` to a peer, else MCP."""
+        """Route a tool call: built-in → ``call_agent`` peer → MCP.
+
+        Policy gates run first: a blacklisted name, a permission ceiling
+        below the tool's requirement, or a pre-hook refusal all feed a
+        ``[policy]`` error back to the LLM (recorded in the audit log)
+        instead of executing the tool.  Post-hooks may rewrite the result.
+
+        MCP results are validated against the matching tool's declared
+        ``outputSchema`` (see :func:`_validate_tool_output`) before being
+        fed back to the LLM; a mismatch feeds back a schema-error payload
+        instead of raw text so the LLM can self-correct.
+        """
+        _register_agent_metrics()
+        metrics_inc("nova_agent_tool_calls_total")
+        var tool_t0 = _wall_clock_ms()
+        var tool_span = trace_span_start("agent.tool", {"tool": name})
+        var denied = False
+        for d in self.denied_tools:
+            if d == name:
+                denied = True
+                break
+        var refusal = self._run_pre_hooks(name, arguments)
+        if denied:
+            refusal = "tool '" + name + "' is blacklisted"
+        if is_builtin(name):
+            var need_lvl = permission_level(builtin_permission(name))
+            var have_lvl = permission_level(self.tool_permission)
+            if need_lvl > have_lvl:
+                refusal = (
+                    "tool '" + name + "' requires permission level "
+                    + String(need_lvl) + " (agent ceiling " + String(have_lvl) + ")"
+                )
+        if refusal != "":
+            self.audit_log.append(
+                AgentTurn(
+                    step=0,
+                    tool_name=name,
+                    tool_args=arguments,
+                    tool_result=refusal,
+                    ts_ms=_wall_clock_ms(),
+                    duration_ms=0,
+                    ok=False,
+                    decision="rejected",
+                )
+            )
+            metrics_observe(
+                "nova_agent_tool_duration_seconds",
+                Float64(_wall_clock_ms() - tool_t0) / 1000.0,
+            )
+            trace_span_end(tool_span, "error")
+            return "[policy] " + refusal
+        var out = self._invoke_tool_inner(name, arguments)
+        out = self._run_post_hooks(name, arguments, out)
+        metrics_observe(
+            "nova_agent_tool_duration_seconds",
+            Float64(_wall_clock_ms() - tool_t0) / 1000.0,
+        )
+        trace_span_end(tool_span, "ok")
+        return out
+
+    def _invoke_tool_inner(mut self, name: String, arguments: String) raises -> String:
+        """Execute *name* with *arguments* (policy gates already passed)."""
+        # Built-in tools (permission ceiling is enforced by the policy gate
+        # in _invoke_tool; here only execution happens).
+        if is_builtin(name):
+            return invoke_builtin(name, arguments, self.tool_root)
         if name == "call_agent":
             return self._invoke_peer_call(arguments)
         for ci in range(len(self.clients)):
@@ -788,7 +1367,10 @@ struct Agent(Movable):
             var tools = self.clients[ci].list_tools()
             for ti in range(len(tools)):
                 if tools[ti].name == name:
-                    return self.clients[ci].call_tool(name, arguments)
+                    var text = self.clients[ci].call_tool(name, arguments)
+                    return _validate_tool_output(
+                        text, tools[ti].output_schema.copy()
+                    )
         raise Error("No MCP client provides tool '" + name + "'")
 
     def _invoke_peer_call(mut self, arguments: String) raises -> String:
@@ -900,6 +1482,12 @@ struct Agent(Movable):
             stream=stream,
             tools=tools_json,
         )
+        _register_agent_metrics()
+        metrics_inc("nova_agent_llm_calls_total")
+        var llm_t0 = _wall_clock_ms()
+        var llm_span = trace_span_start(
+            "agent.llm", {"model": eff_model, "stream": String(Int(stream))}
+        )
         var primary = OpenAICompatProvider(
             api_key=eff_key,
             base_url=eff_url,
@@ -909,12 +1497,31 @@ struct Agent(Movable):
         )
         try:
             if stream:
-                return _stream_reply(primary, req.copy(), cb)
-            return _LlmReply.from_chat_response(primary.chat(req.copy()))
+                var reply = _stream_reply(primary, req.copy(), cb)
+                metrics_observe(
+                    "nova_agent_llm_duration_seconds",
+                    Float64(_wall_clock_ms() - llm_t0) / 1000.0,
+                )
+                trace_span_end(llm_span, "ok")
+                return reply^
+            var reply2 = _LlmReply.from_chat_response(primary.chat(req.copy()))
+            metrics_observe(
+                "nova_agent_llm_duration_seconds",
+                Float64(_wall_clock_ms() - llm_t0) / 1000.0,
+            )
+            trace_span_end(llm_span, "ok")
+            return reply2^
         except e:
+            metrics_observe(
+                "nova_agent_llm_duration_seconds",
+                Float64(_wall_clock_ms() - llm_t0) / 1000.0,
+            )
             if self.backup_llm_url == "":
+                trace_span_end(llm_span, "error")
                 raise e
             self.fallback_count += 1
+            metrics_inc("nova_agent_fallbacks_total")
+            trace_span_end(llm_span, "error")
             var backup_url = self.backup_llm_url
             var backup = OpenAICompatProvider(
                 api_key=self.backup_api_key,
@@ -923,9 +1530,33 @@ struct Agent(Movable):
                 timeout_ms=self.timeout_ms,
                 env_var=eff_env,
             )
-            if stream:
-                return _stream_reply(backup, req, cb)
-            return _LlmReply.from_chat_response(backup.chat(req))
+            var backup_t0 = _wall_clock_ms()
+            var backup_span = trace_span_start(
+                "agent.llm.fallback", {"model": eff_model}
+            )
+            try:
+                if stream:
+                    var reply3 = _stream_reply(backup, req, cb)
+                    metrics_observe(
+                        "nova_agent_llm_duration_seconds",
+                        Float64(_wall_clock_ms() - backup_t0) / 1000.0,
+                    )
+                    trace_span_end(backup_span, "ok")
+                    return reply3^
+                var reply4 = _LlmReply.from_chat_response(backup.chat(req))
+                metrics_observe(
+                    "nova_agent_llm_duration_seconds",
+                    Float64(_wall_clock_ms() - backup_t0) / 1000.0,
+                )
+                trace_span_end(backup_span, "ok")
+                return reply4^
+            except e2:
+                metrics_observe(
+                    "nova_agent_llm_duration_seconds",
+                    Float64(_wall_clock_ms() - backup_t0) / 1000.0,
+                )
+                trace_span_end(backup_span, "error")
+                raise e2
 
 
 # ══════════════════════════════════════════════════════════════════════════════

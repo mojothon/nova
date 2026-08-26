@@ -37,6 +37,14 @@ from nova.llm.provider import (
     chat_simple_stream,
 )
 
+from nova.llm.structured import (
+    JsonSchema,
+    render_response_format,
+    extract_schema,
+    build_self_correct_message,
+    build_invalid_json_message,
+)
+
 from nova.llm.extra import (
     ChatProvider,
     Fallbackable,
@@ -53,6 +61,8 @@ from nova.llm.extra import (
     CostEntry,
     CostLedger,
     FallbackProvider,
+    StructuredResult,
+    chat_structured,
 )
 
 from nova.llm.max_engine import MaxEngineProvider

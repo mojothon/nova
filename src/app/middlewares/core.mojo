@@ -6,7 +6,9 @@ These are the concrete middleware functions that users register with
 """
 
 from flare.http import Response
+from std.os import getenv
 from std.python import Python, PythonObject
+from std.sys import stderr
 from std.time import perf_counter_ns
 from nova.core.request import NovaRequest
 from nova.core.middleware import Pipeline
@@ -24,21 +26,10 @@ def _init_middleware_caches() raises:
     """Pre‑cache Python objects used in hot‑path middleware functions.
 
     Must be called once at startup (e.g. from ``init_db()`` or
-    ``main()``).  Since Mojo 1.0b2 forbids mutable module‑level
-    ``var``, cached references are stashed as attributes on the
-    ``sys`` Python module.
-
-    Cached objects:
-    * ``sys._nova_stderr`` — unbuffered stderr handle
-    * ``sys._nova_environ`` — ``os.environ`` dict
-    * ``sys._nova_is_none`` — ``lambda o: o is None``
+    ``main()``).  Hot-path helpers (stderr writes, env lookups) are now
+    native Mojo (``std.sys.stderr`` / ``std.os.getenv``); only the DI
+    and metrics lambdas remain Python-backed here.
     """
-    var sys_mod = Python.import_module("sys")
-    sys_mod._nova_stderr = sys_mod.stderr
-    var os_mod = Python.import_module("os")
-    sys_mod._nova_environ = os_mod.environ
-    sys_mod._nova_is_none = Python.evaluate("lambda o: o is None")
-
     # Pre-compile the DI hot-path lambdas so build_scope_dict never
     # recompiles Python code per request.
     di_cache_hotpath()
@@ -47,38 +38,15 @@ def _init_middleware_caches() raises:
     metrics_cache_hotpath()
 
 
-def _get_cached_stderr() raises -> PythonObject:
-    """Return cached stderr handle; fall back to fresh import."""
-    try:
-        return Python.import_module("sys")._nova_stderr
-    except:
-        return Python.import_module("sys").stderr
-
-
-def _get_cached_environ() raises -> PythonObject:
-    """Return cached ``os.environ``; fall back to fresh import."""
-    try:
-        return Python.import_module("sys")._nova_environ
-    except:
-        return Python.import_module("os").environ
-
-
-def _get_cached_is_none() raises -> PythonObject:
-    """Return cached ``lambda o: o is None``; fall back to fresh eval."""
-    try:
-        return Python.import_module("sys")._nova_is_none
-    except:
-        return Python.evaluate("lambda o: o is None")
-
-
 def _stderr(msg: String) raises:
-    """Write to stderr — unbuffered diagnostic logging.
+    """Write to stderr — native unbuffered ``std.sys.stderr``.
 
-    Explicitly flushes after each write so diagnostic messages survive
-    process termination when stderr is redirected to a file.
+    The native stderr ``FileDescriptor`` is unbuffered (writes reach
+    the fd immediately), matching the previous explicit-flush
+    semantics of the Python handle it replaces.
     """
-    _ = _get_cached_stderr().write(msg)
-    _ = _get_cached_stderr().flush()
+    var err = stderr
+    err.write(msg)
 
 
 def _json_err(msg: String, status: Int) raises -> Response:
@@ -89,18 +57,14 @@ def _json_err(msg: String, status: Int) raises -> Response:
 
 
 def _jwt_secret() raises -> String:
-    """Read ``JWT_SECRET`` from environment.
+    """Read ``JWT_SECRET`` from environment via native ``std.os.getenv``.
 
-    Falls back to a dev default if the variable is not set.
-    Uses cached ``os.environ`` to avoid repeated Python imports.
+    Falls back to a dev default if the variable is not set or empty.
     """
-    try:
-        var env = _get_cached_environ()
-        if Python.evaluate("lambda d: 'JWT_SECRET' in d")(env):
-            return String(env["JWT_SECRET"])
+    var v = getenv("JWT_SECRET", "nova-dev-secret-change-in-production")
+    if v.byte_length() == 0:
         return "nova-dev-secret-change-in-production"
-    except:
-        return "nova-dev-secret-change-in-production"
+    return v
 
 
 def _is_public_path(url: String) -> Bool:
@@ -470,11 +434,7 @@ def _slice_from(s: String, start: Int) -> String:
     var n = s.byte_length()
     if start >= n:
         return ""
-    var out = String(capacity=n - start)
-    var p = s.unsafe_ptr()
-    for i in range(start, n):
-        out += chr(Int(p[unsafe_offset=i]))
-    return out^
+    return String(unsafe_from_utf8=s.as_bytes()[start:])
 
 
 def _jwt_verify_claims(secret: String, token: String) raises -> PythonObject:
@@ -530,11 +490,7 @@ def require_role(req: NovaRequest, allowed: String) raises -> Bool:
 
 
 def _slice_at(s: String, start: Int, end: Int) -> String:
-    """Return ``s[start:end]`` as a new String."""
+    """Return ``s[start:end]`` as a new String (byte-exact UTF-8)."""
     if start >= end:
         return ""
-    var out = String(capacity=end - start)
-    var p = s.unsafe_ptr()
-    for i in range(start, end):
-        out += chr(Int(p[i]))
-    return out^
+    return String(unsafe_from_utf8=s.as_bytes()[start:end])

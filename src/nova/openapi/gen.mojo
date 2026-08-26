@@ -75,23 +75,35 @@ struct RouteDesc(Movable):
 
 
 def _js(s: String) -> String:
-    """Emit a JSON string literal (with escaping)."""
+    """Emit a JSON string literal (with escaping, byte-exact UTF-8)."""
     var out = String('"')
-    var p = s.unsafe_ptr()
-    for i in range(s.byte_length()):
-        var c = UInt8(Int(p[unsafe_offset=i]))
+    var n = s.byte_length()
+    var b = s.as_bytes()
+    var run_start = 0
+    for i in range(n):
+        var c = b[i]
         if c == UInt8(ord('"')):
+            out += s[byte=run_start:i]
             out += '\\"'
+            run_start = i + 1
         elif c == UInt8(ord("\\")):
+            out += s[byte=run_start:i]
             out += "\\\\"
+            run_start = i + 1
         elif c == UInt8(ord("\n")):
+            out += s[byte=run_start:i]
             out += "\\n"
+            run_start = i + 1
         elif c == UInt8(ord("\r")):
+            out += s[byte=run_start:i]
             out += "\\r"
+            run_start = i + 1
         elif c == UInt8(ord("\t")):
+            out += s[byte=run_start:i]
             out += "\\t"
-        else:
-            out += chr(Int(c))
+            run_start = i + 1
+    if run_start < n:
+        out += s[byte=run_start:n]
     out += '"'
     return out^
 

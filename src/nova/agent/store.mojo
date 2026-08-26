@@ -106,6 +106,15 @@ struct AgentPersistence(Movable):
             "created_at TEXT NOT NULL,"
             "updated_at TEXT NOT NULL)"
         )
+        _ = self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS agent_sessions ("
+            "session_id TEXT PRIMARY KEY,"
+            "title TEXT NOT NULL DEFAULT '',"
+            "messages TEXT NOT NULL,"
+            "token_budget INTEGER NOT NULL DEFAULT 0,"
+            "created_at TEXT NOT NULL,"
+            "updated_at TEXT NOT NULL)"
+        )
 
     def close(mut self) raises:
         """Close the underlying SQLite connection."""
@@ -459,3 +468,81 @@ def persist_list_pipeline_runs(
         "'status': r[3], 'output': r[4], 'error': r[5],"
         "'created_at': r[6], 'updated_at': r[7]} for r in rs]"
     )(rows)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Sessions (multi-turn history + compaction)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def persist_save_session(
+    conn: PythonObject,
+    session_id: String,
+    title: String,
+    messages: String,
+    token_budget: Int,
+    created_at: String,
+) raises:
+    """Upsert one agent session (full message history as JSON text)."""
+    var now = _now_iso()
+    var sql = (
+        "INSERT INTO agent_sessions (session_id, title, messages, "
+        "token_budget, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(session_id) DO UPDATE SET title = excluded.title, "
+        "messages = excluded.messages, token_budget = excluded.token_budget, "
+        "updated_at = excluded.updated_at"
+    )
+    var params = Python.list()
+    params.append(PythonObject(session_id))
+    params.append(PythonObject(title))
+    params.append(PythonObject(messages))
+    params.append(PythonObject(String(token_budget)))
+    params.append(PythonObject(created_at))
+    params.append(PythonObject(now))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
+
+
+def persist_load_session(
+    conn: PythonObject, session_id: String
+) raises -> PythonObject:
+    """Return one session as a dict, or Python None if unknown."""
+    var sql = (
+        "SELECT session_id, title, messages, token_budget, created_at, "
+        "updated_at FROM agent_sessions WHERE session_id = ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(session_id))
+    var cursor = conn.execute(sql, _params(params))
+    var row = cursor.fetchone()
+    return Python.evaluate(
+        "lambda r: None if r is None else {"
+        "'session_id': r[0], 'title': r[1], 'messages': r[2],"
+        "'token_budget': r[3], 'created_at': r[4], 'updated_at': r[5]}"
+    )(row)
+
+
+def persist_list_sessions(conn: PythonObject, limit: Int) raises -> PythonObject:
+    """Return up to *limit* sessions, newest first, as a list of dicts."""
+    var sql = (
+        "SELECT session_id, title, messages, token_budget, created_at, "
+        "updated_at FROM agent_sessions ORDER BY updated_at DESC LIMIT ?"
+    )
+    var params = Python.list()
+    params.append(PythonObject(String(limit)))
+    var cursor = conn.execute(sql, _params(params))
+    var rows = cursor.fetchall()
+    return Python.evaluate(
+        "lambda rs: [{'session_id': r[0], 'title': r[1], 'messages': r[2],"
+        "'token_budget': r[3], 'created_at': r[4], 'updated_at': r[5]} "
+        "for r in rs]"
+    )(rows)
+
+
+def persist_delete_session(conn: PythonObject, session_id: String) raises:
+    """Delete one session row (idempotent)."""
+    var sql = "DELETE FROM agent_sessions WHERE session_id = ?"
+    var params = Python.list()
+    params.append(PythonObject(session_id))
+    var cursor = conn.execute(sql, _params(params))
+    _ = cursor
