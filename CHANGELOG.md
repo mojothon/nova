@@ -8,6 +8,10 @@
 
 ### Fixed
 
+## [0.6.0] - 2026-08-26 — Agent 栈 P0/P1/P2 全线闭环
+
+### Fixed
+
 - **中文请求体被替换为 `?`**（`nova.core.request.NovaRequest.body_text`）：此前把非 ASCII 字节逐字节替换为 `?`（"ASCII-safe"），任何含中文/emoji 的 JSON 请求体必然损坏。现在 NUL 才替换为 `?`，其余字节（含多字节 UTF-8 序列）整段复制（`String(unsafe_from_utf8=Span[UInt8, _](bytes))`），JSON 请求体 UTF-8 字节精确。
 - **错误响应 JSON 双重编码**（`nova.core.exception._format_error_json`）：detail 转义改用字节区间复制，多字节 UTF-8 不再逐字节 `chr()` 重编码（em dash 之前输出 `C3 A2 C3 80 C3 94`，现为干净的 `E2 80 94`）。
 - **`jwt._slice` / `jwt._b64url_to_string` / `core._slice_from` / `core._slice_at` 双重编码**：改为 `String(unsafe_from_utf8=...)` 整段字节复制；`agent.http._bytes_to_str` / `testing.client._bytes_to_string` / `openapi.gen._js` 同样修复。
@@ -33,6 +37,10 @@
 - **会话持久化与 token 压缩**（P2 #11，新增 `src/nova/agent/session.mojo` + `store.mojo` 扩展）：`AgentSession`（OpenAI 风格消息列表 + token 预算）—— `add_user/assistant/system`、`messages_json()` / `from_json()`、`estimate_tokens()`（复用 `nova.llm.extra`）、`over_budget()`、`compact()`（超预算时保留 system + 最近 `keep_recent` 条，中间消息折叠为单行 `[compacted N messages]` system 摘要，FireClaw `/compact` 同思路本地实现、零额外 LLM 往返）；store 新增 `agent_sessions` 表 + `persist_save/load/list/delete_session`（UPSERT）。测试：新增 `tests/test_agent_session.mojo`。
 - **Python Agent SDK**（P2 #12，新增 `packages/nova_sdk/`）：零依赖（stdlib urllib）HTTP 客户端 `NovaAgent` —— `run()` / `run_raw()` / `run_stream()`（SSE 帧过滤）/ `approve()` / `reject()` / `approval_status()` / `list_tasks()` / `get_task()` / `stream_events()`；非 2xx 抛 `NovaAgentError(status, body)`，逐请求 timeout，可选 Bearer。README 含端点对照表。
 - **Mojo 1.0.0 稳定版定位**（P2 #13，README）：对外定位明确为"Mojo 1.0.0 稳定 API 上最完整的 agent + web 一体化框架"——编译器 Apache 2.0 开源、Python interop ~12x、interior origins 防悬垂对长驻 agent 友好；对比 bellows b2 仍在迁移窗口内，Nova 独享 1.0.0 final 生态身位。
+
+### Changed
+
+- **发布 0.6.0**：`VERSION` 与 `pixi.toml` / `src/recipe.yaml` 同步 bump 至 0.6.0；recipe 依赖 `json` 收紧为 `>= 0.1.1,<0.2`（UTF-8 字节精确）。CLI Runner 的 shell 命令改走 libc `system(3)`（FFI，去 Python hop）。
 
 ## [0.5.5] - 2026-08-24 — 流式 SSE 帧格式精简
 
