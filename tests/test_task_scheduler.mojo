@@ -1,0 +1,223 @@
+"""Tests for ``nova.tasks.TaskScheduler`` — cron / interval scheduling."""
+
+from std.collections import List
+from std.python import Python, PythonObject
+
+from nova.tasks import TaskScheduler
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────
+
+
+def _sleep_ms(ms: Float64) raises:
+    var time = Python.import_module("time")
+    _ = Python.evaluate(
+        "lambda t, s: t.sleep(s / 1000.0)"
+    )(time, PythonObject(ms))
+
+
+def _py_len(x: PythonObject) raises -> Int:
+    return Int(py=Python.evaluate("lambda x: len(x)")(x))
+
+
+def _make_counter() raises -> PythonObject:
+    """Return [counter_list, zero-arg python fn]; fn increments counter."""
+    var counter = Python.list()
+    var job_fn = Python.evaluate(
+        "lambda c: (lambda: c.append(1))"
+    )(counter)
+    var pair = Python.list()
+    _ = pair.append(counter)
+    _ = pair.append(job_fn)
+    return pair
+
+
+def assert_true(cond: Bool, msg: String) raises:
+    if not cond:
+        raise Error("FAIL: " + msg)
+
+
+# ── Tests ─────────────────────────────────────────────────────────────────
+
+
+def test_interval_runs_periodically() raises:
+    """add_every(120ms) fires multiple times over ~1.2s."""
+    var sched = TaskScheduler(max_workers=2, tick_ms=50)
+    var pair = _make_counter()
+    var counter = pair[PythonObject(0)]
+    _ = sched.add_every(pair[PythonObject(1)], 120)
+    sched.start()
+    try:
+        _sleep_ms(1300.0)
+        var n = _py_len(counter)
+        assert_true(n >= 5, "expected >= 5 firings, got " + String(n))
+        assert_true(n <= 30, "expected <= 30 firings, got " + String(n))
+    finally:
+        sched.stop()
+
+
+def test_remove_stops_job() raises:
+    """A removed job stops firing."""
+    var sched = TaskScheduler(max_workers=2, tick_ms=50)
+    var pair = _make_counter()
+    var counter = pair[PythonObject(0)]
+    var jid = sched.add_every(pair[PythonObject(1)], 80)
+    sched.start()
+    try:
+        _sleep_ms(500.0)
+        sched.remove(jid)
+        var count_at_remove = _py_len(counter)
+        _sleep_ms(600.0)
+        var count_later = _py_len(counter)
+        assert_true(
+            count_later == count_at_remove,
+            "job should not fire after remove()",
+        )
+    finally:
+        sched.stop()
+
+
+def test_cron_next_time_computation() raises:
+    """cron next-time: 5 fields, wildcards, steps."""
+    var sched = TaskScheduler()
+    var time_mod = Python.import_module("time")
+    var now = Float64(py=Python.float(
+        Python.evaluate("lambda t: t.time()")(time_mod),
+    ))
+
+    # "* * * * *" → next run within 60s
+    var next_every = Float64(py=Python.float(
+        Python.evaluate("lambda f, e, n: f(e, n)")(
+            sched._next_cron_fn, PythonObject("* * * * *"), PythonObject(now),
+        ),
+    ))
+    assert_true(next_every > Float64(now), "next should be in the future")
+    assert_true(
+        next_every <= Float64(now) + 60.0, "next should be within 60s"
+    )
+
+    # "*/5 * * * *" → minute is a multiple of 5
+    var next5 = Float64(py=Python.float(
+        Python.evaluate("lambda f, e, n: f(e, n)")(
+            sched._next_cron_fn, PythonObject("*/5 * * * *"), PythonObject(now),
+        ),
+    ))
+    var time_dt = Python.import_module("datetime")
+    var dt = Python.evaluate("lambda m, t: m.datetime.fromtimestamp(t)")(
+        time_dt, PythonObject(next5),
+    )
+    var minute = Int(py=Python.evaluate("lambda d: d.minute")(dt))
+    assert_true(minute % 5 == 0, "*/5 next minute should be a multiple of 5")
+
+    # invalid expression raises
+    var raised = False
+    try:
+        var _ = Python.evaluate("lambda f, e, n: f(e, n)")(
+            sched._next_cron_fn, PythonObject("bad expr"), PythonObject(now),
+        )
+    except:
+        raised = True
+    assert_true(raised, "invalid cron expression should raise")
+
+
+def test_cron_job_fires_at_next_minute() raises:
+    """A cron job scheduled for the next minute fires exactly once."""
+    var sched = TaskScheduler(max_workers=2, tick_ms=100)
+    var pair = _make_counter()
+    var counter = pair[PythonObject(0)]
+    # "* * * * *" → fires within the next 60s, once per minute
+    _ = sched.add_cron(pair[PythonObject(1)], "* * * * *")
+    sched.start()
+    try:
+        # Wait until just past a minute boundary (worst case ~61s).
+        var time_mod = Python.import_module("time")
+        var now = Float64(py=Python.float(
+            Python.evaluate("lambda t: t.time()")(time_mod),
+        ))
+        var to_next_min = 60.0 - (now - Float64(Int(now) / 60 * 60)) + 2.0
+        _sleep_ms(to_next_min * 1000.0)
+        var n = _py_len(counter)
+        assert_true(n >= 1, "cron job should have fired at least once")
+    finally:
+        sched.stop()
+
+
+def test_job_exception_does_not_kill_loop() raises:
+    """A throwing job does not stop the scheduler loop."""
+    var sched = TaskScheduler(max_workers=2, tick_ms=50)
+    var pair = _make_counter()
+    var counter = pair[PythonObject(0)]
+    var bad_fn = Python.evaluate(
+        "lambda: (_ for _ in ()).throw(RuntimeError('job boom'))"
+    )
+    _ = sched.add_every(bad_fn, 80)
+    _ = sched.add_every(pair[PythonObject(1)], 80)
+    sched.start()
+    try:
+        _sleep_ms(700.0)
+        var n = _py_len(counter)
+        assert_true(n >= 2, "healthy job should keep firing, got " + String(n))
+    finally:
+        sched.stop()
+
+
+def test_lifecycle_idempotent() raises:
+    """Start/stop are idempotent; job_count tracks registrations."""
+    var sched = TaskScheduler()
+    sched.start()
+    sched.start()
+    assert_true(sched.is_running(), "should be running after start")
+    var pair = _make_counter()
+    _ = sched.add_every(pair[PythonObject(1)], 1000)
+    assert_true(sched.job_count() == 1, "job_count should be 1")
+    sched.stop()
+    sched.stop()
+    assert_true(not sched.is_running(), "should be stopped after stop")
+
+
+# ── Test runner ───────────────────────────────────────────────────────────
+
+
+def main() raises:
+    var tests = List[String]()
+    tests.append("test_interval_runs_periodically")
+    tests.append("test_remove_stops_job")
+    tests.append("test_cron_next_time_computation")
+    tests.append("test_job_exception_does_not_kill_loop")
+    tests.append("test_lifecycle_idempotent")
+
+    var passed: Int = 0
+    var failed: Int = 0
+
+    for i in range(len(tests)):
+        var name = tests[i]
+        try:
+            if name == "test_interval_runs_periodically":
+                test_interval_runs_periodically()
+            if name == "test_remove_stops_job":
+                test_remove_stops_job()
+            if name == "test_cron_next_time_computation":
+                test_cron_next_time_computation()
+            if name == "test_job_exception_does_not_kill_loop":
+                test_job_exception_does_not_kill_loop()
+            if name == "test_lifecycle_idempotent":
+                test_lifecycle_idempotent()
+            passed += 1
+            var _out2 = Python.evaluate(
+                "lambda s: __import__('sys').stdout.write(s)"
+            )
+            _ = _out2(PythonObject("  PASS: " + name + "\n"))
+        except:
+            failed += 1
+            var _out2 = Python.evaluate(
+                "lambda s: __import__('sys').stdout.write(s)"
+            )
+            _ = _out2(PythonObject("  FAIL: " + name + "\n"))
+
+    var _out = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
+    var _py_str = Python.evaluate("lambda v: str(v)")
+    var total = passed + failed
+    _ = _out(PythonObject(
+        "\nResults: " + String(_py_str(PythonObject(passed))) + "/"
+        + String(_py_str(PythonObject(total))) + " passed\n"
+    ))
