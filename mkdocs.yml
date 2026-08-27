@@ -58,6 +58,7 @@ nav:
     - 依赖注入: di.md
     - 测试客户端: testing.md
     - 安全套件: security.md
+    - 生产工具箱: production-toolkit.md
   - 可观测性: observability.md
   - AI Agent 栈: ai-stack.md
   - 数据库 ORM:

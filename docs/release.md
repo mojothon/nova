@@ -31,7 +31,7 @@ Nova 的发布渠道形态：
 ## 发布就绪检查清单
 
 - [ ] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目。
-- [ ] 全量测试通过：`pixi run test`（57 sections；外部依赖测试优雅 SKIP 不影响发布）。
+- [ ] 全量测试通过：`pixi run test`（63 sections；外部依赖测试优雅 SKIP 不影响发布）。
 - [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova` 编译无警告，src + tests lint 为 0。
 - [ ] 新功能文档已注册到 `mkdocs.yml` 导航。
 - [ ] README 徽章 / 版本段与 `VERSION` 一致。
@@ -50,6 +50,46 @@ Nova 的发布渠道形态：
 ## 回滚策略
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 0.7.0 Release Notes（归档）
+
+**2026-08-27 发布 0.7.0**——生产缺口闭环：并发/总线/调度 + 生态桥。
+
+本次发布依据 `research_report_nova_gap_analysis.md`（nova 与 Sweet-Framework / bellows / mojo-http / FireClaw / mojo-template / floki 六参考项目差距分析）落地全部 P0/P1 缺口：
+
+新增：
+
+- 阻塞 handler 线程池隔离（`nova.concurrent.run_blocking`，基于 Flare `block_in_pool`）：阻塞 syscall（DB、磁盘、同步上游）移出反应器线程，进程级并发上限与 Flare 池共享。
+- 跨 worker 广播事件总线（`nova.events.CrossProcessBus`，loopback UDP 组播）：多 worker（`--workers N`）模式下事件/WS 房间/SSE 信号跨进程扇出，at-most-once。
+- Cron / 定时间隔调度器（`nova.tasks.TaskScheduler`）：`add_every` 固定间隔 + `add_cron` 五段 cron（`*`/`*/n`/`a,b`/`a-b`/`a-b/n`），daemon 线程 tick + 线程池执行。
+- SSE Last-Event-ID 断点续传（`nova.http.sse`）：`sse_event_with_id` / `sse_resume_id` / `SseReplayBuffer`（256 有界 FIFO），`Last-Event-ID` 头进入请求透传白名单。
+- WSGI/ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）：PEP 3333 + ASGI 3.0，把 Python 存量应用挂进 Nova 路由并桥回 `flare.Response`。
+- 纯 Mojo SQLite FFI 驱动（`nova.orm.SQLiteFFIDriver`）：零 Python 依赖直连 libsqlite3，`executemany` 快速路径 10k 行 ~14.9ms；JIT 无法解析 libsqlite3 符号，须 `mojo build -Xlinker -lsqlite3`。
+
+流程：
+
+- 全量测试 63 sections 全绿（69 passed / 0 failed / 0 skipped）；`mojo precompile src/nova/` 与 `mojo build -I src src/main.mojo` 零警告；SSE 订阅生命周期修复（Mojo 1.0 move 误杀订阅，refcount 门控析构）。
+
+兼容性：
+
+- 0.x 阶段 MINOR 可含不兼容变更；本版本无已知破坏性变更，六项均为纯增量新增能力（SSE 续传/网关/SQLite FFI 为可选接入）。
+
+## 0.6.0 Release Notes（归档）
+
+**2026-08-26 发布 0.6.0**——Agent 栈 P0/P1/P2 全线闭环。
+
+新增：
+
+- Agent 栈：SSE 流式输出 + HITL 人工审批（`nova.agent.AgentEventSource`）、Agent 会话持久化（`AgentSession` + `agent_sessions` 表）、内置工具集（`read_file`/`write_file`/`glob`/`grep`/`bash`/`web_fetch`）、三层权限模型（`ToolPermission` + 黑名单 + hooks）、Agent 流水线、多智能体编排、MCP 流式传输与 OAuth PKCE + 限流、A2A 流式传输、Python Agent SDK（`packages/nova_sdk/`）。
+- 全链路 UTF-8 字节精确修复；CLI Runner shell 命令走 libc `system(3)`；Mojo 1.0.0 稳定版定位。
+
+流程：
+
+- 0.5.0 → 0.6.0 迁移指南已归档（0.5.5 起 SSE 帧格式为行为变更）。
+
+兼容性：
+
+- 无破坏性变更，均为新增能力。
 
 ## 0.5.0 Release Notes（归档）
 

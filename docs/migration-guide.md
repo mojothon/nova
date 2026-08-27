@@ -15,6 +15,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.3.x → 0.4.x | 治理基线:版本号、CI、Docker 资产 | 无(新增版本管理约定) |
 | 0.4.x → 0.5.x | 分发模式变化(预编译 mojoc);新增 OTLP / AsyncEngine | 无破坏性变更,建议核对编译方式 |
 | 0.5.x → 0.6.x | Agent 栈 P0/P1/P2 闭环 + 全链路 UTF-8 修复 | 0.5.5 起 SSE 帧格式为行为变更(见下方);其余无破坏性变更 |
+| 0.6.x → 0.7.x | 生产缺口闭环(纯增量,六项新增能力) | 无破坏性变更;SSE 续传/网关/SQLite FFI 为可选接入 |
 
 ## 二、升级步骤
 
@@ -25,6 +26,10 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 5. 确认版本号单一来源:根目录 `VERSION` 文件与 `pixi.toml` 的 `version` 字段保持一致。
 
 ## 三、已知变更(按版本)
+
+### 0.7.0
+
+- **生产缺口闭环**(2026-08-27,全部为纯增量,无破坏性变更):①`nova.concurrent.run_blocking` 阻塞 handler 线程池隔离(基于 Flare `block_in_pool`,`MAX_BLOCKING_POOL` 共享上限);②`nova.events.CrossProcessBus` 跨 worker UDP 组播事件广播(at-most-once,适用于 WS 房间/SSE tick/缓存失效信号);③`nova.tasks.TaskScheduler` Cron/定时间隔调度(`add_every`/`add_cron`,五段 cron,内部 `ThreadPoolExecutor`);④`nova.http.sse` SSE 断点续传(`sse_event_with_id`/`sse_resume_id`/`SseReplayBuffer`,`Last-Event-ID` 头已加入请求透传白名单);⑤`nova.gateway.WSGIApp`/`ASGIApp` 网关桥(PEP 3333 + ASGI 3.0,桥回 `flare.Response`);⑥`nova.orm.SQLiteFFIDriver` 纯 Mojo SQLite FFI 驱动(零 Python 依赖,`executemany` 零 Python 调用快速路径,10k 行 14.9ms;JIT 无法解析 libsqlite3 符号,须 `mojo build -Xlinker -lsqlite3`)。
 
 ### 0.6.0
 

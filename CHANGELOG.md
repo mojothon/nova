@@ -4,9 +4,20 @@
 
 版本号单一来源：根目录 `VERSION` 文件；`pixi.toml` 中的 `version` 字段与之同步。
 
-## [Unreleased]
+## [0.7.0] - 2026-08-27 — 生产缺口闭环：并发/总线/调度 + 生态桥
 
-### Fixed
+### Added
+
+- **阻塞 handler 线程池隔离**（P0-1，新增 `src/nova/concurrent.mojo`，导出 `nova.concurrent.run_blocking`）：Nova 反应器每 worker 单线程，handler 内任何阻塞 syscall（DB 查询、磁盘 I/O、同步上游请求）会冻结该 worker 全部连接。`run_blocking[T](lambda)` 基于 Flare `block_in_pool` 把阻塞调用移到新 pthread，与池内其他调用并行执行；进程级并发上限（`MAX_BLOCKING_POOL`）与 Flare 池共享，防止 fan-out 线程爆炸；配套 `Cancel` / `CancelCell`（`Cancel.never()` 预取消语义）。测试：新增 `tests/test_concurrent.mojo`（6 用例，run_tests.sh 节 58）。
+- **跨 worker 广播事件总线**（P0-2，新增 `src/nova/events/bus.mojo`，导出 `nova.events.CrossProcessBus`）：多 worker 模式（`nova run --workers N`）下每个 worker 是独立进程，`EventBus` 事件只在本进程内派发。`CrossProcessBus` 以 loopback UDP 组播通道补齐跨进程扇出——所有 worker 同端口加入同组播组，`publish()` 广播到全部 worker（组播无需单接收者仲裁）；后台收包线程以与 `EventBus` 相同的 glob 语义（`"user.*"`）派发到本地 handler 表；有损设计（at-most-once），适用于 WS 房间成员、SSE tick、缓存失效等信号。测试：新增 `tests/test_event_bus_cross_process.mojo`（6 用例，run_tests.sh 节 59）。
+- **Cron / 定时间隔调度器**（P0-3，新增 `src/nova/tasks/scheduler.mojo`，导出 `nova.tasks.TaskScheduler`）：`add_every(fn, interval_ms)` 固定间隔 + `add_cron(fn, "*/15 * * * *")` 五段 cron（每字段支持 `*`、`*/n`、`a,b`、`a-b`、`a-b/n`）；`start()` 起 Python daemon 线程按 tick 检查到期任务，提交到内部 `ThreadPoolExecutor`；handler 抛异常只丢该 tick 不杀循环，cron 前瞻上限 5 年。测试：新增 `tests/test_task_scheduler.mojo`（5 用例，run_tests.sh 节 60）。
+- **SSE Last-Event-ID 断点续传**（P1-1，`src/nova/http/sse.mojo` + `src/nova/core/request.mojo`）：`sse_event_with_id(id, payload)` 产出带 `id:` 行的 SSE 帧；`sse_resume_id(req)` 优先读 `Last-Event-ID` 头、回落 `lastEventId` 查询参数；`SseReplayBuffer`（默认容量 256 的有界 FIFO）`replay_after(last_id, ch)` 按事件 id 重放断点之后帧、未知 id 全量补发、空 id 不重放。`NovaRequest` 透传白名单新增 `Last-Event-ID` 头。测试：新增 `tests/test_sse_replay.mojo`（9 用例，run_tests.sh 节 61）。
+- **WSGI/ASGI 网关**（P1-2，新增 `src/nova/gateway.mojo`，导出 `nova.gateway.WSGIApp` / `ASGIApp`）：把现成 Python WSGI/ASGI 应用挂进 Nova 路由——`WSGIApp(app)` 按 PEP 3333 构建 environ（`wsgi.input`=BytesIO、`HTTP_*` 映射、`CONTENT_TYPE`/`CONTENT_LENGTH` 特判），收集 start_response status/headers 并拼接 body；`ASGIApp(app)` 按 ASGI 3.0 构建 scope、`receive()` 返回单 `http.request`、`asyncio.run()` 驱动协程后重组 `http.response.start` + `http.response.body`；统一桥回 `flare.Response`。测试：新增 `tests/test_gateway_wsgi_asgi.mojo`（10 用例，run_tests.sh 节 62）。
+- **纯 Mojo SQLite FFI 驱动**（P1-3，新增 `src/nova/orm/sqlite_ffi.mojo`，导出 `nova.orm.SQLiteFFIDriver`）：零 Python 依赖直连 libsqlite3——`sqlite3_open/prepare/step/column_*` FFI，WAL + foreign_keys PRAGMA；`executemany` 走 ctypes 一次性序列化 + 纯 Mojo 绑定循环（每值类型独立压缩数组游标，修复行主序索引错位导致的 `bindText`/`strlen` 段错误），10k 行批插 FFI 14.9ms vs Python sqlite3 4.9ms（此前 Python 逐参数 interop 1203ms，提速约 80 倍）；类型覆盖 int64/float/text(UTF-8)/blob/null，事务与错误路径齐全。注意：JIT 无法解析 libsqlite3 符号，需 `mojo build -Xlinker -lsqlite3`。测试：新增 `tests/test_sqlite_ffi.mojo`（23 用例，run_tests.sh 节 63）。
+
+### Changed
+
+- **发布 0.7.0**：`VERSION` 与 `pixi.toml` / `src/recipe.yaml` 同步 bump 至 0.7.0；`tests/run_tests.sh` 新增节 58-63（阻塞池 / 跨进程总线 / 调度器 / SSE 续传 / 网关 / SQLite FFI），63 节全量。
 
 ## [0.6.0] - 2026-08-26 — Agent 栈 P0/P1/P2 全线闭环
 
