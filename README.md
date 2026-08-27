@@ -47,6 +47,7 @@
 - 🕸️ **实时与扩展 (Realtime & Extensions)**: WebSocket 房间（单/多核）、纯 Mojo 递归下降 GraphQL 引擎、DI 容器、事件总线、后台任务、OpenAPI 派生。
 - 🧩 **SSE 超媒体 (Datastar)**: `nova.datastar` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` 事件（复用 SSE 续传与 `SseChannel`），一行代码把服务端渲染片段/信号推送进页面。
 - 🥇 **Redis 任务队列 (Task Queue)**: 纯 Mojo RESP 客户端（libc socket FFI，零 Python 热路径）+ `TaskBroker`/`QueueWorker`，LPUSH/BRPOP 实现跨进程/多 worker 分布式队列，失败自动重试、超限进死信队列（DLQ），含 pending/dlq_size/peek_dlq/flush 运维 API。
+- 🔬 **DevTools 运行时自省 (DevTools)**: `DevTools.register_routes(app)` 一行挂载 `/__nova__/*` JSON 端点（status / routes / requests / orm / middleware 耗时聚合），`dev.install()` 请求日志中间件自动记录 method/path/status/duration 与中间件时间线（`set_max_logs` 裁剪），供外部 UI/调试工具消费。
 - 🐍 **无缝 Python 生态 (Python Interop)**: 零成本调用 Python 标准库与第三方包（sqlite3 / asyncpg / MAX Engine），`nova.llm` 提供 MAX Engine 推理集成（CPU 实测端到端可用）。
 - 🛠️ **企业级工程化 (Enterprise Ready)**: MVC 风格路由组、会话管理、依赖注入；CI 双层性能门禁 + 全库零警告门禁，保证回归安全。
 
@@ -99,6 +100,7 @@ nova/
 ├── observability/ metrics、health、NDJSON 结构化日志（W3C trace）、OTLP/HTTP 导出
 ├── security/      JWT、bcrypt 风格、CSRF、SecurityHeaders
 ├── cache/         ETag + 304、ResponseCache + Redis 分布式后端
+├── devtools/      /__nova__/* JSON 端点（routes/requests/orm/middleware）+ 请求日志中间件
 ├── orm/           同步 ORM（SQLite/PG/MySQL、连接池、关系、Migration v2）+ 异步 AsyncEngine
 ├── serialization/ 原生序列化 ·  di/ DI 容器 ·  tasks/ 后台任务 + Redis 队列/DLQ ·  events/ 事件总线
 ├── graphql/       纯 Mojo 递归下降引擎 ·  ws/ WebSocket 房间

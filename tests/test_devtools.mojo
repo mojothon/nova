@@ -3,6 +3,13 @@
 # middleware timeline, and status API.
 
 from std.python import Python, PythonObject
+
+from flare.http import Response
+
+from nova.app import Nova
+from nova.core.request import NovaRequest
+from nova.http.responses import text, json
+from nova.testing.client import TestClient, body_text
 from nova.devtools import (
     DevTools,
     RouteInfo,
@@ -266,6 +273,133 @@ def test_devtools_set_max_logs() raises:
     print("[OK] test_devtools_set_max_logs passed")
 
 
+# ── Tests: HTTP mounting (register_routes / install) ────────────────
+
+
+def _reset_devtools() raises:
+    """Remove the sys._nova_devtools slot between tests for isolation."""
+    var sys_mod = Python.import_module("sys")
+    var _has = Python.evaluate("lambda m: hasattr(m, '_nova_devtools')")
+    var _del = Python.evaluate("lambda m: delattr(m, '_nova_devtools')")
+    if Int(py=Python.int(_has(sys_mod))) == 1:
+        _del(sys_mod)
+
+
+def _body_has(resp: Response, needle: String) raises -> Bool:
+    return body_text(resp).find(needle) != -1
+
+
+def h_mount_hello(req: NovaRequest) raises -> Response:
+    return text("hello from devtools")
+
+
+def h_mount_ping(req: NovaRequest) raises -> Response:
+    return json('{"pong":true}')
+
+
+def test_mount_register_routes() raises:
+    _reset_devtools()
+    var app = Nova()
+    app.get("/hello", h_mount_hello)
+    var dev = DevTools()
+    dev.add_route("GET", "/hello", "h_mount_hello", "greeting")
+    dev.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var r_status = client.get("/__nova__/status")
+    _assert_true(r_status.status == 200, "status endpoint returns 200")
+    var status_body = body_text(r_status)
+    _assert_true(status_body.find("routes_count") != -1, "status reports routes_count")
+    _assert_true(status_body.find("orm_profiling_active") != -1, "status reports orm_profiling_active")
+
+    var r_routes = client.get("/__nova__/routes")
+    _assert_true(r_routes.status == 200, "routes endpoint returns 200")
+    _assert_true(_body_has(r_routes, "h_mount_hello"), "routes payload lists handler name")
+
+    var r_orm = client.get("/__nova__/orm")
+    _assert_true(r_orm.status == 200, "orm endpoint returns 200")
+
+    var r_mw = client.get("/__nova__/middleware")
+    _assert_true(r_mw.status == 200, "middleware endpoint returns 200")
+
+    var r_missing = client.get("/__nova__/nope")
+    _assert_true(r_missing.status == 404, "unknown /__nova__/* path returns 404")
+    print("[OK] test_mount_register_routes passed")
+
+
+def test_mount_request_logging_middleware() raises:
+    _reset_devtools()
+    var app = Nova()
+    var dev = DevTools()
+    dev.set_max_logs(50)
+    app.get("/hello", h_mount_hello)
+    dev.register_routes(app)
+    app.add_middleware(dev.install())
+    var client = TestClient.from_app(app)
+
+    var r1 = client.get("/hello")
+    _assert_true(r1.status == 200, "app route works through middleware")
+
+    var r_req = client.get("/__nova__/requests")
+    _assert_true(r_req.status == 200, "requests endpoint returns 200")
+    var log_body = body_text(r_req)
+    _assert_true(log_body.find("/hello") != -1, "request log records path")
+    _assert_true(log_body.find("duration_ms") != -1, "request log records duration_ms")
+    _assert_true(log_body.find("middleware_chain") != -1, "request log records middleware_chain")
+    _assert_true(log_body.find("timestamp") != -1, "request log records timestamp")
+
+    var r_mw = client.get("/__nova__/middleware")
+    _assert_true(r_mw.status == 200, "middleware stats endpoint returns 200")
+    var mw_body = body_text(r_mw)
+    _assert_true(mw_body.find("devtools") != -1, "middleware stats name devtools")
+    _assert_true(mw_body.find("avg_ms") != -1, "middleware stats avg_ms")
+    _assert_true(mw_body.find("count") != -1, "middleware stats count")
+    print("[OK] test_mount_request_logging_middleware passed")
+
+
+def test_mount_orm_endpoint() raises:
+    _reset_devtools()
+    var app = Nova()
+    var dev = DevTools()
+    dev.register_routes(app)
+    dev.log_orm_query("SELECT * FROM users", Python.list(), 1.5, 3)
+    var client = TestClient.from_app(app)
+
+    var r_orm = client.get("/__nova__/orm")
+    _assert_true(r_orm.status == 200, "orm endpoint returns 200")
+    _assert_true(_body_has(r_orm, "SELECT"), "orm payload includes recorded sql")
+    print("[OK] test_mount_orm_endpoint passed")
+
+
+def test_mount_max_logs_prune() raises:
+    _reset_devtools()
+    var app = Nova()
+    var dev = DevTools()
+    dev.set_max_logs(2)
+    app.get("/ping", h_mount_ping)
+    app.add_middleware(dev.install())
+    var client = TestClient.from_app(app)
+
+    _ = client.get("/ping")
+    _ = client.get("/ping")
+    _ = client.get("/ping")
+
+    _assert_equal_int(dev.get_request_log_count(), 2, "request logs pruned to max_logs")
+    _assert_equal_int(len(dev.mid_history), 2, "timelines pruned to max_logs")
+    print("[OK] test_mount_max_logs_prune passed")
+
+
+def test_mount_unmounted_404() raises:
+    _reset_devtools()
+    var app = Nova()
+    app.get("/hello", h_mount_hello)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/__nova__/status")
+    _assert_true(resp.status == 404, "no devtools endpoints without register_routes")
+    print("[OK] test_mount_unmounted_404 passed")
+
+
 def main() raises:
     print("=== DevTools Tests ===")
     print()
@@ -279,6 +413,11 @@ def main() raises:
     test_devtools_status()
     test_devtools_clear_logs()
     test_devtools_set_max_logs()
+    test_mount_register_routes()
+    test_mount_request_logging_middleware()
+    test_mount_orm_endpoint()
+    test_mount_max_logs_prune()
+    test_mount_unmounted_404()
     print()
     print("-" * 60)
-    print("ALL DEVTOOLS TESTS PASSED (10/10)")
+    print("ALL DEVTOOLS TESTS PASSED (15/15)")

@@ -6,12 +6,26 @@
 #
 #     from nova.devtools import DevTools
 #     var dev = DevTools()
-#     dev.register_routes(router)     # attach /__nova__/* endpoints
-#     dev.enable_request_logging()
+#     dev.register_routes(app)          # attach /__nova__/* endpoints
+#     app.add_middleware(dev.install()) # record request logs + timeline
 #     dev.enable_orm_profiling(engine)
+#
+# Exposed JSON endpoints (JSON response with ETag support):
+#
+#     GET /__nova__/status        → high-level counters
+#     GET /__nova__/routes        → registered route list
+#     GET /__nova__/requests      → recent request logs
+#     GET /__nova__/orm           → recent ORM query logs
+#     GET /__nova__/middleware    → aggregate middleware timing stats
 
 from std.python import Python, PythonObject
+from std.time import perf_counter_ns
+from flare.http import Response
 from nova.orm.engine import Engine
+from nova.core.request import NovaRequest
+from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.http.responses import json as _json_response
+from nova.app import Nova
 
 
 # ── Route descriptor ────────────────────────────────────────────────
@@ -259,43 +273,52 @@ struct DevTools(Copyable, ImplicitlyCopyable):
 
         Returns a Python list of dicts: avg_ms, min_ms, max_ms, count per middleware.
         """
-        var stats = Python.dict()
-        var _sf = Python.evaluate("lambda d,k,v: d.setdefault(k,[])")
+        return _compute_mw_stats(self.mid_history)
 
-        for i in range(len(self.mid_history)):
-            var timeline = self.mid_history[i]
-            for j in range(len(timeline)):
-                var entry = timeline[j]
-                var name = entry["name"]
-                var dur = Float64(py=Python.float(entry["duration_ms"]))
-                var _ = _sf(stats, name, Python.list())
-                _ = stats[name].append(Python.float(dur))
+    # ── Mounting ─────────────────────────────────────────────────────
 
-        var result = Python.list()
-        var keys = Python.evaluate("lambda d: list(d.keys())")(stats)
-        for i in range(len(keys)):
-            var name = keys[i]
-            var durations = stats[name]
-            var n = len(durations)
-            var total = 0.0
-            var min_val = 999999.0
-            var max_val = 0.0
-            for j in range(n):
-                var d = Float64(py=Python.float(durations[j]))
-                total += d
-                if d < min_val:
-                    min_val = d
-                if d > max_val:
-                    max_val = d
-            var item = Python.dict()
-            _ = item.__setitem__("name", value=name)
-            _ = item.__setitem__("count", value=Python.int(n))
-            _ = item.__setitem__("avg_ms", value=Python.float(total / Float64(n)))
-            _ = item.__setitem__("min_ms", value=Python.float(min_val))
-            _ = item.__setitem__("max_ms", value=Python.float(max_val))
-            _ = result.append(item)
+    def _mount_state(mut self) raises:
+        """Store this DevTools' Python-backed collections in ``sys._nova_devtools``.
 
-        return result
+        Middleware and /__nova__/* handlers share the same Python objects
+        through this module-level slot, so every append is visible to both
+        sides. Idempotent: calling again re-points the slot at this
+        instance's current collections.
+        """
+        var sys_mod = Python.import_module("sys")
+        var state = Python.dict()
+        _ = state.__setitem__("routes", value=self.routes)
+        _ = state.__setitem__("request_logs", value=self.request_logs)
+        _ = state.__setitem__("orm_logs", value=self.orm_logs)
+        _ = state.__setitem__("mid_history", value=self.mid_history)
+        _ = state.__setitem__("route_names", value=self.route_names)
+        _ = state.__setitem__("orm_engine", value=self.orm_engine)
+        _ = state.__setitem__("max_logs", value=Python.int(self.var_max_logs))
+        sys_mod._nova_devtools = state
+
+    def install(mut self) raises -> MiddlewareHandler:
+        """Return a request-logging middleware backed by this DevTools.
+
+        The middleware times every request passing through it, records
+        method/path/status/duration plus its own timeline entry, and prunes
+        to ``set_max_logs()``. Add to the app via ``app.add_middleware()``.
+        """
+        self._mount_state()
+        return MiddlewareHandler(_devtools_mw)
+
+    def register_routes(mut self, mut app: Nova) raises:
+        """Attach the /__nova__/* introspection JSON endpoints to *app*.
+
+        Also mounts shared state (see ``_mount_state``); call
+        ``app.add_middleware(dev.install())`` separately to enable request
+        logging and middleware timing.
+        """
+        self._mount_state()
+        app.get("/__nova__/status", _dt_status_handler)
+        app.get("/__nova__/routes", _dt_routes_handler)
+        app.get("/__nova__/requests", _dt_requests_handler)
+        app.get("/__nova__/orm", _dt_orm_handler)
+        app.get("/__nova__/middleware", _dt_middleware_handler)
 
     # ── Utility ──────────────────────────────────────────────────────
 
@@ -323,3 +346,151 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = status.__setitem__("orm_profiling_active", value=Python.int(Int(py=Python.int(_is_active))),
         )
         return status
+
+
+# ── Module-level bridge for mounted state ──────────────────────────
+
+
+def _dt_state() raises -> PythonObject:
+    """Return the mounted DevTools state dict from ``sys._nova_devtools``."""
+    var sys_mod = Python.import_module("sys")
+    var _has = Python.evaluate("lambda m: hasattr(m, '_nova_devtools')")(sys_mod)
+    if Int(py=Python.int(_has)) == 0:
+        raise Error(
+            "DevTools state not mounted: call DevTools.install() or "
+            "DevTools.register_routes(app) first"
+        )
+    return sys_mod._nova_devtools
+
+
+def _dt_json(obj: PythonObject) raises -> String:
+    """Serialize a Python object to a JSON string."""
+    var s = Python.evaluate(
+        "lambda o: __import__('json').dumps(o, ensure_ascii=False, default=str)"
+    )(obj)
+    return String(s)
+
+
+def _dt_make_status(st: PythonObject) raises -> PythonObject:
+    """Build the /__nova__/status payload from mounted state."""
+    var status = Python.dict()
+    _ = status.__setitem__("routes_count", value=Python.int(len(st["routes"])))
+    _ = status.__setitem__("request_logs_count", value=Python.int(len(st["request_logs"])))
+    _ = status.__setitem__("orm_logs_count", value=Python.int(len(st["orm_logs"])))
+    _ = status.__setitem__("middleware_timelines_count", value=Python.int(len(st["mid_history"])))
+    var _is_active = Python.evaluate("lambda e: int(e is not None)")(st["orm_engine"])
+    _ = status.__setitem__(
+        "orm_profiling_active", value=Python.int(Int(py=Python.int(_is_active)))
+    )
+    return status
+
+
+def _compute_mw_stats(mid_history: PythonObject) raises -> PythonObject:
+    """Aggregate middleware timing statistics from recorded timelines."""
+    var stats = Python.dict()
+    var _sf = Python.evaluate("lambda d,k,v: d.setdefault(k,[])")
+
+    for i in range(len(mid_history)):
+        var timeline = mid_history[i]
+        for j in range(len(timeline)):
+            var entry = timeline[j]
+            var name = entry["name"]
+            var dur = Float64(py=Python.float(entry["duration_ms"]))
+            var _ = _sf(stats, name, Python.list())
+            _ = stats[name].append(Python.float(dur))
+
+    var result = Python.list()
+    var keys = Python.evaluate("lambda d: list(d.keys())")(stats)
+    for i in range(len(keys)):
+        var name = keys[i]
+        var durations = stats[name]
+        var n = len(durations)
+        var total = 0.0
+        var min_val = 999999.0
+        var max_val = 0.0
+        for j in range(n):
+            var d = Float64(py=Python.float(durations[j]))
+            total += d
+            if d < min_val:
+                min_val = d
+            if d > max_val:
+                max_val = d
+        var item = Python.dict()
+        _ = item.__setitem__("name", value=name)
+        _ = item.__setitem__("count", value=Python.int(n))
+        _ = item.__setitem__("avg_ms", value=Python.float(total / Float64(n)))
+        _ = item.__setitem__("min_ms", value=Python.float(min_val))
+        _ = item.__setitem__("max_ms", value=Python.float(max_val))
+        _ = result.append(item)
+
+    return result
+
+
+# ── /__nova__/* JSON endpoint handlers ──────────────────────────────
+
+
+def _dt_status_handler(req: NovaRequest) raises -> Response:
+    var st = _dt_state()
+    return _json_response(_dt_json(_dt_make_status(st)))
+
+
+def _dt_routes_handler(req: NovaRequest) raises -> Response:
+    var st = _dt_state()
+    return _json_response(_dt_json(st["routes"]))
+
+
+def _dt_requests_handler(req: NovaRequest) raises -> Response:
+    var st = _dt_state()
+    return _json_response(_dt_json(st["request_logs"]))
+
+
+def _dt_orm_handler(req: NovaRequest) raises -> Response:
+    var st = _dt_state()
+    return _json_response(_dt_json(st["orm_logs"]))
+
+
+def _dt_middleware_handler(req: NovaRequest) raises -> Response:
+    var st = _dt_state()
+    return _json_response(_dt_json(_compute_mw_stats(st["mid_history"])))
+
+
+# ── Request-logging middleware ──────────────────────────────────────
+
+
+def _devtools_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Record request method/path/status/duration and a timeline entry."""
+    var method = req.method
+    var path = req.url
+    var start_ns = perf_counter_ns()
+    var resp = pipeline.next(req^)
+    var dur_ms = Float64(perf_counter_ns() - start_ns) / 1000000.0
+
+    var st = _dt_state()
+    var entry = Python.dict()
+    _ = entry.__setitem__("method", value=PythonObject(method))
+    _ = entry.__setitem__("path", value=PythonObject(path))
+    _ = entry.__setitem__("status", value=Python.int(resp.status))
+    _ = entry.__setitem__("duration_ms", value=Python.float(dur_ms))
+    var _ts = Python.evaluate("lambda: __import__('datetime').datetime.now().isoformat()")()
+    _ = entry.__setitem__("timestamp", value=_ts)
+    _ = entry.__setitem__("middleware_chain", value=Python.int(len(pipeline.middlewares)))
+    _ = st["request_logs"].append(entry)
+
+    var tl = Python.list()
+    var tl_entry = Python.dict()
+    _ = tl_entry.__setitem__("name", value=PythonObject("devtools"))
+    _ = tl_entry.__setitem__("start_ms", value=Python.float(0.0))
+    _ = tl_entry.__setitem__("end_ms", value=Python.float(dur_ms))
+    _ = tl_entry.__setitem__("duration_ms", value=Python.float(dur_ms))
+    _ = tl.append(tl_entry)
+    _ = st["mid_history"].append(tl)
+
+    # Prune to max_logs
+    var max_logs = Int(py=Python.int(st["max_logs"]))
+    var _pop = Python.evaluate("lambda lst: lst.pop(0) if len(lst) > 0 else None")
+    while len(st["request_logs"]) > max_logs:
+        _ = _pop(st["request_logs"])
+    while len(st["mid_history"]) > max_logs:
+        _ = _pop(st["mid_history"])
+
+    return resp^

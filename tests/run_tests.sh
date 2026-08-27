@@ -1309,6 +1309,18 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+echo ""
+echo "--- 68. DevTools (/__nova__/* endpoints + request-log middleware) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_devtools.mojo" 2>&1 \
+    | tee /tmp/nova_devtools_test.log; then
+    log_pass "devtools (register_routes endpoints + install middleware + stats)"
+else
+    log_fail "devtools (register_routes endpoints + install middleware + stats)"
+    cat /tmp/nova_devtools_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
