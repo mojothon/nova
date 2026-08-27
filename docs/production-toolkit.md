@@ -1,0 +1,108 @@
+# 生产工具箱 (Production Toolkit)
+
+0.7.0 起，Nova 补齐了面向生产部署的六个能力块：阻塞 handler 线程池隔离、跨 worker 事件广播、Cron/定时任务调度、SSE 断点续传、WSGI/ASGI 网关桥、纯 Mojo SQLite FFI 驱动。本文按使用场景逐一说明。
+
+## 阻塞 handler 线程池隔离（`nova.concurrent.run_blocking`）
+
+Nova 反应器每 worker 单线程：handler 内任何阻塞 syscall（数据库查询、磁盘 I/O、同步上游请求）都会冻结该 worker 正在服务的全部连接。`run_blocking` 基于 Flare 的 `block_in_pool` 把阻塞调用移到新 pthread，与池内其他调用并行执行。
+
+```mojo
+from nova.concurrent import run_blocking
+
+def handler(req) raises -> Response:
+    var rows = run_blocking[List[Row]](
+        lambda: db.query("SELECT ..."),  # 阻塞调用移到新线程
+    )
+    return json_response(rows)
+```
+
+- 进程级并发上限（`MAX_BLOCKING_POOL`）与 Flare 池共享，fan-out 突发不会线程爆炸。
+- 配套 `Cancel` / `CancelCell`：`Cancel.never()` 为永不取消的占位；预取消的调用立即抛错。
+- 阻塞线程不持有 Python GIL；涉及 `PythonObject` 互操作的工作请走 `nova.tasks.TaskRunner`。
+- 连接级隔离请叠加多 worker 模式（`nova run --workers N`），SO_REUSEPORT 由内核分发连接。
+
+## 跨 worker 事件广播（`nova.events.CrossProcessBus`）
+
+多 worker 模式下每个 worker 是独立进程，进程内 `EventBus` 的事件无法到达其他 worker。`CrossProcessBus` 用 loopback UDP 组播补齐跨进程扇出：所有 worker 在同端口加入同组播组，`publish()` 广播到全部 worker。
+
+```mojo
+from nova.events import CrossProcessBus
+
+# 每个 worker 启动时：
+var bus = CrossProcessBus(port=47357)
+bus.on("order.*", handle_order_event)   # glob 语义与 EventBus 一致
+bus.start()
+
+# 任意 worker 的 handler 内：
+bus.publish("order.created", order_data)  # 送达所有 worker
+```
+
+- 有损设计（at-most-once）：适用于 WS 房间成员、SSE tick、缓存失效等信号，不用于可靠队列。
+- `start()` 幂等；`stop()` 清空并 join 收包线程；socket 绑 `0.0.0.0` + `SO_REUSEADDR` 支持多 worker 共享端口。
+
+## Cron / 定时间隔调度（`nova.tasks.TaskScheduler`）
+
+在后台任务系统之上增加周期执行：固定间隔或五段 cron 表达式，到期任务提交到内部 `ThreadPoolExecutor`。
+
+```mojo
+from nova.tasks import TaskScheduler
+
+var sched = TaskScheduler(max_workers=4)
+sched.add_every(poll_fn, interval_ms=5_000)   # 每 5 秒
+sched.add_cron(cleanup_fn, "*/15 * * * *")    # 每 15 分钟
+sched.start()
+```
+
+Cron 语法（五段：分 时 日 月 周，周日=0）：每字段支持 `*`、`*/n`、`a,b`、`a-b`、`a-b/n`。handler 抛异常只丢该 tick 不杀循环；cron 前瞻上限 5 年；`stop()`（或 struct deinit）关线程。
+
+## SSE 断点续传（Last-Event-ID）
+
+`nova.http.sse` 提供带事件 id 的帧、请求续传点解析与有界重放缓冲：
+
+```mojo
+from nova.http.sse import sse_event_with_id, sse_resume_id, SseReplayBuffer
+
+# 带 id 的帧（产出 "id: <id>\ndata: <payload>\n\n"）
+var ev = sse_event_with_id("evt-42", "hello")
+
+# 请求侧续传点：优先 Last-Event-ID 头，回落 lastEventId 查询参数
+var last_id = sse_resume_id(req)
+
+# 有界 FIFO（默认 256，超出丢最旧）
+var buf = SseReplayBuffer()
+buf.push(sse_event_with_id("evt-1", "a"))
+buf.replay_after(last_id, channel)  # 命中后重放；未知 id 全量补发；空 id 不重放
+```
+
+`NovaRequest` 透传白名单已含 `Last-Event-ID` 头。
+
+## WSGI/ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）
+
+把现成 Python WSGI/ASGI 应用挂进 Nova 路由，桥回 `flare.Response`：
+
+```mojo
+from nova.gateway import WSGIApp, ASGIApp
+
+# Flask/Django WSGI 应用
+app.get("/legacy/wsgi", WSGIApp(flask_app))
+
+# FastAPI/Starlette ASGI 应用（ASGI 3.0）
+app.get("/legacy/asgi", ASGIApp(fastapi_app))
+```
+
+WSGI 侧按 PEP 3333 构建 environ（`wsgi.input` 为 BytesIO、`HTTP_*` 头映射、`CONTENT_TYPE`/`CONTENT_LENGTH` 特判），收集 start_response status/headers 并拼接 body；ASGI 侧按 ASGI 3.0 构建 scope，`receive()` 返回单 `http.request`，`asyncio.run()` 驱动协程后重组 `http.response.start` + `http.response.body`。两条路径都映射回 `flare.Response`（状态码 + 头 + 字节体）。
+
+## 纯 Mojo SQLite FFI 驱动（`nova.orm.SQLiteFFIDriver`）
+
+零 Python 依赖直连 libsqlite3，作为 `DatabaseDriver` trait 的实现可用于 ORM：
+
+```mojo
+from nova.orm import SQLiteFFIDriver
+
+var driver = SQLiteFFIDriver()
+var db = driver.connect("sqlite:///app.db")   # 打开即 WAL + foreign_keys
+```
+
+- `executemany` 走 ctypes 一次性序列化 + 纯 Mojo 绑定循环：10k 行批插约 14.9ms（Python sqlite3 基线 4.9ms），相比 Python 逐参数互操作提速约 80 倍。
+- 类型覆盖 int64 / float / text(UTF-8) / blob / null，事务与错误路径齐全。
+- 注意：JIT（`mojo run`）无法解析 libsqlite3 符号，需 `mojo build -Xlinker -lsqlite3` 构建。

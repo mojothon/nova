@@ -171,3 +171,16 @@ PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾�
 
 - [x] WASM 支持(方向五,技术验证性质)。**评估结论(2026-08-27):关闭**。Mojo 1.0.0 编译器无 wasm32 target;官方仅有一份 2025-09-26 提出的 feature request(modular/modular#5367),至今未排期,路线图(mojolang.org/docs/roadmap)亦无 WASM 条目。ModCon 2026(2026-08-18)宣布编译器与工具链整体开源(Apache 2.0),但开源范围不含 WASM 后端。在本机(LLVM 后端)实现自研 WASM 后端属于编译器级工程,远超"技术验证"成本,且 nova 定位为服务端 Web 框架,无浏览器端需求。若未来 Mojo 官方落地 wasm target,可重新评估。前置依赖:mojolang.org 路线图出现 WASM 条目或 modular/modular#5367 合并。
 - [x] 迁移指南与版本化文档(方向六,文档补齐):`docs/migration-guide.md` 覆盖 0.1.x–0.6.x 全版本表与变更段(0.5.5 SSE 帧格式行为变更、0.6.0 Agent 栈/UTF-8 修复/CLI system(3));`docs/version.md` 维护至 0.6.0。
+
+## 0.7.0 生产缺口闭环(2026-08-27)
+
+依据 `research_report_nova_gap_analysis.md`(与 Sweet-Framework / bellows / mojo-http / FireClaw / mojo-template / floki 六参考项目对比)落地全部 P0/P1 缺口,六项均为纯增量新增能力:
+
+- [x] **P0-1 阻塞 handler 线程池隔离**(`src/nova/concurrent.mojo`,导出 `nova.concurrent.run_blocking`):基于 Flare `block_in_pool` 把阻塞 syscall 移到新 pthread,`MAX_BLOCKING_POOL` 进程级并发上限与 Flare 池共享;配套 `Cancel`/`CancelCell`。测试 `tests/test_concurrent.mojo` 6 用例(run_tests.sh 节 58)。
+- [x] **P0-2 跨 worker 广播总线**(`src/nova/events/bus.mojo`,导出 `nova.events.CrossProcessBus`):loopback UDP 组播,`publish()` 广播到全部 worker,后台收包线程按 `EventBus` 同款 glob 语义派发;at-most-once,适用于 WS 房间/SSE tick/缓存失效。测试 `tests/test_event_bus_cross_process.mojo` 6 用例(节 59)。
+- [x] **P0-3 Cron/定时间隔调度**(`src/nova/tasks/scheduler.mojo`,导出 `nova.tasks.TaskScheduler`):`add_every(interval_ms)` + `add_cron("*/15 * * * *")` 五段 cron(`*`/`*/n`/`a,b`/`a-b`/`a-b/n`),daemon 线程 tick + 内部 `ThreadPoolExecutor`。测试 `tests/test_task_scheduler.mojo` 5 用例(节 60)。
+- [x] **P1-1 SSE Last-Event-ID 断线续传**(`src/nova/http/sse.mojo` + `core/request.mojo`):`sse_event_with_id`/`sse_resume_id`(头优先、查询参数回落)/`SseReplayBuffer`(256 有界 FIFO,未知 id 全量补发);`Last-Event-ID` 头加入透传白名单。测试 `tests/test_sse_replay.mojo` 9 用例(节 61)。
+- [x] **P1-2 WSGI/ASGI 网关**(`src/nova/gateway.mojo`,导出 `nova.gateway.WSGIApp`/`ASGIApp`):PEP 3333 environ + ASGI 3.0 scope/`asyncio.run`,桥回 `flare.Response`。测试 `tests/test_gateway_wsgi_asgi.mojo` 10 用例(节 62)。
+- [x] **P1-3 纯 Mojo SQLite FFI 驱动**(`src/nova/orm/sqlite_ffi.mojo`,导出 `nova.orm.SQLiteFFIDriver`):零 Python 依赖直连 libsqlite3,`executemany` 纯 Mojo 绑定循环 10k 行 ~14.9ms;须 `mojo build -Xlinker -lsqlite3`(JIT 无法解析符号)。测试 `tests/test_sqlite_ffi.mojo`(节 63)。
+
+发布门禁(2026-08-27):全量 `pixi run test` 63 sections 69 passed / 0 failed / 0 skipped;`mojo precompile src/nova/` 与 `mojo build -I src src/main.mojo` 零警告;`docs/production-toolkit.md` 已注册进 mkdocs 导航。P2 可选增量(Datastar 集成 / HTTP/3 服务端 / Redis broker+死信队列 / Agent 会话 token 预算 compact——其中 compact 已于 0.6.0 落地 `AgentSession.compact()`)留待后续版本评估。
