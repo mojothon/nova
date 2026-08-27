@@ -38,7 +38,7 @@
 - 🧵 **多 Worker 进程模型 (3 Modes)**: `nova worker.mojo` 提供单进程（默认）、`--worker` 从属、`--workers N` 主从监督三种运行时模式；master 每 500ms 监控、崩溃自动重启，优雅停机（SIGTERM → 10s → SIGKILL）。
 - 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie**（基于内存池的基数树），支持动态路径参数、路由组（`RouterGroup`）、版本化路由（`VersionedGroup`），$O(K)$ 级极速匹配。
 - 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression` 中间件，支持上下文状态传递与自定义中间件。
-- 🌐 **HTTP/2 + TLS + 流式 (Protocol)**: 基于 Flare sans-I/O 的 HTTP/2（ALPN h2），TLS 阻塞握手、HTTP/1.1 keep-alive、SSE / NDJSON / 流式响应与后台任务。
+- 🌐 **HTTP/1.1 + HTTP/2 + HTTP/3 + TLS + 流式 (Protocol)**: 基于 Flare sans-I/O 的 HTTP/2（ALPN h2）与 HTTP/3（QUIC, `run(http3=True)`,后台线程共享同一 app handler）,TLS 阻塞握手、HTTP/1.1 keep-alive、SSE / NDJSON / 流式响应与后台任务。
 - 🗄️ **ORM 全家桶 (Data Layer)**: 同步 ORM 支持 SQLite / PostgreSQL / MySQL，含连接池、关系、Migration v2；**异步 ORM**（`AsyncEngine`，asyncpg 驱动 + 专用事件循环线程）解除高并发下同步 ORM 阻塞事件循环的问题。另有 `ETag/304` 与 `ResponseCache` 缓存层。
 - 📈 **可观测性 (Observability)**: metrics / health（liveness + readiness）/ 结构化日志轮转 / W3C 分布式追踪，以及 **零 SDK 的 OTLP/HTTP 导出**（对接 OpenTelemetry Collector / Grafana Tempo / Jaeger）。
 - 🛡️ **安全套件 (Security)**: JWT、bcrypt 风格哈希、CSRF、Security Headers、请求校验（Schema → 422）、API 版本化。
@@ -92,7 +92,7 @@ nova/
 ├── core/          请求、中间件管道、异常处理、生命周期钩子
 ├── app.mojo       Nova facade: 路由/中间件/静态挂载/metrics/health/run()
 ├── datastar.mojo  Datastar SSE 超媒体事件（patch-elements / patch-signals）
-├── http/          HTTP/1.1 + HTTP/2 + TLS、responses、StaticFiles、模板、SSE/NDJSON、流式
+├── http/          HTTP/1.1 + HTTP/2 + HTTP/3(QUIC) + TLS、responses、StaticFiles、模板、SSE/NDJSON、流式
 ├── routing/       Segment Trie、RouterGroup、RouteRecord、版本化路由 + validation/ 校验
 ├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression
 ├── observability/ metrics、health、NDJSON 结构化日志（W3C trace）、OTLP/HTTP 导出

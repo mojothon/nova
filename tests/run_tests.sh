@@ -1122,6 +1122,97 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 65. HTTP/3 over QUIC (P2-2 — Nova.run(http3=True)) — background-thread
+#     QUIC reactor sharing the NovaAppHandler with the TCP listener
+# ---------------------------------------------------------------------------
+if [ "$RUN_API" -eq 1 ]; then
+    echo ""
+    echo "--- 65. HTTP/3 (QUIC) end-to-end (flare native H3 client) ---"
+
+    # HTTP/3 needs a CA-signed certificate with a SAN: the self-signed
+    # throwaway from section 53 cannot be a CA (rustls rejects
+    # CaUsedAsEndEntity). Build a throwaway test CA + server cert.
+    rm -f /tmp/nova_h3_ca.pem /tmp/nova_h3_cert.pem /tmp/nova_h3_key.pem
+    if ! openssl genrsa -out /tmp/nova_h3_ca_key.pem 2048 >/dev/null 2>&1 ||
+       ! openssl req -new -key /tmp/nova_h3_ca_key.pem \
+           -out /tmp/nova_h3_ca.csr -subj "/CN=nova-h3-test-ca" >/dev/null 2>&1 ||
+       ! printf "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n" \
+           > /tmp/nova_h3_ca_ext.cnf ||
+       ! openssl x509 -req -in /tmp/nova_h3_ca.csr -signkey /tmp/nova_h3_ca_key.pem \
+           -days 1 -extfile /tmp/nova_h3_ca_ext.cnf -out /tmp/nova_h3_ca.pem >/dev/null 2>&1 ||
+       ! openssl genrsa -out /tmp/nova_h3_key.pem 2048 >/dev/null 2>&1 ||
+       ! openssl req -new -key /tmp/nova_h3_key.pem \
+           -out /tmp/nova_h3.csr -subj "/CN=127.0.0.1" >/dev/null 2>&1 ||
+       ! printf "basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n" \
+           > /tmp/nova_h3_ext.cnf ||
+       ! openssl x509 -req -in /tmp/nova_h3.csr -CA /tmp/nova_h3_ca.pem \
+           -CAkey /tmp/nova_h3_ca_key.pem -CAcreateserial -days 1 \
+           -extfile /tmp/nova_h3_ext.cnf -out /tmp/nova_h3_cert.pem >/dev/null 2>&1; then
+        log_fail "http3 cert generation (openssl CA + SAN)"
+        exit 3
+    fi
+
+    # Build the dedicated HTTP/3 test server (blocks, so run as a binary).
+    if ! pixi run mojo build -I src "$SCRIPT_DIR/h3_server.mojo" \
+        -o /tmp/nova_h3_test 2>&1; then
+        log_fail "http3 server build"
+        exit 3
+    fi
+
+    # Start it: HTTPS on TCP 8443 + QUIC on UDP 8443, sharing one handler.
+    PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
+    LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+    CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
+        /tmp/nova_h3_test > /tmp/nova_h3_server.log 2>&1 &
+    SERVER_PID=$!
+
+    # Wait for the TCP/TLS side to be ready (readiness probe).
+    for i in $(seq 1 20); do
+        if python3 -c "
+import http.client, ssl
+c = http.client.HTTPSConnection('127.0.0.1', 8443,
+    context=ssl._create_unverified_context(), timeout=2)
+c.request('GET', '/')
+r = c.getresponse()
+assert r.status == 200, r.status
+c.close()
+" 2>/dev/null; then
+            echo "HTTP/3 server ready (PID $SERVER_PID)"
+            break
+        fi
+        if [ "$i" -eq 20 ]; then
+            echo "ERROR: HTTP/3 server failed to start"
+            cat /tmp/nova_h3_server.log
+            kill $SERVER_PID 2>/dev/null || true
+            log_fail "http3 server startup"
+            exit 2
+        fi
+        sleep 1
+    done
+
+    # Run the HTTP/3 integration test: flare's native H3 client with
+    # REQUIRED CA verification, plus a TCP/TLS re-check on the shared
+    # handler (proving both transports serve through one app handler).
+    if LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+       CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
+       pixi run mojo run "$SCRIPT_DIR/test_h3.mojo" 2>&1 \
+       | tee /tmp/nova_h3_test.log; then
+        log_pass "http3 end-to-end (QUIC GET/POST/404 + shared TCP handler)"
+    else
+        log_fail "http3 end-to-end (QUIC GET/POST/404 + shared TCP handler)"
+        cat /tmp/nova_h3_test.log
+    fi
+
+    kill $SERVER_PID 2>/dev/null || true
+    wait $SERVER_PID 2>/dev/null || true
+    rm -f /tmp/nova_h3_test /tmp/nova_h3_ca.pem /tmp/nova_h3_cert.pem \
+        /tmp/nova_h3_key.pem /tmp/nova_h3_ca_key.pem /tmp/nova_h3_ca.csr \
+        /tmp/nova_h3_ca_ext.cnf /tmp/nova_h3.csr /tmp/nova_h3_ext.cnf
+else
+    log_skip "http3 end-to-end (--no-api)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

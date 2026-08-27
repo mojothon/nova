@@ -10,6 +10,7 @@ from flare.http.server import not_found
 from flare.tcp import TcpListener
 
 from std.collections import Optional, List, Dict
+from std.memory import ArcPointer
 
 from nova.routing.router import Router
 from nova.routing.group import RouterGroup
@@ -25,6 +26,10 @@ from nova.core.lifecycle import (
 )
 from nova.di.container import DIContainer
 from nova.http.static import StaticFiles
+from nova.http.app_handler import (
+    StaticMount, NovaAppHandler, SharedNovaHandler,
+)
+from nova.http.http3 import H3Server
 from nova.mcp.server import McpServer, mcp_init_server, mcp_handler, mcp_handler_get
 from nova.observability.metrics import (
     MetricsMiddleware, metrics_handler,
@@ -35,185 +40,6 @@ from nova.observability.health import (
 from nova.http.tls_server import serve_tls
 
 
-# ── Static mount descriptor ──────────────────────────────────────────
-
-
-struct StaticMount(Copyable, Movable):
-    """Describes one static-file mount point.
-
-    Fields:
-        prefix: URL prefix (e.g. ``"/static"``) to match.
-        handler: The ``StaticFiles`` instance serving files.
-    """
-    var prefix: String
-    var handler: StaticFiles
-
-    def __init__(out self, var prefix: String, var handler: StaticFiles):
-        self.prefix = prefix^
-        self.handler = handler^
-
-
-struct NovaAppHandler(Handler, Movable):
-    """Bridges Flare ``Handler`` to Nova's middleware pipeline per request.
-
-    One instance is created per ``Nova.run()`` call.  It implements the
-    ``Handler`` trait (``serve(Request) -> Response``) so it can be
-    passed directly to Flare's ``HttpServer.serve()``.
-    """
-
-    var router: Router
-    var middlewares: List[MiddlewareHandler]
-    var exception_handlers: Dict[Int, ExceptionHandler]
-    var before_hooks: List[BeforeRequestHook]
-    var after_hooks: List[AfterRequestHook]
-    var max_body_size: Optional[Int]
-    var static_mounts: List[StaticMount]
-
-    def __init__(
-        out self,
-        var router: Router,
-        var middlewares: List[MiddlewareHandler],
-        var exception_handlers: Dict[Int, ExceptionHandler],
-        var before_hooks: List[BeforeRequestHook],
-        var after_hooks: List[AfterRequestHook],
-        var max_body_size: Optional[Int],
-        var static_mounts: List[StaticMount],
-    ):
-        self.router = router^
-        self.middlewares = middlewares^
-        self.exception_handlers = exception_handlers^
-        self.before_hooks = before_hooks^
-        self.after_hooks = after_hooks^
-        self.max_body_size = max_body_size^
-        self.static_mounts = static_mounts^
-
-    def serve(self, req: Request) raises -> Response:
-        # 0. Snapshot method + path for hooks / error reporting
-        var method = String(req.method)
-        var url = String(req.url)
-
-        # 0a. Run before_request hooks (if any).
-        if len(self.before_hooks) > 0:
-            for i in range(len(self.before_hooks)):
-                _ = self.before_hooks[i].f(method, url)
-
-        # 0b. Enforce max_body_size BEFORE copying body bytes.
-        if self.max_body_size:
-            var limit = self.max_body_size.value()
-            if len(req.body) > limit:
-                var error_resp = self._dispatch_error(
-                    method, url, 413,
-                    "Request body too large (limit: "
-                    + String(limit) + " bytes, received: "
-                    + String(len(req.body)) + " bytes)",
-                )
-                return self._apply_after_hooks(error_resp^, 0)
-
-        # 0c. Static file serving (before router match).
-        if len(self.static_mounts) > 0:
-            for i in range(len(self.static_mounts)):
-                var sm = self.static_mounts[i].copy()
-                if url.startswith(sm.prefix):
-                    var rel = String(url[byte=sm.prefix.byte_length():url.byte_length()])
-                    try:
-                        var sf_resp = sm.handler.serve(rel)
-                        return self._apply_after_hooks(sf_resp^, 0)
-                    except e:
-                        var sf_msg = String(e)
-                        var sf_parsed = _parse_http_error(sf_msg)
-                        var sf_error = self._dispatch_error(
-                            method, url, sf_parsed.status_code, sf_parsed.detail,
-                        )
-                        return self._apply_after_hooks(sf_error^, 0)
-
-        # 1. Match route FIRST (extracts path params).
-        #    For OPTIONS requests to unregistered routes, we still
-        #    build the pipeline so CORS middleware can intercept.
-        var params = Dict[String, String]()
-        var handler_idx_opt = self.router.match(req, params)
-
-        # 2. Clone middleware list for request-local state.
-        var mw_clone = List[MiddlewareHandler]()
-        for i in range(len(self.middlewares)):
-            mw_clone.append(self.middlewares[i].copy())
-
-        # 3. Build pipeline — use matched handler or 404 fallback.
-        if handler_idx_opt:
-            var handler_idx = handler_idx_opt.take()
-            var pipeline = Pipeline(
-                mw_clone^,
-                self.router.handlers[handler_idx].f,
-            )
-            var nova_req = NovaRequest(req, params^)
-            try:
-                var resp = pipeline.next(nova_req^)
-                return self._apply_after_hooks(resp^, 0)
-            except e:
-                var msg = String(e)
-                var parsed = _parse_http_error(msg)
-                var error_resp = self._dispatch_error(
-                    method, url, parsed.status_code, parsed.detail,
-                )
-                return self._apply_after_hooks(error_resp^, 0)
-
-        # No route matched — still run through middlewares (e.g. CORS).
-        if len(mw_clone) == 0:
-            # No middlewares — return 404 directly.
-            var error_resp = self._dispatch_error(
-                method, url, 404, "Route not found",
-            )
-            return self._apply_after_hooks(error_resp^, 0)
-
-        # With middlewares: build pipeline with 404 terminal handler.
-        # Use a thin wrapper that constructs Response without calling
-        # any ``raises`` functions (Response.__init__ is ``raises``
-        # but only due to its defaults; the actual path we take does
-        # not throw).
-        var pipeline = Pipeline(mw_clone^, _not_found_terminal)
-        var nova_req = NovaRequest(req, params^)
-        try:
-            var resp = pipeline.next(nova_req^)
-            return self._apply_after_hooks(resp^, 0)
-        except e:
-            var msg = String(e)
-            var parsed = _parse_http_error(msg)
-            var error_resp = self._dispatch_error(
-                method, url, parsed.status_code, parsed.detail,
-            )
-            return self._apply_after_hooks(error_resp^, 0)
-
-    def _apply_after_hooks(
-        self, var resp: Response, index: Int,
-    ) raises -> Response:
-        """Tail-recursively apply after_request hooks to *resp*."""
-        if index >= len(self.after_hooks):
-            return resp^
-        var next_resp = self.after_hooks[index].f(resp^)
-        return self._apply_after_hooks(next_resp^, index + 1)
-
-    def _dispatch_error(
-        self, method: String, path: String, status: Int, detail: String,
-    ) raises -> Response:
-        """Resolve the exception handler for *status* and produce a response."""
-        var h = self.exception_handlers.find(status)
-        if h:
-            return h.value().f(method, path, status, detail)
-        return _default_error_response(status, detail)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Module-level 404 terminal handler for the onion pipeline.
-# It MUST be ``raises thin`` because ``Pipeline.handler`` stores a
-# ``def(NovaRequest) raises thin -> Response`` function pointer.
-# We construct the ``Response`` in the simplest possible way to stay
-# within the ``raises thin`` boundary.
-# ══════════════════════════════════════════════════════════════════════════════
-
-def _not_found_terminal(req: NovaRequest) raises -> Response:
-    """Return a bare 404 — middlewares (CORS etc.) may have already
-    side-effected the pipeline before we hit the terminal handler."""
-    var r = Response(status=404, reason="Not Found")
-    return r^
 
 
 struct Nova(Movable):
@@ -468,11 +294,23 @@ struct Nova(Movable):
         reuse_port: Bool = False,
         ssl_certfile: String = "",
         ssl_keyfile: String = "",
+        http3: Bool = False,
+        http3_port: Int = 0,
     ) raises:
         """Start the HTTP server and block until shutdown.
 
         Pass ``ssl_certfile`` + ``ssl_keyfile`` (PEM paths) to serve
         HTTPS instead of plain HTTP. Both must be provided together.
+
+        Set ``http3=True`` to additionally listen for HTTP/3 (QUIC) on
+        the same host. QUIC mandates TLS, so ``ssl_certfile`` +
+        ``ssl_keyfile`` are required. The H3 listener runs on a
+        background thread sharing the same application handler as the
+        TCP listener; by default it uses the same port (HTTP/1.1 +
+        HTTP/3 can share a port), or set ``http3_port`` to bind a
+        different UDP port. The TLS cert must cover the host the H3
+        client will connect to (DNS/IP SAN), otherwise the handshake
+        fails client-side.
 
         This is the main entry point for running a Nova application.
         """
@@ -502,15 +340,48 @@ struct Nova(Movable):
             router^, mws^, excs^, before^, after^, max_body^, static_mounts^,
         )
 
+        # HTTP/3 runs on a background thread that shares the app handler
+        # with the TCP serve loop: move the handler into an ArcPointer
+        # and let both transports serve through it (the handler itself
+        # is move-only — its Router is not Copyable).
+        var shared = ArcPointer[NovaAppHandler](handler^)
+
+        var h3: Optional[H3Server] = Optional[H3Server]()
+        if http3:
+            if ssl_certfile == "" or ssl_keyfile == "":
+                raise Error(
+                    "Nova.run: http3=True requires ssl_certfile and"
+                    " ssl_keyfile (QUIC mandates TLS)"
+                )
+            var h3_port = http3_port if http3_port > 0 else port
+            var h3srv = H3Server.bind(
+                host, h3_port, ssl_certfile, ssl_keyfile, shared.copy(),
+            )
+            print(
+                "Nova Framework HTTP/3: QUIC listening on udp://"
+                + host + ":" + String(h3srv.local_port())
+            )
+            h3 = Optional(h3srv^)
+
         if ssl_certfile != "" or ssl_keyfile != "":
             if ssl_certfile == "" or ssl_keyfile == "":
                 raise Error(
                     "Nova.run: ssl_certfile and ssl_keyfile must be set"
                     " together for HTTPS"
                 )
-            _serve_tls(handler^, host, port, ssl_certfile, ssl_keyfile, reuse_port)
+            _serve_tls(
+                SharedNovaHandler(shared.copy()),
+                host, port, ssl_certfile, ssl_keyfile, reuse_port,
+            )
         else:
-            _serve(handler^, host, port, reuse_port)
+            _serve(SharedNovaHandler(shared.copy()), host, port, reuse_port)
+
+        # Stop the H3 background thread once the TCP loop has exited.
+        if h3:
+            try:
+                h3.value().stop_and_join()
+            except e:
+                print("Nova: HTTP/3 shutdown error: " + String(e))
 
         # --- Shutdown handlers ---
         if len(shutdown) > 0:
@@ -521,7 +392,7 @@ struct Nova(Movable):
                     print("Nova: shutdown handler error: " + String(e))
 
 
-def _serve(var handler: NovaAppHandler, host: String, port: Int, reuse_port: Bool = False) raises:
+def _serve(var handler: SharedNovaHandler, host: String, port: Int, reuse_port: Bool = False) raises:
     """Free-function bridge: owns ``handler`` and passes it to the server."""
     var addr_str = host + ":" + String(port)
     var addr = SocketAddr.parse(addr_str)
@@ -561,7 +432,7 @@ def _serve(var handler: NovaAppHandler, host: String, port: Int, reuse_port: Boo
 
 
 def _serve_tls(
-    var handler: NovaAppHandler,
+    var handler: SharedNovaHandler,
     host: String,
     port: Int,
     cert_file: String,

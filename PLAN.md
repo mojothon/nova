@@ -189,4 +189,6 @@ PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾�
 
 - [x] **P2-1 Datastar SSE 超媒体**(`src/nova/datastar.mojo`,导出 `nova.datastar`):`patch_elements` / `patch_signals` 生成 Datastar 1.0 协议 `datastar-patch-elements` / `datastar-patch-signals` SSE 事件;`PatchElements`(selector/mode 八态/namespace/View Transition)+`PatchSignals`(onlyIfMissing)结构体参数化,仅输出非默认字段,多行片段按行加键前缀;复用 flare `SseEvent`+`SseChannel`,配合 `SseReplayBuffer` 断点续传。测试 `tests/test_datastar.mojo` 10 用例(run_tests.sh 节 64)。
 
-P2 剩余:HTTP/3 服务端(QUIC,浏览器支持仍有限)、Redis broker+死信队列(任务队列分布式化)。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.compact()`。
+- [x] **P2-2 HTTP/3 (QUIC) 服务端**(`src/nova/http/http3.mojo`,导出 `nova.http.http3.H3Server`):`Nova.run(..., http3=True)` 后台 pthread 跑 flare `QuicListener` 反应器(镜像 `serve_http3` 循环:tick → 分发已完成 H3 流 → drain egress → 单调时钟推进计时器),停止标志为自有堆上 `Atomic[DType.uint8]` cell;应用 handler 经 `ArcPointer[NovaAppHandler]` 与 TCP 监听共享(`SharedNovaHandler` 包装),两传输同路由/中间件;QUIC 强制 TLS,要求 `ssl_certfile` + `ssl_keyfile`(证书须 CA 签名+带 SAN,自签证书会被 rustls 拒为 `CaUsedAsEndEntity`)。测试 `tests/h3_server.mojo` + `tests/test_h3.mojo` 5 断言(run_tests.sh 节 65)。
+
+P2 剩余:Redis broker+死信队列(任务队列分布式化)。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.compact()`。

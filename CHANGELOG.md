@@ -9,6 +9,7 @@
 ### Added
 
 - **Datastar SSE 超媒体集成**（P2，新增 `src/nova/datastar.mojo`，导出 `nova.datastar`）：`patch_elements` / `patch_signals` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` SSE 事件（`data: 键 值` 行式协议，非整体 JSON）。复用 flare `SseEvent` + `SseChannel`，天然配合 P1-1 的 `SseReplayBuffer` 断点续传；`PatchElements`（selector / mode 八态 / namespace / View Transition）与 `PatchSignals`（onlyIfMissing）结构体参数化，仅输出非默认字段，多行片段按行加键前缀。测试：新增 `tests/test_datastar.mojo`（10 用例，run_tests.sh 节 64）。
+- **HTTP/3 (QUIC) 服务端**（P2，新增 `src/nova/http/http3.mojo`，导出 `nova.http.http3.H3Server`）：`Nova.run(..., http3=True)` 在同一 host 上额外起 UDP/QUIC 监听（默认与 TCP 同端口，或 `http3_port` 指定），QUIC 强制 TLS 故要求 `ssl_certfile` + `ssl_keyfile`。H3 反应器跑在后台 pthread 上，循环镜像 flare `serve_http3`（tick → 分发已完成 H3 流 → drain egress → 单调时钟推进计时器），但停止标志为自有堆上 `Atomic[DType.uint8]` cell 而非 flare 私有字段；应用 handler 经 `ArcPointer[NovaAppHandler]` 与 TCP 监听共享（`SharedNovaHandler` 包装器，handler 本身 move-only 不可复制），两条传输共用同一路由/中间件/异常处理。线程入口永不跨 pthread 边界 raise，停止后 join 并释放堆 cell。测试：新增 `tests/h3_server.mojo` + `tests/test_h3.mojo`（flare 原生 H3 客户端 + REQUIRED CA 校验，GET/POST/404 + 共享 TCP handler 5 断言，run_tests.sh 节 65）。
 
 ## [0.7.0] - 2026-08-27 — 生产缺口闭环：并发/总线/调度 + 生态桥
 

@@ -17,6 +17,7 @@ builds without aborting release builds.
 
 from std.ffi import c_int, external_call
 from std.memory import Pointer, stack_allocation
+from std.sys import CompilationTarget
 
 from flare.runtime.date_cache import unix_seconds_to_civil
 
@@ -86,6 +87,30 @@ def wall_clock_ns() -> Int:
     for i in range(8):
         nsec |= Int64(Int((buf.unsafe_offset(8 + i)).unsafe_load())) << Int64(8 * i)
     return Int(sec * 1_000_000_000 + nsec)
+
+
+def monotonic_ms() -> UInt64:
+    """Return the monotonic clock in milliseconds (``CLOCK_MONOTONIC``).
+
+    Flare's ``QuicListener.advance_timers`` expects a monotonic
+    millisecond timestamp (flare keeps its own private
+    ``_monotonic_ms``); the QUIC idle/retransmission timers must never
+    see wall-clock jumps, so nova exposes the same primitive.  The
+    clock id is 1 on Linux and 6 on macOS (same as flare's
+    ``_CLOCK_MONOTONIC``).
+    """
+    var buf = stack_allocation[16, UInt8]()
+    for i in range(16):
+        (buf.unsafe_offset(i)).unsafe_write(copy=(UInt8(0)))
+    var clk = c_int(6) if CompilationTarget.is_macos() else c_int(1)
+    _ = external_call["clock_gettime", c_int](clk, buf.unsafe_bitcast[NoneType]())
+    var sec: Int64 = 0
+    for i in range(8):
+        sec |= Int64(Int((buf.unsafe_offset(i)).unsafe_load())) << Int64(8 * i)
+    var nsec: Int64 = 0
+    for i in range(8):
+        nsec |= Int64(Int((buf.unsafe_offset(8 + i)).unsafe_load())) << Int64(8 * i)
+    return UInt64(Int(sec) * 1000 + Int(nsec) // 1_000_000)
 
 
 def iso8601_utc_ms(unix_ns: Int) -> String:
