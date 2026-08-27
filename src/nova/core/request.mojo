@@ -101,6 +101,8 @@ struct NovaRequest(Movable):
         self._grab_header(req, "MCP-Session-Id")
         # SSE resumption: browser EventSource echoes this on reconnect.
         self._grab_header(req, "Last-Event-ID")
+        # HTTP conditional request (cache middleware 304 revalidation)
+        self._grab_header(req, "If-None-Match")
 
     def _grab_header(mut self, req: Request, name: String):
         """Copy a single header from a Flare ``Request`` into

@@ -168,6 +168,22 @@ struct RedisClient(Movable):
         self._fd = move._fd
 
     @staticmethod
+    def from_fd(fd: c_int) -> Self:
+        """Wrap an already-open socket descriptor.
+
+        Used to share one Redis connection across many middleware
+        invocations (the fd is parked on ``sys`` and reused).  The
+        wrapped fd is released with an explicit :meth:`close`.
+        """
+        var c = Self()
+        c._fd = fd
+        return c^
+
+    def fd(self) -> c_int:
+        """The underlying socket descriptor (``-1`` once closed)."""
+        return self._fd
+
+    @staticmethod
     def connect(host: String = "127.0.0.1", port: Int = 6379) raises -> Self:
         """Open a TCP connection to a Redis server."""
         var fd = _socket(_AF_INET, _SOCK_STREAM, _IPPROTO_TCP)
@@ -321,12 +337,21 @@ struct RedisClient(Movable):
         var r = self._cmd(args)
         return r.kind == 0 and r.text == "PONG"
 
-    def set(self, key: String, value: String) raises -> Bool:
-        """Set a key; True on ``+OK``."""
+    def set(
+        self, key: String, value: String, ttl_sec: Int = -1
+    ) raises -> Bool:
+        """Set a key; True on ``+OK``.
+
+        With ``ttl_sec >= 0`` the key expires after that many seconds
+        (``SET key value EX n``).
+        """
         var args = List[String]()
         args.append("SET")
         args.append(key)
         args.append(value)
+        if ttl_sec >= 0:
+            args.append("EX")
+            args.append(String(ttl_sec))
         var r = self._cmd(args)
         return r.kind == 0 and r.text == "OK"
 
@@ -421,6 +446,20 @@ struct RedisClient(Movable):
         var r = self._cmd(args)
         if r.kind != 2:
             raise Error("redis: LRANGE returned a non-array reply")
+        return r.items.copy()
+
+    def keys(self, pattern: String) raises -> List[String]:
+        """Return all keys matching a glob ``pattern`` (e.g. ``nova:cache:*``).
+
+        Used by the response-cache backend for prefix invalidation and
+        size accounting; avoid on huge key spaces in production.
+        """
+        var args = List[String]()
+        args.append("KEYS")
+        args.append(pattern)
+        var r = self._cmd(args)
+        if r.kind != 2:
+            raise Error("redis: KEYS returned a non-array reply")
         return r.items.copy()
 
     def flushall(self) raises -> Bool:

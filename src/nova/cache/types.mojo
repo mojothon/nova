@@ -20,6 +20,7 @@ from std.python import Python, PythonObject
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
+from nova.cache.redis_cache import RedisResponseCache
 from nova.middlewares._config import (
     _next_id, _mw_config_store, _mw_config_get,
 )
@@ -73,6 +74,10 @@ struct CacheConfig(Movable, Copyable):
     var etag_algorithm: String    # "sha256" / "md5" / "body_hash"
     var exclude_paths: List[String]      # paths never cached
     var vary_headers: List[String]       # Vary header values for cache key
+    var backend: String            # "memory" (default) / "redis"
+    var redis_host: String
+    var redis_port: Int
+    var redis_key_prefix: String
 
     def __init__(out self) raises:
         self.ttl_seconds = 60.0
@@ -84,6 +89,10 @@ struct CacheConfig(Movable, Copyable):
         self.etag_algorithm = "sha256"
         self.exclude_paths = List[String]()
         self.vary_headers = List[String]()
+        self.backend = "memory"
+        self.redis_host = "127.0.0.1"
+        self.redis_port = 6379
+        self.redis_key_prefix = "nova:cache:"
 
     @staticmethod
     def permissive(ttl_sec: Float64 = 60.0) raises -> Self:
@@ -101,6 +110,22 @@ struct CacheConfig(Movable, Copyable):
         c.cacheable_statuses = List[Int]()
         c.cacheable_statuses.append(200)
         c.cacheable_statuses.append(304)
+        return c^
+
+    @staticmethod
+    def redis(
+        host: String = "127.0.0.1",
+        port: Int = 6379,
+        key_prefix: String = "nova:cache:",
+        ttl_sec: Float64 = 60.0,
+    ) raises -> Self:
+        """Preset backed by a shared Redis server (cluster-wide cache)."""
+        var c = Self()
+        c.ttl_seconds = ttl_sec
+        c.backend = "redis"
+        c.redis_host = host
+        c.redis_port = port
+        c.redis_key_prefix = key_prefix
         return c^
 
 
@@ -150,6 +175,12 @@ def _to_py_config(config: CacheConfig) raises -> PythonObject:
     _ = d.__setitem__("vary_headers", value=Python.list())
     for vid in range(len(config.vary_headers)):
         _ = d["vary_headers"].append(PythonObject(config.vary_headers[vid]))
+    _ = d.__setitem__("backend", value=PythonObject(config.backend))
+    _ = d.__setitem__("redis_host", value=PythonObject(config.redis_host))
+    _ = d.__setitem__("redis_port", value=Python.int(config.redis_port))
+    _ = d.__setitem__(
+        "redis_key_prefix", value=PythonObject(config.redis_key_prefix)
+    )
     return d
 
 
@@ -179,6 +210,11 @@ def _from_py_config(d: PythonObject) raises -> CacheConfig:
     var n_vary = Int(py=Python.int(py_len(py_vary)))
     for i in range(n_vary):
         c.vary_headers.append(String(py_vary[PythonObject(i)]))
+    # redis backend
+    c.backend = String(d["backend"])
+    c.redis_host = String(d["redis_host"])
+    c.redis_port = Int(py=Python.int(d["redis_port"]))
+    c.redis_key_prefix = String(d["redis_key_prefix"])
     return c^
 
 
@@ -273,20 +309,49 @@ struct ResponseCache(Movable):
 # ── Cache Middleware ──────────────────────────────────────────────────
 
 
-def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    """Middleware function: check cache → serve / cache miss → store."""
-    var config = _from_py_config(_mw_config_get("cache"))
-    var cache = ResponseCache()
+def _cache_none() raises -> PythonObject:
+    """A Python ``None`` used as the cache-miss sentinel."""
+    return Python.evaluate("lambda: None")()
 
-    # Determine cache store id (reuse from sys module)
+
+def _mem_cache() raises -> ResponseCache:
+    """The process-global in-memory store (parked on ``sys``)."""
+    var cache = ResponseCache()
     var sys_mod = Python.import_module("sys")
-    var py_cache_store = Python.dict()
     try:
-        py_cache_store = sys_mod._nova_cache_store
+        cache._store = sys_mod._nova_cache_store
     except:
         sys_mod._nova_cache_store = Python.dict()
-        py_cache_store = sys_mod._nova_cache_store
-    cache._store = py_cache_store
+        cache._store = sys_mod._nova_cache_store
+    return cache^
+
+
+def _redis_cache(config: CacheConfig) raises -> RedisResponseCache:
+    """Reuse the process-global Redis connection (fd parked on ``sys``)."""
+    var sys_mod = Python.import_module("sys")
+    var get_fd = Python.evaluate(
+        "lambda s: getattr(s, '_nova_redis_cache_fd', -1)"
+    )
+    var fd = Int(py=Python.int(get_fd(sys_mod)))
+    if fd >= 0:
+        return RedisResponseCache.from_fd(fd, config.redis_key_prefix)
+    var c = RedisResponseCache(
+        config.redis_host, config.redis_port, config.redis_key_prefix
+    )
+    sys_mod._nova_redis_cache_fd = Python.int(c.fd())
+    return c^
+
+
+def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Middleware function: check cache → serve / cache miss → store.
+
+    Honors ``config.backend``: ``"memory"`` (default) uses the
+    per-process Python-dict store, ``"redis"`` uses the shared
+    ``RedisResponseCache`` (entries visible to every worker / host
+    talking to the same Redis server).
+    """
+    var config = _from_py_config(_mw_config_get("cache"))
+    var use_redis = config.backend == "redis"
 
     # Skip non-cacheable methods
     var method = req.method
@@ -305,13 +370,17 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # Check If-None-Match / cache hit
     if cacheable:
         var cache_key = _build_cache_key(req, config.vary_headers)
-        var cached = cache.get(cache_key)
-        var py_len = Python.evaluate("lambda x: len(x)")
-        var py_str = Python.evaluate("lambda v: str(v)")
-        if Int(py=Python.int(py_len(py_str(cached)))) > 0:
+        var cached = _cache_none()
+        if use_redis:
+            cached = _redis_cache(config).get(cache_key)
+        else:
+            cached = _mem_cache().get(cache_key)
+        var is_miss = Python.evaluate("lambda v: v is None")(cached)
+        if Int(py=Python.int(is_miss)) == 0:
             # Cache hit — check ETag
             var cached_etag = String(cached["etag"])
             var req_etag = String(req.headers.get("If-None-Match"))
+            var py_len = Python.evaluate("lambda x: len(x)")
 
             if req_etag != "" and req_etag == cached_etag:
                 # 304 Not Modified
@@ -367,10 +436,16 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                 Python.evaluate("lambda v: str(v)")(Python.int(Int(config.ttl_seconds)))
             ))
             resp.headers.set("X-Cache", "MISS")
-            cache.set(
-                cache_key, etag, resp.body, content_type,
-                status, config.ttl_seconds,
-            )
+            if use_redis:
+                _redis_cache(config).set(
+                    cache_key, etag, resp.body, content_type,
+                    status, config.ttl_seconds,
+                )
+            else:
+                _mem_cache().set(
+                    cache_key, etag, resp.body, content_type,
+                    status, config.ttl_seconds,
+                )
 
     return resp^
 
@@ -402,6 +477,22 @@ struct CacheMiddleware(Movable, Copyable):
         ttl_sec: Float64 = 30.0, max_entries: Int = 5000,
     ) raises -> Self:
         return Self(CacheConfig.production(ttl_sec, max_entries))
+
+    @staticmethod
+    def redis(
+        host: String = "127.0.0.1",
+        port: Int = 6379,
+        key_prefix: String = "nova:cache:",
+        ttl_sec: Float64 = 60.0,
+    ) raises -> Self:
+        """Middleware backed by a shared Redis server.
+
+        Entries are shared across every Nova worker / host that talks to
+        the same Redis — a response cached by one worker is served by
+        all of them.  Requires a reachable ``redis-server``; use the
+        in-memory preset otherwise.
+        """
+        return Self(CacheConfig.redis(host, port, key_prefix, ttl_sec))
 
     def install(self) raises -> MiddlewareHandler:
         var py_config = _to_py_config(self._config)
