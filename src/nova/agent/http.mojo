@@ -153,13 +153,26 @@ struct AgentEventSource(ChunkSource, Movable):
         return Optional[List[UInt8]](hb^)
 
     def __deinit__(deinit self):
-        # Framework SSE-leak fix (mirror of plinthos P1-21): the reactor
-        # never pulls a stream source after the connection dies (write
-        # error / timeout close it without another next()), so the cancel
-        # branch above is a dead path on disconnect — this destructor is
-        # the only reliable teardown hook.  Retire the subscriber from the
-        # fan-out list by identity; idempotent and best-effort at shutdown.
+        # Retire the subscriber only when this is the LAST owner of *sub*.
+        # Mojo 1.0 runs the moved-from source's __deinit__ immediately on
+        # every move (src^ into ChunkSourceBox.create / stream_response)
+        # and does NOT clear the field first, so an unconditional close
+        # would kill a live subscriber before the stream starts.  Instead
+        # we gate on the dict's refcount: while another AgentEventSource
+        # (or the handler's local `sub`) still references it, the count is
+        # above the "just me + the getrefcount probe" floor and we skip;
+        # when the last owner is destroyed the count hits the floor and we
+        # retire by identity.  Idempotent and best-effort at shutdown.
         try:
+            var rc = Int(
+                py=Python.evaluate("lambda o: __import__('sys').getrefcount(o)")(
+                    self._sub
+                )
+            )
+            # Probe floor is (last owner 1) + (getrefcount's own parameter 1)
+            # = 2; any additional holder pushes it >= 3.
+            if rc > 2:
+                return
             var store = _agent_store()
             var discard = _sse_close(store, self._sub)
             _ = discard

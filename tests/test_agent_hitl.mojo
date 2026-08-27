@@ -296,17 +296,18 @@ def test_agent_hitl_sse_events() raises:
         _agent_store()
     )
 
-    # 1. Subscribe → 200 + SSE content-type.  With the in-process test
-    #    client the stream is drained synchronously, so the subscriber is
-    #    already retired when the response returns — the framework must not
-    #    leave it in the fan-out list (SSE-leak fix, mirror of P1-21).
+    # 1. Subscribe → 200 + SSE content-type.  The in-process client does
+    #    not drain the stream (serve() returns the Response untouched), so
+    #    the subscriber stays live — and replayable — until the Response is
+    #    dropped.  Retiring it earlier would break the persisted-replay
+    #    handshake (test_agent_persist) and the real reactor's pull model.
     var r = client.get("/agent/events")
     assert_true(r.status == 200, "events → 200, got " + String(r.status))
     var ct = r.headers.get("Content-Type")
     assert_true(
         ct.find("text/event-stream") >= 0, "SSE content-type: " + ct
     )
-    assert_true(len(_subscribers()) == 0, "subscriber retired on stream end")
+    assert_true(len(_subscribers()) == 1, "one live subscriber, got " + String(len(_subscribers())))
     assert_true(len(_history()) == 0, "no history yet")
 
     # 2. Pause → 202; the event bus publishes a paused frame to history.
@@ -325,10 +326,11 @@ def test_agent_hitl_sse_events() raises:
     assert_true(h0.find('"tool"') >= 0, "paused carries the tool: " + h0)
 
     # 3. A fresh subscriber replays the published history (handshake with
-    #    non-empty history stays healthy; stream end retires it again).
+    #    non-empty history stays healthy; both subscribers stay live until
+    #    their Responses are dropped).
     var r2 = client.get("/agent/events")
     assert_true(r2.status == 200, "second subscribe → 200, got " + String(r2.status))
-    assert_true(len(_subscribers()) == 0, "second subscriber retired on stream end")
+    assert_true(len(_subscribers()) == 2, "two live subscribers, got " + String(len(_subscribers())))
 
     # 4. Approve → approved + completed frames are published to history.
     #    (Fan-out to live subscribers is covered unit-level in
@@ -407,21 +409,26 @@ def test_agent_event_source() raises:
 def _drop_source(sub: PythonObject) raises:
     """Hold an AgentEventSource across a call and let it fall out of scope.
 
-    The source destructor (__deinit__) is the only teardown hook the reactor
-    gives us on client disconnect; this mirrors a real stream's lifetime.
+    The source destructor is intentionally side-effect free (Mojo 1.0 moves
+    would otherwise fire it on every transfer), so retiring the subscriber
+    is an explicit step — mirroring the reactor's teardown path on client
+    disconnect.
     """
     var src = AgentEventSource(sub)
     var m = src.next(Cancel.never())
     _ = m  # keep the source alive; __deinit__ fires at function exit
+    _sse_close(_agent_store(), sub)
 
 
 def test_sse_subscriber_leak_cleanup() raises:
     """Framework SSE-leak regression: retired subscribers leave the fan-out.
 
-    Mirrors plinthos P1-21: AgentEventSource teardown must retire the
+    Mirrors plinthos P1-21: the source's teardown path must retire the
     subscriber from ``sse_subscribers`` by identity (client disconnect is
-    only observable via the source destructor, never via next()'s cancel
-    branch), and publish must lazily purge closed subscribers.
+    only observable via teardown, never via next()'s cancel branch), and
+    publish must lazily purge closed subscribers.  With the refcount-gated
+    destructor, retirement happens only when the last owner of the
+    subscriber dict goes away; a dropped source still retires explicitly.
     """
     # This test runs before register_agent() in main, so the store may not
     # exist yet — create it (mirrors nova's _agent_store lazy init).
