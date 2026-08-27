@@ -31,7 +31,7 @@ Nova 的发布渠道形态：
 ## 发布就绪检查清单
 
 - [ ] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目。
-- [ ] 全量测试通过：`pixi run test`（63 sections；外部依赖测试优雅 SKIP 不影响发布）。
+- [ ] 全量测试通过：`pixi run test`（68 sections；外部依赖测试优雅 SKIP 不影响发布）。
 - [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova` 编译无警告，src + tests lint 为 0。
 - [ ] 新功能文档已注册到 `mkdocs.yml` 导航。
 - [ ] README 徽章 / 版本段与 `VERSION` 一致。
@@ -50,6 +50,33 @@ Nova 的发布渠道形态：
 ## 回滚策略
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 0.8.0 Release Notes（归档）
+
+**2026-08-27 发布 0.8.0**——Datastar/HTTP3/Redis 分布式栈 + DevTools 自省。
+
+本次发布完成 PLAN 阶段 2（P2-1 Datastar、P2-2 HTTP/3、P2-3 Redis 任务队列、P2-4 Redis 分布式响应缓存）并启动阶段 3（P3-1 DevTools 运行时自省）：
+
+新增：
+
+- Datastar SSE 超媒体（`nova.datastar`）：`patch_elements` / `patch_signals` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` SSE 事件（`data: 键 值` 行式协议），`PatchElements` 八态 mode / namespace / View Transition，复用 flare `SseEvent` + `SseChannel` 并天然配合 `SseReplayBuffer` 断点续传。
+- HTTP/3 (QUIC) 服务端（`nova.http.http3.H3Server`）：`Nova.run(..., http3=True)` 在同一 host 上额外起 UDP/QUIC 监听（默认与 TCP 同端口或 `http3_port` 指定），H3 反应器跑在后台 pthread，与 TCP 共享同一路由/中间件/异常处理（`ArcPointer[NovaAppHandler]`），QUIC 强制 TLS。
+- Redis 任务队列 + 死信队列（`nova.tasks.RedisClient` / `TaskBroker` / `QueueWorker`）：纯 Mojo RESP 客户端（libc socket FFI，零 Python 热路径），LPUSH/BRPOP 跨进程/多 worker 分布式队列，失败自动重试、达 `max_attempts` 进 `<queue>:dlq` 死信队列，附 `pending` / `dlq_size` / `peek_dlq` / `flush` 运维 API。
+- Redis 分布式响应缓存（`nova.cache.RedisResponseCache` + `CacheMiddleware.redis()`）：把纯 Mojo `RedisClient` 接入缓存层实现"可插拔缓存后端（内存/Redis）"的 Redis 后端，条目 JSON 序列化与内存后端 shape 一致，`nova:cache:` 命名空间前缀，服务端 `SET EX` 兜底过期，`invalidate_key` / `invalidate_prefix` / `clear` / `size` / `keys` 运维 API——**跨 worker/跨进程/跨主机集群级缓存**（一个 worker 写入、所有 worker 命中）。
+- DevTools 运行时自省（`nova.devtools`）：`DevTools.register_routes(app)` 挂载 `GET /__nova__/status` / `routes` / `requests` / `orm` / `middleware`（按名聚合 avg/min/max 耗时）五个 JSON 端点；`dev.install()` 请求日志中间件自动记录 method/path/status/duration 与中间件时间线（`set_max_logs` 裁剪）；共享状态经 `sys._nova_devtools` 槽位幂等挂载。
+
+修复：
+
+- 缓存中间件 miss 误判为命中：Python `str(None) == "None"` 恒非空导致首次请求必走"命中"分支崩溃，改用 `is None` 判定（内存 + Redis 后端同时受益）。
+- `If-None-Match` 请求头未透传：`NovaRequest` 白名单缺该头导致 `CacheMiddleware` 的 304 条件请求从未生效，现已加入透传。
+
+流程：
+
+- 全量测试 68 sections 全绿（新增节 64-68：Datastar / HTTP/3 / Redis 任务队列 / Redis 缓存 / DevTools）；`mojo precompile src/nova/` 与 `mojo build -I src src/main.mojo` 零警告。
+
+兼容性：
+
+- 0.x 阶段 MINOR 可含不兼容变更；本版本无已知破坏性变更，五项新增均为纯增量能力（HTTP/3、Redis 后端、DevTools 端点为可选接入，默认关闭）。
 
 ## 0.7.0 Release Notes（归档）
 

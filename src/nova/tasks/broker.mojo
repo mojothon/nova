@@ -284,7 +284,7 @@ struct QueueWorker(Movable):
         queue: String,
         handler: def(TaskMessage) raises thin -> Bool,
         timeout_sec: Int = 1,
-        stop: Optional[Pointer[Atomic[DType.uint8]]] = None,
+        stop: Optional[Pointer[Atomic[DType.uint8], MutUntrackedOrigin]] = None,
     ) raises:
         """Consume ``queue`` forever until the stop flag is raised.
 

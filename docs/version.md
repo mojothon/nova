@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**0.7.0**（2026-08-27）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**0.8.0**（2026-08-27）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **0.8.0** | 2026-08-27 | Datastar SSE 超媒体、HTTP/3 (QUIC) 服务端、Redis 任务队列 + 死信队列、Redis 分布式响应缓存、DevTools 运行时自省（/__nova__/* JSON 端点） |
 | **0.7.0** | 2026-08-27 | 生产缺口闭环：阻塞 handler 线程池隔离、跨 worker 事件广播、Cron 调度、SSE 断点续传、WSGI/ASGI 网关、纯 Mojo SQLite FFI |
 | **0.6.0** | 2026-08-26 | Agent 栈 P0/P1/P2 全线闭环（SSE 流式 + HITL、会话、流水线、多智能体）、全链路 UTF-8 修复、CLI 走 libc system(3) |
 | **0.5.0** | 2026-08-19 | OTLP 可观测性导出、异步 ORM（AsyncEngine）、公开性能基准、贡献者治理资产、GitHub Releases 接入 |

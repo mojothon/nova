@@ -1,0 +1,30 @@
+# HTTP/3 (QUIC) 服务端（`nova.http.http3`）
+
+0.8.0 起，`Nova.run(..., http3=True)` 可在同一 host 上额外启动 UDP/QUIC 监听，与 TCP（HTTP/1.1 + HTTP/2）共享同一套路由 / 中间件 / 异常处理。
+
+## 启用方式
+
+```mojo
+from nova import Nova
+
+var app = Nova()
+app.get("/", lambda req: text("hello"))
+
+# 启用 HTTP/3：默认与 TCP 同端口，或 http3_port 指定
+app.run(host="0.0.0.0", port=8443,
+        ssl_certfile="cert.pem", ssl_keyfile="key.pem",
+        http3=True)          # UDP 8443
+# 或 app.run(..., http3=True, http3_port=9443)
+```
+
+注意：QUIC 强制 TLS，因此必须提供 `ssl_certfile` + `ssl_keyfile`（复用 TCP 的 TLS 证书）。
+
+## 实现要点
+
+- H3 反应器跑在后台 pthread 上，循环镜像 flare `serve_http3`（tick → 分发已完成 H3 流 → drain egress → 单调时钟推进计时器）。
+- 应用 handler 经 `ArcPointer[NovaAppHandler]` 与 TCP 监听共享（`SharedNovaHandler` 包装器，handler 本身 move-only 不可复制），两条传输共用同一路由 / 中间件 / 异常处理——写一份代码，HTTP/1.1 / HTTP/2 / HTTP/3 同时生效。
+- 停止标志为自有堆上 `Atomic[DType.uint8]` cell 而非 flare 私有字段；线程入口永不跨 pthread 边界 raise，停止后 join 并释放堆 cell。
+
+## 客户端验证
+
+测试用 flare 原生 H3 客户端 + REQUIRED CA 校验，覆盖 GET / POST / 404 与 TCP handler 共享断言（`tests/test_h3.mojo`，run_tests.sh 节 65）。

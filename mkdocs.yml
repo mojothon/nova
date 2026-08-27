@@ -59,6 +59,10 @@ nav:
     - 测试客户端: testing.md
     - 安全套件: security.md
     - 生产工具箱: production-toolkit.md
+    - Datastar SSE 超媒体: datastar.md
+    - HTTP/3 (QUIC): http3.md
+    - Redis 集成: redis.md
+    - DevTools 自省: devtools.md
   - 可观测性: observability.md
   - AI Agent 栈: ai-stack.md
   - 数据库 ORM:
