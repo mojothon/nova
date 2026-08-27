@@ -51,6 +51,7 @@ from nova.http.streaming import (
     ndjson_response,
 )
 from nova.http.template import TemplateResponse, TemplateRegistry
+from nova.gateway import WSGIApp, ASGIApp
 
 # ── Routing ──────────────────────────────────────────────────────────
 from nova.routing import (
