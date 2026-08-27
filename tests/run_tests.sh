@@ -1108,6 +1108,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 64. Datastar SSE-driven hypermedia (P2) — nova.datastar
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 64. Datastar SSE-driven hypermedia (patch-elements/patch-signals) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_datastar.mojo" 2>&1 \
+    | tee /tmp/nova_datastar_test.log; then
+    log_pass "datastar (frames/multiline/remove/signals/channel)"
+else
+    log_fail "datastar (frames/multiline/remove/signals/channel)"
+    cat /tmp/nova_datastar_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

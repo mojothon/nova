@@ -52,6 +52,14 @@ from nova.http.streaming import (
 )
 from nova.http.template import TemplateResponse, TemplateRegistry
 from nova.gateway import WSGIApp, ASGIApp
+from nova.datastar import (
+    PatchElements,
+    PatchSignals,
+    patch_elements,
+    patch_signals,
+    patch_elements_event,
+    patch_signals_event,
+)
 
 # ── Routing ──────────────────────────────────────────────────────────
 from nova.routing import (
