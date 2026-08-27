@@ -169,5 +169,5 @@ PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾�
 
 ## 技术验证与生态(低优先)
 
-- [ ] WASM 支持(方向五,技术验证性质)。
+- [x] WASM 支持(方向五,技术验证性质)。**评估结论(2026-08-27):关闭**。Mojo 1.0.0 编译器无 wasm32 target;官方仅有一份 2025-09-26 提出的 feature request(modular/modular#5367),至今未排期,路线图(mojolang.org/docs/roadmap)亦无 WASM 条目。ModCon 2026(2026-08-18)宣布编译器与工具链整体开源(Apache 2.0),但开源范围不含 WASM 后端。在本机(LLVM 后端)实现自研 WASM 后端属于编译器级工程,远超"技术验证"成本,且 nova 定位为服务端 Web 框架,无浏览器端需求。若未来 Mojo 官方落地 wasm target,可重新评估。前置依赖:mojolang.org 路线图出现 WASM 条目或 modular/modular#5367 合并。
 - [x] 迁移指南与版本化文档(方向六,文档补齐):`docs/migration-guide.md` 覆盖 0.1.x–0.6.x 全版本表与变更段(0.5.5 SSE 帧格式行为变更、0.6.0 Agent 栈/UTF-8 修复/CLI system(3));`docs/version.md` 维护至 0.6.0。
