@@ -1024,6 +1024,90 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 58. Concurrent — blocking-offload thread pool (P0-1)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 58. Concurrent (blocking-offload pool) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_concurrent.mojo" 2>&1 | tee /tmp/nova_concurrent_test.log; then
+    log_pass "concurrent (run_blocking pool + cancellation)"
+else
+    log_fail "concurrent (run_blocking pool + cancellation)"
+    cat /tmp/nova_concurrent_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 59. Cross-process event bus (P0-2: UDP-multicast fan-out)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 59. Cross-Process Event Bus ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_event_bus_cross_process.mojo" 2>&1 | tee /tmp/nova_xbus_test.log; then
+    log_pass "cross-process event bus (UDP multicast fan-out)"
+else
+    log_fail "cross-process event bus (UDP multicast fan-out)"
+    cat /tmp/nova_xbus_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 60. Cron/interval scheduler (P0-3)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 60. Task Scheduler (cron + interval) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_task_scheduler.mojo" 2>&1 | tee /tmp/nova_sched_test.log; then
+    log_pass "task scheduler (cron/interval jobs)"
+else
+    log_fail "task scheduler (cron/interval jobs)"
+    cat /tmp/nova_sched_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 61. SSE Last-Event-ID resumption (P1-1)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 61. SSE Replay (Last-Event-ID) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_sse_replay.mojo" 2>&1 | tee /tmp/nova_sse_replay_test.log; then
+    log_pass "sse-replay (Last-Event-ID resumption + bounded buffer)"
+else
+    log_fail "sse-replay (Last-Event-ID resumption + bounded buffer)"
+    cat /tmp/nova_sse_replay_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 62. WSGI/ASGI gateway (P1-2)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 62. WSGI/ASGI Gateway ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_gateway_wsgi_asgi.mojo" 2>&1 | tee /tmp/nova_gateway_test.log; then
+    log_pass "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)"
+else
+    log_fail "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)"
+    cat /tmp/nova_gateway_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 63. SQLite FFI driver (P1-3) — JIT cannot resolve libsqlite3, must build
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 63. SQLite FFI Driver (pure-Mojo bind loop) ---"
+
+if pixi run mojo build -I src -I /home/rontom/mojo_project/flare/src \
+    "$SCRIPT_DIR/test_sqlite_ffi.mojo" -o /tmp/nova_sqlite_ffi_test \
+    -Xlinker -lsqlite3 2>&1; then
+    if /tmp/nova_sqlite_ffi_test 2>&1 | tee /tmp/nova_sqlite_ffi_test.log; then
+        log_pass "sqlite-ffi (CRUD/types/executemany fast path/transactions)"
+    else
+        log_fail "sqlite-ffi (CRUD/types/executemany fast path/transactions)"
+        cat /tmp/nova_sqlite_ffi_test.log
+    fi
+else
+    log_fail "sqlite-ffi build (mojo build -Xlinker -lsqlite3)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
