@@ -427,3 +427,117 @@ def simulate_llm_tokens(
         i = end
 
     return tokens^
+
+
+# ── Last-Event-ID resumption ───────────────────────────────────────────────
+
+
+def sse_event_with_id(event_id: String, payload: String) -> SseEvent:
+    """An SSE event carrying an explicit ``id``.
+
+    Browser ``EventSource`` echoes the last-seen ``id:`` value back on
+    reconnection via the ``Last-Event-ID`` request header, enabling
+    lossless resumption.  Emit events through
+    :class:`SseReplayBuffer` (or your own history) so a reconnecting
+    client can be caught up.
+
+    Example::
+
+        ch.push(sse_event_with_id("42", "payload"))
+
+    Args:
+        event_id: The event id (opaque string, echoed by clients).
+        payload: The event data.
+
+    Returns:
+        An :class:`~flare.http.sse.SseEvent` with ``id`` set.
+    """
+    return SseEvent(payload, String(""), event_id, -1)
+
+
+def sse_resume_id(req: NovaRequest) -> String:
+    """The client's last-seen SSE event id, for resumption.
+
+    Reads the ``Last-Event-ID`` request header first (what a browser
+    ``EventSource`` sends on reconnect per WHATWG §9.2.6), falling back
+    to the ``lastEventId`` query parameter (for clients/proxies that
+    strip the header).
+
+    Args:
+        req: The incoming request (headers + query already parsed).
+
+    Returns:
+        The resume id, or ``""`` on a fresh connection.
+    """
+    var header_id = req.header("Last-Event-ID")
+    if header_id != "":
+        return header_id
+    return req.query("lastEventId")
+
+
+struct SseReplayBuffer(Movable):
+    """Bounded replay buffer of id-carrying SSE events.
+
+    Applications push every event they emit (via
+    :func:`sse_event_with_id`); a reconnecting client presents its
+    ``Last-Event-ID`` and the buffer replays everything after it.
+    Events without an ``id`` are skipped (they cannot be resumed).
+
+    Semantics of :meth:`replay_after` (mirror EventSource):
+
+    - empty resume id: nothing replayed (fresh connection);
+    - resume id present in the buffer: events after it replayed;
+    - resume id absent (expired / unknown): the whole buffer replayed,
+      best-effort catch-up.
+
+    The buffer is a fixed-size FIFO — oldest events fall off first.
+    """
+
+    var _events: List[SseEvent]
+    var _capacity: Int
+
+    def __init__(out self, capacity: Int = 256):
+        """Create a buffer holding up to *capacity* events."""
+        self._events = List[SseEvent]()
+        self._capacity = capacity if capacity > 0 else 1
+
+    def push(mut self, ev: SseEvent):
+        """Buffer an event (id-less events are ignored for resumption)."""
+        if ev.id == "":
+            return
+        self._events.append(ev.copy())
+        while len(self._events) > self._capacity:
+            _ = self._events.pop(0)
+
+    def capacity(self) -> Int:
+        """Maximum number of buffered events."""
+        return self._capacity
+
+    def size(self) -> Int:
+        """Number of currently buffered events."""
+        return len(self._events)
+
+    def replay_after(mut self, last_id: String, mut ch: SseChannel) raises:
+        """Push events following *last_id* onto *ch*, in order.
+
+        Args:
+            last_id: The client's ``Last-Event-ID`` ("" = fresh).
+            ch: The SSE channel to replay into (may already have live
+                events queued; replayed events come first).
+
+        Raises:
+            ``Error`` if the channel is closed.
+        """
+        if last_id == "" or len(self._events) == 0:
+            return
+        var start = 0
+        var found = False
+        for i in range(len(self._events)):
+            if self._events[i].id == last_id:
+                start = i + 1
+                found = True
+                break
+        if not found:
+            start = 0  # expired/unknown id → best-effort full catch-up
+        for i in range(start, len(self._events)):
+            ch.push(self._events[i].copy())

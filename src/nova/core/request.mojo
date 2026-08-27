@@ -99,6 +99,8 @@ struct NovaRequest(Movable):
         self._grab_header(req, "tracestate")
         # MCP SSE long-lived stream session id (GET /mcp handshake).
         self._grab_header(req, "MCP-Session-Id")
+        # SSE resumption: browser EventSource echoes this on reconnect.
+        self._grab_header(req, "Last-Event-ID")
 
     def _grab_header(mut self, req: Request, name: String):
         """Copy a single header from a Flare ``Request`` into
