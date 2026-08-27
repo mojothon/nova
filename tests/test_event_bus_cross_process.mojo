@@ -1,0 +1,212 @@
+"""Tests for ``nova.events.CrossProcessBus`` — UDP-multicast fan-out bus."""
+
+from std.collections import List
+from std.python import Python, PythonObject
+
+from nova.events import CrossProcessBus
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────
+
+
+def _sleep_ms(ms: Float64) raises:
+    var time = Python.import_module("time")
+    _ = Python.evaluate(
+        "lambda t, s: t.sleep(s / 1000.0)"
+    )(time, PythonObject(ms))
+
+
+def _py_len(x: PythonObject) raises -> Int:
+    return Int(py=Python.evaluate("lambda x: len(x)")(x))
+
+
+def _py_get(d: PythonObject, key: String) raises -> PythonObject:
+    return Python.evaluate("lambda d, k: d[k]")(d, PythonObject(key))
+
+
+def _make_recorder() raises -> PythonObject:
+    """Return [recorder_list, handler]; handler appends [topic, payload]."""
+    var rec = Python.list()
+    var handler = Python.evaluate(
+        "lambda rec: (lambda topic, payload: rec.append([topic, payload]))"
+    )(rec)
+    var pair = Python.list()
+    _ = pair.append(rec)
+    _ = pair.append(handler)
+    return pair
+
+
+def _make_throwing_handler() raises -> PythonObject:
+    """Return a handler that always raises."""
+    return Python.evaluate(
+        "lambda: (lambda topic, payload: (_ for _ in ()).throw(RuntimeError('boom')))"
+    )()
+
+
+def assert_true(cond: Bool, msg: String) raises:
+    if not cond:
+        raise Error("FAIL: " + msg)
+
+
+# ── Tests ─────────────────────────────────────────────────────────────────
+
+
+def test_self_publish_delivers() raises:
+    """publish() on a running bus delivers to local handlers (loopback)."""
+    var bus = CrossProcessBus(port=47357)
+    var pair = _make_recorder()
+    var rec = pair[PythonObject(0)]
+    var handler = pair[PythonObject(1)]
+    bus.on("test.*", handler)
+    bus.start()
+    try:
+        bus.publish("test.msg", Python.evaluate("lambda: {'a': 1}")())
+        _sleep_ms(900.0)
+        assert_true(_py_len(rec) == 1, "should have received 1 message")
+        var topic = String(rec[PythonObject(0)][PythonObject(0)])
+        assert_true(topic == "test.msg", "topic should round-trip")
+        var payload = rec[PythonObject(0)][PythonObject(1)]
+        var a = Int(py=_py_get(payload, "a"))
+        assert_true(a == 1, "payload dict should round-trip via JSON")
+    finally:
+        bus.stop()
+
+
+def test_wildcard_and_specific_matching() raises:
+    """Glob patterns match; non-matching topics are dropped."""
+    var bus = CrossProcessBus(port=47358)
+    var a_pair = _make_recorder()
+    var a_rec = a_pair[PythonObject(0)]
+    var b_pair = _make_recorder()
+    var b_rec = b_pair[PythonObject(0)]
+    bus.on("a.*", a_pair[PythonObject(1)])
+    bus.on("b.*", b_pair[PythonObject(1)])
+    bus.start()
+    try:
+        bus.publish("a.created", PythonObject("x"))
+        bus.publish("a.deleted", PythonObject("y"))
+        bus.publish("b.created", PythonObject("z"))
+        _sleep_ms(900.0)
+        assert_true(_py_len(a_rec) == 2, "a.* should get 2 messages")
+        assert_true(_py_len(b_rec) == 1, "b.* should get 1 message")
+    finally:
+        bus.stop()
+
+
+def test_off_removes_handler() raises:
+    """off() stops delivery to a handler."""
+    var bus = CrossProcessBus(port=47359)
+    var pair = _make_recorder()
+    var rec = pair[PythonObject(0)]
+    var handler = pair[PythonObject(1)]
+    bus.on("e.*", handler)
+    bus.off("e.*", handler)
+    bus.start()
+    try:
+        bus.publish("e.x", PythonObject(1))
+        _sleep_ms(700.0)
+        assert_true(_py_len(rec) == 0, "unsubscribed handler should not fire")
+    finally:
+        bus.stop()
+
+
+def test_two_buses_same_port_both_receive() raises:
+    """Two buses on one port (two workers) both receive one publish."""
+    var bus_a = CrossProcessBus(port=47360)
+    var bus_b = CrossProcessBus(port=47360)
+    var pair_a = _make_recorder()
+    var pair_b = _make_recorder()
+    bus_a.on("fan.*", pair_a[PythonObject(1)])
+    bus_b.on("fan.*", pair_b[PythonObject(1)])
+    bus_a.start()
+    bus_b.start()
+    try:
+        bus_a.publish("fan.out", PythonObject("payload"))
+        _sleep_ms(900.0)
+        assert_true(
+            _py_len(pair_a[PythonObject(0)]) == 1, "bus_a should receive"
+        )
+        assert_true(
+            _py_len(pair_b[PythonObject(0)]) == 1, "bus_b should receive"
+        )
+    finally:
+        bus_a.stop()
+        bus_b.stop()
+
+
+def test_handler_exception_isolated() raises:
+    """A throwing handler does not prevent other handlers from firing."""
+    var bus = CrossProcessBus(port=47361)
+    var good_pair = _make_recorder()
+    var good_rec = good_pair[PythonObject(0)]
+    bus.on("iso.*", _make_throwing_handler())
+    bus.on("iso.*", good_pair[PythonObject(1)])
+    bus.start()
+    try:
+        bus.publish("iso.x", PythonObject("v"))
+        _sleep_ms(900.0)
+        assert_true(_py_len(good_rec) == 1, "healthy handler should still fire")
+    finally:
+        bus.stop()
+
+
+def test_lifecycle_idempotent() raises:
+    """start/stop are idempotent; is_running tracks state."""
+    var bus = CrossProcessBus(port=47362)
+    bus.start()
+    bus.start()
+    assert_true(bus.is_running(), "bus should be running after start")
+    bus.stop()
+    bus.stop()
+    assert_true(not bus.is_running(), "bus should be stopped after stop")
+
+
+# ── Test runner ───────────────────────────────────────────────────────────
+
+
+def main() raises:
+    var tests = List[String]()
+    tests.append("test_self_publish_delivers")
+    tests.append("test_wildcard_and_specific_matching")
+    tests.append("test_off_removes_handler")
+    tests.append("test_two_buses_same_port_both_receive")
+    tests.append("test_handler_exception_isolated")
+    tests.append("test_lifecycle_idempotent")
+
+    var passed: Int = 0
+    var failed: Int = 0
+
+    for i in range(len(tests)):
+        var name = tests[i]
+        try:
+            if name == "test_self_publish_delivers":
+                test_self_publish_delivers()
+            if name == "test_wildcard_and_specific_matching":
+                test_wildcard_and_specific_matching()
+            if name == "test_off_removes_handler":
+                test_off_removes_handler()
+            if name == "test_two_buses_same_port_both_receive":
+                test_two_buses_same_port_both_receive()
+            if name == "test_handler_exception_isolated":
+                test_handler_exception_isolated()
+            if name == "test_lifecycle_idempotent":
+                test_lifecycle_idempotent()
+            passed += 1
+            var _out2 = Python.evaluate(
+                "lambda s: __import__('sys').stdout.write(s)"
+            )
+            _ = _out2(PythonObject("  PASS: " + name + "\n"))
+        except:
+            failed += 1
+            var _out2 = Python.evaluate(
+                "lambda s: __import__('sys').stdout.write(s)"
+            )
+            _ = _out2(PythonObject("  FAIL: " + name + "\n"))
+
+    var _out = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
+    var _py_str = Python.evaluate("lambda v: str(v)")
+    var total = passed + failed
+    _ = _out(PythonObject(
+        "\nResults: " + String(_py_str(PythonObject(passed))) + "/"
+        + String(_py_str(PythonObject(total))) + " passed\n"
+    ))
