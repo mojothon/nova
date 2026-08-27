@@ -21,6 +21,7 @@ from nova.orm.engine import Engine
 from nova.orm.query import Query
 from nova.orm.session import Session
 from nova.orm.sqlite import SQLiteDriver
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.postgres import PostgresDriver
 from nova.orm.mysql import MySQLDriver
 from nova.orm.pool import ConnectionPool
