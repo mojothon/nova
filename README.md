@@ -46,6 +46,7 @@
 - 🧰 **开箱即用的 Agent 工具 (Agent Toolset)**: 内置原生工具集（`Tool` trait 编译期静态分发：read_file / write_file / glob / grep / bash / web_fetch）让 agent 开箱即用；三层权限模型（read-only / workspace-write / full）+ 工具黑名单 + pre/post hooks 保障生产安全；SQLite 会话持久化 + token 预算压缩（FireClaw `/compact` 同思路本地实现）；Python SDK（`packages/nova_sdk`，零依赖 HTTP 客户端）。
 - 🕸️ **实时与扩展 (Realtime & Extensions)**: WebSocket 房间（单/多核）、纯 Mojo 递归下降 GraphQL 引擎、DI 容器、事件总线、后台任务、OpenAPI 派生。
 - 🧩 **SSE 超媒体 (Datastar)**: `nova.datastar` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` 事件（复用 SSE 续传与 `SseChannel`），一行代码把服务端渲染片段/信号推送进页面。
+- 🥇 **Redis 任务队列 (Task Queue)**: 纯 Mojo RESP 客户端（libc socket FFI，零 Python 热路径）+ `TaskBroker`/`QueueWorker`，LPUSH/BRPOP 实现跨进程/多 worker 分布式队列，失败自动重试、超限进死信队列（DLQ），含 pending/dlq_size/peek_dlq/flush 运维 API。
 - 🐍 **无缝 Python 生态 (Python Interop)**: 零成本调用 Python 标准库与第三方包（sqlite3 / asyncpg / MAX Engine），`nova.llm` 提供 MAX Engine 推理集成（CPU 实测端到端可用）。
 - 🛠️ **企业级工程化 (Enterprise Ready)**: MVC 风格路由组、会话管理、依赖注入；CI 双层性能门禁 + 全库零警告门禁，保证回归安全。
 
@@ -99,7 +100,7 @@ nova/
 ├── security/      JWT、bcrypt 风格、CSRF、SecurityHeaders
 ├── cache/         ETag + 304、ResponseCache
 ├── orm/           同步 ORM（SQLite/PG/MySQL、连接池、关系、Migration v2）+ 异步 AsyncEngine
-├── serialization/ 原生序列化 ·  di/ DI 容器 ·  tasks/ 后台任务 ·  events/ 事件总线
+├── serialization/ 原生序列化 ·  di/ DI 容器 ·  tasks/ 后台任务 + Redis 队列/DLQ ·  events/ 事件总线
 ├── graphql/       纯 Mojo 递归下降引擎 ·  ws/ WebSocket 房间
 ├── mcp/           MCP Server（tools|resources|prompts）+ Client
 ├── a2a/           Agent Card / Task / SQLite 持久化

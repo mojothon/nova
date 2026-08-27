@@ -191,4 +191,6 @@ PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾�
 
 - [x] **P2-2 HTTP/3 (QUIC) 服务端**(`src/nova/http/http3.mojo`,导出 `nova.http.http3.H3Server`):`Nova.run(..., http3=True)` 后台 pthread 跑 flare `QuicListener` 反应器(镜像 `serve_http3` 循环:tick → 分发已完成 H3 流 → drain egress → 单调时钟推进计时器),停止标志为自有堆上 `Atomic[DType.uint8]` cell;应用 handler 经 `ArcPointer[NovaAppHandler]` 与 TCP 监听共享(`SharedNovaHandler` 包装),两传输同路由/中间件;QUIC 强制 TLS,要求 `ssl_certfile` + `ssl_keyfile`(证书须 CA 签名+带 SAN,自签证书会被 rustls 拒为 `CaUsedAsEndEntity`)。测试 `tests/h3_server.mojo` + `tests/test_h3.mojo` 5 断言(run_tests.sh 节 65)。
 
-P2 剩余:Redis broker+死信队列(任务队列分布式化)。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.compact()`。
+- [x] **P2-3 Redis 任务队列 + 死信队列**(`src/nova/tasks/redis_client.mojo` + `broker.mojo`,导出 `nova.tasks`):纯 Mojo RESP 客户端(libc socket FFI,仿 SQLiteFFI 风格,无 Python 热路径;编解码 simple/error/integer/bulk/array/nil,命令 SET/GET/LPUSH/BRPOP/LREM/DEL/EXISTS/LLEN/LRANGE/PING);`TaskBroker` 信封 JSON(id/payload/attempts/max_attempts/created_at/last_error,Python json 封装)经 LPUSH/BRPOP 实现跨进程队列,`retry_or_dlq` attempts+1、达 `max_attempts` 自动转入 `<queue>:dlq`;`QueueWorker` 消费循环(`process_once`/`run_forever`,handler `def(TaskMessage) raises thin -> Bool`,成功即确认、失败重试/进 DLQ)。显式 `close()` 生命周期(move 语义下自动析构关闭 fd 会双重关闭,探针实测 move ctor 字段赋值被编译器优化)。测试 `tests/test_redis_broker.mojo` 24 断言(run_tests.sh 节 66,独立端口 6399 + 一次性 redis-server)。
+
+P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.compact()`。

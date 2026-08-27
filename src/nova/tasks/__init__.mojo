@@ -2,11 +2,14 @@
 
 Provides ``BackgroundTasks`` (collect-and-run), ``TaskRunner``
 (thread-pool executor) for offloading work after the HTTP response,
-and ``TaskScheduler`` for cron / interval periodic jobs.
+``TaskScheduler`` for cron / interval periodic jobs, and the Redis-backed
+``TaskBroker`` / ``QueueWorker`` for durable, cross-process work queues
+with a dead-letter queue.
 
 Quick start::
 
     from nova.tasks import BackgroundTasks, TaskRunner, TaskScheduler
+    from nova.tasks.broker import TaskBroker, QueueWorker
 
     # Route handler — schedule work
     def handler(req) raises -> Response:
@@ -24,6 +27,14 @@ Quick start::
     sched.add_every(poll_fn, interval_ms=5_000)
     sched.add_cron(cleanup_fn, "*/15 * * * *")
     sched.start()
+
+    # Durable queue (Redis) — producers and workers can live in
+    # different processes / Nova workers
+    var broker = TaskBroker.connect("127.0.0.1", 6379)
+    broker.enqueue("jobs", {"type": "email", "to": "a@b.c"})
+
+    var worker = QueueWorker(broker)
+    worker.run_forever("jobs", handle_job)  # blocking; retries + DLQ
 """
 
 from nova.tasks.types import (
@@ -32,4 +43,13 @@ from nova.tasks.types import (
 )
 from nova.tasks.scheduler import (
     TaskScheduler,
+)
+from nova.tasks.redis_client import (
+    RedisClient,
+    RespValue,
+)
+from nova.tasks.broker import (
+    TaskBroker,
+    TaskMessage,
+    QueueWorker,
 )

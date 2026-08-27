@@ -1213,6 +1213,54 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 66. Redis task-queue broker + dead-letter queue (P2) — needs redis-server
+#     from the pixi env; runs on a private port (default 6399) so it never
+#     touches a system redis.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 66. Redis broker / dead-letter queue (BRPOP + DLQ) ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+REDIS_STARTED=0
+
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_server.log 2>&1; then
+        log_fail "redis-server startup"
+        cat /tmp/nova_redis_server.log
+        exit 2
+    fi
+    REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
+if NOVA_REDIS_PORT="$REDIS_PORT" pixi run mojo run -I src \
+    "$SCRIPT_DIR/test_redis_broker.mojo" 2>&1 \
+    | tee /tmp/nova_redis_test.log; then
+    log_pass "redis broker (ping/setget/enqueue/consume/FIFO/retry/DLQ/flush)"
+else
+    log_fail "redis broker (ping/setget/enqueue/consume/FIFO/retry/DLQ/flush)"
+    cat /tmp/nova_redis_test.log
+fi
+
+if [ "$REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
