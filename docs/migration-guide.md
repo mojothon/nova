@@ -1,6 +1,6 @@
 # 迁移指南 (Migration Guide)
 
-本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.4.x)升级到 0.5.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
+本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.5.x)升级到 0.6.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
 
 完整变更明细见 [CHANGELOG.md](../CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](../README.md)。
 
@@ -14,6 +14,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.2.x → 0.3.x | 多 Worker 运行时模式新增,默认仍为单进程 | 无(可选接入 `--workers N`) |
 | 0.3.x → 0.4.x | 治理基线:版本号、CI、Docker 资产 | 无(新增版本管理约定) |
 | 0.4.x → 0.5.x | 分发模式变化(预编译 mojoc);新增 OTLP / AsyncEngine | 无破坏性变更,建议核对编译方式 |
+| 0.5.x → 0.6.x | Agent 栈 P0/P1/P2 闭环 + 全链路 UTF-8 修复 | 0.5.5 起 SSE 帧格式为行为变更(见下方);其余无破坏性变更 |
 
 ## 二、升级步骤
 
@@ -24,6 +25,13 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 5. 确认版本号单一来源:根目录 `VERSION` 文件与 `pixi.toml` 的 `version` 字段保持一致。
 
 ## 三、已知变更(按版本)
+
+### 0.6.0
+
+- **Agent 栈 P0/P1/P2 全线闭环**(2026-08-26):`nova.agent` 新增 `AgentEventSource` SSE 流式输出与 HITL(人工审批,`approval_prefix`)、`AgentSession` 会话持久化(`session.mojo` + `store.mojo`)、`AgentToolkit` 工具集、`AgentPipeline` 流水线、`MultiAgentOrchestrator` 多智能体编排,以及 HTTP 层 `agent/http.mojo`(SSE 订阅者按身份退休,断连零泄漏)。对已有应用为纯增量,无破坏性变更。
+- **全链路 UTF-8 修复**(正确性修复,应用侧收益):`NovaRequest.body_text` 不再把非 ASCII 字节替换为 `?`(此前中文/emoji JSON 请求体必然损坏);错误响应 detail、JWT 工具函数、SSE 帧负载、OpenAPI 生成等 9 处逐字节 `chr()` 双重编码全部改为字节区间整段复制。依赖 `json >= 0.1.1`(UTF-8 字节精确)。**注意**:若应用曾为规避双重编码写过 workaround(如手动 `encode("latin-1")`),升级后应删除。
+- **CLI Runner 改走 libc `system(3)`**(`nova.cli`):shell 命令执行不再经 Python hop,行为一致。
+- **SSE 帧格式(源自 0.5.5,消费方需适配)**:`nova.llm.provider.chat_to_sse_stream` 不再透传上游 OpenAI chunk,而是逐帧提取 `delta.content` 重组为 `data: {"content":"..."}` 帧(role/usage/`[DONE]`/空帧丢弃)。直接消费该流输出的客户端需按新帧格式解析;非流式 `chat_to_sse` 与 `/api/chat` 不受影响。
 
 ### 0.5.0
 
