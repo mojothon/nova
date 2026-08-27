@@ -24,7 +24,10 @@ build:
     # flare/json 均已独立发布(pixi.toml 依赖 flare>=0.1.0 / json>=0.1.0),
     # 其 flare.mojoc/json.mojoc 由各自包安装到 ${PREFIX}/lib/mojo/,
     # 加载时与 std.mojoc 同目录解析。这里只需 precompile nova。
-    - pixi run mojo precompile nova
+    # 直接调用 PATH 中的 mojo(宿主 .pixi/envs/default/bin),避免 pixi run 在
+    # work 目录用本地 pixi.toml 触发联网环境同步(pixi 优先本地 manifest,
+    # 会尝试重建 .pixi 环境导致构建挂起)。
+    - mojo precompile nova
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
 requirements:
   run:
