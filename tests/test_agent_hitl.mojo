@@ -27,7 +27,13 @@ from flare.http.cancel import Cancel, CancelCell
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.agent import _str_to_bytes
-from nova.agent.http import AgentEventSource, _bytes_to_str
+from nova.agent.http import (
+    AgentEventSource,
+    _bytes_to_str,
+    _emit_frame,
+    _sse_close,
+    _sse_register,
+)
 from nova.mcp.client import McpClient
 from nova.testing.client import TestClient, body_text
 
@@ -290,18 +296,20 @@ def test_agent_hitl_sse_events() raises:
         _agent_store()
     )
 
-    # 1. Subscribe → 200 + SSE content-type; subscriber registered.
+    # 1. Subscribe → 200 + SSE content-type.  With the in-process test
+    #    client the stream is drained synchronously, so the subscriber is
+    #    already retired when the response returns — the framework must not
+    #    leave it in the fan-out list (SSE-leak fix, mirror of P1-21).
     var r = client.get("/agent/events")
     assert_true(r.status == 200, "events → 200, got " + String(r.status))
     var ct = r.headers.get("Content-Type")
     assert_true(
         ct.find("text/event-stream") >= 0, "SSE content-type: " + ct
     )
-    var subs = _subscribers()
-    assert_true(len(subs) == 1, "one subscriber, got " + String(len(subs)))
+    assert_true(len(_subscribers()) == 0, "subscriber retired on stream end")
     assert_true(len(_history()) == 0, "no history yet")
 
-    # 2. Pause → 202; history + subscriber queue both carry a paused frame.
+    # 2. Pause → 202; the event bus publishes a paused frame to history.
     var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
     assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
     var aid1 = _json_field(body_text(r1), "approval_id")
@@ -315,19 +323,17 @@ def test_agent_hitl_sse_events() raises:
         h0.find('"approval_id":"' + aid1) >= 0, "paused names the id: " + h0
     )
     assert_true(h0.find('"tool"') >= 0, "paused carries the tool: " + h0)
-    var q0 = _sub_queue(0)
-    assert_true(len(q0) == 1, "subscriber got the event, got " + String(len(q0)))
-    assert_true(String(q0[0]) == h0, "subscriber frame matches history")
 
-    # 3. A second subscriber replays the published history.
+    # 3. A fresh subscriber replays the published history (handshake with
+    #    non-empty history stays healthy; stream end retires it again).
     var r2 = client.get("/agent/events")
     assert_true(r2.status == 200, "second subscribe → 200, got " + String(r2.status))
-    assert_true(len(_subscribers()) == 2, "two subscribers")
-    var q2 = _sub_queue(1)
-    assert_true(len(q2) == 1, "replay delivered history, got " + String(len(q2)))
-    assert_true(String(q2[0]) == h0, "replay frame matches history")
+    assert_true(len(_subscribers()) == 0, "second subscriber retired on stream end")
 
-    # 4. Approve → approved + completed frames fan out to both subscribers.
+    # 4. Approve → approved + completed frames are published to history.
+    #    (Fan-out to live subscribers is covered unit-level in
+    #    test_sse_subscriber_leak_cleanup; the in-process client cannot
+    #    hold an SSE stream open.)
     var ra = client.post("/agent/" + aid1 + "/approve")
     assert_true(ra.status == 200, "approve → 200, got " + String(ra.status))
     var hist2 = _history()
@@ -340,10 +346,6 @@ def test_agent_hitl_sse_events() raises:
     var h2 = String(hist2[2])
     assert_true(h2.find("event: approval.completed") >= 0, "completed frame: " + h2)
     assert_true(h2.find('"content"') >= 0, "completed carries content: " + h2)
-    var qa = _sub_queue(0)
-    assert_true(len(qa) == 3, "subscriber 0 got all three, got " + String(len(qa)))
-    var qb = _sub_queue(1)
-    assert_true(len(qb) == 3, "subscriber 1 got all three, got " + String(len(qb)))
 
     # 5. Reject path → a rejected frame is published.
     var r3 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
@@ -354,23 +356,6 @@ def test_agent_hitl_sse_events() raises:
     var hist3 = _history()
     var hlast = String(hist3[len(hist3) - 1])
     assert_true(hlast.find("event: approval.rejected") >= 0, "rejected frame: " + hlast)
-
-    # 6. A closed subscriber is frozen; open ones keep receiving.
-    var qa_before = len(_sub_queue(0))
-    var qb_before = len(_sub_queue(1))
-    Python.evaluate("lambda s: s[0].__setitem__('closed', True)")(_subscribers())
-    var r4 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
-    assert_true(r4.status == 202, "third run pauses → 202, got " + String(r4.status))
-    var qa2 = _sub_queue(0)
-    assert_true(
-        len(qa2) == qa_before,
-        "closed subscriber frozen, got " + String(len(qa2)),
-    )
-    var qb2 = _sub_queue(1)
-    assert_true(
-        len(qb2) == qb_before + 1,
-        "open subscriber grew, got " + String(len(qb2)),
-    )
 
 
 def test_agent_event_source() raises:
@@ -419,6 +404,76 @@ def test_agent_event_source() raises:
         raise Error("cancelled should end the stream")
 
 
+def _drop_source(sub: PythonObject) raises:
+    """Hold an AgentEventSource across a call and let it fall out of scope.
+
+    The source destructor (__deinit__) is the only teardown hook the reactor
+    gives us on client disconnect; this mirrors a real stream's lifetime.
+    """
+    var src = AgentEventSource(sub)
+    var m = src.next(Cancel.never())
+    _ = m  # keep the source alive; __deinit__ fires at function exit
+
+
+def test_sse_subscriber_leak_cleanup() raises:
+    """Framework SSE-leak regression: retired subscribers leave the fan-out.
+
+    Mirrors plinthos P1-21: AgentEventSource teardown must retire the
+    subscriber from ``sse_subscribers`` by identity (client disconnect is
+    only observable via the source destructor, never via next()'s cancel
+    branch), and publish must lazily purge closed subscribers.
+    """
+    # This test runs before register_agent() in main, so the store may not
+    # exist yet — create it (mirrors nova's _agent_store lazy init).
+    Python.evaluate(
+        "lambda s: setattr(s, '_nova_agent', {}) if not hasattr(s, '_nova_agent') else None"
+    )(Python.import_module("sys"))
+    var store = _agent_store()
+    Python.evaluate("lambda d: d.__setitem__('sse_subscribers', list())")(store)
+    Python.evaluate("lambda d: d.__setitem__('sse_events', list())")(store)
+
+    # 1. A dropped AgentEventSource retires its subscriber by identity.
+    var sub = Python.dict()
+    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
+    Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
+    _sse_register(store, sub)
+    if len(_subscribers()) != 1:
+        raise Error("one subscriber registered")
+    _drop_source(sub)
+    if len(_subscribers()) != 0:
+        raise Error("subscriber retired on source drop")
+
+    # 2. _sse_close is identity-based and idempotent (twin dicts untouched).
+    var twin = Python.dict()
+    Python.evaluate("lambda s: s.__setitem__('closed', False)")(twin)
+    Python.evaluate("lambda s: s.__setitem__('queue', list())")(twin)
+    Python.evaluate("lambda s: s.__setitem__('n', 1)")(twin)
+    _sse_register(store, twin)
+    var sub2 = Python.evaluate("lambda t: dict(t, n=2)")(twin)  # equal-but-distinct
+    _sse_register(store, sub2)
+    _sse_close(store, sub2)
+    _sse_close(store, sub2)  # idempotent
+    if len(_subscribers()) != 1:
+        raise Error("close removes only the exact subscriber")
+    if Int(py=Python.evaluate("lambda s: s[0]['n']")(_subscribers())) != 1:
+        raise Error("twin dict survived close by identity")
+
+    # 3. Publish fans out to open subs and purges closed ones.
+    var closed_sub = Python.evaluate(
+        "lambda t: dict(t, closed=True, queue=list())"
+    )(twin)
+    _sse_register(store, closed_sub)
+    _emit_frame("event: approval.paused\ndata: {}\n\n")
+    if len(_subscribers()) != 1:
+        raise Error("publish purged the closed subscriber")
+    var q = Python.evaluate("lambda s: s[0]['queue']")(_subscribers())
+    if len(q) != 1:
+        raise Error("open subscriber received the frame")
+
+    Python.evaluate("lambda d: d.__setitem__('sse_subscribers', list())")(store)
+    Python.evaluate("lambda d: d.__setitem__('sse_events', list())")(store)
+
+
 def main() raises:
     try:
         test_agent_hitl()
@@ -429,6 +484,8 @@ def main() raises:
         print("test_agent_hitl: PASS (SSE approval event bus)")
         test_agent_event_source()
         print("test_agent_hitl: PASS (AgentEventSource)")
+        test_sse_subscriber_leak_cleanup()
+        print("test_agent_hitl: PASS (SSE leak cleanup)")
     except e:
         _stop_servers()
         print("test_agent_hitl: FAIL — " + String(e))

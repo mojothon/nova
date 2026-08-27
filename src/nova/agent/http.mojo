@@ -122,7 +122,10 @@ struct AgentEventSource(ChunkSource, Movable):
     var _sub: PythonObject
 
     def __init__(out self, sub: PythonObject):
-        self._sub = sub.copy()
+        # Keep the ORIGINAL subscriber dict (not a copy) so teardown can
+        # retire it from the fan-out list by identity (framework SSE-leak
+        # fix, mirror of plinthos P1-21).
+        self._sub = sub
 
     def next(mut self, cancel: Cancel) raises -> Optional[List[UInt8]]:
         if cancel.cancelled():
@@ -148,6 +151,20 @@ struct AgentEventSource(ChunkSource, Movable):
         for i in range(heartbeat.byte_length()):
             hb.append(hp[unsafe_offset=i])
         return Optional[List[UInt8]](hb^)
+
+    def __deinit__(deinit self):
+        # Framework SSE-leak fix (mirror of plinthos P1-21): the reactor
+        # never pulls a stream source after the connection dies (write
+        # error / timeout close it without another next()), so the cancel
+        # branch above is a dead path on disconnect — this destructor is
+        # the only reliable teardown hook.  Retire the subscriber from the
+        # fan-out list by identity; idempotent and best-effort at shutdown.
+        try:
+            var store = _agent_store()
+            var discard = _sse_close(store, self._sub)
+            _ = discard
+        except:
+            pass
 
 
 def _build_frame(
@@ -199,11 +216,21 @@ def _emit_frame(frame: String) raises:
     failures are swallowed so publishing never breaks the caller.
     """
     var store = _agent_store()
+    # Fan-out under _SSE_LOCK (framework SSE-leak fix): a retired subscriber
+    # (client disconnect, stream end) is purged lazily here by identity, so
+    # the subscriber list never grows unbounded.  The lock makes the
+    # read-modify-write on the fan-out list atomic against concurrent
+    # register/close.  All operations are plain dict/list writes (no lock
+    # re-entry, no exceptions), so acquire/release cannot deadlock.
     var discard = Python.evaluate(
-        "lambda st, txt: (st.setdefault('sse_events', []).append(txt), "
+        "lambda st, lk, txt: (lk.acquire(), "
+        "st.setdefault('sse_events', []).append(txt), "
         "[q['queue'].append(txt) for q in st.get('sse_subscribers', []) "
-        " if not q.get('closed')])"
-    )(store, PythonObject(frame))
+        " if not q.get('closed')], "
+        "st.__setitem__('sse_subscribers', "
+        " [q for q in st.get('sse_subscribers', []) if not q.get('closed')]), "
+        "lk.release())"
+    )(store, _sse_lock(store), PythonObject(frame))
     _ = discard  # suppress unused-result warning
     # Durability: persist to SQLite so a restart can replay history
     # (best effort — a failed write never breaks the response).
@@ -264,7 +291,6 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
     if sse_token != "":
         if not sse_bearer_ok(req, sse_token):
             return sse_unauthorized()
-    var subs = Python.evaluate("lambda d: d.setdefault('sse_subscribers', [])")(store)
     var sub = Python.dict()
     Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
     Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
@@ -282,8 +308,8 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
         Python.evaluate("lambda s, st: s['queue'].extend(st.get('sse_events', []))")(
             sub, store
         )
-    subs.append(sub)
-    var src = AgentEventSource(sub.copy())
+    _sse_register(store, sub)
+    var src = AgentEventSource(sub)
     var resp = stream_response[AgentEventSource](src^)
     resp.headers.set("Content-Type", "text/event-stream")
     resp.headers.set("Cache-Control", "no-cache")
@@ -293,6 +319,44 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
 # ══════════════════════════════════════════════════════════════════════════════
 # Config store (sys._nova_agent)
 # ══════════════════════════════════════════════════════════════════════════════
+
+
+def _sse_lock(store: PythonObject) raises -> PythonObject:
+    """Get-or-create the SSE fan-out lock in *store* (guards subscriber writes).
+
+    Framework SSE-leak fix: ``_emit_frame`` (fan-out + lazy purge), ``_sse_close``
+    (destructor) and ``_sse_register`` (handler) all rebuild / iterate the
+    subscriber list; the lock serialises those read-modify-writes.
+    """
+    return Python.evaluate(
+        "lambda st: st.setdefault('_sse_lock', __import__('threading').Lock())"
+    )(store)
+
+
+def _sse_register(store: PythonObject, sub: PythonObject) raises:
+    """Append *sub* to the fan-out list (locked, atomic against close/purge)."""
+    var lk = _sse_lock(store)
+    _ = Python.evaluate(
+        "lambda st, lk, s: (lk.acquire(), "
+        "st.__setitem__('sse_subscribers', st.get('sse_subscribers', []) + [s]), "
+        "lk.release())"
+    )(store, lk, sub)
+
+
+def _sse_close(store: PythonObject, sub: PythonObject) raises:
+    """Retire *sub*: mark it closed and remove it from the fan-out list.
+
+    Identity-based (``is not``) so a look-alike twin dict is never removed,
+    and idempotent so a destructor may race a publish safely.
+    """
+    var lk = _sse_lock(store)
+    _ = Python.evaluate(
+        "lambda st, lk, s: (lk.acquire(), "
+        "s.__setitem__('closed', True), "
+        "st.__setitem__('sse_subscribers', "
+        " [q for q in st.get('sse_subscribers', []) if q is not s]), "
+        "lk.release())"
+    )(store, lk, sub)
 
 
 def _agent_store() raises -> PythonObject:
