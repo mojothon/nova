@@ -183,4 +183,10 @@ PLAN 31/31 已完成、0.5.0 发布准备已落地后,剩余可勾选的收尾�
 - [x] **P1-2 WSGI/ASGI 网关**(`src/nova/gateway.mojo`,导出 `nova.gateway.WSGIApp`/`ASGIApp`):PEP 3333 environ + ASGI 3.0 scope/`asyncio.run`,桥回 `flare.Response`。测试 `tests/test_gateway_wsgi_asgi.mojo` 10 用例(节 62)。
 - [x] **P1-3 纯 Mojo SQLite FFI 驱动**(`src/nova/orm/sqlite_ffi.mojo`,导出 `nova.orm.SQLiteFFIDriver`):零 Python 依赖直连 libsqlite3,`executemany` 纯 Mojo 绑定循环 10k 行 ~14.9ms;须 `mojo build -Xlinker -lsqlite3`(JIT 无法解析符号)。测试 `tests/test_sqlite_ffi.mojo`(节 63)。
 
-发布门禁(2026-08-27):全量 `pixi run test` 63 sections 69 passed / 0 failed / 0 skipped;`mojo precompile src/nova/` 与 `mojo build -I src src/main.mojo` 零警告;`docs/production-toolkit.md` 已注册进 mkdocs 导航。P2 可选增量(Datastar 集成 / HTTP/3 服务端 / Redis broker+死信队列 / Agent 会话 token 预算 compact——其中 compact 已于 0.6.0 落地 `AgentSession.compact()`)留待后续版本评估。
+发布门禁(2026-08-27):全量 `pixi run test` 63 sections 69 passed / 0 failed / 0 skipped;`mojo precompile src/nova/` 与 `mojo build -I src src/main.mojo` 零警告;`docs/production-toolkit.md` 已注册进 mkdocs 导航。
+
+## 0.8.0 P2 增量(2026-08-27 起)
+
+- [x] **P2-1 Datastar SSE 超媒体**(`src/nova/datastar.mojo`,导出 `nova.datastar`):`patch_elements` / `patch_signals` 生成 Datastar 1.0 协议 `datastar-patch-elements` / `datastar-patch-signals` SSE 事件;`PatchElements`(selector/mode 八态/namespace/View Transition)+`PatchSignals`(onlyIfMissing)结构体参数化,仅输出非默认字段,多行片段按行加键前缀;复用 flare `SseEvent`+`SseChannel`,配合 `SseReplayBuffer` 断点续传。测试 `tests/test_datastar.mojo` 10 用例(run_tests.sh 节 64)。
+
+P2 剩余:HTTP/3 服务端(QUIC,浏览器支持仍有限)、Redis broker+死信队列(任务队列分布式化)。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.compact()`。

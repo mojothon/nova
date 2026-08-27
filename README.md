@@ -45,6 +45,7 @@
 - 🤖 **AI Agent 栈 (AI Stack)**: MCP Server/Client（tools / resources / prompts 全量）、A2A（Agent Card / Task / 持久化）、LLM 多厂商 Provider（OpenAI / Anthropic 零 SDK 原生客户端 + Fallback + CostLedger）、ReAct Agent 编排 / HITL / SSE / 多智能体（`MultiAgentOrchestrator`）。
 - 🧰 **开箱即用的 Agent 工具 (Agent Toolset)**: 内置原生工具集（`Tool` trait 编译期静态分发：read_file / write_file / glob / grep / bash / web_fetch）让 agent 开箱即用；三层权限模型（read-only / workspace-write / full）+ 工具黑名单 + pre/post hooks 保障生产安全；SQLite 会话持久化 + token 预算压缩（FireClaw `/compact` 同思路本地实现）；Python SDK（`packages/nova_sdk`，零依赖 HTTP 客户端）。
 - 🕸️ **实时与扩展 (Realtime & Extensions)**: WebSocket 房间（单/多核）、纯 Mojo 递归下降 GraphQL 引擎、DI 容器、事件总线、后台任务、OpenAPI 派生。
+- 🧩 **SSE 超媒体 (Datastar)**: `nova.datastar` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` 事件（复用 SSE 续传与 `SseChannel`），一行代码把服务端渲染片段/信号推送进页面。
 - 🐍 **无缝 Python 生态 (Python Interop)**: 零成本调用 Python 标准库与第三方包（sqlite3 / asyncpg / MAX Engine），`nova.llm` 提供 MAX Engine 推理集成（CPU 实测端到端可用）。
 - 🛠️ **企业级工程化 (Enterprise Ready)**: MVC 风格路由组、会话管理、依赖注入；CI 双层性能门禁 + 全库零警告门禁，保证回归安全。
 
@@ -90,6 +91,7 @@ graph TD
 nova/
 ├── core/          请求、中间件管道、异常处理、生命周期钩子
 ├── app.mojo       Nova facade: 路由/中间件/静态挂载/metrics/health/run()
+├── datastar.mojo  Datastar SSE 超媒体事件（patch-elements / patch-signals）
 ├── http/          HTTP/1.1 + HTTP/2 + TLS、responses、StaticFiles、模板、SSE/NDJSON、流式
 ├── routing/       Segment Trie、RouterGroup、RouteRecord、版本化路由 + validation/ 校验
 ├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression

@@ -4,6 +4,12 @@
 
 版本号单一来源：根目录 `VERSION` 文件；`pixi.toml` 中的 `version` 字段与之同步。
 
+## [Unreleased]
+
+### Added
+
+- **Datastar SSE 超媒体集成**（P2，新增 `src/nova/datastar.mojo`，导出 `nova.datastar`）：`patch_elements` / `patch_signals` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` SSE 事件（`data: 键 值` 行式协议，非整体 JSON）。复用 flare `SseEvent` + `SseChannel`，天然配合 P1-1 的 `SseReplayBuffer` 断点续传；`PatchElements`（selector / mode 八态 / namespace / View Transition）与 `PatchSignals`（onlyIfMissing）结构体参数化，仅输出非默认字段，多行片段按行加键前缀。测试：新增 `tests/test_datastar.mojo`（10 用例，run_tests.sh 节 64）。
+
 ## [0.7.0] - 2026-08-27 — 生产缺口闭环：并发/总线/调度 + 生态桥
 
 ### Added
