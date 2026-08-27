@@ -199,4 +199,6 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
 
 ## 0.8.0 P3 增量(2026-08-27 起)
 
+- [x] **0.8.0 发布**(2026-08-27):5 项增量(P2-1 Datastar / P2-2 HTTP/3 / P2-3 Redis 任务队列 / P2-4 Redis 分布式缓存 / P3-1 DevTools)全量测试 68 节 74 passed 0 failed,`mojo build` 零警告,precompile 通过;打包 `nova-0.8.0-hb0f4dca_3` 已上传 mojo-force(recipe 修复:build script 直接调 mojo 而非 `pixi run`,避免 work 目录联网重建 .pixi 环境挂起);tag `v0.8.0`。
+
 - [x] **P3-1 DevTools JSON API 挂载**(`src/nova/devtools/types.mojo` 扩展,对应 PLAN #30 Admin 面板/DevTools 的 JSON API 部分):DevTools 数据收集层(route 列表/请求日志/ORM 日志/中间件时间线)此前无 HTTP 出口,现补齐——`DevTools.register_routes(app)` 挂载 `GET /__nova__/status`(routes/request_logs/orm_logs/timelines 计数 + orm_profiling_active)/`/__nova__/routes`/`/__nova__/requests`/`/__nova__/orm`/`/__nova__/middleware`(中间件耗时聚合 avg_ms/min_ms/max_ms/count)五个 JSON 端点;`DevTools.install()` 返回请求日志中间件(`app.add_middleware(dev.install())`),每次请求记录 method/path/status/duration_ms/timestamp/middleware_chain 并写一条 devtools 时间线,按 `set_max_logs` 裁剪。共享状态经 `sys._nova_devtools` 槽位挂载(install/register_routes 幂等 `_mount_state`,Python 对象引用同一实例,中间件 append 与端点读取两端可见),未挂载访问端点 raise 提示。`get_middleware_stats_json` 聚合逻辑提取为模块级 `_compute_mw_stats` 供端点 handler 复用。测试 `tests/test_devtools.mojo` 5 组(端点挂载+404/请求日志中间件/timeline 聚合+ORM 日志/max_logs 裁剪/未挂载 404,run_tests.sh 节 68)。
