@@ -37,6 +37,7 @@ from nova.observability.health import (
     liveness_handler, readiness_handler,
 )
 from nova.http.tls_server import serve_tls
+from nova.graceful import serve_graceful
 
 
 
@@ -57,6 +58,10 @@ struct Nova(Movable):
     var after_request_hooks: Optional[List[AfterRequestHook]]
     var max_body_size: Optional[Int]
     var static_mounts: Optional[List[StaticMount]]
+    var trusted_proxies: Optional[List[String]]
+    """Proxy IPs allowed to set ``X-Forwarded-For`` (empty by default =
+    no proxy trust).  ``NovaRequest.client_ip()`` resolves the real
+    client only when the direct peer is in this list."""
 
     def __init__(out self) raises:
         self.router = Optional(Router())
@@ -69,8 +74,11 @@ struct Nova(Movable):
         self.shutdown_handlers = Optional(List[ShutdownHandler]())
         self.before_request_hooks = Optional(List[BeforeRequestHook]())
         self.after_request_hooks = Optional(List[AfterRequestHook]())
-        self.max_body_size = Optional[Int]()  # None = no limit
+        # Default 10 MiB request-body cap: guards against memory-exhaustion
+        # attacks out of the box.  Override with set_max_body_size().
+        self.max_body_size = Optional[Int](10 * 1024 * 1024)
         self.static_mounts = Optional(List[StaticMount]())
+        self.trusted_proxies = Optional(List[String]())
 
     # --- Middleware / route registration ---
 
@@ -165,8 +173,30 @@ struct Nova(Movable):
     # --- Request body size limit ---
 
     def set_max_body_size(mut self, size_bytes: Int):
-        """Limit incoming request bodies to *size_bytes*."""
-        self.max_body_size = Optional(Int(size_bytes))
+        """Limit incoming request bodies to *size_bytes*.
+
+        Pass a negative value to disable the limit entirely (the pre-v0.10
+        behavior); ``0`` still rejects every body.
+        """
+        if size_bytes < 0:
+            self.max_body_size = Optional[Int]()
+        else:
+            self.max_body_size = Optional(Int(size_bytes))
+
+    def set_trusted_proxies(mut self, var proxies: List[String]):
+        """Mark reverse-proxy IPs as trusted for ``X-Forwarded-For``.
+
+        With an empty list (the default) the client address is always
+        the direct peer — spoofed ``X-Forwarded-For`` headers are
+        ignored.  When the direct peer is in *proxies*, ``client_ip()``
+        walks ``X-Forwarded-For`` right-to-left and returns the first
+        hop not in the list (the real client behind the proxy chain).
+
+        Deployments behind a load balancer / reverse proxy should pass
+        the LB's outbound IP(s), e.g.
+        ``app.set_trusted_proxies(List[String](["10.0.0.10"]))``.
+        """
+        self.trusted_proxies = Optional(proxies^)
 
     # --- Static file mounting ---
 
@@ -274,6 +304,7 @@ struct Nova(Movable):
         ssl_keyfile: String = "",
         http3: Bool = False,
         http3_port: Int = 0,
+        graceful_shutdown_ms: Int = 0,
     ) raises:
         """Start the HTTP server and block until shutdown.
 
@@ -289,6 +320,16 @@ struct Nova(Movable):
         different UDP port. The TLS cert must cover the host the H3
         client will connect to (DNS/IP SAN), otherwise the handshake
         fails client-side.
+
+        Set ``graceful_shutdown_ms`` to a positive value to enable
+        graceful shutdown: on SIGTERM/SIGINT the server stops accepting
+        new connections and drains in-flight requests for up to that
+        many milliseconds before exiting (the OS then reaps the
+        process). This is the behavior multi-worker deployments should
+        use so the master's ``SIGTERM -> wait -> SIGKILL`` sequence
+        does not drop active requests. Only applies to the plain-HTTP
+        serve path; pass 0 (the default) to keep the previous
+        synchronous behavior.
 
         This is the main entry point for running a Nova application.
         """
@@ -316,6 +357,7 @@ struct Nova(Movable):
 
         var handler = NovaAppHandler(
             router^, mws^, excs^, before^, after^, max_body^, static_mounts^,
+            self.trusted_proxies.take(),
         )
 
         # HTTP/3 runs on a background thread that shares the app handler
@@ -347,9 +389,22 @@ struct Nova(Movable):
                     "Nova.run: ssl_certfile and ssl_keyfile must be set"
                     " together for HTTPS"
                 )
+            if graceful_shutdown_ms > 0:
+                raise Error(
+                    "Nova.run: graceful_shutdown_ms is only supported on"
+                    " the plain-HTTP serve path (HTTPS uses _serve_tls)"
+                )
             _serve_tls(
                 SharedNovaHandler(shared.copy()),
                 host, port, ssl_certfile, ssl_keyfile, reuse_port,
+            )
+        elif graceful_shutdown_ms > 0:
+            # Serve on the main thread (the proven synchronous path);
+            # a signal watchdog pthread drains in-flight requests via
+            # flare's thread-safe HttpServer.drain() on SIGTERM/SIGINT.
+            serve_graceful(
+                SharedNovaHandler(shared.copy()),
+                host, port, reuse_port, graceful_shutdown_ms,
             )
         else:
             _serve(SharedNovaHandler(shared.copy()), host, port, reuse_port)

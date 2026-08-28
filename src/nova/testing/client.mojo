@@ -161,11 +161,12 @@ struct TestClient(Movable):
             max_body_size = Optional(app.max_body_size.take())
         else:
             max_body_size = Optional[Int]()
+        var trusted_proxies = app.trusted_proxies.take()
         return TestClient(
             NovaAppHandler(
                 router^, middlewares^, exception_handlers^,
                 before_hooks^, after_hooks^, max_body_size^,
-                static_mounts^,
+                static_mounts^, trusted_proxies^,
             )
         )
 

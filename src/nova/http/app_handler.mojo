@@ -59,6 +59,10 @@ struct NovaAppHandler(Handler, Movable):
     var after_hooks: List[AfterRequestHook]
     var max_body_size: Optional[Int]
     var static_mounts: List[StaticMount]
+    var trusted_proxies: List[String]
+    """Proxy IPs allowed to set ``X-Forwarded-For``.  Empty = no proxy
+    trust; ``NovaRequest.client_ip()`` then always returns the direct
+    peer (spoof-proof by construction)."""
 
     def __init__(
         out self,
@@ -69,6 +73,7 @@ struct NovaAppHandler(Handler, Movable):
         var after_hooks: List[AfterRequestHook],
         var max_body_size: Optional[Int],
         var static_mounts: List[StaticMount],
+        var trusted_proxies: List[String],
     ):
         self.router = router^
         self.middlewares = middlewares^
@@ -77,6 +82,7 @@ struct NovaAppHandler(Handler, Movable):
         self.after_hooks = after_hooks^
         self.max_body_size = max_body_size^
         self.static_mounts = static_mounts^
+        self.trusted_proxies = trusted_proxies^
 
     def serve(self, req: Request) raises -> Response:
         # 0. Snapshot method + path for hooks / error reporting
@@ -135,7 +141,7 @@ struct NovaAppHandler(Handler, Movable):
                 mw_clone^,
                 self.router.handlers[handler_idx].f,
             )
-            var nova_req = NovaRequest(req, params^)
+            var nova_req = NovaRequest(req, params^, self.trusted_proxies)
             try:
                 var resp = pipeline.next(nova_req^)
                 return self._apply_after_hooks(resp^, 0)
@@ -161,7 +167,7 @@ struct NovaAppHandler(Handler, Movable):
         # but only due to its defaults; the actual path we take does
         # not throw).
         var pipeline = Pipeline(mw_clone^, _not_found_terminal)
-        var nova_req = NovaRequest(req, params^)
+        var nova_req = NovaRequest(req, params^, self.trusted_proxies)
         try:
             var resp = pipeline.next(nova_req^)
             return self._apply_after_hooks(resp^, 0)

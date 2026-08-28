@@ -8,6 +8,12 @@
 
 ### Changed
 
+- **可信代理支持**（生产加固，高优先）：此前全栈无 `X-Forwarded-For` / trusted-proxy 处理——反代部署时限流、审计、日志都拿不到真实客户端 IP，且伪造头无法校验（评价报告点名的工程性缺口）。现新增 `Nova.set_trusted_proxies(List[String])` 与 `NovaRequest.client_ip()` / `peer_ip()`（`_peer_ip`/`_trusted_proxies` 字段，构造第三参默认空列表，`_grab_header("X-Forwarded-For")`）。算法（nginx/Gin 式）：默认无 trusted 时 `client_ip()` 直接返回 peer 忽略 XFF（防伪造）；peer 在 trusted 列表时右到左扫 XFF 返回第一个非 trusted hop；全 trusted 取最左。`NovaAppHandler` 两处构造点与 `testing.Client.from_app` 同步透传；logger 中间件 IN 行追加 ` from <client_ip>`。测试：`tests/test_trusted_proxy.mojo` 7 断言（无 trusted 忽略伪造/单 trusted/多级 XFF/全 trusted 取最左/空列表/透传），run_tests.sh 节 16a。
+
+- **请求体大小限制默认化**（生产加固，防 DoS，高优先）：`Nova` 的 `max_body_size` 默认从 None（无限制）改为 **10 MiB**（`10*1024*1024`），避免内存耗尽型攻击；`set_max_body_size(-1)` 显式恢复无限制。测试：`tests/test_body_limit.mojo` 9 断言（默认 10MiB 通过/超限 413/负值禁用），run_tests.sh 节 16。
+
+- **防 JSON 劫持输出**（生产加固，安全默认值，中优先）：`responses.json()` 快捷响应此前不带 `X-Content-Type-Options: nosniff`（需显式启用 SecurityHeaders 才有），现统一在 `json()` 设置 `nosniff`——安全头默认带上。测试：`tests/test_json_security.mojo` 3 断言（nosniff 头存在/自定义头不被覆盖/其他响应不受影响），run_tests.sh 节 16b。
+
 - **收敛导出面**（架构债务 #5）：`nova.observability` 与 `nova.orm` 的顶层 `__init__` 从"全量转发底层实现"收敛为"只暴露公共 API"，对比 `a2a/__init__` 的克制范式。
 
   - `nova.observability.__init__` 现只 re-export 类型、中间件与官方入口：`MetricsMiddleware`/`HealthRegistry`/`TraceContext`/`TraceState`/`TraceStateEntry`/`TraceMiddleware`/`OtlpExporter`、`liveness_handler`/`readiness_handler`、日志公共面（`LoggerConfig`/`log_json`/`log_debug`/`log_info`/`log_warn`/`log_error`/`log_configure_file`/`log_close_file`/`LOG_LEVEL_*`）、`otlp_export_now`。底层 `metrics_*`（counter/gauge/histogram/inc/set/gauge_add/observe/render/reset）、`health_*`（register/clear/check_count/has_check/status_json/ready_json 等）与 `trace_*`（parse/build/span/export/reset 等）原始操作函数，以及字段构造辅助 `fields_of*`，全部退回各自子模块（`nova.observability.metrics`/`health`/`trace`/`logger`），按需直连导入。
@@ -56,7 +62,19 @@
 
 - **解除 app↔mcp 循环依赖**（架构债务 #1，评价报告 `research_report_nova_project_review.md`）：`Nova.mcp()` 方法此前从 `nova.app` 静态导入 `nova.mcp.server`，而 `nova.mcp.oauth`（`mount_oauth`）反向依赖 `nova.app`，形成 partial-initialization 循环——`nova.mcp.oauth` 因此长期被排除在 `nova.mcp.__init__` re-export 之外。现移除 `Nova.mcp()` 与 `app.mojo:33` 的 mcp import，改为在 `nova.mcp.server` 提供独立扩展挂载 `mcp_mount(mut app, path, server^)`（`mcp_init_server(server^)` + `app.post/get` 两个路由），与 `mount_oauth(app)` / `A2AAgent.mount(app, path)` / `GraphQLHandler.register_routes(app)` 的"外围依赖核心"模式统一，依赖图恢复单向（app ← mcp）。同步解锁 `nova.mcp.oauth` 全量 re-export（`mount_oauth`/`pkce_*`/`oauth_exchange_code`），顶层 `nova` 包新增 `mcp_mount`/`mount_oauth`/`mcp_set_oauth_required`/`pkce_pair`/`pkce_challenge` 导出。PLAN.md #19 与 strategy-v1 A1 的 API 引用同步更新。测试：`mojo precompile nova` 零警告；facade 8/8、agent_as_tool 4/4（含 `mount_oauth(app)` 全流程）、mcp 27/27、mcp_sse 10/10、mcp_client 13/13 全绿。
 
+### Added
+
+- **优雅关闭请求排空**（生产加固，运维正确性，中优先）：此前 worker 的 `SIGTERM → 等 10s → SIGKILL` 无"停止收新请求 → 排空 in-flight → 退出"语义。新增 `Nova.run(..., graceful_shutdown_ms=...)` 与 `nova.graceful.serve_graceful`（`main.mojo` 的 worker 与单进程模式均挂 `graceful_shutdown_ms=10_000`）。
+
+  - **为什么不能用 Python 信号 handler**：编译产物主线程跑 flare reactor 期间永不返回 Python 字节码，Python 信号 handler（只在主线程执行）永远不会触发。
+  - **为什么不能用 `pthread_sigmask` + `sigtimedwait`**（第一代方案，探针实测证伪）：Mojo 运行时在 `main()` 前创建 8 个工作线程（`🔥 Thread0..7`，空信号掩码），进程级 SIGTERM 直接投递给它们触发默认终止（exit 143）——只在 main + 看门狗上屏蔽信号无效。
+  - **现方案：进程级信号处置 + 固定地址 flag 页 + 看门狗轮询**：`mmap` 固定地址 `0x600000000000`（`MAP_FIXED_NOREPLACE`，冲突即干净报错）flag 页；`signal()` 安装 async-signal-safe handler（单次原子 store，无 malloc/锁/Python）——disposition 是进程级的，覆盖全部线程；看门狗 pthread 每 200ms 轮询 flag，置位即调 flare 线程安全的 `HttpServer.drain(timeout_ms)`（reactor 经 wakeup fd 唤醒，排空 in-flight 后退出主线程 serve 循环）。主线程保持可靠同步路径（reactor 跑 pthread 会在 `NovaRequest.__init__` 的 `Python.dict()` 段错误，初代尝试实测）。mmap/munmap 的 `external_call` 签名与 flare io_uring 驱动保持一致（同名符号冲突）。
+
+  - 验证：`tests/demo_graceful.mojo`（3s 慢 handler + `/health` 就绪路由）+ run_tests.sh 节 70——SIGTERM 中途终止 in-flight 请求，断言 curl 200、进程 exit 0（非 143）、日志含 `graceful shutdown requested` 与 `exited cleanly`；SIGINT 路径同样通过。
+
 ### Fixed
+
+- **`unsafe_alloc` 内存误用 glibc `free` 释放崩溃**（`src/nova/http/http3.mojo` 与新增 `src/nova/graceful.mojo`）：Mojo 运行时分配器分配的内存须用 `Pointer.unsafe_free()` 释放，glibc `free()` 会触发 `free(): invalid pointer` 中止——优雅关闭端到端验证暴露，http3 的 `_free_raw` 同款潜在 bug 一并修正。
 
 - **`run_tests.sh` 端口就绪检查竞态**（README 收尾清单"端口就绪检查健壮性"）：`check_port_free` 此前在服务器**启动之后**才调用——若服务器快速绑定 8080，`/dev/tcp` 探测会连接上**自己刚启动的实例**而误报"端口被占"（启动延迟掩盖了该竞态，属不稳定偶发失败）。现改为在单进程段与 4-worker benchmark 段**启动服务器之前**做 fail-fast 探测（stale 进程残留会应答健康探针并污染结果/基准数据），启动后仅以 `wait_for_nova`（curl `/health` + `{"status":"ok"}` 精确匹配）作为唯一就绪契约。
 

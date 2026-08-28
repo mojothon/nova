@@ -104,11 +104,16 @@ def _flag_load(addr: Int) -> Bool:
 
 
 def _free_raw(ptr: _OpaquePtr):
-    """Free a heap allocation that was created with ``unsafe_alloc``."""
+    """Free a heap allocation that was created with ``unsafe_alloc``.
+
+    Must use ``unsafe_free`` (the Mojo runtime allocator) — the glibc
+    ``free()`` on an ``unsafe_alloc`` pointer aborts with
+    ``free(): invalid pointer``.
+    """
     var freed_ptr = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=Int(ptr)
     )
-    _ = external_call["free", _OpaquePtr](freed_ptr)
+    freed_ptr.unsafe_free()
 
 
 # ── TLS material loading ──────────────────────────────────────────────

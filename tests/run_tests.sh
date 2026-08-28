@@ -299,6 +299,34 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 16a. Trusted Proxy Tests
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 16a. Trusted Proxy (X-Forwarded-For) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_trusted_proxy.mojo" 2>&1 \
+    | tee /tmp/nova_trusted_proxy_test.log; then
+    log_pass "trusted proxy (X-Forwarded-For)"
+else
+    log_fail "trusted proxy (X-Forwarded-For)"
+    cat /tmp/nova_trusted_proxy_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 16b. JSON Security Tests
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 16b. JSON Security (nosniff) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_json_security.mojo" 2>&1 \
+    | tee /tmp/nova_json_security_test.log; then
+    log_pass "json security (X-Content-Type-Options: nosniff)"
+else
+    log_fail "json security (X-Content-Type-Options: nosniff)"
+    cat /tmp/nova_json_security_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # 17. Content Negotiation Tests
 # ---------------------------------------------------------------------------
 echo ""
@@ -1350,6 +1378,83 @@ if pixi run mojo run -I src "$SCRIPT_DIR/test_graphql_http.mojo" 2>&1 \
 else
     log_fail "graphql over http (query/operationName/mutation/400s/introspection)"
     cat /tmp/nova_graphql_http_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 70. Graceful shutdown (SIGTERM/SIGINT drain in-flight requests, exit 0)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 70. Graceful Shutdown (drain in-flight on SIGTERM, exit 0) ---"
+
+if pixi run mojo build -I src "$SCRIPT_DIR/demo_graceful.mojo" \
+    -o /tmp/nova_graceful_test 2>&1; then
+    PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
+    LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+    CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
+        /tmp/nova_graceful_test > /tmp/nova_graceful_server.log 2>&1 &
+    SERVER_PID=$!
+
+    # Wait for /health (fast route) to answer 200.
+    ready=0
+    for i in $(seq 1 20); do
+        if curl -s --max-time 2 -o /dev/null -w '%{http_code}' \
+            http://127.0.0.1:18080/health 2>/dev/null | grep -q '^200$'; then
+            ready=1
+            break
+        fi
+        if [ "$i" -eq 20 ]; then
+            echo "ERROR: graceful server failed to start"
+            cat /tmp/nova_graceful_server.log
+            kill $SERVER_PID 2>/dev/null || true
+            log_fail "graceful server startup"
+            exit 2
+        fi
+        sleep 1
+    done
+    [ "$ready" -eq 1 ]
+
+    # Fire a slow (3s handler) request, SIGTERM mid-flight, and require
+    # the in-flight request to complete with 200 while the process exits
+    # cleanly (code 0 — the drain works, not the 143 signal death).
+    curl -s --max-time 10 -o /tmp/nova_graceful_curl.txt -w '%{http_code}' \
+        http://127.0.0.1:18080/ > /tmp/nova_graceful_curl_code.txt &
+    CURL_PID=$!
+    sleep 2
+    kill -TERM $SERVER_PID 2>/dev/null || true
+
+    # Wait for the server to exit on its own (drain budget is 10s).
+    server_exited=0
+    for i in $(seq 1 15); do
+        if ! kill -0 $SERVER_PID 2>/dev/null; then
+            server_exited=1
+            break
+        fi
+        sleep 1
+    done
+    if [ "$server_exited" -eq 0 ]; then
+        echo "ERROR: graceful server did not exit after SIGTERM"
+        kill -KILL $SERVER_PID 2>/dev/null || true
+        server_exited=1
+    fi
+    wait $SERVER_PID 2>/dev/null
+    exit_code=$?
+
+    curl_code=$(cat /tmp/nova_graceful_curl_code.txt 2>/dev/null || echo 000)
+    if [ "$curl_code" = "200" ] \
+       && [ "$exit_code" = "0" ] \
+       && grep -q "graceful shutdown requested" /tmp/nova_graceful_server.log \
+       && grep -q "exited cleanly" /tmp/nova_graceful_server.log; then
+        log_pass "graceful shutdown (drain in-flight + clean exit 0)"
+    else
+        log_fail "graceful shutdown (curl=$curl_code exit=$exit_code)"
+        cat /tmp/nova_graceful_server.log
+        cat /tmp/nova_graceful_curl.txt 2>/dev/null || true
+    fi
+    rm -f /tmp/nova_graceful_test /tmp/nova_graceful_curl.txt \
+        /tmp/nova_graceful_curl_code.txt
+else
+    log_fail "graceful server build"
+    exit 3
 fi
 
 # ---------------------------------------------------------------------------

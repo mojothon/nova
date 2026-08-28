@@ -39,9 +39,18 @@ def _string_to_bytes(s: String) raises -> List[UInt8]:
 
 
 def json(data: String, status: Int = 200) raises -> Response:
-    """Build a JSON response with ``Content-Type`` set automatically."""
+    """Build a JSON response with ``Content-Type`` set automatically.
+
+    Sends ``X-Content-Type-Options: nosniff`` by default: without it a
+    browser may MIME-sniff a JSON payload and execute it as HTML — the
+    classic JSON-hijacking vector.  The header is set here so every
+    ``json()``-built response (including ``json_response`` /
+    ``json_response_list`` / ``negotiate_response``) carries it unless
+    the app overrides it explicitly.
+    """
     var resp = Response(status=status, body=_string_to_bytes(data))
     resp.headers.set("Content-Type", "application/json; charset=utf-8")
+    resp.headers.set("X-Content-Type-Options", "nosniff")
     resp.headers.set("Server", "Nova/0.1 (Mojo)")
     return resp^
 

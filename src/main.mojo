@@ -481,7 +481,14 @@ def main() raises:
         logger.info("Worker starting...")
         var app = _build_app()
         _print_banner("127.0.0.1", 8080, "Worker")
-        app.run(host="127.0.0.1", port=8080, reuse_port=True)
+        # Graceful shutdown: on master SIGTERM, drain in-flight requests
+        # for up to 10s (matches master's SIGTERM→wait→SIGKILL window).
+        app.run(
+            host="127.0.0.1",
+            port=8080,
+            reuse_port=True,
+            graceful_shutdown_ms=10_000,
+        )
         return
 
     # ── Master mode: --workers N ───────────────────────────────
@@ -496,5 +503,12 @@ def main() raises:
     # ── Single-process legacy mode ─────────────────────────────
     var app = _build_app()
     _print_banner("127.0.0.1", 8080, "Single-Process")
-    app.run(host="127.0.0.1", port=8080, reuse_port=True)
+    # Graceful shutdown on SIGTERM/SIGINT (Ctrl+C drains in-flight
+    # requests before exiting).
+    app.run(
+        host="127.0.0.1",
+        port=8080,
+        reuse_port=True,
+        graceful_shutdown_ms=10_000,
+    )
     print("Nova: [Server] Server stopped.")

@@ -53,16 +53,42 @@ def _assert_true(cond: Bool, msg: String) raises:
 # ── Tests ────────────────────────────────────────────────────────────
 
 
-def test_no_limit_default() raises:
-    """Without max_body_size, a large body passes through."""
+def test_default_limit_passes_small() raises:
+    """Default 10 MiB limit: bodies under it pass through."""
     var app = Nova()
     app.post("/echo", _echo_len)
     var client = TestClient.from_app(app)
 
-    var big_body = _body_of_size(1024 * 1024)  # 1 MB
+    var big_body = _body_of_size(1024 * 1024)  # 1 MB < 10 MiB default
     var resp = client.post("/echo", body=big_body^)
-    _assert_status(resp, 200, "1MB body passes without limit")
-    print("[PASS] no_limit_default")
+    _assert_status(resp, 200, "1MB body passes under default 10MiB limit")
+    print("[PASS] default_limit_passes_small")
+
+
+def test_default_limit_rejects_oversize() raises:
+    """Default 10 MiB limit: bodies over it return 413."""
+    var app = Nova()
+    app.post("/echo", _echo_len)
+    var client = TestClient.from_app(app)
+
+    var huge_body = _body_of_size(10 * 1024 * 1024 + 1)  # 10 MiB + 1 B
+    var resp = client.post("/echo", body=huge_body^)
+    _assert_status(resp, 413, "10MiB+1 body exceeds default limit → 413")
+    print("[PASS] default_limit_rejects_oversize")
+
+
+def test_disable_limit_negative() raises:
+    """Disabling the limit with set_max_body_size(-1) restores the
+    unlimited behavior."""
+    var app = Nova()
+    app.set_max_body_size(-1)
+    app.post("/echo", _echo_len)
+    var client = TestClient.from_app(app)
+
+    var big_body = _body_of_size(12 * 1024 * 1024)  # > default cap
+    var resp = client.post("/echo", body=big_body^)
+    _assert_status(resp, 200, "12MB body passes after disabling limit")
+    print("[PASS] disable_limit_negative")
 
 
 def test_body_within_limit() raises:
@@ -146,7 +172,9 @@ def test_limit_zero_blocks_all() raises:
 
 
 def main() raises:
-    test_no_limit_default()
+    test_default_limit_passes_small()
+    test_default_limit_rejects_oversize()
+    test_disable_limit_negative()
     test_body_within_limit()
     test_body_at_exact_limit()
     test_body_exceeds_limit()

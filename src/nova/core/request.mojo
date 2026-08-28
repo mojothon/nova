@@ -42,9 +42,19 @@ struct NovaRequest(Movable):
     Use ``req.di_override(key, value)`` to register overrides."""
     var _cookie_header: String
     """Cached ``Cookie`` request header for lazy cookie parsing."""
+    var _peer_ip: String
+    """Kernel-observed peer IP — the address the OS saw on the socket,
+    before any ``X-Forwarded-For`` handling."""
+    var _trusted_proxies: List[String]
+    """Proxy IPs allowed to set ``X-Forwarded-For``.  Empty means no
+    proxy trust: ``client_ip()`` always returns the direct peer and a
+    spoofed header is simply ignored."""
 
     def __init__(
-        out self, req: Request, var path_params: Dict[String, String]
+        out self,
+        req: Request,
+        var path_params: Dict[String, String],
+        trusted_proxies: List[String] = List[String](),
     ) raises:
         self.method = req.method
         self.url = req.url
@@ -56,6 +66,8 @@ struct NovaRequest(Movable):
         self.di = Python.dict()
         self.di_overrides = Python.dict()
         self._cookie_header = ""
+        self._peer_ip = String(req.peer.ip)
+        self._trusted_proxies = trusted_proxies.copy()
 
         self._parse_query()
 
@@ -102,6 +114,9 @@ struct NovaRequest(Movable):
         self._grab_header(req, "Last-Event-ID")
         # HTTP conditional request (cache middleware 304 revalidation)
         self._grab_header(req, "If-None-Match")
+        # Trusted-proxy resolution (see client_ip()); kept in the header
+        # dict so middleware can read it back.
+        self._grab_header(req, "X-Forwarded-For")
 
     def _grab_header(mut self, req: Request, name: String):
         """Copy a single header from a Flare ``Request`` into
@@ -194,6 +209,43 @@ struct NovaRequest(Movable):
             if opt_val2:
                 return opt_val2.value()
         return default
+
+    def peer_ip(self) -> String:
+        """The kernel-observed peer address, before any proxy headers."""
+        return self._peer_ip
+
+    def client_ip(self) -> String:
+        """Best-effort real client IP.
+
+        With no trusted proxies configured (the default), returns the
+        direct peer — any ``X-Forwarded-For`` header is ignored, so a
+        spoofed header cannot fake an address.
+
+        When ``peer_ip()`` is in the trusted-proxy list, ``X-Forwarded-For``
+        is parsed right-to-left and the first hop NOT in the trusted list
+        is returned (the nginx/Gin algorithm); if every hop is trusted,
+        the leftmost entry (the original client) wins.
+        """
+        if len(self._trusted_proxies) == 0:
+            return self._peer_ip
+        var xff = self.header("X-Forwarded-For")
+        if xff == "":
+            return self._peer_ip
+        var parts = xff.split(",")
+        for i in range(len(parts) - 1, -1, -1):
+            # String.strip() yields a StringSpan — wrap back into a String.
+            var hop = String(String(parts[i]).strip())
+            if not self._is_trusted(hop):
+                return hop
+        if len(parts) > 0:
+            return String(String(parts[0]).strip())
+        return self._peer_ip
+
+    def _is_trusted(self, ip: String) -> Bool:
+        for i in range(len(self._trusted_proxies)):
+            if self._trusted_proxies[i] == ip:
+                return True
+        return False
     
     def json(self) raises -> Value:
         """Parses the request body into a high-performance JSON Value."""

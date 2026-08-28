@@ -87,7 +87,7 @@ def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     var url = req.url
     var start_ns = perf_counter_ns()
 
-    _stderr_line(prefix + " IN  " + method + " " + url)
+    _stderr_line(prefix + " IN  " + method + " " + url + " from " + req.client_ip())
 
     var resp = pipeline.next(req^)
 
