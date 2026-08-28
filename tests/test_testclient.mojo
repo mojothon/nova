@@ -400,9 +400,10 @@ def test_handler_constructor() raises:
     var after_hooks = List[AfterRequestHook]()
     var max_body_size = Optional[Int]()
     var static_mounts = List[StaticMount]()
+    var trusted_proxies = List[String]()
     var handler = NovaAppHandler(
         router^, mws^, exc_handlers^, before_hooks^, after_hooks^,
-        max_body_size^, static_mounts^,
+        max_body_size^, static_mounts^, trusted_proxies^,
     )
     var client = TestClient(handler^)
 
