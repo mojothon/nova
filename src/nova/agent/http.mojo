@@ -1,6 +1,6 @@
 """Agent HTTP endpoints — expose the orchestration engine over Nova routes.
 
-方向一 (Agent protocol stack) 第三/四阶段.  The ``/agent`` surface:
+The ``/agent`` surface:
 
 - ``POST /agent`` — run the agent against a configured LLM + MCP servers.
 - ``POST /agent/stream`` — run the agent, streaming LLM text deltas as

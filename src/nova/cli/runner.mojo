@@ -23,8 +23,8 @@ struct Runner:
     Handles build, launch (single-worker subprocess), monitoring, and
     hot-reload of the compiled server binary.
     """
-    var entry: String       # 入口文件，如 "src/main.mojo"
-    var binary: String      # 编译产物，如 "nova_server"
+    var entry: String       # entry file, e.g. "src/main.mojo"
+    var binary: String      # build artifact, e.g. "nova_server"
     var host: String
     var port: Int
     var workers: Int
@@ -65,7 +65,7 @@ struct Runner:
         return True
 
     def start_workers(self, process_list: PythonObject) raises:
-        """启动 N 个 Worker 进程，并将句柄存入 process_list."""
+        """Start ``N`` worker processes and store their handles in ``process_list``."""
         var subprocess = Python.import_module("subprocess")
 
         for i in range(self.workers):
@@ -80,7 +80,7 @@ struct Runner:
             )
 
     def stop_workers(self, process_list: PythonObject) raises:
-        """终止所有 Worker 进程."""
+        """Terminate all worker processes."""
         var len_fn = Python.import_module("builtins").len
         var count = Int(py=len_fn(process_list))
 
@@ -90,12 +90,13 @@ struct Runner:
             proc.wait()
             self.logger.info("Worker stopped (PID: " + String(proc.pid) + ")")
 
-        # 清空列表
+        # Clear the list
         process_list.clear()
 
     def run_once(self) raises:
         """
-        生产模式：编译一次，启动 N 个 Worker，阻塞直到手动退出.
+        Production mode: compile once, start ``N`` workers, and block
+        until the operator exits.
         """
         if not self.build():
             return
@@ -113,7 +114,7 @@ struct Runner:
             + "Press Ctrl+C to stop."
         )
 
-        # 阻塞：等待所有子进程退出
+        # Block: wait for every child process to exit
         var len_fn = builtins.len
         var count = Int(py=len_fn(processes))
         for i in range(count):
@@ -121,23 +122,23 @@ struct Runner:
 
     def run_with_reload(self) raises:
         """
-        开发模式：监听 src/ 目录，文件变化时自动重新编译并重启 Worker.
-        依赖：pip install watchdog.
+        Dev mode: watch ``src/`` and recompile + restart workers on
+        changes.  Requires: pip install watchdog.
         """
         var time     = Python.import_module("time")
         var sys      = Python.import_module("sys")
 
-        # 【修复】：将 src/ 加入 Python 模块搜索路径，
-        # 这样才能 import 到 src/nova_reload_handler.py
+        # Add src/ to the Python module search path so that
+        # src/nova_reload_handler.py can be imported.
         sys.path.insert(0, "src")
 
         var watchdog_observers = Python.import_module("watchdog.observers")
 
-        # 【修复】：直接 import 静态 Python 文件，不再使用 builtins.exec()
+        # Import the static Python module directly instead of using builtins.exec()
         var reload_mod  = Python.import_module("nova_reload_handler")
         var handler_cls = reload_mod.NovaReloadHandler
 
-        # 先做一次初始编译
+        # Initial compile on first start
         if not self.build():
             self.logger.info("Initial build failed. Fix errors and save to retry.")
 
@@ -150,7 +151,7 @@ struct Runner:
             + " | Watching src/ for changes... (Ctrl+C to stop)"
         )
 
-        # 用一个 Python list 作为跨语言信号量
+        # Use a Python list as a cross-language signal box
         var signal_box = Python.list()
         signal_box.append(False)
 
@@ -159,7 +160,7 @@ struct Runner:
         observer.schedule(handler, path="src", recursive=True)
         observer.start()
 
-        # 主循环：每 500ms 检查一次信号
+        # Main loop: poll the signal every 500ms
         var keep_running = True
         while keep_running:
             time.sleep(0.5)
@@ -174,7 +175,8 @@ struct Runner:
                 else:
                     self.logger.info("Build failed. Waiting for next file save...")
 
-                # 【新增】重载后清空信号，防止编译产物触发二次重载
+                # Clear the signal after a reload so the build artifact
+                # cannot trigger a second reload
                 time.sleep(1.5)
                 signal_box[0] = False
 

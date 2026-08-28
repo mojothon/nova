@@ -1,34 +1,41 @@
 """MAX Engine provider — in-process LLM inference via ``max.pipelines``.
 
-方向二(策略 v1):"AI-Native Web Framework" 的核心差异化 —— 在 Mojo
-进程内直接调用 MAX Engine 推理,消除 FastAPI→vLLM 的 IPC 开销。
-这里通过 Python interop(与 :mod:`nova.worker` 同模式,同进程、无
-IPC)调用 ``max.pipelines`` 高层 API 加载本地模型并生成。
+The core differentiator of the "AI-native web framework": MAX Engine
+inference runs inside the Mojo process itself, eliminating the
+FastAPI→vLLM IPC hop.  Via Python interop (same pattern as
+:mod:`nova.worker`: same process, no IPC) it calls the
+``max.pipelines`` high-level API to load a local model and generate.
 
-调用链(已在 CPU 上端到端验证)::
+Call chain (verified end-to-end on CPU)::
 
     PipelineArgs(model_path=...) → PipelineConfig.from_args()
     → PIPELINE_REGISTRY.retrieve_factory() → factory()
     → pipeline.generate / generate_async
 
-GPU 说明:设备选择由 ``NOVA_LLM_DEVICE`` 环境变量决定(默认
-``"cpu"``,会强制 ``CUDA_VISIBLE_DEVICES=""``;设 ``"cuda"`` 即直连
-GPU),集成方式不变,仅设备不同。**必须用 shell 环境变量前缀设置
-``NOVA_LLM_DEVICE``(启动进程前),不要在 Mojo/Python 代码里
-``os.putenv``——``os.putenv`` 只更新 C 层环境,Python 的
-``os.environ`` 缓存不随之更新,helper 仍读到默认 ``"cpu"`` 走 CPU
-分支**(2026-08-19 实测确认)。本机 GTX TITAN X 驱动 535.309.01 的
-``/usr/lib/x86_64-linux-gnu/libcuda.so.1`` 缺少 ``cuFuncGetParamInfo``
-符号(MAX 的 ``_core`` 硬依赖,驱动 550+/CUDA 12.1+ 才提供),GPU
-分支实测报 ``failed to create device: No supported "gpu" device
-available``,因此本机只能走 CPU。注意推理须用 ``mojo build`` 产物
-运行,``mojo run`` 的 JIT 环境与 MAX Context 初始化存在 options 冲突。
+GPU: device selection is driven by the ``NOVA_LLM_DEVICE`` env var
+(default ``"cpu"``, which forces ``CUDA_VISIBLE_DEVICES=""``; set
+``"cuda"`` to attach the GPU — integration is otherwise unchanged).
+The var must be set as a shell environment prefix before launching the
+process; do not ``os.putenv`` from Mojo/Python code — ``os.putenv``
+only updates the C-layer environment, Python's ``os.environ`` cache is
+not refreshed, so the helper still reads the default ``"cpu"`` and
+takes the CPU branch (verified 2026-08-19).  This machine's GTX TITAN X
+(driver 535.309.01) ships
+``/usr/lib/x86_64-linux-gnu/libcuda.so.1`` without the
+``cuFuncGetParamInfo`` symbol (a hard dependency of MAX's ``_core``,
+provided only by driver 550+/CUDA 12.1+), so the GPU branch reports
+``failed to create device: No supported "gpu" device available`` —
+CPU is the only option here.  Inference must run from a ``mojo build``
+artifact; ``mojo run``'s JIT environment conflicts with MAX Context
+initialization options.
 
-缓存:Mojo 1.0 无全局可变变量,模型单例缓存在 Python 侧 —— helper
-代码首次 exec 时注册为 ``sys.modules["_nova_max_engine_helper"]``,
-模型实例与配置 key 存在该模块的模块级变量中,跨调用保留,每进程
-恰好一个 pipeline(与 Nova worker 多进程模型天然互补)。首次调用
-约 7s(含 JIT 编译),之后复用。
+Caching: Mojo 1.0 has no module-level mutable globals, so the model
+singleton lives on the Python side — the helper registers itself as
+``sys.modules["_nova_max_engine_helper"]`` on first exec, keeping the
+model instance and its config key in that module's globals across
+calls, exactly one pipeline per process (complementing Nova's
+multi-process worker model).  First call takes ~7s (JIT compile
+included), later calls reuse it.
 
 Quick start::
 
@@ -50,7 +57,7 @@ from nova.http.sse import SseChannel, SseEvent
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Python helper — max.pipelines 进程内推理(模块级单例缓存)
+# Python helper — in-process max.pipelines inference (module-level singleton cache)
 # ══════════════════════════════════════════════════════════════════════════════
 
 
@@ -60,8 +67,9 @@ def _py_helper_code() -> String:
         """
 import os
 
-# 设备选择:默认 CPU(本机驱动 535 缺 cuFuncGetParamInfo,GPU 不可用)。
-# 在有完整驱动(CUDA 12.1+)的机器上设 NOVA_LLM_DEVICE=cuda 即走 GPU。
+# Device selection: default CPU (this machine's driver 535 lacks
+# cuFuncGetParamInfo, so GPU is unavailable).  On a host with a full
+# driver (CUDA 12.1+) set NOVA_LLM_DEVICE=cuda to use the GPU.
 _DEVICE = os.environ.get("NOVA_LLM_DEVICE", "cpu")
 if _DEVICE == "cpu":
     os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
@@ -75,7 +83,7 @@ from max.pipelines.modeling.types.pipeline_variants.text_generation import (
     TextGenerationRequest,
 )
 
-# 模块级单例:模型实例每进程一份,配置变化时重建。
+# Module-level singleton: one model instance per process, rebuilt when the config key changes.
 _PIPELINE = None
 _PIPELINE_KEY = None
 
@@ -145,8 +153,9 @@ def generate_stream(pipeline, model_name, prompt, max_tokens):
 def _get_ns() raises -> PythonObject:
     """Return the helper module, creating and registering it on first use.
 
-    Mojo 无全局可变变量;helper 模块注册进 ``sys.modules`` 后,
-    Python 侧模块级状态(模型单例)跨调用保留。
+    Mojo has no module-level mutable globals; once the helper module is
+    registered in ``sys.modules``, Python-side module state (the model
+    singleton) survives across calls.
     """
     var ensure = Python.evaluate(
         "lambda code: __import__('sys').modules.get('_nova_max_engine_helper')"
@@ -176,7 +185,8 @@ def _get_pipeline(
 def _messages_to_prompt(messages: List[Message]) raises -> String:
     """Flatten ``List[Message]`` into a plain prompt for completion models.
 
-    保留 role 前缀以便模型区分系统/用户/助手轮次。
+    Keeps the role prefix so the model can distinguish
+    system/user/assistant turns.
     """
     var out = String(capacity=1024)
     for i in range(len(messages)):

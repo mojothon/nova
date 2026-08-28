@@ -1,22 +1,25 @@
 """Multi-agent parallel orchestration — decompose, fan out, aggregate.
 
-方向一 (Agent protocol stack) 的最后一块: 多智能体编排。 单个
-``AgentPipeline`` step 可以做并行 fan-out, 但缺少两个编排层:
+The final piece of the agent stack: multi-agent orchestration.  A
+single ``AgentPipeline`` step can fan out in parallel, but two
+orchestration layers are missing:
 
-- **decompose** — 把一个复合任务拆成若干子任务(LLM planner 或静态规则)
-- **aggregate** — 把各子智能体的结果合并成一份汇总(LLM 总结或简单拼接)
+- **decompose** — split a composite task into subtasks (LLM planner or static rules)
+- **aggregate** — merge each sub-agent's result into one summary (LLM summarizer or simple concatenation)
 
-``MultiAgentOrchestrator`` 把这三步串成 ``run(task)``:
+``MultiAgentOrchestrator`` chains these three steps into ``run(task)``:
 
-1. ``decompose(task)`` — 有 planner 时由 planner 产出子任务列表并按子智能体
-   映射; 无 planner 时同一任务分发给所有子智能体(多专业视角)。
-2. 并行执行 — 每个子智能体 handler 在 ``ThreadPoolExecutor`` 上并发运行。
-3. ``aggregate(results)`` — 有 aggregator 时调用它; 否则 dump 成 JSON 对象
-   ``{"<name>": "<output>"}``。
+1. ``decompose(task)`` — with a planner, produces the subtask list and maps
+   them to sub-agents; without one, distributes the same task to every
+   sub-agent (multi-perspective).
+2. Parallel execution — every sub-agent handler runs concurrently on a
+   ``ThreadPoolExecutor``.
+3. ``aggregate(results)`` — calls the aggregator when one is set; otherwise
+   dumps a JSON object ``{"<name>": "<output>"}``.
 
-子智能体 handler 就是普通的 Python callable ``(input: str) -> str``(与
-``AgentPipeline`` / ``Skill.handler`` 同一约定), 因此把 ``Agent.run`` 或
-``A2AClient`` 调用包一层即可编排真实 LLM 智能体::
+Sub-agent handlers are plain Python callables ``(input: str) -> str`` (the
+same convention as ``AgentPipeline`` / ``Skill.handler``), so wrapping
+``Agent.run`` or an ``A2AClient`` call yields a real LLM agent::
 
     from nova.agent import MultiAgentOrchestrator, split_task_planner
 

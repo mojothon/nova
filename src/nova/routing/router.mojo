@@ -63,10 +63,10 @@ struct RouteNode(Movable):
         self.handler_idx = -1
         self.children = List[Int]()
         
-        # 解析动态参数，例如 "{id}" -> is_param=True, param_name="id"
+        # Parse a dynamic segment, e.g. "{id}" -> is_param=True, param_name="id"
         if segment.find("{") == 0 and segment.rfind("}") == segment.byte_length() - 1 and segment.byte_length() > 2:
             self.is_param = True
-            # 截取 {} 中间的字符串：StringSlice → String 显式构造
+            # Slice inside {}: StringSlice -> String explicit conversion
             self.param_name = String(segment[byte=1:segment.byte_length()-1])
         else:
             self.is_param = False
@@ -80,12 +80,13 @@ struct Router(Movable, Handler):
     def __init__(out self):
         self.nodes = List[RouteNode]()
         self.handlers = List[RouteHandler]()
-        # 索引 0 永远是虚拟根节点 (Root)
+        # Index 0 is always the virtual root node (Root)
         self.nodes.append(RouteNode("ROOT"))
 
     def _parse_segments(self, method: String, path: String) raises -> List[String]:
         """
-        将请求拆分为段，例如 GET /users/{id} -> ["GET", "users", "{id}"].
+        Split a request into segments, e.g. GET /users/{id}
+        -> ["GET", "users", "{id}"].
         """
         var segments = List[String]()
         segments.append(method)
@@ -102,7 +103,7 @@ struct Router(Movable, Handler):
         path: String,
         handler: def(NovaRequest) raises thin -> Response,
     ) raises:
-        """将路由插入到 Segment Trie 中."""
+        """Insert a route into the segment trie."""
         var segments = self._parse_segments(method, String(path))
         var curr_idx = 0
 
@@ -110,7 +111,7 @@ struct Router(Movable, Handler):
             var seg = segments[i]
             var found_child_idx = -1
 
-            # 在当前节点的子节点中查找是否已有该段
+            # Look for an existing child matching this segment
             for j in range(len(self.nodes[curr_idx].children)):
                 var child_idx = self.nodes[curr_idx].children[j]
                 if self.nodes[child_idx].segment == seg:
@@ -118,26 +119,28 @@ struct Router(Movable, Handler):
                     break
 
             if found_child_idx == -1:
-                # 如果没有找到，创建新节点并加入 Arena
+                # Not found — create a new node and append it to the arena
                 var new_node = RouteNode(seg)
                 var new_idx = len(self.nodes)
                 self.nodes.append(new_node^)
-                # 将新节点的索引添加到当前节点的 children 中
+                # Record the new node's index in the current node's children
                 self.nodes[curr_idx].children.append(new_idx)
                 curr_idx = new_idx
             else:
                 curr_idx = found_child_idx
 
-        # 在最后一个节点上绑定 Handler
+        # Bind the handler on the final node
         var h_idx = len(self.handlers)
         self.handlers.append(RouteHandler(handler))
         self.nodes[curr_idx].handler_idx = h_idx
 
     def _walk_trie(self, req: Request, mut params: Dict[String, String]) raises -> Optional[Int]:
-        """遍历 Trie 树进行路由匹配并提取动态参数，不调用 handler.
+        """Walk the trie to match a route and extract path params without
+        invoking the handler.
 
-        ``params`` 由调用方创建传入，匹配到的路径参数会直接填入其中。
-        返回匹配到的 handler_idx，未匹配时返回 None。
+        ``params`` is created by the caller; matched path parameters are
+        filled into it directly.  Returns the matching ``handler_idx``
+        or ``None`` when nothing matches.
         """
         var method = req.method
         var url = req.url
@@ -151,14 +154,14 @@ struct Router(Movable, Handler):
             var seg = segments[i]
             var matched_idx = -1
 
-            # 1. 优先尝试精确匹配 (Static Match)
+            # 1. Try an exact (static) match first
             for j in range(len(self.nodes[curr_idx].children)):
                 var child_idx = self.nodes[curr_idx].children[j]
                 if not self.nodes[child_idx].is_param and self.nodes[child_idx].segment == seg:
                     matched_idx = child_idx
                     break
 
-            # 2. 如果精确匹配失败，尝试动态参数匹配 (Param Match)
+            # 2. Fall back to a dynamic-parameter match
             if matched_idx == -1:
                 for j in range(len(self.nodes[curr_idx].children)):
                     var child_idx = self.nodes[curr_idx].children[j]
@@ -178,15 +181,17 @@ struct Router(Movable, Handler):
         return Optional[Int](None)
 
     def match(self, req: Request, mut params: Dict[String, String]) raises -> Optional[Int]:
-        """公开 API：匹配路由，填入 params 并返回 handler_idx，不调用 handler.
+        """Public API: match a route, fill ``params``, and return the
+        ``handler_idx`` without invoking the handler.
 
-        供中间件 Pipeline 使用——调用方创建 Dict 传入，match 填充路径参数，
-        NovaAppHandler 再据此构造 Pipeline(middlewares, handler_func)。
+        Used by the middleware Pipeline — the caller passes in a fresh
+        ``Dict``, ``match`` fills the path parameters, and the app
+        handler builds the ``Pipeline(middlewares, handler_func)``.
         """
         return self._walk_trie(req, params)
 
     def dispatch(self, req: Request) raises -> Response:
-        """遍历 Trie 树匹配路由并调用 handler（不走中间件）."""
+        """Walk the trie, match a route, and call the handler (bypassing middlewares)."""
         var params = Dict[String, String]()
         var handler_idx_opt = self._walk_trie(req, params)
         if not handler_idx_opt:

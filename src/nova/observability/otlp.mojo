@@ -1,39 +1,40 @@
 """OpenTelemetry OTLP/HTTP exporter for Nova spans.
 
-Zero-SDK OTLP 导出 —— 与 :mod:`nova.observability.trace` 同哲学:不依赖
-``opentelemetry-python``,只用 Python 标准库(``base64``/``json``/
-``urllib``)把内存 span store 序列化为 OTLP/HTTP+JSON
-``ExportTraceServiceRequest`` 并 POST 到 OTLP collector,让 Nova 的
-W3C TraceContext 数据可被任何标准可观测性后端消费:
+Zero-SDK OTLP export — same philosophy as :mod:`nova.observability.trace`:
+no dependency on ``opentelemetry-python``; the in-memory span store is
+serialized to an OTLP/HTTP+JSON ``ExportTraceServiceRequest`` using only
+the Python standard library (``base64``/``json``/``urllib``) and POSTed
+to an OTLP collector, so Nova's W3C TraceContext data can be consumed by
+any standard observability backend:
 
-- OpenTelemetry Collector(HTTP 接收器,默认 4318 端口)
-- Grafana Tempo(OTLP HTTP 端点)
-- Jaeger v2(OTLP HTTP)
-- 各类 SaaS(Honeycomb / Splunk OTel Collector / New Relic 等)
+- OpenTelemetry Collector (HTTP receiver, default port 4318)
+- Grafana Tempo (OTLP HTTP endpoint)
+- Jaeger v2 (OTLP HTTP)
+- SaaS vendors (Honeycomb / Splunk OTel Collector / New Relic, etc.)
 
 Quick start::
 
     from nova.observability import OtlpExporter
 
     var exp = OtlpExporter(endpoint="http://localhost:4318/v1/traces")
-    print(exp.export())          # 同步导出,2xx 后清空 span store
+    print(exp.export())          # synchronous export; 2xx clears the span store
 
-    exp.export_async()           # 后台线程导出,不阻塞请求线程
+    exp.export_async()           # background-thread export, non-blocking
 
-或使用环境变量默认配置(便捷函数)::
+Or use the env-var defaults (convenience function)::
 
     NOVA_OTLP_ENDPOINT=http://collector:4318/v1/traces
     NOVA_OTLP_SERVICE_NAME=payments
     from nova.observability import otlp_export_now
     print(otlp_export_now())
 
-OTLP/HTTP 编码要点(OTLP v1.1,protobuf JSON 映射):
+OTLP/HTTP encoding notes (OTLP v1.1, protobuf JSON mapping):
 
-- ``POST /v1/traces``,``Content-Type: application/json``
-- ``traceId``/``spanId``/``parentSpanId`` 是 base64 编码的原始字节
-- ``startTimeUnixNano``/``endTimeUnixNano`` 是字符串形式的 uint64 纳秒
-- ``kind = 2``(SERVER);``status.code`` 1=OK / 2=ERROR
-- 未闭合 span 在导出时以当前时间闭合(``endNs == 0``)
+- ``POST /v1/traces``, ``Content-Type: application/json``
+- ``traceId``/``spanId``/``parentSpanId`` are base64-encoded raw bytes
+- ``startTimeUnixNano``/``endTimeUnixNano`` are uint64 nanoseconds as strings
+- ``kind = 2`` (SERVER); ``status.code`` 1=OK / 2=ERROR
+- unclosed spans are closed at export time (``endNs == 0``)
 """
 
 from std.collections import Dict
@@ -42,7 +43,7 @@ from std.python import Python, PythonObject
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Python helper — payload 构建 / HTTP POST / 后台导出(模块级单例)
+# Python helper — payload building / HTTP POST / background export (module-level singleton)
 # ══════════════════════════════════════════════════════════════════════════════
 
 
@@ -160,8 +161,9 @@ def export_background(endpoint, service_name, headers, timeout, store, sdk_versi
 def _get_ns() raises -> PythonObject:
     """Return the helper module, creating and registering it on first use.
 
-    Mojo 无全局可变变量;helper 模块注册进 ``sys.modules`` 后,模块级
-    状态跨调用保留(与 :mod:`nova.llm.max_engine` 同模式)。
+    Mojo has no module-level mutable globals; once the helper module is
+    registered in ``sys.modules``, its module-level state survives across
+    calls (same pattern as :mod:`nova.llm.max_engine`).
     """
     var ensure = Python.evaluate(
         "lambda code: __import__('sys').modules.get('_nova_otlp_helper')"

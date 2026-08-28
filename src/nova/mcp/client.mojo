@@ -8,7 +8,7 @@ over the Streamable HTTP transport, using Flare's native ``HttpClient``
 - discover the server's tools, resources, and prompts
 - call tools with JSON arguments and read resources
 
-This is the building block for the Agent orchestration layer (方向一):
+This is the building block for the Agent orchestration layer:
 a Nova-hosted agent can pull tools from arbitrary MCP servers and
 present them to an LLM for tool-calling.
 

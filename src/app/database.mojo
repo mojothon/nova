@@ -33,13 +33,13 @@ def init_db() raises:
     """
     var logger = Logger("Database", LOG_LEVEL_INFO)
 
-    var engine = Engine.connect("sqlite:///nova.db")    # ✅ 开启 autocommit 模式，彻底消除隐式事务污染
+    var engine = Engine.connect("sqlite:///nova.db")    # Autocommit mode — eliminates implicit transaction pollution
     _ = engine.driver._conn.execute("PRAGMA journal_mode=WAL")
     _ = engine.driver._conn.execute("PRAGMA synchronous=NORMAL")
     _ = engine.driver._conn.execute("PRAGMA foreign_keys=ON")    
-    # 将 isolation_level 设为 None = autocommit
+    # isolation_level = None means autocommit
     engine.driver._conn.isolation_level = Python.none()  
-    # ← 关键一行    
+    # Key line    
     engine.create_all[User]()
 
     # ── Migrations: add columns that may be missing from older

@@ -1,4 +1,4 @@
-"""Agent orchestration engine for Nova (方向一: Agent protocol stack).
+"""Agent orchestration engine for Nova.
 
 Provides a ReAct-style agent that drives an OpenAI-compatible LLM
 through a tool-calling loop, executing tools discovered from MCP servers.

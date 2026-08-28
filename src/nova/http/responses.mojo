@@ -39,7 +39,7 @@ def _string_to_bytes(s: String) raises -> List[UInt8]:
 
 
 def json(data: String, status: Int = 200) raises -> Response:
-    """返回 JSON 格式的响应，自动设置 Content-Type."""
+    """Build a JSON response with ``Content-Type`` set automatically."""
     var resp = Response(status=status, body=_string_to_bytes(data))
     resp.headers.set("Content-Type", "application/json; charset=utf-8")
     resp.headers.set("Server", "Nova/0.1 (Mojo)")
@@ -47,7 +47,7 @@ def json(data: String, status: Int = 200) raises -> Response:
 
 
 def html(data: String, status: Int = 200) raises -> Response:
-    """返回 HTML 格式的响应."""
+    """Build an HTML response."""
     var resp = Response(status=status, body=_string_to_bytes(data))
     resp.headers.set("Content-Type", "text/html; charset=utf-8")
     resp.headers.set("Server", "Nova/0.1 (Mojo)")
@@ -55,7 +55,7 @@ def html(data: String, status: Int = 200) raises -> Response:
 
 
 def text(data: String, status: Int = 200) raises -> Response:
-    """返回 Text 格式的响应."""
+    """Build a plain-text response."""
     var resp = Response(status=status, body=_string_to_bytes(data))
     resp.headers.set("Content-Type", "text/plain; charset=utf-8")
     resp.headers.set("Server", "Nova/0.1 (Mojo)")
@@ -63,14 +63,14 @@ def text(data: String, status: Int = 200) raises -> Response:
 
 
 def redirect(url: String, status: Int = 302) raises -> Response:
-    """返回 HTTP 重定向响应.
+    """Build an HTTP redirect response.
 
     Args:
-        url: 重定向目标 URL.
-        status: HTTP 状态码 (默认 302 Found).
+        url: The redirect target URL.
+        status: HTTP status code (default 302 Found).
 
     Returns:
-        设置好 ``Location`` header 的 ``Response``.
+        A ``Response`` with the ``Location`` header set.
     """
     var resp = Response(status=status)
     resp.headers.set("Location", url)
@@ -78,10 +78,11 @@ def redirect(url: String, status: Int = 302) raises -> Response:
 
 
 def set_cookie(mut resp: Response, cookie: Cookie) raises:
-    """在响应上设置 ``Set-Cookie`` header.
+    """Set a ``Set-Cookie`` header on the response.
 
-    快捷方式，等价于 ``resp.set_cookie(cookie)``。
-    配合 ``flare.http.Cookie`` 使用：
+    Convenience shortcut equivalent to ``resp.set_cookie(cookie)``,
+    for use with ``flare.http.Cookie``::
+
         var resp = json(...)
         set_cookie(resp, Cookie("session", "abc123", http_only=True))
 

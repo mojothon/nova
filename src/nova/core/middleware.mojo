@@ -8,19 +8,20 @@ from nova.core.request import NovaRequest
 
 
 # ── MiddlewareHandler ──────────────────────────────────────────────────────
-# Mojo 1.0b2 不允许将函数类型直接放入 List 泛型参数（编译器将
-# ``def(NovaRequest, Pipeline) raises -> Response`` 解析为 trait 类型而
-# 非具体 struct）。用 MiddlewareHandler 包装函数指针——与
-# RouteHandler / FnHandler 相同的模式。
+# Mojo does not allow function types as List generic parameters (the
+# compiler resolves ``def(NovaRequest, Pipeline) raises -> Response`` to a
+# trait type, not a concrete struct).  Wrapping the function pointer in
+# MiddlewareHandler uses the same pattern as RouteHandler / FnHandler.
 #
-# 中间件函数签名（供实现者参考）:
+# Middleware function signature (for implementers):
 #   def my_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-#       # before …
+#       # before ...
 #       var resp = pipeline.next(req^)
-#       # after …
+#       # after ...
 #       return resp
 #
-# 必须使用 ``raises thin``（具体函数指针类型），不能使用裸 ``raises``（trait）。
+# Must use ``raises thin`` (a concrete function-pointer type); bare
+# ``raises`` (trait) is not allowed.
 struct MiddlewareHandler(Movable, Copyable):
     var f: def(var NovaRequest, Pipeline) raises thin -> Response
 
@@ -36,15 +37,16 @@ struct MiddlewareHandler(Movable, Copyable):
 
 struct Pipeline(Movable):
     """
-    中间件洋葱管道.
+    Onion-model middleware pipeline.
 
-    将 ``middlewares`` 链与最终 ``handler`` 串联：依次调用每个中间件，
-    到达洋葱核心时直接调用 handler 函数。
+    Chains ``middlewares`` in front of the final ``handler``: each
+    middleware is invoked in order, and the handler itself runs once the
+    onion core is reached.
 
-    ``index_ptr`` 是堆分配的 ``Int``：Mojo 1.0b2 只有 ``def``，
-    ``def`` 不支持非 ``self`` 参数的可变借用，因此将可变索引放在
-    ``UnsafePointer`` 上——通过指针解引用即可在读借用的 Pipeline
-    上安全递增。
+    ``index_ptr`` is a heap-allocated ``Int``: ``def`` cannot take a
+    mutable borrow of a non-``self`` parameter, so the mutable index
+    lives behind a ``Pointer`` — dereferencing it lets a read-borrowed
+    ``Pipeline`` advance safely.
     """
     var middlewares: List[MiddlewareHandler]
     var handler: def(NovaRequest) raises thin -> Response
@@ -61,15 +63,15 @@ struct Pipeline(Movable):
         self.index_ptr[] = 0
 
     def next(self, var req: NovaRequest) raises -> Response:
-        """执行下一个中间件，或者到达洋葱核心（最终 handler）."""
+        """Run the next middleware, or the final handler once the onion core is reached."""
         if self.index_ptr[] < len(self.middlewares):
             var idx = self.index_ptr[]
             self.index_ptr[] = idx + 1
-            # 直接访问 list 元素的 f 字段，不额外拷贝 MiddlewareHandler
+            # Access the f field in place — no extra MiddlewareHandler copy
             return self.middlewares[idx].f(req^, self)
-        # 中间件执行完毕，直接调用最终 handler
+        # Middlewares exhausted — run the final handler
         return self.handler(req^)
 
     def __deinit__(deinit self):
-        # 释放 UnsafePointer 分配的内存，防止内存泄漏
+        # Free the allocation to prevent a leak
         self.index_ptr.unsafe_free()

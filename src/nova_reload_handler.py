@@ -13,21 +13,21 @@ class NovaReloadHandler(FileSystemEventHandler):
     Uses a debounce window to coalesce multiple rapid events
     (e.g. editor atomic-save) into a single reload trigger.
     """
-    # 防抖窗口：1 秒内的重复事件只触发一次
+    # Debounce window: rapid events within 1s coalesce into a single trigger
     DEBOUNCE_SECONDS = 1.0
 
     def __init__(self, signal_box: list):
         super().__init__()
         self._box = signal_box
-        self._last_trigger = 0.0   # 上次触发的时间戳
+        self._last_trigger = 0.0   # timestamp of the last trigger
 
     def _should_trigger(self, path: str) -> bool:
-        """检查是否应该触发重载（防抖判断）。"""
+        """Whether this path should trigger a reload (debounced)."""
         if not path.endswith('.mojo'):
             return False
         now = time.monotonic()
         if now - self._last_trigger < self.DEBOUNCE_SECONDS:
-            return False   # 在冷却窗口内，忽略
+            return False   # within the cooldown window — ignore
         self._last_trigger = now
         return True
 

@@ -78,12 +78,12 @@ struct SQLiteDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
             self._last_cursor = cursor
             return cursor
         except e:
-            # ✅ 关键修复：失败时立即 rollback，防止连接进入脏状态
+            # Critical fix: roll back immediately on failure to avoid a dirty connection
             try:
                 _ = self._conn.rollback()
             except:
-                pass  # rollback 本身失败时静默忽略
-            raise e^   # 重新抛出原始异常，让上层处理
+                pass  # ignore rollback failure silently
+            raise e^   # re-raise so the caller sees the original error
 
     def executemany(
         mut self, sql: String, seq_of_params: PythonObject

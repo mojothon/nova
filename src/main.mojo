@@ -109,7 +109,7 @@ def create_user(req: NovaRequest) raises -> Response:
             '{"status": "success", "message": "User created", "id": '
             + String(user_id) + '}'
         )
-        return json(msg, 201)  # ✅ 明确返回 201 Created
+        return json(msg, 201)  # Explicitly return 201 Created
     except e:
         return json('{"error": "Internal Server Error"}', 500)
 
@@ -288,7 +288,7 @@ def _register_routes(mut app: Nova) raises:
     # Lazy pipeline build — zero startup cost until first request.
     app.post("/v1/chat", handle_llm_chat)
 
-    # Agent endpoints (方向一: Agent protocol stack) — POST /agent plus the
+    # Agent endpoints — POST /agent plus the
     # human-in-the-loop approval surface (approve / reject / status).
     # Answers 503 until agent_init() has been called (see nova.agent.http).
     register_agent(app)

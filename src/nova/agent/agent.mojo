@@ -1,6 +1,6 @@
 """Agent orchestration engine — LLM tool-calling loop over MCP tools.
 
-方向一 (Agent protocol stack) 第二阶段.  A Nova-hosted agent that:
+A Nova-hosted agent that:
 
 - talks to any OpenAI-compatible ``chat/completions`` endpoint over Flare's
   native ``HttpClient`` (no ``openai`` SDK dependency, mirroring how

@@ -63,7 +63,6 @@ struct NovaRequest(Movable):
         # HeaderMap has no public iteration API, so each known key is
         # probed individually. TestClient and middleware depend on these
         # being available via req.header().
-        # (Order kept to minimise diff — add new names after Cookie.)
         var auth = req.headers.get("Authorization")
         if auth != "":
             self.headers["Authorization"] = auth
@@ -113,12 +112,12 @@ struct NovaRequest(Movable):
             self.headers[name] = val
     
     def _parse_query(mut self) raises:
-        """解析 URL 中的 Query String (如 ?key=value&name=nova)."""
+        """Parse the query string from the URL (e.g. ``?key=value&name=nova``)."""
         var qmark = self.url.find("?")
         if qmark == -1:
             return
             
-        # 截取 ? 之后的部分
+        # Everything after the leading ``?``
         var query_str = self.url[byte=qmark+1:self.url.byte_length()]
         var pairs = query_str.split("&")
         
@@ -133,14 +132,15 @@ struct NovaRequest(Movable):
                 var val = pair[byte=eq+1:pair.byte_length()]
                 self.query_params[String(key)] = String(val)
             else:
-                # 处理只有 key 没有 value 的情况，如 ?debug
+                # Bare key without ``=`` (e.g. ``?debug``) maps to ""
                 self.query_params[String(pair)] = ""
 
     def param(self, key: String) -> String:
         """
-        获取路由路径中的动态参数.
-        例如路由为 /users/{id}，请求为 /users/123，则 req.param("id") 返回 "123".
-        如果参数不存在，返回空字符串.
+        Get a dynamic path parameter from the route.
+
+        E.g. for route ``/users/{id}`` and request ``/users/123``,
+        ``req.param("id")`` returns ``"123"``.  Returns ``""`` when absent.
         """
         var opt_val = self.path_params.find(key)
         if opt_val:
@@ -149,9 +149,10 @@ struct NovaRequest(Movable):
     
     def query(self, key: String) -> String:
         """
-        获取 URL 查询参数.
-        例如请求为 /users?role=admin，则 req.query("role") 返回 "admin".
-        如果参数不存在，返回空字符串.
+        Get a URL query parameter.
+
+        E.g. for request ``/users?role=admin``, ``req.query("role")``
+        returns ``"admin"``.  Returns ``""`` when absent.
         """
         var opt_val = self.query_params.find(key)
         if opt_val:
@@ -181,7 +182,7 @@ struct NovaRequest(Movable):
         return String(unsafe_from_utf8=Span[UInt8, _](acc))
     
     def header(self, key: String, default: String = "") -> String:
-        """获取 HTTP 请求头 (case-insensitive)."""
+        """Get an HTTP request header (case-insensitive)."""
         # Try exact match first
         var opt_val = self.headers.find(key)
         if opt_val:

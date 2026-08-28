@@ -32,10 +32,10 @@ Examples:
 
 
 def parse_and_run(args: List[String]) raises:
-    """解析命令行参数并启动 Runner."""
+    """Parse command-line arguments and start the ``Runner``."""
     var logger = Logger("NovaCLI", LOG_LEVEL_INFO)
 
-    # 默认值
+    # Defaults
     var host    = String("127.0.0.1")
     var port    = 8080
     var workers = 1
@@ -43,7 +43,7 @@ def parse_and_run(args: List[String]) raises:
     var entry   = String("src/main.mojo")
     var binary  = String("nova_server")
 
-    # 解析参数
+    # Parse arguments
     var i = 0
     while i < len(args):
         var arg = args[i]
@@ -68,7 +68,7 @@ def parse_and_run(args: List[String]) raises:
 
         i += 1
 
-    # 打印启动信息
+    # Print startup banner
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     logger.info("  Nova Framework  |  v0.3.0")
     logger.info("  Host    : " + host + ":" + String(port))

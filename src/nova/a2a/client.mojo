@@ -1,4 +1,4 @@
-"""A2A Client — call remote A2A agents from Nova (Agent 间协作).
+"""A2A Client — call remote A2A agents from Nova (inter-agent collaboration).
 
 Implements the client side of Nova's A2A wire surface (see
 ``tests/a2a_mock_server.py`` for the exact contract), using Flare's
