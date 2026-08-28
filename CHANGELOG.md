@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-08-28 — GraphQL over HTTP 挂载 + OTLP 版本单一来源
+
+### Added
+
+- **GraphQL over HTTP 挂载层**（P3-2，新增 `src/nova/graphql/http.mojo`，导出 `nova.graphql.GraphQLHandler`）：GraphQL 核心类型层（类型注册/query/mutation/resolver/execute/introspection/to_sdl）此前无 HTTP 出口，现补齐——`GraphQLHandler(schema).register_routes(app)` 挂载 `POST /graphql`（JSON body `{query, operationName, variables}` → 200 `{"data":...}` / 4xx 错误，`GET /graphql?query=...` 支持 introspection 与工具类查询，application/graphql 内容类型）。schema 经 `GraphQLSchema.export_state()` / `from_state()` 快照为 Python dict 挂到 `sys._nova_graphql` 槽位（路由 handler 是 thin 闭包无法捕获 schema，Mojo 1.0 无模块级可变全局，参照 P3-1 DevTools 的 sys 槽位模式）；快照持有 Python 集合活引用，恢复的 schema 与原 schema 保持同步（变更后状态实时可见，`test_state_live_after_mutation` 覆盖）。错误处理：非法 JSON → 400、缺 query → 400、未知字段 → 200 带 `errors`。测试：新增 `tests/test_graphql_http.mojo`（9 用例：query/operationName/GET/variables/mutation/400s/introspection/errors/状态同步，run_tests.sh 节 69）。
+- **OTLP SDK 版本号单一来源修复**（P3-3）：`nova.observability.otlp._sdk_version()` 此前硬编码 `"0.4.1"`，与根目录 `VERSION`（当前 0.8.0）脱节，违反 README"版本号单一来源为根目录 VERSION 文件"约定——`telemetry.sdk.version` / scope `version` 资源属性会报告错误版本。现改为读取根目录 `VERSION` 文件（镜像 `main._framework_version` 模式），缺失时 fallback 到 `"0.8.0"`；同步把 `main.mojo` 的 fallback 常量从 `"0.4.0"` 更新为 `"0.8.0"`。测试 `tests/test_otlp.mojo` 新增断言：`telemetry.sdk.version` 属性存在且等于 `_sdk_version()`（8/8 全绿）。
+
 ## [0.8.0] - 2026-08-27 — Datastar/HTTP3/Redis 分布式栈 + DevTools 自省
 
 ### Added

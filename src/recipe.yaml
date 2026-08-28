@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "0.8.0"
+  version: "0.9.0"
 
 package:
   name: "nova"
-  version: 0.8.0
+  version: 0.9.0
 
 source:
   - path: .

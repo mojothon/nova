@@ -37,9 +37,11 @@ RequestIDMiddleware（X-Request-ID 追踪，参考 FastAPI）
 
 DatabaseDriver trait 已定义了完整契约，PostgresDriver 提供了 ? → %s 转换的参考实现。MySQL 驱动类似地基于 Python mysql-connector-python 或 pymysql interop，将 ? 转换为 %s，实现 begin/commit/rollback。工作量较小，主要是 SQL 方言适配。参考：GORM MySQL driver。
 
-9. ORM 异步支持[passed, 暂时不实现]
+9. ORM 异步支持[完成:0.5.0 已落地,见下方说明]
 
 当前所有 ORM 操作都是同步的（通过 Python sqlite3/psycopg2 阻塞调用）。在高并发场景下，这会阻塞 Flare 的 event loop。应该为 PostgreSQL 提供异步路径（通过 Python asyncpg interop），并在 Engine 上提供 async_save/async_find_all 等方法。参考：SQLAlchemy 2.0 asyncio、Encore。
+
+**2026-08-28 修正记录**：本条实际在 **0.5.0** 已落地（commit eea35aa）——`src/nova/orm/async_engine.mojo` 导出 `AsyncEngine`（基于 Python asyncpg 的异步 PostgreSQL 引擎，独立后台 asyncio 事件循环 + 真 asyncpg 连接池，占位符翻译 `?` → `$1 $2`，提供 `execute`/`fetch`/`raw_sql`/事务与连接管理）；导出 `nova.orm.AsyncEngine`；测试 `tests/test_async_orm.mojo`（无 asyncpg 或无可达 PostgreSQL 时自动跳过，run_tests.sh 节 57）；文档 `docs/orm.md`「异步 ORM（AsyncEngine）」段。早前标 "passed, 暂时不实现" 的记录已过时，第四优先段同步更正。
 
 10. 请求体大小限制
 
@@ -139,7 +141,7 @@ Schema-first 开发（SDL → 类型生成）、Query/Mutation/Subscription、Da
 
 第三优先:生产运维收尾。README 与研究报告点名的几项:OpenTelemetry 导出(现有 W3C traceparent 只是本地追踪)、公开性能基准报告(用 117k QPS 实测数据产出可对外发布的基准)、包发布与贡献者治理(目前是单作者、无安全公告渠道)。
 
-第四优先:异步 ORM(方向三)。PLAN #9 标了 "passed, 暂时不实现"——通过 asyncpg interop 提供异步路径,解除高并发下 ORM 阻塞事件循环的问题。这是纯功能增强,风险低、边界清晰。
+第四优先:异步 ORM(方向三)。~~PLAN #9 标了 "passed, 暂时不实现"~~ —— **2026-08-28 更正:该能力已在 0.5.0 落地**(`nova.orm.AsyncEngine`,asyncpg 后台事件循环 + 真连接池,节 57 测试自动跳过,详见 PLAN #9 修正记录),本条不再需要排期。若无新方向,0.9.0 起发布节奏(功能增量 → precompile 零警告 → 全量测试 → 打包验证)即为默认推进路径。
 
 第五优先:WASM(方向五)与生态/文档(方向六)。WASM 是技术验证性质,优先级靠后;文档主要是补齐迁移指南和版本化文档。
 
@@ -202,3 +204,9 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
 - [x] **0.8.0 发布**(2026-08-27):5 项增量(P2-1 Datastar / P2-2 HTTP/3 / P2-3 Redis 任务队列 / P2-4 Redis 分布式缓存 / P3-1 DevTools)全量测试 68 节 74 passed 0 failed,`mojo build` 零警告,precompile 通过;打包 `nova-0.8.0-hb0f4dca_3` 已上传 mojo-force(recipe 修复:build script 直接调 mojo 而非 `pixi run`,避免 work 目录联网重建 .pixi 环境挂起);tag `v0.8.0`。
 
 - [x] **P3-1 DevTools JSON API 挂载**(`src/nova/devtools/types.mojo` 扩展,对应 PLAN #30 Admin 面板/DevTools 的 JSON API 部分):DevTools 数据收集层(route 列表/请求日志/ORM 日志/中间件时间线)此前无 HTTP 出口,现补齐——`DevTools.register_routes(app)` 挂载 `GET /__nova__/status`(routes/request_logs/orm_logs/timelines 计数 + orm_profiling_active)/`/__nova__/routes`/`/__nova__/requests`/`/__nova__/orm`/`/__nova__/middleware`(中间件耗时聚合 avg_ms/min_ms/max_ms/count)五个 JSON 端点;`DevTools.install()` 返回请求日志中间件(`app.add_middleware(dev.install())`),每次请求记录 method/path/status/duration_ms/timestamp/middleware_chain 并写一条 devtools 时间线,按 `set_max_logs` 裁剪。共享状态经 `sys._nova_devtools` 槽位挂载(install/register_routes 幂等 `_mount_state`,Python 对象引用同一实例,中间件 append 与端点读取两端可见),未挂载访问端点 raise 提示。`get_middleware_stats_json` 聚合逻辑提取为模块级 `_compute_mw_stats` 供端点 handler 复用。测试 `tests/test_devtools.mojo` 5 组(端点挂载+404/请求日志中间件/timeline 聚合+ORM 日志/max_logs 裁剪/未挂载 404,run_tests.sh 节 68)。
+
+## 0.9.0 P3 增量(2026-08-28 起)
+
+- [x] **P3-2 GraphQL over HTTP 挂载层**(`src/nova/graphql/http.mojo` 新增,导出 `nova.graphql.GraphQLHandler`,对应 PLAN #31 GraphQL 支持的 HTTP 出口):GraphQL 核心类型层(类型注册/query/mutation/resolver/execute/introspection/to_sdl)此前无 HTTP 出口,现补齐——`GraphQLHandler(schema).register_routes(app)` 挂载 `POST /graphql`(JSON body `{query, operationName, variables}` → 200 `{"data":...}` / 400 错误,支持 `application/graphql` 内容类型)与 `GET /graphql?query=...`(introspection 与工具类查询)。schema 经 `GraphQLSchema.export_state()` / `from_state()` 快照为 Python dict 挂到 `sys._nova_graphql` 槽位——路由 handler 是 thin 闭包无法捕获 schema,Mojo 1.0 无模块级可变全局,沿用 P3-1 DevTools 的 sys 槽位模式;快照持有 Python 集合活引用,恢复的 schema 与原 schema 同步(变更后状态实时可见)。错误处理:非法 JSON → 400、缺 query → 400、未知字段 → 200 带 `errors`。测试 `tests/test_graphql_http.mojo` 9 用例(query/operationName/GET/variables/mutation/400s/introspection/errors/状态同步,run_tests.sh 节 69);文档 `docs/graphql_http.md` 已注册 mkdocs 导航。
+
+- [x] **P3-3 OTLP SDK 版本号单一来源修复**(`src/nova/observability/otlp.mojo`):`_sdk_version()` 硬编码 `"0.4.1"` 与根目录 VERSION(0.8.0)脱节,违反 README 版本单一来源约定,导致 `telemetry.sdk.version`/scope version 资源属性报告错误版本。改为读 VERSION 文件(镜像 main.mojo `_framework_version` 模式),缺失 fallback `"0.8.0"`;`main.mojo` fallback 常量 `"0.4.0"` → `"0.8.0"`。测试新增 `telemetry.sdk.version` 存在且等于 `_sdk_version()` 断言(8/8 全绿)。
