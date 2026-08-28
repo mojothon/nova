@@ -30,9 +30,9 @@ from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
-from flare.http.client import HttpClient
-from flare.http.request import Request, Method
-from flare.http.headers import HeaderMap
+from nova.http.client import HttpClient
+from nova.http.request import Request, Method
+from nova.http.headers import HeaderMap
 
 from nova.mcp.types import (
     McpTool,

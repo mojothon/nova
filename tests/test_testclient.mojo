@@ -13,7 +13,7 @@ Validates:
 
 from std.collections import List, Dict
 
-from flare.http import Response, HeaderMap, Request
+from nova.http import Response, HeaderMap, Request
 from flare.net import SocketAddr, IpAddr
 
 from nova.app import Nova, NovaAppHandler, StaticMount

@@ -6,7 +6,7 @@ in isolation and in combination via TestClient.
 
 from std.collections import List
 from std.python import Python, PythonObject
-from flare.http import Response, HeaderMap
+from nova.http import Response, HeaderMap
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline

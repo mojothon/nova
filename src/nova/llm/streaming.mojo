@@ -15,7 +15,7 @@ final blank line are flushed verbatim.
 
 from std.collections import Optional
 
-from flare.http import Cancel, ChunkSource, HttpDownload
+from nova.http import Cancel, ChunkSource, HttpDownload
 from flare.tls import TlsStream
 
 # Buffered-but-unconsumed bytes tolerated before compacting the tail.

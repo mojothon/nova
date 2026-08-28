@@ -17,7 +17,7 @@ Design:
         {"status": N, "detail": "message"}
 """
 
-from flare.http import Response
+from nova.http import Response
 from std.collections import Dict, Optional, Set
 
 

@@ -1,6 +1,6 @@
 """Nova Layer 4: Router Group for modular routing."""
 
-from flare.http import Response
+from nova.http import Response
 from std.collections import List
 from nova.core.request import NovaRequest
 

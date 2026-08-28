@@ -30,12 +30,12 @@ from std.collections import List, Optional
 from std.python import Python, PythonObject
 from std.os import getenv
 
-from flare.http.client import HttpClient
-from flare.http.request import Request, Method
-from flare.http.response import Response
-from flare.http.headers import HeaderMap
-from flare.http import Cancel, ChunkSource
-from flare.http.sse import stream_response
+from nova.http.client import HttpClient
+from nova.http.request import Request, Method
+from nova.http.response import Response
+from nova.http.headers import HeaderMap
+from nova.http import Cancel, ChunkSource
+from nova.http.sse import stream_response
 from json.prelude import loads, Value
 
 from nova.http.sse import SseChannel, SseEvent

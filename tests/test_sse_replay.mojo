@@ -3,10 +3,10 @@
 from std.collections import List, Dict
 from std.python import Python, PythonObject
 
-from flare.http import Request
-from flare.http.cancel import Cancel
-from flare.http.headers import HeaderMap
-from flare.http.sse import SseEvent, SseChannel, format_sse_event
+from nova.http import Request
+from nova.http.cancel import Cancel
+from nova.http.headers import HeaderMap
+from nova.http.sse import SseEvent, SseChannel, format_sse_event
 
 from nova.core.request import NovaRequest
 from nova.http.sse import (

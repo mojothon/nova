@@ -8,7 +8,7 @@ Validates:
 
 from std.collections import List
 
-from flare.http import Response, HeaderMap
+from nova.http import Response, HeaderMap
 
 from nova.app import Nova
 from nova.core.request import NovaRequest

@@ -9,7 +9,7 @@ point for HTTPS — so the whole router + middleware pipeline is verified
 over an encrypted connection.
 """
 
-from flare.http import Response
+from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.http.responses import json, text

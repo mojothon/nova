@@ -33,7 +33,7 @@ Construction alternatives:
 from std.collections import List
 from std.memory import unsafe_memcpy
 
-from flare.http import Request, Response, HeaderMap
+from nova.http import Request, Response, HeaderMap
 from flare.net import SocketAddr, IpAddr
 from json.prelude import loads, Value
 

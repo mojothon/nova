@@ -42,7 +42,7 @@ Usage::
 
 from std.collections import List, Dict, Optional
 from std.python import Python, PythonObject
-from flare.http import Response
+from nova.http import Response
 
 from nova.core.clock import wall_clock_ns
 from nova.core.rand import random_hex

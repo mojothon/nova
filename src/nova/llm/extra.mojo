@@ -40,7 +40,7 @@ from nova.llm.structured import (
     build_invalid_json_message,
 )
 from nova.http.sse import SseChannel, SseEvent
-from flare.http.response import Response
+from nova.http.response import Response
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -6,7 +6,7 @@ Defines route groups for ``/api/v1/users`` (user CRUD) and
 """
 
 from nova.routing.group import RouterGroup
-from flare.http import Response
+from nova.http import Response
 from nova.core.request import NovaRequest
 from nova.http.responses import json
 from app.controllers.user import (

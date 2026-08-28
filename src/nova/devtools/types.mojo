@@ -20,7 +20,7 @@
 
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
-from flare.http import Response
+from nova.http import Response
 from nova.orm.engine import Engine
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline

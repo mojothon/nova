@@ -22,7 +22,7 @@ Usage::
 """
 
 from std.collections import Dict, List
-from flare.http import Response
+from nova.http import Response
 from nova.http.responses import json
 from json.value import Value
 from json.parser import loads

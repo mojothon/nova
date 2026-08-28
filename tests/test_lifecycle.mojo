@@ -3,7 +3,7 @@
 from std.collections import List, Dict
 from std.python import Python, PythonObject
 
-from flare.http import Response, HeaderMap
+from nova.http import Response, HeaderMap
 
 from nova.app import Nova
 from nova.core.request import NovaRequest

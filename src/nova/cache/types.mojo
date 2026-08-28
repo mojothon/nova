@@ -14,7 +14,7 @@ Usage::
     app.add_middleware(cache.install()^)
 """
 
-from flare.http import Response
+from nova.http import Response
 from std.collections import List, Dict
 from std.python import Python, PythonObject
 from nova.core.request import NovaRequest

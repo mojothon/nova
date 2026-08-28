@@ -13,7 +13,7 @@ Run with a live Redis on ``NOVA_REDIS_PORT`` (default 6399), e.g.:
 from std.collections import List
 from std.python import Python, PythonObject
 
-from flare.http import HeaderMap, Response
+from nova.http import HeaderMap, Response
 
 from nova.app import Nova
 from nova.cache import CacheMiddleware, RedisResponseCache

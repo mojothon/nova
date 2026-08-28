@@ -16,7 +16,7 @@ from std.collections import List
 from std.python import Python, PythonObject
 from json.prelude import loads
 
-from flare.http.cancel import Cancel
+from nova.http.cancel import Cancel
 
 from nova.llm import (
     Message,

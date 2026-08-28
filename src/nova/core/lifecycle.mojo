@@ -27,7 +27,7 @@ Usage::
     app.after_request(AfterRequestHook(add_header))
 """
 
-from flare.http import Response
+from nova.http import Response
 
 
 # ── Application-level Hooks ────────────────────────────────────────────

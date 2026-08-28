@@ -18,7 +18,7 @@ Usage::
     app.add_middleware(rl.install()^)
 """
 
-from flare.http import Response
+from nova.http import Response
 from std.atomic import Atomic, Ordering
 from std.collections import List
 from std.memory import Pointer

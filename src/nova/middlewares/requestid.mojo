@@ -15,7 +15,7 @@ Usage::
     app.add_middleware(rid.install()^)
 """
 
-from flare.http import Response
+from nova.http import Response
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
 

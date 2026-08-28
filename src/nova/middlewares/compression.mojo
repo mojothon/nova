@@ -18,8 +18,8 @@ Usage::
     app.add_middleware(comp.install()^)
 """
 
-from flare.http import Response
-from flare.http.encoding import compress_gzip, compress_brotli
+from nova.http import Response
+from nova.http.encoding import compress_gzip, compress_brotli
 from std.collections import List
 from std.python import Python, PythonObject
 

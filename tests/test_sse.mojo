@@ -9,13 +9,13 @@ Validates:
 """
 
 from std.collections import List
-from flare.http.sse import (
+from nova.http.sse import (
     SseChannel,
     SseEvent,
     format_sse_event,
     stream_sse_response,
 )
-from flare.http.cancel import Cancel
+from nova.http.cancel import Cancel
 from nova.http.sse import SseHelper, simulate_llm_tokens
 
 

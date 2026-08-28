@@ -15,8 +15,8 @@ Covers:
 from std.collections import List
 from std.python import Python, PythonObject
 
-from nova.observability import (
-    OtlpExporter,
+from nova.observability import OtlpExporter
+from nova.observability.trace import (
     trace_reset,
     trace_span_start,
     trace_span_end,

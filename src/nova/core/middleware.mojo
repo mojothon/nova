@@ -1,6 +1,6 @@
 """Nova Layer 3.5: Middleware Pipeline (Onion Model)."""
 
-from flare.http import Response
+from nova.http import Response
 from std.collections import List
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc

@@ -9,7 +9,6 @@ from nova.orm import (
     Engine,
     Migration,
     MigrationManager,
-    _mig_to_py_dict,
 )
 
 

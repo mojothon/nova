@@ -6,8 +6,8 @@ Routes:
 - ``GET /api/v1/sse/clock`` — named events (clock ticks)
 """
 
-from flare.http import Response
-from flare.http.sse import SseChannel, SseEvent, stream_sse_response
+from nova.http import Response
+from nova.http.sse import SseChannel, SseEvent, stream_sse_response
 from nova.core.request import NovaRequest
 from nova.http.responses import json
 from nova.http.sse import simulate_llm_tokens

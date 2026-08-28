@@ -41,7 +41,7 @@ with an ``id`` — morphing matches by top-level element id by default.
 
 from std.collections import List
 
-from flare.http.sse import SseEvent
+from nova.http.sse import SseEvent
 
 
 # ── Wire constants ────────────────────────────────────────────────────────────

@@ -8,7 +8,7 @@ is needed.
 from std.python import Python, PythonObject
 from std.collections import Dict, List
 
-from flare.http import Response
+from nova.http import Response
 
 from nova.di.container import (
     DIContainer, di_get_engine, di_get_config, _make_db_factory,

@@ -4,7 +4,7 @@
 
 from std.python import Python, PythonObject
 
-from flare.http import Response
+from nova.http import Response
 
 from nova.app import Nova
 from nova.core.request import NovaRequest

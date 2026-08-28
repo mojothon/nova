@@ -1,6 +1,6 @@
 """Nova Layer 3 router — Segment Trie (Radix Tree) implementation."""
 
-from flare.http import Handler, Request, Response, not_found
+from nova.http import Handler, Request, Response, not_found
 from std.collections import List, Dict, Optional
 from nova.core.request import NovaRequest
 

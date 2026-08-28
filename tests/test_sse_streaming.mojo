@@ -133,7 +133,7 @@ def test_sse_channel_streaming_integration() raises:
     ch.push(SseEvent.message("event2"))
     ch.close()
 
-    from flare.http.sse import stream_sse_response
+    from nova.http.sse import stream_sse_response
     var resp = stream_sse_response(ch^)
     assert_true(resp.status == 200, "stream_sse_response should return 200")
     var ct = resp.headers.get("content-type")

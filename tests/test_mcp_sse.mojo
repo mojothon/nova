@@ -20,9 +20,9 @@ Validates:
 from std.collections import List, Optional, Dict
 from std.python import Python, PythonObject
 
-from flare.http import HeaderMap
-from flare.http.cancel import Cancel, CancelCell, CancelReason
-from flare.http.request import Request
+from nova.http import HeaderMap
+from nova.http.cancel import Cancel, CancelCell, CancelReason
+from nova.http.request import Request
 from flare.net import SocketAddr, IpAddr
 
 from nova.core.request import NovaRequest

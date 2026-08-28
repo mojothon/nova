@@ -1205,9 +1205,10 @@ c.close()
     # Run the HTTP/3 integration test: flare's native H3 client with
     # REQUIRED CA verification, plus a TCP/TLS re-check on the shared
     # handler (proving both transports serve through one app handler).
+    # -I src required: test imports nova.http (which forwards flare.http).
     if LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
        CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
-       pixi run mojo run "$SCRIPT_DIR/test_h3.mojo" 2>&1 \
+       pixi run mojo run -I src "$SCRIPT_DIR/test_h3.mojo" 2>&1 \
        | tee /tmp/nova_h3_test.log; then
         log_pass "http3 end-to-end (QUIC GET/POST/404 + shared TCP handler)"
     else

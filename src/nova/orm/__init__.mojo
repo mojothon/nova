@@ -37,5 +37,4 @@ from nova.orm.migration import (
     Migration,
     MigrationManager,
     SchemaDiff,
-    _mig_to_py_dict,
 )

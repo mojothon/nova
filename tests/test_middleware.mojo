@@ -11,7 +11,7 @@ Validates:
 """
 
 from std.collections import List, Dict
-from flare.http import Request, Response
+from nova.http import Request, Response
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 

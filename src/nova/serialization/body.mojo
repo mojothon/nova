@@ -17,7 +17,7 @@ Usage::
         # input.name, input.email — typed and validated
 """
 
-from flare.http import Response
+from nova.http import Response
 from nova.core.request import NovaRequest
 from nova.validation import Schema, ValidationResult, ValidationError
 from json.prelude import deserialize_value

@@ -10,7 +10,7 @@ Covers:
 from std.python import Python, PythonObject
 from std.collections import Optional, List
 
-from flare.http import Response, HeaderMap
+from nova.http import Response, HeaderMap
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text

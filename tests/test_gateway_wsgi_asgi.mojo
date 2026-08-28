@@ -9,8 +9,8 @@
 
 from std.python import Python, PythonObject
 from std.collections import List, Dict
-from flare.http import Request
-from flare.http import Response
+from nova.http import Request
+from nova.http import Response
 from nova.core.request import NovaRequest
 from nova.gateway import WSGIApp, ASGIApp
 from nova.http.responses import _string_to_bytes

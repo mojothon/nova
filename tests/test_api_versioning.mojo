@@ -1,6 +1,6 @@
 """Tests for nova.routing.versioning — strategies, groups, version parsing."""
 
-from flare.http import Response
+from nova.http import Response
 from std.python import Python, PythonObject
 from std.collections import List, Dict
 

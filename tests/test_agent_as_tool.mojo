@@ -16,7 +16,7 @@ from std.collections import List, Dict, Optional
 from std.memory import unsafe_memcpy
 from std.python import Python, PythonObject
 
-from flare.http import HeaderMap
+from nova.http import HeaderMap
 
 from nova.app import Nova
 from nova.http.responses import Response

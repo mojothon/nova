@@ -13,7 +13,7 @@ Validates:
 
 from std.collections import List, Dict
 
-from flare.http import Response
+from nova.http import Response
 
 from nova.app import Nova
 from nova.core.request import NovaRequest

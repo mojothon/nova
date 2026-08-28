@@ -14,7 +14,7 @@ Also verifies the TCP/TLS side still works on the shared port, proving
 both transports serve through the same NovaAppHandler.
 """
 
-from flare.http.client import HttpClient
+from nova.http.client import HttpClient
 from flare.tls.config import TlsConfig, TlsVerify
 
 

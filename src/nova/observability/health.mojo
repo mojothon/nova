@@ -27,7 +27,7 @@ from std.python import Python, PythonObject
 
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json
-from flare.http import Response
+from nova.http import Response
 
 
 # ══════════════════════════════════════════════════════════════════════════════

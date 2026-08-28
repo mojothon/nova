@@ -7,7 +7,7 @@ Demonstrates Nova's form/multipart/cookie capabilities:
 - ``POST /api/v1/cookies/set`` — set a response cookie
 """
 
-from flare.http import Response, Cookie
+from nova.http import Response, Cookie
 from nova.core.request import NovaRequest
 from nova.http.responses import json, text, set_cookie
 

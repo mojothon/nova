@@ -12,7 +12,7 @@ Validates:
 """
 
 from std.collections import List, Dict, Optional
-from flare.http import Request, Response
+from nova.http import Request, Response
 from nova.routing.router import Router, RouteMeta
 from nova.core.request import NovaRequest
 

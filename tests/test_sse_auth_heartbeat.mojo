@@ -25,8 +25,8 @@ And the agent integration:
 from std.collections import List
 from std.python import Python, PythonObject
 
-from flare.http import Request, HeaderMap
-from flare.http.cancel import Cancel, CancelCell, CancelReason
+from nova.http import Request, HeaderMap
+from nova.http.cancel import Cancel, CancelCell, CancelReason
 from flare.net import SocketAddr, IpAddr
 
 from nova.core.request import NovaRequest

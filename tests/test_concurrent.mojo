@@ -3,7 +3,7 @@
 from std.collections import List
 from std.python import Python, PythonObject
 
-from flare.http.cancel import Cancel, CancelCell, CancelReason
+from nova.http.cancel import Cancel, CancelCell, CancelReason
 
 from nova.concurrent import (
     MAX_BLOCKING_POOL,

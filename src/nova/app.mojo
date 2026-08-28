@@ -5,8 +5,8 @@ Provides a FastAPI-inspired API on top of :class:`Router`,
 """
 
 from flare.net import SocketAddr
-from flare.http import HttpServer, Request, Response, Handler, ServerConfig
-from flare.http.server import not_found
+from nova.http import HttpServer, Request, Response, Handler, ServerConfig
+from nova.http.server import not_found
 from flare.tcp import TcpListener
 
 from std.collections import Optional, List, Dict

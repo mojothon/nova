@@ -24,7 +24,7 @@ Notable naming: ``json``/``html``/``text`` here are response helpers from
 
 # ── Core application & request pipeline ──────────────────────────────
 from nova.app import Nova
-from flare.http import Request, Response
+from nova.http import Request, Response
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.exception import ExceptionHandler, HTTPErrorInfo

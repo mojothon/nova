@@ -12,7 +12,7 @@ Covers:
 
 from std.collections import List, Dict
 
-from flare.http import Response, HeaderMap
+from nova.http import Response, HeaderMap
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -22,6 +22,8 @@ from nova.testing.client import TestClient, body_text
 from nova.observability import (
     TraceContext,
     TraceMiddleware,
+)
+from nova.observability.trace import (
     trace_parse_traceparent,
     trace_build_traceparent,
     trace_span_start,

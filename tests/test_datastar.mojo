@@ -10,8 +10,8 @@ default-field elision, and end-to-end delivery through
 from std.collections import List
 from std.python import Python, PythonObject
 
-from flare.http.cancel import Cancel
-from flare.http.sse import SseEvent, SseChannel, format_sse_event
+from nova.http.cancel import Cancel
+from nova.http.sse import SseEvent, SseChannel, format_sse_event
 
 from nova.datastar import (
     PatchElements,

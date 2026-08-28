@@ -12,7 +12,7 @@ Usage::
     app.add_middleware(sh.install()^)
 """
 
-from flare.http import Response
+from nova.http import Response
 from std.collections import List
 from std.python import Python, PythonObject
 

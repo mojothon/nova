@@ -35,9 +35,9 @@ from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
-from flare.http.body import ChunkSource
-from flare.http.cancel import Cancel
-from flare.http.response import stream_response
+from nova.http.body import ChunkSource
+from nova.http.cancel import Cancel
+from nova.http.response import stream_response
 
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response

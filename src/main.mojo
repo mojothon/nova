@@ -15,7 +15,7 @@ Powered by the Flare Async I/O Engine.
 
 from std.os import getenv
 
-from flare.http import Response
+from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler

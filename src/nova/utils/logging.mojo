@@ -1,4 +1,22 @@
-from std.python import Python, PythonObject
+"""Logger — object-oriented alias over the structured NDJSON logger.
+
+Nova historically shipped two logging systems: this module's plain
+``print``-based ``Logger`` and ``nova.observability.logger`` (structured
+NDJSON).  Since v0.9.0 the structured logger is the single source of
+truth: every record is NDJSON on stderr, ready for ELK/Loki ingestion.
+
+This module is now a thin adapter that keeps the familiar
+``Logger(tag, level)`` / ``logger.info(...)`` object API — used by the
+CLI, the WebSocket app, the demo app middlewares and ``main.mojo`` —
+while delegating to :func:`nova.observability.logger.log_json`.  The
+level filter still short-circuits *before* any Python call, so a
+``debug`` call on a WARN-level logger costs one integer compare.
+
+``printk`` and ``panic`` remain plain console utilities outside the
+structured log pipeline.
+"""
+
+from nova.observability.logger import log_json, fields_of_str
 
 
 def printk(message: String) raises:
@@ -7,8 +25,7 @@ def printk(message: String) raises:
 
 
 def panic(message: String) raises:
-    """Print a message to the console and exit.
-    """
+    """Print a message to the console and exit."""
     printk("PANIC: " + message)
     from std.sys import exit
     exit(1)
@@ -25,11 +42,12 @@ comptime LOG_LEVEL_DEBUG: Int = 4
 
 
 struct Logger:
-    """A simple logger for Mojo.
+    """Leveled logger emitting structured NDJSON records.
 
-    Provides leveled logging (none, error, warn, info, debug) that outputs
-    through printk. The log level can be configured at compile time
-    or runtime.
+    The object API mirrors the legacy ``utils.logging.Logger`` but
+    delegates to :func:`nova.observability.logger.log_json`; ``tag`` is
+    attached as a structured field so records stay greppable by source
+    component.
     """
     var _level: Int
     var _tag: String
@@ -39,23 +57,20 @@ struct Logger:
         self._level = level
 
     def error(self, message: String) raises:
-        """Log an error message (always printed)."""
-        printk("[" + self._tag + "] ERROR: " + message)
+        """Log an error message (always emitted)."""
+        log_json("error", message, fields_of_str("tag", self._tag))
 
     def warn(self, message: String) raises:
         """Log a warning (if level >= WARN)."""
         if self._level >= LOG_LEVEL_WARN:
-            printk("[" + self._tag + "] WARN: " + message)
+            log_json("warn", message, fields_of_str("tag", self._tag))
 
     def info(self, message: String) raises:
         """Log an info message (if level >= INFO)."""
         if self._level >= LOG_LEVEL_INFO:
-            printk("[" + self._tag + "] INFO: " + message)
+            log_json("info", message, fields_of_str("tag", self._tag))
 
     def debug(self, message: String) raises:
         """Log a debug message (if level >= DEBUG)."""
         if self._level >= LOG_LEVEL_DEBUG:
-            printk("[" + self._tag + "] DEBUG: " + message)
-
-
-
+            log_json("debug", message, fields_of_str("tag", self._tag))

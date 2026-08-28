@@ -16,7 +16,7 @@ Validates:
 from std.collections import List
 from std.python import Python, PythonObject
 
-from flare.http.cancel import Cancel
+from nova.http.cancel import Cancel
 
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent

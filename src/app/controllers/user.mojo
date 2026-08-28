@@ -12,7 +12,7 @@ the old ``Schema.validate()`` → ``Dict`` pattern.
 
 from std.python import Python, PythonObject
 from std.collections import List
-from flare.http import Response
+from nova.http import Response
 from nova.core.request import NovaRequest
 from nova.http.responses import json
 from json.value import Value

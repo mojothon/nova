@@ -16,7 +16,7 @@ Covers:
 from std.collections import List, Dict
 from std.python import Python
 
-from flare.http import Response, HeaderMap
+from nova.http import Response, HeaderMap
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -26,6 +26,8 @@ from nova.observability import (
     TraceState,
     TraceStateEntry,
     TraceMiddleware,
+)
+from nova.observability.trace import (
     trace_parse_tracestate,
     trace_build_tracestate,
     trace_state_upsert,

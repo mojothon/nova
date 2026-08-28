@@ -24,7 +24,7 @@
 from std.collections import List
 from std.python import Python
 
-from flare.http import Response
+from nova.http import Response
 from nova import Nova
 from nova.core.request import NovaRequest
 from nova.http.responses import html

@@ -9,7 +9,7 @@ HTTP/3 (UDP/QUIC on 8443) via ``Nova.run(..., http3=True)`` — the two
 transports share one ``NovaAppHandler`` through an ``ArcPointer``.
 """
 
-from flare.http import Response
+from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.http.responses import json, text

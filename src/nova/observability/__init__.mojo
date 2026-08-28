@@ -29,31 +29,18 @@ Quick start (all three wired at once via ``app``)::
     # Ad-hoc structured log
     from nova.observability.logger import log_info
     log_info("app booted")
+
+Public API surface only — the low-level ``metrics_*``/``health_*``/
+``trace_*`` primitives live in their respective sub-modules
+(``nova.observability.metrics`` etc.) and are imported from there
+directly.
 """
 
-from nova.observability.metrics import (
-    metrics_counter,
-    metrics_gauge,
-    metrics_histogram,
-    metrics_inc,
-    metrics_set,
-    metrics_gauge_add,
-    metrics_observe,
-    metrics_render,
-    metrics_reset,
-    MetricsMiddleware,
-)
+from nova.observability.metrics import MetricsMiddleware
 from nova.observability.health import (
     HealthRegistry,
     liveness_handler,
     readiness_handler,
-    health_register,
-    health_register_from_bool,
-    health_clear,
-    health_check_count,
-    health_has_check,
-    health_status_json,
-    health_ready_json,
 )
 from nova.observability.logger import (
     LoggerConfig,
@@ -64,9 +51,6 @@ from nova.observability.logger import (
     log_error,
     log_configure_file,
     log_close_file,
-    fields_of,
-    fields_of_str,
-    fields_of_str_str,
     LOG_LEVEL_DEBUG,
     LOG_LEVEL_INFO,
     LOG_LEVEL_WARN,
@@ -77,16 +61,6 @@ from nova.observability.trace import (
     TraceState,
     TraceStateEntry,
     TraceMiddleware,
-    trace_parse_traceparent,
-    trace_build_traceparent,
-    trace_parse_tracestate,
-    trace_build_tracestate,
-    trace_state_upsert,
-    trace_state_remove,
-    trace_span_start,
-    trace_span_end,
-    trace_export_ndjson,
-    trace_reset,
 )
 from nova.observability.otlp import (
     OtlpExporter,

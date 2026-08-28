@@ -51,7 +51,7 @@ var resp = client.options("/users")
 ## 自定义请求头
 
 ```mojo
-from flare.http import HeaderMap
+from nova.http import HeaderMap
 
 var headers = HeaderMap()
 headers.add("Authorization", "Bearer token123")

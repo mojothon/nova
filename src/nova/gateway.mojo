@@ -35,7 +35,7 @@ Example — an ASGI app (FastAPI / Starlette)::
 
 from std.python import Python, PythonObject
 from std.collections import List
-from flare.http import Response
+from nova.http import Response
 
 from nova.core.request import NovaRequest
 

@@ -22,7 +22,7 @@ from std.collections import List, Optional
 from std.python import Python, PythonObject
 from json.prelude import loads
 
-from flare.http.cancel import Cancel, CancelCell
+from nova.http.cancel import Cancel, CancelCell
 
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent

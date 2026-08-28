@@ -5,7 +5,7 @@ These are the concrete middleware functions that users register with
 ``Pipeline`` and must return ``Response``.
 """
 
-from flare.http import Response
+from nova.http import Response
 from std.os import getenv
 from std.python import Python, PythonObject
 from std.sys import stderr

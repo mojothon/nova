@@ -19,7 +19,7 @@ from std.python import Python, PythonObject
 from json.value import Value, Null
 from json.prelude import loads, dumps
 
-from flare.http import HeaderMap
+from nova.http import HeaderMap
 
 from nova.app import Nova
 from nova.http.responses import Response

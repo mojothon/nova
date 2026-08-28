@@ -10,7 +10,7 @@ Validates:
 from std.collections import List, Dict
 from std.python import Python, PythonObject
 
-from flare.http import Response
+from nova.http import Response
 from flare.http.template import TemplateContext, TemplateError, _slice
 
 from nova.http.template import TemplateRegistry, TemplateResponse

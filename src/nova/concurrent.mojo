@@ -61,7 +61,7 @@ Exceptions raised inside ``work()`` propagate to the caller.  A
 """
 
 from flare.runtime import block_in_pool, MAX_POOL_SIZE
-from flare.http.cancel import Cancel
+from nova.http.cancel import Cancel
 
 
 comptime MAX_BLOCKING_POOL: Int = MAX_POOL_SIZE
