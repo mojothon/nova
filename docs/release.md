@@ -51,6 +51,36 @@ Nova 的发布渠道形态：
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
 
+## 0.10.0 Release Notes（归档）
+
+**2026-08-28 发布 0.10.0**——生产加固四件套 + 架构债务清理 + 评价报告闭环。
+
+本次发布把三批工作合并为一个 MINOR 里程碑：评价报告点名的工程性缺口（可信代理 / 请求体限制 / 安全默认值 / 优雅关闭）全部闭环，架构债务 #1-#6 全部清理，评价报告建议 #6/#7 落地，另有两条与生产加固同时暴露的修复：
+
+新增：
+
+- 优雅关闭请求排空（`Nova.run(..., graceful_shutdown_ms=...)` + `nova.graceful.serve_graceful`）：SIGTERM/SIGINT 后先停收新请求、再排空 in-flight 再退出。实现上探针实测发现 Mojo 运行时在 `main()` 前创建 8 个工作线程（空信号掩码），线程级屏蔽无效，改为进程级 `signal()` 处置（disposition 全线程共享、handler 仅一次原子 store 到 `mmap` 固定地址 flag 页）+ 看门狗轮询调 flare 线程安全 `HttpServer.drain()`。`main.mojo` 的 worker 与单进程模式均挂 `graceful_shutdown_ms=10_000`。
+
+Changed：
+
+- 可信代理（`Nova.set_trusted_proxies(List[String])` + `NovaRequest.client_ip()` / `peer_ip()`）：默认无 trusted 时返回 peer 忽略 XFF（防伪造），nginx/Gin 式右到左扫描；logger IN 行追加真实 client IP。
+- 请求体默认 10 MiB 限制（`set_max_body_size(-1)` 恢复无限制）——**行为变更**：此前默认无限制，现默认限 10 MiB 防 DoS，超限 413。
+- `responses.json()` 统一带 `X-Content-Type-Options: nosniff`——**行为变更**：安全头默认带上，此前需显式启用 SecurityHeaders。
+- 收敛导出面（架构债务 #5）、注释语言统一（评价报告建议 #6）、benchmark 稳定性（评价报告建议 #7，门禁改中位数采样 + 相对基线硬失败）、所有权标注与资源生命周期显式化（架构债务 #6）、拆分上帝文件（架构债务 #4）、合并双日志系统（架构债务 #3）、收敛双底层抽象（架构债务 #2）、解除 app↔mcp 循环依赖（架构债务 #1）。
+
+Fixed：
+
+- `unsafe_alloc` 内存误用 glibc `free` 崩溃（`http3.mojo` 与 `graceful.mojo`，改 `Pointer.unsafe_free()`）。
+- `run_tests.sh` 端口就绪检查竞态（探测移到服务器启动之前）。
+
+流程：
+
+- 全量测试（run_tests.sh 69+ 节，新增节 16a/16b/70）全绿；`mojo precompile src/nova/` 与 `mojo build -I src src/main.mojo` 零警告。
+
+兼容性：
+
+- 0.x 阶段 MINOR 可含不兼容变更；本版本为向后兼容的新增 + 行为收紧（body limit 默认值、nosniff 默认值），均无 API 破坏。
+
 ## 0.9.0 Release Notes（归档）
 
 **2026-08-28 发布 0.9.0**——GraphQL over HTTP 挂载层 + OTLP SDK 版本号单一来源修复。

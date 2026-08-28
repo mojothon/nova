@@ -8,6 +8,12 @@
 
 ### Changed
 
+- *0.10.0 已归档；待累积下一批次。*
+
+## [0.10.0] - 2026-08-28 — 生产加固四件套 + 架构债务清理 + 评价报告闭环
+
+### Changed
+
 - **可信代理支持**（生产加固，高优先）：此前全栈无 `X-Forwarded-For` / trusted-proxy 处理——反代部署时限流、审计、日志都拿不到真实客户端 IP，且伪造头无法校验（评价报告点名的工程性缺口）。现新增 `Nova.set_trusted_proxies(List[String])` 与 `NovaRequest.client_ip()` / `peer_ip()`（`_peer_ip`/`_trusted_proxies` 字段，构造第三参默认空列表，`_grab_header("X-Forwarded-For")`）。算法（nginx/Gin 式）：默认无 trusted 时 `client_ip()` 直接返回 peer 忽略 XFF（防伪造）；peer 在 trusted 列表时右到左扫 XFF 返回第一个非 trusted hop；全 trusted 取最左。`NovaAppHandler` 两处构造点与 `testing.Client.from_app` 同步透传；logger 中间件 IN 行追加 ` from <client_ip>`。测试：`tests/test_trusted_proxy.mojo` 7 断言（无 trusted 忽略伪造/单 trusted/多级 XFF/全 trusted 取最左/空列表/透传），run_tests.sh 节 16a。
 
 - **请求体大小限制默认化**（生产加固，防 DoS，高优先）：`Nova` 的 `max_body_size` 默认从 None（无限制）改为 **10 MiB**（`10*1024*1024`），避免内存耗尽型攻击；`set_max_body_size(-1)` 显式恢复无限制。测试：`tests/test_body_limit.mojo` 9 断言（默认 10MiB 通过/超限 413/负值禁用），run_tests.sh 节 16。

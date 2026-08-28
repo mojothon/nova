@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**0.9.0**（2026-08-28）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**0.10.0**（2026-08-28）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **0.10.0** | 2026-08-28 | 生产加固四件套（可信代理 / 请求体默认 10 MiB / nosniff 安全默认 / 优雅关闭排空）、架构债务 #1-#6 清理、评价报告建议 #6/#7 |
 | **0.9.0** | 2026-08-28 | GraphQL over HTTP 挂载层（POST/GET /graphql）、OTLP SDK 版本号单一来源修复 |
 | **0.8.0** | 2026-08-27 | Datastar SSE 超媒体、HTTP/3 (QUIC) 服务端、Redis 任务队列 + 死信队列、Redis 分布式响应缓存、DevTools 运行时自省（/__nova__/* JSON 端点） |
 | **0.7.0** | 2026-08-27 | 生产缺口闭环：阻塞 handler 线程池隔离、跨 worker 事件广播、Cron 调度、SSE 断点续传、WSGI/ASGI 网关、纯 Mojo SQLite FFI |

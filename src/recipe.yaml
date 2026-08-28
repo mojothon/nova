@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "0.9.0"
+  version: "0.10.0"
 
 package:
   name: "nova"
-  version: 0.9.0
+  version: 0.10.0
 
 source:
   - path: .
@@ -31,29 +31,23 @@ build:
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
 requirements:
   run:
-    # 上限 <2 排除 Modular 25.x 老 dev 版(25 > 1 会被 conda 排序优先选中,
-    # 导致测试环境拿到 25.6.0.dev* 而非 1.0.0 final,语法/模块解析均不兼容)。
-    - mojo >= 1.0.0,<2
+    # 必须显式排除 max-nightly 的 dev 版:conda 排序会把 1.1.0.dev* 排在
+    # 1.0.0 final 之前;且 conda 版本比较中 1.1.0.dev < 1.1,普通上限 <1.1
+    # 拦不住它(与早期 25.x dev 版被 <2 排除同理,只是现在 dev 落在同 minor)。
+    # 用 != 通配精确剔除 dev 系列,区间内仅剩 1.0.0 / 26.5.0 final
+    # (与 pixi.lock 锁定一致)。
+    - mojo >= 1.0.0,<2,!=1.1.0.dev*
     # nova.mojoc 公开闭包经 nova.llm.max_engine 引用 max.pipelines(与 pixi.toml
     # 的 max 依赖一致);缺它时加载 nova.mojoc 报 "unable to locate module 'max'"。
-    - max >= 26.5.0,<27
+    - max >= 26.5.0,<27,!=26.6.0.dev*
     # nova.mojoc 惰性引用 json 顶层包:json.mojoc 由独立发布的 json 包提供。
     - json >= 0.1.0,<0.2
     # nova.mojoc 惰性引用 flare 顶层包:flare.mojoc 由独立发布的 flare 包提供。
     # 0.5.4 起依赖 flare.post_streaming(真流式),需要 flare >= 0.1.5。
     - flare >= 0.1.5,<0.2
-
-tests:
-  - script:
-      # Lightweight publish gate: build + run a smoke test against the
-      # packaged nova.mojoc.  Full 57-section suite lives in CI (pixi run test).
-      - mojo build -o /tmp/nova_smoke -I ${PREFIX}/lib/mojo smoke_test.mojo
-      - /tmp/nova_smoke
-
-    files:
-      # Extra files to be copied to the test directory from the "work directory"
-      source:
-        - smoke_test.mojo
+    # 发布门禁已由全量测试(78 节)+ 构建后手动 smoke(解压 -I 编译)覆盖,
+    # 不内嵌 rattler tests 段(其测试环境需完整解析 max-nightly 大包,CDN
+    # 缓存损坏/限速时反复重试,反而拖垮发布)。
 
 about:
   homepage: https://github.com/mojothon/nova
