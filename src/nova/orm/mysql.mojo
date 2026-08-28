@@ -91,7 +91,11 @@ struct MySQLDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         return MySQLDriver(url, conn)
 
     def close(mut self) raises:
-        """Close the MySQL connection."""
+        """Close the MySQL connection.
+
+        Ownership: *borrowed/shared* — all copies share the same Python
+        connection; close once after every copy is done.
+        """
         _ = self._conn.close()
 
     # ── Execution ─────────────────────────────────────────────────

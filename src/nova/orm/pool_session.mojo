@@ -170,7 +170,12 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
     # ── Lifecycle ─────────────────────────────────────────────────
 
     def close(mut self) raises:
-        """Close the underlying connection pool."""
+        """Close the underlying connection pool.
+
+        Ownership: this session shares the pool by reference
+        (copyable) and delegates to :meth:`ConnectionPool.close` — close
+        the pool once after every session is done.
+        """
         self._pool.close()
 
     def pool(self) -> ConnectionPool:

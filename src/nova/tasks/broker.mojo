@@ -108,7 +108,12 @@ struct TaskBroker(Movable):
         return b^
 
     def close(mut self):
-        """Close the underlying Redis connection."""
+        """Close the underlying Redis connection.
+
+        Ownership: the broker owns its ``RedisClient`` exclusively
+        (``Movable``); call ``close()`` explicitly — see
+        :class:`RedisClient` for the move-semantics rationale.
+        """
         self._client.close()
 
     def ping(self) raises -> Bool:

@@ -60,7 +60,11 @@ struct SQLiteDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         return SQLiteDriver(db_path, conn)
 
     def close(mut self) raises:
-        """Close the SQLite connection."""
+        """Close the SQLite connection.
+
+        Ownership: *borrowed/shared* — all copies share the same Python
+        ``sqlite3`` connection; close once after every copy is done.
+        """
         _ = self._conn.close()
 
     # ── Execution ─────────────────────────────────────────────────

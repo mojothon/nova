@@ -16,6 +16,14 @@
 
   验证：`mojo precompile nova` 零警告零错误；`test_observability`/`test_tracing` 12/12/`test_tracestate` 21/21/`test_otlp` 8/8/`test_migration_v2` 10/10/`test_orm` 全过；`main.mojo` 构建通过；lint 无新错误（tests/ 的 `-I src` IDE 假阳性除外）。
 
+- **所有权标注与资源生命周期显式化**（架构债务 #6）：Mojo 1.0 参数默认即不可变借用（`var`=所有权转移、`mut`=可变借用），此前资源生命周期只靠 15 处手动 `close()` 纪律约定。本次把纪律提升为显式的所有权契约。
+
+  - **补 move ctor**：`AgentPersistence`（SQLite 连接）与 `RedisResponseCache`（独占 `RedisClient`）此前为 `Movable` 但无显式 move ctor，现与 `RedisClient`/`TaskBroker`/`AgentSession` 对齐，资源可安全独占转移（`def __init__(out self, *, deinit move: Self)`）。
+  - **统一所有权 docstring**：全部 14 个资源类型的 `close()` 补上所有权契约，明确两类语义——独占型（`Movable`，close 必须显式调用、不可依赖析构，move 语义下自动 close 有 double-close 风险：`RedisClient`/`TaskBroker`/`RedisResponseCache`/`AgentPersistence`/`SQLiteFFIDriver`/`ConnectionPool`）与共享型（Python 引用计数，所有 copy 共享同一连接，等全部 copy 用完后再 close 一次：`Engine`/`SQLiteDriver`/`PostgresDriver`/`MySQLDriver`/`PooledSession`/`AsyncEngine`）。`McpClient.close` 说明其无 socket（每 RPC 自开 `HttpClient`）；`DatabaseDriver` trait 契约补充"close 必须幂等"。
+  - 全部 26 处 `self.x = x^` 转移点核查确认均有 `var`（owned）参数标注，`PooledTaskBroker(var broker)` 为唯一资源独占转移入口。
+
+  验证：`mojo precompile nova` 零警告零错误；`test_orm`/`test_async_orm` 5/5/`test_redis_cache`/`test_agent_persist`/`test_background_tasks` 10/10/`test_task_scheduler` 5/5/`test_mcp_client` 13/13（含 `test_close_resets_state`）全过；`main.mojo` 构建通过；lint 零错误。
+
 - **拆分上帝文件**（架构债务 #4）：三个超长单文件按职责收敛为 10 个模块，每个职责单一、依赖单向无环（纯增量拆分，`__init__`/测试/下游的 import 面与符号全部保持兼容）。
 
   - `nova.agent.agent.mojo` 1688 行 → **1177 行**。迁出三类独立逻辑：值类型（`ToolCall`/`AgentTurn`/`AgentResult`/`PeerAgent`/`_LlmReply`/`_tool_calls_from_json` 等，含 `AgentResult`/`AgentTurn`/`ToolCall` 的对外 re-export）至新 `agent/types.mojo`；LLM 供应商预设与工具输出 schema 校验（`_VendorDefaults`/`_vendor_defaults`/`_stream_reply`/`_validate_tool_output`/`_schema_error_payload`）至新 `agent/vendor.mojo`；并行工具执行器（`_parallel_call_tools`/`_str_to_bytes`，Python 线程池 fan-out）至新 `agent/parallel.mojo`。`Agent` 引擎本体（Mojo 的 struct 方法不能跨文件，约 1020 行）留在原文件。

@@ -67,12 +67,21 @@ struct RedisResponseCache(Movable):
         c._prefix = prefix
         return c^
 
+    def __init__(out self, *, deinit move: Self):
+        self._client = move._client^
+        self._prefix = move._prefix
+
     def fd(self) -> Int:
         """The underlying socket descriptor of the shared connection."""
         return Int(self._client.fd())
 
     def close(mut self):
-        """Release the Redis connection (idempotent)."""
+        """Release the Redis connection (idempotent).
+
+        Ownership: this object owns its ``RedisClient`` exclusively
+        (``Movable``, not copyable).  Call ``close()`` explicitly — never
+        rely on deinitialization (see :class:`RedisClient`).
+        """
         self._client.close()
 
     def _full_key(self, key: String) -> String:

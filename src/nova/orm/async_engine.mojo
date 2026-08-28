@@ -264,7 +264,11 @@ struct AsyncEngine(Movable):
         return AsyncEngine(st, url, timeout)
 
     def close(mut self) raises:
-        """Close the pool and stop the background loop thread."""
+        """Close the pool and stop the background loop thread.
+
+        Ownership: *borrowed/shared* — copies share the same Python
+        ``asyncpg`` pool; close once after every copy is done.
+        """
         if self._closed:
             return
         self._closed = True

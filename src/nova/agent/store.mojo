@@ -64,6 +64,10 @@ struct AgentPersistence(Movable):
         self.conn = conn
         self._ensure_schema()
 
+    def __init__(out self, *, deinit move: Self):
+        self.db_path = move.db_path
+        self.conn = move.conn
+
     def _ensure_schema(mut self) raises:
         """Create the three tables if they do not already exist."""
         _ = self.conn.execute(
@@ -117,7 +121,14 @@ struct AgentPersistence(Movable):
         )
 
     def close(mut self) raises:
-        """Close the underlying SQLite connection."""
+        """Close the underlying SQLite connection.
+
+        Ownership: this object owns its ``conn`` exclusively (``Movable``,
+        not copyable).  Call ``close()`` explicitly once the persistence
+        layer is done — automatic close-on-destroy is unsafe under Mojo
+        move semantics (a moved-from source can outlive the destination
+        and double-close).
+        """
         _ = self.conn.close()
 
 

@@ -270,6 +270,10 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
 
         After calling ``close()``, ``acquire()`` and ``release()``
         will raise ``Error``.  Safe to call multiple times.
+
+        Ownership: the pool owns its managed connections exclusively
+        (``Movable``); call ``close()`` explicitly once the pool is no
+        longer shared.
         """
         if self._closed:
             return

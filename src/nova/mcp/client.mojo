@@ -282,7 +282,12 @@ struct McpClient(Movable, Copyable):
         self._notify(MCP_INITIALIZED, "{}")
 
     def close(mut self):
-        """Reset the client to the disconnected state."""
+        """Reset the client to the disconnected state.
+
+        Ownership: this client owns no socket — every RPC opens its own
+        ``HttpClient`` (see struct docstring).  ``close()`` only clears
+        the session bookkeeping; safe to call any time.
+        """
         self.connected = False
         self.session_id = ""
         self.server_name = ""

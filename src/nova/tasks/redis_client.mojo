@@ -199,6 +199,7 @@ struct RedisClient(Movable):
         return c^
 
     def close(mut self):
+        """Release the socket (idempotent; sets fd to -1)."""
         if Int(self._fd) >= 0:
             _ = _close(self._fd)
             self._fd = c_int(-1)

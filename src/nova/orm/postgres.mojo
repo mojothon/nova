@@ -87,7 +87,11 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         return PostgresDriver(url, conn)
 
     def close(mut self) raises:
-        """Close the PostgreSQL connection."""
+        """Close the PostgreSQL connection.
+
+        Ownership: *borrowed/shared* — all copies share the same Python
+        connection; close once after every copy is done.
+        """
         _ = self._conn.close()
 
     # ── Execution ─────────────────────────────────────────────────
