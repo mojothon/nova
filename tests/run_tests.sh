@@ -752,6 +752,15 @@ if [ "$RUN_API" -eq 1 ]; then
     # cause duplicate-email errors (409 → 500) and login failures.
     rm -f "$PROJECT_ROOT/nova.db" "$PROJECT_ROOT/nova.db-shm" "$PROJECT_ROOT/nova.db-wal"
 
+    # Fail fast BEFORE starting: a stale Nova on :8080 would answer the
+    # health probe and silently corrupt results. Checking after launch is
+    # racy — a fast-booting server makes the /dev/tcp probe connect to
+    # itself and falsely report the port occupied.
+    if ! check_port_free; then
+        log_fail "server startup"
+        exit 2
+    fi
+
     # Start server in background.
     # LD_LIBRARY_PATH includes the pixi environment so libflare_tls.so
     # and other shared libraries are found at runtime.
@@ -762,11 +771,7 @@ if [ "$RUN_API" -eq 1 ]; then
         "$PROJECT_ROOT/nova" > /tmp/nova_server_test.log 2>&1 &
     SERVER_PID=$!
 
-    # Pre-check port free, then wait for the /health liveness payload.
-    if ! check_port_free; then
-        log_fail "server startup"
-        exit 2
-    fi
+    # Wait for the /health liveness payload (the only readiness contract).
     if ! wait_for_nova "$SERVER_PID" /tmp/nova_server_test.log "Server"; then
         log_fail "server startup"
         exit 2
@@ -962,6 +967,13 @@ if [ "$RUN_API" -eq 1 ]; then
     # Build if needed
     if [ ! -f "$PROJECT_ROOT/nova" ]; then
         pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova"
+    fi
+
+    # Fail fast before starting the 4-worker master: a stale server on
+    # :8080 would answer the health probe and skew benchmark numbers.
+    if ! check_port_free; then
+        log_fail "benchmark server startup"
+        exit 2
     fi
 
     # Start server with 4 workers for benchmark

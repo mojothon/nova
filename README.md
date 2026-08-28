@@ -217,7 +217,7 @@ PLAN.md 中规划的 31/31 项能力已全部落地：
 - [x] **可观测性**: metrics / health / 结构化日志 / W3C 追踪 / **OTLP/HTTP 导出**。
 - [x] **发布与治理**: Mojo 1.0 迁移、CI 门禁、公开性能基准、GitHub Releases 接入、贡献者治理资产。
 
-剩余低优先项（详见 [PLAN.md](PLAN.md) 收尾清单）：WASM 技术验证（方向五）、迁移指南与版本化文档（方向六）、`run_tests.sh` 端口就绪检查健壮性（建议就绪检查改为 curl `/health`）、以及 Prefix conda 渠道的公开上传（待决策）。
+剩余低优先项（详见 [PLAN.md](PLAN.md) 收尾清单）：WASM 技术验证（方向五）、迁移指南与版本化文档（方向六）、以及 Prefix conda 渠道的公开上传（待决策）。`run_tests.sh` 端口就绪检查健壮性已完成——`check_port_free` 改为启动服务器前 fail-fast 探测（原实现启动后才检查，快速绑定时会误连自身实例报"端口被占"），就绪契约统一为 `wait_for_nova` 的 curl `/health` + `{"status":"ok"}` 精确匹配。
 
 ## 🤝 贡献与治理 (Contributing & Governance)
 

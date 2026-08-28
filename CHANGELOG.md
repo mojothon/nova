@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`run_tests.sh` 端口就绪检查竞态**（README 收尾清单"端口就绪检查健壮性"）：`check_port_free` 此前在服务器**启动之后**才调用——若服务器快速绑定 8080，`/dev/tcp` 探测会连接上**自己刚启动的实例**而误报"端口被占"（启动延迟掩盖了该竞态，属不稳定偶发失败）。现改为在单进程段与 4-worker benchmark 段**启动服务器之前**做 fail-fast 探测（stale 进程残留会应答健康探针并污染结果/基准数据），启动后仅以 `wait_for_nova`（curl `/health` + `{"status":"ok"}` 精确匹配）作为唯一就绪契约。
+
 ## [0.9.0] - 2026-08-28 — GraphQL over HTTP 挂载 + OTLP 版本单一来源
 
 ### Added
