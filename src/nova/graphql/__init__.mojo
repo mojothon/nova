@@ -9,3 +9,4 @@ from nova.graphql.types import (
     EnumType,
     InputType,
 )
+from nova.graphql.http import GraphQLHandler

@@ -63,6 +63,7 @@ nav:
     - HTTP/3 (QUIC): http3.md
     - Redis 集成: redis.md
     - DevTools 自省: devtools.md
+    - GraphQL over HTTP: graphql_http.md
   - 可观测性: observability.md
   - AI Agent 栈: ai-stack.md
   - 数据库 ORM:

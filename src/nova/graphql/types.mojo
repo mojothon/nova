@@ -951,3 +951,36 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             sdl += "}"
 
         return sdl
+
+    # ── State export / restore (HTTP mounting) ─────────────────────
+
+    def export_state(mut self) raises -> PythonObject:
+        """Snapshot the schema into a Python dict for ``nova.graphql.http``.
+
+        The returned dict holds live references to the Python-backed
+        collections (types / query fields / resolvers / enums / inputs),
+        so a restored schema stays in sync with the original.  Used by
+        ``GraphQLHandler`` to mount a schema over HTTP without requiring
+        the route handler (a thin closure) to capture the schema value.
+        """
+        var st = Python.dict()
+        _ = st.__setitem__("name", value=PythonObject(self.name))
+        _ = st.__setitem__("types", value=self.types)
+        _ = st.__setitem__("query_fields", value=self._query_fields)
+        _ = st.__setitem__("mutation_fields", value=self._mutation_fields)
+        _ = st.__setitem__("resolvers", value=self._resolvers)
+        _ = st.__setitem__("enum_defs", value=self._enum_defs)
+        _ = st.__setitem__("input_defs", value=self._input_defs)
+        return st
+
+    @staticmethod
+    def from_state(st: PythonObject) raises -> GraphQLSchema:
+        """Rebuild a schema from an ``export_state()`` snapshot."""
+        var schema = GraphQLSchema(String(st["name"]))
+        schema.types = st["types"]
+        schema._query_fields = st["query_fields"]
+        schema._mutation_fields = st["mutation_fields"]
+        schema._resolvers = st["resolvers"]
+        schema._enum_defs = st["enum_defs"]
+        schema._input_defs = st["input_defs"]
+        return schema^

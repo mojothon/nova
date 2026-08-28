@@ -1321,6 +1321,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 69. GraphQL over HTTP (nova.graphql.http: GraphQLHandler at POST /graphql)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 69. GraphQL over HTTP ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_graphql_http.mojo" 2>&1 \
+    | tee /tmp/nova_graphql_http_test.log; then
+    log_pass "graphql over http (query/operationName/mutation/400s/introspection)"
+else
+    log_fail "graphql over http (query/operationName/mutation/400s/introspection)"
+    cat /tmp/nova_graphql_http_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
