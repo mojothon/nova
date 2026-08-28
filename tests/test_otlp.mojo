@@ -22,6 +22,7 @@ from nova.observability import (
     trace_span_end,
     trace_export_ndjson,
 )
+from nova.observability.otlp import _sdk_version
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -147,6 +148,9 @@ def test_payload_structure() raises:
     assert_true(_contains(res_json, '"stringValue":"payments"'),
         "service.name = payments")
     assert_true(_contains(res_json, '"key":"telemetry.sdk.language"'), "sdk language attr")
+    assert_true(_contains(res_json, '"key":"telemetry.sdk.version"'), "sdk version attr")
+    assert_true(_contains(res_json, '"stringValue":"' + _sdk_version() + '"'),
+        "sdk version reads VERSION file")
 
     var spans = _py_get(_py_idx(_py_get(_py_idx(rs, 0), "scopeSpans"), 0), "spans")
     assert_true(_py_len(spans) == 2, "two spans recorded")

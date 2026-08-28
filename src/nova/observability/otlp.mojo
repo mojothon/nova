@@ -182,8 +182,23 @@ def _env_or(key: String, default: String) raises -> String:
 
 
 def _sdk_version() -> String:
-    """Nova SDK version embedded in the ``telemetry.sdk.version`` resource attr."""
-    return "0.4.1"
+    """Nova SDK version embedded in the ``telemetry.sdk.version`` resource attr.
+
+    Single source of truth is the root ``VERSION`` file (see README
+    "版本与兼容性承诺") — mirrors ``main._framework_version``.  Falls back
+    to a constant when ``VERSION`` is absent (e.g. installed as a
+    dependency outside the repo).
+    """
+    try:
+        var raw: String
+        with open("VERSION", "r") as f:
+            raw = f.read()
+        var v = String(raw.strip())
+        if v.byte_length() > 0:
+            return v
+        return "0.8.0"
+    except:
+        return "0.8.0"
 
 
 def _snapshot_spans() raises -> PythonObject:

@@ -447,9 +447,9 @@ def _framework_version() raises -> String:
         var v = String(raw.strip())
         if v.byte_length() > 0:
             return v
-        return "0.4.0"
+        return "0.8.0"
     except:
-        return "0.4.0"
+        return "0.8.0"
 
 
 def _print_banner(host: String, port: Int, mode: String, num_workers: Int = 0) raises:
