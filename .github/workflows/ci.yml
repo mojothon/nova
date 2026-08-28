@@ -148,8 +148,9 @@ jobs:
             curl -sf http://127.0.0.1:8080/ > /dev/null 2>&1 && break
             sleep 1
           done
-          # Smoke gate: raw-connect mode (HTTP/1.0, new conn per request)
-          python3 tests/bench.py --requests 5000 --concurrency 100 --min-qps 8000
+          # Smoke gate: raw-connect mode (HTTP/1.0, new conn per request).
+          # Median-of-3 + warmup keeps the gate stable on shared runners.
+          python3 tests/bench.py --requests 10000 --concurrency 100 --min-qps 5000 --samples 5 --warmup 1000
           # Scalability gate: keep-alive mode must stay near 100k+ target
           QPS=$(wrk -t4 -c200 -d10s http://127.0.0.1:8080/ 2>/dev/null | awk '/Requests\/sec:/{print $2}')
           echo "wrk QPS = $QPS"

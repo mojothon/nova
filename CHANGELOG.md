@@ -16,6 +16,22 @@
 
   验证：`mojo precompile nova` 零警告零错误；`test_observability`/`test_tracing` 12/12/`test_tracestate` 21/21/`test_otlp` 8/8/`test_migration_v2` 10/10/`test_orm` 全过；`main.mojo` 构建通过；lint 无新错误（tests/ 的 `-I src` IDE 假阳性除外）。
 
+- **注释语言统一**（评价报告建议 #6）：`src/` 下 18 个代码文件约 170 处中英混杂注释/docstring 清理为纯英文规范注释，工程过程性批注（「方向一/方向二」「第 N 阶段」「Order kept to minimise diff」「【修复】」等）移除或改写为自描述的规范注释。
+
+  - 覆盖：`core/request.mojo`（后半段全中文的 `param`/`query`/`header` docstring 与行内注释）、`core/middleware.mojo`（头注释 + `Pipeline` 洋葱 docstring + 行内注释）、`routing/router.mojo`（Segment Trie 全部 14 处）、`http/responses.mojo`（`json`/`html`/`text`/`redirect`/`set_cookie` docstring）、`observability/otlp.mojo`（头部 Zero-SDK 说明 + 编码要点 + helper 注释）、`llm/max_engine.mojo`（头部「方向二」整段重写为英文、保留全部技术信息：调用链/GPU 驱动限制/单例缓存）、`agent/multi.mojo`（「方向一最后一块」整段重写）、`agent/agent.mojo`/`agent/http.mojo`/`agent/__init__.mojo`/`mcp/client.mojo`（阶段批注移除）、`cli/runner.mojo`/`cli/commands.mojo`（字段注释 + 生产/开发模式 docstring +「【修复】」批注）、`app/database.mojo`、`orm/sqlite.mojo`、`a2a/client.mojo`、`main.mojo`、`nova_reload_handler.py`。
+  - 刻意保留：运行时字符串（如 `"Nova 404: Route not found"`）、README 章节引用（otlp/main 的 `"版本与兼容性承诺"`，指向真实章节）、发布配置 `recipe.yaml` 注释。
+  - 纯注释改动，零行为影响。
+
+  验证：`mojo precompile nova` 零警告零错误；`test_router` 12/12、`test_middleware` 8/8、`test_observability`、`test_otlp` 8/8、`test_agent` 20/20 全过；`main.mojo` 构建通过；lint 零错误。
+
+- **benchmark 稳定性**（评价报告建议 #7）：`bench.py` 门禁此前是**单次** raw-connect 测量（5000 req/100 并发/min 8k QPS），测量时长仅 ~0.6s、无预热，且与机器负载敏感区间（实测系统负载 ~11 时单次仅 4.4-8.0k QPS）过近——瞬时负载尖峰即可打穿门禁，偶发假阳性。现按报告建议双管齐下：
+
+  - **测量方法稳定化**：`bench.py` 新增 `--samples N`（默认 5）与 `--warmup N`（默认 1000）。正式采样前先发 1000 请求预热（滤掉启动/连接路径慢热），再对 N 次采样取**中位数** QPS 与中位错误率作为门禁依据——单样本尖峰不再翻转结果（实测单样本区间 7393-9021 而中位数 8001）。`run_tests.sh` 节 55 与 CI smoke gate 统一为 `--requests 10000 --concurrency 100 --min-qps 5000 --samples 5 --warmup 1000`。
+  - **相对基线硬失败**：baseline 对比从"20% 仅警告"升级为 `--max-drop`（默认 30%）**硬失败**，且对比基于中位数——即使绝对门禁放宽，真实性能回归仍被相对对比捕获。安静时段运行 `python3 tests/bench.py --baseline` 记录基线（写入 `tests/.bench_baseline`，已入 `.gitignore`）；高负载机器误报时打印重录提示。
+  - 绝对门禁从 8000 下调至 5000：CI 干净 runner 上 raw-connect 吞吐远超该值（且后面有 wrk 60k keep-alive 硬门禁兜底），本地高负载机器中位数仍留有余量，真实回归（跌至 4k 以下）必被抓。
+
+  验证：本地 4-worker 实测——3 样本模式中位数 8908/8839 PASS、5 样本模式中位数 8001 PASS（0 错误，总时长 ~6s）；单样本含 4640 尖峰时中位数 6155 正确触发相对基线 30% FAIL（exit=1），证实双门禁联动；`python3 -m py_compile` 与 `bash -n` 语法检查通过。
+
 - **所有权标注与资源生命周期显式化**（架构债务 #6）：Mojo 1.0 参数默认即不可变借用（`var`=所有权转移、`mut`=可变借用），此前资源生命周期只靠 15 处手动 `close()` 纪律约定。本次把纪律提升为显式的所有权契约。
 
   - **补 move ctor**：`AgentPersistence`（SQLite 连接）与 `RedisResponseCache`（独占 `RedisClient`）此前为 `Movable` 但无显式 move ctor，现与 `RedisClient`/`TaskBroker`/`AgentSession` 对齐，资源可安全独占转移（`def __init__(out self, *, deinit move: Self)`）。
