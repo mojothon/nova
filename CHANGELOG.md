@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **解除 app↔mcp 循环依赖**（架构债务 #1，评价报告 `research_report_nova_project_review.md`）：`Nova.mcp()` 方法此前从 `nova.app` 静态导入 `nova.mcp.server`，而 `nova.mcp.oauth`（`mount_oauth`）反向依赖 `nova.app`，形成 partial-initialization 循环——`nova.mcp.oauth` 因此长期被排除在 `nova.mcp.__init__` re-export 之外。现移除 `Nova.mcp()` 与 `app.mojo:33` 的 mcp import，改为在 `nova.mcp.server` 提供独立扩展挂载 `mcp_mount(mut app, path, server^)`（`mcp_init_server(server^)` + `app.post/get` 两个路由），与 `mount_oauth(app)` / `A2AAgent.mount(app, path)` / `GraphQLHandler.register_routes(app)` 的"外围依赖核心"模式统一，依赖图恢复单向（app ← mcp）。同步解锁 `nova.mcp.oauth` 全量 re-export（`mount_oauth`/`pkce_*`/`oauth_exchange_code`），顶层 `nova` 包新增 `mcp_mount`/`mount_oauth`/`mcp_set_oauth_required`/`pkce_pair`/`pkce_challenge` 导出。PLAN.md #19 与 strategy-v1 A1 的 API 引用同步更新。测试：`mojo precompile nova` 零警告；facade 8/8、agent_as_tool 4/4（含 `mount_oauth(app)` 全流程）、mcp 27/27、mcp_sse 10/10、mcp_client 13/13 全绿。
+
 ### Fixed
 
 - **`run_tests.sh` 端口就绪检查竞态**（README 收尾清单"端口就绪检查健壮性"）：`check_port_free` 此前在服务器**启动之后**才调用——若服务器快速绑定 8080，`/dev/tcp` 探测会连接上**自己刚启动的实例**而误报"端口被占"（启动延迟掩盖了该竞态，属不稳定偶发失败）。现改为在单进程段与 4-worker benchmark 段**启动服务器之前**做 fail-fast 探测（stale 进程残留会应答健康探针并污染结果/基准数据），启动后仅以 `wait_for_nova`（curl `/health` + `{"status":"ok"}` 精确匹配）作为唯一就绪契约。

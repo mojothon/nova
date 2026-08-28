@@ -44,6 +44,7 @@ from nova.http.responses import json as nova_json, Response
 from nova.http.sse import (
     SseChannel, SseEvent, stream_sse_response,
 )
+from nova.app import Nova
 
 from nova.mcp.types import (
     JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
@@ -206,6 +207,31 @@ def mcp_init_server(var server: McpServer) raises:
 
     # Ensure the live SSE subscriber pool exists (long-lived connections).
     _ = _mcp_subscribers()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Mount: register an MCP endpoint on a Nova app (extension seam)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def mcp_mount(mut app: Nova, path: String, var server: McpServer) raises:
+    """Register an MCP endpoint at *path* on a :class:`Nova` app.
+
+    Installs tools/resources/prompts into global state, then registers
+    both POST (JSON-RPC) and GET (SSE) routes at *path*.  This is the
+    extension-seam replacement for the former ``Nova.mcp()`` method: it
+    keeps ``nova.app`` free of any static import from ``nova.mcp`` so the
+    dependency graph stays one-directional (app ← mcp).
+
+    Example::
+
+        var mcp = McpServer(McpServerInfo("MyTools", "1.0"), caps)
+        mcp.register_tool(McpTool(name="greet", ...), handler)
+        mcp_mount(mut app, "/mcp", mcp^)
+    """
+    mcp_init_server(server^)
+    app.post(path, mcp_handler)
+    app.get(path, mcp_handler_get)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

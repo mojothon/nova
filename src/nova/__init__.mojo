@@ -138,6 +138,11 @@ from nova.mcp import (
     mcp_init_server,
     mcp_handler,
     mcp_handler_get,
+    mcp_mount,
+    mount_oauth,
+    mcp_set_oauth_required,
+    pkce_pair,
+    pkce_challenge,
 )
 from nova.llm import (
     OpenAIProvider,

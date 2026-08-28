@@ -92,7 +92,7 @@ OpenAPI 生成已有基础（RouteDesc + emit_openapi_json），但缺少：requ
 主题 A：AI Agent 原生支持（最高优先级）
 
 19. MCP Server 原生集成
-Nova 应成为首个内置 MCP 协议栈的 Web 框架。提供 `app.mcp("/mcp")` 注册端点，声明式 API 注册 tools/resources/prompts（`app.mcp_tool("search", handler)`），内部自动处理 JSON-RPC 分发、Schema 生成（复用现有 Schema+FieldConfig 校验体系）、SSE 流式响应、MCP-Session-Id 会话管理。复用：SSE 流式（已有）、JSON 解析（已有）、路由系统（已有）。新增 `src/nova/mcp/` 模块。
+Nova 应成为首个内置 MCP 协议栈的 Web 框架。提供 `mcp_mount(mut app, "/mcp", mcp^)` 扩展挂载（`src/nova/mcp/server.mojo`，保持 app←mcp 单向依赖，替代早期 `app.mcp()` 设计），声明式 API 注册 tools/resources/prompts，内部自动处理 JSON-RPC 分发、Schema 生成（复用现有 Schema+FieldConfig 校验体系）、SSE 流式响应、MCP-Session-Id 会话管理。复用：SSE 流式（已有）、JSON 解析（已有）、路由系统（已有）。新增 `src/nova/mcp/` 模块。
 
 20. A2A 协议支持
 提供 `app.a2a("/a2a")` 注册 Agent 端点。自动生成 AgentCard（/.well-known/agent-card.json），实现 Task 生命周期管理（8 状态状态机，SQLite 持久化），SSE 流式任务更新（TaskStatusUpdateEvent + TaskArtifactUpdateEvent）。复用：路由系统、SSE 流式、ORM。新增 `src/nova/a2a/` 模块。

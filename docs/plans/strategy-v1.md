@@ -122,7 +122,7 @@ Nova 作为后端框架，可以借鉴 Provider 抽象模式，提供统一的 L
 
 **A1. MCP Server 原生集成**
 
-在 Router 层面提供 `app.mcp("/mcp")` 注册端点，内置 JSON-RPC 分发器。开发者通过声明式 API 注册 tools/resources/prompts：
+通过扩展挂载 `mcp_mount(mut app, "/mcp", mcp^)` 注册端点（`src/nova/mcp/server.mojo`，保持 app←mcp 单向依赖），内置 JSON-RPC 分发器。开发者通过声明式 API 注册 tools/resources/prompts：
 
 ```
 app.mcp_tool("search_docs", search_docs_handler, description="搜索文档")

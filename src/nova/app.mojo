@@ -30,7 +30,6 @@ from nova.http.app_handler import (
     StaticMount, NovaAppHandler, SharedNovaHandler,
 )
 from nova.http.http3 import H3Server
-from nova.mcp.server import McpServer, mcp_init_server, mcp_handler, mcp_handler_get
 from nova.observability.metrics import (
     MetricsMiddleware, metrics_handler,
 )
@@ -211,27 +210,6 @@ struct Nova(Movable):
             var rec = group.routes[i].copy()
             var full_path = group.prefix + rec.path
             router.add_route(rec.method, full_path, rec.handler)
-        self.router = Optional(router^)
-
-    # --- MCP (Model Context Protocol) ---
-
-    def mcp(mut self, path: String, var server: McpServer) raises:
-        """Register an MCP endpoint at *path* with the given server config.
-
-        Installs tools/resources/prompts into global state, then registers
-        both POST (JSON-RPC) and GET (SSE) routes at *path*.
-
-        Example::
-
-            var mcp = McpServer(McpServerInfo("MyTools", "1.0"), caps)
-            mcp.register_tool(McpTool(name="greet", ...), handler)
-            app.mcp("/mcp", mcp^)
-        """
-        mcp_init_server(server^)
-
-        var router = self.router.take()
-        router.add_route("POST", path, mcp_handler)
-        router.add_route("GET", path, mcp_handler_get)
         self.router = Optional(router^)
 
     # --- Observability: metrics ---

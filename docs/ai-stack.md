@@ -8,9 +8,9 @@ Nova 内置一整套 AI 协议栈：MCP（Model Context Protocol）、A2A（Agen
 
 ```mojo
 from nova.mcp import (
-    mcp_init_server, mcp_handler, mcp_handler_get,
     McpServer, McpServerInfo, McpServerCapabilities,
     McpTool, ToolInputSchema, ToolInputProperty,
+    mcp_mount,
 )
 
 var caps = McpServerCapabilities(tools=True)
@@ -27,10 +27,11 @@ server.register_tool(
     greet,
 )
 
-mcp_init_server(server^)
-app.post("/mcp", mcp_handler)
-app.get("/mcp", mcp_handler_get)
+# 一键挂载 POST /mcp（JSON-RPC）与 GET /mcp（SSE）
+mcp_mount(mut app, "/mcp", server^)
 ```
+
+扩展挂载 `mcp_mount(app, path, server^)` 是推荐方式（`nova.app` 不静态依赖 `nova.mcp`，保持单向分层）；底层手动挂载 `mcp_init_server(server^)` + `app.post("/mcp", mcp_handler)` + `app.get("/mcp", mcp_handler_get)` 仍可用。OAuth 门禁：`mount_oauth(mut app)` 挂载 `/oauth/*`（RFC 7591 动态注册 + PKCE），`mcp_set_oauth_required(True)` 开启 Bearer 校验。
 
 内置资源处理器：`file_resource_handler`（防路径穿越）、`sqlite_resource_handler`（SQLite 白名单）、`http_resource_handler`（HTTP 工厂）；`register_builtin_resources` 一键挂载。
 

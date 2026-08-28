@@ -69,12 +69,22 @@ from nova.mcp.server import (
     mcp_handler_get,
     mcp_set_rate_limit,
     mcp_rate_limit_reset,
+    mcp_mount,
 )
 
-# NOTE: nova.mcp.oauth is intentionally NOT re-exported here — it imports
-# nova.app (for mount_oauth), which itself imports nova.mcp.server; pulling
-# it into the package __init__ would create a partial-initialization cycle.
-# Import it directly:  from nova.mcp.oauth import mount_oauth, pkce_pair, ...
+# nova.mcp.oauth is safe to re-export since ``nova.app`` no longer imports
+# ``nova.mcp.server`` (MCP mounts via the :func:`mcp_mount` extension seam),
+# so pulling it into this package ``__init__`` cannot create a cycle.
+from nova.mcp.oauth import (
+    mount_oauth,
+    mcp_set_oauth_required,
+    mcp_oauth_required,
+    mcp_oauth_check_auth,
+    pkce_pair,
+    pkce_challenge,
+    pkce_verifier,
+    oauth_exchange_code,
+)
 
 from nova.mcp.resources import (
     file_resource_handler,
