@@ -37,6 +37,8 @@ mcp_mount(mut app, "/mcp", server^)
 
 客户端：`McpClient(url)`，`nova.mcp.client`。
 
+> 完整 API 见 [MCP 服务](mcp.md)。
+
 ## A2A（Agent-to-Agent）
 
 `nova.a2a`：`AgentCard` / `Task` / `TaskStatus` / `Skill` 类型，`A2AClient` 客户端，`A2AAgent(db_path="")` SQLite 持久化。
@@ -47,6 +49,8 @@ from nova.a2a import A2AAgent, A2AClient, AgentCard, Task
 var agent = A2AAgent(db_path="agents.db")
 var client = A2AClient("http://127.0.0.1:8000/")
 ```
+
+> 完整 API 见 [A2A 代理协议](a2a.md)。
 
 ## LLM Provider
 
@@ -118,6 +122,8 @@ print(result.attempts)                       # 1 = 首轮通过, >1 = 自纠触�
 - **`ChatRequest.response_format`**：接受五种形式——空串、`"json_object"`、`"json_schema"`、裸 JSON Schema `{...}`、或完整 `{"type":"json_schema","json_schema":{...}}` 对象。
 - **`chat_structured[T, P](client, request, schema, max_retries=3) -> StructuredResult[T]`**：附加 `response_format` → 校验输出 → 失败时把 schema + 精确校验错误追加为用户消息重试；`StructuredResult` 携带 `value`（解码结果）、`response`（原始响应）、`attempts`。
 - **跨厂商**：OpenAI 原生 `response_format`；Anthropic 无原生字段，自动转为强制 `tool_use` 调用（`tool_choice`）；任何 `ChatProvider`（含 `FallbackProvider` / `OpenAICompatProvider`）都可用。
+
+> 完整 API 见 [LLM Provider](llm.md)。
 
 ## Agent 编排
 

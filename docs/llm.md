@@ -51,18 +51,27 @@ print(reply.content)
 ## 结构化输出
 
 ```mojo
-from nova.llm import JsonSchema, chat_structured
+from nova.llm import (
+    JsonSchema, chat_structured, ChatRequest, Message,
+)
 
-var schema = JsonSchema("summary", "Summarize the text")
-schema.add_property("title", "string", "Short title")
-schema.add_property("points", "array", "Key points")
+# 链式构建 schema（每个 builder 返回新 schema，可左到右组合）
+var schema = (
+    JsonSchema.object("summary")
+    .prop("title", JsonSchema.string().min_length(1))
+    .prop("points", JsonSchema.array(JsonSchema.string()))
+    .description("Summarize the text")
+)
 
-# 让模型输出符合 schema 的 JSON，自动自纠正非法 JSON
-var result = chat_structured[MyStruct](provider, schema, text)
-print(result.value)   # 解析后的 struct
+var req = ChatRequest(model="gpt-4o", messages=List[Message](Message.user("Summarize the meeting.")))
+
+# 让模型输出符合 schema 的 JSON，解码为 Mojo struct，非法 JSON 自动自纠正重试
+var result = chat_structured[MyStruct](provider, req, schema, max_retries=3)
+print(result.value)        # 解码后的 struct（T.from_json_value）
+print(result.attempts)     # 1 = 首轮通过，>1 = 自纠触发
 ```
 
-`chat_structured[T]` 通过 JSON schema 约束输出、解析为 Mojo struct，并在解析失败时自动附加修正提示重试一次。`StructuredResult` 携带 `value` 与 `raw`。
+`chat_structured[T, P](client, request, schema, max_retries=3) -> StructuredResult[T]`：把 *schema* 附加为 `response_format` 调用 `client.chat`，校验输出；不匹配时把 schema 与精确校验错误追加为修正消息重试（最多 `max_retries` 次）。`StructuredResult` 携带 `value`（解码结果）、`response`（原始 `ChatResponse`，供成本/审计）、`attempts`（总调用次数）。跨厂商可用：OpenAI 原生 `response_format`，Anthropic 自动转为强制 `tool_use` 调用，任何 `ChatProvider`（含 `FallbackProvider` / `OpenAICompatProvider`）都支持。`JsonSchema` 提供 `object` / `array` / `string` / `integer` / `number` / `boolean` / `null` / `enum` / `any_of` / `all_of` 构造器与 `prop` / `min_length` / `max_length` / `pattern` / `minimum` / `maximum` / `min_items` / `max_items` / `unique_items` / `description` / `title` 修饰器。
 
 ## 成本统计
 

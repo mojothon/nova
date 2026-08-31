@@ -6,9 +6,9 @@
 
 ## [Unreleased]
 
-### Changed
+### Added
 
-- *0.10.0 已归档；待累积下一批次。*
+- **AI Agent 栈专题文档补齐**：新增 `docs/mcp.md`（MCP 服务与客户端——McpServer 工具/资源/提示词注册、`mcp_mount` 挂载、内置 file:// sqlite:// http:// 资源处理器、OAuth+PKCE 鉴权、McpClient 全方法、限流与 SSE 通知）、`docs/a2a.md`（A2A 代理协议——A2AAgent 全方法、TaskStatus 状态机、A2AClient、SQLite 持久化、SSE 事件流与续传）、`docs/llm.md`（LLM Provider——OpenAI/Anthropic/OpenAICompat 与厂商工厂、流式 SSE、`chat_structured` 结构化输出、CostLedger 成本台账、FallbackProvider 回退、MaxEngineProvider 本地推理）、`docs/dev.md`（开发工具与热重载——`nova` CLI 命令与选项、Runner 进程管理、DevServer 轮询热重载）。`mkdocs.yml` 中「AI Agent 栈」改为分组导航并注册 4 份新文档，`docs/ai-stack.md` 三个章节补充指向专题文档的链接；顺带修复 `mkdocs.yml` 原有 YAML 语法错误（教程标题双冒号）。验证：`mkdocs build` 通过；文档引用的 8 个测试（test_mcp/test_a2a/test_llm_provider/test_mcp_client/test_a2a_client/test_llm_extra/test_llm_structured/test_devtools）全 PASS。
 
 ## [0.10.0] - 2026-08-28 — 生产加固四件套 + 架构债务清理 + 评价报告闭环
 
