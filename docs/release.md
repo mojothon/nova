@@ -51,6 +51,23 @@ Nova 的发布渠道形态：
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
 
+## 0.11.1 Release Notes（归档）
+
+**2026-08-31 发布 0.11.1**——HTTP/3 GIL 修复（CPython 3.14 后台线程崩溃）。
+
+修复：
+
+- H3 反应器跑在裸 pthread 上，无 Python 线程状态；构造 `NovaRequest` 时首个 `Python.dict()` 在 CPython 3.14 崩于 `PyDict_New`（`_Py_freelists_GET` 读未初始化线程状态的 per-thread freelist）。根因是 MAX Python interop 在独立 pthread 调 Python C API 未持 GIL（工具链缺陷），导致全量测试节 65 必败。
+- 修复方式：请求处理期间 `PyGILState_Ensure`/`PyGILState_Release` 手动持锁（任意原生线程可调，首次调用即初始化线程状态）。**构建变更**：含 HTTP/3 的应用须链接 libpython（与 SQLite FFI 同模式）——`mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14`；`mojo run`/JIT 无法解析外部符号，须 `mojo build`（与 sqlite-ffi 行为一致）。不启用 `http3=True` 的应用不受影响。
+
+流程：
+
+- 全量测试 **79 passed / 0 failed / 1 skipped**（节 65 H3 恢复，5 断言连跑 3 次稳定；节 55 bench 门禁随 0.11.0 已修复）；零警告门禁 PASS。`nova-0.11.1-hb0f4dca_0` 打包上传 mojo-force。
+
+兼容性：
+
+- 运行 API 无破坏性变更；仅 HTTP/3 应用的构建命令需加链接参数（0.11.0 及更早版本的构建命令对非 H3 应用依旧有效）。
+
 ## 0.11.0 Release Notes（归档）
 
 **2026-08-31 发布 0.11.0**——AI Agent 栈补齐 + 服务端会话。

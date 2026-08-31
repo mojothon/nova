@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-08-31 — HTTP/3 GIL 修复
+
 ### Fixed
 
 - **HTTP/3 后台线程 Python 崩溃修复**：`_h3_entry` 是裸 pthread,无 Python 线程状态;构造 `NovaRequest` 时首个 `Python.dict()` 在 CPython 3.14 崩于 `PyDict_New`(`_Py_freelists_GET` 读未初始化线程状态的 per-thread freelist)——MAX Python interop 在独立 pthread 调 Python C API 未持 GIL(工具链缺陷,全量测试节 65 必败)。现在请求处理期间手动 `PyGILState_Ensure`/`PyGILState_Release`(构建须链接 libpython:`-Xlinker -L<env>/lib -Xlinker -lpython3.14`,与 `nova.orm.SQLiteFFIDriver` 的 `-lsqlite3` 同模式),H3 测试 5 断言恢复通过(连跑 3 次无崩溃)。`mojo run`/JIT 无法解析外部符号,与 sqlite-ffi 同样须 `mojo build`。

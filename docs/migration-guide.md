@@ -20,6 +20,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.8.x → 0.9.x | GraphQL over HTTP + OTLP 版本修复(纯增量) | 无破坏性变更 |
 | 0.9.x → 0.10.x | 生产加固四件套 + 架构债务清理 + 导出面收敛 | **有破坏性变更**(见下方):`max_body_size` 默认 10 MiB、`json()` 默认加 `nosniff`、`Nova.mcp()` → `mcp_mount()`、`from flare.http` → `from nova.http`、observability 导出面收敛 |
 | 0.10.x → 0.11.x | AI Agent 栈补齐 + 服务端会话(纯增量) | 无破坏性变更;会话为可选挂载(`nova.session`),MCP/A2A 增强为协议面扩展 |
+| 0.11.0 → 0.11.1 | HTTP/3 GIL 修复(bugfix) | **构建变更**(运行 API 不变):启用 HTTP/3 的应用须链接 libpython——`mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14`(与 SQLite FFI 的 `-lsqlite3` 同模式);`mojo run`/JIT 不可用 |
 
 ## 二、升级步骤
 
