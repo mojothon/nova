@@ -101,7 +101,7 @@ def main():
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP,
                         help=f"Requests sent before sampling to warm up the server (default: {DEFAULT_WARMUP})")
     parser.add_argument("--max-drop", type=float, default=DEFAULT_MAX_DROP_PCT,
-                        help=f"Hard-fail when median QPS drops >N% vs baseline (default: {DEFAULT_MAX_DROP_PCT:.0f})")
+                        help=f"Hard-fail when median QPS drops >N%% vs baseline (default: {DEFAULT_MAX_DROP_PCT:.0f})")
     parser.add_argument("--baseline", action="store_true",
                         help="Record median QPS as baseline instead of checking")
     args = parser.parse_args()

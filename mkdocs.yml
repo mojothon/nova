@@ -48,6 +48,7 @@ nav:
     - 请求处理: requests.md
     - 响应构建: responses.md
     - 中间件体系: middleware.md
+    - 服务端会话: sessions.md
     - 异常处理: exception-handling.md
     - 生命周期钩子: lifecycle.md
   - 高级功能:

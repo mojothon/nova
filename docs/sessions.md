@@ -1,0 +1,98 @@
+# Server-Side Sessions(服务端会话)
+
+Nova 自 0.11.0 起内置服务端会话:会话数据存放在服务器端(进程内存或 Redis),浏览器只持有一个不透明的**签名 Cookie**。Cookie 值形如 `<sid>.<b64url(hmac-sha256)>`,任何篡改都会在校验阶段被拒绝,不会触发存储查询。
+
+## 启用
+
+```python
+from nova.app import Nova
+from nova.session import mount_session
+
+var app = Nova()
+
+# secret 必须提供:建议 >= 32 字节随机值,来自环境变量/密钥管理服务,并定期轮换
+mount_session(app, secret="change-me-to-a-long-random-value")
+```
+
+## 处理器内使用
+
+```python
+from nova.session import (
+    session_get, session_set,
+    session_destroy, session_rotate, session_id,
+)
+
+# 写会话(首次写入时才创建会话并下发 Cookie——惰性创建)
+def login(req: NovaRequest) raises -> Response:
+    session_set(req, "user", PythonObject("42"))
+    session_set(req, "admin", PythonObject(True))
+    return text("logged in")
+
+# 读会话
+def me(req: NovaRequest) raises -> Response:
+    var sess = session_get(req)   # dict 风格 PythonObject
+    var user = "guest"
+    try:
+        user = String(sess["user"])
+    except:
+        pass
+    return text("hello " + user)
+
+# 登出
+def logout(req: NovaRequest) raises -> Response:
+    session_destroy(req)          # 删除存储条目 + 使 Cookie 过期
+    return text("bye")
+
+# 轮换会话 id(防会话固定;登录成功/提权后建议调用)
+def elevate(req: NovaRequest) raises -> Response:
+    session_rotate(req)
+    return text("ok")
+```
+
+## API 一览
+
+| 函数 | 说明 |
+| --- | --- |
+| `mount_session(app, ...)` | 注册会话中间件,返回 `MiddlewareHandler` |
+| `session_get(req)` | 返回会话数据 dict(惰性创建,读写皆可) |
+| `session_set(req, key, value)` | 写入键值并标记修改 |
+| `session_touch(req)` | 仅标记修改(手动改过 dict 后调用) |
+| `session_destroy(req)` | 销毁会话:删存储 + 下发过期 Cookie |
+| `session_rotate(req)` | 更换会话 id(旧 id 立即失效,数据保留) |
+| `session_id(req)` | 当前会话 id(无会话时为 `""`) |
+
+## 配置参数
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `cookie_name` | `"sid"` | Cookie 名 |
+| `secret` | 必填 | 签名密钥(>=32 字符随机值) |
+| `max_age` | `604800`(7 天) | 会话 TTL,秒 |
+| `secure` | `false` | 仅 HTTPS 下发 Cookie |
+| `http_only` | `true` | 禁止 JS 读取(`HttpOnly`) |
+| `same_site` | `"Lax"` | SameSite 策略 |
+| `backend` | `"memory"` | `"memory"` 或 `"redis"` |
+| `redis` | `"127.0.0.1:6379"` | Redis 地址(`host:port`) |
+
+生产环境请将 `secure=true` 与 `SameSite=Strict/Lax` 组合使用。
+
+## 后端选型
+
+**memory(默认)**:会话存于进程内 Python dict(`sys._nova_session_mem`),TTL 惰性过期。进程重启即失效,多 worker 之间不共享。适合单进程部署与测试。
+
+**redis**:会话写入 `nova:session:<sid>` 键,TTL 由 Redis 原生管理。连接复用方式与 `RedisResponseCache` 一致(连接 fd 停靠 `sys._nova_session_redis_fd`)。**多 worker / 多节点部署必须使用 Redis 后端**,否则同一用户在不同 worker 上会被视为不同会话。
+
+```python
+mount_session(app, secret=..., backend="redis", redis="10.0.0.5:6379")
+```
+
+## 安全说明
+
+- Cookie 签名使用 HMAC-SHA256(`flare.crypto.hmac`),验签失败直接按新会话处理,不查询存储。
+- 会话 id 为 128 位随机值(`/dev/urandom`),不可预测。
+- `secret` 泄露 = 会话伪造能力。请从环境变量注入,并建立轮换机制(轮换后旧会话自然失效)。
+- 内存后端不做主动清理(惰性过期),高并发写会话场景建议使用 Redis 后端或调低 `max_age`。
+
+## 与其它中间件
+
+`mount_session` 返回的 `MiddlewareHandler` 可按 `app.add_middleware` 的既有顺序与其他中间件组合;`session_*` 助手函数在处理器内可用,不依赖处理器签名。

@@ -1,0 +1,222 @@
+"""Tests for Nova server-side sessions.
+
+Covers signed-cookie create/verify/tamper-reject, the full request flow
+(create, persist across requests, lazy creation, destroy, rotate), lazy
+TTL expiry in the memory store, and the Redis-backed store (skipped when
+no Redis is reachable).
+"""
+from std.python import Python, PythonObject
+
+from nova.app import Nova
+from nova.core.request import NovaRequest
+from nova.http import HeaderMap, Response
+from nova.http.responses import text
+from nova.session import (
+    mount_session,
+    session_get,
+    session_set,
+    session_touch,
+    session_destroy,
+    session_rotate,
+    session_id,
+)
+from nova.session.middleware import _cookie_value, _parse_cookie_value
+from nova.session.store import RedisSessionStore
+from nova.tasks.redis_client import RedisClient
+from nova.testing.client import TestClient, body_text
+
+
+def _set_h(req: NovaRequest) raises -> Response:
+    session_set(req, "user", PythonObject("42"))
+    session_set(req, "admin", PythonObject(True))
+    return text("set")
+
+
+def _get_h(req: NovaRequest) raises -> Response:
+    var sess = session_get(req)
+    try:
+        var u = String(sess["user"])
+        return text(u)
+    except:
+        return text("none")
+
+
+def _touch_h(req: NovaRequest) raises -> Response:
+    session_touch(req)
+    return text("touched")
+
+
+def _nuke_h(req: NovaRequest) raises -> Response:
+    session_destroy(req)
+    return text("nuked")
+
+
+def _rotate_h(req: NovaRequest) raises -> Response:
+    session_rotate(req)
+    return text("rotated")
+
+
+def _id_h(req: NovaRequest) raises -> Response:
+    return text(session_id(req))
+
+
+def _sess_app(secret: String) raises -> TestClient:
+    var app = Nova()
+    var mw = mount_session(app, secret=secret)
+    app.get("/set", _set_h)
+    app.get("/get", _get_h)
+    app.get("/touch", _touch_h)
+    app.get("/nuke", _nuke_h)
+    app.get("/rotate", _rotate_h)
+    app.get("/id", _id_h)
+    return TestClient.from_app(app)
+
+
+def _extract_cookie_value(set_cookie_header: String) raises -> String:
+    """Pull the raw value out of a ``Set-Cookie: sid=<value>; ...`` header."""
+    var eq = set_cookie_header.find("=")
+    if eq < 0:
+        return ""
+    var semi = set_cookie_header.find(";", eq + 1)
+    if semi < 0:
+        return String(set_cookie_header[byte=eq + 1:])
+    return String(set_cookie_header[byte=eq + 1:semi])
+
+
+def _cookie_headers(value: String) raises -> HeaderMap:
+    var h = HeaderMap()
+    h.set("Cookie", "sid=" + value)
+    return h^
+
+
+def _probe_redis() raises -> Bool:
+    """Return True when a Redis server answers on the default endpoint."""
+    try:
+        var probe = RedisClient.connect("127.0.0.1", 6379)
+        var ok = probe.ping()
+        probe.close()
+        return ok
+    except:
+        return False
+
+
+def main() raises:
+    print()
+    print("=== Nova Server-Side Session Tests ===")
+    print()
+
+    var secret = "test-secret-0123456789abcdef0123456789abcdef"
+
+    # 1. signed cookie roundtrip
+    var sid = "aabbccdd00112233445566778899aabb"
+    var cv = _cookie_value(sid, secret)
+    var parsed = _parse_cookie_value(cv, secret)
+    assert parsed == sid, "signed cookie roundtrip"
+    print("[PASS] 1. signed cookie roundtrip")
+
+    # 2. tampered cookie rejected
+    var tampered = cv + "x"
+    var p2 = _parse_cookie_value(tampered, secret)
+    assert p2 == "", "tampered cookie rejected"
+    print("[PASS] 2. tampered cookie rejected")
+
+    # 3. wrong secret rejected
+    var p3 = _parse_cookie_value(cv, "another-secret-value-0000000000000000")
+    assert p3 == "", "wrong secret rejected"
+    print("[PASS] 3. wrong secret rejected")
+
+    # 4. malformed cookie value rejected
+    var p4 = _parse_cookie_value("not-a-signed-cookie", secret)
+    assert p4 == "", "malformed cookie rejected"
+    print("[PASS] 4. malformed cookie rejected")
+
+    print()
+
+    var client = _sess_app(secret)
+
+    # 5. read-only request: no session created (lazy), no Set-Cookie
+    var r0 = client.get("/get")
+    assert body_text(r0) == "none", "no session → 'none'"
+    assert r0.headers.get("Set-Cookie") == "", "read-only → no Set-Cookie"
+    var r0id = client.get("/id")
+    assert body_text(r0id) == "", "no session → empty id"
+    print("[PASS] 5. session creation is lazy")
+
+    # 6. create → persist across requests
+    var r1 = client.get("/set")
+    assert r1.status == 200, "set status 200"
+    var sc1 = r1.headers.get("Set-Cookie")
+    assert sc1 != "", "set → Set-Cookie present"
+    var cv1 = _extract_cookie_value(sc1)
+    assert cv1 != "", "cookie value extractable"
+    var r2 = client.get("/get", headers=_cookie_headers(cv1))
+    assert body_text(r2) == "42", "session data persists across requests"
+    var r2b = client.get("/get", headers=_cookie_headers(cv1))
+    assert body_text(r2b) == "42", "session data persists (idempotent read)"
+    print("[PASS] 6. session persists across requests")
+
+    # 7. destroy → store entry deleted + cookie expires
+    var r7 = client.get("/set")
+    var cv7 = _extract_cookie_value(r7.headers.get("Set-Cookie"))
+    var r7b = client.get("/nuke", headers=_cookie_headers(cv7))
+    assert r7b.status == 200, "nuke status 200"
+    var sc7 = r7b.headers.get("Set-Cookie")
+    assert sc7 != "" and sc7.find("Max-Age=0") >= 0, "destroy → expiring Set-Cookie"
+    var r7c = client.get("/get", headers=_cookie_headers(cv7))
+    assert body_text(r7c) == "none", "destroyed session is gone"
+    print("[PASS] 7. destroy removes session and expires cookie")
+
+    # 8. rotate → new id, old id invalid, data kept
+    var r8 = client.get("/set")
+    var cv8 = _extract_cookie_value(r8.headers.get("Set-Cookie"))
+    var old_sid8 = cv8[byte=0:cv8.find(".")]
+    var r8b = client.get("/rotate", headers=_cookie_headers(cv8))
+    var sc8 = r8b.headers.get("Set-Cookie")
+    var cv8n = _extract_cookie_value(sc8)
+    assert cv8n != "" and cv8n != cv8, "rotate → new cookie value"
+    var new_sid8 = cv8n[byte=0:cv8n.find(".")]
+    assert new_sid8 != old_sid8, "rotate → new session id"
+    var r8c = client.get("/get", headers=_cookie_headers(cv8))
+    assert body_text(r8c) == "none", "old id invalid after rotate"
+    var r8d = client.get("/get", headers=_cookie_headers(cv8n))
+    assert body_text(r8d) == "42", "new id keeps session data"
+    print("[PASS] 8. rotate issues new id and keeps data")
+
+    # 9. lazy TTL expiry in the memory store
+    var r9 = client.get("/set")
+    var cv9 = _extract_cookie_value(r9.headers.get("Set-Cookie"))
+    var sid9 = cv9[byte=0:cv9.find(".")]
+    var mem = Python.import_module("sys")._nova_session_mem
+    _ = Python.evaluate("lambda d, k: d[k].__setitem__('e', 0)")(
+        mem, PythonObject(sid9)
+    )
+    var r9b = client.get("/get", headers=_cookie_headers(cv9))
+    assert body_text(r9b) == "none", "expired session is dropped"
+    var r9c = client.get("/get", headers=_cookie_headers(cv9))
+    assert body_text(r9c) == "none", "expired entry removed after first probe"
+    print("[PASS] 9. expired session is dropped (lazy TTL)")
+
+    print()
+
+    # 10. Redis-backed store (skipped when no Redis is reachable)
+    print("--- 10. Redis store backend ---")
+    var redis_ok = _probe_redis()
+    if redis_ok:
+        var rs = RedisSessionStore()
+        _ = rs.set("t1", '{"d": {"user": "42"}, "e": 9999999999}', 60)
+        var got = rs.get("t1")
+        if got is not None:
+            var g = got.value()
+            assert String(g).find("42") >= 0, "redis payload intact"
+        else:
+            raise Error("redis get miss")
+        _ = rs.delete("t1")
+        var gone = rs.get("t1")
+        assert gone is None, "redis delete removes key"
+        rs.close()
+        print("[PASS] 10. Redis store roundtrip")
+    else:
+        print("[SKIP] 10. Redis store (no Redis on 127.0.0.1:6379)")
+
+    print()
+    print("ALL SESSION TESTS PASSED")

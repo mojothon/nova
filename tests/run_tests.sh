@@ -1491,6 +1491,18 @@ else
     exit 3
 fi
 
+echo "--- 72. Server-side sessions (signed cookie + memory/Redis stores) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_session.mojo" 2>&1 \
+    | tee /tmp/nova_session_test.log; then
+    log_pass "server-side sessions (signed cookie/persist/destroy/rotate/ttl)"
+else
+    log_fail "server-side sessions"
+    cat /tmp/nova_session_test.log
+    exit 3
+fi
+rm -f /tmp/nova_session_test.log
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
