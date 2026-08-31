@@ -10,6 +10,8 @@ Implements just enough of the MCP Streamable HTTP transport
 - tools/call -> greeting / arithmetic results
 - resources/list -> one resource
 - resources/read -> a fixed body
+- prompts/list -> one prompt (summarize, with one argument)
+- prompts/get -> a user message echoing the argument
 - ping -> {}
 - test/sse -> SSE-framed response (exercises client SSE extraction)
 - any other method -> JSON-RPC error -32601
@@ -103,7 +105,8 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "initialize":
             return {"protocolVersion": _PROTO,
                     "serverInfo": {"name": "MockServer", "version": "2.0"},
-                    "capabilities": {"tools": {}, "resources": {}}}
+                    "capabilities": {"tools": {}, "resources": {},
+                                     "prompts": {}}}
         if method == "tools/list":
             return {"tools": [
                 {"name": "greet", "description": "Greet a user",
@@ -146,6 +149,17 @@ class _Handler(BaseHTTPRequestHandler):
             return {"contents": [
                 {"uri": params.get("uri", ""), "mimeType": "text/plain",
                  "text": "resource body"}]}
+        if method == "prompts/list":
+            return {"prompts": [
+                {"name": "summarize", "description": "Summarize text",
+                 "arguments": [{"name": "text",
+                                "description": "The text to summarize",
+                                "required": True}]}]}
+        if method == "prompts/get":
+            args = params.get("arguments", {}) or {}
+            return {"messages": [
+                {"role": "user",
+                 "content": "Summarize: " + str(args.get("text", ""))}]}
         if method == "ping":
             return {}
         if method == "test/stats":

@@ -34,6 +34,20 @@ def _now():
     return datetime.datetime.now().isoformat()
 
 
+_CARD = {
+    "name": "mock-researcher",
+    "url": "http://127.0.0.1/a2a",
+    "description": "A mock remote agent for tests",
+    "version": "1.0.0",
+    "protocolVersion": "0.3.0",
+    "skills": [
+        {"id": "summarize", "name": "Summarize",
+         "description": "Summarize a document"}
+    ],
+    "capabilities": {"streaming": True},
+}
+
+
 def _new_task(message):
     task_id = "task-" + uuid.uuid4().hex[:12]
     return {
@@ -78,20 +92,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/a2a/card":
-            self._send_json(
-                {
-                    "name": "mock-researcher",
-                    "url": "http://127.0.0.1/a2a",
-                    "description": "A mock remote agent for tests",
-                    "version": "1.0.0",
-                    "protocolVersion": "0.3.0",
-                    "skills": [
-                        {"id": "summarize", "name": "Summarize",
-                         "description": "Summarize a document"}
-                    ],
-                    "capabilities": {"streaming": True},
-                }
-            )
+            self._send_json(_CARD)
+            return
+        if self.path == "/.well-known/agent-card.json":
+            # Standard discovery endpoint at the origin root.
+            self._send_json(_CARD)
             return
         if self.path.startswith("/a2a/tasks/"):
             rest = self.path[len("/a2a/tasks/"):]

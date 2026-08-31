@@ -37,6 +37,7 @@ from nova.http.headers import HeaderMap
 from nova.mcp.types import (
     McpTool,
     McpResource,
+    McpPrompt,
     ToolInputSchema,
     ToolInputProperty,
     JsonSchema,
@@ -47,6 +48,8 @@ from nova.mcp.types import (
     MCP_TOOLS_CALL,
     MCP_RESOURCES_LIST,
     MCP_RESOURCES_READ,
+    MCP_PROMPTS_LIST,
+    MCP_PROMPTS_GET,
     MCP_PING,
 )
 
@@ -428,6 +431,70 @@ struct McpClient(Movable, Copyable):
                 out += "\n"
             out += txt
         return out^
+
+    # ── prompts ────────────────────────────────────────────────────────────
+
+    def list_prompts(mut self) raises -> List[McpPrompt]:
+        """Return the prompt templates advertised by the server (``prompts/list``).
+
+        Each prompt's ``arguments`` are parsed into :class:`ToolInputProperty`
+        items (name/description); entries without a ``name`` are skipped.
+        """
+        self._require_connected()
+        var result = self._rpc(MCP_PROMPTS_LIST, "{}")
+        var items = result["prompts"].array_items()
+        var prompts = List[McpPrompt]()
+        for i in range(len(items)):
+            var p = items[i].copy()
+            var name = p["name"].string_value()
+            if name == "":
+                continue
+            var desc = ""
+            try:
+                desc = p["description"].string_value()
+            except:
+                pass
+            var args = List[ToolInputProperty]()
+            try:
+                var arg_items = p["arguments"].array_items()
+                for j in range(len(arg_items)):
+                    var a = arg_items[j].copy()
+                    var aname = ""
+                    var adesc = ""
+                    try:
+                        aname = a["name"].string_value()
+                    except:
+                        pass
+                    try:
+                        adesc = a["description"].string_value()
+                    except:
+                        pass
+                    args.append(ToolInputProperty(
+                        name=aname, type_name="string",
+                        description=adesc, required=False,
+                    ))
+            except:
+                pass
+            prompts.append(McpPrompt(
+                name=name, description=desc, arguments=args,
+            ))
+        return prompts^
+
+    def get_prompt(mut self, name: String, arguments_json: String = "{}") raises -> String:
+        """Render a prompt template and return its messages JSON (``prompts/get``).
+
+        Args:
+            name: Prompt name as advertised by ``list_prompts``.
+            arguments_json: JSON object string of template arguments.
+
+        Returns:
+            The ``messages`` array as a JSON string
+            (``[{"role": ..., "content": ...}]``).
+        """
+        self._require_connected()
+        var params = '{"name":"' + name + '","arguments":' + arguments_json + "}"
+        var result = self._rpc(MCP_PROMPTS_GET, params)
+        return dumps(result["messages"])
 
     # ── ping ───────────────────────────────────────────────────────────────
 

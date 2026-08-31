@@ -268,3 +268,7 @@ def a2a_mount(agent_py: PythonObject, mut app: Nova, path: String) raises:
     app.get(base + "/tasks/{id}", _a2a_handler_task)
     app.post(base + "/tasks/{id}/message", _a2a_handler_message)
     app.get(base + "/tasks/{id}/stream", _a2a_handler_stream)
+    # Standard discovery endpoint (protocol-fixed path, independent of
+    # mount path).  Only one AgentCard can exist per origin, so the
+    # most recently mounted agent wins.
+    app.get("/.well-known/agent-card.json", _a2a_handler_card)

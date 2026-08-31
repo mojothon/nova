@@ -75,6 +75,22 @@ def _join_url(base: String, path: String) -> String:
     return b + "/" + path
 
 
+def _origin_url(url: String) -> String:
+    """Strip any path from *url*, keeping ``scheme://host[:port]``.
+
+    Used for protocol-fixed discovery paths (``/.well-known/...``),
+    which live at the origin root, not under a mount path.
+    """
+    var scheme_end = url.find("://")
+    if scheme_end < 0:
+        return url
+    var rest = String(url[byte = scheme_end + 3 :])
+    var slash = rest.find("/")
+    if slash < 0:
+        return url
+    return String(url[byte = 0 : scheme_end + 3 + slash])
+
+
 def _split_lines(s: String) raises -> List[String]:
     """Split *s* on '\\n' (SSE frame boundaries)."""
     var spans = s.split("\n")
@@ -116,6 +132,17 @@ struct A2AClient(Movable, Copyable):
     def fetch_card(mut self) raises -> String:
         """Return the remote agent's AgentCard as a JSON string."""
         return self._get(_join_url(self.base_url, "card"))
+
+    def discover(mut self) raises -> String:
+        """Fetch the standard AgentCard discovery document.
+
+        GETs ``/.well-known/agent-card.json`` at the origin root (the
+        protocol-fixed discovery path, independent of the mount path).
+        Raise ``Error`` if the agent does not publish one.
+        """
+        return self._get(
+            _join_url(_origin_url(self.base_url), ".well-known/agent-card.json")
+        )
 
     def create_task(mut self, message: String) raises -> String:
         """Create a task on the remote agent; return its task id."""

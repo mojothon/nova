@@ -51,6 +51,19 @@ def main() raises:
         card_body.find('"skills"') >= 0, "card advertises skills: " + card_body
     )
 
+    # 1b. well-known discovery endpoint (protocol-fixed, origin root)
+    var r_well = client.get("/.well-known/agent-card.json")
+    assert_true(r_well.status == 200, "well-known endpoint exists")
+    var well_body = body_text(r_well)
+    assert_true(
+        well_body.find('"name": "http-agent"') >= 0,
+        "well-known card carries the agent name: " + well_body,
+    )
+    assert_true(
+        well_body.find('"skills"') >= 0,
+        "well-known card advertises skills: " + well_body,
+    )
+
     # 2. create task
     var r_create = client.post(
         "/a2a/tasks", body=_str_to_bytes('{"message": "hello"}')

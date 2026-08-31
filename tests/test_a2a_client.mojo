@@ -96,6 +96,18 @@ def test_a2a_client() raises:
         "card protocol version: " + card,
     )
 
+    # 1b. discover → AgentCard via the standard well-known endpoint
+    #     (origin root, independent of the /a2a mount path).
+    var disc = client.discover()
+    assert_true(
+        disc.find("mock-researcher") >= 0,
+        "well-known discovery names the agent: " + disc,
+    )
+    assert_true(
+        disc.find("summarize") >= 0,
+        "well-known discovery carries skills: " + disc,
+    )
+
     # 2. create_task → remote task id.
     var task_id = client.create_task("hello world")
     assert_true(task_id.find("task-") == 0, "task id prefix: " + task_id)

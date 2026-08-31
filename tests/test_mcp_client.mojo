@@ -114,7 +114,7 @@ def test_connect_handshake() raises:
     assert_true(client.server_version == "2.0", "server version")
     assert_true(client.has_tools, "tools capability")
     assert_true(client.has_resources, "resources capability")
-    assert_true(not client.has_prompts, "no prompts capability")
+    assert_true(client.has_prompts, "prompts capability")
     assert_true(client.session_id == "sess-123", "session id captured")
 
 
@@ -200,6 +200,31 @@ def test_read_resource() raises:
     assert_true(body == "resource body", "resource body")
 
 
+def test_list_prompts() raises:
+    """Prompts/list returns the advertised prompt with its arguments."""
+    var client = _new_client()
+    client.connect()
+    var prompts = client.list_prompts()
+    assert_true(len(prompts) == 1, "one prompt")
+    assert_true(prompts[0].name == "summarize", "prompt name")
+    assert_true(prompts[0].description == "Summarize text", "prompt description")
+    assert_true(len(prompts[0].arguments) == 1, "one prompt argument")
+    assert_true(prompts[0].arguments[0].name == "text", "argument name")
+    assert_true(
+        prompts[0].arguments[0].description == "The text to summarize",
+        "argument description",
+    )
+
+
+def test_get_prompt() raises:
+    """Prompts/get renders the messages JSON with substituted arguments."""
+    var client = _new_client()
+    client.connect()
+    var messages = client.get_prompt("summarize", '{"text":"meeting notes"}')
+    assert_true(messages.find("Summarize: meeting notes") >= 0, "message content")
+    assert_true(messages.find("user") >= 0, "message role")
+
+
 def test_request_unknown_method() raises:
     """A JSON-RPC error response surfaces as a Mojo Error."""
     var client = _new_client()
@@ -283,6 +308,8 @@ def main() raises:
     tests.append("test_ping")
     tests.append("test_list_resources")
     tests.append("test_read_resource")
+    tests.append("test_list_prompts")
+    tests.append("test_get_prompt")
     tests.append("test_request_unknown_method")
     tests.append("test_request_sse_response")
     tests.append("test_not_connected_guard")
@@ -309,6 +336,10 @@ def main() raises:
                 test_list_resources()
             elif name == "test_read_resource":
                 test_read_resource()
+            elif name == "test_list_prompts":
+                test_list_prompts()
+            elif name == "test_get_prompt":
+                test_get_prompt()
             elif name == "test_request_unknown_method":
                 test_request_unknown_method()
             elif name == "test_request_sse_response":

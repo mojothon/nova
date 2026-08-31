@@ -123,9 +123,10 @@ client.close()
 |------|------|
 | `with_bearer(token)` | 设置 Bearer 令牌（返回自身，可链式） |
 | `connect()` / `close()` | 建立 / 释放连接（惰性，RPC 前自动连接） |
-| `list_tools()` / `list_resources()` | 枚举工具 / 资源 |
+| `list_tools()` / `list_resources()` / `list_prompts()` | 枚举工具 / 资源 / 提示词 |
 | `call_tool(name, args_json)` | 调用工具，返回结果内容列表 |
 | `read_resource(uri)` | 读取资源内容 |
+| `get_prompt(name, arguments_json="{}")` | 渲染提示词模板，返回 messages JSON |
 | `ping()` | 存活探测 |
 | `request(method, params_json)` | 任意 JSON-RPC 方法 |
 

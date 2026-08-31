@@ -41,6 +41,7 @@ from nova.a2a import A2AClient
 var client = A2AClient("http://127.0.0.1:8000/a2a")
 
 var card = client.fetch_card()          # AgentCard（name/url/skills）
+var discovered = client.discover()      # 经标准 /.well-known/agent-card.json 发现
 var task = client.create_task("Summarize the meeting")  # 创建任务
 # 追加消息（多轮对话）：
 var reply = client.send_message(task.id, "Focus on action items")
@@ -67,7 +68,7 @@ print(task.id, status)
 | `load_persisted_tasks()` / `persisted_count` | SQLite 持久化恢复 / 计数 |
 | `mount(mut app, path="/a2a")` | 挂载路由（POST 任务管理 + GET SSE 流） |
 
-挂载后端点行为：`GET /a2a/card` 返回 AgentCard；`POST /a2a/tasks` 创建任务；`GET /a2a/tasks/{id}` 查询；`POST /a2a/tasks/{id}/messages` 追加消息；`PATCH /a2a/tasks/{id}` 更新状态；`GET /a2a/tasks/{id}/events` 订阅 SSE 事件流（含 Last-Event-ID 续传）。
+挂载后端点行为：`GET /a2a/card` 返回 AgentCard；标准发现端点 `/.well-known/agent-card.json`（协议固定路径，与挂载路径无关，位于 origin 根；同一 origin 仅能有一个 AgentCard，后挂载的 Agent 覆盖）自动注册；`POST /a2a/tasks` 创建任务；`GET /a2a/tasks/{id}` 查询；`POST /a2a/tasks/{id}/messages` 追加消息；`PATCH /a2a/tasks/{id}` 更新状态；`GET /a2a/tasks/{id}/events` 订阅 SSE 事件流（含 Last-Event-ID 续传）。
 
 ## 任务生命周期
 
