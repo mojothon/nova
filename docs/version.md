@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**0.10.0**（2026-08-28）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**0.11.0**（2026-08-31）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **0.11.0** | 2026-08-31 | AI Agent 栈补齐（MCP Sampling / McpClient SSE 通知订阅 / A2A 跨进程 e2e / 标准发现端点 / 提示词方法）+ 服务端会话（`nova.session`，签名 Cookie + memory/Redis 双后端）+ 支持政策与 SBOM |
 | **0.10.0** | 2026-08-28 | 生产加固四件套（可信代理 / 请求体默认 10 MiB / nosniff 安全默认 / 优雅关闭排空）、架构债务 #1-#6 清理、评价报告建议 #6/#7 |
 | **0.9.0** | 2026-08-28 | GraphQL over HTTP 挂载层（POST/GET /graphql）、OTLP SDK 版本号单一来源修复 |
 | **0.8.0** | 2026-08-27 | Datastar SSE 超媒体、HTTP/3 (QUIC) 服务端、Redis 任务队列 + 死信队列、Redis 分布式响应缓存、DevTools 运行时自省（/__nova__/* JSON 端点） |

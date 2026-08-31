@@ -1,6 +1,6 @@
 # 迁移指南 (Migration Guide)
 
-本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.9.x)升级到 0.10.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
+本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.10.x)升级到 0.11.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
 
 完整变更明细见 [CHANGELOG.md](../CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](../README.md)。
 
@@ -19,6 +19,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.7.x → 0.8.x | Datastar / HTTP3 / Redis 分布式栈 + DevTools 自省(纯增量) | 无破坏性变更;HTTP/3 需 TLS 证书、Redis 资源需显式 `close()` |
 | 0.8.x → 0.9.x | GraphQL over HTTP + OTLP 版本修复(纯增量) | 无破坏性变更 |
 | 0.9.x → 0.10.x | 生产加固四件套 + 架构债务清理 + 导出面收敛 | **有破坏性变更**(见下方):`max_body_size` 默认 10 MiB、`json()` 默认加 `nosniff`、`Nova.mcp()` → `mcp_mount()`、`from flare.http` → `from nova.http`、observability 导出面收敛 |
+| 0.10.x → 0.11.x | AI Agent 栈补齐 + 服务端会话(纯增量) | 无破坏性变更;会话为可选挂载(`nova.session`),MCP/A2A 增强为协议面扩展 |
 
 ## 二、升级步骤
 

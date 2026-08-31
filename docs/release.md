@@ -51,6 +51,29 @@ Nova 的发布渠道形态：
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
 
+## 0.11.0 Release Notes（归档）
+
+**2026-08-31 发布 0.11.0**——AI Agent 栈补齐 + 服务端会话。
+
+本次发布把 08-28 之后累积的 AI Agent 栈补齐项（MCP Sampling / McpClient SSE 通知订阅 / McpClient 提示词方法 / A2A 跨进程 e2e / A2A 标准发现端点）与首个**服务端会话**能力合并为一个 MINOR 里程碑，并同步落地支持政策与供应链 SBOM：
+
+新增：
+
+- 服务端会话（`nova.session`，独立包按需 import）：会话数据存服务器端（`memory` 进程内 dict / `redis` 共享存储），浏览器只持不透明签名 Cookie（`<sid>.<b64url(hmac-sha256)>`，篡改/伪造在存储查询前即拒）。API：`mount_session(app, secret, cookie_name, max_age, secure, http_only, same_site, backend, redis)` 注册中间件；处理器侧 `session_get`（惰性创建）/ `session_set` / `session_touch` / `session_destroy` / `session_rotate`（防会话固定）/ `session_id`。惰性会话——只读请求不创建不落 Cookie；Redis 后端键 `nova:session:<sid>` 原生 TTL + fd 停靠复用，多 worker/多节点部署必须选 Redis。测试 10 节（run_tests.sh 节 72），文档 `docs/sessions.md` 已注册 mkdocs。
+- MCP Sampling（服务端发起采样）：`mcp_request_sampling` 广播带 id 的 `sampling/createMessage` 请求帧 + `mcp_poll_sampling_result` 轮询客户端应答；客户端 `McpClient.open_notification_stream()` 配合 `reply_to_sampling` 回帖。
+- McpClient SSE 通知订阅：纯 Mojo 传输（flare `TcpStream` + 手写 GET wire，零 Python urllib），`McpNotificationStream.next()` 拉取式消费，超时保活。
+- A2A 跨进程 e2e：真实 Nova app 挂载 A2AAgent + `A2AClient` 全流程（card/discovery、任务生命周期、artifact、SSE 事件序列），并注册协议固定路径 `/.well-known/agent-card.json` 标准发现端点。
+- AI Agent 栈专题文档：`docs/mcp.md` / `docs/a2a.md` / `docs/llm.md` / `docs/dev.md`（mkdocs 分组导航），修复 mkdocs YAML 语法错误。
+
+流程：
+
+- 全量测试 77 passed / 2 failed / 1 skipped——节 55 bench 门禁修复（argparse `%` 转义）后通过；节 65 HTTP/3 为 Python 3.14 + MAX interop GIL 缺陷的已知环境问题（工具链层，非 nova 代码可修，已记录）。`mojo precompile` 零警告；`nova-0.11.0-hb0f4dca_0` 打包上传 mojo-force。
+- Prefix 分发延续：0.10.0 build 4 补传含 MCP/A2A 全栈源码（08-31）；本次 0.11.0 为新版本号从 build 0 起。
+
+兼容性：
+
+- 0.x 阶段 MINOR 可含不兼容变更；本版本无破坏性变更，均为纯增量能力（会话为可选挂载，MCP/A2A 增强为协议面扩展）。
+
 ## 0.10.0 Release Notes（归档）
 
 **2026-08-28 发布 0.10.0**——生产加固四件套 + 架构债务清理 + 评价报告闭环。

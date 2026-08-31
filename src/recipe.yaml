@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "0.10.0"
+  version: "0.11.0"
 
 package:
   name: "nova"
-  version: 0.10.0
+  version: 0.11.0
 
 source:
   - path: .
@@ -17,8 +17,8 @@ source:
 build:
   # hb0f4dca_0 是 vendored flare 的旧版(已发布到 mojo-force,prefix.dev 不可覆盖)。
   # number 递增使 build hash 变化,保证切 flare/json 独立依赖的新版可发布且 pixi 解析到最新。
-  # 3:08-28 首传(无 MCP Sampling / McpClient SSE 订阅 / A2A e2e);4:08-31 补传含上述功能的源码。
-  number: 4
+  # 0.11.0 为新版本(服务端会话 + AI Agent 栈补齐),number 从头计数。
+  number: 0
   script:
     - mkdir -p ${PREFIX}/lib/mojo
     # nova.mojoc 惰性引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:

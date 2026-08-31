@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-08-31 — AI Agent 栈补齐 + 服务端会话
+
 ### Added
 
 - **McpClient 提示词方法**：新增 `list_prompts()` 与 `get_prompt(name, arguments_json="{}")`，客户端补齐 prompts 原语对称支持（服务端 `prompts/list` + `prompts/get` 早已具备），枚举与渲染提示词模板。
