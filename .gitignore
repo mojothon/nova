@@ -205,3 +205,4 @@ tests/probe_agent_compile.mojo
 # bench.py --baseline 生成的本地基线(机器负载随环境而异,不入库)
 tests/.bench_baseline
 
+research_*.md

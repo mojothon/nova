@@ -23,15 +23,15 @@ Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-
 
 Nova 的发布渠道形态：
 
-1. **Prefix conda channel（主渠道）**：通过 `rattler-build` 打包并上传到 prefix.dev 上的 `mojo-force` channel。这是 Mojo 生态的标准分发方式，用户通过 `pixi add --channel ... nova` 或 conda 安装。
-2. **GitHub Releases（源码分发，已启用 2026-08-19）**：远程仓库 `mojothon/nova`，tag `v0.5.0` 已打并推送，Release 引用 CHANGELOG 对应段（见 https://github.com/mojothon/nova/releases/tag/v0.5.0）。
+1. **Prefix conda channel（主渠道）**：通过 `rattler-build` 打包并上传到 prefix.dev 上的 `mojo-force` channel（0.5.0 起实际在传；0.10.0 存在 build 3/4 两个变体，build 4 含最新源码）。这是 Mojo 生态的标准分发方式，用户通过 `pixi add --channel ... nova` 或 conda 安装。
+2. **GitHub Releases（源码分发，暂不启用）**：远程仓库 `mojothon/nova` 当前为私有仓库，不对外提供源码分发；tag 与 Release 流程保留（见下方流程步骤 7），仓库公开后启用。
 
 纯 Mojo 项目不发布到 PyPI；如未来提供 Python 绑定再评估 PyPI 渠道。
 
 ## 发布就绪检查清单
 
 - [ ] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目。
-- [ ] 全量测试通过：`pixi run test`（68 sections；外部依赖测试优雅 SKIP 不影响发布）。
+- [ ] 全量测试通过：`pixi run test`（71 sections / 79 passed；外部依赖测试优雅 SKIP 不影响发布）。
 - [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova` 编译无警告，src + tests lint 为 0。
 - [ ] 新功能文档已注册到 `mkdocs.yml` 导航。
 - [ ] README 徽章 / 版本段与 `VERSION` 一致。
@@ -45,7 +45,7 @@ Nova 的发布渠道形态：
 4. **打包**：`make build`（`rattler-build build -r src`，channels 含 `mojo-force` / `modular-community` / modular 官方 / conda-forge），产物在 `output/`。
 5. **上传**：`make upload` 或 `pixi run publish`（`scripts/publish.sh` 逐个上传 `output/**/*.conda` 到 Prefix `mojo-force` channel）。需要环境变量 `PREFIX_API_KEY`。
 6. **验证**：`pixi add --channel https://prefix.dev/mojo-force nova` 到干净环境安装并跑冒烟测试。
-7. **（已启用）打 tag + Release**：tag `vX.Y.Z`，release notes 引用 CHANGELOG 对应段，源码 tarball 附上；安全修复按 SECURITY 流程同步公告。
+7. **打 tag + Release（流程保留，仓库私有期不对外公开）**：tag `vX.Y.Z`，release notes 引用 CHANGELOG 对应段；安全修复按 SECURITY 流程同步公告。
 
 ## 回滚策略
 

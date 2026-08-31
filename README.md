@@ -29,7 +29,7 @@
 - 版本号单一来源为根目录 `VERSION` 文件，`pixi.toml` 与文档同步维护。
 - 在 `1.0.0` 之前（0.x 阶段），任何 0.x.y → 0.x.z 升级都视为可包含不兼容变更的版本，但在 **同一次版本号内**（例如 0.4.0 → 0.4.1）保证不引入破坏性变更。
 - 变更明细始终记录于 [CHANGELOG.md](CHANGELOG.md)，遵循 Keep a Changelog 规范。
-- 发布决策规则与端到端发布流程见 [docs/release.md](docs/release.md)。当前分发渠道：**GitHub Releases 源码分发已启用**（仓库 `mojothon/nova`，tag `v0.5.0` 已发布）；Prefix conda channel（`mojo-force`）本地打包产物与发布流程已就绪，实际上传按项目决策暂缓，待公开后启用。
+- 发布决策规则与端到端发布流程见 [docs/release.md](docs/release.md)。当前分发渠道：**Prefix conda channel（`mojo-force`）**——`pixi add nova -c https://prefix.dev/mojo-force` 安装，自 0.5.0 起持续分发（0.10.0 最新 build 含 MCP/A2A 全栈）。源码仓库 `mojothon/nova` 保持私有，不提供 GitHub Releases 源码分发。
 - **0.5.0（2026-08-19）**：零 SDK 的 OTLP/HTTP 导出、异步 ORM（`AsyncEngine`，asyncpg）、公开性能基准报告与贡献者治理资产（CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / issue&PR 模板）；无已知破坏性变更。
 
 ## ✨ 核心特性 (Key Features)
@@ -147,14 +147,11 @@ Latency      3.83ms   (97.30% < 84.71ms)
 需要 [Mojo 1.0.0 final](https://www.modular.com/mojo) 与 [pixi](https://pixi.sh)：
 
 ```bash
-git clone https://github.com/mojothon/nova.git
-cd nova
-
-# 安装依赖（mojo / max / bcrypt 等，见 pixi.toml）
-pixi install
+# 从 Prefix mojo-force 频道安装 nova（自动拉取 mojo / max / flare / json 等依赖）
+pixi add nova -c https://prefix.dev/mojo-force
 
 # 验证安装
-pixi run mojo run -I src -e "from nova import Nova; print('Nova OK')"
+pixi run mojo run -e "from nova import Nova; print('Nova OK')"
 ```
 
 ### 2. 编写你的第一个 API
@@ -215,13 +212,13 @@ PLAN.md 中规划的 31/31 项能力已全部落地：
 - [x] **V1.0 方向**: OpenAPI 自动派生、安全套件（JWT/CSRF/安全头）、Validation、API Versioning。
 - [x] **AI Agent 栈**: MCP Server/Client、A2A、LLM 多厂商 Provider、Agent 编排/HITL/SSE/多智能体。
 - [x] **可观测性**: metrics / health / 结构化日志 / W3C 追踪 / **OTLP/HTTP 导出**。
-- [x] **发布与治理**: Mojo 1.0 迁移、CI 门禁、公开性能基准、GitHub Releases 接入、贡献者治理资产。
+- [x] **发布与治理**: Mojo 1.0 迁移、CI 门禁、公开性能基准、Prefix conda 分发（mojo-force 频道）、贡献者治理资产。
 
-剩余低优先项（详见 [PLAN.md](PLAN.md) 收尾清单）：WASM 技术验证（方向五）、迁移指南与版本化文档（方向六）、以及 Prefix conda 渠道的公开上传（待决策）。`run_tests.sh` 端口就绪检查健壮性已完成——`check_port_free` 改为启动服务器前 fail-fast 探测（原实现启动后才检查，快速绑定时会误连自身实例报"端口被占"），就绪契约统一为 `wait_for_nova` 的 curl `/health` + `{"status":"ok"}` 精确匹配。
+剩余低优先项（详见 [PLAN.md](PLAN.md) 收尾清单）：WASM 技术验证（方向五）、迁移指南与版本化文档（方向六）。Prefix conda 渠道的公开上传已启用（0.10.0 起）。`run_tests.sh` 端口就绪检查健壮性已完成——`check_port_free` 改为启动服务器前 fail-fast 探测（原实现启动后才检查，快速绑定时会误连自身实例报"端口被占"），就绪契约统一为 `wait_for_nova` 的 curl `/health` + `{"status":"ok"}` 精确匹配。
 
 ## 🤝 贡献与治理 (Contributing & Governance)
 
-- 仓库：https://github.com/mojothon/nova（当前为私有仓库，发布渠道以 GitHub Releases 为准）。
+- 仓库：https://github.com/mojothon/nova（私有仓库，不对外公开；正式分发渠道为 Prefix conda channel `mojo-force`）。
 - [贡献指南](CONTRIBUTING.md)：环境搭建、构建测试、编码规范、提交规范（Conventional Commits）、发布流程。
 - [安全策略](SECURITY.md)：漏洞报告渠道（GitHub 私有漏洞报告 / 邮件）与协调披露流程。
 - [行为准则](CODE_OF_CONDUCT.md)：贡献者公约 2.1。

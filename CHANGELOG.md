@@ -15,6 +15,14 @@
 - **McpClient SSE 通知订阅**：`McpClient.open_notification_stream(recv_timeout_ms=500) -> McpNotificationStream`——纯 Mojo 传输（flare `TcpStream` + `HttpDownload` 手写带 `MCP-Session-Id`/`MCP-Protocol-Version` 头的 GET wire，零 Python urllib 依赖，遵守客户端既有约束）；`McpNotificationStream.next()` 拉取式消费 SSE 帧（`McpNotification`：method/params/is_request/request_id；`: keep-alive` 心跳帧自动跳过；接收超时返回 `None` 且流保持存活，服务器关闭后返回 `None` 永久）。`tests/mcp_mock_server.py` 新增 SSE GET 端点（`mode=short|long&notify=N`）；新测试 `tests/test_mcp_client_sse.mojo` 4 项（短流 drain 到 EOF/长流超时保活/未连接守卫/应答采样 wire）。
 - **A2A 跨进程 e2e**：新增 `tests/nova_a2a_app.mojo`（真实 Nova app 挂载 A2AAgent + `/health`，监听 127.0.0.1:18090）与 `tests/test_a2a_e2e.mojo`（`A2AClient` 全流程：card/discovery、create→get→status 任务生命周期、artifact 文本提取、send_message 追加、SSE stream 事件序列、未知任务 404），`run_tests.sh` 新增节 71 编排 build+spawn+kill（复用 graceful 节模板，含残留进程清理）。
 
+### Other
+
+- **Prefix 分发打通与 0.10.0 补传**：核实 prefix.dev `mojo-force` 频道自 0.5.0 起持续分发（此前评估误判为"上传暂缓"）；bump `recipe.yaml` build number 3→4 补传 **含 MCP Sampling / McpClient SSE 订阅 / A2A e2e 全栈的最新 0.10.0 源码**（`nova-0.10.0-hb0f4dca_4`，直链 200 + 干净下游项目 `pixi add` 解析精确锁定 sha256 验证）。修复 recipe 构建依赖：宿主 mojo 需 `MODULAR_HOME` 才能定位 std.mojoc，build script 由 mojo 二进制路径自动推导（通用自洽）。
+- **支持政策与维护承诺**：新增 `docs/support.md`（版本策略 SemVer/支持窗口 当前+上一 MINOR/安全更新 72h 响应 SLA/发布节奏/维护治理/路线图规划），mkdocs 注册；满足商业选型对 LTS 书面承诺的要求。
+- **供应链透明 (SBOM)**：新增 `DEPENDENCIES.md`（85 个锁定依赖，name/version/build/channel 全表）+ `scripts/gen_sbom.sh`（从 `pixi.lock` lock v7 自动生成），满足 OWASP 供应链安全审计要求。
+- **迁移指南补全**：`docs/migration-guide.md` 补 0.8.0/0.9.0/0.10.0 升级路径——0.10.0 破坏性变更集中清单（`max_body_size` 默认 10 MiB、`json()` 默认 nosniff、`Nova.mcp()` → `mcp_mount()`、`flare.http` → `nova.http`、observability 导出面收敛）+ 机械迁移步骤 + 自检清单更新（79 passed）。
+- **分发表述统一**：README / `docs/release.md` 移除"GitHub Releases 已启用"矛盾声明，统一为"Prefix conda channel 为主渠道、GitHub 仓库私有不公开源码分发"；内部评估报告（12 份 `research_*.md`）移出 git 索引并加入 `.gitignore`。
+
 ## [0.10.0] - 2026-08-28 — 生产加固四件套 + 架构债务清理 + 评价报告闭环
 
 ### Changed

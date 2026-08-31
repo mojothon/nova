@@ -1,6 +1,6 @@
 # 迁移指南 (Migration Guide)
 
-本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.5.x)升级到 0.6.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
+本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.9.x)升级到 0.10.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
 
 完整变更明细见 [CHANGELOG.md](../CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](../README.md)。
 
@@ -16,6 +16,9 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.4.x → 0.5.x | 分发模式变化(预编译 mojoc);新增 OTLP / AsyncEngine | 无破坏性变更,建议核对编译方式 |
 | 0.5.x → 0.6.x | Agent 栈 P0/P1/P2 闭环 + 全链路 UTF-8 修复 | 0.5.5 起 SSE 帧格式为行为变更(见下方);其余无破坏性变更 |
 | 0.6.x → 0.7.x | 生产缺口闭环(纯增量,六项新增能力) | 无破坏性变更;SSE 续传/网关/SQLite FFI 为可选接入 |
+| 0.7.x → 0.8.x | Datastar / HTTP3 / Redis 分布式栈 + DevTools 自省(纯增量) | 无破坏性变更;HTTP/3 需 TLS 证书、Redis 资源需显式 `close()` |
+| 0.8.x → 0.9.x | GraphQL over HTTP + OTLP 版本修复(纯增量) | 无破坏性变更 |
+| 0.9.x → 0.10.x | 生产加固四件套 + 架构债务清理 + 导出面收敛 | **有破坏性变更**(见下方):`max_body_size` 默认 10 MiB、`json()` 默认加 `nosniff`、`Nova.mcp()` → `mcp_mount()`、`from flare.http` → `from nova.http`、observability 导出面收敛 |
 
 ## 二、升级步骤
 
@@ -26,6 +29,32 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 5. 确认版本号单一来源:根目录 `VERSION` 文件与 `pixi.toml` 的 `version` 字段保持一致。
 
 ## 三、已知变更(按版本)
+
+### 0.10.0
+
+0.10.0 是首个包含**破坏性变更**的版本(生产加固与架构债务清理的代价)。升级时请重点核对本节。
+
+- **请求体大小限制默认化**(行为变更,防 DoS):`Nova` 的 `max_body_size` 默认从「无限制」改为 **10 MiB**,请求体超限返回 413。需要处理大请求的应用显式调用 `set_max_body_size(-1)` 恢复无限制(或按需调大)。
+- **`json()` 响应默认加 `X-Content-Type-Options: nosniff`**(行为变更,防 JSON 劫持):此前需显式启用 SecurityHeaders 才有;现在所有 `responses.json()` 快捷响应默认带该头。若应用有反向断言(如测试「不存在 nosniff」)需同步更新。
+- **`Nova.mcp()` 移除,改 `mcp_mount()`**(API 变更,解除 app↔mcp 循环依赖):应用代码 `var app = Nova(); ... app.mcp(...)` 改为 `mcp_mount(app, path, server^)`(函数从 `nova` 顶层导入)。同步解锁的顶层新导出:`mount_oauth(app)` / `mcp_set_oauth_required` / `pkce_pair` / `pkce_challenge`。
+- **`flare.http` 直接 import 收敛到 `nova.http`**(import 迁移):全仓库 60+ 文件的 `from flare.http import ...` 改为 `from nova.http import ...`(公共原语类型同一,re-export 零开销)。**SSE 例外**:`from nova.http.sse import ...` 显式加载(`nova.http.__init__` 刻意不 re-export sse,避免包初始化循环)。
+- **observability / orm 导出面收敛**(import 迁移):`nova.observability.__init__` 只保留公共 API(类型/中间件/官方入口 `MetricsMiddleware`/`HealthRegistry`/`TraceMiddleware`/`OtlpExporter`/`liveness_handler`/`readiness_handler`/日志公共面/`otlp_export_now`);底层 `metrics_*` / `health_*` / `trace_*` / `fields_of*` 原始操作函数**退回子模块** `nova.observability.metrics` / `health` / `trace` / `logger`。`nova.orm.__init__` 移除私有符号 `_mig_to_py_dict`(回归 `nova.orm.migration`)。若应用从顶层 import 了这些底层函数,请改为从子模块导入。
+- **可信代理支持**(新增,非破坏):`Nova.set_trusted_proxies(List[String])` + `NovaRequest.client_ip()` / `peer_ip()`。默认无 trusted 时 `client_ip()` 直接返回 peer 并忽略 `X-Forwarded-For`(防伪造)。反代部署请配置 trusted 列表,否则取不到真实客户端 IP。
+- **优雅关闭**(新增,非破坏):`Nova.run(..., graceful_shutdown_ms=...)` 停止收新请求 → 排空 in-flight → 退出。生产部署建议显式设置。
+- **benchmark 门禁**(开发者相关):`bench.py` 改为 `--samples 5 --warmup 1000` 取中位数,并新增相对基线 `--max-drop 30%` 硬失败。本地基准流程见 `tests/bench.py --baseline`。
+- **注释语言统一 / 资源所有权契约**:纯注释与文档性变更,零行为影响;资源 `close()` 语义按「独占型 / 共享型」契约文档化(见 CHANGELOG)。
+
+### 0.9.0
+
+- **GraphQL over HTTP**(纯增量):`GraphQLHandler(schema).register_routes(app)` 挂载 `POST/GET /graphql`。无破坏性变更。
+- **OTLP 版本单一来源**(修复):`telemetry.sdk.version` 改读根目录 `VERSION` 文件,不再硬编码。无应用侧改动。
+
+### 0.8.0
+
+- **Datastar SSE 超媒体**(纯增量):`nova.datastar` 的 `patch_elements` / `patch_signals` 直接生成 Datastar 1.0 协议事件。无破坏性变更。
+- **HTTP/3 (QUIC)**(新增能力):`Nova.run(..., http3=True)` 额外起 UDP/QUIC 监听(默认同端口)。QUIC 强制 TLS,必须配置 `ssl_certfile` + `ssl_keyfile`(证书须 CA 签名含 SAN)。
+- **Redis 任务队列 / 响应缓存**(新增能力,资源纪律):`TaskBroker` / `QueueWorker` / `RedisResponseCache` 均为**独占型资源**,必须显式 `close()`(Mojo move 语义下自动析构会双重 close fd)。新增 `nova.tasks.RedisClient`(纯 Mojo RESP)。
+- **DevTools**(新增能力):`DevTools.install()` + `DevTools.register_routes(app)` 挂载 `/__nova__/*` 五个 JSON 端点。
 
 ### 0.7.0
 
@@ -92,7 +121,10 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 - [ ] `pixi.toml` 中 `mojo>=1.0.0`,`pixi install` 后 `mojo --version` 确认
 - [ ] 全库无 `UnsafePointer` / `alloc` / `__del__` / `p + n` 残留(grep 验证)
-- [ ] `pixi run test` 全量通过(60 passed / 0 failed / 1 skipped)
+- [ ] 全库无 `from flare.http import`(应已改为 `from nova.http import`;SSE 为 `from nova.http.sse import`)
+- [ ] 无 `Nova.mcp(` 调用(应改为 `mcp_mount(app, path, server^)`);observability 底层函数改从子模块导入
+- [ ] 上传/流式接口按需检查 `max_body_size`(默认 10 MiB,超限 413;大请求 `set_max_body_size(-1)`)
+- [ ] `pixi run test` 全量通过(79 passed / 0 failed)
 - [ ] `scripts/zero_warning_gate.sh` 通过(0 弃用警告)
 - [ ] 独立应用按 `getting-started.md` 方式 B 在干净环境 `pixi add nova` + 编译通过
 - [ ] `VERSION` 与 `pixi.toml` 版本一致
@@ -102,4 +134,4 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 - [安装与起步(方式 B 独立应用)](getting-started.md)
 - [发布流程](release.md)
 - [版本记录](version.md)
-- [Mojo 1.0.0 迁移评估报告](../research_report_mojo100_migration.md)
+- [完整变更明细](../CHANGELOG.md)
