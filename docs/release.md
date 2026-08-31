@@ -32,7 +32,7 @@ Nova 的发布渠道形态：
 
 - [ ] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目。
 - [ ] 全量测试通过：`pixi run test`（71 sections / 79 passed；外部依赖测试优雅 SKIP 不影响发布）。
-- [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova` 编译无警告，src + tests lint 为 0。
+- [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova -Xlinker -L<env>/lib -Xlinker -lpython3.14` 编译无警告，src + tests lint 为 0。（HTTP/3 GIL 规避自 0.11.1 起要求链接 libpython。）
 - [ ] 新功能文档已注册到 `mkdocs.yml` 导航。
 - [ ] README 徽章 / 版本段与 `VERSION` 一致。
 - [ ] `docs/release.md` 中本次版本说明草案已归档为正式 release notes。

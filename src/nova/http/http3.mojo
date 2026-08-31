@@ -116,6 +116,33 @@ def _free_raw(ptr: _OpaquePtr):
     freed_ptr.unsafe_free()
 
 
+# ── GIL plumbing (linked libpython) ────────────────────────────────────
+#
+# A raw pthread has no Python thread state.  The first ``Python.dict()``
+# inside ``NovaRequest.__init__`` on the H3 thread segfaults in
+# ``PyDict_New`` at CPython 3.14's ``_Py_freelists_GET`` (per-thread
+# freelists read from an uninitialised thread state).  We grab the GIL
+# for the duration of request handling; ``PyGILState_Ensure`` is callable
+# from any native thread and bootstraps the thread state on first use.
+# The binary must link libpython3.14.so, same pattern as
+# ``nova.orm.SQLiteFFIDriver``'s ``-Xlinker -lsqlite3``:
+#
+#     mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14
+#
+# (``mojo run``/JIT cannot resolve the external symbol, matching the
+# documented sqlite-ffi behaviour.)
+
+
+def _gil_enter() -> c_int:
+    """Call ``PyGILState_Ensure()``; returns the GIL state token."""
+    return external_call["PyGILState_Ensure", c_int]()
+
+
+def _gil_leave(state: c_int):
+    """Call ``PyGILState_Release(state)``."""
+    _ = external_call["PyGILState_Release", c_int](state)
+
+
 # ── TLS material loading ──────────────────────────────────────────────
 
 
@@ -186,8 +213,21 @@ def _h3_entry(arg: _OpaquePtr) -> _OpaquePtr:
                 for j in range(len(ready)):
                     var stream_id = ready[j]
                     var req = listener.take_http3_request(slot, stream_id)
-                    var resp = arc[].serve(req^)
-                    _ = listener.emit_http3_response(slot, stream_id, resp^)
+                    # CPython freelist crash workaround: this raw pthread
+                    # has no Python thread state, so the first Python.dict()
+                    # inside NovaRequest.__init__ segfaults (PyDict_New /
+                    # _Py_freelists_GET on CPython 3.14).  Hold the GIL for
+                    # the duration of request handling; release it afterwards
+                    # so the main thread's Python calls are not starved.
+                    var gil_state = _gil_enter()
+                    try:
+                        var resp = arc[].serve(req^)
+                        _ = listener.emit_http3_response(
+                            slot, stream_id, resp^
+                        )
+                    except:
+                        pass
+                    _gil_leave(gil_state)
         except:
             pass
         try:

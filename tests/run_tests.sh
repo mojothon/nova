@@ -769,7 +769,8 @@ if [ "$RUN_API" -eq 1 ]; then
     # in imported modules (auth.mojo, models.mojo, etc.).
     if [ ! -f "$PROJECT_ROOT/nova" ] || find "$PROJECT_ROOT/src" -name "*.mojo" -newer "$PROJECT_ROOT/nova" 2>/dev/null | grep -q .; then
         echo "Building Nova server (source changes detected)..."
-        if ! pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova" 2>&1; then
+        if ! pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova" \
+            -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
             log_fail "server build"
             exit 3
         fi
@@ -905,7 +906,8 @@ if [ "$RUN_API" -eq 1 ]; then
 
     # Build the dedicated HTTPS test server (blocks, so run as a binary).
     if ! pixi run mojo build -I src "$SCRIPT_DIR/https_server.mojo" \
-        -o /tmp/nova_https_test 2>&1; then
+        -o /tmp/nova_https_test \
+        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
         log_fail "https server build"
         exit 3
     fi
@@ -994,7 +996,8 @@ if [ "$RUN_API" -eq 1 ]; then
 
     # Build if needed
     if [ ! -f "$PROJECT_ROOT/nova" ]; then
-        pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova"
+        pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova" \
+            -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14
     fi
 
     # Fail fast before starting the 4-worker master: a stale server on
@@ -1198,8 +1201,11 @@ if [ "$RUN_API" -eq 1 ]; then
     fi
 
     # Build the dedicated HTTP/3 test server (blocks, so run as a binary).
+    # libpython must be linked so the H3 pthread can take the GIL
+    # (PyGILState_Ensure) before touching Python objects.
     if ! pixi run mojo build -I src "$SCRIPT_DIR/h3_server.mojo" \
-        -o /tmp/nova_h3_test 2>&1; then
+        -o /tmp/nova_h3_test \
+        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
         log_fail "http3 server build"
         exit 3
     fi
@@ -1387,7 +1393,8 @@ echo ""
 echo "--- 70. Graceful Shutdown (drain in-flight on SIGTERM, exit 0) ---"
 
 if pixi run mojo build -I src "$SCRIPT_DIR/demo_graceful.mojo" \
-    -o /tmp/nova_graceful_test 2>&1; then
+    -o /tmp/nova_graceful_test \
+    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
     CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
@@ -1467,7 +1474,8 @@ echo "--- 71. A2A cross-process e2e (real Nova server on 18090) ---"
 pkill -f /tmp/nova_a2a_e2e_app 2>/dev/null || true
 
 if pixi run mojo build -I src "$SCRIPT_DIR/nova_a2a_app.mojo" \
-    -o /tmp/nova_a2a_e2e_app 2>&1; then
+    -o /tmp/nova_a2a_e2e_app \
+    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
     CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \

@@ -26,7 +26,8 @@ LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
 echo "--- Compiling application entry (full src dependency closure) ---"
-pixi run mojo build -I src src/main.mojo -o /tmp/nova_gate_bin >>"$LOG" 2>&1
+pixi run mojo build -I src src/main.mojo -o /tmp/nova_gate_bin \
+    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 >>"$LOG" 2>&1
 
 # 全包预编译:覆盖 src 下所有顶层包(flare/json 均已独立发布,
 # 经 pixi 依赖从其 flare.mojoc / json.mojoc 解析),比入口闭包更全。
@@ -49,8 +50,13 @@ rm -f /tmp/nova_gate_probe
 
 echo "--- Compiling all test files ---"
 FAILED_TESTS=0
+# test_sqlite_ffi instantiates SQLiteFFIDriver bodies (-lsqlite3) and any
+# test that pulls in nova.app instantiates the HTTP/3 thread entry
+# (-lpython3.14 for PyGILState).  Harmless when a test needs neither.
 for t in tests/test_*.mojo; do
-    if ! pixi run mojo build -I src "$t" -o /tmp/nova_gate_test_bin >>"$LOG" 2>&1; then
+    if ! pixi run mojo build -I src "$t" -o /tmp/nova_gate_test_bin \
+        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 \
+        -Xlinker -lsqlite3 >>"$LOG" 2>&1; then
         echo "  [FAIL] compile $t"
         FAILED_TESTS=$((FAILED_TESTS + 1))
     fi
