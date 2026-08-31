@@ -19,6 +19,7 @@ Validates:
 
 from std.collections import List, Optional, Dict
 from std.python import Python, PythonObject
+from json.prelude import dumps
 
 from nova.http import HeaderMap
 from nova.http.cancel import Cancel, CancelCell, CancelReason
@@ -31,9 +32,13 @@ from nova.http.responses import Response
 from nova.mcp.server import (
     mcp_handler_get,
     mcp_notify,
+    mcp_request_sampling,
+    mcp_poll_sampling_result,
     McpEventSource,
     _mcp_subscribers,
+    _try_handle_response_frame,
 )
+from nova.mcp.types import McpServerCapabilities
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -325,6 +330,104 @@ def test_full_subscribe_notify_flow() raises:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# Test 8: MCP Sampling — server-initiated createMessage
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_sampling_broadcasts_request_frame() raises:
+    """mcp_request_sampling queues a JSON-RPC request frame on every subscriber.
+
+    The frame carries an id (so the client can answer it) and the
+    ``sampling/createMessage`` method with the messages + maxTokens params.
+    """
+    _clear_pool()
+    var sub = _open_sub("sess-sampling")
+    var rid = mcp_request_sampling(
+        '[{"role":"user","content":[{"type":"text","text":"hi"}]}]',
+        64,
+    )
+    assert_true(rid == 1, "first sampling request id should be 1, got " + String(rid))
+    assert_true(_qlen(sub) == 2, "subscriber keeps hello + sampling request")
+    var frame = _frame(sub, 1)
+    assert_true(frame.startswith("data: "), "sampling frame is an SSE data event")
+    assert_true(frame.endswith("\n\n"), "sampling frame ends with blank line")
+    assert_true(frame.find('"method":"sampling/createMessage"') >= 0, "method present")
+    assert_true(frame.find('"id":1') >= 0, "request id present")
+    assert_true(frame.find('"maxTokens":64') >= 0, "maxTokens present")
+    assert_true(frame.find('"role":"user"') >= 0, "messages passed through")
+    # A second request increments the id.
+    var rid2 = mcp_request_sampling('[]', 16)
+    assert_true(rid2 == 2, "second sampling request id should be 2, got " + String(rid2))
+
+
+def test_sampling_poll_via_response_frame() raises:
+    """A client's JSON-RPC response frame surfaces via mcp_poll_sampling_result.
+
+    The response frame carries the request's id (no method); the server
+    deposits the result and the caller polls it out.  Error responses are
+    preserved too.
+    """
+    var rid = mcp_request_sampling(
+        '[{"role":"user","content":[{"type":"text","text":"hi"}]}]',
+        64,
+    )
+    # Nothing answered yet.
+    var pending = mcp_poll_sampling_result(rid)
+    assert_true(not pending, "no result before the client answers")
+
+    # Client answers: POST-style response frame with the same id.
+    var ok = _try_handle_response_frame(
+        '{"jsonrpc":"2.0","id":' + String(rid)
+        + ',"result":{"role":"assistant","content":[{"type":"text","text":"pong"}]}}'
+    )
+    assert_true(ok, "response frame should be recognised")
+    var result = mcp_poll_sampling_result(rid)
+    if not result:
+        raise Error("sampling result should be available after the answer")
+    assert_true(result.value().find("pong") >= 0, "result carries the content")
+    assert_true(result.value().find('"role":"assistant"') >= 0, "result role")
+    # Consumed once.
+    var gone = mcp_poll_sampling_result(rid)
+    assert_true(not gone, "result is consumed by the first poll")
+
+    # Error responses are preserved under an "error" key.
+    var rid2 = mcp_request_sampling('[]', 8)
+    var ok2 = _try_handle_response_frame(
+        '{"jsonrpc":"2.0","id":' + String(rid2)
+        + ',"error":{"code":-1,"message":"llm down"}}'
+    )
+    assert_true(ok2, "error response frame recognised")
+    var err = mcp_poll_sampling_result(rid2)
+    if not err:
+        raise Error("error result should be pollable")
+    assert_true(err.value().find("llm down") >= 0, "error message preserved")
+
+
+def test_sampling_ignores_requests_and_bad_frames() raises:
+    """Response-frame routing only claims id-bearing frames without a method."""
+    var as_req = _try_handle_response_frame(
+        '{"jsonrpc":"2.0","id":5,"method":"sampling/createMessage","params":{}}'
+    )
+    assert_true(not as_req, "a request frame is not a response")
+    var as_notif = _try_handle_response_frame(
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    )
+    assert_true(not as_notif, "a notification is not a response")
+    var as_garbage = _try_handle_response_frame("not json")
+    assert_true(not as_garbage, "non-JSON body is not a response")
+
+
+def test_sampling_caps_serialize() raises:
+    """McpServerCapabilities advertises sampling only when enabled."""
+    var on = McpServerCapabilities(tools=True, sampling=True).to_value()
+    var on_json = dumps(on)
+    assert_true(on_json.find('"sampling"') >= 0, "sampling capability declared")
+    var off = McpServerCapabilities(tools=True).to_value()
+    var off_json = dumps(off)
+    assert_true(off_json.find('"sampling"') == -1, "sampling capability omitted")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -344,6 +447,10 @@ def main() raises:
     tests.append("test_notify_broadcasts_to_all")
     tests.append("test_notify_prunes_closed")
     tests.append("test_full_subscribe_notify_flow")
+    tests.append("test_sampling_broadcasts_request_frame")
+    tests.append("test_sampling_poll_via_response_frame")
+    tests.append("test_sampling_ignores_requests_and_bad_frames")
+    tests.append("test_sampling_caps_serialize")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -369,6 +476,14 @@ def main() raises:
                 test_notify_prunes_closed()
             elif name == "test_full_subscribe_notify_flow":
                 test_full_subscribe_notify_flow()
+            elif name == "test_sampling_broadcasts_request_frame":
+                test_sampling_broadcasts_request_frame()
+            elif name == "test_sampling_poll_via_response_frame":
+                test_sampling_poll_via_response_frame()
+            elif name == "test_sampling_ignores_requests_and_bad_frames":
+                test_sampling_ignores_requests_and_bad_frames()
+            elif name == "test_sampling_caps_serialize":
+                test_sampling_caps_serialize()
             passed += 1
             print("  PASS " + name)
         except e:

@@ -60,7 +60,7 @@ mcp_mount(mut app, "/mcp", server^)
 | 类型 | 说明 |
 |------|------|
 | `McpServerInfo(name, version)` | 服务标识 |
-| `McpServerCapabilities(tools, resources, prompts)` | 能力声明 |
+| `McpServerCapabilities(tools, resources, prompts, sampling)` | 能力声明（`sampling` 控制是否声明 `sampling/createMessage` 支持） |
 | `ToolInputProperty(name, type_name, description, required)` | 输入属性 |
 | `ToolInputSchema` | 输入模式，`add_property()` 逐个添加 |
 | `McpTool(name, description, input_schema, handler_name)` | 工具定义 |
@@ -72,6 +72,31 @@ mcp_mount(mut app, "/mcp", server^)
 ### 限流与通知
 
 `mcp_set_rate_limit(requests_per_minute)` 为 MCP 端点设置全局限速，超限返回 429；`mcp_rate_limit_reset()` 清空计数。`mcp_notify(method, params)` 向所有 SSE 订阅者推送服务端通知（如工具列表变更）。
+
+### 服务端采样（Sampling）
+
+MCP Sampling 允许服务端在需要时向客户端发起 LLM 采样请求（如工具结果需要 LLM 归纳）。`McpServerCapabilities` 的 `sampling=True` 会在 initialize 响应中声明 `"sampling": {}`。
+
+```mojo
+from nova.mcp import mcp_request_sampling, mcp_poll_sampling_result
+
+# 1) 服务端向所有 SSE 订阅者广播 sampling/createMessage 请求帧
+var req_id = mcp_request_sampling(
+    '[{"role": "user", "content": {"type": "text", "text": "Summarize the tool output."}}]',
+    max_tokens=512,
+    system_prompt="You are a concise summarizer.",
+)
+
+# 2) 轮询客户端应答（按 request_id 消费一次；客户端回复前返回 None）
+var result = mcp_poll_sampling_result(req_id)
+```
+
+| 函数 | 说明 |
+|------|------|
+| `mcp_request_sampling(messages_json, max_tokens, system_prompt="", temperature=1.0, stop_sequences="[]") -> Int` | 广播带自增 id 的 `sampling/createMessage` 请求帧，返回 request_id |
+| `mcp_poll_sampling_result(request_id) -> Optional[String]` | 轮询并消费一次客户端应答；error 响应以 `{"error": ...}` 保真返回 |
+
+底层 `_dispatch_json_rpc` 会识别客户端 POST 回来的"无 method、有 id"JSON-RPC 响应帧（HTTP 202），归入 sampling results 缓存——普通请求帧、通知与非法 JSON 不会误判。
 
 ## 内置资源处理器
 
@@ -129,6 +154,35 @@ client.close()
 | `get_prompt(name, arguments_json="{}")` | 渲染提示词模板，返回 messages JSON |
 | `ping()` | 存活探测 |
 | `request(method, params_json)` | 任意 JSON-RPC 方法 |
+| `open_notification_stream(recv_timeout_ms=500)` | 打开 SSE 通知订阅流（见下） |
+| `reply_to_sampling(request_id, result_json)` | 应答服务端的 `sampling/createMessage` 请求 |
+
+### SSE 通知订阅
+
+客户端可订阅服务端推送（通知与 sampling 请求帧）。传输为纯 Mojo（flare `TcpStream` + `HttpDownload` 手写 GET wire，携带 `MCP-Session-Id` / `MCP-Protocol-Version` 头与 Bearer 令牌），零 Python urllib 依赖。
+
+```mojo
+from nova.mcp import McpClient
+
+var client = McpClient("http://127.0.0.1:8000/mcp")
+client.with_bearer("token").connect()
+
+var stream = client.open_notification_stream()
+while True:
+    var note = stream.next()          # None = 接收超时(流保活),循环重试
+    if not note:
+        continue
+    if note.value().is_request and note.value().method == "sampling/createMessage":
+        # 服务端发起采样:回帖 LLM 结果
+        client.reply_to_sampling(
+            note.value().request_id,
+            '{"content": [{"type": "text", "text": "ok"}], "role": "assistant"}',
+        )
+    else:
+        print("notification:", note.value().method, note.value().params)
+```
+
+`McpNotification` 字段：`method` / `params` / `is_request`（带 id 的请求帧为 true）/ `request_id`。`next()` 为拉取式消费：`: keep-alive` 心跳帧自动跳过；接收超时返回 `None` 且流保持存活；服务端关闭后返回 `None` 永久（用 `close()` 显式释放连接）。注意 `next()` 是阻塞等待式，适合放在独立线程/后台任务中轮询（如经 `run_blocking` 调度）。
 
 ## 依赖方向说明
 
@@ -136,4 +190,4 @@ client.close()
 
 ## 测试
 
-`tests/test_mcp.mojo`（注册/调用/JSON-RPC 分发）、`tests/test_mcp_sse.mojo`（SSE 传输与通知）、`tests/test_mcp_client.mojo`（客户端全方法），配套 `tests/mcp_mock_server.py` 模拟服务端。
+`tests/test_mcp.mojo`（注册/调用/JSON-RPC 分发）、`tests/test_mcp_sse.mojo`（SSE 传输、通知与 Sampling 双向）、`tests/test_mcp_client.mojo`（客户端全方法）、`tests/test_mcp_client_sse.mojo`（客户端 SSE 订阅流与采样应答），配套 `tests/mcp_mock_server.py` 模拟服务端。

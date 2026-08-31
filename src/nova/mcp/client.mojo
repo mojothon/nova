@@ -30,6 +30,9 @@ from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
+from flare.tcp import TcpStream
+from flare.http import HttpDownload
+
 from nova.http.client import HttpClient
 from nova.http.request import Request, Method
 from nova.http.headers import HeaderMap
@@ -51,6 +54,7 @@ from nova.mcp.types import (
     MCP_PROMPTS_LIST,
     MCP_PROMPTS_GET,
     MCP_PING,
+    MCP_SAMPLING_CREATE_MESSAGE,
 )
 
 
@@ -157,6 +161,169 @@ def _parse_input_schema(val: Value) raises -> ToolInputSchema:
     except:
         pass
     return schema^
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SSE notification subscription
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _split_base_url(url: String) raises -> Tuple[String, UInt16, String]:
+    """Split ``http://host[:port][/path]`` into ``(host, port, path)``.
+
+    Only cleartext ``http://`` endpoints are supported for the SSE
+    subscription transport (matches the flare ``HttpDownload`` path used
+    here).
+    """
+    var rest = url
+    if rest.startswith("http://"):
+        var scheme_stripped = rest
+        rest = String(scheme_stripped[byte = 7:])
+    elif rest.startswith("https://"):
+        raise Error(
+            "MCP SSE subscription currently requires cleartext http:// URLs"
+        )
+    var slash = rest.find("/")
+    var authority = rest
+    var path = "/"
+    if slash != -1:
+        var auth_src = rest
+        authority = String(auth_src[byte = 0:slash])
+        var path_src = rest
+        path = String(path_src[byte = slash:])
+    var host = authority
+    var port: UInt16 = 80
+    var colon = authority.find(":")
+    if colon != -1:
+        var host_src = authority
+        host = String(host_src[byte = 0:colon])
+        var port_src = authority
+        var port_str = String(port_src[byte = colon + 1:])
+        port = UInt16(Int(port_str))
+    return Tuple[String, UInt16, String](host, port, path)
+
+
+struct McpNotification(Movable, Copyable):
+    """One SSE frame received from the MCP server.
+
+    Notifications (``mcp_notify`` broadcasts) carry a method and no id;
+    server-initiated *requests* such as ``sampling/createMessage`` carry
+    an id and must be answered with :meth:`McpClient.reply_to_sampling`.
+    """
+
+    var method: String
+    var params: String
+    var is_request: Bool
+    var request_id: Int
+
+    def __init__(
+        out self,
+        method: String = "",
+        params: String = "{}",
+        is_request: Bool = False,
+        request_id: Int = -1,
+    ):
+        self.method = method
+        self.params = params
+        self.is_request = is_request
+        self.request_id = request_id
+
+
+def _parse_notification(frame: String) raises -> McpNotification:
+    """Parse an ``SSE data:`` frame payload into :class:`McpNotification`."""
+    var payload = ""
+    var lines = frame.split("\n")
+    for i in range(len(lines)):
+        var line = lines[i]
+        if line.startswith("data:"):
+            var p = String(line[byte = 5:])
+            if p.startswith(" "):
+                p = String(p[byte = 1:]).copy()
+            payload += p
+    if payload == "":
+        return McpNotification()
+    var val = loads(payload)
+    var method = ""
+    if _object_has(val, "method"):
+        method = val["method"].string_value()
+    var is_request = False
+    var request_id = -1
+    if _object_has(val, "id"):
+        is_request = True
+        var idv = val["id"]
+        if idv.is_int():
+            request_id = Int(idv.int_value())
+    var params = "{}"
+    if _object_has(val, "params"):
+        params = dumps(val["params"])
+    return McpNotification(
+        method=method,
+        params=params,
+        is_request=is_request,
+        request_id=request_id,
+    )
+
+
+struct McpNotificationStream(Movable):
+    """A persistent SSE subscription to one MCP server.
+
+    Created by :meth:`McpClient.open_notification_stream`.  Each
+    ``next()`` returns the next notification/request frame, or ``None``
+    when the receive window elapsed without new bytes (the stream stays
+    alive and the caller retries).  The underlying GET connection stays
+    open until ``close()`` or stream destruction.
+    """
+
+    var _done: Bool
+    var _buf: String
+    var _dl: HttpDownload[TcpStream]
+
+    def __init__(
+        out self,
+        var dl: HttpDownload[TcpStream],
+        done: Bool = False,
+        buf: String = "",
+    ):
+        self._done = done
+        self._buf = buf
+        self._dl = dl^
+
+    def next(mut self) raises -> Optional[McpNotification]:
+        """Return the next SSE frame, or ``None`` on receive timeout."""
+        while True:
+            var frame = self._extract_frame()
+            if frame != "":
+                var notif = _parse_notification(frame)
+                # Skip heartbeat / comment frames (": keep-alive") — they
+                # carry neither a method nor an id.
+                if notif.method == "" and notif.request_id == -1:
+                    continue
+                return Optional[McpNotification](notif^)
+            if self._done:
+                return Optional[McpNotification]()
+            try:
+                var chunk = self._dl.read_chunk()
+                if len(chunk) == 0:
+                    self._done = True
+                    continue
+                self._buf += String(unsafe_from_utf8=Span[UInt8, _](chunk))
+            except:
+                # Receive timeout — no bytes arrived yet; keep the stream.
+                return Optional[McpNotification]()
+
+    def close(mut self):
+        """Terminate the subscription.  Safe to call twice."""
+        self._done = True
+
+    def _extract_frame(mut self) -> String:
+        """Pop one complete ``\\n\\n``-terminated SSE frame from the buffer."""
+        var idx = self._buf.find("\n\n")
+        if idx == -1:
+            return ""
+        var frame = String(self._buf[byte = 0:idx])
+        var rest = String(self._buf[byte = idx + 2:])
+        self._buf = rest^
+        return frame^
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -515,6 +682,63 @@ struct McpClient(Movable, Copyable):
         """
         self._require_connected()
         return self._rpc(method, params_json)
+
+    # ── SSE notification subscription ──────────────────────────────────────
+
+    def open_notification_stream(
+        mut self, recv_timeout_ms: Int = 500
+    ) raises -> McpNotificationStream:
+        """Open a persistent SSE subscription to the MCP server.
+
+        Uses the ``MCP-Session-Id`` negotiated by ``connect()``, so the
+        stream receives server-initiated notifications (``mcp_notify``
+        broadcasts) and requests such as ``sampling/createMessage``.
+        Consume frames with :meth:`McpNotificationStream.next`; a
+        ``None`` return means "no data within the receive window" — the
+        stream stays alive and the caller retries.
+
+        Args:
+            recv_timeout_ms: Socket receive timeout per ``next()``.
+        """
+        self._require_connected()
+        var parts = _split_base_url(self.base_url)
+        var host = String(parts[0])
+        var port = UInt16(parts[1])
+        var path = String(parts[2])
+        var stream = TcpStream.connect(host, port, self.timeout_ms)
+        stream.set_recv_timeout(recv_timeout_ms)
+        var wire = "GET " + path + " HTTP/1.1\r\n"
+        wire += "Host: " + host + ":" + String(Int(port)) + "\r\n"
+        wire += "Accept: text/event-stream\r\n"
+        wire += "MCP-Protocol-Version: " + MCP_PROTO_VERSION + "\r\n"
+        if self.session_id != "":
+            wire += "MCP-Session-Id: " + self.session_id + "\r\n"
+        if self.bearer_token != "":
+            wire += "Authorization: Bearer " + self.bearer_token + "\r\n"
+        wire += "Connection: keep-alive\r\n"
+        wire += "\r\n"
+        stream.write_all(_str_to_bytes(wire))
+        var dl = HttpDownload[TcpStream](stream^)
+        if dl.status != 200:
+            raise Error(
+                "MCP SSE subscription rejected: HTTP " + String(dl.status)
+            )
+        return McpNotificationStream(dl^)
+
+    def reply_to_sampling(mut self, request_id: Int, result_json: String) raises:
+        """Answer a server-initiated ``sampling/createMessage`` request.
+
+        The server delivered the request over SSE (see
+        :meth:`open_notification_stream`); this POSTs the JSON-RPC
+        *response* back to the MCP endpoint so the server can collect it
+        via ``mcp_poll_sampling_result``.
+        """
+        self._require_connected()
+        var body = (
+            '{"jsonrpc":"2.0","id":' + String(request_id)
+            + ',"result":' + result_json + "}"
+        )
+        _ = self._post(body)
 
     # ── internal RPC machinery ─────────────────────────────────────────────
 

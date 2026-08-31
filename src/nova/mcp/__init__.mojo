@@ -70,6 +70,9 @@ from nova.mcp.server import (
     mcp_set_rate_limit,
     mcp_rate_limit_reset,
     mcp_mount,
+    mcp_notify,
+    mcp_request_sampling,
+    mcp_poll_sampling_result,
 )
 
 # nova.mcp.oauth is safe to re-export since ``nova.app`` no longer imports
@@ -95,4 +98,6 @@ from nova.mcp.resources import (
 
 from nova.mcp.client import (
     McpClient,
+    McpNotification,
+    McpNotificationStream,
 )

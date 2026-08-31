@@ -205,6 +205,7 @@ comptime MCP_RESOURCES_TEMPLATES_LIST = "resources/templates/list"
 comptime MCP_PROMPTS_LIST = "prompts/list"
 comptime MCP_PROMPTS_GET = "prompts/get"
 comptime MCP_PING = "ping"
+comptime MCP_SAMPLING_CREATE_MESSAGE = "sampling/createMessage"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -234,6 +235,7 @@ struct McpServerCapabilities(Movable, Copyable):
     var has_resources: Bool
     var has_prompts: Bool
     var has_logging: Bool
+    var has_sampling: Bool
 
     def __init__(
         out self,
@@ -241,11 +243,13 @@ struct McpServerCapabilities(Movable, Copyable):
         resources: Bool = False,
         prompts: Bool = False,
         logging: Bool = False,
+        sampling: Bool = False,
     ):
         self.has_tools = tools
         self.has_resources = resources
         self.has_prompts = prompts
         self.has_logging = logging
+        self.has_sampling = sampling
 
     def to_value(self) raises -> Value:
         var caps = _new_object()
@@ -257,6 +261,8 @@ struct McpServerCapabilities(Movable, Copyable):
             caps.set("prompts", _new_object())
         if self.has_logging:
             caps.set("logging", _new_object())
+        if self.has_sampling:
+            caps.set("sampling", _new_object())
         return caps^
 
 
@@ -550,7 +556,9 @@ def _bool_str(b: Bool) -> String:
 
 
 def mcp_set_server_info(name: String, version: String, has_tools: Bool,
-                        has_resources: Bool, has_prompts: Bool) raises:
+                        has_resources: Bool, has_prompts: Bool,
+                        has_sampling: Bool = False,
+                        has_logging: Bool = False) raises:
     var store = _mcp_store()
     var info = Python.dict()
     var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
@@ -559,6 +567,8 @@ def mcp_set_server_info(name: String, version: String, has_tools: Bool,
     _set(info, PythonObject("has_tools"), PythonObject(_bool_str(has_tools)))
     _set(info, PythonObject("has_resources"), PythonObject(_bool_str(has_resources)))
     _set(info, PythonObject("has_prompts"), PythonObject(_bool_str(has_prompts)))
+    _set(info, PythonObject("has_sampling"), PythonObject(_bool_str(has_sampling)))
+    _set(info, PythonObject("has_logging"), PythonObject(_bool_str(has_logging)))
     _set(store, PythonObject("server_info"), info)
 
 

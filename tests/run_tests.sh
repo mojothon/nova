@@ -1458,6 +1458,40 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 71. A2A cross-process e2e (real Nova server + A2AClient over HTTP)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 71. A2A cross-process e2e (real Nova server on 18090) ---"
+
+# Kill any stale e2e server from a previous (aborted) run.
+pkill -f /tmp/nova_a2a_e2e_app 2>/dev/null || true
+
+if pixi run mojo build -I src "$SCRIPT_DIR/nova_a2a_app.mojo" \
+    -o /tmp/nova_a2a_e2e_app 2>&1; then
+    PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
+    LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+    CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
+        /tmp/nova_a2a_e2e_app > /tmp/nova_a2a_e2e_server.log 2>&1 &
+    SERVER_PID=$!
+
+    if pixi run mojo run -I src "$SCRIPT_DIR/test_a2a_e2e.mojo" 2>&1 \
+        | tee /tmp/nova_a2a_e2e_test.log; then
+        log_pass "a2a cross-process e2e (card/tasks/message/stream/404)"
+    else
+        log_fail "a2a cross-process e2e"
+        cat /tmp/nova_a2a_e2e_server.log
+        cat /tmp/nova_a2a_e2e_test.log
+    fi
+
+    kill $SERVER_PID 2>/dev/null || true
+    wait $SERVER_PID 2>/dev/null
+    rm -f /tmp/nova_a2a_e2e_app /tmp/nova_a2a_e2e_test.log
+else
+    log_fail "a2a e2e server build"
+    exit 3
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

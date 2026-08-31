@@ -68,7 +68,7 @@ from nova.mcp.types import (
     MCP_TOOLS_LIST, MCP_TOOLS_CALL,
     MCP_RESOURCES_LIST, MCP_RESOURCES_READ,
     MCP_PROMPTS_LIST, MCP_PROMPTS_GET,
-    MCP_PING,
+    MCP_PING, MCP_SAMPLING_CREATE_MESSAGE,
 )
 
 
@@ -172,6 +172,8 @@ def mcp_init_server(var server: McpServer) raises:
         has_tools=server.capabilities.has_tools,
         has_resources=server.capabilities.has_resources,
         has_prompts=server.capabilities.has_prompts,
+        has_sampling=server.capabilities.has_sampling,
+        has_logging=server.capabilities.has_logging,
     )
 
     var tools_arr = _new_array()
@@ -464,6 +466,14 @@ def mcp_notify(method: String, params: String = "{}") raises:
     var full = "data: " + (
         '{"jsonrpc":"2.0","method":"' + method + '","params":' + params + "}"
     ) + "\n\n"
+    _broadcast_frame(full)
+
+
+def _broadcast_frame(full: String) raises:
+    """Append a pre-formatted SSE frame to every live subscriber's queue.
+
+    Subscribers marked ``closed`` are pruned lazily from the pool.
+    """
     var subs = _mcp_subscribers()
     # Prune closed subscribers (iterate a copy, mutate in place).
     Python.evaluate(
@@ -473,6 +483,138 @@ def mcp_notify(method: String, params: String = "{}") raises:
     Python.evaluate(
         "lambda l, f: [s['queue'].append(f) for s in l]"
     )(subs, PythonObject(full))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Sampling: server-initiated LLM sampling requests (2024-11-05)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def mcp_request_sampling(
+    messages_json: String,
+    max_tokens: Int,
+    system_prompt: String = "",
+    temperature: Float64 = 1.0,
+    stop_sequences: String = "[]",
+) raises -> Int:
+    """Issue a server-initiated ``sampling/createMessage`` request.
+
+    The server broadcasts a JSON-RPC *request* (with an id) over the SSE
+    subscriber pool; a connected client answers it by POSTing a JSON-RPC
+    *response* with the same id back to the MCP endpoint.  This call is
+    non-blocking — poll for the answer with
+    :func:`mcp_poll_sampling_result`.
+
+    Args:
+        messages_json: JSON array of ``CreateMessageRequest`` messages.
+        max_tokens: Maximum tokens for the sampled completion.
+        system_prompt: Optional system prompt.
+        temperature: Sampling temperature (default 1.0).
+        stop_sequences: Optional JSON array of stop strings.
+
+    Returns:
+        The request id used to poll for the result.
+    """
+    var store = _mcp_store()
+    var next_id = Int(
+        py=Python.evaluate("lambda d: int(d.get('sampling_next_id', 0))")(store)
+    ) + 1
+    Python.evaluate(
+        "lambda d, n: d.__setitem__('sampling_next_id', n)"
+    )(store, PythonObject(next_id))
+    Python.evaluate("lambda d: d.setdefault('sampling_results', {})")(store)
+
+    var params = _new_object()
+    params.set("messages", loads(messages_json))
+    params.set("maxTokens", Value(max_tokens))
+    if system_prompt != "":
+        params.set("systemPrompt", Value(system_prompt))
+    if temperature != 1.0:
+        params.set("temperature", Value(temperature))
+    if stop_sequences != "[]":
+        params.set("stopSequences", loads(stop_sequences))
+    var params_json = dumps(params)
+
+    var full = (
+        "data: " + '{"jsonrpc":"2.0","id":' + String(next_id)
+        + ',"method":"' + MCP_SAMPLING_CREATE_MESSAGE
+        + '","params":' + params_json + "}\n\n"
+    )
+    _broadcast_frame(full)
+    return next_id
+
+
+def mcp_poll_sampling_result(request_id: Int) raises -> Optional[String]:
+    """Return (and consume) the result of a prior sampling request.
+
+    Returns ``None`` while the client has not yet answered; the caller
+    retries at its own cadence.
+    """
+    var store = _mcp_store()
+    var results = Python.evaluate("lambda d: d.setdefault('sampling_results', {})")(store)
+    var has = Python.evaluate(
+        "lambda r, k: int(k in r)"
+    )(results, PythonObject(request_id))
+    if Int(py=has) == 0:
+        return Optional[String]()
+    var val = String(
+        Python.evaluate("lambda r, k: r.pop(k)")(results, PythonObject(request_id))
+    )
+    return Optional[String](val^)
+
+
+def _try_handle_response_frame(body_text: String) raises -> Bool:
+    """Store a JSON-RPC response frame as a sampling result.
+
+    Response frames carry an id but no method; they arrive on the POST
+    endpoint when a client answers a server-initiated request such as
+    ``sampling/createMessage``.  The result is deposited into
+    ``sampling_results[id]`` for :func:`mcp_poll_sampling_result`.
+    """
+    var parsed: Value
+    try:
+        parsed = loads(body_text)
+    except:
+        return False
+    if not parsed.is_object():
+        return False
+    var has_method = True
+    try:
+        _ = parsed["method"]
+    except:
+        has_method = False
+    if has_method:
+        return False
+    var has_id = False
+    var rid: Int = 0
+    try:
+        var idv = parsed["id"]
+        if idv.is_int():
+            rid = Int(idv.int_value())
+            has_id = True
+    except:
+        pass
+    if not has_id:
+        return False
+    var result_json = "{}"
+    var is_error = False
+    try:
+        var rv = parsed["result"]
+        result_json = dumps(rv)
+    except:
+        is_error = True
+    if is_error:
+        try:
+            var ev = parsed["error"]
+            result_json = '{"error":' + dumps(ev) + "}"
+        except:
+            pass
+    var store = _mcp_store()
+    var results = Python.evaluate("lambda d: d.setdefault('sampling_results', {})")(store)
+    Python.evaluate(
+        "lambda r, k, v: r.__setitem__(k, v)"
+    )(results, PythonObject(rid), PythonObject(result_json))
+    return True
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -487,6 +629,12 @@ def _dispatch_json_rpc(req: NovaRequest) raises -> Response:
     if body_text == "":
         var err = JsonRpcErrorResponse.internal_error(0)
         return nova_json(err.to_json(), 400)
+
+    # A JSON-RPC response frame (e.g. a client's answer to a server-initiated
+    # ``sampling/createMessage`` request) has an id but no method.  Route it
+    # before request parsing, which requires a method.
+    if _try_handle_response_frame(body_text):
+        return nova_json("", status=202)
 
     var maybe_req = JsonRpcRequest.parse(body_text)
     if not maybe_req:
@@ -571,6 +719,16 @@ def _handle_initialize() raises -> Value:
     var has_prompts = String(Python.evaluate("lambda d: d['has_prompts']")(info_dict))
     if has_prompts == "True":
         caps.set("prompts", _new_object())
+    var has_logging = String(
+        Python.evaluate("lambda d: d.get('has_logging', 'False')")(info_dict)
+    )
+    if has_logging == "True":
+        caps.set("logging", _new_object())
+    var has_sampling = String(
+        Python.evaluate("lambda d: d.get('has_sampling', 'False')")(info_dict)
+    )
+    if has_sampling == "True":
+        caps.set("sampling", _new_object())
     result.set("capabilities", caps)
 
     return result^

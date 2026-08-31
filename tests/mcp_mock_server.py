@@ -61,6 +61,67 @@ def _leave():
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def do_GET(self):
+        """Streamable-HTTP SSE subscription endpoint for client SSE tests.
+
+        ``GET /mcp`` (with ``MCP-Session-Id``) returns a ``text/event-stream``
+        body: a hello frame, then ``notify`` notification frames.  Query
+        params:
+
+        - ``mode=short`` (default): close the connection after the frames
+          (close-delimited body — exercises client EOF handling)
+        - ``mode=long``: keep the connection open, emitting ``: keep-alive``
+          heartbeats until the client disconnects (exercises client receive
+          timeouts)
+        - ``notify=N``: number of notification frames (default 2)
+        """
+        path = self.path.split("?", 1)[0]
+        if path != "/mcp":
+            self.send_error(404)
+            return
+        if self.headers.get("MCP-Session-Id") != _SESSION:
+            self._send_json(
+                {"jsonrpc": "2.0", "id": None,
+                 "error": {"code": -32000,
+                           "message": "Missing MCP-Session-Id header"}},
+                status=400,
+            )
+            return
+        query = {}
+        if "?" in self.path:
+            for part in self.path.split("?", 1)[1].split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    query[k] = v
+        mode = query.get("mode", "short")
+        n = int(query.get("notify", "2") or 2)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("MCP-Session-Id", _SESSION)
+        self.end_headers()
+        try:
+            self._write_sse("notifications/hello", {"text": "connected"})
+            for i in range(n):
+                self._write_sse(
+                    "notifications/message",
+                    {"level": "info", "data": "sse-notify-%d" % i},
+                )
+            self.wfile.flush()
+            if mode == "long":
+                while True:
+                    time.sleep(0.2)
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _write_sse(self, method, params):
+        payload = {"jsonrpc": "2.0", "method": method, "params": params}
+        self.wfile.write(
+            ("data: " + json.dumps(payload) + "\n\n").encode("utf-8")
+        )
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length).decode("utf-8")
@@ -166,9 +227,9 @@ class _Handler(BaseHTTPRequestHandler):
             return {"maxConcurrent": _MAX_CONCURRENT}
         return _ERR
 
-    def _send_json(self, obj):
+    def _send_json(self, obj, status=200):
         body = json.dumps(obj).encode("utf-8")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("MCP-Session-Id", _SESSION)
         self.send_header("Content-Length", str(len(body)))
