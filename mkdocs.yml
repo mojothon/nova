@@ -42,7 +42,7 @@ nav:
   - 首页: index.md
   - 快速入门:
     - 安装与起步: getting-started.md
-    - 教程: 代办事项 API: tutorial.md
+    - "教程: 代办事项 API": tutorial.md
   - 核心功能:
     - 路由系统: routing.md
     - 请求处理: requests.md
@@ -64,8 +64,13 @@ nav:
     - Redis 集成: redis.md
     - DevTools 自省: devtools.md
     - GraphQL over HTTP: graphql_http.md
+    - CLI 与热重载: dev.md
   - 可观测性: observability.md
-  - AI Agent 栈: ai-stack.md
+  - AI Agent 栈:
+    - AI 栈概览: ai-stack.md
+    - MCP 服务: mcp.md
+    - A2A 代理协议: a2a.md
+    - LLM Provider: llm.md
   - 数据库 ORM:
     - ORM 概述: orm.md
     - 查询构建器: orm-query.md

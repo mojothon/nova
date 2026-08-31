@@ -1,0 +1,82 @@
+# A2A 代理协议（`nova.a2a`）
+
+Agent-to-Agent (A2A) 协议实现：基于 AgentCard / Task / Skill 三件套的跨 Agent 协作，支持同步调用与 SSE 流式任务更新，任务带 SQLite 持久化。
+
+## 快速开始（Agent 端）
+
+```mojo
+from nova import Nova
+from nova.a2a import A2AAgent, Skill
+
+var app = Nova()
+
+# 声明 Agent：name + 对外 url（AgentCard 会暴露给对端）
+var agent = A2AAgent("assistant", "http://localhost:8000/a2a")
+
+# 注册技能：入参/出参为 JSON schema 字符串
+var skill = Skill(
+    name="web_search",
+    description="Search the web",
+    input_schema='{"type": "object", "properties": {"q": {"type": "string"}}}',
+    output_schema='{"type": "object"}',
+)
+agent.add_skill(skill)
+
+# 订阅任务事件：任务被创建/更新时回调
+agent.on_event("task", fn(event) raises:
+    print("task event:", event)
+)
+
+# 挂载 /a2a 端点：POST（任务管理）+ GET（SSE 流）
+agent.mount(mut app, "/a2a")
+```
+
+`A2AAgent(name, url, description="", db_path="")`：`url` 是本 Agent 对外可达地址，写入 AgentCard；`db_path` 非空时任务写入 SQLite（默认 `:memory:`）。
+
+## 快速开始（客户端）
+
+```mojo
+from nova.a2a import A2AClient
+
+var client = A2AClient("http://127.0.0.1:8000/a2a")
+
+var card = client.fetch_card()          # AgentCard（name/url/skills）
+var task = client.create_task("Summarize the meeting")  # 创建任务
+# 追加消息（多轮对话）：
+var reply = client.send_message(task.id, "Focus on action items")
+
+# 轮询状态直至 completed / failed
+var status = client.get_task_status(task.id)
+print(task.id, status)
+```
+
+## Agent 端 API
+
+| 方法 | 说明 |
+|------|------|
+| `add_skill(skill)` | 注册技能 |
+| `create_task(input)` | 创建任务（状态 submitted） |
+| `update_task_status(task_id, status, status_msg="")` | 更新任务状态 |
+| `get_task(task_id)` / `get_task_status(task_id)` | 查询任务 / 状态 |
+| `list_tasks()` / `delete_task(task_id)` / `clear_tasks()` | 枚举 / 删除任务 |
+| `cancel_task(task_id)` | 取消任务 |
+| `add_artifact(task_id, artifact)` | 向任务追加产物 |
+| `on_event(kind, handler)` | 订阅事件（task / skill），handler 为 Python 函数 |
+| `execute_skill(skill_name, arguments)` | 手动执行技能 |
+| `get_context()` / `set_context(dict)` / `clear_context()` | Agent 级共享上下文 |
+| `load_persisted_tasks()` / `persisted_count` | SQLite 持久化恢复 / 计数 |
+| `mount(mut app, path="/a2a")` | 挂载路由（POST 任务管理 + GET SSE 流） |
+
+挂载后端点行为：`GET /a2a/card` 返回 AgentCard；`POST /a2a/tasks` 创建任务；`GET /a2a/tasks/{id}` 查询；`POST /a2a/tasks/{id}/messages` 追加消息；`PATCH /a2a/tasks/{id}` 更新状态；`GET /a2a/tasks/{id}/events` 订阅 SSE 事件流（含 Last-Event-ID 续传）。
+
+## 任务生命周期
+
+`TaskStatus` 状态机：`submitted → working → completed | failed | cancelled | rejected | input_required | auth_required`。`input_required` 表示需要对端补充输入，客户端可再 `send_message` 继续推进。`Task` 携带 `id` / `status` / `history`（消息列表）/ `artifacts`（产物）。
+
+## 底层挂载
+
+`nova.a2a.http` 的 `a2a_mount(agent_py, mut app, path)` 提供底层挂载入口；`AgentCard(name, url)` 可独立构造。`A2A_PROTOCOL_VERSION` 常量标识协议版本。
+
+## 测试
+
+`tests/test_a2a.mojo`（Agent 生命周期与技能执行）、`tests/test_a2a_client.mojo`（客户端全方法）、`tests/test_a2a_http.mojo`（HTTP 端点行为），配套 `tests/a2a_mock_server.py` 模拟对端。

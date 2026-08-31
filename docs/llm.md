@@ -1,0 +1,102 @@
+# LLM Provider（`nova.llm`）
+
+统一的多厂商 LLM 接入层：单一 `ChatRequest → ChatResponse` 抽象、流式 SSE、结构化输出、成本台账、多 Provider 回退，以及基于 MAX Engine 的本地推理。
+
+## 快速开始
+
+```mojo
+from nova.llm import OpenAIProvider, chat_simple, ChatRequest, Message
+
+# api_key 缺省时自动读取 OPENAI_API_KEY 环境变量
+var provider = OpenAIProvider()
+var reply = chat_simple(provider, "Hello!", system_prompt="You are terse.")
+print(reply.content)
+```
+
+## 核心类型
+
+| 类型 | 说明 |
+|------|------|
+| `Message` | 对话消息，`Message.system(text)` / `Message.user(text)` / `Message.assistant(text)` 构造，可带 `tool_calls` |
+| `ChatRequest(model, messages, temperature, max_tokens, stream, tools, response_format)` | 一次请求；`stream=True` 时用 `chat_stream` |
+| `ChatResponse(content, model, finish_reason, prompt_tokens, completion_tokens, tool_calls)` | 一次回复，含 token 用量 |
+| `StreamChunk(content, delta, finish_reason)` | 流式增量块 |
+
+## Provider
+
+### OpenAIProvider
+
+`OpenAIProvider(api_key="", base_url="https://api.openai.com/v1", default_model="gpt-4o", timeout_ms=60_000)`。方法：`chat(request)` 同步；`chat_stream(request)` 返回 `List[StreamChunk]`；`chat_to_sse(chat_id, request)` 把回复编码为 SSE 事件（含 `[DONE]`）；`chat_to_sse_stream(chat_id, request)` 流式 SSE。
+
+### AnthropicProvider
+
+`AnthropicProvider(api_key="", base_url="https://api.anthropic.com", default_model="claude-sonnet-4", api_version="2023-06-01", timeout_ms=60_000)`。方法同上，自动做 OpenAI → Anthropic 消息映射。
+
+### OpenAICompatProvider 与厂商工厂
+
+兼容 OpenAI 协议的服务（DeepSeek、通义千问、Gemini、Ollama 等）用 `OpenAICompatProvider(base_url, api_key="", default_model="")`，只需换 `base_url`。预置工厂：
+
+| 工厂 | 指向 |
+|------|------|
+| `deepseek_provider(api_key="")` | `https://api.deepseek.com/v1`，默认 `deepseek-chat` |
+| `qwen_provider(api_key="")` | `https://dashscope.aliyuncs.com/compatible-mode/v1`，默认 `qwen-plus` |
+| `gemini_provider(api_key="")` | Gemini REST 端点，默认 `gemini-2.0-flash` |
+| `mistral_provider(api_key="")` | `https://api.mistral.ai/v1`，默认 `mistral-large-latest` |
+| `ollama_provider(base_url="http://localhost:11434/v1")` | 本地 Ollama |
+
+### 便捷函数
+
+`chat_simple(provider, user_message, system_prompt="You are a helpful assistant.", model="")` 与 `chat_simple_stream(...)` 单发文本；`estimate_tokens(text)` / `estimate_request_tokens(messages)` 按 4 字符/token 估算用量。
+
+## 结构化输出
+
+```mojo
+from nova.llm import JsonSchema, chat_structured
+
+var schema = JsonSchema("summary", "Summarize the text")
+schema.add_property("title", "string", "Short title")
+schema.add_property("points", "array", "Key points")
+
+# 让模型输出符合 schema 的 JSON，自动自纠正非法 JSON
+var result = chat_structured[MyStruct](provider, schema, text)
+print(result.value)   # 解析后的 struct
+```
+
+`chat_structured[T]` 通过 JSON schema 约束输出、解析为 Mojo struct，并在解析失败时自动附加修正提示重试一次。`StructuredResult` 携带 `value` 与 `raw`。
+
+## 成本统计
+
+```mojo
+from nova.llm import CostLedger
+
+var ledger = CostLedger()
+var entry = ledger.record(model="gpt-4o", prompt_tokens=120, completion_tokens=40)
+print(ledger.total_cost, ledger.call_count)
+```
+
+`CostLedger.record(...)` 依据内置 `ModelPricing` 表（`default_pricing(model)`）计算成本并返回 `CostEntry`；`total_cost` / `total_prompt_tokens` / `total_completion_tokens` / `call_count` / `summary` 提供聚合视图。Provider 每次 `chat` 自动记账，可经 `ledger` 字段读取。
+
+## 回退与本地推理
+
+`FallbackProvider[P0, P1](primary, backup)` 实现多 Provider 回退：主 Provider 抛错时自动切换备用（两者都实现 `ChatProvider` / `Fallbackable`）。
+
+```mojo
+from nova.llm import (
+    FallbackProvider, OpenAIProvider, AnthropicProvider,
+    MaxEngineProvider, ChatRequest, Message,
+)
+
+var p0 = OpenAIProvider()
+var p1 = AnthropicProvider()
+var fb = FallbackProvider[OpenAIProvider, AnthropicProvider](p0, p1)
+
+var req = ChatRequest(model="claude-sonnet-4",
+    messages=List[Message](Message.user("hi")), stream=False)
+print(fb.chat(req).content)
+```
+
+`MaxEngineProvider(model_path, quantization_encoding="float32", task="text_generation")` 提供进程内本地推理：`model_path` 为本地模型目录或 HF id，CPU 起跑用 `"float32"` 权重转换，GPU 可用 `"int4"` / `"float16"`。所有 Provider 共享进程级模型单例。
+
+## 测试
+
+`tests/test_llm_provider.mojo`（OpenAI 路径与 token 统计）、`tests/test_llm_anthropic.mojo`（消息映射）、`tests/test_llm_openai_e2e.mojo`（端到端）、`tests/test_llm_extra.mojo`（成本/回退/结构化）、`tests/test_llm_structured.mojo`（schema 输出），配套 `tests/llm_mock_server.py`。
