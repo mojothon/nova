@@ -3,6 +3,15 @@
 本清单由 `scripts/gen_sbom.sh` 从 `pixi.lock`(lock v7)自动生成,共 85 个依赖包。
 依赖的精确版本与构建均锁定于 `pixi.lock`;CVE 审计以本清单 + 上游 channel 公告为准。
 
+## CVE 审计流程
+
+依赖安全审计以本清单与 `pixi.lock` 为唯一事实来源,按以下入口、节奏与策略执行:
+
+- **审计入口**:①本清单——`scripts/gen_sbom.sh` 重新生成(`bash scripts/gen_sbom.sh > DEPENDENCIES.md`),核对表格头部依赖总数与新增/移除项;②上游 channel 安全公告——conda-forge 公告、MAX/Modular 公告、mojo-force 频道自产包(nova/flare/json,由仓库安全流程覆盖,见 `SECURITY.md`);③OSV 批量查询(`osv.dev`,按包名与锁定版本检索公开 CVE)。
+- **审计节奏**:每次版本发布前必查;上游出现与本清单锁定版本相关的 CVE 公告时即时响应;无事件时至少每月例行一次(与 `docs/support.md` 安全更新承诺对齐)。
+- **升级策略**:优先在锁定区间内升级受影响包至修复版(`pixi.toml` 定义区间,`pixi install` 更新 `pixi.lock`);升级后必须通过全量测试(`pixi run test`,79 节)与零警告门禁方可合入;无法升级的受影响包按 `SECURITY.md` 流程评估缓解措施并留档。
+- **审计记录**:每次审计的结论(时间/涉及包/CVE/处置)登记于 CHANGELOG 对应版本条目,随发布对外可见。
+
 | 包 | 版本 | build | 类型 | channel |
 |---|---|---|---|---|
 | _openmp_mutex | 4.5 | 20_gnu | conda | conda-forge |

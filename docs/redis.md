@@ -27,16 +27,40 @@ from nova.tasks import TaskBroker, QueueWorker, TaskMessage
 
 # 生产者
 var broker = TaskBroker.connect("127.0.0.1", 6379)
-broker.enqueue("emails", {"to": "a@b.c", "subject": "hi"})
+broker.enqueue("emails", '{"to": "a@b.c", "subject": "hi"}')
 
-# 消费者
-var worker = QueueWorker(broker, "emails")
+# 消费者（broker 转移给 worker；如需继续入队,请先完成 enqueue）
+var worker = QueueWorker(broker^, "emails")
 worker.run_forever(lambda msg: send_email(msg.payload))
 ```
 
 - 失败自动重试：handler 返回 `False`（或抛错）→ `attempts+1` 重新入队；达 `max_attempts` 自动转入 `<queue>:dlq` 死信队列。
 - 运维 API：`pending(queue)` / `dlq_size(queue)` / `peek_dlq(queue)` / `flush(queue)`。
 - `run_forever` 支持堆上 atomic stop 标志优雅停止；`process_once` 单步消费便于测试。
+
+## 任务执行历史与状态查询（`TaskHistory`）
+
+`TaskHistory` 与 `TaskBroker` 共享同一 Redis，为每条任务持久化执行记录（queue / payload / status / attempts / created·started·finished 时间戳 / 时长 / 错误 / worker），并维护全局最新优先索引与按状态索引——全部复用 `RedisClient` 既有命令（SET / GET / LPUSH / LREM / LRANGE / LLEN / KEYS），零 RESP 扩展，键统一 `nova:tasks:history:*` 前缀。`QueueWorker` 传入 `history` 后自动记录 running → succeeded / failed：
+
+```mojo
+from nova.tasks import (
+    TaskBroker, QueueWorker, TaskHistory,
+    TASK_STATUS_FAILED,
+)
+
+var history = TaskHistory.connect("127.0.0.1", 6379)
+var worker = QueueWorker(broker^, "mailer", history^)  # 自动记录生命周期
+worker.run_forever("emails", send_email)
+
+# 查询：按状态 / 队列过滤,新→旧分页
+var failed = history.query(status=TASK_STATUS_FAILED, limit=20)
+var n = history.count(status=TASK_STATUS_FAILED)
+var rec = history.get("task-123")  # Optional[TaskRecord]
+```
+
+- 生命周期写入：`record` / `record_started` / `record_succeeded` / `record_failed`；`duration_ms` 未显式给出时按 started_at / finished_at 自动推导。
+- 查询：`get(task_id)` 单条；`query(status=…, queue=…, limit=…, offset=…)` 新→旧分页；`count(status=…, queue=…)`；`clear()` 清空（维护）。
+- 状态常量：`TASK_STATUS_PENDING / RUNNING / SUCCEEDED / FAILED`；`record` 亦接受自定义状态字符串。
 
 ## 分布式响应缓存（`RedisResponseCache`）
 

@@ -30,12 +30,12 @@ Nova 的发布渠道形态：
 
 ## 发布就绪检查清单
 
-- [ ] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目。
-- [ ] 全量测试通过：`pixi run test`（71 sections / 79 passed；外部依赖测试优雅 SKIP 不影响发布）。
-- [ ] 零警告门禁：`mojo build -I src src/main.mojo -o nova -Xlinker -L<env>/lib -Xlinker -lpython3.14` 编译无警告，src + tests lint 为 0。（HTTP/3 GIL 规避自 0.11.1 起要求链接 libpython。）
-- [ ] 新功能文档已注册到 `mkdocs.yml` 导航。
-- [ ] README 徽章 / 版本段与 `VERSION` 一致。
-- [ ] `docs/release.md` 中本次版本说明草案已归档为正式 release notes。
+- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（0.12.0 归档完成）。
+- [x] 全量测试通过：`pixi run test`（**84 passed / 0 failed / 0 skipped**，2026-08-31 实测；外部依赖测试优雅 SKIP 不影响发布）。
+- [x] 零警告门禁：`mojo build -I src src/main.mojo -o nova -Xlinker -L<env>/lib -Xlinker -lpython3.14` 编译无警告，src + tests lint 为 0。（HTTP/3 GIL 规避自 0.11.1 起要求链接 libpython。）
+- [x] 新功能文档已注册到 `mkdocs.yml` 导航（i18n.md、plans/strategy-v1.md）。
+- [x] README 徽章 / 版本段与 `VERSION` 一致（0.12.0）。
+- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.12.0 段）。
 
 ## 发布流程
 
@@ -50,6 +50,21 @@ Nova 的发布渠道形态：
 ## 回滚策略
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 0.12.0 Release Notes（归档）
+
+**2026-08-31 发布 0.12.0**——内核轨四项收官（任务历史 + i18n + trace 采样 + 迁移增强）。
+
+本次发布把内核轨排期的四项能力一次交付：任务执行历史持久化与状态查询 API（`nova.tasks.history`，Redis-backed，复用既有 TaskBroker/RedisClient）、i18n / 国际化管线（`nova.i18n` opt-in 独立包，沿用 `nova.session` 独立包 + 按需 import 模式）、trace 采样策略配置（`nova.observability.sampler`，对齐 OTel `AlwaysOnSampler` / `AlwaysOffSampler` / `TraceIdRatioBasedSampler`）、数据库迁移工具增强（`nova.orm.migration_scripts`，autogenerate 可逆迁移 + versions 目录组织，对标 Alembic）。
+
+流程：
+
+- 全量测试 **84 passed / 0 failed / 0 skipped**（含新增节 74 trace 采样与节 75 迁移脚本）；零警告门禁 PASS（`mojo precompile nova` 零警告、src + tests lint 为 0、`mojo build -I src src/main.mojo` 无警告）。`nova-0.12.0-hb0f4dca_0` 已打包上传 mojo-force（2026-09-01），干净环境 `pixi add nova` + 冒烟测试通过（`nova smoke test: ok`）。
+- 文档同步：`docs/orm.md` 迁移章节重写（替换不存在的旧 API 示例，新增「自动生成」「迁移文件组织」两小节）；`docs/version.md` / `docs/support.md` 路线图内核轨四项转正；README 徽章与分发声明随 `VERSION` 同步。
+
+兼容性：
+
+- 纯新增，无破坏性变更（无 Breaking Changes 块）；`TaskMessage` 从 `nova.tasks.broker` 下沉至 `nova.tasks.types` 但原导入路径保持向后兼容；0.11.1 起要求构建 H3 应用时链接 libpython 的约定延续。
 
 ## 0.11.1 Release Notes（归档）
 

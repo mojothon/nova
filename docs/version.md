@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**0.11.1**（2026-08-31）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**0.12.0**（2026-08-31）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **0.12.0** | 2026-08-31 | 内核轨四项收官：任务执行历史持久化（`nova.tasks.history`，Redis-backed + 状态查询 API）、i18n 管线（`nova.i18n` opt-in 独立包，locale 协商 + 模板本地化）、trace 采样策略配置（`nova.observability.sampler`，对齐 OTel 三采样器）、数据库迁移工具增强（`nova.orm.migration_scripts`，autogenerate 可逆迁移 + versions 目录组织，对齐 Alembic）；纯新增无破坏性变更 |
 | **0.11.1** | 2026-08-31 | HTTP/3 GIL 修复：H3 pthread 请求处理期间 `PyGILState_Ensure/Release`（CPython 3.14 freelist 崩溃），构建须 `-Xlinker -lpython3.14`；全量测试 79 passed / 0 failed |
 | **0.11.0** | 2026-08-31 | AI Agent 栈补齐（MCP Sampling / McpClient SSE 通知订阅 / A2A 跨进程 e2e / 标准发现端点 / 提示词方法）+ 服务端会话（`nova.session`，签名 Cookie + memory/Redis 双后端）+ 支持政策与 SBOM |
 | **0.10.0** | 2026-08-28 | 生产加固四件套（可信代理 / 请求体默认 10 MiB / nosniff 安全默认 / 优雅关闭排空）、架构债务 #1-#6 清理、评价报告建议 #6/#7 |

@@ -63,6 +63,36 @@ health_register("database", db_ok)
 
 `nova.observability.trace`：`TraceContext` / `TraceState` / `TraceStateEntry`；`trace_parse_traceparent` / `trace_build_traceparent` / `trace_parse_tracestate` / `trace_build_tracestate`；span 生命周期 `trace_span_start` / `trace_span_end`；导出 `trace_export_ndjson` / `trace_reset`。`TraceMiddleware` 自动解析并透传 W3C `traceparent` + `tracestate` 请求头。
 
+### Trace 采样策略
+
+`nova.observability.sampler.TraceSampler` 提供零 SDK 采样策略，对齐 OpenTelemetry 的 `AlwaysOnSampler` / `AlwaysOffSampler` / `TraceIdRatioBasedSampler`：
+
+```mojo
+from nova.observability import TraceMiddleware, TraceSampler
+from nova.observability.sampler import sampler_from_env
+
+# 记录约 25% 的请求
+var tm = TraceMiddleware(
+    service_name="payments",
+    sampler=TraceSampler("ratio", 0.25),
+)
+app.add_middleware(tm.install())
+
+# 或从环境变量读取（NOVA_TRACE_SAMPLER / NOVA_TRACE_SAMPLER_ARG）
+var tm2 = TraceMiddleware(sampler=sampler_from_env())
+```
+
+策略语义：
+
+- `always`（默认）记录每个请求；`never` 全部丢弃；`ratio` 按 trace id 高 8 字节确定性采样——同 trace 在各服务得到一致决策，且相同 trace id 多次判定结果稳定。
+- 携带有效入站 `traceparent` 的请求继承父决策：父已采样则强制采样（保持 trace 完整），父未采样不再补采。
+- 未采样请求不记录 HTTP root span，但仍注入 `sampled=0` 的 `traceparent`（保留原 trace id）并回显 `tracestate`，下游可见该段未采样。
+
+环境变量：
+
+- `NOVA_TRACE_SAMPLER`（`always` / `never` / `ratio`，默认 `always`）
+- `NOVA_TRACE_SAMPLER_ARG`（`ratio` 策略的采样率 `0.0`–`1.0`，默认 `1.0`）
+
 ## OTLP/HTTP 导出（零 SDK）
 
 `nova.observability.otlp` 将内存 span store 序列化为标准 OTLP/HTTP+JSON `ExportTraceServiceRequest`，发送到任意标准 collector（OpenTelemetry Collector / Grafana Tempo / Jaeger v2）。依赖仅 Python 标准库（base64 / json / urllib）。

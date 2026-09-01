@@ -13,12 +13,27 @@
 
 | 项目 | 值 |
 | :--- | :--- |
-| CPU | 8 核 |
-| 负载工具 | `wrk`（keep-alive 长连接） |
+| CPU | Intel Core i7-9700K @ 3.60GHz（8 核 / 8 线程，单 socket，L3 12 MiB，睿频上限 4.9 GHz） |
+| 内存 | 62 GiB（DDR4） |
+| 操作系统 | Linux 6.2.0-34-generic（x86_64，epoll） |
+| 负载工具 | `wrk` 4.1.0（debian/4.1.0-3build1，keep-alive 长连接） |
 | 压测命令 | `wrk -t8 -c400 -d10s http://127.0.0.1:8080/` |
 | 运行模式 | 单 Worker / 4 Worker（SO_REUSEPORT） |
 | 请求路径 | `GET /`（完整中间件链 + 路由匹配穿透） |
-| 操作系统 | Linux（epoll） |
+
+### 软件版本快照
+
+| 组件 | 版本 |
+| :--- | :--- |
+| Nova | 0.11.1（根目录 `VERSION`） |
+| Mojo / mojo-compiler | 1.0.0 final（conda channel: max） |
+| MAX / max-core | 26.5.0 release |
+| Python / cpython | 3.14（python 3.14.0 / cpython 3.14.6，conda-forge） |
+| pixi | 0.73.0 |
+| wrk | 4.1.0（debian/4.1.0-3build1） |
+| 运行时库 | libstdcxx 16.1.0 / libgcc 16.1.0（conda-forge） |
+
+版本与依赖的精确锁定以根目录 `VERSION` 与 `pixi.lock` 为准；重新复现基准时请核对上表版本，避免跨版本数据不可比。
 
 ## 测试方法
 
@@ -85,6 +100,21 @@ Latency      3.83ms   (97.30% < 84.71ms)
 CI 中 Worker 数按 runner 核数缩放（`WORKERS = min(4, nproc)`），8 核 runner 对应 4 Worker 目标 ~118k QPS。
 
 ## 复现步骤
+
+一键复现命令链（干净环境 `pixi install` 后执行，覆盖「编译 → 启动 → 分层压测」）：
+
+```bash
+# 1. 编译应用（注意：`pixi run build` 是 conda 打包 task，压测复现须用 mojo build 直接编译）
+pixi run mojo build -I src src/main.mojo -o nova
+
+# 2. 启动 4-Worker 服务（SO_REUSEPORT 内核分发；单进程基准用 `./nova`）
+./nova --workers 4
+
+# 3. 另开终端，运行分层压测（默认 8 线程 / 64 连接 / 10s）
+bash scripts/benchmark.sh
+```
+
+复现数值（单 Worker 31,182 / 4 Worker 117,614 QPS）须在「测试环境」与「软件版本快照」所列规格下执行方为可比；硬件代际、核心数、内存带宽差异会改变绝对 QPS，扩展比与相对量级更具参考意义。
 
 ### 前置条件
 

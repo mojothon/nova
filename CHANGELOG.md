@@ -4,7 +4,16 @@
 
 版本号单一来源：根目录 `VERSION` 文件；`pixi.toml` 中的 `version` 字段与之同步。
 
-## [Unreleased]
+**Breaking Changes 约定（自 0.12.0 起生效）**：凡包含不兼容变更的版本条目，必须在条目顶部使用独立的 `### Breaking Changes` 小结块逐条列出（每条附迁移指引），与[迁移指南](docs/migration-guide.md)形成「头部速览 + 深度迁移」双层结构；无破坏性变更的版本可省略该块。0.12.0 之前的版本（≤0.11.1）未遵循此约定，破坏性变更散见于各条目，升级时以迁移指南为准。
+
+## [0.12.0] - 2026-08-31 — 内核轨四项收官（任务历史 + i18n + trace 采样 + 迁移增强）
+
+### Added
+
+- **任务执行历史持久化与状态查询 API**（`nova.tasks.history.TaskHistory`，Redis-backed，复用既有 `RedisClient`，零 RESP 扩展）：每条任务一条 JSON 记录（`nova:tasks:history:<id>`）+ 全局最新优先索引 + 按状态索引（`nova:tasks:history:status:<status>`）；`record` / `record_started` / `record_succeeded` / `record_failed` 写入（失败自动带上错误文本、worker 名与时长，`duration_ms` 缺省时按时间戳推导），`get` / `query`（status/queue 过滤 + limit/offset 分页）/ `count` / `clear` 查询维护；`QueueWorker` 新增可选 `worker_name` 与 `history` 构造参数，接入后自动记录 running → succeeded/failed；`TaskMessage` 下沉至 `nova.tasks.types`（`nova.tasks.broker` 导入路径保持不变，向后兼容）。
+- **i18n / 国际化管线**（opt-in 独立包 `nova.i18n`，沿用 `nova.session` 独立包 + 按需 import 模式）：`mount_i18n(app, locales, default_locale, catalog, …)` 注册 locale 协商中间件，协商顺序 query 参数 > cookie > `Accept-Language`（RFC 7231 q 权重，精确/语言前缀匹配，大小写不敏感）> default；请求内 `locale(req)` / `t(req, key, params)`（`{name}` 插值，回退 default locale 再回退 key 本身）、无请求版 `translate(locale, key, params)`、Jinja2 模板注入 `i18n_context(req)`（`{{ t('greeting', name='World') }}`）；消息目录为应用提供的 Python dict `{locale: {key: message}}`，核心解析逻辑在 `nova.i18n.core`（可单测）；`NovaRequest` 补充拷贝 `Accept-Language` 头。
+- **trace 采样策略配置**（`nova.observability.sampler.TraceSampler`，零 SDK，对齐 OTel `AlwaysOnSampler` / `AlwaysOffSampler` / `TraceIdRatioBasedSampler`）：`TraceSampler(kind, ratio)`（`always` / `never` / `ratio`，kind 与 ratio ∈ [0,1] 构造校验，默认 always 行为不变）；`sampler_decide(sampler, trace_id, parent_sampled)` 父继承 + 根判定——携带有效入站 `traceparent` 的请求直接继承父 sampled 标志（父已采样强制采样保持 trace 完整、父未采样不再补采），根请求按配置策略判定；`sampler_ratio_sample(ratio, trace_id)` 取 trace id 高 8 字节为 64 位值、63-bit 右移后与 `ratio * 2^63` 阈值严格小于比较（`2^63` 是精确可表示的 Float64，避免 `2^63-1` 舍入导致上半个 id 空间误采样；1.0 全采样、0.0 全丢弃，同 trace id 跨服务一致采样）；`sampler_from_env()` 从 `NOVA_TRACE_SAMPLER` / `NOVA_TRACE_SAMPLER_ARG` 构造（对齐 OTel `OTEL_TRACES_SAMPLER[_ARG]`）；`TraceMiddleware(..., sampler=…)` 采样配置——未采样请求不记录 HTTP root span，但仍注入 `sampled=0` 的 `traceparent`（保留原 trace id）并回显 `tracestate`，下游可见该段未采样。
+- **数据库迁移工具增强**（`nova.orm`，对齐 Alembic 的自动生成 + versions 目录组织）：新包 `nova.orm.migration_scripts` 提供 `MigrationScript`（`<NNN>_<slug>.up.sql` / `.down.sql` 脚本对读写）与 `load_migration_dir`（按版本号排序加载全部脚本）、`next_migration_number`（扫描目录取 max+1）；`MigrationManager` 新增 `autogenerate[*Ts](column_types?)` ——对比模型 struct 与数据库实际 schema 生成可逆迁移：表缺失生成 `CREATE TABLE` / `DROP TABLE`，新列生成 `ADD COLUMN` / `DROP COLUMN`，多余列（DB 有而模型无，跳过主键）生成 `DROP COLUMN` / `ADD COLUMN`（类型取 `PRAGMA table_info`），`column_types` 可选 Python dict 覆盖新增列 SQL 类型（缺省 `TEXT NOT NULL DEFAULT ''`，SQLite 安全默认）；`autogenerate_to_dir[*Ts](dir)` 自动分配编号并写出脚本文件；`migrate_dir(dir)` 按版本序应用未应用脚本（事务 + 版本记录），`rollback_dir(dir, target="")` 逆序回滚（对齐 `rollback_to` 语义，target 保留、无 down 脚本跳过）；`nova.orm` 导出 `MigrationScript` / `load_migration_dir` / `next_migration_number`。
 
 ## [0.11.1] - 2026-08-31 — HTTP/3 GIL 修复
 

@@ -1,6 +1,6 @@
 # 迁移指南 (Migration Guide)
 
-本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.10.x)升级到 0.11.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
+本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.11.x)升级到 0.12.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
 
 完整变更明细见 [CHANGELOG.md](../CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](../README.md)。
 
@@ -21,6 +21,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.9.x → 0.10.x | 生产加固四件套 + 架构债务清理 + 导出面收敛 | **有破坏性变更**(见下方):`max_body_size` 默认 10 MiB、`json()` 默认加 `nosniff`、`Nova.mcp()` → `mcp_mount()`、`from flare.http` → `from nova.http`、observability 导出面收敛 |
 | 0.10.x → 0.11.x | AI Agent 栈补齐 + 服务端会话(纯增量) | 无破坏性变更;会话为可选挂载(`nova.session`),MCP/A2A 增强为协议面扩展 |
 | 0.11.0 → 0.11.1 | HTTP/3 GIL 修复(bugfix) | **构建变更**(运行 API 不变):启用 HTTP/3 的应用须链接 libpython——`mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14`(与 SQLite FFI 的 `-lsqlite3` 同模式);`mojo run`/JIT 不可用 |
+| 0.11.x → 0.12.x | 内核轨四项收官(任务执行历史 / i18n 管线 / trace 采样 / 迁移工具增强,纯新增) | 无破坏性变更;`TaskMessage` 下沉至 `nova.tasks.types` 但 `nova.tasks.broker` 原导入路径保持向后兼容;i18n / 迁移工具均为 opt-in 按需接入 |
 
 ## 二、升级步骤
 
@@ -126,7 +127,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 - [ ] 全库无 `from flare.http import`(应已改为 `from nova.http import`;SSE 为 `from nova.http.sse import`)
 - [ ] 无 `Nova.mcp(` 调用(应改为 `mcp_mount(app, path, server^)`);observability 底层函数改从子模块导入
 - [ ] 上传/流式接口按需检查 `max_body_size`(默认 10 MiB,超限 413;大请求 `set_max_body_size(-1)`)
-- [ ] `pixi run test` 全量通过(79 passed / 0 failed)
+- [ ] `pixi run test` 全量通过(84 passed / 0 failed)
 - [ ] `scripts/zero_warning_gate.sh` 通过(0 弃用警告)
 - [ ] 独立应用按 `getting-started.md` 方式 B 在干净环境 `pixi add nova` + 编译通过
 - [ ] `VERSION` 与 `pixi.toml` 版本一致

@@ -49,6 +49,7 @@ nav:
     - 响应构建: responses.md
     - 中间件体系: middleware.md
     - 服务端会话: sessions.md
+    - 国际化 i18n: i18n.md
     - 异常处理: exception-handling.md
     - 生命周期钩子: lifecycle.md
   - 高级功能:
@@ -84,3 +85,4 @@ nav:
   - 支持政策与维护承诺: support.md
   - 迁移指南: migration-guide.md
   - 发布流程: release.md
+  - 战略决策: plans/strategy-v1.md
