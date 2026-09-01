@@ -2,9 +2,10 @@
 
 Provides ``BackgroundTasks`` (collect-and-run), ``TaskRunner``
 (thread-pool executor) for offloading work after the HTTP response,
-``TaskScheduler`` for cron / interval periodic jobs, and the Redis-backed
+``TaskScheduler`` for cron / interval periodic jobs, the Redis-backed
 ``TaskBroker`` / ``QueueWorker`` for durable, cross-process work queues
-with a dead-letter queue.
+with a dead-letter queue, and ``TaskHistory`` for a Redis-backed execution
+history (status query API) that a worker can record into automatically.
 
 Quick start::
 
@@ -52,4 +53,12 @@ from nova.tasks.broker import (
     TaskBroker,
     TaskMessage,
     QueueWorker,
+)
+from nova.tasks.history import (
+    TaskHistory,
+    TaskRecord,
+    TASK_STATUS_PENDING,
+    TASK_STATUS_RUNNING,
+    TASK_STATUS_SUCCEEDED,
+    TASK_STATUS_FAILED,
 )

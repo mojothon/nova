@@ -2,14 +2,52 @@
 
 Provides ``BackgroundTasks`` (collect-and-run) and ``TaskRunner``
 (thread-pool executor) as lightweight primitives for offloading work
-after the HTTP response has been sent.
+after the HTTP response has been sent, plus the shared ``TaskMessage``
+value used by the Redis-backed broker (``nova.tasks.broker``) and the
+execution history (``nova.tasks.history``).
 
-Both structs use Python-backed implementations via
+The structs use Python-backed implementations via
 ``concurrent.futures``, keeping the Mojo surface minimal.
 """
 
 from std.collections import List
 from std.python import Python, PythonObject
+
+
+struct TaskMessage(Movable, Copyable):
+    """A single dequeued task.
+
+    ``payload`` is the JSON text of the original payload (re-serialized by
+    the broker), so a message is a self-contained value that can be moved
+    and copied freely.  Use the ``json`` module (or Python) to parse it when
+    structured access is needed.
+    """
+
+    var id: String
+    var queue: String
+    var payload: String
+    var attempts: Int
+    var max_attempts: Int
+    var created_at: String
+    var last_error: String
+
+    def __init__(
+        out self,
+        var id: String,
+        var queue: String,
+        var payload: String,
+        attempts: Int,
+        max_attempts: Int,
+        var created_at: String,
+        var last_error: String = "",
+    ):
+        self.id = id^
+        self.queue = queue^
+        self.payload = payload^
+        self.attempts = attempts
+        self.max_attempts = max_attempts
+        self.created_at = created_at^
+        self.last_error = last_error^
 
 
 struct BackgroundTasks(Movable):

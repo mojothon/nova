@@ -29,45 +29,9 @@ from std.collections import List
 from std.python import Python, PythonObject
 from std.atomic import Atomic, Ordering
 
+from nova.tasks.types import TaskMessage
 from nova.tasks.redis_client import RedisClient
-
-
-# ── Task message ──────────────────────────────────────────────────────────
-
-struct TaskMessage(Movable, Copyable):
-    """A single dequeued task.
-
-    ``payload`` is the JSON text of the original payload (re-serialized by
-    the broker), so a message is a self-contained value that can be moved
-    and copied freely.  Use the ``json`` module (or Python) to parse it when
-    structured access is needed.
-    """
-
-    var id: String
-    var queue: String
-    var payload: String
-    var attempts: Int
-    var max_attempts: Int
-    var created_at: String
-    var last_error: String
-
-    def __init__(
-        out self,
-        var id: String,
-        var queue: String,
-        var payload: String,
-        attempts: Int,
-        max_attempts: Int,
-        var created_at: String,
-        var last_error: String = "",
-    ):
-        self.id = id^
-        self.queue = queue^
-        self.payload = payload^
-        self.attempts = attempts
-        self.max_attempts = max_attempts
-        self.created_at = created_at^
-        self.last_error = last_error^
+from nova.tasks.history import TaskHistory
 
 
 # ── Broker ────────────────────────────────────────────────────────────────
@@ -260,12 +224,26 @@ struct QueueWorker(Movable):
     (envelope is re-queued; it lands on the DLQ once ``max_attempts`` is
     reached).  Run the loop synchronously with :meth:`run_forever`, or poll
     with :meth:`process_once`.
+
+    When a ``history`` (:class:`nova.tasks.history.TaskHistory`) is given,
+    every handled message is recorded automatically: ``running`` when it is
+    consumed, then ``succeeded`` or ``failed`` (with the error text) once
+    the handler returns.  ``worker_name`` labels those records.
     """
 
     var _broker: TaskBroker
+    var _worker_name: String
+    var _history: Optional[TaskHistory]
 
-    def __init__(out self, var broker: TaskBroker):
+    def __init__(
+        out self,
+        var broker: TaskBroker,
+        var worker_name: String = "",
+        var history: Optional[TaskHistory] = None,
+    ):
         self._broker = broker^
+        self._worker_name = worker_name^
+        self._history = history^
 
     def process_once(
         self,
@@ -312,6 +290,8 @@ struct QueueWorker(Movable):
         msg: TaskMessage,
         handler: def(TaskMessage) raises thin -> Bool,
     ) raises:
+        if self._history is not None:
+            _ = self._history.value().record_started(msg, self._worker_name)
         var ok = False
         var err = String()
         try:
@@ -319,7 +299,11 @@ struct QueueWorker(Movable):
         except e:
             err = String(e)
         if ok:
+            if self._history is not None:
+                _ = self._history.value().record_succeeded(msg, self._worker_name)
             return  # acknowledged — already popped from the queue by BRPOP
         if err == "":
             err = "handler returned False"
+        if self._history is not None:
+            _ = self._history.value().record_failed(msg, self._worker_name, err)
         _ = self._broker.retry_or_dlq(msg, err)
