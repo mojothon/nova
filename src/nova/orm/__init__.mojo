@@ -38,3 +38,8 @@ from nova.orm.migration import (
     MigrationManager,
     SchemaDiff,
 )
+from nova.orm.migration_scripts import (
+    MigrationScript,
+    load_migration_dir,
+    next_migration_number,
+)
