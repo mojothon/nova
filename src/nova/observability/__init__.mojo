@@ -12,6 +12,8 @@ Sub-modules:
 - :mod:`nova.observability.logger` — NDJSON structured logging.
 - :mod:`nova.observability.trace` — W3C TraceContext (traceparent +
   tracestate), span store, TraceMiddleware.
+- :mod:`nova.observability.sampler` — sampling policy configuration
+  (``TraceSampler``: always / never / ratio + env convenience).
 - :mod:`nova.observability.otlp` — Zero-SDK OTLP/HTTP exporter for
   standard observability backends (OpenTelemetry Collector / Tempo /
   Jaeger).
@@ -61,6 +63,15 @@ from nova.observability.trace import (
     TraceState,
     TraceStateEntry,
     TraceMiddleware,
+)
+from nova.observability.sampler import (
+    TraceSampler,
+    sampler_decide,
+    sampler_ratio_sample,
+    sampler_from_env,
+    SAMPLER_ALWAYS,
+    SAMPLER_NEVER,
+    SAMPLER_RATIO,
 )
 from nova.observability.otlp import (
     OtlpExporter,

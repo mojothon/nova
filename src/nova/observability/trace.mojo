@@ -25,12 +25,17 @@ What you get:
   inbound ``traceparent`` (when present) so the request joins the
   caller's trace, adopts/echoes ``tracestate``, and injects the current
   ``traceparent`` into the response for downstream propagation.
+- ``TraceSampler`` — sampling policy (``always`` / ``never`` / ``ratio``)
+  applied to root requests; requests with a valid inbound ``traceparent``
+  inherit the parent's ``sampled`` decision.  Dropped requests record no
+  span but still propagate a ``sampled=0`` ``traceparent``.
 
 Usage::
 
     from nova.observability.trace import TraceMiddleware, trace_span_start, trace_span_end
+    from nova.observability.sampler import TraceSampler
 
-    var tm = TraceMiddleware(service_name="payments")
+    var tm = TraceMiddleware(service_name="payments", sampler=TraceSampler("ratio", 0.25))
     app.add_middleware(tm.install()^)
 
     # Inside a handler — the HTTP root span is already the current
@@ -48,6 +53,7 @@ from nova.core.clock import wall_clock_ns
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.observability.sampler import TraceSampler, sampler_decide
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -698,6 +704,13 @@ struct TraceMiddleware(Movable, Copyable):
       the HTTP span a child of the caller's span, so distributed traces
       continue across services.
     - Generates a fresh trace id when the header is absent or invalid.
+    - Applies the ``sampler`` policy: root requests are recorded according
+      to ``always`` / ``never`` / ``ratio``, while requests with a valid
+      inbound ``traceparent`` inherit the parent's ``sampled`` flag (a
+      sampled parent stays sampled for trace continuity; a dropped parent
+      is not re-sampled).  Dropped requests record no span but still
+      propagate a ``sampled=0`` ``traceparent`` so downstream services see
+      the leg was not sampled.
     - Records the root span into the shared span store with
       ``http.method`` / ``http.url`` / ``service.name`` attributes.
     - Injects the current ``traceparent`` into the response header so
@@ -705,32 +718,46 @@ struct TraceMiddleware(Movable, Copyable):
 
     Usage::
 
-        var tm = TraceMiddleware(service_name="payments")
+        var tm = TraceMiddleware(service_name="payments", sampler=TraceSampler("ratio", 0.25))
         app.add_middleware(tm.install()^)
     """
 
     var service_name: String
     var exclude_path: String
+    var sampler: TraceSampler
+    """Sampling policy — ``always`` (default) records every request."""
 
-    def __init__(out self, service_name: String = "nova", exclude_path: String = ""):
+    def __init__(
+        out self,
+        service_name: String = "nova",
+        exclude_path: String = "",
+        sampler: TraceSampler = TraceSampler(),
+    ):
         self.service_name = service_name
         self.exclude_path = exclude_path
+        self.sampler = sampler
 
     def install(mut self) raises -> MiddlewareHandler:
         """Store the config and return a ``MiddlewareHandler``."""
         var config = Python.dict()
         _set_dict(config, "service_name", PythonObject(self.service_name))
         _set_dict(config, "exclude_path", PythonObject(self.exclude_path))
+        _set_dict(config, "sampler_kind", PythonObject(self.sampler.kind))
+        _set_dict(config, "sampler_ratio", PythonObject(self.sampler.ratio))
         var sys_mod = Python.import_module("sys")
         sys_mod._nova_mw_trace_config = config
         return MiddlewareHandler(_trace_mw_fn)
 
 
 def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    """Middleware function: root span around ``pipeline`` + propagation."""
+    """Middleware function: sampled root span around ``pipeline`` + propagation."""
     var config = Python.evaluate("lambda: getattr(__import__('sys'), '_nova_mw_trace_config', {})")()
     var service_name = String(Python.evaluate("lambda c: c.get('service_name', 'nova')")(config))
     var exclude = String(Python.evaluate("lambda c: c.get('exclude_path', '')")(config))
+    var sampler_kind = String(Python.evaluate("lambda c: c.get('sampler_kind', 'always')")(config))
+    var sampler_ratio = Float64(
+        py=Python.float(Python.evaluate("lambda c: c.get('sampler_ratio', 1.0)")(config))
+    )
 
     var req_path = String(req.url)
     if exclude != "" and req_path == exclude:
@@ -739,12 +766,14 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # Inbound propagation: join the caller's trace when a valid header exists.
     var trace_id = ""
     var parent_id = ""
+    var parent_sampled = Optional[Bool]()
     var inbound = req.header("traceparent")
     if inbound != "":
         var parsed = trace_parse_traceparent(inbound)
         if parsed:
             trace_id = parsed.value().trace_id
             parent_id = parsed.value().span_id
+            parent_sampled = Optional[Bool](parsed.value().sampled)
 
     # Inbound tracestate: adopt the caller's vendor state when valid,
     # otherwise clear it.  The thread-local store is reset on every
@@ -757,6 +786,32 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             ts_py = _state_to_py_ts(parsed_ts.value().copy())
     _set_tracestate(ts_py)
 
+    # Sampling decision: a valid inbound parent decides (a sampled parent
+    # must stay sampled for trace continuity; a dropped parent is not
+    # re-sampled); root requests use the configured policy.
+    if trace_id == "":
+        trace_id = _new_hex_id(16)
+    var sampler = TraceSampler(sampler_kind, sampler_ratio)
+    var sampled = sampler_decide(sampler, trace_id, parent_sampled)
+
+    if not sampled:
+        # Dropped: no span is recorded, but propagation continues with a
+        # fresh span id and the sampled=0 flag so downstream services see
+        # this leg of the trace was not sampled.  tracestate still echoes.
+        var drop_span_id = _new_hex_id(8)
+        var outbound_tp = trace_build_traceparent(trace_id, drop_span_id, sampled=False)
+        try:
+            var resp = pipeline.next(req^)
+            resp.headers.set("traceparent", outbound_tp)
+            var cur_ts = _current_tracestate()
+            if not _is_py_none(cur_ts):
+                var ts_len = Int(py=Python.int(Python.evaluate("lambda d: len(d)")(cur_ts)))
+                if ts_len > 0:
+                    resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
+            return resp^
+        except e:
+            raise Error(String(e))
+
     var attrs = Dict[String, String]()
     attrs["http.method"] = req.method
     attrs["http.url"] = String(req.url)
@@ -768,11 +823,11 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # Read back the resolved trace id (freshly generated when absent).
     var ctx = _current_context()
     var trace_id_out = String(Python.evaluate("lambda c: c['traceId']")(ctx))
-    var outbound_tp = trace_build_traceparent(trace_id_out, span_id)
+    var outbound_tp2 = trace_build_traceparent(trace_id_out, span_id)
 
     try:
         var resp = pipeline.next(req^)
-        resp.headers.set("traceparent", outbound_tp)
+        resp.headers.set("traceparent", outbound_tp2)
         # Outbound tracestate: echo the (possibly modified) vendor state.
         # Handlers may call trace_state_upsert/remove to annotate it.
         var cur_ts = _current_tracestate()
