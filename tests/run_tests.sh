@@ -1313,6 +1313,54 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 66b. Task execution history (nova.tasks.history) — same private redis-server
+#      as 66/67; TaskHistory reuses only plain RedisClient commands, so no
+#      RESP extension is exercised here.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 66b. Task execution history (TaskHistory records + status query) ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+REDIS_STARTED=0
+
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_server.log 2>&1; then
+        log_fail "redis-server startup"
+        cat /tmp/nova_redis_server.log
+        exit 2
+    fi
+    REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
+if NOVA_REDIS_PORT="$REDIS_PORT" pixi run mojo run -I src \
+    "$SCRIPT_DIR/test_redis_history.mojo" 2>&1 \
+    | tee /tmp/nova_redis_history_test.log; then
+    log_pass "task history (started/succeeded/failed/query/count/pagination/clear/worker hook)"
+else
+    log_fail "task history (started/succeeded/failed/query/count/pagination/clear/worker hook)"
+    cat /tmp/nova_redis_history_test.log
+fi
+
+if [ "$REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+# ---------------------------------------------------------------------------
 # 67. Redis distributed response cache (P2) — same private redis-server as
 #     section 66; the backend itself is pure Mojo (RESP over a socket FFI),
 #     shared across workers/hosts.
@@ -1510,6 +1558,42 @@ else
     exit 3
 fi
 rm -f /tmp/nova_session_test.log
+
+echo "--- 73. i18n (locale negotiation + catalog + interpolation) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_i18n.mojo" 2>&1 \
+    | tee /tmp/nova_i18n_test.log; then
+    log_pass "i18n (Accept-Language/query/cookie negotiation + t/translate/context)"
+else
+    log_fail "i18n"
+    cat /tmp/nova_i18n_test.log
+    exit 3
+fi
+rm -f /tmp/nova_i18n_test.log
+
+echo "--- 74. trace sampling (sampler policy + middleware) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_sampler.mojo" 2>&1 \
+    | tee /tmp/nova_sampler_test.log; then
+    log_pass "trace sampling (TraceSampler always/never/ratio + parent inheritance + env)"
+else
+    log_fail "trace sampling"
+    cat /tmp/nova_sampler_test.log
+    exit 3
+fi
+rm -f /tmp/nova_sampler_test.log
+
+echo "--- 75. migration scripts (autogenerate + versioned dir) ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_migration_scripts.mojo" 2>&1 \
+    | tee /tmp/nova_mig_scripts_test.log; then
+    log_pass "migration scripts (autogenerate + migrate_dir + rollback_dir)"
+else
+    log_fail "migration scripts"
+    cat /tmp/nova_mig_scripts_test.log
+    exit 3
+fi
+rm -f /tmp/nova_mig_scripts_test.log
 
 # ---------------------------------------------------------------------------
 # Summary
