@@ -1,0 +1,258 @@
+"""Internationalization middleware for Nova — locale negotiation + catalog.
+
+Mount with :func:`mount_i18n` (mirrors the ``nova.session`` independent-package
+pattern: nothing is imported by the core package; applications opt in).  A
+*catalog* is a Python dict ``{locale: {key: message}}`` supplied by the
+application; messages may contain ``{name}`` placeholders.
+
+Usage::
+
+    from nova.app import Nova
+    from nova.http import Response
+    from nova.http.responses import text
+    from nova.core.request import NovaRequest
+    from nova.i18n import mount_i18n, locale, t, translate
+
+    var app = Nova()
+
+    var catalog = Python.dict()
+    catalog["en"] = Python.evaluate("lambda: {'greeting': 'Hello, {name}!'}")()
+    catalog["zh"] = Python.evaluate("lambda: {'greeting': '你好, {name}!'}")()
+
+    var locales = List[String]()
+    locales.append("en")
+    locales.append("zh")
+    mount_i18n(app, locales, "en", catalog, query_param="lang")
+
+    def _hello(req: NovaRequest) raises -> Response:
+        return text(t(req, "greeting", params=Python.evaluate(
+            "lambda: {'name': 'World'}")()))
+
+Per-request negotiation order: ``query_param`` > ``cookie`` >
+``Accept-Language`` > ``default_locale``.  The resolved locale is exposed
+through :func:`locale` and used by :func:`t`; :func:`i18n_context` returns a
+Python dict with ``t(key, **kw)`` bound for Jinja2 template contexts.
+"""
+from std.collections import List
+from std.python import Python, PythonObject
+
+from nova.app import Nova
+from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.core.request import NovaRequest
+from nova.http import Response
+from nova.i18n.core import resolve_locale, translate as _core_translate
+from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
+
+
+# ── process-wide state (sys slot pattern: Mojo has no module globals) ─────
+
+
+def _sys() raises -> PythonObject:
+    return Python.import_module("sys")
+
+
+def _catalog() raises -> PythonObject:
+    try:
+        return _sys()._nova_i18n_catalog
+    except:
+        return Python.dict()
+
+
+def _default() raises -> String:
+    try:
+        return String(_sys()._nova_i18n_default)
+    except:
+        return ""
+
+
+def _supported_list() raises -> List[String]:
+    var out = List[String]()
+    try:
+        var py = _sys()._nova_i18n_locales
+        var n = Int(py=Python.int(Python.evaluate("len")(py)))
+        for i in range(n):
+            out.append(String(py[i]))
+    except:
+        pass
+    return out^
+
+
+def _supported_locale(locale: String) raises -> String:
+    """Canonical supported tag for *locale* (``""`` when unsupported)."""
+    var items = _supported_list()
+    var idx = _find_s(items, locale)
+    if idx >= 0:
+        return items[idx]
+    return ""
+
+
+def _find_s(items: List[String], s: String) raises -> Int:
+    var target = s.lower()
+    for i in range(len(items)):
+        if items[i].lower() == target:
+            return i
+    return -1
+
+
+def _list_to_python(items: List[String]) raises -> PythonObject:
+    var py = Python.evaluate("lambda: []")()
+    var _append = Python.evaluate("lambda l, x: l.append(x)")
+    for i in range(len(items)):
+        _ = _append(py, PythonObject(items[i]))
+    return py
+
+
+def _di_set(di: PythonObject, key: String, value: PythonObject) raises:
+    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
+        di, PythonObject(key), value
+    )
+
+
+# ── middleware ─────────────────────────────────────────────────────────────
+
+
+def _i18n_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Negotiate the request locale and stash it in ``req.di``."""
+    var config = _mw_config_get(String(_sys()._nova_i18n_key))
+    var cookie_name = String(config["cookie_name"])
+    var query_param = String(config["query_param"])
+
+    var selected = ""
+
+    # 1. explicit override via query parameter
+    if query_param != "":
+        var qv = req.query(query_param)
+        if qv != "":
+            selected = _supported_locale(qv)
+
+    # 2. locale pinned in a cookie
+    if selected == "" and cookie_name != "":
+        var cv = req.cookies().get(cookie_name)
+        if cv != "":
+            selected = _supported_locale(cv)
+
+    # 3. standard Accept-Language negotiation
+    if selected == "":
+        var accept = req.header("Accept-Language")
+        if accept != "":
+            selected = resolve_locale(
+                accept, _supported_list(), _default()
+            )
+
+    if selected == "":
+        selected = _default()
+
+    _di_set(req.di, "_nova_i18n_locale", PythonObject(selected))
+    return pipeline.next(req^)
+
+
+def mount_i18n(
+    mut app: Nova,
+    locales: List[String],
+    default_locale: String,
+    catalog: PythonObject,
+    cookie_name: String = "",
+    query_param: String = "",
+) raises -> MiddlewareHandler:
+    """Register the locale-negotiation middleware on ``app``.
+
+    ``locales`` lists the supported locale tags (e.g. ``["en", "zh"]``);
+    ``default_locale`` is used when negotiation finds nothing and must be in
+    ``locales``.  ``catalog`` is a Python dict ``{locale: {key: message}}``;
+    messages with ``{name}`` placeholders are interpolated by :func:`t` /
+    :func:`translate` / the template context from :func:`i18n_context`.
+
+    ``cookie_name`` optionally pins the locale in a cookie across requests;
+    ``query_param`` optionally lets ``?<query_param>=<locale>`` override both
+    the cookie and ``Accept-Language``.
+
+    Negotiation order: ``query_param`` > ``cookie`` > ``Accept-Language`` >
+    ``default_locale``.  Unsupported values from the query param or cookie are
+    ignored and fall through to the next source.
+    """
+    var locales_py = _list_to_python(locales)
+    var valid = Int(
+        py=Python.int(
+            Python.evaluate("int")(
+                Python.evaluate(
+                    "lambda c, ls, d: len(ls) > 0 and d in ls and all("
+                    "l in c and isinstance(c[l], dict) for l in ls)"
+                )(catalog, locales_py, PythonObject(default_locale))
+            )
+        )
+    )
+    if valid == 0:
+        raise Error(
+            "i18n: invalid mount — 'locales' must be non-empty, "
+            + "'default_locale' must be in 'locales', and every locale must "
+            + "have a dict bucket in 'catalog'"
+        )
+
+    var sys_mod = _sys()
+    sys_mod._nova_i18n_catalog = catalog
+    sys_mod._nova_i18n_default = PythonObject(default_locale)
+    sys_mod._nova_i18n_locales = locales_py
+
+    var config = Python.dict()
+    var _set = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")
+    _ = _set(config, PythonObject("cookie_name"), PythonObject(cookie_name))
+    _ = _set(config, PythonObject("query_param"), PythonObject(query_param))
+    var key = "i18n_" + String(_next_id())
+    _mw_config_store(key, config)
+    sys_mod._nova_i18n_key = PythonObject(key)
+
+    var mw = MiddlewareHandler(_i18n_fn)
+    app.add_middleware(mw^)
+    return MiddlewareHandler(_i18n_fn)
+
+
+# ── handler-side API ───────────────────────────────────────────────────────
+
+
+def locale(req: NovaRequest) raises -> String:
+    """Resolved locale for this request (the default when no negotiation)."""
+    try:
+        var value = req.di["_nova_i18n_locale"]
+        return String(value)
+    except:
+        return _default()
+
+
+def t(
+    req: NovaRequest,
+    key: String,
+    var params: Optional[PythonObject] = None,
+) raises -> String:
+    """Translate *key* for this request's locale.
+
+    Falls back to the default locale, then to *key* itself.  ``{name}``
+    placeholders are interpolated from *params* (a Python dict) when given.
+    """
+    return _core_translate(_catalog(), locale(req), _default(), key, params)
+
+
+def translate(
+    locale_: String,
+    key: String,
+    var params: Optional[PythonObject] = None,
+) raises -> String:
+    """Translate *key* for an explicit locale (no request needed)."""
+    return _core_translate(_catalog(), locale_, _default(), key, params)
+
+
+def i18n_context(req: NovaRequest) raises -> PythonObject:
+    """Python dict with ``t(key, **kw)`` bound to this request's locale.
+
+    Merge it into a Jinja2 template context so templates can render
+    ``{{ t('greeting', name='World') }}``.  Missing placeholders are left
+    as-is; unknown keys return the key itself.
+    """
+    var loc = locale(req)
+    return Python.evaluate(
+        "lambda cat, defl, loc: {'t': lambda key, **kw: "
+        "(lambda s: s.format_map("
+        "type('_NovaMissing', (dict,), "
+        "{'__missing__': lambda self, k: '{' + k + '}'})(kw)) "
+        "if s else key)("
+        "cat.get(loc, {}).get(key) or cat.get(defl, {}).get(key) or '')}"
+    )(_catalog(), _default(), PythonObject(loc))

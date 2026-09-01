@@ -103,6 +103,8 @@ struct NovaRequest(Movable):
         self._grab_header(req, "Access-Control-Request-Headers")
         # Compression negotiation header
         self._grab_header(req, "Accept-Encoding")
+        # i18n locale negotiation (nova.i18n middleware)
+        self._grab_header(req, "Accept-Language")
         # Distributed tracing headers (W3C TraceContext — traceparent and
         # tracestate; case-insensitive on the Flare side; stored lowercase so
         # req.header("traceparent") / req.header("tracestate") hits).
