@@ -4,6 +4,9 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  schedule:
+    # 夜间发布门禁(UTC 03:17):downstream-verify 验证 mojo-force 最新构建可被干净下游安装/锁定/smoke
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -156,3 +159,75 @@ jobs:
           echo "wrk QPS = $QPS"
           python3 -c "import sys; sys.exit(0 if float('$QPS') >= 60000 else 1)" \
             || { echo "FAIL: wrk QPS $QPS < 60000 (4-worker target ~118k on 8 cores)"; exit 1; }
+
+  downstream-verify:
+    name: Downstream package verify (nightly release gate)
+    runs-on: ubuntu-latest
+    # 挂 schedule / 手动触发,不挂 push:避免拖慢主流程;发布时手动 workflow_dispatch 即发布门禁。
+    # 闭环:干净 pixi 项目 pixi install → pixi.lock 锁定 mojo-force 最新构建 → smoke 编译运行(src/smoke_test.mojo)。
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: Prepare downstream project (clean pixi env, channels mirror main project)
+        run: |
+          set -euo pipefail
+          VERSION=$(cat VERSION)
+          MAJOR="${VERSION%%.*}"; REST="${VERSION#*.}"; MINOR="${REST%%.*}"
+          RANGE=">=$VERSION,<$MAJOR.$(( MINOR + 1 ))"
+          echo "NOVA_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "NOVA_RANGE=$RANGE" >> "$GITHUB_ENV"
+          echo "target range: nova $RANGE"
+          rm -rf /tmp/nova-downstream && mkdir -p /tmp/nova-downstream
+          cat > /tmp/nova-downstream/pixi.toml <<EOF
+          [workspace]
+          channels = [
+              "https://conda.modular.com/max/",
+              "conda-forge",
+              "https://repo.prefix.dev/modular-community",
+              "https://prefix.dev/mojo-force",
+              "https://conda.modular.com/max-nightly"
+          ]
+          name = "downstream-verify"
+          platforms = ["linux-64"]
+          version = "0.1.0"
+
+          [dependencies]
+          python = "3.14.*"
+          nova = "$RANGE"
+          EOF
+          cp src/smoke_test.mojo /tmp/nova-downstream/
+      - name: Resolve and verify pixi.lock pins latest published build
+        run: |
+          set -euo pipefail
+          cd /tmp/nova-downstream
+          pixi install
+          LOCKED_URL=$(grep -oE 'url: "https://repo\.prefix\.dev/mojo-force/linux-64/nova-[^"]+\.conda"' pixi.lock | head -1)
+          echo "locked url: $LOCKED_URL"
+          case "$LOCKED_URL" in
+            *"nova-$NOVA_VERSION-"*)
+              echo "OK: pixi.lock pins nova-$NOVA_VERSION-* from mojo-force"
+              ;;
+            *)
+              echo "FAIL: expected nova-$NOVA_VERSION-* from mojo-force, got: $LOCKED_URL"
+              exit 1
+              ;;
+          esac
+      - name: Compile and run smoke test against installed package
+        run: |
+          set -euo pipefail
+          cd /tmp/nova-downstream
+          # pixi run 不执行 activate.d 脚本,MODULAR_HOME 须显式指向 env 内 std
+          export MODULAR_HOME="$PWD/.pixi/envs/default/share/max"
+          [ -d "$MODULAR_HOME" ] || { echo "missing MODULAR_HOME: $MODULAR_HOME"; exit 1; }
+          pixi run mojo build smoke_test.mojo -o /tmp/nova-smoke
+          OUT=$(/tmp/nova-smoke)
+          echo "$OUT"
+          case "$OUT" in
+            *"nova smoke test: ok"*) echo "OK: downstream smoke passed" ;;
+            *) echo "FAIL: unexpected smoke output"; exit 1 ;;
+          esac
