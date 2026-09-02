@@ -38,6 +38,32 @@ metrics_inc("http_requests_total")
 
 `MetricsMiddleware` 由 `app.enable_metrics()` 自动挂载，采集请求级指标。
 
+### 默认指标清单
+
+Nova 预置 10 个指标，按层划分：
+
+| 指标 | 类型 | 来源 | 说明 |
+|---|---|---|---|
+| `nova_http_requests_total` | counter | `enable_metrics()` | 累计 HTTP 请求数 |
+| `nova_http_active_connections` | gauge | `enable_metrics()` | 当前并发连接数 |
+| `nova_http_request_duration_seconds` | histogram | `enable_metrics()` | 请求延迟（Prometheus 默认桶） |
+| `nova_agent_turns_total` | counter | agent 引擎 | Agent 回合数 |
+| `nova_agent_llm_calls_total` | counter | agent 引擎 | LLM 往返次数 |
+| `nova_agent_tool_calls_total` | counter | agent 引擎 | 工具调用次数 |
+| `nova_agent_fallbacks_total` | counter | agent 引擎 | 备份 LLM 端点故障切换次数 |
+| `nova_agent_tokens_total` | counter | agent 引擎 | 累计 token 消耗 |
+| `nova_agent_llm_duration_seconds` | histogram | agent 引擎 | LLM 往返延迟 |
+| `nova_agent_tool_duration_seconds` | histogram | agent 引擎 | 工具调用延迟 |
+
+### 运维参考资产（Grafana 面板 + Prometheus 告警）
+
+仓库随附两件可直接落地的参考资产（`docs/observability-assets/`）：
+
+- `nova-grafana-dashboard.json`：Grafana 默认面板（uid `nova-overview`），覆盖 HTTP 层（RPS / 活跃连接 / 延迟 p50-p99）与 Agent 层（回合 / LLM / 工具调用 / token / 故障切换 / 延迟 p95）。导入后在模板变量中选择 Prometheus 数据源即可。
+- `prometheus-alerts.yml`：Prometheus 告警规则，含 6 条默认告警（HTTP 层 3 条：`NovaHighLatencyP95` / `NovaActiveConnectionsHigh` / `NovaRequestRateDrop`；Agent 层 3 条：`NovaAgentFallbackSpike` / `NovaAgentLLMLatencyP95` / `NovaAgentTokenBurst`）。阈值均为可调默认值，按自身 SLO 修改。
+
+面板 PromQL 与告警表达式直接引用上表指标名，无需额外埋点。
+
 ## Health（liveness / readiness）
 
 `nova.observability.health` 提供独立的存活与就绪端点：

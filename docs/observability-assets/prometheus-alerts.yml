@@ -1,0 +1,86 @@
+# Nova 默认告警规则 (Prometheus Alerting Rules)
+#
+# 参考资产 —— 随 Nova 的可观测性栈交付,复制到你的 Prometheus 部署:
+#
+#   prometheus.yml:
+#     rule_files:
+#       - "/etc/prometheus/rules/nova-alerts.yml"
+#
+# 数据源是 Nova 的 Prometheus 兼容 /metrics 端点:
+#   app.enable_metrics()            # HTTP 层 3 个指标 + 中间件
+#   调用 agent 即注册 nova_agent_*   # Agent 层 7 个指标
+#
+# 所有阈值均为可调默认值;按你的 SLO 修改 severity / for / expr。
+groups:
+  - name: nova-http
+    rules:
+      - alert: NovaHighLatencyP95
+        # p95 请求延迟超过 1s,持续 5 分钟
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(nova_http_request_duration_seconds_bucket[5m])) by (le, instance)
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nova {{ $labels.instance }} p95 延迟超过 1s"
+          description: "p95 延迟当前 {{ $value }}s,持续 5 分钟以上,检查下游依赖与连接池。"
+
+      - alert: NovaActiveConnectionsHigh
+        # 并发连接数超过 1000,持续 5 分钟
+        expr: nova_http_active_connections > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nova {{ $labels.instance }} 并发连接过高"
+          description: "活跃连接 {{ $value }},持续 5 分钟,考虑扩容 worker 或排查慢请求。"
+
+      - alert: NovaRequestRateDrop
+        # 请求速率 10 分钟均值相对 1 小时均值下降超过 80%(疑似宕机/路由故障)
+        expr: |
+          rate(nova_http_requests_total[10m])
+          / clamp_min(rate(nova_http_requests_total[1h]), 0.01)
+          < 0.2
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nova {{ $labels.instance }} 请求速率骤降"
+          description: "10 分钟请求速率不足 1 小时均值的 20%,疑似服务不可用。"
+
+  - name: nova-agent
+    rules:
+      - alert: NovaAgentFallbackSpike
+        # 5 分钟内 LLM 故障切换次数超过 3
+        expr: increase(nova_agent_fallbacks_total[5m]) > 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nova Agent LLM 故障切换激增"
+          description: "5 分钟内备份端点切换 {{ $value }} 次,主 LLM 端点可能不可用。"
+
+      - alert: NovaAgentLLMLatencyP95
+        # LLM 往返 p95 超过 30s,持续 5 分钟
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(nova_agent_llm_duration_seconds_bucket[5m])) by (le, instance)
+          ) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nova Agent LLM 往返延迟过高"
+          description: "LLM 往返 p95 {{ $value }}s,持续 5 分钟,检查上游模型服务与超时配置。"
+
+      - alert: NovaAgentTokenBurst
+        # 每分钟 token 消耗超过 100k(疑似失控循环)
+        expr: increase(nova_agent_tokens_total[1m]) > 100000
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nova Agent token 消耗异常激增"
+          description: "近 1 分钟消耗 {{ $value }} token,检查 agent 循环与 max_turns 配置。"
