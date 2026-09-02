@@ -1,6 +1,6 @@
 # nova_sdk — Python client for the nova Agent HTTP API
 
-P2 ⑫ — a dependency-free Python client for the HTTP surface nova exposes
+a dependency-free Python client for the HTTP surface nova exposes
 through `nova.agent.http.register_agent_http(app, path_prefix="/agent")`.
 
 The SDK talks JSON over HTTP, so it works against a compiled nova server,
