@@ -11,6 +11,7 @@
 ### Added
 
 - **metrics 默认面板 / 告警模板（docs 参考资产）**：`docs/observability-assets/nova-grafana-dashboard.json`——Grafana 默认面板（uid `nova-overview`，HTTP 层 RPS / 活跃连接 / 延迟 p50-p99，Agent 层回合 / LLM / 工具调用 / token / 故障切换 / 延迟 p95，共 9 面板，数据源模板变量 `DS_PROMETHEUS`）；`docs/observability-assets/prometheus-alerts.yml`——Prometheus 默认告警 6 条（HTTP 层 `NovaHighLatencyP95` / `NovaActiveConnectionsHigh` / `NovaRequestRateDrop`；Agent 层 `NovaAgentFallbackSpike` / `NovaAgentLLMLatencyP95` / `NovaAgentTokenBurst`）。PromQL 与告警表达式直接引用预置 10 个指标（HTTP 3 + Agent 7），无需额外埋点。`docs/observability.md` 增补「默认指标清单」表与「运维参考资产」接入说明；`docs/support.md` 将该候选方向标记为已交付（内核轨候选，运维工件不入框架代码）。
+- **GPU/MAX 推理路径端到端验证**（A100 实测，2026-09-02）：Qwen2.5-0.5B 在 `NOVA_LLM_DEVICE=cuda` 下经 `MaxEngineProvider` 正确生成（此前仅 CPU 路径验证过，GPU 分支无断言级证据）。关键结论——①GPU 量化编码须用 `"bfloat16"`（权重原精度）：`"float16"` 被 MAX 引擎拒绝（`quantization_encoding of 'float16' not supported`），`int4`/`int8`/`bw4`/`fp8` 在 max 26.5 `PipelineArgs` 校验层即失败；②运行环境须显式接线 pixi env：`CONDA_PREFIX` + `MODULAR_HOME=<env>/share/max` + `LD_LIBRARY_PATH=<env>/lib` + `PYTHONHOME=<env>` + `MOJO_PYTHON_LIBRARY=<env>/lib/libpython3.14.so.1.0`（后者是 std.python 定位 `Py_Initialize` 的关键，缺了报 `symbol not found: Py_Initialize`）；③NVIDIA driver < 580 时设 `MODULAR_NVPTX_COMPILER_PATH` 指向系统 `ptxas`（如 CUDA 12.1）即可运行；④共享主机须 `CUDA_VISIBLE_DEVICES` 显式选卡。`max_engine.mojo` 模块文档与 `quantization_encoding` 参数说明同步修正；新增 `tests/gpu_smoke.mojo` 可选 GPU 冒烟（不入默认套件，头注释附完整运行前提）。
 
 ### Changed
 

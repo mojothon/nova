@@ -6,7 +6,7 @@ FastAPI→vLLM IPC hop.  Via Python interop (same pattern as
 :mod:`nova.worker`: same process, no IPC) it calls the
 ``max.pipelines`` high-level API to load a local model and generate.
 
-Call chain (verified end-to-end on CPU)::
+Call chain (verified end-to-end on CPU and GPU)::
 
     PipelineArgs(model_path=...) → PipelineConfig.from_args()
     → PIPELINE_REGISTRY.retrieve_factory() → factory()
@@ -15,18 +15,28 @@ Call chain (verified end-to-end on CPU)::
 GPU: device selection is driven by the ``NOVA_LLM_DEVICE`` env var
 (default ``"cpu"``, which forces ``CUDA_VISIBLE_DEVICES=""``; set
 ``"cuda"`` to attach the GPU — integration is otherwise unchanged).
+Verified end-to-end on an NVIDIA A100 host (2026-09-02): Qwen2.5-0.5B
+with ``quantization_encoding="bfloat16"`` generates correct text under
+``NOVA_LLM_DEVICE=cuda``.  The encoding matters: ``"float16"`` is
+rejected by the MAX engine ("quantization_encoding of 'float16' not
+supported by MAX engine") and ``"int4"/"int8"/"bw4"/"fp8"`` fail
+PipelineArgs validation on max 26.5 — ``"bfloat16"`` (the original
+weight dtype) is the working GPU path.
 The var must be set as a shell environment prefix before launching the
 process; do not ``os.putenv`` from Mojo/Python code — ``os.putenv``
 only updates the C-layer environment, Python's ``os.environ`` cache is
 not refreshed, so the helper still reads the default ``"cpu"`` and
-takes the CPU branch (verified 2026-08-19).  This machine's GTX TITAN X
-(driver 535.309.01) ships
-``/usr/lib/x86_64-linux-gnu/libcuda.so.1`` without the
-``cuFuncGetParamInfo`` symbol (a hard dependency of MAX's ``_core``,
-provided only by driver 550+/CUDA 12.1+), so the GPU branch reports
-``failed to create device: No supported "gpu" device available`` —
-CPU is the only option here.  Inference must run from a ``mojo build``
-artifact; ``mojo run``'s JIT environment conflicts with MAX Context
+takes the CPU branch.  Embedded-python + MAX runtime needs the pixi env
+wired up: ``CONDA_PREFIX``, ``MODULAR_HOME=<env>/share/max``,
+``LD_LIBRARY_PATH=<env>/lib``, ``PYTHONHOME=<env>`` and
+``MOJO_PYTHON_LIBRARY=<env>/lib/libpython3.14.so.1.0``.  On NVIDIA
+drivers older than 580 set ``MODULAR_NVPTX_COMPILER_PATH`` to a system
+``ptxas`` (e.g. CUDA 12.1's), and on shared hosts pick a free GPU with
+``CUDA_VISIBLE_DEVICES``.  (Dev machines without driver 550+ have no
+``cuFuncGetParamInfo`` symbol in libcuda and report ``failed to create
+device: No supported "gpu" device available`` — CPU remains the only
+option there.)  Inference must run from a ``mojo build`` artifact;
+``mojo run``'s JIT environment conflicts with MAX Context
 initialization options.
 
 Caching: Mojo 1.0 has no module-level mutable globals, so the model
@@ -217,8 +227,10 @@ struct MaxEngineProvider(ChatProvider, Fallbackable, Movable, Copyable):
         model_path: Local model directory (safetensors + config + tokenizer)
             or Hugging Face id.  For CPU bring-up use a float32 conversion
             of the original bf16 weights.
-        quantization_encoding: Weight encoding, ``"float32"`` for CPU,
-            ``"int4"``/``"float16"`` etc. for GPU.
+        quantization_encoding: Weight encoding, ``"float32"`` for CPU; on
+            GPU use ``"bfloat16"`` (the original weight dtype — ``"float16"``
+            is rejected by MAX Engine and the int/fp8 encodings fail
+            PipelineArgs validation on max 26.5, verified 2026-09-02).
         task: Pipeline task, ``"text_generation"`` by default.
     """
 
