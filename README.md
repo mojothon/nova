@@ -43,7 +43,7 @@
 - 📈 **可观测性 (Observability)**: metrics / health（liveness + readiness）/ 结构化日志轮转 / W3C 分布式追踪，以及 **零 SDK 的 OTLP/HTTP 导出**（对接 OpenTelemetry Collector / Grafana Tempo / Jaeger）。
 - 🛡️ **安全套件 (Security)**: JWT、bcrypt 风格哈希、CSRF、Security Headers、请求校验（Schema → 422）、API 版本化。
 - 🤖 **AI Agent 栈 (AI Stack)**: MCP Server/Client（tools / resources / prompts 全量）、A2A（Agent Card / Task / 持久化）、LLM 多厂商 Provider（OpenAI / Anthropic 零 SDK 原生客户端 + Fallback + CostLedger）、ReAct Agent 编排 / HITL / SSE / 多智能体（`MultiAgentOrchestrator`）。
-- 🧰 **开箱即用的 Agent 工具 (Agent Toolset)**: 内置原生工具集（`Tool` trait 编译期静态分发：read_file / write_file / glob / grep / bash / web_fetch）让 agent 开箱即用；三层权限模型（read-only / workspace-write / full）+ 工具黑名单 + pre/post hooks 保障生产安全；SQLite 会话持久化 + token 预算压缩（FireClaw `/compact` 同思路本地实现）；Python SDK（`packages/nova_sdk`，零依赖 HTTP 客户端）。
+- 🧰 **开箱即用的 Agent 工具 (Agent Toolset)**: 内置原生工具集（`Tool` trait 编译期静态分发：read_file / write_file / glob / grep / bash / web_fetch）让 agent 开箱即用；三层权限模型（read-only / workspace-write / full）+ 工具黑名单 + pre/post hooks 保障生产安全；SQLite 会话持久化 + token 预算压缩（FireClaw `/compact` 同思路本地实现）；Python SDK（`src/nova_sdk`，零依赖 HTTP 客户端）。
 - 🕸️ **实时与扩展 (Realtime & Extensions)**: WebSocket 房间（单/多核）、纯 Mojo 递归下降 GraphQL 引擎、DI 容器、事件总线、后台任务、OpenAPI 派生。
 - 🧩 **SSE 超媒体 (Datastar)**: `nova.datastar` 直接生成 Datastar 1.0 协议的 `datastar-patch-elements` / `datastar-patch-signals` 事件（复用 SSE 续传与 `SseChannel`），一行代码把服务端渲染片段/信号推送进页面。
 - 🥇 **Redis 任务队列 (Task Queue)**: 纯 Mojo RESP 客户端（libc socket FFI，零 Python 热路径）+ `TaskBroker`/`QueueWorker`，LPUSH/BRPOP 实现跨进程/多 worker 分布式队列，失败自动重试、超限进死信队列（DLQ），含 pending/dlq_size/peek_dlq/flush 运维 API。

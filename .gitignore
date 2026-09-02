@@ -179,11 +179,8 @@ output
 # Mojo/pixi build artifacts
 output/*
 
-# packages 仅忽略编译产物 .so,保留 Python 源码(mojo_bcrypt)供 CI/测试使用
-packages/*
-!packages/mojo-bcrypt/
-packages/mojo-bcrypt/*.so
-packages/mojo-bcrypt/**/*.so
+# mojo-bcrypt 已迁出为独立仓库(../mojo-bcrypt),此处无 packages/ 目录
+# nova_sdk 随内核源码位于 src/nova_sdk/
 
 # .env files
 .env

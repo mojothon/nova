@@ -46,9 +46,10 @@ comptime SALT_BYTES = 16      # 128‑bit random salt
 def _mbc() raises -> PythonObject:
     """Return the cached ``mojo_bcrypt`` Python module.
 
-    The module lives under ``packages/mojo-bcrypt/`` and must be
-    on ``sys.path`` (set via ``PYTHONPATH`` in pixi activation or
-    at runtime by ``main.mojo``).
+    The module lives in the standalone ``mojo-bcrypt`` repository
+    (dev-linked as ``../mojo-bcrypt``) and must be on ``sys.path``
+    (set via ``PYTHONPATH`` in pixi activation or at runtime by
+    ``main.mojo``).
     """
     var s = Python.import_module("sys")
     if Python.evaluate("lambda s: hasattr(s, '_nova_mbc')")(s):

@@ -3,9 +3,10 @@
 # 部署位置：/etc/systemd/system/nova.service
 # 二进制与环境需就位于 /opt/nova（见下方注释的安装说明）。
 #
-# 安装步骤：
+# 安装步骤（mojo-bcrypt 已迁出为独立仓库，需一并部署到 /opt/mojo-bcrypt）：
 #   sudo mkdir -p /opt/nova
-#   sudo cp -r src packages pixi.toml pixi.lock /opt/nova/
+#   sudo cp -r src pixi.toml pixi.lock /opt/nova/
+#   sudo cp -r ../mojo-bcrypt /opt/
 #   cd /opt/nova && pixi install && pixi run mojo build -I src src/main.mojo -o /opt/nova/nova
 #   sudo cp deploy/nova.service /etc/systemd/system/
 #   sudo systemctl daemon-reload
@@ -29,7 +30,7 @@ RestartSec=3
 
 # Mojo 运行时依赖：共享库与 Python 辅助包
 Environment=LD_LIBRARY_PATH=/opt/nova/.pixi/envs/default/lib
-Environment=PYTHONPATH=/opt/nova/packages/mojo-bcrypt
+Environment=PYTHONPATH=/opt/mojo-bcrypt
 
 # 资源与连接上限
 LimitNOFILE=65536

@@ -67,7 +67,10 @@ build = "rattler-build build -r src -c https://conda.modular.com/max/ -c https:/
 publish = { cmd = "bash scripts/publish.sh", env = { PREFIX_API_KEY = "$PREFIX_API_KEY" } }
 
 [activation.env]
-PYTHONPATH = "packages/mojo-bcrypt"
+# mojo-bcrypt 已迁出为独立仓库(../mojo-bcrypt),此处为本地 dev 链接。
+# 生产/发布环境:mojo-bcrypt 不在分发包内,nova.security.hash 自动回退
+# 到纯 Python bcrypt(pixi.toml dependencies 已含 bcrypt)。
+PYTHONPATH = "../mojo-bcrypt"
 
 [dependencies]
 mojo = ">=1.0.0"

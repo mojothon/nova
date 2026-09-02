@@ -738,7 +738,7 @@ if [ "$RUN_API" -eq 1 ]; then
     echo "Starting Nova server (single-process)..."
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
-    PYTHONPATH="$PROJECT_ROOT/packages/mojo-bcrypt:${PYTHONPATH:-}" \
+    PYTHONPATH="$PROJECT_ROOT/../mojo-bcrypt:${PYTHONPATH:-}" \
         "$PROJECT_ROOT/nova" > /tmp/nova_server_test.log 2>&1 &
     SERVER_PID=$!
 
@@ -948,7 +948,7 @@ if [ "$RUN_API" -eq 1 ]; then
     echo "Starting Nova (--workers 4) for benchmark..."
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
-    PYTHONPATH="$PROJECT_ROOT/packages/mojo-bcrypt:${PYTHONPATH:-}" \
+    PYTHONPATH="$PROJECT_ROOT/../mojo-bcrypt:${PYTHONPATH:-}" \
         "$PROJECT_ROOT/nova" --workers 4 > /tmp/nova_bench.log 2>&1 &
     SERVER_PID=$!
 

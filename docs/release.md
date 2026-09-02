@@ -215,7 +215,7 @@ Fixed：
 
 新增：
 
-- Agent 栈：SSE 流式输出 + HITL 人工审批（`nova.agent.AgentEventSource`）、Agent 会话持久化（`AgentSession` + `agent_sessions` 表）、内置工具集（`read_file`/`write_file`/`glob`/`grep`/`bash`/`web_fetch`）、三层权限模型（`ToolPermission` + 黑名单 + hooks）、Agent 流水线、多智能体编排、MCP 流式传输与 OAuth PKCE + 限流、A2A 流式传输、Python Agent SDK（`packages/nova_sdk/`）。
+- Agent 栈：SSE 流式输出 + HITL 人工审批（`nova.agent.AgentEventSource`）、Agent 会话持久化（`AgentSession` + `agent_sessions` 表）、内置工具集（`read_file`/`write_file`/`glob`/`grep`/`bash`/`web_fetch`）、三层权限模型（`ToolPermission` + 黑名单 + hooks）、Agent 流水线、多智能体编排、MCP 流式传输与 OAuth PKCE + 限流、A2A 流式传输、Python Agent SDK（`src/nova_sdk/`）。
 - 全链路 UTF-8 字节精确修复；CLI Runner shell 命令走 libc `system(3)`；Mojo 1.0.0 稳定版定位。
 
 流程：

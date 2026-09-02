@@ -23,18 +23,19 @@ WORKDIR /app
 COPY pixi.toml pixi.lock ./
 RUN pixi install
 
-# 2) 源码 + Python 辅助包
+# 2) 源码
 COPY src ./src
-COPY packages ./packages
-
-ENV PYTHONPATH=/app/packages/mojo-bcrypt
 
 # 3) 编译应用入口
 RUN pixi run mojo build -I src src/main.mojo -o /app/nova
 
 # 4) 运行时环境
 ENV LD_LIBRARY_PATH=/app/.pixi/envs/default/lib
-ENV PYTHONPATH=/app/packages/mojo-bcrypt
+# mojo-bcrypt 已迁出为独立仓库：需要原生 KDF 时先 COPY 外部仓库
+# （docker build --build-context mojo-bcrypt=../mojo-bcrypt .，然后
+#  COPY --from=mojo-bcrypt . /app/mojo-bcrypt），否则 hash 自动回退
+# 到纯 Python bcrypt（pixi.toml dependencies 已含 bcrypt）。
+# ENV PYTHONPATH=/app/mojo-bcrypt
 
 EXPOSE 8080
 

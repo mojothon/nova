@@ -20,7 +20,7 @@ cd "$PROJECT_ROOT"
 
 export LD_LIBRARY_PATH="$PROJECT_ROOT/.pixi/envs/default/lib:$PROJECT_ROOT/src/build:${LD_LIBRARY_PATH:-}"
 export CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default"
-export PYTHONPATH="$PROJECT_ROOT/packages/mojo-bcrypt"
+export PYTHONPATH="$PROJECT_ROOT/../mojo-bcrypt"
 
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
