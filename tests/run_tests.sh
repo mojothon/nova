@@ -709,8 +709,13 @@ fi
 echo ""
 echo "--- 45. MCP Client ---"
 
-# timeout 保护: test_call_tool_with_pool(flare with_pool keep-alive)曾挂起
-if timeout 120 pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
+# timeout 保护: test_call_tool_with_pool(flare with_pool keep-alive)曾挂起。
+# 代理必须清空: flare 不识别 CIDR 形式的 no_proxy,走代理会退化为
+# Connection: close(每 RPC 新连接),池化复用断言(maxPerConn >= 5)无法成立。
+if timeout 120 \
+   HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
+   NO_PROXY="" no_proxy="" \
+   pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
     log_pass "MCP client (handshake + tools + resources + SSE)"
 else
     log_fail "MCP client (handshake + tools + resources + SSE)"

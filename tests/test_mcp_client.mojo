@@ -167,8 +167,18 @@ def test_call_tool_add() raises:
 
 
 def test_call_tool_with_pool() raises:
-    """Use_pool=True still speaks the MCP wire protocol end to end."""
+    """Use_pool=True reuses ONE keep-alive connection across all RPCs."""
     var url = "http://127.0.0.1:" + String(_mock_port()) + "/mcp"
+
+    # Zero the server's per-connection gauge so the pooled flow below is
+    # measured in isolation from the earlier one-shot tests. The probe is a
+    # normal one-shot client; its own requests are wiped by the reset it
+    # performs.
+    var probe = McpClient(url)
+    probe.connect()
+    _ = probe.request("test/reset_stats", "{}")
+    probe.close()
+
     var client = McpClient(url, use_pool=True)
     client.connect()
     assert_true(client.connected, "pooled client connects")
@@ -178,6 +188,19 @@ def test_call_tool_with_pool() raises:
     var out = client.call_tool("add", '{"a":10,"b":32}')
     assert_true(out == "42", "pooled call_tool result")
     assert_true(client.ping(), "pooled ping ok")
+
+    # The pooled flow made 5 RPCs (initialize + initialized notification +
+    # tools/list + tools/call + ping); the stats probe rides the same pooled
+    # connection, so maxPerConn must be >= 5 — proof the keep-alive connection
+    # was reused instead of dialing a fresh socket per RPC. If use_pool ever
+    # silently degrades back to one-shot, this fails.
+    var stats = client.request("test/stats", "{}")
+    var max_per_conn = stats["maxPerConn"].int_value()
+    assert_true(
+        max_per_conn >= 5,
+        "pooled client reused one connection across RPCs"
+        + " (maxPerConn=" + String(max_per_conn) + ")",
+    )
 
 
 def test_ping() raises:

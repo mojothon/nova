@@ -41,6 +41,12 @@ _SESSION = "sess-123"
 _SLEEP = 0.0
 _ACTIVE = 0
 _MAX_CONCURRENT = 0
+
+# Per-connection request gauge: the largest number of POSTs served by any
+# single keep-alive connection. The pooled-client test asserts this grows
+# past 5 to prove McpClient(use_pool=True) reuses one connection instead of
+# dialing per RPC.
+_MAX_PER_CONN = 0
 _LOCK = threading.Lock()
 
 
@@ -60,6 +66,12 @@ def _leave():
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        # One handler instance lives for the whole connection (keep-alive
+        # loop), so this gauge is per-connection.
+        self._conn_requests = 0
+        super().setup()
 
     def do_GET(self):
         """Streamable-HTTP SSE subscription endpoint for client SSE tests.
@@ -125,6 +137,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length).decode("utf-8")
+        self._conn_requests += 1
+        global _MAX_PER_CONN
+        if self._conn_requests > _MAX_PER_CONN:
+            _MAX_PER_CONN = self._conn_requests
         try:
             req = json.loads(raw)
         except Exception:
@@ -163,6 +179,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"jsonrpc": "2.0", "id": rid, "result": result})
 
     def _dispatch(self, method, params):
+        global _MAX_PER_CONN
         if method == "initialize":
             return {"protocolVersion": _PROTO,
                     "serverInfo": {"name": "MockServer", "version": "2.0"},
@@ -224,7 +241,11 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "ping":
             return {}
         if method == "test/stats":
-            return {"maxConcurrent": _MAX_CONCURRENT}
+            return {"maxConcurrent": _MAX_CONCURRENT,
+                    "maxPerConn": _MAX_PER_CONN}
+        if method == "test/reset_stats":
+            _MAX_PER_CONN = 0
+            return {}
         return _ERR
 
     def _send_json(self, obj, status=200):
