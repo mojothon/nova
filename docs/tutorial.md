@@ -2,6 +2,10 @@
 
 本教程通过构建一个完整的 Todo API 来演示 Nova 的核心功能。
 
+> 注：内核仓库(`src/`)只包含库与极简入口。本教程构建的完整示例应用
+> 对应独立仓库 **nova-demo**(`/home/rontom/mojo_project/nova-demo`)——
+> 教程中的 `src/app/...` 路径指 `nova-demo/src/...`,在其中构建与运行。
+
 ## 目标
 
 构建以下 API：
@@ -147,9 +151,15 @@ def main() raises:
 
 ## 步骤 5：运行
 
+在独立示例仓库 nova-demo 中运行本教程的完整应用:
+
 ```bash
-pixi run mojo run -I src src/main.mojo
+cd /home/rontom/mojo_project/nova-demo
+pixi run build && ./nova_demo
 ```
+
+(内核仓库的 `src/main.mojo` 是极简演示入口,仅含 `GET /` 与 `GET /health`,
+可直接 `pixi run mojo run -I src src/main.mojo` 启动,但不含本教程的路由。)
 
 ## 测试 API
 

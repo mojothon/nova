@@ -5,35 +5,124 @@ Compile-time serialization test — verifies that ``parse_body[T]()``,
 This test is a Mojo *compile-time* check — passing compilation
 implies that all trait bounds, field types, and generic constraints
 are satisfied.  It also validates runtime behavior via assertions.
+
+The three models below are self-contained fixtures (they used to live in
+the sample app ``src/app/models.mojo``, which has moved to the standalone
+``nova-demo`` repo).
 """
 
 from json.prelude import deserialize_json, serialize_json
 from json.parser import loads
-from app.models import UserRegister, UserLogin, UserCreate
-from nova.validation import Schema
+from std.collections import List
+from nova.serialization.body import Validatable
+from nova.validation import Schema, Field
+from nova.testing.check import check
+
+
+struct UserRegister(Defaultable, Movable, Validatable, Deinitable):
+    var name: String
+    var email: String
+    var password: String
+    var role: Optional[String]
+
+    def __init__(out self):
+        self.name = ""
+        self.email = ""
+        self.password = ""
+        self.role = None
+
+    def schema(self) raises -> Schema:
+        var s = Schema()
+        var f = Field.required()
+        f.min_length(1)
+        s.field("name", f)
+        f = Field.required()
+        f.min_length(1)
+        s.field("email", f)
+        f = Field.required()
+        f.min_length(6)
+        s.field("password", f)
+        f = Field.optional("user")
+        var role_enum = List[String]()
+        role_enum.append("admin")
+        role_enum.append("user")
+        role_enum.append("viewer")
+        f.enum_values(role_enum^)
+        s.field("role", f)
+        return s^
+
+
+struct UserLogin(Defaultable, Movable, Validatable, Deinitable):
+    var email: String
+    var password: String
+
+    def __init__(out self):
+        self.email = ""
+        self.password = ""
+
+    def schema(self) raises -> Schema:
+        var s = Schema()
+        var f = Field.required()
+        f.min_length(1)
+        s.field("email", f)
+        f = Field.required()
+        f.min_length(1)
+        s.field("password", f)
+        return s^
+
+
+struct UserCreate(Defaultable, Movable, Validatable, Deinitable):
+    var name: String
+    var email: Optional[String]
+    var password: Optional[String]
+    var role: Optional[String]
+
+    def __init__(out self):
+        self.name = ""
+        self.email = None
+        self.password = None
+        self.role = None
+
+    def schema(self) raises -> Schema:
+        var s = Schema()
+        var f = Field.required()
+        f.min_length(1)
+        s.field("name", f)
+        f = Field.optional("")
+        s.field("email", f)
+        f = Field.optional("")
+        s.field("password", f)
+        f = Field.optional("user")
+        var role_enum = List[String]()
+        role_enum.append("admin")
+        role_enum.append("user")
+        role_enum.append("viewer")
+        f.enum_values(role_enum^)
+        s.field("role", f)
+        return s^
 
 
 def test_deserialize_user_register() raises:
     var json_str = '{"name":"Alice","email":"a@b.com","password":"secret123","role":"user"}'
     var user = deserialize_json[UserRegister](json_str)
-    assert user.name == "Alice", "name mismatch"
-    assert user.email == "a@b.com", "email mismatch"
-    assert user.password == "secret123", "password mismatch"
-    assert user.role == "user", "role mismatch"
+    check(user.name == "Alice", "name mismatch")
+    check(user.email == "a@b.com", "email mismatch")
+    check(user.password == "secret123", "password mismatch")
+    check(user.role == "user", "role mismatch")
 
 
 def test_deserialize_user_login() raises:
     var json_str = '{"email":"test@x.com","password":"mypass"}'
     var user = deserialize_json[UserLogin](json_str)
-    assert user.email == "test@x.com", "email mismatch"
-    assert user.password == "mypass", "password mismatch"
+    check(user.email == "test@x.com", "email mismatch")
+    check(user.password == "mypass", "password mismatch")
 
 
 def test_deserialize_user_create() raises:
     var json_str = '{"name":"Bob","email":"bob@x.com","password":"pw123456","role":"admin"}'
     var user = deserialize_json[UserCreate](json_str)
-    assert user.name == "Bob", "name mismatch"
-    assert user.role == "admin", "role mismatch"
+    check(user.name == "Bob", "name mismatch")
+    check(user.role == "admin", "role mismatch")
 
 
 def test_deserialize_user_create_defaults() raises:
@@ -47,8 +136,8 @@ def test_deserialize_user_create_defaults() raises:
     # When all fields are present (Schema fills defaults if missing):
     var json_str = '{"name":"Carol","email":"","password":"","role":"user"}'
     var user = deserialize_json[UserCreate](json_str)
-    assert user.name == "Carol", "name mismatch"
-    assert user.role == "user", "role default mismatch"
+    check(user.name == "Carol", "name mismatch")
+    check(user.role == "user", "role default mismatch")
 
 
 def test_schema_register_fields() raises:
@@ -58,7 +147,7 @@ def test_schema_register_fields() raises:
     var json_str = '{"name":"N","email":"e@x.com","password":"123456","role":"admin"}'
     var json_val = loads(json_str)
     var result = schema.validate(json_val)
-    assert result.is_ok(), "Validation should pass"
+    check(result.is_ok(), "Validation should pass")
 
 
 def test_schema_register_rejects_short_pw() raises:
@@ -67,7 +156,7 @@ def test_schema_register_rejects_short_pw() raises:
     var json_str = '{"name":"N","email":"e@x.com","password":"ab"}'
     var json_val = loads(json_str)
     var result = schema.validate(json_val)
-    assert not result.is_ok(), "Short password should fail validation"
+    check(not result.is_ok(), "Short password should fail validation")
 
 
 def test_schema_rejects_invalid_enum() raises:
@@ -76,7 +165,7 @@ def test_schema_rejects_invalid_enum() raises:
     var json_str = '{"name":"N","email":"e@x.com","password":"123456","role":"superuser"}'
     var json_val = loads(json_str)
     var result = schema.validate(json_val)
-    assert not result.is_ok(), "Invalid enum role should fail"
+    check(not result.is_ok(), "Invalid enum role should fail")
 
 
 def test_schema_login_rejects_empty_email() raises:
@@ -85,7 +174,7 @@ def test_schema_login_rejects_empty_email() raises:
     var json_str = '{"email":"","password":"pw123"}'
     var json_val = loads(json_str)
     var result = schema.validate(json_val)
-    assert not result.is_ok(), "Empty email should fail min_length=1"
+    check(not result.is_ok(), "Empty email should fail min_length=1")
 
 
 def test_serialize_roundtrip() raises:
@@ -94,9 +183,9 @@ def test_serialize_roundtrip() raises:
     var user = deserialize_json[UserRegister](original)
     var serialized = serialize_json(user)
     var re_user = deserialize_json[UserRegister](serialized)
-    assert re_user.name == user.name, "roundtrip: name mismatch"
-    assert re_user.email == user.email, "roundtrip: email mismatch"
-    assert re_user.role == user.role, "roundtrip: role mismatch"
+    check(re_user.name == user.name, "roundtrip: name mismatch")
+    check(re_user.email == user.email, "roundtrip: email mismatch")
+    check(re_user.role == user.role, "roundtrip: role mismatch")
 
 
 # ── Main ────────────────────────────────────────────────────────────

@@ -709,7 +709,8 @@ fi
 echo ""
 echo "--- 45. MCP Client ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
+# timeout 保护: test_call_tool_with_pool(flare with_pool keep-alive)曾挂起
+if timeout 120 pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
     log_pass "MCP client (handshake + tools + resources + SSE)"
 else
     log_fail "MCP client (handshake + tools + resources + SSE)"
@@ -758,11 +759,11 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 47. API Integration Tests (requires running server)
+# 47. Minimal Entry Contract (requires running server)
 # ---------------------------------------------------------------------------
 if [ "$RUN_API" -eq 1 ]; then
     echo ""
-    echo "--- 47. API Integration Tests ---"
+    echo "--- 47. Minimal Entry Contract ---"
 
     # Rebuild if any source file is newer than the binary.
     # The simple timestamp check on main.mojo doesn't catch changes
@@ -806,15 +807,17 @@ if [ "$RUN_API" -eq 1 ]; then
         exit 2
     fi
 
-    # Run API tests (disable proxy — urllib respects *_proxy env vars
-    # even for localhost, which breaks when no proxy is running)
-    if HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
-       NO_PROXY="" no_proxy="" \
-       python3 "$SCRIPT_DIR/test_api.py" 2>&1; then
-        log_pass "API integration + JWT auth flow"
-    else
-        log_fail "API integration + JWT auth flow"
-    fi
+    # Minimal entry contract: the kernel ships a minimal demo entry
+    # (GET / + GET /health only). The full API integration suite
+    # (tests/test_api.py — demo routes) moved to the nova-demo repo
+    # (run there via `pixi run api-test`).
+    code=$(curl -s -o /dev/null -w "%{http_code}" "$NOVA_HEALTH_URL")
+    [ "$code" = "200" ] || { log_fail "minimal entry /health contract"; exit 2; }
+    body=$(curl -s "$NOVA_HEALTH_URL")
+    echo "$body" | grep -q '"status":"ok"' || { log_fail "minimal entry /health payload"; exit 2; }
+    code=$(curl -s -o /dev/null -w "%{http_code}" "${NOVA_HEALTH_URL%/health}/")
+    [ "$code" = "200" ] || { log_fail "minimal entry / contract"; exit 2; }
+    echo "Minimal entry contract ok (/, /health)"
 
     # Kill server
     echo "Stopping server..."

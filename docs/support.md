@@ -35,7 +35,7 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（79 节）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过，全部为 CI 强制。
+- **发布门禁**：全量测试（0.12.0 实测 84 passed / 0 failed / 0 skipped）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过，全部为 CI 强制。
 
 ## 五、维护治理
 
@@ -51,13 +51,17 @@ nova 定位为**基础框架**——第三方开发者在其上构建各类应�
 
 > **0.12.0 已交付内核轨四项**（2026-08-31，详见 [版本记录](version.md)）：① 任务执行历史持久化与状态查询 API（`nova.tasks.history`，Redis-backed）→ ② i18n / 国际化管线（`nova.i18n` opt-in 独立包，locale 协商 + 模板本地化）→ ③ trace 采样策略配置（`nova.observability.sampler`，对齐 OTel 三采样器）→ ④ 数据库迁移工具增强（`nova.orm.migration_scripts`，autogenerate 可逆迁移 + versions 目录组织，对齐 Alembic）。全部走 opt-in/小面形态。
 
-下一批内核方向待生态轨样板应用的真实组合压力暴露扩展点缺口后确定，暂不预设排期。
+下一批内核方向候选（优先级按社区反馈调整，暂不预设排期）：
+
+- **metrics 默认面板 / 告警模板**：运维工件，不入框架代码，作为 docs 参考资产交付——**已交付**（2026-09-01：`docs/observability-assets/nova-grafana-dashboard.json` 默认面板（uid `nova-overview`，HTTP 层 RPS/连接/延迟分位 + Agent 层回合/LLM/工具/token/故障切换/延迟）+ `prometheus-alerts.yml` 默认告警 6 条（HTTP 3 条：高延迟/连接饱和/请求骤降；Agent 3 条：故障切换激增/LLM 延迟/token 突发），PromQL 直接引用预置 10 指标，无需额外埋点）。
+- 其余方向待生态轨样板应用的真实组合压力进一步暴露扩展点缺口后确定。
+- **完整示例应用已迁出内核**：`src/app` + 完整版 `src/main.mojo`（多租户中间件、认证、SSE、WebSocket、LLM、Agent、OpenAPI 组合示例）移入独立仓库 **nova-demo**（dev 链接本地内核 `-I ../nova/src`）；内核保留极简演示入口（`GET /` + `GET /health`，三运行模式），应用层与内核分发包彻底解耦（recipe source 收窄）。（2026-09-02）
 
 ### 生态轨（独立项目 / 独立包 / 运维资产，可并行推进）
 
-1. **商业级样板应用**（SaaS 骨架，nova_starter 演进）：认证 + ORM + Redis + SSE + 任务调度组合的真实参考实现，同时承载 OAuth2 客户端参考实现与多租户参考模式——以真实组合压力暴露内核扩展点缺口，使内核增量有的放矢。
-2. **OAuth2 完整服务端授权服务器**（授权码 + 客户端凭据流、authorize/token/introspect 端点、PKCE）：定位独立扩展包 `nova-oauth` 或样板应用内沉淀，视样板验证后的实际需求定夺；对接第三方登录的 OAuth2 **客户端**流为小面功能，优先随样板交付。
-3. **metrics 默认面板 / 告警模板**：运维工件，不入框架代码，作为 docs 参考资产或运维仓库交付。
+1. **商业级样板应用**（SaaS 骨架，nova_starter 演进）：认证 + ORM + 多租户参考模式的真实参考实现，**0.2.0 已交付**（2026-09-01：注册/登录/登出 + 服务端会话、User/Organization/Membership/Todo 四表、`tenant_middleware` + `scoped()` 多租户隔离、认证与隔离双测试套件，承载 Nova「扩展点 + 参考模式」的应用层活参考）。**0.3.0 已组合 Redis + SSE + 任务调度**（2026-09-01：`nova_starter.tasks` 基于 `nova.tasks.broker` 的跨进程任务队列（重试 + DLQ）、独立 `worker.mojo` 消费进程、`nova_starter.sse` 基于 Redis 租户事件列表的 `GET /api/events` SSE 实时推送（`Last-Event-ID` 增量续传 + 租户隔离）、`scripts/dev.sh` 一键栈、`test_tasks` 套件 3 项——三套件共 13/13 PASS + 真实服务器 smoke 全绿，Redis 不可用时入队降级不阻断主流程）。**0.4.0 已沉淀 OAuth2 客户端参考实现**（2026-09-01：`oauth_client` + `oauth_handlers` 对接真实 `nova_oauth` 授权服务器（授权码 + consent 复用 + SSO 自动建号 + OAuthAccount 映射表），`scripts/oauth_smoke.sh` 端到端 17 项全绿，实证「入口解码 + 出口编码」对接契约）。**0.5.0 已交付团队管理参考实现**（2026-09-01：`Invitation` 一次性 token / 邮箱定向 / 7 天过期、接受邀请自动建成员 + 切租户、owner/admin/member 角色矩阵（owner 受保护）、`/settings` 设置页 + `/orgs/switch` 组织切换器；`scripts/team_smoke.sh` 真实服务器 40 项断言全绿；并修复「会话 tenant_id 越权」安全缺口——命中会话 tenant_id 须重新校验成员关系）。当前五套件 23 项 PASS + 双 smoke 全绿。后续方向：OIDC `/userinfo` 建号、PKCE 扩展、账号绑定模式、订阅/计费。
+2. **OAuth2 完整服务端授权服务器**（授权码 + 客户端凭据流、authorize/token/introspect 端点、PKCE）：**已落地为独立项目 `nova_oauth`**（基于 nova 0.12.0，授权码 + refresh + RFC 7009/7662 + 内置登录/consent/admin UI，2026-09-01 全流程 smoke PASS），承担 OAuth2 服务端活参考实现。
+3. **metrics 默认面板 / 告警模板**：运维工件，不入框架代码，作为 docs 参考资产或运维仓库交付；已列入下批内核轨候选方向（见上「下一批内核方向候选」）。
 
 ### 双轨关系与底层演进
 

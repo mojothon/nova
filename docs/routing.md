@@ -74,7 +74,7 @@ app.include_router(api)
 也可以将路由组定义在单独文件中：
 
 ```mojo
-# src/app/routers/api.mojo
+# nova-demo/src/app/routers/api.mojo
 from nova.routing.group import RouterGroup
 
 def register(mut app: Nova) raises:

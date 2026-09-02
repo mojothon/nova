@@ -8,17 +8,24 @@ package:
   version: 0.12.0
 
 source:
-  - path: .
+  # 只打包库目录 + 两个入口文件;示例应用(src/app + 完整版 main.mojo)
+  # 已迁出到独立仓库 nova-demo,不再进入内核分发包。
+  - path: nova
+  - path: main.mojo
+  - path: smoke_test.mojo
   - path: ../LICENSE
   - path: ../tests
   - path: ../pixi.toml
   - path: ../pixi.lock
 
 build:
-  # hb0f4dca_0 是 vendored flare 的旧版(已发布到 mojo-force,prefix.dev 不可覆盖)。
-  # number 递增使 build hash 变化,保证切 flare/json 独立依赖的新版可发布且 pixi 解析到最新。
-  # 0.12.0 为 MINOR 版(内核轨四项:任务历史/i18n/trace 采样/迁移增强),number 从头计数。
-  number: 0
+  # number 0 (hb0f4dca_0) 是 2026-09-01 首发的 0.12.0(prefix.dev 不可覆盖)。
+  # number 1 为同版本修复 rebuild:0.12.0 的 Cookie 头缺失 bug——NovaRequest 只把
+  # 白名单头复制进 self.headers,Cookie 特殊处理只进 _cookie_header,导致 session/
+  # i18n/CSRF 中间件 req.header("Cookie") 恒空,服务端会话永远加载不到。修复:request.mojo
+  # 将 Cookie 同时写入 self.headers。经 tests/test_session.mojo(check() 真实断言)验证。
+  # 注:Mojo 1.0.0 (ed45d567) 的 assert/debug_assert 编译为空操作,测试须用 nova.testing.check。
+  number: 1
   script:
     - mkdir -p ${PREFIX}/lib/mojo
     # nova.mojoc 惰性引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
