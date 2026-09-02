@@ -68,7 +68,7 @@ def _json_field(text: String, key: String) raises -> String:
 
 
 def _poll_run(
-    client: TestClient, name: String, run_id: String, max_ms: Int = 5000
+    mut client: TestClient, name: String, run_id: String, max_ms: Int = 5000
 ) raises -> String:
     """Poll a run's status endpoint until it leaves ``running``."""
     var elapsed = 0
