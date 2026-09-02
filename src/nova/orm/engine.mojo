@@ -353,11 +353,12 @@ struct Engine(Copyable, ImplicitlyCopyable):
 
     # ── Lifecycle ─────────────────────────────────────────────────
 
-    def close(mut self) raises:
+    def close(mut self):
         """Close the underlying driver connection.
 
-        Ownership: *borrowed/shared* — copies of this ``Engine`` share
-        the same Python driver connection (reference counting).  Call
-        ``close()`` exactly once, only after every copy has finished.
+        Covenant: idempotent (delegates to the driver, whose ``close()``
+        is idempotent) and never raises.  Ownership: *borrowed/shared* —
+        copies of this ``Engine`` share the same Python driver
+        connection (reference counting).
         """
         self.driver.close()

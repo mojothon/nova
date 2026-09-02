@@ -76,8 +76,10 @@ struct RedisResponseCache(Movable):
         return Int(self._client.fd())
 
     def close(mut self):
-        """Release the Redis connection (idempotent).
+        """Release the Redis connection.
 
+        Covenant: idempotent and never raises (delegates to
+        :class:`RedisClient.close`, which has the same contract).
         Ownership: this object owns its ``RedisClient`` exclusively
         (``Movable``, not copyable).  Call ``close()`` explicitly — never
         rely on deinitialization (see :class:`RedisClient`).

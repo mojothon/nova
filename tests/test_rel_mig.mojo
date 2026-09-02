@@ -24,6 +24,7 @@ from nova.orm import (
     MigrationManager,
     SchemaDiff,
 )
+from nova.testing.check import check
 
 # ColumnInfo is internal — use dict-based column info via mgr.get_columns()
 
@@ -239,30 +240,18 @@ def main() raises:
     # Verify Alice (id=1) has 3 posts (all valid FKs)
     var alice_posts_raw = dict_get(posts_by_user, 1)
     var none_check = Int(py=is_none(alice_posts_raw))
-    if none_check != 0:
-        print("[FAIL] Alice should have posts, got None")
-        engine.close()
-        return
+    check(none_check == 0, "Alice should have posts, got None")
 
     var n_alice_posts = len(alice_posts_raw)
     print("[OK] Alice has", n_alice_posts, "post(s)")
-    if n_alice_posts != 3:
-        print("[FAIL] Expected 3 posts for Alice, got", n_alice_posts)
-        engine.close()
-        return
+    check(n_alice_posts == 3, "Expected 3 posts for Alice, got " + String(n_alice_posts))
 
     # Verify Bob (id=2) has 1 post
     var bob_posts_raw = dict_get(posts_by_user, 2)
     none_check = Int(py=is_none(bob_posts_raw))
-    if none_check != 0:
-        print("[FAIL] Bob should have posts, got None")
-        engine.close()
-        return
+    check(none_check == 0, "Bob should have posts, got None")
     print("[OK] Bob has", len(bob_posts_raw), "post(s)")
-    if len(bob_posts_raw) != 1:
-        print("[FAIL] Expected 1 post for Bob, got", len(bob_posts_raw))
-        engine.close()
-        return
+    check(len(bob_posts_raw) == 1, "Expected 1 post for Bob, got " + String(len(bob_posts_raw)))
 
     # Verify nonexistent FK (user_id=999) is NOT in dict
     var orphan_raw = dict_get(posts_by_user, 999)
@@ -282,31 +271,19 @@ def main() raises:
     # Post 1 (Alice's First, user_id=1) → Alice
     var post1_user_raw = dict_get(users_by_post, 1)
     none_check = Int(py=is_none(post1_user_raw))
-    if none_check != 0:
-        print("[FAIL] Post 1 FK=1 should resolve to Alice")
-        engine.close()
-        return
+    check(none_check == 0, "Post 1 FK=1 should resolve to Alice")
     # User row: (id, name, email) — name at index 1
     var user_name = String(post1_user_raw[1])
     print("[OK] Post owner (id=1):", user_name)
-    if user_name != "Alice":
-        print("[FAIL] Expected Alice, got", user_name)
-        engine.close()
-        return
+    check(user_name == "Alice", "Expected Alice, got " + user_name)
 
     # Post 3 (Bob's Post, user_id=2) → Bob
     var post3_user_raw = dict_get(users_by_post, 2)
     none_check = Int(py=is_none(post3_user_raw))
-    if none_check != 0:
-        print("[FAIL] Post 3 FK=2 should resolve to Bob")
-        engine.close()
-        return
+    check(none_check == 0, "Post 3 FK=2 should resolve to Bob")
     var bob_name = String(post3_user_raw[1])
     print("[OK] Post owner (id=3):", bob_name)
-    if bob_name != "Bob":
-        print("[FAIL] Expected Bob, got", bob_name)
-        engine.close()
-        return
+    check(bob_name == "Bob", "Expected Bob, got " + bob_name)
 
     # Nonexistent FK (user_id=999) → should not resolve
     var orphan_post_raw = dict_get(users_by_post, 999)
@@ -329,26 +306,17 @@ def main() raises:
     # Alice should have a profile
     var alice_prof_raw = dict_get(profiles_by_user, 1)
     none_check = Int(py=is_none(alice_prof_raw))
-    if none_check != 0:
-        print("[FAIL] Alice should have a profile")
-        engine.close()
-        return
+    check(none_check == 0, "Alice should have a profile")
     # Profile row: (_fk, id, bio, user_id) — bio at index 2 because
     # load_has_many prepends CAST(fk AS INTEGER) AS _fk to the SELECT.
     var prof_bio = String(alice_prof_raw[2])
     print("[OK] Alice profile bio:", prof_bio)
-    if prof_bio != "Alice's bio":
-        print("[FAIL] Expected Alice's bio, got", prof_bio)
-        engine.close()
-        return
+    check(prof_bio == "Alice's bio", "Expected Alice's bio, got " + prof_bio)
 
     # Bob should NOT have a profile
     var bob_prof_raw = dict_get(profiles_by_user, 2)
     none_check = Int(py=is_none(bob_prof_raw))
-    if none_check == 0:
-        print("[FAIL] Bob should NOT have a profile")
-        engine.close()
-        return
+    check(none_check != 0, "Bob should NOT have a profile")
     print("[OK] Bob has no profile (correct)")
     print()
 
@@ -358,30 +326,18 @@ def main() raises:
     var user_rels = User.relationships()
     var n_rels = len(user_rels)
     print("[OK] User has", n_rels, "relationship(s)")
-    if n_rels != 1:
-        print("[FAIL] Expected 1 relationship, got", n_rels)
-        engine.close()
-        return
+    check(n_rels == 1, "Expected 1 relationship, got " + String(n_rels))
 
     var rel = user_rels[0]
     var kind = String(rel["kind"])
     var rel_table = String(rel["related_table"])
     print("[OK] Kind:", kind, "Table:", rel_table)
-    if kind != "has_many":
-        print("[FAIL] Expected has_many, got", kind)
-        engine.close()
-        return
-    if rel_table != "posts":
-        print("[FAIL] Expected posts, got", rel_table)
-        engine.close()
-        return
+    check(kind == "has_many", "Expected has_many, got " + kind)
+    check(rel_table == "posts", "Expected posts, got " + rel_table)
 
     var post_rels = Post.relationships()
     var post_rel = post_rels[0]
-    if String(post_rel["kind"]) != "belongs_to":
-        print("[FAIL] Post relationship should be belongs_to")
-        engine.close()
-        return
+    check(String(post_rel["kind"]) == "belongs_to", "Post relationship should be belongs_to")
     print("[OK] Post.belongs_to verified")
     print()
 
@@ -390,24 +346,15 @@ def main() raises:
     print("--- 6. Relationship.to_py() ---")
     var hm = Relationship.has_many("comments", "post_id", "id")
     var hm_py = hm.to_py()
-    if String(hm_py["kind"]) != "has_many":
-        print("[FAIL] has_many kind wrong")
-        engine.close()
-        return
+    check(String(hm_py["kind"]) == "has_many", "has_many kind wrong")
 
     var bt = Relationship.belongs_to("authors", "author_id", "id")
     var bt_py = bt.to_py()
-    if String(bt_py["kind"]) != "belongs_to":
-        print("[FAIL] belongs_to kind wrong")
-        engine.close()
-        return
+    check(String(bt_py["kind"]) == "belongs_to", "belongs_to kind wrong")
 
     var ho = Relationship.has_one("avatar", "user_id", "id")
     var ho_py = ho.to_py()
-    if String(ho_py["kind"]) != "has_one":
-        print("[FAIL] has_one kind wrong")
-        engine.close()
-        return
+    check(String(ho_py["kind"]) == "has_one", "has_one kind wrong")
     print("[OK] All 3 relationship factory methods verified")
     print()
 
@@ -418,10 +365,7 @@ def main() raises:
     mgr.ensure_table()
     var table_exists = mgr.table_exists("_nova_migrations")
     print("[OK] _nova_migrations exists:", table_exists)
-    if not table_exists:
-        print("[FAIL] _nova_migrations table not created")
-        engine.close()
-        return
+    check(table_exists, "_nova_migrations table not created")
     print()
 
     # ── 2.1 Manual migration apply ─────────────────────────
@@ -438,20 +382,14 @@ def main() raises:
     print("[OK] Migration 001 applied")
 
     var t_exists = mgr.table_exists("tmp_test")
-    if not t_exists:
-        print("[FAIL] tmp_test table not created by migration")
-        engine.close()
-        return
+    check(t_exists, "tmp_test table not created by migration")
     print("[OK] tmp_test table exists")
 
     # Verify version recorded
     var applied = mgr.get_applied()
     print("[OK] Applied versions:", len(applied), "total")
     var found_001 = Int(py=in_list(applied, "001_test"))
-    if found_001 != 1:
-        print("[FAIL] Version 001_test not found in applied list")
-        engine.close()
-        return
+    check(found_001 == 1, "Version 001_test not found in applied list")
     print("[OK] Version 001_test recorded")
     print()
 
@@ -462,19 +400,13 @@ def main() raises:
     print("[OK] Migration 001 rolled back")
 
     t_exists = mgr.table_exists("tmp_test")
-    if t_exists:
-        print("[FAIL] tmp_test table should be dropped after rollback")
-        engine.close()
-        return
+    check(not t_exists, "tmp_test table should be dropped after rollback")
     print("[OK] tmp_test table dropped")
 
     # Verify version removed
     applied = mgr.get_applied()
     found_001 = Int(py=in_list(applied, "001_test"))
-    if found_001 == 1:
-        print("[FAIL] Version 001_test should be removed after rollback")
-        engine.close()
-        return
+    check(found_001 != 1, "Version 001_test should be removed after rollback")
     print("[OK] Version 001_test removed")
     print()
 
@@ -487,10 +419,7 @@ def main() raises:
     var n_extra = len(d.extra_columns)
     var n_mismatch = len(d.type_mismatches)
     print("[OK] New:", n_new, "Extra:", n_extra, "Mismatch:", n_mismatch)
-    if n_new != 0:
-        print("[FAIL] Expected 0 new columns, got", n_new)
-        engine.close()
-        return
+    check(n_new == 0, "Expected 0 new columns, got " + String(n_new))
     print("[OK] Schema matches model (no diff)")
     print()
 
@@ -503,17 +432,11 @@ def main() raises:
     d = mgr.diff[User]()
     var n_extra2 = len(d.extra_columns)
     print("[OK] Extra columns:", n_extra2)
-    if n_extra2 != 1:
-        print("[FAIL] Expected 1 extra column, got", n_extra2)
-        engine.close()
-        return
+    check(n_extra2 == 1, "Expected 1 extra column, got " + String(n_extra2))
     var extra_col = d.extra_columns[0]
     var extra_name = String(extra_col["name"])
     print("[OK] Extra column:", extra_name)
-    if extra_name != "new_field":
-        print("[FAIL] Expected new_field, got", extra_name)
-        engine.close()
-        return
+    check(extra_name == "new_field", "Expected new_field, got " + extra_name)
     print("[OK] Extra column detected correctly")
     print()
 
@@ -535,10 +458,7 @@ def main() raises:
     print("--- 13. ColumnInfo.from_pragma_row ---")
     var cols = mgr.get_columns("users")
     print("[OK] users table has", len(cols), "column(s)")
-    if len(cols) == 0:
-        print("[FAIL] Expected columns in users table")
-        engine.close()
-        return
+    check(len(cols) != 0, "Expected columns in users table")
 
     # Find the id column
     var found_id = False
@@ -550,15 +470,9 @@ def main() raises:
             var pk_val = Int(py=ci["is_pk"])
             var is_pk = pk_val != 0
             print("[OK] id column: is_pk =", is_pk)
-            if not is_pk:
-                print("[FAIL] id column should be PK")
-                engine.close()
-                return
+            check(is_pk, "id column should be PK")
             break
-    if not found_id:
-        print("[FAIL] id column not found in users table")
-        engine.close()
-        return
+    check(found_id, "id column not found in users table")
     print("[OK] Column info parsing verified")
     print()
 

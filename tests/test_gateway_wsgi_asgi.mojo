@@ -9,6 +9,7 @@
 
 from std.python import Python, PythonObject
 from std.collections import List, Dict
+from std.os import abort
 from nova.http import Request
 from nova.http import Response
 from nova.core.request import NovaRequest
@@ -52,6 +53,7 @@ def _get(ns: PythonObject, name: String) raises -> PythonObject:
 def _assert_true(cond: Bool, msg: String):
     if not cond:
         print("FAIL:", msg)
+        abort()
     else:
         print("PASS:", msg)
 

@@ -288,16 +288,20 @@ struct SQLiteFFIDriver(DatabaseDriver):
         _ = drv._exec_raw("PRAGMA foreign_keys=ON")
         return drv^
 
-    def close(mut self) raises:
+    def close(mut self):
         """Release the raw ``sqlite3`` handle.
 
-        Ownership: the handle is an exclusive FFI resource (raw
-        ``UInt64``); close it exactly once.  The sentinel ``0`` marks an
-        already-closed driver (idempotent).
+        Covenant: idempotent (the sentinel ``0`` marks an already-closed
+        driver) and never raises (a failed ``sqlite3_close`` is
+        swallowed).  Ownership: the handle is an exclusive FFI resource
+        (raw ``UInt64``).
         """
         if self._db != 0:
-            var rc = external_call["sqlite3_close", c_int](self._db)
-            _check_rc(rc, self._db, "close")
+            try:
+                var rc = external_call["sqlite3_close", c_int](self._db)
+                _check_rc(rc, self._db, "close")
+            except:
+                pass
             self._db = 0
 
     # ── Internals ────────────────────────────────────────────────

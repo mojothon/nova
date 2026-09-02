@@ -198,6 +198,14 @@ packages/mojo-bcrypt/**/*.so
 /nova.db-shm
 /nova.db-wal
 
+# 生态轨参考项目测试泄漏到工作区的 SQLite(不入库)
+/oauth.db
+/oauth.db-shm
+/oauth.db-wal
+/saas.db
+/saas.db-shm
+/saas.db-wal
+
 # 本地调试遗留(不入库)
 tests/nova
 tests/probe_agent_compile.mojo

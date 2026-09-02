@@ -14,25 +14,17 @@ from nova.http import Response
 from flare.http.template import TemplateContext, TemplateError, _slice
 
 from nova.http.template import TemplateRegistry, TemplateResponse
+from nova.testing.check import check
 
 
 def _assert_eq(desc: String, s: String, expected: String) raises:
-    if s != expected:
-        print(
-            "FAIL: " + desc + " expected '" + expected + "' got '" + s + "'"
-        )
-    else:
-        print("PASS: " + desc)
+    check(s == expected, desc + " expected '" + expected + "' got '" + s + "'")
+    print("PASS: " + desc)
 
 
 def _assert_status(desc: String, status: Int, expected: Int) raises:
-    if status != expected:
-        print(
-            "FAIL: " + desc + " expected "
-            + String(expected) + " got " + String(status)
-        )
-    else:
-        print("PASS: " + desc)
+    check(status == expected, desc + " expected " + String(expected) + " got " + String(status))
+    print("PASS: " + desc)
 
 
 # ── Flare engine: basic features ──────────────────────────────────

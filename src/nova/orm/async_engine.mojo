@@ -263,17 +263,22 @@ struct AsyncEngine(Movable):
         )
         return AsyncEngine(st, url, timeout)
 
-    def close(mut self) raises:
+    def close(mut self):
         """Close the pool and stop the background loop thread.
 
+        Covenant: idempotent (the ``_closed`` flag guards re-entry) and
+        never raises (a backend close failure is swallowed).
         Ownership: *borrowed/shared* — copies share the same Python
         ``asyncpg`` pool; close once after every copy is done.
         """
         if self._closed:
             return
         self._closed = True
-        var ns = _py_helpers()
-        _ = _py_call(ns, "_close")(self._st, Python.float(self._timeout))
+        try:
+            var ns = _py_helpers()
+            _ = _py_call(ns, "_close")(self._st, Python.float(self._timeout))
+        except:
+            pass
 
     # ── Raw SQL ────────────────────────────────────────────────────
 

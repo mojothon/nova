@@ -12,6 +12,7 @@
 
 from std.python import Python, PythonObject
 from std.collections import List
+from std.os import abort
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
@@ -21,6 +22,7 @@ from nova.orm.sqlite_ffi import SQLiteFFIDriver
 def _assert_true(cond: Bool, msg: String):
     if not cond:
         print("FAIL:", msg)
+        abort()
     else:
         print("PASS:", msg)
 

@@ -4,6 +4,10 @@ Covers signed-cookie create/verify/tamper-reject, the full request flow
 (create, persist across requests, lazy creation, destroy, rotate), lazy
 TTL expiry in the memory store, and the Redis-backed store (skipped when
 no Redis is reachable).
+
+NOTE: assertions use ``check()`` (nova.testing.check) instead of the
+built-in ``assert`` — Mojo 1.0.0 (ed45d567) compiles ``assert`` into a
+no-op, which would silently make every check here vacuous.
 """
 from std.python import Python, PythonObject
 
@@ -24,6 +28,7 @@ from nova.session.middleware import _cookie_value, _parse_cookie_value
 from nova.session.store import RedisSessionStore
 from nova.tasks.redis_client import RedisClient
 from nova.testing.client import TestClient, body_text
+from nova.testing.check import check
 
 
 def _set_h(req: NovaRequest) raises -> Response:
@@ -111,23 +116,23 @@ def main() raises:
     var sid = "aabbccdd00112233445566778899aabb"
     var cv = _cookie_value(sid, secret)
     var parsed = _parse_cookie_value(cv, secret)
-    assert parsed == sid, "signed cookie roundtrip"
+    check(parsed == sid, "signed cookie roundtrip")
     print("[PASS] 1. signed cookie roundtrip")
 
     # 2. tampered cookie rejected
     var tampered = cv + "x"
     var p2 = _parse_cookie_value(tampered, secret)
-    assert p2 == "", "tampered cookie rejected"
+    check(p2 == "", "tampered cookie rejected")
     print("[PASS] 2. tampered cookie rejected")
 
     # 3. wrong secret rejected
     var p3 = _parse_cookie_value(cv, "another-secret-value-0000000000000000")
-    assert p3 == "", "wrong secret rejected"
+    check(p3 == "", "wrong secret rejected")
     print("[PASS] 3. wrong secret rejected")
 
     # 4. malformed cookie value rejected
     var p4 = _parse_cookie_value("not-a-signed-cookie", secret)
-    assert p4 == "", "malformed cookie rejected"
+    check(p4 == "", "malformed cookie rejected")
     print("[PASS] 4. malformed cookie rejected")
 
     print()
@@ -136,34 +141,34 @@ def main() raises:
 
     # 5. read-only request: no session created (lazy), no Set-Cookie
     var r0 = client.get("/get")
-    assert body_text(r0) == "none", "no session → 'none'"
-    assert r0.headers.get("Set-Cookie") == "", "read-only → no Set-Cookie"
+    check(body_text(r0) == "none", "no session → 'none'")
+    check(r0.headers.get("Set-Cookie") == "", "read-only → no Set-Cookie")
     var r0id = client.get("/id")
-    assert body_text(r0id) == "", "no session → empty id"
+    check(body_text(r0id) == "", "no session → empty id")
     print("[PASS] 5. session creation is lazy")
 
     # 6. create → persist across requests
     var r1 = client.get("/set")
-    assert r1.status == 200, "set status 200"
+    check(r1.status == 200, "set status 200")
     var sc1 = r1.headers.get("Set-Cookie")
-    assert sc1 != "", "set → Set-Cookie present"
+    check(sc1 != "", "set → Set-Cookie present")
     var cv1 = _extract_cookie_value(sc1)
-    assert cv1 != "", "cookie value extractable"
+    check(cv1 != "", "cookie value extractable")
     var r2 = client.get("/get", headers=_cookie_headers(cv1))
-    assert body_text(r2) == "42", "session data persists across requests"
+    check(body_text(r2) == "42", "session data persists across requests")
     var r2b = client.get("/get", headers=_cookie_headers(cv1))
-    assert body_text(r2b) == "42", "session data persists (idempotent read)"
+    check(body_text(r2b) == "42", "session data persists (idempotent read)")
     print("[PASS] 6. session persists across requests")
 
     # 7. destroy → store entry deleted + cookie expires
     var r7 = client.get("/set")
     var cv7 = _extract_cookie_value(r7.headers.get("Set-Cookie"))
     var r7b = client.get("/nuke", headers=_cookie_headers(cv7))
-    assert r7b.status == 200, "nuke status 200"
+    check(r7b.status == 200, "nuke status 200")
     var sc7 = r7b.headers.get("Set-Cookie")
-    assert sc7 != "" and sc7.find("Max-Age=0") >= 0, "destroy → expiring Set-Cookie"
+    check(sc7 != "" and sc7.find("Max-Age=0") >= 0, "destroy → expiring Set-Cookie")
     var r7c = client.get("/get", headers=_cookie_headers(cv7))
-    assert body_text(r7c) == "none", "destroyed session is gone"
+    check(body_text(r7c) == "none", "destroyed session is gone")
     print("[PASS] 7. destroy removes session and expires cookie")
 
     # 8. rotate → new id, old id invalid, data kept
@@ -173,13 +178,13 @@ def main() raises:
     var r8b = client.get("/rotate", headers=_cookie_headers(cv8))
     var sc8 = r8b.headers.get("Set-Cookie")
     var cv8n = _extract_cookie_value(sc8)
-    assert cv8n != "" and cv8n != cv8, "rotate → new cookie value"
+    check(cv8n != "" and cv8n != cv8, "rotate → new cookie value")
     var new_sid8 = cv8n[byte=0:cv8n.find(".")]
-    assert new_sid8 != old_sid8, "rotate → new session id"
+    check(new_sid8 != old_sid8, "rotate → new session id")
     var r8c = client.get("/get", headers=_cookie_headers(cv8))
-    assert body_text(r8c) == "none", "old id invalid after rotate"
+    check(body_text(r8c) == "none", "old id invalid after rotate")
     var r8d = client.get("/get", headers=_cookie_headers(cv8n))
-    assert body_text(r8d) == "42", "new id keeps session data"
+    check(body_text(r8d) == "42", "new id keeps session data")
     print("[PASS] 8. rotate issues new id and keeps data")
 
     # 9. lazy TTL expiry in the memory store
@@ -191,9 +196,9 @@ def main() raises:
         mem, PythonObject(sid9)
     )
     var r9b = client.get("/get", headers=_cookie_headers(cv9))
-    assert body_text(r9b) == "none", "expired session is dropped"
+    check(body_text(r9b) == "none", "expired session is dropped")
     var r9c = client.get("/get", headers=_cookie_headers(cv9))
-    assert body_text(r9c) == "none", "expired entry removed after first probe"
+    check(body_text(r9c) == "none", "expired entry removed after first probe")
     print("[PASS] 9. expired session is dropped (lazy TTL)")
 
     print()
@@ -207,12 +212,12 @@ def main() raises:
         var got = rs.get("t1")
         if got is not None:
             var g = got.value()
-            assert String(g).find("42") >= 0, "redis payload intact"
+            check(String(g).find("42") >= 0, "redis payload intact")
         else:
             raise Error("redis get miss")
         _ = rs.delete("t1")
         var gone = rs.get("t1")
-        assert gone is None, "redis delete removes key"
+        check(gone is None, "redis delete removes key")
         rs.close()
         print("[PASS] 10. Redis store roundtrip")
     else:

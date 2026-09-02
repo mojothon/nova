@@ -86,6 +86,9 @@ struct NovaRequest(Movable):
         var cookie_hdr = req.headers.get("Cookie")
         if cookie_hdr != "":
             self._cookie_header = cookie_hdr
+            # Also expose via req.header("Cookie") — the session, i18n and
+            # CSRF middleware all read it there (raw value, unparsed).
+            self.headers["Cookie"] = cookie_hdr
 
         # Extended headers for TestClient / debugging convenience.
         self._grab_header(req, "Accept")

@@ -32,12 +32,13 @@ trait DatabaseDriver:
         """
         ...
 
-    def close(mut self) raises:
+    def close(mut self):
         """Release the underlying connection resources.
 
-        Contract: implementations own their connection exclusively (or
-        share it via Python reference counting); ``close()`` must be
-        idempotent.
+        Covenant: idempotent (safe to call multiple times) and never
+        raises (backend errors are swallowed).  Implementations own
+        their connection exclusively (or share it via Python reference
+        counting).
         """
         ...
 

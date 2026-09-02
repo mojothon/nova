@@ -15,6 +15,7 @@ from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.agent.agent import Agent
+from nova.agent.engine_tools import _invoke_tool, _collect_tools_json
 from nova.agent.toolkit import (
     ToolPermission,
     builtin_specs,
@@ -119,26 +120,26 @@ def test_agent_policy() raises:
     var agent = Agent(llm_url="http://127.0.0.1:1/v1")
     # 1. read-only ceiling: bash + write_file hidden from tools/list
     agent.add_builtin_tools(root, ToolPermission.read_only())
-    var tools = agent._collect_tools_json()
+    var tools = _collect_tools_json(agent)
     _assert_true("read_file" in tools, "read-only ceiling lists read_file")
     _assert_true("bash" not in tools, "read-only ceiling hides bash")
     _assert_true("write_file" not in tools, "read-only ceiling hides write_file")
     # 2. workspace_write ceiling: write_file callable, bash still refused
     agent.set_tool_permission(ToolPermission.workspace_write())
-    var w = agent._invoke_tool("write_file", '{"path":"c.txt","content":"x"}')
+    var w = _invoke_tool(agent, "write_file", '{"path":"c.txt","content":"x"}')
     _assert_true("wrote" in w, "workspace_write ceiling permits write_file")
-    var bash_refused = agent._invoke_tool("bash", '{"command":"pwd"}')
+    var bash_refused = _invoke_tool(agent, "bash", '{"command":"pwd"}')
     _assert_true("[policy]" in bash_refused, "workspace_write refuses bash with policy error")
     # 3. full ceiling: bash works
     agent.set_tool_permission(ToolPermission.full())
-    var b = agent._invoke_tool("bash", '{"command":"printf hi"}')
+    var b = _invoke_tool(agent, "bash", '{"command":"printf hi"}')
     _assert_true(b == "hi", "full ceiling permits bash")
     # 4. blacklist
     agent.deny_tool("glob")
-    var g = agent._invoke_tool("glob", '{"pattern":"*.txt"}')
+    var g = _invoke_tool(agent, "glob", '{"pattern":"*.txt"}')
     _assert_true("[policy]" in g and "blacklist" in g, "denied tool refused")
     agent.allow_tool("glob")
-    var g2 = agent._invoke_tool("glob", '{"pattern":"*.txt"}')
+    var g2 = _invoke_tool(agent, "glob", '{"pattern":"*.txt"}')
     _assert_true("a.txt" in g2, "allowed tool runs again")
     # 5. pre-hook refusal
     agent.add_tool_pre_hook(
@@ -146,13 +147,13 @@ def test_agent_policy() raises:
             "lambda name, args: 'read-only for security' if name == 'write_file' else ''"
         )
     )
-    var r = agent._invoke_tool("write_file", '{"path":"d.txt","content":"y"}')
+    var r = _invoke_tool(agent, "write_file", '{"path":"d.txt","content":"y"}')
     _assert_true("[policy]" in r and "security" in r, "pre-hook refusal surfaces")
     # 6. post-hook rewrite
     agent.add_tool_post_hook(
         Python.evaluate("lambda name, args, result: result + ' [REDACTED]'")
     )
-    var rr = agent._invoke_tool("read_file", '{"path":"a.txt"}')
+    var rr = _invoke_tool(agent, "read_file", '{"path":"a.txt"}')
     _assert_true("[REDACTED]" in rr, "post-hook rewrites result")
 
 

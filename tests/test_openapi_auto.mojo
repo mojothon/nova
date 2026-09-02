@@ -19,6 +19,7 @@ from nova.openapi import (
 from nova.routing.router import Router
 from nova.http.responses import json as json_resp, text
 from nova.testing.client import TestClient, body_text
+from nova.testing.check import check
 
 
 # ── Handlers ───────────────────────────────────────────────────────
@@ -63,13 +64,8 @@ def _test_auto_route_descs() raises:
     var descs = auto_route_descs(router)
     # Should have 4 routes
     var expected_count = 4
-    if len(descs) != expected_count:
-        print(
-            "FAIL: auto_route_descs expected "
-            + String(expected_count) + " routes, got " + String(len(descs))
-        )
-    else:
-        print("PASS: auto_route_descs route count = " + String(len(descs)))
+    check(len(descs) == expected_count, "auto_route_descs expected " + String(expected_count) + " routes, got " + String(len(descs)))
+    print("PASS: auto_route_descs route count = " + String(len(descs)))
 
     # Verify methods are lowercase
     var all_lower = True
@@ -77,10 +73,8 @@ def _test_auto_route_descs() raises:
         var m = descs[i].method
         if m != "get" and m != "post":
             all_lower = False
-    if all_lower:
-        print("PASS: auto_route_descs methods are lowercase")
-    else:
-        print("FAIL: methods should be lowercase")
+    check(all_lower, "methods should be lowercase")
+    print("PASS: auto_route_descs methods are lowercase")
 
 
 def _test_emit_openapi_from_router() raises:
@@ -92,18 +86,12 @@ def _test_emit_openapi_from_router() raises:
 
     var json_str = emit_openapi_from_router(router, "Test API", "1.0.0")
     # Check key fields
-    if '"openapi":"3.0.3"' not in json_str:
-        print("FAIL: missing openapi version")
-    elif '"title":"Test API"' not in json_str:
-        print("FAIL: missing title")
-    elif '"version":"1.0.0"' not in json_str:
-        print("FAIL: missing version")
-    elif '"paths":{' not in json_str:
-        print("FAIL: missing paths")
-    elif '"/users"' not in json_str:
-        print("FAIL: missing /users path")
-    else:
-        print("PASS: emit_openapi_from_router has valid structure")
+    check('"openapi":"3.0.3"' in json_str, "missing openapi version")
+    check('"title":"Test API"' in json_str, "missing title")
+    check('"version":"1.0.0"' in json_str, "missing version")
+    check('"paths":{' in json_str, "missing paths")
+    check('"/users"' in json_str, "missing /users path")
+    print("PASS: emit_openapi_from_router has valid structure")
 
 
 def _test_path_tag() raises:
@@ -121,14 +109,10 @@ def _test_path_tag() raises:
         if descs[i].tag == "Api":
             has_api_tag = True
 
-    if has_users_tag:
-        print("PASS: /users/... tag = Users")
-    else:
-        print("FAIL: missing Users tag")
-    if has_api_tag:
-        print("PASS: /api/items tag = Api")
-    else:
-        print("FAIL: missing Api tag")
+    check(has_users_tag, "missing Users tag")
+    print("PASS: /users/... tag = Users")
+    check(has_api_tag, "missing Api tag")
+    print("PASS: /api/items tag = Api")
 
 
 def _test_emit_json_has_security() raises:
@@ -136,14 +120,10 @@ def _test_emit_json_has_security() raises:
     var routes = List[RouteDesc]()
     routes.append(RouteDesc(method="get", path="/users"))
     var json_str = emit_openapi_json(routes^, "Test", "1.0")
-    if '"bearerAuth"' not in json_str:
-        print("FAIL: missing bearerAuth")
-    elif '"securitySchemes"' not in json_str:
-        print("FAIL: missing securitySchemes")
-    elif '"bearerFormat":"JWT"' not in json_str:
-        print("FAIL: missing JWT bearer")
-    else:
-        print("PASS: security scheme present")
+    check('"bearerAuth"' in json_str, "missing bearerAuth")
+    check('"securitySchemes"' in json_str, "missing securitySchemes")
+    check('"bearerFormat":"JWT"' in json_str, "missing JWT bearer")
+    print("PASS: security scheme present")
 
 
 # ── Main ───────────────────────────────────────────────────────────

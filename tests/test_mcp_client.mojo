@@ -62,9 +62,12 @@ def _start_mock_server() raises:
     args.append(PythonObject("python"))
     args.append(PythonObject("tests/mcp_mock_server.py"))
     args.append(PythonObject("0"))
+    # stderr 必须重定向:否则 mock server 继承调用方 stdout 管道,
+    # 测试结束后进程存活会令管道写端不关闭,run_tests.sh 的 tee 等 EOF 挂起。
     var proc = sub.Popen(
         args,
         stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
         universal_newlines=PythonObject(True),
     )
     var line = proc.stdout.readline()
@@ -76,7 +79,9 @@ def _start_mock_server() raises:
 def _stop_mock_server() raises:
     if _has_sys("_nova_test_mcp_proc"):
         var proc = _get_sys("_nova_test_mcp_proc")
-        Python.evaluate("lambda p: p.terminate()")(proc)
+        Python.evaluate(
+            "lambda p: (p.terminate(), p.wait(timeout=5))"
+        )(proc)
 
 
 def _mock_port() raises -> Int:

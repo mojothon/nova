@@ -15,6 +15,7 @@ from nova.orm import (
     Query,
     Session,
 )
+from nova.testing.check import check
 
 
 # ── Test model ─────────────────────────────────────────────────────
@@ -92,9 +93,7 @@ def main() raises:
     var total = engine.count[User]()
     print("[OK] Count:", total)
     # Verify 5 rows
-    if total != 5:
-        print("[FAIL] Expected 5 rows, got", total)
-        return
+    check(total == 5, "Expected 5 rows, got " + String(total))
 
     var user = User()
     user.name = "Frank"
@@ -102,15 +101,11 @@ def main() raises:
     user.role = "viewer"
     var new_id = engine.save[User](user)
     print("[OK] Inserted user, id =", new_id)
-    if new_id != 6:
-        print("[FAIL] Expected id 6, got", new_id)
-        return
+    check(new_id == 6, "Expected id 6, got " + String(new_id))
 
     var row = engine.find_by_id[User](new_id)
     print("[OK] Found by id:", row[1])
-    if String(row[1]) != "Frank":
-        print("[FAIL] Expected 'Frank', got", row[1])
-        return
+    check(String(row[1]) == "Frank", "Expected 'Frank', got " + String(row[1]))
 
     # ── 3. select_col() — partial columns ─────────────────────────
     var q = Query[User]()
@@ -121,9 +116,7 @@ def main() raises:
     var n_rows = len(rows)
     print("[OK] select_col(id,name):", n_rows, "row(s)")
     # Verify only 2 columns returned per row
-    if len(rows[0]) != 2:
-        print("[FAIL] select() should return 2 columns, got", len(rows[0]))
-        return
+    check(len(rows[0]) == 2, "select() should return 2 columns, got " + String(len(rows[0])))
 
     # ── 4. filter_eq + filter_gt chain ───────────────────────────
     q = Query[User]()
@@ -131,18 +124,14 @@ def main() raises:
     q.filter_gt("id", 0)
     var admins = q.all_with(engine)
     print("[OK] admin (id>0):", len(admins), "row(s)")
-    if len(admins) != 2:
-        print("[FAIL] Expected 2 admins, got", len(admins))
-        return
+    check(len(admins) == 2, "Expected 2 admins, got " + String(len(admins)))
 
     # ── 5. filter_between ─────────────────────────────────────────
     q = Query[User]()
     q.filter_between("id", 2, 4)
     var between_rows = q.all_with(engine)
     print("[OK] filter_between(2,4):", len(between_rows), "row(s)")
-    if len(between_rows) != 3:
-        print("[FAIL] Expected 3 rows, got", len(between_rows))
-        return
+    check(len(between_rows) == 3, "Expected 3 rows, got " + String(len(between_rows)))
 
     # ── 6. OR conditions — filter_eq + or_filter_eq ──────────────
     q = Query[User]()
@@ -150,9 +139,7 @@ def main() raises:
     q.or_filter_eq("role", "viewer")
     var admin_or_viewer = q.all_with(engine)
     print("[OK] OR (admin, viewer):", len(admin_or_viewer), "row(s)")
-    if len(admin_or_viewer) != 4:  # 2 admins (Alice,Diana) + 2 viewers (Charlie,Frank)
-        print("[FAIL] Expected 4 rows, got", len(admin_or_viewer))
-        return
+    check(len(admin_or_viewer) == 4, "Expected 4 rows, got " + String(len(admin_or_viewer)))  # 2 admins (Alice,Diana) + 2 viewers (Charlie,Frank)
 
     # ── 7. OR with three conditions ───────────────────────────────
     q = Query[User]()
@@ -161,9 +148,7 @@ def main() raises:
     q.or_filter_eq("name", "Frank")
     var three_or = q.all_with(engine)
     print("[OK] OR (Alice, Bob, Frank):", len(three_or), "row(s)")
-    if len(three_or) != 3:
-        print("[FAIL] Expected 3 rows, got", len(three_or))
-        return
+    check(len(three_or) == 3, "Expected 3 rows, got " + String(len(three_or)))
 
     # ── 8. filter_in ──────────────────────────────────────────────
     var py_names = Python.list()
@@ -173,9 +158,7 @@ def main() raises:
     q.filter_in("name", py_names)
     var in_rows = q.all_with(engine)
     print("[OK] filter_in(Alice,Bob):", len(in_rows), "row(s)")
-    if len(in_rows) != 2:
-        print("[FAIL] Expected 2 rows, got", len(in_rows))
-        return
+    check(len(in_rows) == 2, "Expected 2 rows, got " + String(len(in_rows)))
 
     # ── 9. filter_raw — custom SQL fragment ───────────────────────
     q = Query[User]()
@@ -184,9 +167,7 @@ def main() raises:
     q.filter_raw("name = ?", raw_params)
     var raw_rows = q.all_with(engine)
     print("[OK] filter_raw(name=Diana):", len(raw_rows), "row(s)")
-    if len(raw_rows) != 1:
-        print("[FAIL] Expected 1 row, got", len(raw_rows))
-        return
+    check(len(raw_rows) == 1, "Expected 1 row, got " + String(len(raw_rows)))
 
     # ── 10. order_by + order_by_desc ──────────────────────────────
     q = Query[User]()
@@ -195,9 +176,7 @@ def main() raises:
     var top = q.first_with(engine)
     var top_name = String(top[1])
     print("[OK] order_by_desc(id) first:", top_name)
-    if top_name != "Frank":
-        print("[FAIL] Expected 'Frank', got", top_name)
-        return
+    check(top_name == "Frank", "Expected 'Frank', got " + top_name)
 
     # ── 11. group_by — count per role ─────────────────────────────
     q = Query[User]()
@@ -207,9 +186,7 @@ def main() raises:
     var grouped = q.all_with(engine)
     print("[OK] group_by(role):", len(grouped), "group(s)")
     # Should be 3 groups: admin, user, viewer
-    if len(grouped) != 3:
-        print("[FAIL] Expected 3 groups, got", len(grouped))
-        return
+    check(len(grouped) == 3, "Expected 3 groups, got " + String(len(grouped)))
 
     # ── 12. count() with group_by — count per role ────────────────
     q = Query[User]()
@@ -218,27 +195,21 @@ def main() raises:
     q.filter_eq("role", "admin")
     var admin_count = q.count_with(engine)
     print("[OK] count admin (with group_by):", admin_count)
-    if admin_count != 2:
-        print("[FAIL] Expected 2 admins, got", admin_count)
-        return
+    check(admin_count == 2, "Expected 2 admins, got " + String(admin_count))
 
     # ── 13. exists() — positive ───────────────────────────────────
     q = Query[User]()
     q.filter_eq("email", "alice@x.com")
     var found = q.exists_with(engine)
     print("[OK] exists(alice):", found)
-    if not found:
-        print("[FAIL] Expected True, got False")
-        return
+    check(found, "Expected True, got False")
 
     # ── 14. exists() — negative ───────────────────────────────────
     q = Query[User]()
     q.filter_eq("email", "nobody@x.com")
     found = q.exists_with(engine)
     print("[OK] exists(nobody):", found)
-    if found:
-        print("[FAIL] Expected False, got True")
-        return
+    check(not found, "Expected False, got True")
 
     # ── 15. update() via Query — bulk update ─────────────────────
     q = Query[User]()
@@ -246,23 +217,17 @@ def main() raises:
     var py_data = Python.evaluate("lambda: {'role': 'upgraded_viewer'}" )()
     var affected = q.update_with(engine, py_data)
     print("[OK] update view→upgraded:", affected, "row(s)")
-    if affected != 2:  # Frank + Charlie are viewers
-        print("[FAIL] Expected 2 affected, got", affected)
-        return
+    check(affected == 2, "Expected 2 affected, got " + String(affected))  # Frank + Charlie are viewers
 
     # Verify the update
     q = Query[User]()
     q.filter_eq("role", "upgraded_viewer")
     var upgraded = q.count_with(engine)
-    if upgraded != 2:
-        print("[FAIL] Expected 2 upgraded, got", upgraded)
-        return
+    check(upgraded == 2, "Expected 2 upgraded, got " + String(upgraded))
     # Verify no more "viewer" role
     q = Query[User]()
     q.filter_eq("role", "viewer")
-    if q.exists_with(engine):
-        print("[FAIL] Expected no more viewers after update")
-        return
+    check(not q.exists_with(engine), "Expected no more viewers after update")
     print("[OK] update verified: no viewers remaining")
 
     # ── 16. delete() via Query — bulk delete ─────────────────────
@@ -270,16 +235,12 @@ def main() raises:
     q.filter_eq("role", "upgraded_viewer")
     var deleted = q.delete_with(engine)
     print("[OK] delete upgraded_viewers:", deleted, "row(s)")
-    if deleted != 2:
-        print("[FAIL] Expected 2 deleted, got", deleted)
-        return
+    check(deleted == 2, "Expected 2 deleted, got " + String(deleted))
 
     # Verify deletion
     total = engine.count[User]()
     print("[OK] After delete:", total, "row(s)")
-    if total != 4:  # 6 - 2 = 4
-        print("[FAIL] Expected 4 rows, got", total)
-        return
+    check(total == 4, "Expected 4 rows, got " + String(total))  # 6 - 2 = 4
 
     # ── 17. Session‑bound query ────────────────────────────────────
     var session = Session(engine)

@@ -20,6 +20,7 @@ from nova.ws.room import (
     _pop_peer_messages,
 )
 from flare.net import SocketAddr
+from nova.testing.check import check
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -59,13 +60,13 @@ def _clear_rooms() raises:
 def test_create() raises:
     _clear_rooms()
     var room = WsRoom("lobby")
-    assert room.id == "lobby", "id mismatch"
+    check(room.id == "lobby", "id mismatch")
 
 
 def test_member_count_empty() raises:
     _clear_rooms()
     var room = WsRoom("empty_room")
-    assert room.member_count() == 0, "expected 0 members"
+    check(room.member_count() == 0, "expected 0 members")
 
 
 def test_members_empty() raises:
@@ -75,7 +76,7 @@ def test_members_empty() raises:
     var n = Int(py=Python.int(
         Python.evaluate("lambda lst: len(lst)")(mlist)
     ))
-    assert n == 0, "expected empty members list"
+    check(n == 0, "expected empty members list")
 
 
 def test_member_count_with_members() raises:
@@ -83,7 +84,7 @@ def test_member_count_with_members() raises:
     _add_test_member("room_a", "192.168.1.1:8080")
     _add_test_member("room_a", "10.0.0.2:9000")
     var room = WsRoom("room_a")
-    assert room.member_count() == 2, "expected 2 members"
+    check(room.member_count() == 2, "expected 2 members")
 
 
 def test_members_with_members() raises:
@@ -94,16 +95,16 @@ def test_members_with_members() raises:
     var n = Int(py=Python.int(
         Python.evaluate("lambda lst: len(lst)")(mlist)
     ))
-    assert n == 1, "expected 1 member"
+    check(n == 1, "expected 1 member")
 
 
 def test_broadcast_empty_room() raises:
     _clear_rooms()
     var room = WsRoom("empty_bcast")
     room.broadcast("nobody here")
-    assert _queue_len("empty_bcast") == 0, (
+    check(_queue_len("empty_bcast") == 0, (
         "no queue entries expected for empty room"
-    )
+    ))
 
 
 def test_broadcast_enqueues() raises:
@@ -113,9 +114,9 @@ def test_broadcast_enqueues() raises:
     var room = WsRoom("chat")
     room.broadcast("hello")
     # Each member gets one copy
-    assert _queue_len("chat") == 2, (
+    check(_queue_len("chat") == 2, (
         "expected 2 queue entries (1 per member)"
-    )
+    ))
 
 
 def test_broadcast_multiple() raises:
@@ -126,7 +127,7 @@ def test_broadcast_multiple() raises:
     room.broadcast("msg1")
     room.broadcast("msg2")
     room.broadcast("msg3")
-    assert _queue_len("multi") == 6, "expected 6 entries (3 msgs * 2 members)"
+    check(_queue_len("multi") == 6, "expected 6 entries (3 msgs * 2 members)")
 
 
 def test_broadcast_queue_contains_peer_msg_pairs() raises:
@@ -139,16 +140,16 @@ def test_broadcast_queue_contains_peer_msg_pairs() raises:
     var peer = Python.evaluate("lambda t: t[0]")(entry)
     var msg = Python.evaluate("lambda t: t[1]")(entry)
     var py_str = Python.evaluate("lambda s: str(s)")
-    assert String(py_str(peer)) == "peer_x", "peer key mismatch"
-    assert String(py_str(msg)) == "test_msg", "message mismatch"
+    check(String(py_str(peer)) == "peer_x", "peer key mismatch")
+    check(String(py_str(msg)) == "test_msg", "message mismatch")
 
 
 def test_peer_key() raises:
     var addr = SocketAddr.unspecified(8080)
     var key = _peer_key(addr)
-    assert String(key).startswith("0.0.0.0:"), (
+    check(String(key).startswith("0.0.0.0:"), (
         "peer key should contain ip:port"
-    )
+    ))
 
 
 def test_broadcast_to_room_convenience() raises:
@@ -156,9 +157,9 @@ def test_broadcast_to_room_convenience() raises:
     _add_test_member("conv", "p1")
     _add_test_member("conv", "p2")
     broadcast_to_room("conv", "convenience_msg")
-    assert _queue_len("conv") == 2, (
+    check(_queue_len("conv") == 2, (
         "convenience function should enqueue messages"
-    )
+    ))
 
 
 def test_rooms_independent() raises:
@@ -168,8 +169,8 @@ def test_rooms_independent() raises:
     _add_test_member("room_2", "c")
     var r1 = WsRoom("room_1")
     var r2 = WsRoom("room_2")
-    assert r1.member_count() == 1, "room_1 should have 1 member"
-    assert r2.member_count() == 2, "room_2 should have 2 members"
+    check(r1.member_count() == 1, "room_1 should have 1 member")
+    check(r2.member_count() == 2, "room_2 should have 2 members")
 
 
 def test_broadcast_one_room_not_affect_another() raises:
@@ -178,8 +179,8 @@ def test_broadcast_one_room_not_affect_another() raises:
     _add_test_member("room_b", "y")
     var ra = WsRoom("room_a")
     ra.broadcast("for_a")
-    assert _queue_len("room_a") == 1, "room_a queue"
-    assert _queue_len("room_b") == 0, "room_b should be empty"
+    check(_queue_len("room_a") == 1, "room_a queue")
+    check(_queue_len("room_b") == 0, "room_b should be empty")
 
 
 def test_drain_pops_own_messages() raises:
@@ -193,19 +194,19 @@ def test_drain_pops_own_messages() raises:
     var py_get = Python.evaluate("lambda lst, i: lst[i]")
     var py_str = Python.evaluate("lambda s: str(s)")
     # Delivery order is last-enqueued first → ['m3', 'm1']
-    assert Int(py=Python.int(py_len(msgs))) == 2, "expected 2 own messages"
-    assert String(py_str(py_get(msgs, PythonObject(0)))) == "m3", (
+    check(Int(py=Python.int(py_len(msgs))) == 2, "expected 2 own messages")
+    check(String(py_str(py_get(msgs, PythonObject(0)))) == "m3", (
         "m3 delivered first"
-    )
-    assert String(py_str(py_get(msgs, PythonObject(1)))) == "m1", (
+    ))
+    check(String(py_str(py_get(msgs, PythonObject(1)))) == "m1", (
         "m1 delivered second"
-    )
+    ))
     # The other peer's entry must stay in the queue.
-    assert Int(py=Python.int(py_len(queue))) == 1, "queue keeps other peer"
+    check(Int(py=Python.int(py_len(queue))) == 1, "queue keeps other peer")
     var remaining = py_get(queue, PythonObject(0))
-    assert String(py_str(Python.evaluate("lambda t: t[0]")(remaining))) == "p2", (
+    check(String(py_str(Python.evaluate("lambda t: t[0]")(remaining))) == "p2", (
         "remaining entry belongs to p2"
-    )
+    ))
 
 
 def test_drain_empty_queue_safe() raises:
@@ -213,8 +214,8 @@ def test_drain_empty_queue_safe() raises:
     var queue = _room_queue("empty_drain")
     var msgs = _pop_peer_messages(queue, "nobody")
     var py_len = Python.evaluate("lambda lst: len(lst)")
-    assert Int(py=Python.int(py_len(msgs))) == 0, "empty queue yields nothing"
-    assert Int(py=Python.int(py_len(queue))) == 0, "queue stays empty"
+    check(Int(py=Python.int(py_len(msgs))) == 0, "empty queue yields nothing")
+    check(Int(py=Python.int(py_len(queue))) == 0, "queue stays empty")
 
 
 def test_drain_no_match_keeps_queue() raises:
@@ -224,8 +225,8 @@ def test_drain_no_match_keeps_queue() raises:
     var queue = _room_queue("drain_c")
     var msgs = _pop_peer_messages(queue, "ghost")
     var py_len = Python.evaluate("lambda lst: len(lst)")
-    assert Int(py=Python.int(py_len(msgs))) == 0, "no messages for ghost"
-    assert Int(py=Python.int(py_len(queue))) == 2, "queue unchanged"
+    check(Int(py=Python.int(py_len(msgs))) == 0, "no messages for ghost")
+    check(Int(py=Python.int(py_len(queue))) == 2, "queue unchanged")
 
 
 # ── runner ───────────────────────────────────────────────────────────────────

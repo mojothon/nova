@@ -74,6 +74,8 @@ struct TaskBroker(Movable):
     def close(mut self):
         """Close the underlying Redis connection.
 
+        Covenant: idempotent and never raises (delegates to
+        :class:`RedisClient.close`, which has the same contract).
         Ownership: the broker owns its ``RedisClient`` exclusively
         (``Movable``); call ``close()`` explicitly — see
         :class:`RedisClient` for the move-semantics rationale.

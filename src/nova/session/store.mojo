@@ -162,5 +162,9 @@ struct RedisSessionStore(Movable):
         _ = self.client.delete("nova:session:" + sid)
 
     def close(mut self):
-        """Release the underlying connection."""
+        """Release the underlying connection.
+
+        Covenant: idempotent and never raises (delegates to
+        :class:`RedisClient.close`, which has the same contract).
+        """
         self.client.close()

@@ -22,10 +22,16 @@ Quick start::
 
 Every remote call raises ``Error`` on HTTP failure, JSON-RPC error
 responses, or transport problems.
+
+Architecture debt #4 cleanup: the wire helpers and the SSE notification
+subscription moved out of this file into the sibling modules
+:mod:`nova.mcp.wire` and :mod:`nova.mcp.sse`.  This module keeps the
+``McpClient`` struct and re-exports the SSE types so the public import
+surface (``from nova.mcp.client import McpClient, McpNotification,
+McpNotificationStream``) is unchanged.
 """
 
-from std.collections import List, Dict, Optional
-from std.memory import unsafe_memcpy
+from std.collections import List
 from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
@@ -35,7 +41,6 @@ from flare.http import HttpDownload
 
 from nova.http.client import HttpClient
 from nova.http.request import Request, Method
-from nova.http.headers import HeaderMap
 
 from nova.mcp.types import (
     McpTool,
@@ -57,278 +62,18 @@ from nova.mcp.types import (
     MCP_SAMPLING_CREATE_MESSAGE,
 )
 
+from nova.mcp.wire import (
+    _str_to_bytes,
+    _extract_sse_data,
+    _object_has,
+    _parse_input_schema,
+)
 
-# ══════════════════════════════════════════════════════════════════════════════
-# Byte helpers
-# ══════════════════════════════════════════════════════════════════════════════
-
-
-def _str_to_bytes(s: String) raises -> List[UInt8]:
-    """Convert a String to raw UTF-8 bytes."""
-    var n = s.byte_length()
-    var out = List[UInt8]()
-    if n == 0:
-        return out^
-    out.resize(n, UInt8(0))
-    var src = s.as_bytes()
-    unsafe_memcpy(dest=out.unsafe_ptr(), src=src.unsafe_ptr(), count=n)
-    return out^
-
-
-def _extract_sse_data(text: String) -> String:
-    """If *text* is an SSE event stream, return the last ``data:`` payload.
-
-    MCP servers may answer with ``text/event-stream`` even for plain
-    JSON-RPC calls (the spec allows it).  Handles both a pure JSON body
-    (returned unchanged) and a ``data: {...}``-style SSE frame.
-    """
-    if not text.startswith("data:") and not text.startswith("event:"):
-        return text
-    var lines = text.split("\n")
-    var last_data = ""
-    for i in range(len(lines)):
-        var line = lines[i]
-        if line.startswith("data:"):
-            var payload = String(line[byte = 5:])
-            if payload.startswith(" "):
-                payload = String(payload[byte = 1:]).copy()
-            last_data = payload
-    return last_data^
-
-
-def _object_has(obj: Value, key: String) raises -> Bool:
-    """Return True if *obj* (a JSON object) contains *key*."""
-    if not obj.is_object():
-        return False
-    var keys = obj.object_keys()
-    for i in range(len(keys)):
-        if keys[i] == key:
-            return True
-    return False
-
-
-def _parse_input_schema(val: Value) raises -> ToolInputSchema:
-    """Best-effort flat parse of an MCP ``inputSchema`` document.
-
-    Only object schemas with scalar-typed properties are representable
-    in :class:`ToolInputSchema`; anything else (nested objects, arrays,
-    ``$ref``) degrades to an empty schema so callers advertise no
-    parameters rather than wrong ones.  The raw ``inputSchema`` is
-    intentionally *not* preserved here — ``outputSchema`` is the field
-    that keeps its document verbatim (see :class:`JsonSchema`).
-    """
-    var schema = ToolInputSchema()
-    try:
-        if not val.is_object():
-            return schema^
-        var required = List[String]()
-        if _object_has(val, "required"):
-            var req = val["required"]
-            if req.is_array():
-                var req_items = req.array_items()
-                for i in range(len(req_items)):
-                    var rv = req_items[i].copy()
-                    if rv.is_string():
-                        required.append(rv.string_value())
-        if _object_has(val, "properties"):
-            var props = val["properties"]
-            if props.is_object():
-                var keys = props.object_keys()
-                for i in range(len(keys)):
-                    var k = keys[i]
-                    var pv = props[k]
-                    var ptype = "string"
-                    var pdesc = ""
-                    if pv.is_object():
-                        if _object_has(pv, "type"):
-                            var tv = pv["type"]
-                            if tv.is_string():
-                                ptype = tv.string_value()
-                        if _object_has(pv, "description"):
-                            var dv = pv["description"]
-                            if dv.is_string():
-                                pdesc = dv.string_value()
-                    var is_required = False
-                    for r in range(len(required)):
-                        if required[r] == k:
-                            is_required = True
-                    schema.add_property(ToolInputProperty(
-                        name=k,
-                        type_name=ptype,
-                        description=pdesc,
-                        required=is_required,
-                    ))
-    except:
-        pass
-    return schema^
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SSE notification subscription
-# ══════════════════════════════════════════════════════════════════════════════
-
-
-def _split_base_url(url: String) raises -> Tuple[String, UInt16, String]:
-    """Split ``http://host[:port][/path]`` into ``(host, port, path)``.
-
-    Only cleartext ``http://`` endpoints are supported for the SSE
-    subscription transport (matches the flare ``HttpDownload`` path used
-    here).
-    """
-    var rest = url
-    if rest.startswith("http://"):
-        var scheme_stripped = rest
-        rest = String(scheme_stripped[byte = 7:])
-    elif rest.startswith("https://"):
-        raise Error(
-            "MCP SSE subscription currently requires cleartext http:// URLs"
-        )
-    var slash = rest.find("/")
-    var authority = rest
-    var path = "/"
-    if slash != -1:
-        var auth_src = rest
-        authority = String(auth_src[byte = 0:slash])
-        var path_src = rest
-        path = String(path_src[byte = slash:])
-    var host = authority
-    var port: UInt16 = 80
-    var colon = authority.find(":")
-    if colon != -1:
-        var host_src = authority
-        host = String(host_src[byte = 0:colon])
-        var port_src = authority
-        var port_str = String(port_src[byte = colon + 1:])
-        port = UInt16(Int(port_str))
-    return Tuple[String, UInt16, String](host, port, path)
-
-
-struct McpNotification(Movable, Copyable):
-    """One SSE frame received from the MCP server.
-
-    Notifications (``mcp_notify`` broadcasts) carry a method and no id;
-    server-initiated *requests* such as ``sampling/createMessage`` carry
-    an id and must be answered with :meth:`McpClient.reply_to_sampling`.
-    """
-
-    var method: String
-    var params: String
-    var is_request: Bool
-    var request_id: Int
-
-    def __init__(
-        out self,
-        method: String = "",
-        params: String = "{}",
-        is_request: Bool = False,
-        request_id: Int = -1,
-    ):
-        self.method = method
-        self.params = params
-        self.is_request = is_request
-        self.request_id = request_id
-
-
-def _parse_notification(frame: String) raises -> McpNotification:
-    """Parse an ``SSE data:`` frame payload into :class:`McpNotification`."""
-    var payload = ""
-    var lines = frame.split("\n")
-    for i in range(len(lines)):
-        var line = lines[i]
-        if line.startswith("data:"):
-            var p = String(line[byte = 5:])
-            if p.startswith(" "):
-                p = String(p[byte = 1:]).copy()
-            payload += p
-    if payload == "":
-        return McpNotification()
-    var val = loads(payload)
-    var method = ""
-    if _object_has(val, "method"):
-        method = val["method"].string_value()
-    var is_request = False
-    var request_id = -1
-    if _object_has(val, "id"):
-        is_request = True
-        var idv = val["id"]
-        if idv.is_int():
-            request_id = Int(idv.int_value())
-    var params = "{}"
-    if _object_has(val, "params"):
-        params = dumps(val["params"])
-    return McpNotification(
-        method=method,
-        params=params,
-        is_request=is_request,
-        request_id=request_id,
-    )
-
-
-struct McpNotificationStream(Movable):
-    """A persistent SSE subscription to one MCP server.
-
-    Created by :meth:`McpClient.open_notification_stream`.  Each
-    ``next()`` returns the next notification/request frame, or ``None``
-    when the receive window elapsed without new bytes (the stream stays
-    alive and the caller retries).  The underlying GET connection stays
-    open until ``close()`` or stream destruction.
-    """
-
-    var _done: Bool
-    var _buf: String
-    var _dl: HttpDownload[TcpStream]
-
-    def __init__(
-        out self,
-        var dl: HttpDownload[TcpStream],
-        done: Bool = False,
-        buf: String = "",
-    ):
-        self._done = done
-        self._buf = buf
-        self._dl = dl^
-
-    def next(mut self) raises -> Optional[McpNotification]:
-        """Return the next SSE frame, or ``None`` on receive timeout."""
-        while True:
-            var frame = self._extract_frame()
-            if frame != "":
-                var notif = _parse_notification(frame)
-                # Skip heartbeat / comment frames (": keep-alive") — they
-                # carry neither a method nor an id.
-                if notif.method == "" and notif.request_id == -1:
-                    continue
-                return Optional[McpNotification](notif^)
-            if self._done:
-                return Optional[McpNotification]()
-            try:
-                var chunk = self._dl.read_chunk()
-                if len(chunk) == 0:
-                    self._done = True
-                    continue
-                self._buf += String(unsafe_from_utf8=Span[UInt8, _](chunk))
-            except:
-                # Receive timeout — no bytes arrived yet; keep the stream.
-                return Optional[McpNotification]()
-
-    def close(mut self):
-        """Terminate the subscription.  Safe to call twice."""
-        self._done = True
-
-    def _extract_frame(mut self) -> String:
-        """Pop one complete ``\\n\\n``-terminated SSE frame from the buffer."""
-        var idx = self._buf.find("\n\n")
-        if idx == -1:
-            return ""
-        var frame = String(self._buf[byte = 0:idx])
-        var rest = String(self._buf[byte = idx + 2:])
-        self._buf = rest^
-        return frame^
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# McpClient
-# ══════════════════════════════════════════════════════════════════════════════
+from nova.mcp.sse import (
+    _split_base_url,
+    McpNotification,
+    McpNotificationStream,
+)
 
 
 struct McpClient(Movable, Copyable):
@@ -454,9 +199,10 @@ struct McpClient(Movable, Copyable):
     def close(mut self):
         """Reset the client to the disconnected state.
 
+        Covenant: idempotent (safe to call any time) and never raises.
         Ownership: this client owns no socket — every RPC opens its own
         ``HttpClient`` (see struct docstring).  ``close()`` only clears
-        the session bookkeeping; safe to call any time.
+        the session bookkeeping.
         """
         self.connected = False
         self.session_id = ""

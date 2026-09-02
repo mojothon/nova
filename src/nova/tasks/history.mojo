@@ -144,7 +144,11 @@ struct TaskHistory(Movable):
         return h^
 
     def close(mut self):
-        """Close the underlying Redis connection (explicit, idempotent)."""
+        """Close the underlying Redis connection.
+
+        Covenant: idempotent and never raises (delegates to
+        :class:`RedisClient.close`, which has the same contract).
+        """
         self._client.close()
 
     def ping(self) raises -> Bool:

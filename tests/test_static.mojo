@@ -20,6 +20,7 @@ from nova.core.request import NovaRequest
 from nova.http.static import StaticFiles
 from nova.http.responses import text
 from nova.testing.client import TestClient, body_text
+from nova.testing.check import check
 
 
 # ── Create test fixtures via Python ─────────────────────────────────
@@ -58,24 +59,18 @@ def _hello(req: NovaRequest) raises -> Response:
 
 
 def _assert_eq(desc: String, status: Int, expected: Int) raises:
-    if status != expected:
-        print("FAIL: " + desc + " expected " + String(expected) + " got " + String(status))
-    else:
-        print("PASS: " + desc)
+    check(status == expected, desc + " expected " + String(expected) + " got " + String(status))
+    print("PASS: " + desc)
 
 
 def _assert_str_eq(desc: String, s: String, expected: String) raises:
-    if s != expected:
-        print("FAIL: " + desc + " expected '" + expected + "' got '" + s + "'")
-    else:
-        print("PASS: " + desc)
+    check(s == expected, desc + " expected '" + expected + "' got '" + s + "'")
+    print("PASS: " + desc)
 
 
 def _assert_contains(desc: String, s: String, substring: String) raises:
-    if substring not in s:
-        print("FAIL: " + desc + " expected to contain '" + substring + "' got '" + s + "'")
-    else:
-        print("PASS: " + desc)
+    check(substring in s, desc + " expected to contain '" + substring + "' got '" + s + "'")
+    print("PASS: " + desc)
 
 
 # ── Tests ──────────────────────────────────────────────────────────

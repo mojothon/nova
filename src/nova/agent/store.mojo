@@ -120,16 +120,21 @@ struct AgentPersistence(Movable):
             "updated_at TEXT NOT NULL)"
         )
 
-    def close(mut self) raises:
+    def close(mut self):
         """Close the underlying SQLite connection.
 
-        Ownership: this object owns its ``conn`` exclusively (``Movable``,
-        not copyable).  Call ``close()`` explicitly once the persistence
-        layer is done — automatic close-on-destroy is unsafe under Mojo
-        move semantics (a moved-from source can outlive the destination
-        and double-close).
+        Covenant: idempotent (Python ``sqlite3`` tolerates repeated
+        ``close()``) and never raises.  Ownership: this object owns its
+        ``conn`` exclusively (``Movable``, not copyable).  Call
+        ``close()`` explicitly once the persistence layer is done —
+        automatic close-on-destroy is unsafe under Mojo move semantics
+        (a moved-from source can outlive the destination and
+        double-close).
         """
-        _ = self.conn.close()
+        try:
+            _ = self.conn.close()
+        except:
+            pass
 
 
 # ══════════════════════════════════════════════════════════════════════════════

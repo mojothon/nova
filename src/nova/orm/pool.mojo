@@ -265,11 +265,13 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
 
     # ── Lifecycle ──────────────────────────────────────────────────
 
-    def close(mut self) raises:
+    def close(mut self):
         """Close the pool and all managed connections.
 
-        After calling ``close()``, ``acquire()`` and ``release()``
-        will raise ``Error``.  Safe to call multiple times.
+        Covenant: idempotent (the ``_closed`` flag guards re-entry) and
+        never raises (a backend close failure is swallowed).  After
+        calling ``close()``, ``acquire()`` and ``release()`` will raise
+        ``Error``.
 
         Ownership: the pool owns its managed connections exclusively
         (``Movable``); call ``close()`` explicitly once the pool is no
@@ -280,9 +282,15 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         self._closed = True
 
         if self._dialect == "sqlite":
-            self._close_sqlite()
+            try:
+                self._close_sqlite()
+            except:
+                pass
         elif self._dialect == "postgresql":
-            self._close_postgres()
+            try:
+                self._close_postgres()
+            except:
+                pass
 
     def _close_sqlite(self) raises:
         """Drain and close all SQLite connections in the queue."""

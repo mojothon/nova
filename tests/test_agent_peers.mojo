@@ -21,6 +21,7 @@ from std.collections import List
 from std.python import Python, PythonObject
 
 from nova.agent import Agent
+from nova.agent.engine_tools import _invoke_peer
 from nova.mcp.client import McpClient
 from nova.a2a import A2AClient
 
@@ -163,7 +164,7 @@ def test_unknown_peer_raises() raises:
     var agent = _make_agent(llm + "/v1", a2a)
     var raised = False
     try:
-        _ = agent._invoke_peer("ghost", "hi")
+        _ = _invoke_peer(agent, "ghost", "hi")
     except e:
         raised = True
         assert_true(
@@ -182,7 +183,7 @@ def test_peer_task_failure_raises() raises:
     # task id directly — a missing task (404) raises on get_task_status.
     var raised = False
     try:
-        _ = agent._invoke_peer("researcher", "x")
+        _ = _invoke_peer(agent, "researcher", "x")
         # Force an error path: query a peer task that does not exist by
         # reaching into the client directly.
         var client = agent.peers[0].client.copy()

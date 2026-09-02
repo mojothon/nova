@@ -12,6 +12,7 @@ from nova.http import Response
 
 from nova.di.container import (
     DIContainer, di_get_engine, di_get_config, _make_db_factory,
+    di_cache_hotpath,
 )
 from nova.orm import Engine, SQLiteDriver, NovaModel
 from nova.core.request import NovaRequest
@@ -19,6 +20,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.app import Nova
 from nova.http.responses import text
 from nova.testing.client import TestClient, body_text
+from nova.testing.check import check
 
 
 # ── Minimal model for table-creation smoke test ────────────────
@@ -87,6 +89,10 @@ def main() raises:
     print("=== Nova DI Container Tests ===")
     print()
 
+    # Install the shared hot-path lambdas (normally done by main() at
+    # startup) — required by build_scope_dict / di_build_scope.
+    di_cache_hotpath()
+
     # ── 1. Container init shares sys-module backing ─────────
     print("--- 1. Container init + sys-module sharing ---")
     var c1a = DIContainer()
@@ -101,7 +107,7 @@ def main() raises:
     except:
         pass
     print("[OK] Sys-module backing initialized:", has_backing)
-    assert has_backing, "DI backing dicts should exist in sys module"
+    check(has_backing, "DI backing dicts should exist in sys module")
     print()
 
     # ── 2. Singleton registration + read from another instance ─
@@ -119,11 +125,11 @@ def main() raises:
         c2b._singletons
     )
     print("[OK] Singletons keys from fresh instance:", String(s_keys))
-    assert len(s_keys) == 1, "Expected 1 singleton key"
+    check(len(s_keys) == 1, "Expected 1 singleton key")
     var cfg2 = c2b._singletons["config"]
     var path_val = String(Python.evaluate("lambda d: d['db_path']")(cfg2))
     print("[OK] Singleton 'config' → db_path:", path_val)
-    assert path_val == "nova.db", "Config value mismatch"
+    check(path_val == "nova.db", "Config value mismatch")
     print()
 
     # ── 3. Scoped factory registration ─────────────────────
@@ -139,7 +145,7 @@ def main() raises:
         c3._scoped
     )
     print("[OK] Scoped providers:", String(sc_keys))
-    assert len(sc_keys) == 1, "Expected 1 scoped provider"
+    check(len(sc_keys) == 1, "Expected 1 scoped provider")
     print()
 
     # ── 4. Factory execution produces correct tuple ────────
@@ -152,7 +158,7 @@ def main() raises:
     var conn = result[0]
     var dbp = String(result[1])
     print("[OK] DB path:", dbp)
-    assert dbp == ":memory:", "DB path mismatch"
+    check(dbp == ":memory:", "DB path mismatch")
     print()
 
     # ── 5. di_get_engine resolves and works ────────────────
@@ -169,14 +175,14 @@ def main() raises:
     item.name = "test-item"
     var new_id = engine.save[TestItem](item)
     print("[OK] Inserted item id:", new_id)
-    assert new_id == 1, "Expected id=1"
+    check(new_id == 1, "Expected id=1")
 
     # Read back
     var item2 = engine.find_by_id[TestItem](new_id)
-    assert not _is_py_none(item2), "Expected to find item"
+    check(not _is_py_none(item2), "Expected to find item")
     var name = String(item2[1])
     print("[OK] Found item: name =", name)
-    assert name == "test-item", "Name mismatch"
+    check(name == "test-item", "Name mismatch")
     print()
 
     # ── 6. Second scope → independent lookup ──────────────
@@ -188,7 +194,7 @@ def main() raises:
     var engine2 = di_get_engine(scope2)
 
     var item3 = engine2.find_by_id[TestItem](1)
-    assert not _is_py_none(item3), "Expected to find item from second scope"
+    check(not _is_py_none(item3), "Expected to find item from second scope")
     print("[OK] Item accessible from second scope")
     print()
 
@@ -230,12 +236,12 @@ def main() raises:
 
     var client7 = TestClient.from_app(app7)
     var resp7 = client7.get("/marker")
-    assert resp7.status == 200, "Expected 200, got " + String(resp7.status)
+    check(resp7.status == 200, "Expected 200, got " + String(resp7.status))
     var body7 = body_text(resp7)
     print("[OK] Override middleware applied, handler received:", body7)
-    assert body7 == "overridden-by-di", (
+    check(body7 == "overridden-by-di", (
         "Expected 'overridden-by-di', got '" + body7 + "'"
-    )
+    ))
     sys_mod._nova_di_override_dict = Python.dict()  # cleanup
     sys_mod._nova_di_singletons = Python.dict()
     sys_mod._nova_di_scoped = Python.dict()
@@ -282,10 +288,10 @@ def main() raises:
 
     var client8 = TestClient.from_app(app8)
     var resp8 = client8.get("/db")
-    assert resp8.status == 200, "Expected 200, got " + String(resp8.status)
+    check(resp8.status == 200, "Expected 200, got " + String(resp8.status))
     var body8 = body_text(resp8)
     print("[OK] Overridden db engine returned id:", body8)
-    assert body8 == "1", "Expected id=1, got '" + body8 + "'"
+    check(body8 == "1", "Expected id=1, got '" + body8 + "'")
 
     mock_conn.close()
     dummy_conn.close()
@@ -326,12 +332,12 @@ def main() raises:
 
     var client9 = TestClient.from_app(app9)
     var resp9 = client9.get("/injected")
-    assert resp9.status == 200, "Expected 200, got " + String(resp9.status)
+    check(resp9.status == 200, "Expected 200, got " + String(resp9.status))
     var body9 = body_text(resp9)
     print("[OK] Injected key value:", body9)
-    assert body9 == "hello-from-override", (
+    check(body9 == "hello-from-override", (
         "Expected 'hello-from-override', got '" + body9 + "'"
-    )
+    ))
     sys_mod._nova_di_override_dict = Python.dict()
     sys_mod._nova_di_singletons = Python.dict()
     sys_mod._nova_di_scoped = Python.dict()
@@ -361,12 +367,12 @@ def main() raises:
 
     var client10 = TestClient.from_app(app10)
     var resp10 = client10.get("/marker")
-    assert resp10.status == 200, "Expected 200, got " + String(resp10.status)
+    check(resp10.status == 200, "Expected 200, got " + String(resp10.status))
     var body10 = body_text(resp10)
     print("[OK] Original config preserved:", body10)
-    assert body10 == "original-value", (
+    check(body10 == "original-value", (
         "Expected 'original-value', got '" + body10 + "'"
-    )
+    ))
     sys_mod._nova_di_singletons = Python.dict()
     sys_mod._nova_di_scoped = Python.dict()
     print()
