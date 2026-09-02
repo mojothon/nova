@@ -1,0 +1,166 @@
+# ── Test: ORM typed column DDL — B1 DX 摩擦修复 ──────────────────────
+# SQLite/PG create_table DDL must derive column types from the Mojo
+# field type (Int → INTEGER/BIGINT, Float64 → REAL/DOUBLE PRECISION,
+# Bool → BOOLEAN, String → TEXT) so driver results come back as native
+# int/float/bool instead of text.
+
+from std.python import Python, PythonObject
+from nova.orm import Engine
+from nova.orm.model import (
+    NovaModel,
+    comptime_column_defs,
+    comptime_pg_column_defs,
+    comptime_sqlite_type,
+)
+from nova.testing.check import check
+
+# ── Test model with typed fields ─────────────────────────────────────
+struct Item(NovaModel):
+    var id: Int
+    var name: String
+    var qty: Int
+    var price: Float64
+    var ratio: Float32
+    var active: Bool
+    var note: String
+    var tag: Int64
+
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.qty = 0
+        self.price = 0.0
+        self.ratio = 0.0
+        self.active = False
+        self.note = ""
+        self.tag = 0
+
+    @staticmethod
+    def table_name() -> String:
+        return "b1_items"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.name)
+        _ = v.append(self.qty)
+        _ = v.append(self.price)
+        _ = v.append(self.ratio)
+        _ = v.append(self.active)
+        _ = v.append(self.note)
+        _ = v.append(self.tag)
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("name")
+        _ = v.append("qty")
+        _ = v.append("price")
+        _ = v.append("ratio")
+        _ = v.append("active")
+        _ = v.append("note")
+        _ = v.append("tag")
+        return v
+
+
+# ── 1. comptime mapping functions ────────────────────────────────────
+def _check_mapping() raises:
+    check(String(comptime_sqlite_type[Int]()) == "INTEGER", "Int -> INTEGER")
+    check(String(comptime_sqlite_type[Int64]()) == "INTEGER", "Int64 -> INTEGER")
+    check(String(comptime_sqlite_type[Float64]()) == "REAL", "Float64 -> REAL")
+    check(String(comptime_sqlite_type[Float32]()) == "REAL", "Float32 -> REAL")
+    check(String(comptime_sqlite_type[Bool]()) == "BOOLEAN", "Bool -> BOOLEAN")
+    check(String(comptime_sqlite_type[String]()) == "TEXT", "String -> TEXT")
+    print("[OK] comptime_sqlite_type mapping (Int/Int64/Float64/Float32/Bool/String)")
+
+
+# ── 2. DDL text carries typed columns ────────────────────────────────
+def _check_ddl() raises:
+    var sqlite_ddl = comptime_column_defs[Item]()
+    check(
+        sqlite_ddl.find("name TEXT NOT NULL") >= 0,
+        "sqlite: name TEXT, got: " + sqlite_ddl,
+    )
+    check(
+        sqlite_ddl.find("qty INTEGER NOT NULL") >= 0,
+        "sqlite: qty INTEGER, got: " + sqlite_ddl,
+    )
+    check(
+        sqlite_ddl.find("price REAL NOT NULL") >= 0,
+        "sqlite: price REAL, got: " + sqlite_ddl,
+    )
+    check(
+        sqlite_ddl.find("active BOOLEAN NOT NULL") >= 0,
+        "sqlite: active BOOLEAN, got: " + sqlite_ddl,
+    )
+    check(
+        sqlite_ddl.find("note TEXT NOT NULL") >= 0,
+        "sqlite: note TEXT, got: " + sqlite_ddl,
+    )
+
+    var pg_ddl = comptime_pg_column_defs[Item]()
+    check(
+        pg_ddl.find("qty BIGINT NOT NULL") >= 0,
+        "pg: qty BIGINT, got: " + pg_ddl,
+    )
+    check(
+        pg_ddl.find("price DOUBLE PRECISION NOT NULL") >= 0,
+        "pg: price DOUBLE PRECISION, got: " + pg_ddl,
+    )
+    check(
+        pg_ddl.find("ratio REAL NOT NULL") >= 0,
+        "pg: ratio REAL, got: " + pg_ddl,
+    )
+    check(
+        pg_ddl.find("active BOOLEAN NOT NULL") >= 0,
+        "pg: active BOOLEAN, got: " + pg_ddl,
+    )
+    print("[OK] typed CREATE TABLE DDL (sqlite + pg dialects)")
+
+
+# ── 3. Live round-trip: values come back native, not text ────────────
+def _check_roundtrip() raises:
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[Item]()
+
+    var item = Item()
+    item.name = "widget"
+    item.qty = 42
+    item.price = 19.99
+    item.ratio = 0.5
+    item.active = True
+    item.note = "x"
+    item.tag = 9223372036854775807  # Int64 max
+    var new_id = engine.save[Item](item)
+    check(new_id == 1, "inserted id 1, got " + String(new_id))
+
+    var row = engine.find_by_id[Item](new_id)
+    # row = [id, name, qty, price, ratio, active, note, tag]
+    var rname = String(row[1])
+    var rqty = Int(py=row[2])
+    var rprice = Float64(py=row[3])
+    var rratio = Float64(py=row[4])
+    var ractive = Int(py=row[5]) != 0
+    var rnote = String(row[6])
+    var rtag = Int(py=row[7])
+    check(rname == "widget", "name roundtrip")
+    check(rqty == 42, "qty roundtrip (native int), got " + String(rqty))
+    check(rprice == 19.99, "price roundtrip, got " + String(rprice))
+    check(rratio == 0.5, "ratio roundtrip, got " + String(rratio))
+    check(ractive, "active roundtrip true")
+    check(rnote == "x", "note roundtrip")
+    check(rtag == 9223372036854775807, "tag(Int64) roundtrip")
+
+    # The B1 regression: numeric cells must NOT be strings anymore.
+    var py_row_type = String(Python.evaluate("lambda r: type(r).__name__")(row[2]))
+    check(py_row_type == "int", "qty cell is native int, not str (got " + py_row_type + ")")
+    print("[OK] live round-trip returns native int/float; no text coercion")
+
+    engine.drop_table[Item]()
+
+
+def main() raises:
+    _check_mapping()
+    _check_ddl()
+    _check_roundtrip()
+    print("[PASS] B1 typed ORM columns")

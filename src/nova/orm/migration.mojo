@@ -23,7 +23,7 @@
 
 from std.python import Python, PythonObject
 from std.collections import Optional
-from nova.orm.model import NovaModel, comptime_field_count
+from nova.orm.model import NovaModel, comptime_field_count, comptime_sqlite_type
 from nova.orm.engine import Engine
 from nova.orm.migration_scripts import (
     MigrationScript,
@@ -467,6 +467,7 @@ struct MigrationManager(Copyable, ImplicitlyCopyable):
         comptime field_names = reflect[T].field_names()
         comptime field_count = reflect[T].field_count()
         comptime id_col = T.id_column()
+        comptime field_ts = reflect[T].field_types()
 
         var sql = "CREATE TABLE IF NOT EXISTS " + String(table_name) + " (\n"
         sql += "    " + String(id_col) + " INTEGER PRIMARY KEY AUTOINCREMENT"
@@ -483,7 +484,9 @@ struct MigrationManager(Copyable, ImplicitlyCopyable):
             comptime fname = field_names[i]
             if fname == id_col:
                 continue
-            var col_type = "TEXT NOT NULL"
+            # Default from the Mojo field type (Int → INTEGER, Float → REAL,
+            # Bool → BOOLEAN, String → TEXT) so DDL matches Engine.create_table.
+            var col_type = comptime_sqlite_type[field_ts[i]]() + String(" NOT NULL")
             # Try to infer from pragma
             var has_type = pragma_cols.get(String(fname), "")
             # Check if key exists with non-empty value
