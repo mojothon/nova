@@ -1604,6 +1604,84 @@ fi
 rm -f /tmp/nova_mig_scripts_test.log
 
 # ---------------------------------------------------------------------------
+# 76. Worker process lifecycle (kill -9 -> auto-restart; SIGTERM -> drain)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 76. Worker process lifecycle (master restart + graceful drain) ---"
+
+if [ "$RUN_API" -eq 1 ] && [ -x "$PROJECT_ROOT/nova" ]; then
+    # Pre-empt stale workers from an earlier aborted run.
+    pkill -f -- "$PROJECT_ROOT/nova --worker" 2>/dev/null || true
+    pkill -f -- "$PROJECT_ROOT/nova --workers" 2>/dev/null || true
+
+    if bash "$SCRIPT_DIR/worker_lifecycle.sh" "$PROJECT_ROOT/nova" \
+        | tee /tmp/nova_worker_lifecycle.log; then
+        log_pass "worker lifecycle (kill -9 worker -> restart; SIGTERM master -> drain)"
+    else
+        log_fail "worker lifecycle"
+        cat /tmp/nova_worker_lifecycle.log 2>/dev/null || true
+    fi
+
+    pkill -f -- "$PROJECT_ROOT/nova --worker" 2>/dev/null || true
+    pkill -f -- "$PROJECT_ROOT/nova --workers" 2>/dev/null || true
+elif [ "$RUN_API" -eq 1 ]; then
+    log_fail "worker lifecycle (nova binary missing — API build skipped?)"
+else
+    log_skip "worker lifecycle (--no-api)"
+fi
+rm -f /tmp/nova_worker_lifecycle.log /tmp/nova_worker_lifecycle_master.log
+
+# Worker helper units (env/arg parsing) — pure, no binary needed.
+if NOVA_WORKERS=3 pixi run mojo run -I src "$SCRIPT_DIR/test_worker_units.mojo" 2>&1 \
+    | tee /tmp/nova_worker_units.log; then
+    log_pass "worker arg/env parsing helpers"
+else
+    log_fail "worker arg/env parsing helpers"
+    cat /tmp/nova_worker_units.log
+fi
+rm -f /tmp/nova_worker_units.log
+
+# ---------------------------------------------------------------------------
+# 77. Dockerized PG/MySQL smoke (docker compose external DBs)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 77. Dockerized PG/MySQL smoke (async PG ORM + sync drivers) ---"
+
+if bash "$SCRIPT_DIR/../scripts/db_smoke.sh" > /tmp/nova_db_smoke.log 2>&1; then
+    if grep -q "SKIP:" /tmp/nova_db_smoke.log; then
+        log_skip "docker PG/MySQL smoke (docker/network unavailable)"
+        cat /tmp/nova_db_smoke.log
+    else
+        log_pass "docker PG/MySQL smoke (async PG ORM + PG/MySQL sync drivers)"
+    fi
+else
+    log_fail "docker PG/MySQL smoke"
+    cat /tmp/nova_db_smoke.log
+fi
+rm -f /tmp/nova_db_smoke.log
+
+# ---------------------------------------------------------------------------
+# 78. graceful / logging / cli unit basics (A-layer coverage)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 78. graceful + logging + cli unit basics ---"
+
+unit_run() {
+    local name="$1" label="$2" logf="$3"
+    if pixi run mojo run -I src "$SCRIPT_DIR/$name" > "$logf" 2>&1; then
+        log_pass "$label"
+    else
+        log_fail "$label"
+        cat "$logf"
+    fi
+    rm -f "$logf"
+}
+
+unit_run test_graceful_unit.mojo "graceful serve_graceful(timeout_ms=0) raises" /tmp/nova_graceful_unit.log
+unit_run test_logging_unit.mojo "utils/logging level filter (NDJSON file sink)" /tmp/nova_logging_unit.log
+unit_run test_cli_unit.mojo "cli help paths + scaffold roundtrip" /tmp/nova_cli_unit.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
