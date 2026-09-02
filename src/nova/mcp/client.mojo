@@ -32,12 +32,13 @@ McpNotificationStream``) is unchanged.
 """
 
 from std.collections import List
+from std.memory import ArcPointer
 from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
 from flare.tcp import TcpStream
-from flare.http import HttpDownload
+from flare.http import HttpDownload, Response
 
 from nova.http.client import HttpClient
 from nova.http.request import Request, Method
@@ -79,19 +80,19 @@ from nova.mcp.sse import (
 struct McpClient(Movable, Copyable):
     """A client connection to one remote MCP server.
 
-    Thread/connection model: each RPC opens its own ``HttpClient``.
-    With ``use_pool=False`` (default) the client is one-shot
-    (``connection: close``) — ideal for low-rate LLM-driven tool calls
-    where the per-call dial cost is negligible.  With ``use_pool=True``
-    each RPC uses a keep-alive-pooled ``HttpClient`` (flare
-    ``with_pool``), which keeps the TCP connection warm for cleartext
-    ``http://`` servers across the request lifecycle.
+    Thread/connection model: with ``use_pool=False`` (default) each RPC
+    opens its own one-shot ``HttpClient`` (``Connection: close``) —
+    ideal for low-rate LLM-driven tool calls where the per-call dial
+    cost is negligible.  With ``use_pool=True`` the client owns one
+    keep-alive-pooled ``HttpClient`` (flare ``with_pool``) for its
+    lifetime: RPCs reuse a single warm TCP connection to cleartext
+    ``http://`` servers.  Copies never share the pool — every copy
+    builds its own transport — and one instance is single-threaded, so
+    concurrent callers should use separate instances.
 
-    Note: flare's ``HttpClient`` is Move-only and its ``ClientPool`` is
-    single-owner, so a pooled connection cannot currently be *shared*
-    across RPCs by one client instance.  The server-side SSE subscriber
-    pool (``mcp_notify`` / ``mcp_handler_get``) is the connection pool
-    with real cross-session reuse.
+    The server-side SSE subscriber pool (``mcp_notify`` /
+    ``mcp_handler_get``) is the connection pool with real cross-session
+    reuse.
     """
 
     var base_url: String
@@ -108,6 +109,8 @@ struct McpClient(Movable, Copyable):
     var connected: Bool
     var next_id: Int
     var bearer_token: String
+    var _pooled: ArcPointer[HttpClient]
+    var _pool_ready: Bool
 
     def __init__(
         out self,
@@ -124,8 +127,10 @@ struct McpClient(Movable, Copyable):
             client_name: Client name sent in ``initialize``.
             client_version: Client version sent in ``initialize``.
             timeout_ms: Per-RPC HTTP timeout in milliseconds.
-            use_pool: Use a keep-alive-pooled ``HttpClient`` per RPC
-                instead of a one-shot connection.
+            use_pool: Use one keep-alive-pooled ``HttpClient`` held for
+                the client's lifetime (RPCs reuse a warm connection)
+                instead of a one-shot connection per RPC.  The pooled
+                transport is allocated lazily on the first RPC.
 
         Does not touch the network — call ``connect()`` first.
         """
@@ -143,6 +148,50 @@ struct McpClient(Movable, Copyable):
         self.connected = False
         self.next_id = 0
         self.bearer_token = ""
+        self._pooled = ArcPointer[HttpClient](
+            HttpClient(timeout_ms=self.timeout_ms)
+        )
+        self._pool_ready = False
+
+    def __init__(out self, *, copy: Self):
+        """Copy constructor: each copy gets its own HTTP transport.
+
+        The keep-alive pool is *not* shared — copies always start from a
+        fresh plain ``HttpClient`` and lazily build their own pooled
+        transport on the first RPC (see :meth:`_upgrade_to_pooled`), so
+        an agent that copies a client for a sub-run never contends on
+        the original's pooled connection.
+        """
+        self.base_url = copy.base_url
+        self.client_name = copy.client_name
+        self.client_version = copy.client_version
+        self.timeout_ms = copy.timeout_ms
+        self.use_pool = copy.use_pool
+        self.server_name = copy.server_name
+        self.server_version = copy.server_version
+        self.has_tools = copy.has_tools
+        self.has_resources = copy.has_resources
+        self.has_prompts = copy.has_prompts
+        self.session_id = copy.session_id
+        self.connected = copy.connected
+        self.next_id = copy.next_id
+        self.bearer_token = copy.bearer_token
+        self._pooled = ArcPointer[HttpClient](
+            HttpClient(timeout_ms=self.timeout_ms)
+        )
+        self._pool_ready = False
+
+    def _upgrade_to_pooled(mut self) raises:
+        """Rebuild the stored transport as a keep-alive pool.
+
+        ``with_pool`` (which allocates the pool) is the only raising step
+        in transport setup, so it is deferred here — called from a
+        raising context on the first pooled RPC — instead of from the
+        non-raising constructors.
+        """
+        var http = HttpClient(timeout_ms=self.timeout_ms)
+        self._pooled = ArcPointer[HttpClient](http^.with_pool())
+        self._pool_ready = True
 
     def with_bearer(mut self, token: String) raises -> McpClient:
         """Attach a ``Bearer`` access token to every RPC (OAuth client).
@@ -200,9 +249,11 @@ struct McpClient(Movable, Copyable):
         """Reset the client to the disconnected state.
 
         Covenant: idempotent (safe to call any time) and never raises.
-        Ownership: this client owns no socket — every RPC opens its own
-        ``HttpClient`` (see struct docstring).  ``close()`` only clears
-        the session bookkeeping.
+        Ownership: one-shot RPCs (``use_pool=False``) open their own
+        ``HttpClient`` per call; a pooled client (``use_pool=True``)
+        keeps one warm keep-alive connection for its lifetime, released
+        when the client is destroyed (see struct docstring).  ``close()``
+        only clears the session bookkeeping.
         """
         self.connected = False
         self.session_id = ""
@@ -526,17 +577,22 @@ struct McpClient(Movable, Copyable):
         _ = self._post(body)
 
     def _new_client(mut self) raises -> HttpClient:
-        """Build the per-RPC Flare client.
+        """Build a one-shot (non-pooled) per-RPC Flare client.
 
-        ``HttpClient`` is Move-only and ``with_pool`` moves ``self``
-        in/out, so the pooled variant is produced here instead of being
-        reassigned at the call site.  The pool lives for the lifetime of
-        this client — with redirects enabled that is one logical request.
+        Only used on the ``use_pool=False`` path, which wants a fresh
+        close-delimited connection per call.  The pooled transport lives
+        in ``self._pooled`` and is reused across RPCs.
         """
-        var http = HttpClient(timeout_ms=self.timeout_ms)
+        return HttpClient(timeout_ms=self.timeout_ms)
+
+    def _send(mut self, req: Request) raises -> Response:
+        """Send *req*, reusing the keep-alive pool when enabled."""
         if self.use_pool:
-            return http^.with_pool()
-        return http^
+            if not self._pool_ready:
+                self._upgrade_to_pooled()
+            return self._pooled[].send(req)
+        var http = self._new_client()
+        return http.send(req)
 
     def _post(mut self, body: String) raises -> String:
         """POST a raw JSON-RPC payload and return the response body.
@@ -554,8 +610,7 @@ struct McpClient(Movable, Copyable):
             req.headers.set("Authorization", "Bearer " + self.bearer_token)
         req.body = _str_to_bytes(body)
 
-        var http = self._new_client()
-        var resp = http.send(req^)
+        var resp = self._send(req^)
 
         if not resp.ok():
             raise Error(
