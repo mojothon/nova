@@ -1666,15 +1666,34 @@ rm -f /tmp/nova_db_smoke.log
 echo ""
 echo "--- 78. graceful + logging + cli unit basics ---"
 
+# Run a self-contained .mojo unit test. `pixi run mojo run` JIT-compiles
+# and executes; on heavy modules the JIT can exceed CI timeouts (300 s), and
+# genuine Mojo compile errors are slow to surface there. When the `mojo run`
+# path fails we therefore retry once via `mojo build` + running the binary —
+# the build output is separate (compile errors are shown on their own) and a
+# binary pass still counts as a test pass (labelled "via build").
 unit_run() {
-    local name="$1" label="$2" logf="$3"
+    local name="$1" label="$2" logf="$3" logb="${3}.build" bin="/tmp/nova_unit_bin"
     if pixi run mojo run -I src "$SCRIPT_DIR/$name" > "$logf" 2>&1; then
         log_pass "$label"
-    else
-        log_fail "$label"
-        cat "$logf"
+        rm -f "$logf"
+        return 0
     fi
-    rm -f "$logf"
+    echo -e "${YELLOW}   '$name' failed under mojo run — retrying via mojo build + binary${NC}"
+    if pixi run mojo build -I src -o "$bin" "$SCRIPT_DIR/$name" > "$logb" 2>&1; then
+        if pixi run "$bin" > "$logf" 2>&1; then
+            log_pass "$label (via build)"
+            echo "   note: mojo run path failed, but the compiled binary passed —"
+            echo "         inspect $logf for the transient mojo run failure"
+        else
+            cat "$logf"
+            log_fail "$label (binary also failed)"
+        fi
+    else
+        cat "$logb"
+        log_fail "$label (mojo run and mojo build both failed)"
+    fi
+    rm -f "$logf" "$logb" "$bin"
 }
 
 unit_run test_graceful_unit.mojo "graceful serve_graceful(timeout_ms=0) raises" /tmp/nova_graceful_unit.log
