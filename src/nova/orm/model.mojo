@@ -311,4 +311,4 @@ def typed_rows[T: NovaModel](rows: PythonObject) raises -> List[TypedRow[T]]:
     for i in range(n):
         var tr = TypedRow[T].from_row(rows[i])
         _ = out.append(tr)
-    return out
+    return out^
