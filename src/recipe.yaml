@@ -8,11 +8,13 @@ package:
   version: 0.13.0
 
 source:
-  # 只打包库目录 + 两个入口文件;示例应用(src/app + 完整版 main.mojo)
-  # 已迁出到独立仓库 nova-demo,不再进入内核分发包。
-  - path: nova
-  - path: main.mojo
-  - path: smoke_test.mojo
+  # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
+  # nova/ 包目录层次,script 里 mojo precompile nova 报 'nova' does not
+  # correspond to a Mojo package(0.13.0 首版收窄写法回归,未跑真实打包)。
+  # 回退为 src 整体(0.12.0 已验证):work 含 nova/ 供 precompile 解析;
+  # 其余杂质文件不进安装(PREFIX 仅由 script 显式复制预设内容)。
+  # 示例应用(src/app + 完整版 main.mojo)已迁出 nova-demo,不在 src/ 内。
+  - path: .
   - path: ../LICENSE
   - path: ../tests
   - path: ../pixi.toml
