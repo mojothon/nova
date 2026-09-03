@@ -66,6 +66,13 @@ def main() raises:
 pixi run mojo run -I src main.mojo
 ```
 
+## 我应该从哪开始
+
+- **想一步步学写第一个应用**:从[教程:从零开始构建 Todo API](tutorial.md)开始——会 Python 即可,不需要先会 Mojo,40–60 分钟跑完六章。
+- **想把某个功能用起来**:按左侧导航找对应参考页(路由 / ORM / 中间件 / 会话 / 安全……)。
+- **想先看架构与性能**:见[架构设计](architecture.md)与[性能基准](benchmarks.md)。
+- **想参考完整能力的实现**:`nova-demo`(能力地图)与 `nova_starter`(SaaS 骨架)适合看完教程后的终点参照。
+
 ## 项目资源
 
 - 源码：[github.com/mojothon/nova](https://github.com/mojothon/nova)
