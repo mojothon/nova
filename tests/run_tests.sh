@@ -712,6 +712,10 @@ echo "--- 45. MCP Client ---"
 # timeout 保护: test_call_tool_with_pool(flare with_pool keep-alive)曾挂起。
 # 代理必须清空: flare 不识别 CIDR 形式的 no_proxy,走代理会退化为
 # Connection: close(每 RPC 新连接),池化复用断言(maxPerConn >= 5)无法成立。
+# 陷阱:env 赋值必须跟在 `timeout 120 env` 之后;若直接写 `timeout 120
+# HTTP_PROXY=...`,coreutils 会把首个赋值当命令执行(timeout: failed to run
+# command 'HTTP_PROXY='),该节必然失败——0.13.0 曾以该形态合入且从未在全量
+# 中真实通过(3deae69 修复)。勿把 env 前缀拆掉。
 if timeout 120 env \
    HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
    NO_PROXY="" no_proxy="" \
