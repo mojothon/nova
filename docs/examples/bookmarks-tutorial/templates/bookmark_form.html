@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ t('new.heading') }}{% endblock %}
+{% block content %}
+<h1>{{ t('new.heading') }}</h1>
+<form method="post" action="/bookmarks/new" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>{{ t('form.title') }}
+    <input name="title" value="{{ old_title }}" required>
+  </label>
+  <label>{{ t('form.url') }}
+    <input name="url" type="url" value="{{ old_url }}" placeholder="https://example.com" required>
+  </label>
+  <button type="submit" class="btn btn-primary">{{ t('action.save') }}</button>
+</form>
+{% endblock %}

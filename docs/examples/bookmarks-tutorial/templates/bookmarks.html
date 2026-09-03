@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ t('bookmarks.heading') }}{% endblock %}
+{% block content %}
+<h1>{{ t('bookmarks.heading') }}</h1>
+
+{% if bookmarks %}
+<ul class="bookmark-list">
+  {% for b in bookmarks %}
+  <li>
+    <a class="bookmark-title" href="{{ b.url }}" target="_blank" rel="noopener">{{ b.title }}</a>
+    <span class="bookmark-host">{{ b.url }}</span>
+    <form class="inline" method="post" action="/bookmarks/delete">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="bookmark_id" value="{{ b.id }}">
+      <button type="submit" class="link danger">{{ t('action.delete') }}</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">{{ t('empty.bookmarks') }}</p>
+{% endif %}
+
+<p><a class="btn" href="/bookmarks/new">{{ t('nav.new') }}</a></p>
+{% endblock %}

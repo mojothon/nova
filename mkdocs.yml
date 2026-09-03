@@ -42,6 +42,7 @@ nav:
   - 首页: index.md
   - 教程:
     - 从零开始:构建你的第一个 Nova 应用: tutorial.md
+    - 带登录的书签应用(实战): tutorial-bookmarks.md
   - 快速入门:
     - 安装与起步: getting-started.md
   - 核心功能:

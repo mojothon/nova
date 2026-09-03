@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t('nav.register') }}</h1>
+<p>{{ t('auth.register_prompt') }}</p>
+<form method="post" action="/register" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>{{ t('form.username') }}
+    <input name="username" value="{{ old_username }}" autocomplete="username" required>
+  </label>
+  <label>{{ t('form.email') }}
+    <input name="email" type="email" value="{{ old_email }}" autocomplete="email" required>
+  </label>
+  <label>{{ t('form.password') }}
+    <input name="password" type="password" autocomplete="new-password" required minlength="6">
+  </label>
+  <button type="submit" class="btn btn-primary">{{ t('action.register') }}</button>
+</form>
+{% endblock %}

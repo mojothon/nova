@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t('nav.login') }}</h1>
+<form method="post" action="/login" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>{{ t('form.username') }}
+    <input name="username" value="{{ old_username }}" autocomplete="username" required>
+  </label>
+  <label>{{ t('form.password') }}
+    <input name="password" type="password" autocomplete="current-password" required>
+  </label>
+  <label class="check">
+    <input type="checkbox" name="remember" value="on">
+    {{ t('auth.remember') }}
+  </label>
+  <button type="submit" class="btn btn-primary">{{ t('action.login') }}</button>
+</form>
+{% endblock %}

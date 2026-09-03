@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="hero">
+  <h1>{{ t('home.title') }}</h1>
+  <p class="lead">{{ t('home.lead') }}</p>
+  {% if user %}
+  <p>{{ t('auth.welcome', name=user) }}</p>
+  <p><a class="btn" href="/bookmarks">{{ t('nav.bookmarks') }}</a></p>
+  {% else %}
+  <p class="cta">
+    <a class="btn btn-primary" href="/register">{{ t('action.register') }}</a>
+    <a class="btn" href="/login">{{ t('action.login') }}</a>
+  </p>
+  {% endif %}
+</div>
+{% endblock %}

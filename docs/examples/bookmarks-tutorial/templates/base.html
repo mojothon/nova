@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ t('app.name') }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/">{{ t('app.name') }}</a>
+      <nav class="nav">
+        {% if user %}
+        <a href="/bookmarks">{{ t('nav.bookmarks') }}</a>
+        <a href="/bookmarks/new">{{ t('nav.new') }}</a>
+        <form class="inline" method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="link">{{ t('nav.logout') }}</button>
+        </form>
+        {% else %}
+        <a href="/login">{{ t('nav.login') }}</a>
+        <a class="btn btn-small" href="/register">{{ t('nav.register') }}</a>
+        {% endif %}
+        <span class="lang">
+          <a href="/?lang=en" class="{% if lang == 'en' %}on{% endif %}">EN</a>
+          <span class="sep">|</span>
+          <a href="/?lang=zh" class="{% if lang == 'zh' %}on{% endif %}">中文</a>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    {% if errors %}
+    <ul class="errors">
+      {% for e in errors %}<li>{{ t(e) }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="wrap footer">{{ t('footer.msg') }}</footer>
+</body>
+</html>
