@@ -5,7 +5,7 @@
 # int/float/bool instead of text.
 
 from std.python import Python, PythonObject
-from nova.orm import Engine
+from nova.orm import Engine, TypedRow
 from nova.orm.model import (
     NovaModel,
     comptime_column_defs,
@@ -136,25 +136,44 @@ def _check_roundtrip() raises:
 
     var row = engine.find_by_id[Item](new_id)
     # row = [id, name, qty, price, ratio, active, note, tag]
+
+    # B2 typed row: name-based, typed accessors — no `Int(py=...) != 0`.
+    var tr = TypedRow[Item].from_row(row)
+    check(tr.get_str("name") == "widget", "typed name roundtrip")
+    check(tr.get_int("qty") == 42, "typed qty roundtrip, got " + String(tr.get_int("qty")))
+    check(tr.get_float("price") == 19.99, "typed price roundtrip")
+    check(tr.get_float32("ratio") == 0.5, "typed ratio(Float32) roundtrip")
+    check(tr.get_bool("active"), "typed active roundtrip true (no !=0 needed)")
+    check(tr.get_str("note") == "x", "typed note roundtrip")
+    check(tr.get_int("tag") == 9223372036854775807, "typed tag(Int64) roundtrip")
+    check(tr.get_int("id") == 1, "typed id accessor")
+    check(String(tr.cell("name")) == "widget", "raw cell accessor")
+
+    # Round-trip False as well (Bool must survive 0 → false).
+    item.active = False
+    var id2 = engine.save[Item](item)
+    var tr2 = TypedRow[Item].from_row(engine.find_by_id[Item](id2))
+    check(not tr2.get_bool("active"), "typed active roundtrip false")
+
+    # A typo in the column name must raise, not silently mis-read.
+    var raised = False
+    try:
+        var _b = tr.get_bool("activ")
+    except:
+        raised = True
+    check(raised, "unknown column raises")
+
+    # Raw tuple access stays fully supported (back-compat).
     var rname = String(row[1])
-    var rqty = Int(py=row[2])
-    var rprice = Float64(py=row[3])
-    var rratio = Float64(py=row[4])
     var ractive = Int(py=row[5]) != 0
-    var rnote = String(row[6])
-    var rtag = Int(py=row[7])
-    check(rname == "widget", "name roundtrip")
-    check(rqty == 42, "qty roundtrip (native int), got " + String(rqty))
-    check(rprice == 19.99, "price roundtrip, got " + String(rprice))
-    check(rratio == 0.5, "ratio roundtrip, got " + String(rratio))
-    check(ractive, "active roundtrip true")
-    check(rnote == "x", "note roundtrip")
-    check(rtag == 9223372036854775807, "tag(Int64) roundtrip")
+    check(rname == "widget", "raw name roundtrip")
+    check(ractive, "raw active roundtrip")
 
     # The B1 regression: numeric cells must NOT be strings anymore.
     var py_row_type = String(Python.evaluate("lambda r: type(r).__name__")(row[2]))
     check(py_row_type == "int", "qty cell is native int, not str (got " + py_row_type + ")")
-    print("[OK] live round-trip returns native int/float; no text coercion")
+    print("[OK] live round-trip returns native int/float; TypedRow accessors typed")
+    print("[OK] raw tuple path unchanged (back-compat)")
 
     engine.drop_table[Item]()
 

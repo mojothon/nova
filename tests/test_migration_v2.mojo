@@ -9,6 +9,7 @@ from nova.orm import (
     Engine,
     Migration,
     MigrationManager,
+    TypedRow,
 )
 
 
@@ -40,6 +41,43 @@ struct User(NovaModel):
         var v = Python.list()
         _ = v.append("name")
         _ = v.append("email")
+        return v
+
+
+# Typed model: ADD COLUMN must preserve the declared affinity (not TEXT).
+struct Product(NovaModel):
+    var id: Int
+    var name: String
+    var qty: Int
+    var price: Float64
+    var active: Bool
+
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.qty = 0
+        self.price = 0.0
+        self.active = False
+
+    @staticmethod
+    def table_name() -> String:
+        return "products"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.name)
+        _ = v.append(Python.int(self.qty))
+        _ = v.append(Python.float(self.price))
+        _ = v.append(PythonObject(Bool(self.active)))
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("name")
+        _ = v.append("qty")
+        _ = v.append("price")
+        _ = v.append("active")
         return v
 
 
@@ -285,6 +323,63 @@ def test_generate_migration_sql_with_changes() raises:
     print("[OK] test_generate_migration_sql_with_changes passed")
 
 
+def test_generate_migration_sql_typed_add_column() raises:
+    """ADD COLUMN keeps model-derived type (Int/REAL/Bool), not TEXT."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    # Older schema: products table without qty/price/active yet.
+    _ = engine.driver.execute(
+        "CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
+        Python.list(),
+    )
+    var mgr = MigrationManager(engine)
+    var sql = mgr.generate_migration_sql[Product]()
+    _assert_true(
+        Int(py=Python.evaluate("lambda s: int('qty INTEGER NOT NULL DEFAULT 0' in s)")(PythonObject(sql))) != 0,
+        "ADD COLUMN qty INTEGER (got: " + sql + ")",
+    )
+    _assert_true(
+        Int(py=Python.evaluate("lambda s: int('price REAL NOT NULL DEFAULT 0.0' in s)")(PythonObject(sql))) != 0,
+        "ADD COLUMN price REAL",
+    )
+    _assert_true(
+        Int(py=Python.evaluate("lambda s: int('active BOOLEAN NOT NULL DEFAULT 0' in s)")(PythonObject(sql))) != 0,
+        "ADD COLUMN active BOOLEAN",
+    )
+
+    # Executing auto_migrate applies the typed columns for real.
+    var executed = mgr.auto_migrate[Product]()
+    _assert_equal_int(len(executed), 3, "auto_migrate ran 3 ALTERs")
+
+    # Round-trip a typed row: sqlite stores BOOLEAN as 0/1; TypedRow reads Bool.
+    var params = Python.list()
+    _ = params.append(PythonObject("widget"))
+    _ = params.append(Python.int(7))
+    _ = params.append(Python.float(3.5))
+    _ = params.append(PythonObject(Bool(True)))
+    _ = engine.driver.execute(
+        "INSERT INTO products (name, qty, price, active) VALUES (?, ?, ?, ?)", params
+    )
+    # Second row omits active → BOOLEAN DEFAULT 0 → False.
+    var p2 = Python.list()
+    _ = p2.append(PythonObject("plain"))
+    _ = p2.append(Python.int(1))
+    _ = p2.append(Python.float(0.0))
+    _ = engine.driver.execute(
+        "INSERT INTO products (name, qty, price) VALUES (?, ?, ?)", p2
+    )
+
+    var rows = engine.find_all[Product]()
+    _assert_equal_int(len(rows), 2, "two rows after migration")
+    var tr = TypedRow[Product].from_row(rows[0])
+    _assert_true(tr.get_bool("active"), "active round-trip True through BOOLEAN col")
+    _assert_equal_int(tr.get_int("qty"), 7, "qty round-trip")
+    var tr2 = TypedRow[Product].from_row(rows[1])
+    _assert_true(not tr2.get_bool("active"), "missing active uses DEFAULT 0 → False")
+
+    engine.close()
+    print("[OK] test_generate_migration_sql_typed_add_column passed")
+
+
 def test_seed_empty_data() raises:
     var engine = Engine.connect("sqlite:///:memory:")
     engine.create_table[User]()
@@ -319,6 +414,7 @@ def main() raises:
     test_generate_migration_sql_no_table()
     test_generate_migration_sql_no_changes()
     test_generate_migration_sql_with_changes()
+    test_generate_migration_sql_typed_add_column()
     print()
     print("─" * 60)
-    print("ALL MIGRATION V2 TESTS PASSED (10/10)")
+    print("ALL MIGRATION V2 TESTS PASSED (11/11)")

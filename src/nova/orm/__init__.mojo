@@ -12,6 +12,8 @@
 from nova.orm.driver import DatabaseDriver
 from nova.orm.model import (
     NovaModel,
+    TypedRow,
+    typed_rows,
     comptime_column_defs,
     comptime_column_names,
     comptime_all_column_names,
