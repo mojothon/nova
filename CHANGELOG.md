@@ -10,6 +10,8 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-09-03 — TypedRow 类型化 ORM 读取 + 架构债务收官 + 验证资产补齐
+
 ### Added
 
 - **TypedRow——ORM 结果集按列类型读取层（B 层遗留①）**：`nova.orm.TypedRow[T]`（`model.mojo`）在持有 `T: NovaModel` 编译期 schema 的层提供「列名 → 类型」访问器，把驱动层裸 Python tuple 直接映射为 Mojo 类型——`get_bool(name)`（原生接受 Python bool 或 int 0/1，无需再写 `Int(py=x)!=0`）/ `get_int` / `get_float` / `get_float32` / `get_str` / `cell(name)`（raw），未知列名 raise 带表名的 Error。`TypedRow[T].from_row(row)` 包装 `Engine.find_by_id/find_all` 的全列结果；`typed_rows[T](rows)` 批量包装为 `List[TypedRow[T]]`。设计取舍：exec/driver 层无 T 类型元数据（driver.mojo 头部已知注释），故转换放在唯一保留类型绑定的读取层，旧的裸 tuple 路径完全保留（向后兼容零破坏）；join/relationship 前置 `_fk` 列的 SELECT 不适用（文档注明）。`tests/test_typed_columns.mojo` 增补 typed 访问器断言（name/qty/price/ratio(Float32)/active true+false 双态/id/raw cell/未知列 raise）+ 原 raw 路径回归段。

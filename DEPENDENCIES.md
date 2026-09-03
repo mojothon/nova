@@ -24,7 +24,7 @@
 | click | 8.4.2 | pyhc90fa1f_0 | conda | conda-forge |
 | cpython | 3.14.6 | py314hd8ed1ab_102 | conda | conda-forge |
 | exceptiongroup | 1.3.1 | pyhd8ed1ab_0 | conda | conda-forge |
-| flare | 0.1.5 | hb0f4dca_3 | conda | mojo-force |
+| flare | 0.1.6 | hb0f4dca_4 | conda | mojo-force |
 | icu | 78.3 | py310h44b86e0_2 | conda | conda-forge |
 | importlib-metadata | 9.0.0 | pyhcf101f3_0 | conda | conda-forge |
 | jinja2 | 3.1.6 | pyhcf101f3_1 | conda | conda-forge |
@@ -69,7 +69,7 @@
 | mypy_extensions | 1.1.0 | pyha770c72_0 | conda | conda-forge |
 | ncurses | 6.6 | hdb14827_1 | conda | conda-forge |
 | numpy | 2.5.2 | py314h2b28147_0 | conda | conda-forge |
-| openssl | 3.6.3 | h35e630c_1 | conda | conda-forge |
+| openssl | 3.6.4 | h781a0a9_0 | conda | conda-forge |
 | packaging | 26.3 | pyhc364b38_0 | conda | conda-forge |
 | pathspec | 1.1.1 | pyhd8ed1ab_0 | conda | conda-forge |
 | platformdirs | 4.11.3 | pyhcf101f3_0 | conda | conda-forge |

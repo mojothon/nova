@@ -34,13 +34,13 @@ Nova 的发布渠道形态：
 
 ## 发布就绪检查清单
 
-- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（0.12.0 归档完成）。
-- [x] 全量测试通过：`pixi run test`（**84 passed / 0 failed / 0 skipped**，2026-08-31 实测；外部依赖测试优雅 SKIP 不影响发布）。
+- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（0.13.0 归档完成）。
+- [x] 全量测试通过：`pixi run test`（0.13.0 实测见下方 0.13.0 Release Notes 流程段；外部依赖测试优雅 SKIP 不影响发布）。
 - [x] 零警告门禁：`mojo build -I src src/main.mojo -o nova -Xlinker -L<env>/lib -Xlinker -lpython3.14` 编译无警告，src + tests lint 为 0。（HTTP/3 GIL 规避自 0.11.1 起要求链接 libpython。）
-- [x] 新功能文档已注册到 `mkdocs.yml` 导航（i18n.md、plans/strategy-v1.md）。
-- [x] README 徽章 / 版本段与 `VERSION` 一致（0.12.0）。
-- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.12.0 段）。
-- [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 为纯增量无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
+- [x] 文档导航已注册到 `mkdocs.yml`：0.12.0 期 i18n.md、plans/strategy-v1.md；0.13.0 期 docs/tutorial.md（教程节）+ docs/index.md 引导。
+- [x] README 徽章 / 版本段与 `VERSION` 一致（0.13.0）。
+- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.13.0 段）。
+- [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 与 0.13.0 均为纯增量无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
 
 ## 发布流程
 
@@ -55,6 +55,39 @@ Nova 的发布渠道形态：
 ## 回滚策略
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 0.13.0 Release Notes（归档）
+
+**2026-09-03 发布 0.13.0**——ORM 类型化读取层 + B 层遗留收口 + 应用就绪验证资产补齐。
+
+本次发布把 0.12.0 之后的跨轨增量收口为一次 MINOR：主线是把 B 层遗留的 DX 摩擦项收口（ORM 结果集按列类型读取 `TypedRow`、TestClient cookie 会话保持、迁移 ADD COLUMN 类型保真），补齐 A 层「应用就绪」验证资产（worker 生命周期 e2e、PG/MySQL docker 冒烟、GPU/MAX 推理路径证据），同期完成架构债务 #4（五个最大文件全部拆分，900+ 行文件清零）与 C 层治理第一波（0.x 稳定性说明、已知限制、first-party 属性标注）。
+
+新增：
+
+- **ORM 按列类型读取层**：`nova.orm.TypedRow[T]` / `typed_rows`，列名→typed getter（`get_bool` 原生吃 python bool/0/1，消解 `Int(py=x)!=0` 歧义；`get_int` / `get_float` / `get_float32` / `get_str` / `cell`），`from_row` 全列行。
+- **TestClient 内置 cookie 会话保持**：client 自动维护服务端会话 Cookie，多步登录态流程可连续断言（请求方法签名改 `mut self`，调用侧 `var client` 全兼容）。
+- **A 层验证资产 + docs 参考资产**：worker 三模式生命周期 e2e + 单测、PG/MySQL docker 冒烟（compose PG16:15432 / MySQL8:13306 + `db_smoke.sh`）、graceful/logging/cli 单测；GPU/MAX 推理路径 A100 实测证据，metrics 面板与告警模板为运维工件文档（不进内核）。
+
+Changed：
+
+- 迁移 ADD COLUMN 类型保真：`diff[T]` 编译期列名→SQLite 类型映射，ADD COLUMN 不再恒 TEXT（`auto_migrate` / `autogenerate` 按类型附 DEFAULT 0/0.0/''；`column_types` 覆盖仍优先）。
+- 资源 `close()` 契约统一：幂等 + 永不 raises（17 处收口）。
+- 架构债务 #4 收官：五个最大文件（843–1177 行）全拆分，900+ 行清零，全库最大 `orm/migration.mojo` 797 行。
+- 示例应用迁出内核 → 独立仓库 `nova-demo`（内核 `main.mojo` 为极简入口，`/` + `/health` JSON + 三运行模式）；密码哈希运行时实现迁出 → `mojo-bcrypt`（`nova.security.hash` 自动回退纯 Python bcrypt，行为契约不变）。
+- flare 运行依赖下限收紧至 `>= 0.1.6`（0.1.6-hb0f4dca_4，prefix.dev）。
+
+Fixed：
+
+- MCP 池化客户端在 HTTP 代理环境挂起（底层 flare 0.1.6 修复 keep-alive 空闲读在代理连接上不返回）。
+
+流程：
+
+- 全量测试 **88 passed / 0 failed / 1 skipped**（0.13.0 实测，含新节 typed_columns / cookie_jar / migration_v2 与 A 层资产节；1 skipped 为 HTTP/2 e2e，python `h2` 包未装优雅跳过）。零警告门禁 PASS。tutorial-smoke 复核：0.13.0 无破坏性变更（非强制），本次仍作为首个教程复核门禁演练执行——`docs/tutorial.md` 依赖示例随版本同步（`>=0.13.0,<0.14`），`docs/examples/todo-tutorial/` 逐章快照 + 终点态在 0.13.0 源码上编译、第 6 章 TestClient 冒烟全部通过。
+- `nova-0.13.0-hb0f4dca_0` 已打包上传 mojo-force（2026-09-03），干净环境 `pixi add nova` + 冒烟测试通过（`nova smoke test: ok`）。
+
+兼容性：
+
+- 纯新增 + 修复 + 治理，无破坏性变更（无 Breaking Changes 块）；TestClient 请求方法签名改 `mut self`（`var client` 全兼容）；示例应用迁出仅影响内核仓库自建应用，分发包 API 面不变。
 
 ## 0.12.0 Release Notes（归档）
 
