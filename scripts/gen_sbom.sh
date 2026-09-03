@@ -10,7 +10,7 @@ if [ ! -f "$LOCK" ]; then
   exit 1
 fi
 python3 - "$LOCK" "$OUT" <<'PY'
-import re, sys
+import os, re, sys
 lock, out = sys.argv[1], sys.argv[2]
 txt = open(lock).read()
 pkgs = []
@@ -40,12 +40,33 @@ for m in re.finditer(r'^      - pypi: (\S+)$', txt, re.M):
     if mm:
         pkgs.append(('pypi', mm.group('name'), mm.group('version'), '-', 'pypi'))
 pkgs.sort(key=lambda x: (x[1].lower(), x[2]))
+# 保留旧文件中的手动维护段落(如「## CVE 审计流程」):只重建自动头部与表格,
+# 不整体覆盖——覆盖写会丢失 DEPENDENCIES.md 顶部人工维护内容(0.13.0 回归)。
+manual = []
+if os.path.exists(out):
+    old_lines = open(out, encoding='utf-8').read().split('\n')
+    # 手动段起始:第一个 '## ' 标题(自动头部只用 '# ' 单级标题,无 '## ')
+    start = next((i for i, l in enumerate(old_lines) if l.startswith('## ')), None)
+    if start is not None:
+        # 手动段结束:表格表头 '| 包 |' 之前
+        end = next((i for i in range(start, len(old_lines))
+                    if old_lines[i].startswith('| 包 |')), None)
+        if end is not None:
+            manual = old_lines[start:end]
+            # 去掉段尾空行,统一由下方拼装补一个空行
+            while manual and manual[-1] == '':
+                manual.pop()
 lines = [
     '# 依赖清单 (DEPENDENCIES)',
     '',
     f'本清单由 `scripts/gen_sbom.sh` 从 `pixi.lock`(lock v7)自动生成,共 {len(pkgs)} 个依赖包。',
     '依赖的精确版本与构建均锁定于 `pixi.lock`;CVE 审计以本清单 + 上游 channel 公告为准。',
     '',
+]
+if manual:
+    lines += manual
+    lines.append('')
+lines += [
     '| 包 | 版本 | build | 类型 | channel |',
     '|---|---|---|---|---|',
 ]
