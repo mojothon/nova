@@ -5,7 +5,7 @@
 # int/float/bool instead of text.
 
 from std.python import Python, PythonObject
-from nova.orm import Engine, TypedRow
+from nova.orm import Engine, TypedRow, typed_rows
 from nova.orm.model import (
     NovaModel,
     comptime_column_defs,
@@ -154,6 +154,23 @@ def _check_roundtrip() raises:
     var id2 = engine.save[Item](item)
     var tr2 = TypedRow[Item].from_row(engine.find_by_id[Item](id2))
     check(not tr2.get_bool("active"), "typed active roundtrip false")
+
+    # typed_rows: the batch wrapper returns List[TypedRow[T]] by move.
+    # Regression: `return out` (implicit copy) is illegal because
+    # List[TypedRow[T]] is not ImplicitlyCopyable — 0.13.0 期只在全包
+    # precompile 时暴露(单文件测试从未调用该函数)。此处功能调用让
+    # list-return 路径在每次按文件编译时也被实例化,提前兜住同类回归。
+    var all_rows = engine.find_all[Item]()
+    var trs = typed_rows[Item](all_rows)
+    check(len(trs) == 2, "typed_rows wraps all rows, got " + String(len(trs)))
+    var active_count = 0
+    for i in range(len(trs)):
+        check(trs[i].get_int("id") > 0, "typed_rows element has typed id")
+        check(trs[i].get_int("qty") == 42, "typed_rows element typed qty")
+        check(trs[i].get_str("name") == "widget", "typed_rows element typed name")
+        if trs[i].get_bool("active"):
+            active_count += 1
+    check(active_count == 1, "typed_rows: exactly one active row across batch")
 
     # A typo in the column name must raise, not silently mis-read.
     var raised = False
