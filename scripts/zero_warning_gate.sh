@@ -25,6 +25,27 @@ export PYTHONPATH="$PROJECT_ROOT/../mojo-bcrypt"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
+# recipe source 形状校验:rattler-build 把目录 path「内容平铺」到 work 根,
+# 若 source 收窄成 `- path: nova`,work/ 将丢失 nova/ 包目录,打包脚本里的
+# `mojo precompile nova` 直接失败。0.13.0 期该收窄提交(22960e0)从未真跑
+# 打包,发布时才暴露(af9ccc7 回退为 `- path: .`)。此处静态校验:至少一个
+# 目录 path 自带 nova/ 子目录(等价于 src 整体平铺),CI 每次合入前兜住同类
+# 回归,无需联网真打包。
+echo "--- Checking recipe.yaml source keeps nova/ package dir ---"
+RECIPE_SHAPE_OK=0
+while IFS= read -r p; do
+    if [ -d "src/$p/nova" ]; then
+        RECIPE_SHAPE_OK=1
+    fi
+done < <(awk '/^source:/{f=1;next} /^build:/{f=0} f&&/- path:/{sub(/^[[:space:]]*- path:[[:space:]]*/,"");print}' src/recipe.yaml)
+if [ "$RECIPE_SHAPE_OK" -ne 1 ]; then
+    echo "FAIL: recipe.yaml source 目录 path 平铺后 work/ 无 nova/ 包目录"
+    echo "      (打包时 mojo precompile nova 将失败)。请保持 '- path: .'"
+    echo "      (src 整体),详见 src/recipe.yaml source 段注释(0.13.0 教训)。"
+    exit 1
+fi
+echo "  recipe source shape OK (nova/ package dir survives rattler flatten)"
+
 echo "--- Compiling application entry (full src dependency closure) ---"
 pixi run mojo build -I src src/main.mojo -o /tmp/nova_gate_bin \
     -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 >>"$LOG" 2>&1

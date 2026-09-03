@@ -40,6 +40,7 @@ Nova 的发布渠道形态：
 - [x] 文档导航已注册到 `mkdocs.yml`：0.12.0 期 i18n.md、plans/strategy-v1.md；0.13.0 期 docs/tutorial.md（教程节）+ docs/index.md 引导。
 - [x] README 徽章 / 版本段与 `VERSION` 一致（0.13.0）。
 - [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.13.0 段）。
+- [x] `src/recipe.yaml` source/script 有改动时已真跑 `make build` 一次（0.13.0 教训：source 目录 path 收窄为 `- path: nova` 的提交从未真打包——rattler-build 对目录 path 是内容平铺，work/ 丢 nova/ 包目录，`mojo precompile nova` 发布时才炸；已回退 `- path: .`。目录平铺形状现由 `scripts/zero_warning_gate.sh` 静态校验兜底，但打包脚本其他改动仍须发布前本地真打包验证）。
 - [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 与 0.13.0 均为纯增量无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
 
 ## 发布流程
