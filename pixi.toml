@@ -16,6 +16,7 @@ version = "0.12.0"
 
 [tasks]
 test = "bash tests/run_tests.sh"
+tutorial-smoke = "bash scripts/tutorial_smoke.sh"
 test-serialization = "pixi run mojo run -I src tests/test_serialization.mojo"
 test-orm = "pixi run mojo run -I src tests/test_orm.mojo"
 test-rel-mig = "pixi run mojo run -I src tests/test_rel_mig.mojo"

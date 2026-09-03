@@ -67,6 +67,20 @@ jobs:
           pixi run test-graphql
           pixi run test-websocket
 
+  tutorial-smoke:
+    name: Tutorial chapter smoke
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8
+        with:
+          pixi-version: latest
+          cache: true
+          cache-write: true
+      - name: Per-chapter compile + chapter-6 smoke
+        run: bash scripts/tutorial_smoke.sh
+
   test-protocol:
     name: Tests (protocol & streaming)
     runs-on: ubuntu-latest
