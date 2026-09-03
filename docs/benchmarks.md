@@ -169,3 +169,7 @@ python3 tests/bench.py --baseline               # 记录当前基线
 - 实测数据：README「性能基准测试」章节（单 Worker 31,182 / 4 Worker 117,614）。
 - 压测工具：`scripts/benchmark.sh`（分层）、`tests/bench.py`（smoke 门禁）、`.github/workflows/ci.yml`（扩展性门禁）。
 - 性能里程碑：CHANGELOG `[0.4.1]`（117,614 QPS 达成，扩展比 3.77x）。
+
+## First-party 属性声明
+
+本报告全部性能数值均为 **first-party 自测**：由本仓库作者在「测试环境」单台 i7-9700K（Linux x86_64）上以 `wrk` 4.1.0 测得，对应「软件版本快照」所列版本（Nova 0.11.1 / Mojo 1.0.0 final / MAX 26.5.0），**尚未经第三方独立复现**。对外引用（文档、对比、评审材料）请同时注明：① first-party 属性；② 软件版本快照；③ 硬件环境（绝对 QPS 不可跨机器直接对比）。独立复现路径见上文「复现步骤」——按快照版本 `pixi install` 后执行 `pixi run mojo build` → `./nova --workers 4` → `bash scripts/benchmark.sh` 即可。任何第三方复现结果与本文档口径一致时，方可用于跨框架横向对比。

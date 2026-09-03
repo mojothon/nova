@@ -126,7 +126,7 @@ Requests/sec:  117614.20
 Latency      3.83ms   (97.30% < 84.71ms)
 ```
 
-> 扩展比 3.77x（4 进程近线性扩展），达成 100k+ QPS 目标。完整可复现的压测脚本见 `tests/bench.py`（raw-connect smoke 门禁）与 `.github/workflows/ci.yml`（wrk 扩展性门禁，min 60k）。详细的公开性能基准报告（环境、方法、分层负载、复现步骤、解读与限制）见 [docs/benchmarks.md](docs/benchmarks.md)。
+> 扩展比 3.77x（4 进程近线性扩展），达成 100k+ QPS 目标。完整可复现的压测脚本见 `tests/bench.py`（raw-connect smoke 门禁）与 `.github/workflows/ci.yml`（wrk 扩展性门禁，min 60k）。详细的公开性能基准报告（环境、方法、分层负载、复现步骤、解读与限制）见 [docs/benchmarks.md](docs/benchmarks.md)。上述数值为 **first-party 自测**（Nova 0.11.1 / Mojo 1.0.0 final / MAX 26.5.0，i7-9700K 快照），未经第三方独立复现——版本与硬件口径及独立复现步骤见 [docs/benchmarks.md](docs/benchmarks.md)「软件版本快照 / 复现步骤 / First-party 属性声明」。
 
 ### ⚔️ Nova vs FastAPI
 

@@ -43,7 +43,18 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 - **变更纪律**：全部变更经 CHANGELOG 记录、迁移指南同步、测试覆盖后合入 `main`；不引入未记录的行为变更。
 - **依赖策略**：运行时依赖（mojo / max / flare / json）全部锁定区间并随生态升级验证；编译器升级（Mojo 1.0 系）会先行全库迁移 + 门禁验证后再 bump。
 
-## 六、路线图（双轨：内核轨 MINOR 增量 + 生态轨并行）
+## 六、当前已知限制 (Known Limitations)
+
+以下为当前版本（0.x，Mojo 1.0 工具链）已确认的限制与平台承诺，选型前请核对：
+
+- **语言级 async/await 尚未落地**：Mojo 尚无语义化协程/`async`/`await`，Nova 不提供「语言内 async 函数」形态。高并发由三条既有路径承载——多 Worker 进程（`--workers N`，SO_REUSEPORT 内核连接分发）、flare 异步 I/O 事件循环（HTTP/WS 不占线程）、异步 ORM（`AsyncEngine`，asyncpg 驱动 + 专用事件循环线程）。待 Mojo 上游 async/await 就绪后评估原生并发模型升级（见下方路线图「跨轨底层演进项」）。
+- **Windows 不受支持**：依赖 epoll/kqueue 语义、`/proc` 进程管理（worker 生命周期经 `/proc/<pid>/cmdline` 解析）与 POSIX 信号；正式支持平台为 Linux x86_64（macOS 生态轨样例偶测，不承诺）。Windows 原生支持跟进随上游生态就绪推进。
+- **编译环境**：须 Mojo 1.0.0 final（conda channel: max）与 pixi 管理的完整运行时（Python 3.14 + MAX）；跨机裸执行编译产物须显式导出 `CONDA_PREFIX` / `MODULAR_HOME` / `LD_LIBRARY_PATH` / `PYTHONHOME` / `MOJO_PYTHON_LIBRARY`（缺省即报错，详见 DEPENDENCIES.md 与运行日志常见问题）。
+- **GPU 推理**：`nova.llm.MaxEngineProvider` GPU 路径要求 NVIDIA driver ≥ 580（或设 `MODULAR_NVPTX_COMPILER_PATH` 指向系统 `ptxas`）+ 共享主机显式 `CUDA_VISIBLE_DEVICES` 选卡；量化编码须用 `"bfloat16"`。CPU 路径无此约束。
+- **ORM Bool 读取边界**：SQLite 驱动按存储类别返回 Bool 列（0/1 整数）；`TypedRow[T]` 提供类型化读取（`get_bool` 原生接受 0/1/bool），裸 tuple 消费仍须显式转换——Mojo↔Python interop 边界，非缺陷。
+- **性能声明的可复现前提**：README/docs 中单 Worker 31k+ / 4 Worker 117k+ QPS 为 first-party 实测（Nova 0.11.1 / Mojo 1.0.0 final 软硬件快照，见 [benchmarks.md](benchmarks.md)「测试环境」）；复现须对齐该快照与 `wrk` 压测方法，第三方独立复现结果方可作对比基准。
+
+## 七、路线图（双轨：内核轨 MINOR 增量 + 生态轨并行）
 
 nova 定位为**基础框架**——第三方开发者在其上构建各类应用。据此，规划方向按「框架内核」与「生态」分轨推进：内核轨是策略中立、opt-in/小面形态的 MINOR 增量；生态轨是独立项目、独立扩展包与运维资产，与内核轨并行、互不阻塞。已发布能力见 [版本记录](version.md)；以下为规划方向，非时间承诺，按社区反馈调整优先级。
 
