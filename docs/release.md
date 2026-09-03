@@ -9,6 +9,10 @@ Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-
 - **PATCH (0.0.X)**：向后兼容的缺陷修复时递增，保证不引入破坏性变更。
 - 版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档必须与之同步。
 
+### 破坏性变更的教程复核（强制）
+
+含破坏性变更的发布（MAJOR，或 0.x 阶段 MINOR 中标注不兼容的条目）除迁移指南外，**必须**同步复核入门教程：`docs/tutorial.md` 正文与 `docs/examples/todo-tutorial/` 配套代码（ch1–ch5 快照 + 终点态）是用户第一接触面，任何 API 漂移都会在此扩散。复核 = 更新正文与配套代码到新 API，并跑 `pixi run tutorial-smoke`（逐章编译 + 终点冒烟，见下方门禁）；该门禁已在 CI 常驻（`tutorial-smoke` job），纯增量发布不受影响。教程复核结果记入 release notes 的「流程」段（格式示例见 0.12.0 归档段）。
+
 ### 何时发布
 
 满足任一条件即可启动发布流程：
@@ -36,12 +40,13 @@ Nova 的发布渠道形态：
 - [x] 新功能文档已注册到 `mkdocs.yml` 导航（i18n.md、plans/strategy-v1.md）。
 - [x] README 徽章 / 版本段与 `VERSION` 一致（0.12.0）。
 - [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.12.0 段）。
+- [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 为纯增量无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
 
 ## 发布流程
 
 1. **整理 CHANGELOG**：将 `## [Unreleased]` 改写为 `## [X.Y.Z] - YYYY-MM-DD — <副标题>`，保留/整理 Added / Changed / Fixed / Docs 小节，并在顶部重新建立空的 `## [Unreleased]` 段。
 2. **Bump 版本**：同步更新 `VERSION` 与 `pixi.toml` 的 `version` 字段。
-3. **跑门禁**：全量测试 + 零警告构建（见检查清单）。
+3. **跑门禁**：全量测试 + 零警告构建（见检查清单）；含破坏性变更时加跑 `pixi run tutorial-smoke`（教程复核门禁，逐章快照 + 终点态编译与第 6 章冒烟）。
 4. **打包**：`make build`（`rattler-build build -r src`，channels 含 `mojo-force` / `modular-community` / modular 官方 / conda-forge），产物在 `output/`。
 5. **上传**：`make upload` 或 `pixi run publish`（`scripts/publish.sh` 逐个上传 `output/**/*.conda` 到 Prefix `mojo-force` channel）。需要环境变量 `PREFIX_API_KEY`。
 6. **验证**：`pixi add --channel https://prefix.dev/mojo-force nova` 到干净环境安装并跑冒烟测试。
