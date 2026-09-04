@@ -38,6 +38,14 @@ from nova.observability.health import (
 )
 from nova.http.tls_server import serve_tls
 from nova.graceful import serve_graceful
+from nova.http.responses import json as _resp_json, html as _resp_html
+from nova.openapi import (
+    RouteDesc,
+    emit_openapi_json,
+    path_tag,
+    swagger_ui_html,
+)
+from std.python import Python, PythonObject
 
 
 
@@ -62,6 +70,14 @@ struct Nova(Movable):
     """Proxy IPs allowed to set ``X-Forwarded-For`` (empty by default =
     no proxy trust).  ``NovaRequest.client_ip()`` resolves the real
     client only when the direct peer is in this list."""
+    var auto_docs_enabled: Bool
+    """``True`` (default) — ``run()`` auto-mounts ``/openapi.json`` +
+    ``/docs`` via :meth:`mount_openapi_docs`.  Routes the application
+    already registered under those paths are never overwritten."""
+    var openapi_title: String
+    var openapi_version: String
+    var openapi_description: String
+    var openapi_server_url: String
 
     def __init__(out self) raises:
         self.router = Optional(Router())
@@ -79,6 +95,11 @@ struct Nova(Movable):
         self.max_body_size = Optional[Int](10 * 1024 * 1024)
         self.static_mounts = Optional(List[StaticMount]())
         self.trusted_proxies = Optional(List[String]())
+        self.auto_docs_enabled = True
+        self.openapi_title = "Nova API"
+        self.openapi_version = "0.0.0"
+        self.openapi_description = ""
+        self.openapi_server_url = ""
 
     # --- Middleware / route registration ---
 
@@ -242,6 +263,85 @@ struct Nova(Movable):
             router.add_route(rec.method, full_path, rec.handler)
         self.router = Optional(router^)
 
+    # --- OpenAPI docs (out-of-the-box /docs) ---
+
+    def set_openapi_docs(
+        mut self,
+        title: String,
+        version: String,
+        description: String = "",
+        server_url: String = "",
+    ):
+        """Customise the auto-generated OpenAPI document metadata.
+
+        ``server_url`` overrides the default ``http://127.0.0.1:8080``
+        ``servers`` entry.  Call before :meth:`run` (or before
+        :meth:`mount_openapi_docs`).
+        """
+        self.openapi_title = title
+        self.openapi_version = version
+        self.openapi_description = description
+        self.openapi_server_url = server_url
+
+    def disable_openapi_docs(mut self):
+        """Opt out of the automatic ``/docs`` + ``/openapi.json`` mount."""
+        self.auto_docs_enabled = False
+
+    def mount_openapi_docs(mut self) raises:
+        """Mount ``/openapi.json`` + ``/docs`` on the router (idempotent).
+
+        Generates the OpenAPI document from every route registered so
+        far (lightweight descriptors: paths, methods and tags; no body
+        schemas).  Endpoints the application already registered under
+        ``GET /openapi.json`` or ``GET /docs`` keep their own handlers —
+        the auto-mount never overwrites them.  ``run()`` calls this
+        automatically unless :meth:`disable_openapi_docs` was called.
+        """
+        var router = self.router.take()
+        var metas = router.walk_routes()
+        var has_spec = False
+        var has_docs = False
+        for i in range(len(metas)):
+            if metas[i].method != "GET":
+                continue
+            if metas[i].path == "/openapi.json":
+                has_spec = True
+            if metas[i].path == "/docs":
+                has_docs = True
+        if has_spec and has_docs:
+            self.router = Optional(router^)
+            return
+        var descs = List[RouteDesc]()
+        for i in range(len(metas)):
+            var meta = metas[i].copy()
+            if meta.method == "GET" and (
+                meta.path == "/openapi.json" or meta.path == "/docs"
+            ):
+                continue
+            var d = RouteDesc(method=meta.method.lower(), path=meta.path)
+            var tag = path_tag(meta.path)
+            if tag.byte_length() > 0:
+                d.tag = tag
+            descs.append(d^)
+        var spec = emit_openapi_json(
+            descs^,
+            self.openapi_title,
+            self.openapi_version,
+            self.openapi_description,
+            self.openapi_server_url,
+        )
+        _openapi_docs_store_set("spec", spec)
+        _openapi_docs_store_set("html", swagger_ui_html())
+        if not has_spec:
+            router.add_route("GET", "/openapi.json", _serve_openapi_spec)
+        if not has_docs:
+            router.add_route("GET", "/docs", _serve_openapi_docs)
+        print(
+            "OpenAPI docs: GET /openapi.json + GET /docs"
+            " (disable with app.disable_openapi_docs())"
+        )
+        self.router = Optional(router^)
+
     # --- Observability: metrics ---
 
     def enable_metrics(mut self, path: String = "/metrics") raises:
@@ -338,6 +438,11 @@ struct Nova(Movable):
         if len(startup) > 0:
             for i in range(len(startup)):
                 _ = startup[i].f()
+
+        # Out-of-the-box /docs + /openapi.json (skipped when the app
+        # already registered those paths or disabled the mount).
+        if self.auto_docs_enabled:
+            self.mount_openapi_docs()
 
         # Build the handler that bridges Flare ↔ Nova.
         var router = self.router.take()
@@ -474,3 +579,39 @@ def _serve_tls(
 ) raises:
     """Free-function bridge: HTTPS serve loop via :func:`serve_tls`."""
     serve_tls(handler^, host, port, cert_file, key_file, reuse_port)
+
+
+# ── OpenAPI docs serving (auto-mount handlers) ────────────────────
+#
+# The spec / HTML snapshots live in a process-global Python slot so the
+# thin (capture-free) route handlers can read them per request.  Each
+# Nova instance refreshes the slot when it mounts; multi-worker runs do
+# the same inside every worker process.
+
+
+def _openapi_docs_store_get(key: String) raises -> String:
+    """Read a snapshot from the process-global ``nova_openapi_docs`` slot."""
+    var getter = Python.evaluate(
+        "lambda key: __import__('sys').modules"
+        ".setdefault('nova_openapi_docs', {}).get(key, '')"
+    )
+    return String(getter(PythonObject(key)))
+
+
+def _openapi_docs_store_set(key: String, value: String) raises:
+    """Write a snapshot into the process-global ``nova_openapi_docs`` slot."""
+    var setter = Python.evaluate(
+        "lambda key, value: __import__('sys').modules"
+        ".setdefault('nova_openapi_docs', {}).__setitem__(key, value)"
+    )
+    _ = setter(PythonObject(key), PythonObject(value))
+
+
+def _serve_openapi_spec(req: NovaRequest) raises -> Response:
+    """Handler for ``GET /openapi.json`` (auto-mounted)."""
+    return _resp_json(_openapi_docs_store_get("spec"))
+
+
+def _serve_openapi_docs(req: NovaRequest) raises -> Response:
+    """Handler for ``GET /docs`` (auto-mounted Swagger UI page)."""
+    return _resp_html(_openapi_docs_store_get("html"))

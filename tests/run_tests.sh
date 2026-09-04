@@ -195,6 +195,19 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 8b. Nova Auto-Hosted /docs + /openapi.json
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 8b. OpenAPI Docs Mount ---"
+
+if pixi run mojo run -I src "$SCRIPT_DIR/test_openapi_docs.mojo" 2>&1 | tee /tmp/nova_openapi_docs_test.log; then
+    log_pass "OpenAPI docs mount"
+else
+    log_fail "OpenAPI docs mount"
+    cat /tmp/nova_openapi_docs_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # 9. Mojo SSE Tests
 # ---------------------------------------------------------------------------
 echo ""

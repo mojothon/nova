@@ -2,36 +2,49 @@
 
 Provides:
 
-- ``RouteDesc`` — route descriptor with optional request body schema.
-- ``emit_openapi_json()`` — generate a complete OpenAPI 3.0 JSON document.
+- ``RouteDesc`` — route descriptor with optional request/response
+  JSON-Schema fragments and per-route security-scheme overrides.
+- ``SecurityScheme`` — declaration of extra ``components/securitySchemes``
+  (``http``/``apiKey``) beyond the built-in ``bearerAuth``.
+- ``struct_json_schema[T]()`` — auto-derive a JSON-Schema object
+  fragment from a Mojo struct's fields (compile-time reflection).
+- ``emit_openapi_json()`` / ``emit_openapi_from_router()`` — generate a
+  complete OpenAPI 3.0 JSON document (customisable ``servers`` URL).
 - ``swagger_ui_html()`` — return the Swagger UI HTML page that loads
   ``/openapi.json``.
 
-Usage in ``main.mojo``::
+Nova applications get this out of the box — ``run()`` mounts
+``/openapi.json`` + ``/docs`` automatically (see
+``Nova.mount_openapi_docs`` / ``Nova.disable_openapi_docs`` /
+``Nova.set_openapi_docs``).  Endpoints the application registered
+itself under those paths are always kept.
+
+Typical usage in ``main.mojo``::
+
+    var app = Nova()
+    app.set_openapi_docs("My API", "1.0.0", "API description")
+    app.get("/users", list_users)
+    app.run("127.0.0.1", 8080)  # serves /openapi.json + /docs
+
+Only reach for the manual pieces below when you need full control
+(custom spec endpoint, hand-built schema, extra security schemes)::
 
     from nova.openapi import RouteDesc, emit_openapi_json, swagger_ui_html
 
-    # Build route descriptors with schema info.
     var routes = List[RouteDesc]()
     # ... populate routes ...
-
-    # Register /openapi.json endpoint.
-    def openapi_json(req) raises -> Response:
-        return json(emit_openapi_json(routes, "Nova API", "1.0.0"))
-
-    # Register /docs endpoint.
-    def docs(req) raises -> Response:
-        return html(swagger_ui_html())
-
-    app.get("/openapi.json", openapi_json)
-    app.get("/docs", docs)
+    app.get("/openapi.json", lambda req: json(emit_openapi_json(routes^, "Nova API", "1.0.0")))
+    app.get("/docs", lambda req: html(swagger_ui_html()))
 """
 
 from nova.openapi.gen import (
     emit_openapi_json,
     RouteDesc,
+    SecurityScheme,
     auto_route_descs,
     emit_openapi_from_router,
+    struct_json_schema,
+    path_tag,
 )
 
 
