@@ -46,6 +46,11 @@ pixi run python -c "import psycopg2"      >/dev/null 2>&1 \
 pixi run python -c "import mysql.connector" >/dev/null 2>&1 \
     || pixi run python -m pip install --quiet mysql-connector-python \
     || skip "cannot install mysql-connector-python (no PyPI access?)"
+# asyncpg drives the async PG ORM suite below; pixi.toml now pins it as a
+# pypi-dependency, the pip fallback here covers envs that predate that pin.
+pixi run python -c "import asyncpg" >/dev/null 2>&1 \
+    || pixi run python -m pip install --quiet asyncpg \
+    || skip "cannot install asyncpg (no PyPI access?)"
 
 # Pull + start (image pulls need network; a failure here is a skip).
 if ! docker compose -f "$COMPOSE" up -d --wait >/dev/null 2>&1; then
@@ -63,11 +68,19 @@ fi
 fail=0
 
 # 1) Full async-PG ORM suite (nova's real PG ORM path).
+# The suite itself prints "SKIP:" and exits 0 when asyncpg/PG are missing;
+# surfacing that as SKIP (not PASS) keeps the dark-PASS hole closed for
+# CI runners that reach docker but not PyPI.
 echo "=== async PG ORM suite (test_async_orm.mojo) ==="
 if ! NOVA_TEST_PG_URL="$PG_URL" pixi run mojo run -I src "$ROOT/tests/test_async_orm.mojo" >"$ASYNC_LOG" 2>&1; then
     echo "FAIL: async PG ORM suite failed"
     cat "$ASYNC_LOG"
     fail=1
+elif grep -q "SKIP:" "$ASYNC_LOG"; then
+    echo "SKIP: async PG ORM suite (asyncpg or PostgreSQL unavailable)"
+    cat "$ASYNC_LOG"
+else
+    tail -3 "$ASYNC_LOG"
 fi
 
 # 2) Sync driver smoke on PG + MySQL.

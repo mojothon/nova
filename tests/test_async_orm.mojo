@@ -309,6 +309,10 @@ def main() raises:
     print("=== Nova AsyncEngine Tests (asyncpg) ===")
 
     # Probe asyncpg availability first (import failure == SKIP).
+    # Note: the compiler warns "try body doesn't raise an exception" here —
+    # a false positive: Python.import_module on a missing module does raise
+    # at runtime (verified with a standalone probe, 2026-09-04). Keep the
+    # try/except shape; the SKIP path is what keeps driver-less CI green.
     try:
         _ = Python.import_module("asyncpg")
     except:
