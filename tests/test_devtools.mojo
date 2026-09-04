@@ -389,6 +389,25 @@ def test_mount_max_logs_prune() raises:
     print("[OK] test_mount_max_logs_prune passed")
 
 
+def test_mount_panel_html() raises:
+    _reset_devtools()
+    var app = Nova()
+    var dev = DevTools()
+    dev.add_route("GET", "/hello", "h_mount_hello", "greeting")
+    dev.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var r_panel = client.get("/__nova__/")
+    _assert_true(r_panel.status == 200, "panel endpoint returns 200")
+    var panel_body = body_text(r_panel)
+    _assert_true(panel_body.find("<!DOCTYPE html>") != -1, "panel is HTML document")
+    _assert_true(panel_body.find("Nova DevTools") != -1, "panel has title")
+    _assert_true(panel_body.find("bReqs") != -1, "panel embeds request table body id")
+    _assert_true(panel_body.find("/__nova__/status") != -1, "panel fetches status endpoint")
+    _assert_true(panel_body.find("Content-Security-Policy") != -1, "panel carries CSP meta")
+    print("[OK] test_mount_panel_html passed")
+
+
 def test_mount_unmounted_404() raises:
     _reset_devtools()
     var app = Nova()
@@ -397,6 +416,8 @@ def test_mount_unmounted_404() raises:
 
     var resp = client.get("/__nova__/status")
     _assert_true(resp.status == 404, "no devtools endpoints without register_routes")
+    var panel = client.get("/__nova__/")
+    _assert_true(panel.status == 404, "no panel route without register_routes")
     print("[OK] test_mount_unmounted_404 passed")
 
 
@@ -416,8 +437,9 @@ def main() raises:
     test_mount_register_routes()
     test_mount_request_logging_middleware()
     test_mount_orm_endpoint()
+    test_mount_panel_html()
     test_mount_max_logs_prune()
     test_mount_unmounted_404()
     print()
     print("-" * 60)
-    print("ALL DEVTOOLS TESTS PASSED (15/15)")
+    print("ALL DEVTOOLS TESTS PASSED (16/16)")

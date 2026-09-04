@@ -10,13 +10,14 @@
 #     app.add_middleware(dev.install()) # record request logs + timeline
 #     dev.enable_orm_profiling(engine)
 #
-# Exposed JSON endpoints (JSON response with ETag support):
+# Exposed endpoints:
 #
-#     GET /__nova__/status        → high-level counters
-#     GET /__nova__/routes        → registered route list
-#     GET /__nova__/requests      → recent request logs
-#     GET /__nova__/orm           → recent ORM query logs
-#     GET /__nova__/middleware    → aggregate middleware timing stats
+#     GET /__nova__/          → self-contained HTML dashboard (panel.mojo)
+#     GET /__nova__/status    → high-level counters (JSON)
+#     GET /__nova__/routes    → registered route list (JSON)
+#     GET /__nova__/requests  → recent request logs (JSON)
+#     GET /__nova__/orm       → recent ORM query logs (JSON)
+#     GET /__nova__/middleware→ aggregate middleware timing stats (JSON)
 
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
@@ -26,6 +27,7 @@ from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json as _json_response
 from nova.app import Nova
+from nova.devtools.panel import _dt_panel_handler
 
 
 # ── Route descriptor ────────────────────────────────────────────────
@@ -307,13 +309,16 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         return MiddlewareHandler(_devtools_mw)
 
     def register_routes(mut self, mut app: Nova) raises:
-        """Attach the /__nova__/* introspection JSON endpoints to *app*.
+        """Attach the /__nova__/* endpoints to *app*.
 
-        Also mounts shared state (see ``_mount_state``); call
-        ``app.add_middleware(dev.install())`` separately to enable request
-        logging and middleware timing.
+        Serves the HTML dashboard at ``/__nova__/`` plus the JSON
+        introspection endpoints (status / routes / requests / orm /
+        middleware). Also mounts shared state (see ``_mount_state``);
+        call ``app.add_middleware(dev.install())`` separately to enable
+        request logging and middleware timing.
         """
         self._mount_state()
+        app.get("/__nova__/", _dt_panel_handler)
         app.get("/__nova__/status", _dt_status_handler)
         app.get("/__nova__/routes", _dt_routes_handler)
         app.get("/__nova__/requests", _dt_requests_handler)
