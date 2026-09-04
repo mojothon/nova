@@ -12,6 +12,10 @@ platforms = ["linux-64"]
 [dependencies]
 mojo = ">=1.0.0"
 nova = ">=0.13.0,<0.14"
+# nova.security.hash 与 TemplateResponse.jinja2 需要运行时 python 模块,
+# 而发布的 nova 包 run-deps 不含这两者——教程必须自行声明。
+bcrypt = ">=5.0.0,<6"
+jinja2 = ">=3.1.6,<4"
 python = ">=3.10,<=3.14"
 
 [tasks]
