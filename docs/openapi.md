@@ -1,87 +1,160 @@
 # OpenAPI 文档
 
-Nova 支持从路由自动生成 OpenAPI 3.0 规范文档，无需手动编写路由描述。
+Nova 提供开箱即用的 OpenAPI 3.0 接口文档：每个 `Nova` 应用在 `run()` 启动时自动托管
+`GET /openapi.json`(机器可读规范)与 `GET /docs`(Swagger UI 交互页面),无需手写路由描述。
 
-## 手动生成 OpenAPI
-
-```mojo
-from nova.openapi.gen import RouteDesc, emit_openapi_json
-
-var routes = List[RouteDesc]()
-routes.append(RouteDesc(
-    method="GET",
-    path="/users",
-    summary="获取用户列表",
-    tag="Users",
-    response_model="User",
-    auth_required=True,
-    request_body=Optional.none(),
-))
-routes.append(RouteDesc(
-    method="POST",
-    path="/users",
-    summary="创建用户",
-    tag="Users",
-    response_model="User",
-    auth_required=True,
-    request_body=Optional[String]("CreateUserRequest"),
-))
-
-var spec = emit_openapi_json(
-    routes^, "My API", "1.0.0", "用户管理 API",
-    auth_header="Authorization",
-)
-```
-
-## 自动路由推导
-
-使用 `auto_route_descs()` 从路由 trie 自动发现所有路由：
+## 开箱即用
 
 ```mojo
-from nova.openapi.gen import auto_route_descs, emit_openapi_from_router
+from nova import Nova
 
-var app = Nova()
-app.get("/users", list_users)
-app.post("/users", create_user)
-app.get("/users/{id}", get_user)
-app.get("/health", health)
+def main() raises:
+    var app = Nova()
+    app.get("/users", list_users)
+    app.get("/users/{id}", get_user)
 
-# 从 Router 自动推导路由描述
-var router = app.router.take()
-var descs = auto_route_descs(router)   # 自动发现 4 条路由
-
-# 生成 OpenAPI JSON
-var spec = emit_openapi_from_router(
-    router, "My API", "1.0.0", "API 描述"
-)
+    # run() 自动挂载 GET /openapi.json 与 GET /docs。
+    app.run("127.0.0.1", 8080)
 ```
 
-自动推导规则：
-- `method`：从路由注册的 HTTP 方法获取
-- `path`：原始路由路径（如 `/users/{id}`）
-- `tag`：从路径首段生成（`/users/{id}` → `Users`）
+启动后访问 `http://127.0.0.1:8080/docs` 即可在浏览器中浏览并调试接口。自动生成的规范
+会走查当前路由 trie：每个已注册路径(method + 路径模板)都会出现在 `paths` 中,并按
+路径首段分到 OpenAPI tag(如 `/users/{id}` → `Users`)。
 
-## 未包含的功能
+## 控制自动托管
 
-目前 OpenAPI 生成基于已知的 `RouteDesc`，以下功能有待后续版本增强：
+`Nova` 提供三个方法控制文档托管：
 
-- 请求体 JSON Schema 自动推导（从 struct 字段类型）
-- 响应模型字段级别的 schema 描述
-- Security scheme 的完整文档（OAuth2、API Key 等流水线）
-- Path 参数的类型定义（如 `{id}` → integer）
-
-## 在应用中使用
+- `app.set_openapi_docs(title, version, description, server_url)` — 定制
+  `info` 元数据与 `servers` 入口。`server_url` 缺省为 `http://127.0.0.1:8080`,传入
+  非空值即替换默认值。
+- `app.disable_openapi_docs()` — 彻底关闭 `run()` 的自动托管(不再产生任何 docs 路由)。
+- `app.mount_openapi_docs()` — 手动挂载(幂等)。已在调用前注册的
+  `GET /openapi.json` 或 `GET /docs` 端点会被保留,自动托管**不会覆盖**它们——
+  应用自定义的规范/页面优先。
 
 ```mojo
 def main() raises:
     var app = Nova()
-
-    # 注册业务路由
-    app.get("/api/users", list_users)
-    app.post("/api/users", create_user)
-
-    # 注册 OpenAPI 文档路由
-    app.get("/openapi.json", openapi_handler)
-
-    app.run(port=8080)
+    app.set_openapi_docs("Todo API", "1.0.0", "任务管理接口")
+    # app.disable_openapi_docs()   # 需要时取消注释
+    app.get("/tasks", list_tasks)
+    app.run("127.0.0.1", 8080)
 ```
+
+## 生成器入口
+
+规范生成器位于 `nova.openapi`：
+
+- `emit_openapi_json(routes, title, version, description="", server_url="", extra_schemes=None)`
+  — 从 `RouteDesc` 列表生成完整 JSON 文档。
+- `emit_openapi_from_router(router, title, version, description="", server_url="", extra_schemes=None)`
+  — 从 `Router` 直接走查生成(轻量推导,无请求/响应体 schema)。
+- `swagger_ui_html()` — Swagger UI 页面 HTML(加载 `/openapi.json`)。
+- `struct_json_schema[T]()` — 用编译期反射把 struct 字段推导为 JSON-Schema 对象片段。
+
+需要完全手工控制的场景(Nova 自动托管之外)可自行组合,例如：
+
+```mojo
+from nova.openapi import RouteDesc, emit_openapi_json, swagger_ui_html
+
+var routes = List[RouteDesc]()
+routes.append(RouteDesc.new("get", "/users", "获取用户列表", "Users"))
+routes.append(RouteDesc.new("post", "/users", "创建用户", "Users"))
+
+var spec = emit_openapi_json(routes^, "My API", "1.0.0", "用户管理 API")
+```
+
+## 路由描述与认证语义
+
+`RouteDesc.new(method, path, summary, tag)` 构造描述。默认路由需要 Bearer JWT
+(`requires_auth=True`,对应文档级 `security: [{"bearerAuth": []}]`);每个路由可精确控制：
+
+- `desc.public()` — 免认证,operation 输出 `security: []`。
+- `desc.auth(["apiKeyAuth", "cookieAuth"])` — 把 operation 固定到指定 scheme 名列表,
+  按 OpenAPI 规则展开为 OR 语义 `security: [{"apiKeyAuth": []}, {"cookieAuth": []}]`。
+  未指定的路由仍继承文档级默认(`bearerAuth`)。
+- `SecurityScheme(name, kind)`(kind 为 `http` 或 `apiKey`)— 声明额外的
+  `components/securitySchemes` 项;`apiKey` 需再设置 `api_key_in`(`"header"`/`"query"`/`"cookie"`)
+  与 `api_key_name`。内建 `bearerAuth` 始终存在,不会被覆盖。
+
+```mojo
+from nova.openapi import RouteDesc, SecurityScheme, emit_openapi_json
+
+var public = RouteDesc.new("get", "/health", "健康检查", "System")
+public.public()
+
+var admin = RouteDesc.new("get", "/admin/stats", "统计", "Admin")
+admin.auth(["apiKeyAuth"])   # 该路由只接受 apiKey
+
+var extra = List[SecurityScheme]()
+var key = SecurityScheme(name="apiKeyAuth", kind="apiKey")
+key.api_key_in = "header"
+key.api_key_name = "X-API-Key"
+extra.append(key^)
+
+var spec = emit_openapi_json(
+    List[RouteDesc](public^, admin^), "My API", "1.0.0",
+    extra_schemes=Optional(extra^),
+)
+```
+
+## 请求 / 响应体 JSON Schema
+
+手工 `RouteDesc` 两条补 schema 路径：
+
+- `desc.body_schema(fields)` — 用 `nova.validation.field.FieldConfig` 描述请求体字段
+  (沿用旧的行为,生成 `requestBody` schema)。
+- `desc.set_request_schema(json)` / `desc.set_response_schema(json)` — 直接绑定
+  JSON-Schema 片段(会替换 FieldConfig 推导结果)。响应片段绑定后,200 响应不再输出空的
+  `{"type":"object"}` 占位。
+
+`struct_json_schema[T]()` 从 struct 字段自动推导对象 schema——String→string、
+Int→integer、Float→number、Bool→boolean、`List[T]`→array of items、
+`Optional[T]`→可空且不进入 `required`:
+
+```mojo
+struct User:
+    var name: String
+    var age: Int
+    var tags: List[String]
+    var nickname: Optional[String]
+
+    def __init__(out self, name: String, age: Int):
+        self.name = name
+        self.age = age
+        self.tags = List[String]()
+        self.nickname = None
+
+var get = RouteDesc.new("get", "/users/{id}", "获取用户", "Users")
+get.set_response_schema(struct_json_schema[User]())
+```
+
+## 从 Router 自动推导
+
+`auto_route_descs()`(或 `emit_openapi_from_router`)从路由 trie 自动发现全部路由：
+
+```mojo
+var app = Nova()
+app.get("/users", list_users)
+app.post("/users", create_user)
+app.get("/users/{id}", get_user)
+
+var router = app.router.take()
+var spec = emit_openapi_from_router(router, "My API", "1.0.0")
+```
+
+推导规则：`method`/`path` 取注册原值;`tag` 取路径首段(`/users/{id}` → `Users`)。
+这是最快出活的路子,但产物是轻量描述——不包含请求/响应体 schema,也不做路径参数
+(如 `{id}`)的类型标注。需要 schema 深度时请改用手工 `RouteDesc` + `struct_json_schema`,
+或直接依赖 Nova 的自动托管(便于之后补 metadata)。
+
+## 当前边界
+
+- 内建认证恒为 Bearer JWT(`bearerAuth`);OAuth2 等流式 scheme 尚未内建,但可通过
+  `SecurityScheme(kind="http")` 与 per-route `auth()` 组合表达。
+- `struct_json_schema` 反射覆盖标量与 `List`/`Optional`;嵌套 `List[struct]` 的 items
+  暂输出空对象,可用 `set_response_schema` / `set_request_schema` 手工片段兜底。
+- 自动托管文档来自路由走查(轻量),不会把请求处理函数体内的解析逻辑(如 JSON body
+  字段)自动写进 schema——需要精确契约的接口请在应用内绑定 `RouteDesc` 或自行托管
+  自定义 `/openapi.json` 端点(自动托管自动让位)。

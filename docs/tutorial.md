@@ -1858,6 +1858,14 @@ curl http://127.0.0.1:8000/api/todos/999
 
 
 
+> 新版本小贴士:Nova 0.14 起,`Nova.run()` 会**自动托管** `GET /openapi.json` 与
+> `GET /docs`(见 `docs/openapi.md`),普通应用一行都不用写。本章仍然手工构建,
+> 目的是让你看到 OpenAPI 文档从哪来——`RouteDesc` 描述 + `emit_openapi_json`
+> 生成 + `swagger_ui_html` 渲染,自动托管只是把这个管线藏进了 `run()`。需要
+> 精确的请求/响应体 schema 或自定义 `servers` 时,手工管线依然是正路。
+
+
+
 `src/main.mojo` 整体替换为:
 
 

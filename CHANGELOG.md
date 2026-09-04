@@ -18,6 +18,8 @@
 
 - **GraphQL 语义补齐(原“skips directives/variables”剪裁,parser/types/http)**：①**Variables 注入**——`$name` 引用在解析期保留标记、执行期按 `context["variables"]` 深度替换(缺失解析为 `None`,HTTP 层原已透传);②**Fragments**——具名片段 `fragment F on Type { ... }`(文档级收集、`...F` 展开、循环引用保护)与内联片段 `... on Type { ... }`(类型条件简化:无条件并入,文档注明);③**内置 directives**——`@skip(if:)` / `@include(if:)`,作用于字段与 fragment 展开的整组字段,`if` 支持变量或字面量;④**嵌套字段 args 透传**——type-level resolver 原收到强置空 dict,现收到对应字段实参。模块/函数 docstring 的裁剪注记移除,`docs/graphql_http.md`「查询语言支持」成文。subscription 与 DataLoader 仍为已知限制(非裁剪遗留,文档列出)。
 
+- **OpenAPI 生成器补全(原“servers 硬编码 / 单 bearerAuth / schema 需手工 / /docs 无托管”剪裁,`nova.openapi` + `Nova` facade)**：①**servers 可配置**——`emit_openapi_json` / `emit_openapi_from_router` 新增 `server_url`,缺省保持 `http://127.0.0.1:8080`;②**多 security scheme**——`SecurityScheme`(http/apiKey 声明,apiKey 支持 header/query/cookie)+ `RouteDesc.auth(names)` per-route 固定(按 OpenAPI 展开为 OR 语义,空列表=public,未指定继承文档级 bearerAuth),`public()` 语义不变;③**struct 反射 schema**——`struct_json_schema[T]()` 编译期反射 String/Int/Float/Bool/List[T]/Optional[T](可选字段不进 `required`,可空),`RouteDesc.set_response_schema`(200 body 不再恒空对象占位)/`set_request_schema`(替换 FieldConfig 推导),嵌套 List[struct] items 仍输出空对象(文档注明);④**开箱即用 /docs**——`Nova.run()` 自动挂载 `GET /openapi.json` + `GET /docs`(Swagger UI,幂等,应用已注册的同名端点永不被覆盖),`disable_openapi_docs()` 退出自动托管、`set_openapi_docs(title/version/description/server_url)` 定制元数据、`mount_openapi_docs()` 手动挂载。生成器公开函数现标注 `raises`(调用点本在 raises 上下文,无迁移动作)。
+
 ### Changed
 
 - **H2 端到端回归补网**：`h2` 入 pixi 开发依赖(`tests/run_tests.sh` section 53 的 `import h2` 门禁从 SKIP 转实跑;本地实测 25/25)。真实 h2 客户端下 chunked/SSE 在 H2 通道发出多 DATA 帧并正确结束——PLAN #15 原「单缓冲 DATA 帧」注记为不实假设,已修正。H2 传输本体在 Flare 层,Nova 无传输改动。
