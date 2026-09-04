@@ -50,11 +50,15 @@ fail() {
 compile_tutorial() {
     # $1 = 教程根目录; $2 = 展示名
     local tut="$1" label="$2"
+    # mojo build 是静态链接:导入 nova 的闭包引用 http3 的 PyGILState_*
+    # 符号,必须显式链 libpython(与 zero_warning_gate.sh 同模式;
+    # run_smoke 段则靠 MOJO_PYTHON_LIBRARY 在运行时解析)。
+    local LINK=(-Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14)
     echo "--- Compiling per-chapter snapshots (ch1–ch6) [$label] ---"
     for ch in ch1 ch2 ch3 ch4 ch5 ch6; do
         [ -d "$tut/$ch/src" ] || continue  # todo 教程只到 ch5
         if ! pixi run mojo build -I "$tut/$ch/src" -I "$PROJECT_ROOT/src" \
-            "$tut/$ch/src/main.mojo" -o "$BIN_CH" >>"$LOG" 2>&1; then
+            "$tut/$ch/src/main.mojo" -o "$BIN_CH" "${LINK[@]}" >>"$LOG" 2>&1; then
             fail "compile $label $ch snapshot"
         fi
         echo "  [PASS] compile $label/$ch"
@@ -62,7 +66,7 @@ compile_tutorial() {
 
     echo "--- Compiling final-state app (src/main.mojo) [$label] ---"
     if ! pixi run mojo build -I "$tut/src" -I "$PROJECT_ROOT/src" \
-        "$tut/src/main.mojo" -o "$BIN_MAIN" >>"$LOG" 2>&1; then
+        "$tut/src/main.mojo" -o "$BIN_MAIN" "${LINK[@]}" >>"$LOG" 2>&1; then
         fail "compile $label final-state main.mojo"
     fi
     echo "  [PASS] compile $label/src/main.mojo"
