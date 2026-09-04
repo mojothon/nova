@@ -13,7 +13,7 @@ from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.http.responses import json, text
-from nova.http.sse import SseChannel, SseEvent, background_sse_stream
+from nova.http.sse import SseChannel, SseEvent, sync_sse_stream
 from nova.http.streaming import StreamingResponse
 from std.collections import List
 
@@ -46,7 +46,7 @@ def _emit_sse_events(mut ch: SseChannel) raises:
 
 def sse_stream(req: NovaRequest) raises -> Response:
     """SSE stream over HTTP/2: multiple events, stream stays open."""
-    return background_sse_stream(
+    return sync_sse_stream(
         _emit_sse_events, content_type="text/event-stream"
     )
 

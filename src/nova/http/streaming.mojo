@@ -22,9 +22,10 @@ adds:
 - ``StreamingResponse`` — a small builder unifying NDJSON, chunked
   iterables and background producers.
 
-The ``background_sse_stream`` helper in ``nova.http.sse`` runs its
-producer synchronously despite the name; this module is the true
-background path.
+The ``sync_sse_stream`` helper in ``nova.http.sse`` (renamed from
+``background_sse_stream`` in 0.14.0) runs its producer synchronously;
+this module's ``background_stream_response`` is the true background
+path.
 
 Example — LLM-token streaming with a Python producer thread::
 

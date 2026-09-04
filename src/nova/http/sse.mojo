@@ -6,14 +6,16 @@ Re-exports: ``SseChannel``, ``SseEvent``, ``stream_sse_response``,
 Adds:
 - ``SseHelper`` — convenience static constructor for Nova handler patterns.
 - ``nova_sse_stream()`` — synchronous producer pattern (bounded streams).
-- ``background_sse_stream()`` — async producer via Python thread for
-  open-ended / LLM-token generation streaming.
+- ``sync_sse_stream()`` — synchronous producer with content-type control.
+  (Renamed from ``background_sse_stream`` in 0.14.0 — the old name claimed
+  a background thread it never started; the genuine background path lives
+  in ``nova.http.streaming.background_stream_response``.)
 - ``StreamingResponse`` — struct with builder methods for content-type
   detection and chunked transfer.
 
-Example — LLM streaming via background thread:
+Example — bounded SSE stream via synchronous producer:
 
-    from nova.http.sse import background_sse_stream
+    from nova.http.sse import sync_sse_stream
 
     def llm_chat(req) raises -> Response:
         @parameter
@@ -23,7 +25,11 @@ Example — LLM streaming via background thread:
                 time.sleep(0.05)
             ch.close()
 
-        return background_sse_stream(produce)
+        return sync_sse_stream(produce)
+
+For open-ended streams that should keep producing after the handler
+returns, use ``nova.http.streaming.background_stream_response`` with a
+Python producer thread instead.
 
 Example — raw chunked streaming (not SSE):
 
@@ -34,8 +40,8 @@ Example — raw chunked streaming (not SSE):
             for chunk in read_large_file():
                 ch.push(SseEvent.message(chunk))
             ch.close()
-        return background_sse_stream(producer,
-                                      content_type="application/octet-stream")
+        return sync_sse_stream(producer,
+                                content_type="application/octet-stream")
 """
 
 from flare.http.sse import (
@@ -176,7 +182,8 @@ def nova_sse_stream(
     fixed number of events.
 
     For open-ended / background-produced streams, use
-    :func:`background_sse_stream`.
+    :func:`sync_sse_stream` with a Python producer thread via
+    :func:`nova.http.streaming.background_stream_response`.
     """
     var ch = SseChannel()
     produce(ch, req)
@@ -184,21 +191,24 @@ def nova_sse_stream(
     return stream_sse_response(ch^)
 
 
-# ── Background-thread SSE streaming ───────────────────────────────────────────
+# ── Synchronous producer with content-type control ───────────────────────────
 
 
-def background_sse_stream(
+def sync_sse_stream(
     produce: def(mut SseChannel) raises thin -> None,
     content_type: String = "text/event-stream",
 ) raises -> Response:
     """Create an SSE streaming response with a synchronous producer.
 
-    NOTE: despite the name, this helper runs *produce* to completion
-    synchronously before returning — it is a convenience alias of
-    :func:`nova_sse_stream` with content-type control, NOT a background
-    producer.  For a genuine background stream (handler returns
-    immediately while a Python thread fills the response), use
-    :func:`nova.http.streaming.background_stream_response`.
+    Runs *produce* to completion synchronously, then returns — this is
+    best for bounded streams with a fixed number of events.  It is the
+    content-type-controllable counterpart of :func:`nova_sse_stream`.
+
+    Renamed from ``background_sse_stream`` in 0.14.0: the old name
+    implied a background thread that this helper never started.  For a
+    genuine background stream (the handler returns while a Python
+    producer thread keeps filling the response), use
+    :func:`nova.http.streaming.background_stream_response` instead.
 
     Args:
         produce: Callback ``(mut SseChannel)`` that fills the channel.
@@ -260,10 +270,13 @@ struct StreamingResponse:
         producer: def(mut SseChannel) raises thin -> None,
         content_type: String = "text/event-stream",
     ) raises -> Response:
-        """Create a streaming response from a background producer.
+        """Create a streaming response from a synchronous producer.
 
-        Equivalent to :func:`background_sse_stream` but with explicit
-        content-type control.
+        Equivalent to :func:`sync_sse_stream` with explicit content-type
+        control.  The producer fills the channel to completion before
+        the response returns — see
+        :func:`nova.http.streaming.background_stream_response` for a
+        genuine background path.
 
         Args:
             producer: Callback ``(mut SseChannel)`` that pushes content.
@@ -272,7 +285,7 @@ struct StreamingResponse:
         Returns:
             ``Response`` with streaming body.
         """
-        return background_sse_stream(producer, content_type=content_type)
+        return sync_sse_stream(producer, content_type=content_type)
 
 
 # ── Configurable heartbeat ────────────────────────────────────────────────────

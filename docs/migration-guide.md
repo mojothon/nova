@@ -22,6 +22,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.10.x → 0.11.x | AI Agent 栈补齐 + 服务端会话(纯增量) | 无破坏性变更;会话为可选挂载(`nova.session`),MCP/A2A 增强为协议面扩展 |
 | 0.11.0 → 0.11.1 | HTTP/3 GIL 修复(bugfix) | **构建变更**(运行 API 不变):启用 HTTP/3 的应用须链接 libpython——`mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14`(与 SQLite FFI 的 `-lsqlite3` 同模式);`mojo run`/JIT 不可用 |
 | 0.11.x → 0.12.x | 内核轨四项收官(任务执行历史 / i18n 管线 / trace 采样 / 迁移工具增强,纯新增) | 无破坏性变更;`TaskMessage` 下沉至 `nova.tasks.types` 但 `nova.tasks.broker` 原导入路径保持向后兼容;i18n / 迁移工具均为 opt-in 按需接入 |
+| 0.13.x → 0.14.x | SSE API 改名 + GraphQL 语义补齐 + H2 回归补网 | **一处破坏性变更**(见下方):`background_sse_stream` → `sync_sse_stream`;GraphQL 与 H2 部分纯增量 |
 
 ## 二、升级步骤
 
@@ -32,6 +33,10 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 5. 确认版本号单一来源:根目录 `VERSION` 文件与 `pixi.toml` 的 `version` 字段保持一致。
 
 ## 三、已知变更(按版本)
+
+### 0.14.0
+
+- **`background_sse_stream` → `sync_sse_stream`（`nova.http.sse`）**：旧名暗示后台线程,实际同步跑完 producer 才返回(与 `nova_sse_stream` 同构、多了 content_type 控制)。改名后语义显式——同步填充 SSE 流。真后台(handler 返回后由 Python 线程持续填充)请用 `nova.http.streaming.background_stream_response`。迁移:全库搜 `background_sse_stream` 改为 `sync_sse_stream` 即可,签名与行为不变。
 
 ### 0.10.0
 

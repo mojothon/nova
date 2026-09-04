@@ -1,9 +1,11 @@
 """Tests for Nova SSE streaming enhancements.
 
-NOTE (2026-08-18): the compositor closures (``background_sse_stream``,
-``from_producer``, ``nova_sse_stream``) take ``def(...) raises thin -> ...``
-parameters, so module-level functions now convert directly and are unit
-tested here.
+NOTE (2026-08-18): the compositor closures (``sync_sse_stream`` /
+``StreamingResponse.from_producer`` / ``nova_sse_stream``) take
+``def(...) raises thin -> ...`` parameters, so module-level functions now
+convert directly and are unit tested here.
+NOTE (2026-09-04): ``background_sse_stream`` was renamed
+``sync_sse_stream`` (0.14.0) — it never ran a background thread.
 
 Remaining limitation:
 - ``nova_sse_stream`` needs a ``NovaRequest``, which requires a
@@ -13,7 +15,7 @@ Remaining limitation:
 Validates (unit):
 - StreamingResponse.from_iterable
 - simulate_llm_tokens
-- background_sse_stream / StreamingResponse.from_producer with direct
+- sync_sse_stream / StreamingResponse.from_producer with direct
   module-level producers
 """
 
@@ -21,7 +23,7 @@ from std.collections import List
 
 from nova.http.sse import (
     SseChannel, SseEvent,
-    background_sse_stream,
+    sync_sse_stream,
     StreamingResponse, simulate_llm_tokens,
 )
 
@@ -143,7 +145,7 @@ def test_sse_channel_streaming_integration() raises:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Test 4: Direct producers into background_sse_stream / from_producer
+# Test 4: Direct producers into sync_sse_stream / from_producer
 # ══════════════════════════════════════════════════════════════════════════════
 # Module-level functions convert to the `def(...) raises thin -> ...` closure
 # parameters (unlocked 2026-08-18 by the raises-thin signature fix).
@@ -161,9 +163,9 @@ def producer_empty(mut ch: SseChannel) raises:
     ch.close()
 
 
-def test_background_sse_stream_direct() raises:
-    """A module-level fn passes directly to background_sse_stream."""
-    var resp = background_sse_stream(producer_two_events)
+def test_sync_sse_stream_direct() raises:
+    """A module-level fn passes directly to sync_sse_stream."""
+    var resp = sync_sse_stream(producer_two_events)
     assert_true(resp.status == 200, "should be 200")
     var ct = resp.headers.get("content-type")
     assert_true("text/event-stream" in ct, "Should be SSE content type: " + ct)
@@ -171,9 +173,9 @@ def test_background_sse_stream_direct() raises:
     assert_true("no-cache" in cc, "Should have no-cache")
 
 
-def test_background_sse_stream_custom_ct() raises:
+def test_sync_sse_stream_custom_ct() raises:
     """Content-type override is honored with a direct producer."""
-    var resp = background_sse_stream(
+    var resp = sync_sse_stream(
         producer_empty, content_type="application/octet-stream"
     )
     assert_true(resp.status == 200, "should be 200")
@@ -210,8 +212,8 @@ def main() raises:
     tests.append("test_simulate_llm_tokens_single_char")
     tests.append("test_simulate_llm_tokens_ascii_long")
     tests.append("test_sse_channel_streaming_integration")
-    tests.append("test_background_sse_stream_direct")
-    tests.append("test_background_sse_stream_custom_ct")
+    tests.append("test_sync_sse_stream_direct")
+    tests.append("test_sync_sse_stream_custom_ct")
     tests.append("test_from_producer_direct")
 
     for i in range(len(tests)):
@@ -236,10 +238,10 @@ def main() raises:
                 test_simulate_llm_tokens_ascii_long()
             if name == "test_sse_channel_streaming_integration":
                 test_sse_channel_streaming_integration()
-            if name == "test_background_sse_stream_direct":
-                test_background_sse_stream_direct()
-            if name == "test_background_sse_stream_custom_ct":
-                test_background_sse_stream_custom_ct()
+            if name == "test_sync_sse_stream_direct":
+                test_sync_sse_stream_direct()
+            if name == "test_sync_sse_stream_custom_ct":
+                test_sync_sse_stream_custom_ct()
             if name == "test_from_producer_direct":
                 test_from_producer_direct()
             passed += 1
