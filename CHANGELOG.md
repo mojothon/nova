@@ -10,9 +10,15 @@
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-09-04 — 分发包运行依赖补齐 + 文档代码块门禁收口
+
 ### Fixed
 
-- **分发包运行依赖缺口（0.13.0 回归，随 0.13.1 发布）**：`src/recipe.yaml` 的 conda run-deps 此前未含 `bcrypt`/`jinja2`——`nova.security.hash` 的原生 KDF 由独立 mojo-bcrypt 仓库（dev 链接，不在分发包内）提供，发布环境 `hash_password`/`verify_password` 走纯 Python bcrypt 回退，`TemplateResponse.jinja2`/`jinja2_string` 调用时 `import jinja2`；只装 `mojo + nova` 的干净环境用这两类内置能力即 `ModuleNotFoundError` → 500（2026-09-04 教程 env SIGILL/exit 132 的根因链，此前仅教程 `pixi.toml` 自声明规避）。现补入 recipe run-deps（`bcrypt >=5.0.0,<6`、`jinja2 >=3.1.6,<4`，与主项目 pixi.toml / 教程声明一致），0.13.1 起消费者无需再自声明（既有声明保留亦无害）。顺带记录 rattler-build Overdepending 警告（json/flare 与上述 python 模块）为静态误报结论——`.mojoc` 顶层引用与 Python interop `__import__` 字符串不可静态分析，勿据以精简依赖。
+- **分发包运行依赖缺口（0.13.0 回归）**：`src/recipe.yaml` 的 conda run-deps 此前未含 `bcrypt`/`jinja2`——`nova.security.hash` 的原生 KDF 由独立 mojo-bcrypt 仓库（dev 链接，不在分发包内）提供，发布环境 `hash_password`/`verify_password` 走纯 Python bcrypt 回退，`TemplateResponse.jinja2`/`jinja2_string` 调用时 `import jinja2`；只装 `mojo + nova` 的干净环境用这两类内置能力即 `ModuleNotFoundError` → 500（2026-09-04 教程 env SIGILL/exit 132 的根因链，此前仅教程 `pixi.toml` 自声明规避）。已补入 recipe run-deps（`bcrypt >=5.0.0,<6`、`jinja2 >=3.1.6,<4`，与主项目 pixi.toml / 教程声明一致），消费者无需再自声明（既有声明保留亦无害）。顺带把 rattler-build Overdepending 警告（json/flare 与上述 python 模块）定为静态误报并写入 recipe 注释——`.mojoc` 顶层引用与 Python interop `__import__` 字符串不可静态分析，勿据以精简依赖。
+
+### Docs
+
+- 关闭「CI 抽取文档代码块编译」候选并落门禁边界说明：正文代码块含教学性裁剪片段（按设计不可独立编译），bookmarks 正文为独立教学化重写；每章可执行状态由 `docs/examples` chN 快照 + 终点态承载并被 `pixi run tutorial-smoke` 逐章编译覆盖（docs/examples/README.md「正文代码块与快照的关系」、scripts/tutorial_smoke.sh 头注释修正）。
 
 ## [0.13.0] - 2026-09-03 — TypedRow 类型化 ORM 读取 + 架构债务收官 + 验证资产补齐
 

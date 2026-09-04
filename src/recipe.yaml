@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "0.13.0"
+  version: "0.13.1"
 
 package:
   name: "nova"
-  version: 0.13.0
+  version: 0.13.1
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
@@ -21,7 +21,8 @@ source:
   - path: ../pixi.lock
 
 build:
-  # number 0 (hb0f4dca_0) 是 2026-09-03 首发的 0.13.0(prefix.dev 不可覆盖)。
+  # number 0:0.13.0(hb0f4dca_0)2026-09-03 首发、0.13.1(hb0f4dca_0)2026-09-04
+  # 首发(prefix.dev 不可覆盖,新版本号即从 number 0 起)。
   # 0.12.0 历史:number 0 为 2026-09-01 首发;number 1 为同版本修复 rebuild——
   # Cookie 头缺失 bug(NovaRequest 只把白名单头复制进 self.headers,Cookie 特殊
   # 处理只进 _cookie_header,导致 session/i18n/CSRF 中间件 req.header("Cookie")

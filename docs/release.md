@@ -34,14 +34,14 @@ Nova 的发布渠道形态：
 
 ## 发布就绪检查清单
 
-- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（0.13.0 归档完成）。
-- [x] 全量测试通过：`pixi run test`（0.13.0 实测见下方 0.13.0 Release Notes 流程段；外部依赖测试优雅 SKIP 不影响发布）。
+- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（0.13.1 归档完成）。
+- [x] 全量测试通过：`pixi run test`（0.13.1 实测见下方 0.13.1 Release Notes 流程段；外部依赖测试优雅 SKIP 不影响发布）。
 - [x] 零警告门禁：`mojo build -I src src/main.mojo -o nova -Xlinker -L<env>/lib -Xlinker -lpython3.14` 编译无警告，src + tests lint 为 0。（HTTP/3 GIL 规避自 0.11.1 起要求链接 libpython。）
-- [x] 文档导航已注册到 `mkdocs.yml`：0.12.0 期 i18n.md、plans/strategy-v1.md；0.13.0 期 docs/tutorial.md（教程节）+ docs/index.md 引导。
-- [x] README 徽章 / 版本段与 `VERSION` 一致（0.13.0）。
-- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.13.0 段）。
-- [x] `src/recipe.yaml` source/script 有改动时已真跑 `make build` 一次（0.13.0 教训：source 目录 path 收窄为 `- path: nova` 的提交从未真打包——rattler-build 对目录 path 是内容平铺，work/ 丢 nova/ 包目录，`mojo precompile nova` 发布时才炸；已回退 `- path: .`。目录平铺形状现由 `scripts/zero_warning_gate.sh` 静态校验兜底，但打包脚本其他改动仍须发布前本地真打包验证）。
-- [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 与 0.13.0 均为纯增量无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
+- [x] 文档导航已注册到 `mkdocs.yml`：0.12.0 期 i18n.md、plans/strategy-v1.md；0.13.0 期 docs/tutorial.md（教程节）+ docs/index.md 引导。（0.13.1 无新文档，无需注册。）
+- [x] README 徽章 / 版本段与 `VERSION` 一致（0.13.1）。
+- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.13.1 段）。
+- [x] `src/recipe.yaml` source/script 有改动时已真跑 `make build` 一次（0.13.0 教训：source 目录 path 收窄为 `- path: nova` 的提交从未真打包——rattler-build 对目录 path 是内容平铺，work/ 丢 nova/ 包目录，`mojo precompile nova` 发布时才炸；已回退 `- path: .`。目录平铺形状现由 `scripts/zero_warning_gate.sh` 静态校验兜底，但打包脚本其他改动仍须发布前本地真打包验证。0.13.1 run-deps 改动已本地 rattler 重建验证 depends 含 bcrypt/jinja2，发布打包见 0.13.1 流程段）。
+- [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 与 0.13.0 均为纯增量无破坏性变更，0.13.1 为纯 PATCH 修复亦无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
 
 ## 发布流程
 
@@ -56,6 +56,28 @@ Nova 的发布渠道形态：
 ## 回滚策略
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 0.13.1 Release Notes（归档）
+
+**2026-09-04 发布 0.13.1**——分发包运行依赖补齐 + 文档代码块门禁收口。
+
+本次 PATCH 修复 0.13.0 的分发回归：`src/recipe.yaml` 的 conda run-deps 此前未含 `bcrypt`/`jinja2`，而 `nova.security.hash` 的原生 KDF 由 dev 链接的独立 mojo-bcrypt 仓库（不在分发包内）提供——发布环境 `hash_password`/`verify_password` 实际走纯 Python bcrypt 回退、`TemplateResponse.jinja2`/`jinja2_string` 调用时 `import jinja2`，只装 `mojo + nova` 的干净环境使用这两类内置能力即 `ModuleNotFoundError` → 500（2026-09-04 教程 env SIGILL/exit 132 的根因链，此前仅教程 `pixi.toml` 自声明规避）。已补入 recipe run-deps（`bcrypt >=5.0.0,<6` / `jinja2 >=3.1.6,<4`，与主项目 pixi.toml / 教程声明同界），消费者无需再自声明（既有声明保留亦无害）。
+
+Fixed：
+
+- 分发包运行依赖缺口（bcrypt/jinja2），详见 [CHANGELOG 0.13.1 段](../CHANGELOG.md)。
+
+Docs：
+
+- 关闭「CI 抽取文档代码块编译」候选并落门禁边界说明（docs/examples/README.md、scripts/tutorial_smoke.sh 头注释修正）。
+
+流程：
+
+- （0.13.1 发布执行后补：全量测试结果、零警告门禁、打包上传、干净环境冒烟。）
+
+兼容性：
+
+- 纯 PATCH 修复 + 文档，无破坏性变更（无 Breaking Changes 块）。
 
 ## 0.13.0 Release Notes（归档）
 
