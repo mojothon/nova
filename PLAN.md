@@ -70,7 +70,7 @@ Flare 底层已有完整的 TLS 实现（flare/tls/ 模块），但 Nova 的 _se
 
 Flare 内部已声称 HTTP 版本感知（HttpServer is HTTP-version-aware），但 Nova 目前只暴露 HTTP/1.1。需要调研 Flare 的 HTTP/2 支持状态并暴露对应配置。参考：Gin 通过 http.Server 自动支持 H2。
 
-2026-08-18 完成：h2-over-TLS（ALPN）随 Nova.run(ssl_certfile=..., ssl_keyfile=...) 自动生效，无需新参数。serve_tls 的 ALPN 列表改为 ["h2", "http/1.1"]，握手后按 tls.alpn_selected() 分发：h2 连接由 Flare 的 sans-I/O Http2Connection 驱动（feed/drain/take_completed_streams/take_request/emit_response），走与 HTTP/1.1 完全相同的 handler.serve 管线；其余回落 HTTP/1.1 循环。Http2Config 显式开启 allow_huffman_decode（现代客户端如 curl/nghttp2、Python hpack、浏览器默认用 Huffman 编码 HPACK 头，Flare 保守默认拒绝）。流式响应（SSE/chunked）是驱动已知限制（单缓冲 DATA 帧）。端到端测试接入 section 53（tests/test_h2.py，Python h2 4.x 库客户端：GET/JSON/POST/404/同连接多请求/多路复用并发流）。PLAN.md 全部 31 项完成。
+2026-08-18 完成：h2-over-TLS（ALPN）随 Nova.run(ssl_certfile=..., ssl_keyfile=...) 自动生效，无需新参数。serve_tls 的 ALPN 列表改为 ["h2", "http/1.1"]，握手后按 tls.alpn_selected() 分发：h2 连接由 Flare 的 sans-I/O Http2Connection 驱动（feed/drain/take_completed_streams/take_request/emit_response），走与 HTTP/1.1 完全相同的 handler.serve 管线；其余回落 HTTP/1.1 循环。Http2Config 显式开启 allow_huffman_decode（现代客户端如 curl/nghttp2、Python hpack、浏览器默认用 Huffman 编码 HPACK 头，Flare 保守默认拒绝）。端到端测试接入 section 53（tests/test_h2.py，Python h2 4.x 库客户端：GET/JSON/POST/404/同连接多请求/多路复用并发流）。PLAN.md 全部 31 项完成。2026-09-04 修正注记：接入真实 h2 客户端后验证 chunked/SSE 在 H2 通道实际发出多 DATA 帧（section 53 现含「多个 DATA 帧/流结束」断言，25/25 通过），原「单缓冲 DATA 帧」为未经验证的假设；h2 已入 pixi 开发依赖（原缺包致该节默认 SKIP，回归网为空）。
 
 16. WebSocket 路由与广播
 
@@ -210,3 +210,35 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
 - [x] **P3-2 GraphQL over HTTP 挂载层**(`src/nova/graphql/http.mojo` 新增,导出 `nova.graphql.GraphQLHandler`,对应 PLAN #31 GraphQL 支持的 HTTP 出口):GraphQL 核心类型层(类型注册/query/mutation/resolver/execute/introspection/to_sdl)此前无 HTTP 出口,现补齐——`GraphQLHandler(schema).register_routes(app)` 挂载 `POST /graphql`(JSON body `{query, operationName, variables}` → 200 `{"data":...}` / 400 错误,支持 `application/graphql` 内容类型)与 `GET /graphql?query=...`(introspection 与工具类查询)。schema 经 `GraphQLSchema.export_state()` / `from_state()` 快照为 Python dict 挂到 `sys._nova_graphql` 槽位——路由 handler 是 thin 闭包无法捕获 schema,Mojo 1.0 无模块级可变全局,沿用 P3-1 DevTools 的 sys 槽位模式;快照持有 Python 集合活引用,恢复的 schema 与原 schema 同步(变更后状态实时可见)。错误处理:非法 JSON → 400、缺 query → 400、未知字段 → 200 带 `errors`。测试 `tests/test_graphql_http.mojo` 9 用例(query/operationName/GET/variables/mutation/400s/introspection/errors/状态同步,run_tests.sh 节 69);文档 `docs/graphql_http.md` 已注册 mkdocs 导航。
 
 - [x] **P3-3 OTLP SDK 版本号单一来源修复**(`src/nova/observability/otlp.mojo`):`_sdk_version()` 硬编码 `"0.4.1"` 与根目录 VERSION(0.8.0)脱节,违反 README 版本单一来源约定,导致 `telemetry.sdk.version`/scope version 资源属性报告错误版本。改为读 VERSION 文件(镜像 main.mojo `_framework_version` 模式),缺失 fallback `"0.8.0"`;`main.mojo` fallback 常量 `"0.4.0"` → `"0.8.0"`。测试新增 `telemetry.sdk.version` 存在且等于 `_sdk_version()` 断言(8/8 全绿)。
+
+## 需要补充完善的点.
+一、功能做了但语义被裁剪(最值得补)
+
+- GraphQL 只算"半成品"。执行引擎自己注明"skips directives/variables"(types.mojo),变量引用一律解析成 None(parser.mojo:222),fragment spread 与 directive 被解析后丢弃,整个模块搜不到 Subscription——HTTP 层只覆盖 query/mutation/introspection,strategy 里规划的 Subscription 与 DataLoader 从未落地。这是目前协议面最大的剪裁。
+  - **2026-09-04 部分闭环**：variables 注入($引用在解析期为标记、执行期按 context["variables"] 深度替换,缺失解析为 None)、具名 fragment(`fragment F on Type{}` 收集+`...F` 展开,环保护)与内联 fragment(`... on Type{}` 无条件并入,类型条件不作判断——文档注明)、内置 @skip/@include(if 支持变量/字面量,作用于字段与 fragment 展开整组)、嵌套字段 args 透传 type-level resolver(原被强置空 dict)。HTTP 层原已透传 variables。parser/types.mojo docstring 的 "skips directives/variables" 注记已移除。测试 test_graphql.mojo 30/30、test_graphql_http.mojo 10/10;文档 docs/graphql_http.md「查询语言支持」新增。
+  - **仍不落地(后续大项,非裁剪遗留)**:subscription 操作与 DataLoader——前者需 GraphQL-over-SSE/WS 传输 + 异步事件源,后者需同层批执行改造,均超出「语义补齐」粒度,保持为已知限制(文档列出)。
+
+- HTTP/2 流式响应受限。PLAN #15 完成时自注"SSE/chunked 在 H2 上为单缓冲 DATA 帧",即 H2 通道上流式能力不可用;而 H2 端到端测试又因缺 h2 包默认 SKIP,回归保护也是空的。
+  - **2026-09-04 澄清+回归补网**：h2/hpack 已入 pixi 开发依赖,section 53 H2 e2e 不再 SKIP(本地实测 25/25,含 chunked/SSE「多个 DATA 帧+流结束」断言)——「单缓冲 DATA 帧」是不实假设,流式在 H2 上可用,PLAN #15 注记已修正。H2 传输本体在 Flare 层,Nova 无改动。
+
+- WebSocket 房间是协作式广播。WsRoom 的 Limitations 写得直白:消息要等对端自己 recv() 后 drain() 才投递(静默对端永远收不到)、死连接不自动清理、房间状态 per-process 不跨 worker/不分布式,文档建议重实时 fan-out 直接上外部 pub/sub。
+  - **结论(保留为边界,不改代码)**:根因是 flare.ws 连接模型——单连接单 handler、Nova 拿不到其它连接的写权,drain 后投递是该模型下唯一安全路径;flame 是外部依赖,改连接语义需 fork flare。当前文档指引(重实时走外部 pub/sub)即正确姿势,维持现状。
+
+- background_sse_stream 名不副实——它是 nova_sse_stream 的同步别名,真正后台路径在 http/streaming.mojo,两处 docstring 互相承认这一点;这是会咬人的 API 陷阱,改语义或改名即可。
+  - **2026-09-04 已改名**：`background_sse_stream` → `sync_sse_stream`(破坏性改名,随 0.14.0 发布;改名理由+真后台路径指引写入 sse.mojo/streaming.mojo docstring 与迁移指南)。
+
+二、完善性欠账(已有雏形,离"生产级"差半步)
+
+OpenAPI 生成器是手写字符串拼接,servers URL 硬编码 http://127.0.0.1:8080、全局 security 硬编码一个 bearerAuth,无法表达 per-route 的多 scheme(apiKey/cookie);request/response 的 JSON Schema 依赖 RouteDesc 手工携带,自动反射不支持嵌套 List[struct];swagger_ui_html 与 /openapi.json 约定存在但不自动托管,没有开箱即用的 /docs。
+
+异步 ORM 只覆盖 PostgreSQL(asyncpg 后台 loop),SQLite(FFI 直连)与 MySQL 没有异步路径。
+
+DevTools 是纯 JSON API(设计如此),没有内建 HTML 调试面板,也没有把请求日志、ORM 剖析可视化。
+
+三、生态边界(有意移出内核,不是 bug,但要心里有数)
+
+OAuth2 服务端已外置 nova_oauth,多租户只留扩展点 + nova_starter 参考模式,gRPC 没有框架级 API——Flare 底层有完整栈,但 src/nova 下无 grpc 模块、无文档,想从 nova 用 gRPC 得自己包一层;WASM 因 Mojo 官方无 target 已正式关闭。这些"缺"是定位选择,回吸与否取决于叙事需要。
+
+四、治理与验证欠账
+
+内部自测 31k/117k QPS 但没有第三方复现的公开基准(TechEmpower 没跑过);单作者、无安全公告渠道;一批能力测试默认 SKIP(asyncpg、redis、PG/MySQL docker),CI 在无外部依赖环境里这些路径没有回归网。h2 已于 2026-09-04 转为真实回归(H2 e2e 25/25,不再 SKIP)。

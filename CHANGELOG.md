@@ -10,6 +10,22 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **`background_sse_stream` → `sync_sse_stream`（`nova.http.sse`）**：旧名暗示后台线程,实际同步跑完 producer 才返回(与 `nova_sse_stream` 同构的同步别名)——名字会咬人。改为 `sync_sse_stream`(同步、显式,可配 content_type);真正的后台流式路径为 `nova.http.streaming.background_stream_response`,docstring 与迁移指南已互指。升级:搜 `background_sse_stream` 直接改名即可,行为不变。
+
+### Added
+
+- **GraphQL 语义补齐(原“skips directives/variables”剪裁,parser/types/http)**：①**Variables 注入**——`$name` 引用在解析期保留标记、执行期按 `context["variables"]` 深度替换(缺失解析为 `None`,HTTP 层原已透传);②**Fragments**——具名片段 `fragment F on Type { ... }`(文档级收集、`...F` 展开、循环引用保护)与内联片段 `... on Type { ... }`(类型条件简化:无条件并入,文档注明);③**内置 directives**——`@skip(if:)` / `@include(if:)`,作用于字段与 fragment 展开的整组字段,`if` 支持变量或字面量;④**嵌套字段 args 透传**——type-level resolver 原收到强置空 dict,现收到对应字段实参。模块/函数 docstring 的裁剪注记移除,`docs/graphql_http.md`「查询语言支持」成文。subscription 与 DataLoader 仍为已知限制(非裁剪遗留,文档列出)。
+
+### Changed
+
+- **H2 端到端回归补网**：`h2` 入 pixi 开发依赖(`tests/run_tests.sh` section 53 的 `import h2` 门禁从 SKIP 转实跑;本地实测 25/25)。真实 h2 客户端下 chunked/SSE 在 H2 通道发出多 DATA 帧并正确结束——PLAN #15 原「单缓冲 DATA 帧」注记为不实假设,已修正。H2 传输本体在 Flare 层,Nova 无传输改动。
+
+### Tests
+
+- `tests/test_graphql.mojo` 25→30(variables 到 resolver/@skip 丢弃/@include 保留/具名+内联 fragment/fragment 级 directive/嵌套 args 到 type resolver);`tests/test_graphql_http.mojo` 9→10(POST variables+fragment+directive 端到端)。
+
 ## [0.13.1] - 2026-09-04 — 分发包运行依赖补齐 + 文档代码块门禁收口
 
 ### Fixed
