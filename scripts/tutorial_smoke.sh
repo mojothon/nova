@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Nova Tutorial Chapter Smoke Gate
 #
-# 编译两个教程的逐章快照(ch1–ch5)与终点态(src):
+# 编译两个教程的逐章快照(按目录实际存在的 chN 编译:todo ch1–ch5,
+# bookmarks ch1–ch7)与终点态(src):
 #   - todo-tutorial(纯 API,正文 docs/tutorial.md)
 #   - bookmarks-tutorial(登录/表单/i18n 浏览器侧,正文 docs/tutorial-bookmarks.md)
 # 并运行各自终点态的 TestClient 冒烟测试。教程是用户第一接触面,
@@ -47,8 +48,9 @@ fail() {
 compile_tutorial() {
     # $1 = 教程根目录; $2 = 展示名
     local tut="$1" label="$2"
-    echo "--- Compiling per-chapter snapshots (ch1–ch5) [$label] ---"
-    for ch in ch1 ch2 ch3 ch4 ch5; do
+    echo "--- Compiling per-chapter snapshots (ch1–ch6) [$label] ---"
+    for ch in ch1 ch2 ch3 ch4 ch5 ch6; do
+        [ -d "$tut/$ch/src" ] || continue  # todo 教程只到 ch5
         if ! pixi run mojo build -I "$tut/$ch/src" -I "$PROJECT_ROOT/src" \
             "$tut/$ch/src/main.mojo" -o "$BIN_CH" >>"$LOG" 2>&1; then
             fail "compile $label $ch snapshot"
