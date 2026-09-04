@@ -6,8 +6,10 @@
 #   - todo-tutorial(纯 API,正文 docs/tutorial.md)
 #   - bookmarks-tutorial(登录/表单/i18n 浏览器侧,正文 docs/tutorial-bookmarks.md)
 # 并运行各自终点态的 TestClient 冒烟测试。教程是用户第一接触面,
-# 正文与 docs/examples/<tutorial> 逐字对应——任何破坏性 API 变更
-# 若未同步更新教程,此门禁即在 CI 拦截(见 docs/release.md 教程复核)。
+# 每章的可执行代码状态由 docs/examples/<tutorial> 的 chN 快照 + 终点态
+# 承载并在此逐章编译——任何破坏性 API 变更若未同步更新教程配套代码,
+# 此门禁即在 CI 拦截(见 docs/release.md 教程复核)。正文内嵌代码块含
+# 教学性裁剪片段,不参与编译(抽取编译不可行,见 docs/examples/README.md)。
 #
 # 失败条件(任一如真即 exit 1):
 #   - 任一章节 / 终点 main.mojo 编译失败
