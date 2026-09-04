@@ -20,6 +20,8 @@
 
 - **OpenAPI 生成器补全(原“servers 硬编码 / 单 bearerAuth / schema 需手工 / /docs 无托管”剪裁,`nova.openapi` + `Nova` facade)**：①**servers 可配置**——`emit_openapi_json` / `emit_openapi_from_router` 新增 `server_url`,缺省保持 `http://127.0.0.1:8080`;②**多 security scheme**——`SecurityScheme`(http/apiKey 声明,apiKey 支持 header/query/cookie)+ `RouteDesc.auth(names)` per-route 固定(按 OpenAPI 展开为 OR 语义,空列表=public,未指定继承文档级 bearerAuth),`public()` 语义不变;③**struct 反射 schema**——`struct_json_schema[T]()` 编译期反射 String/Int/Float/Bool/List[T]/Optional[T](可选字段不进 `required`,可空),`RouteDesc.set_response_schema`(200 body 不再恒空对象占位)/`set_request_schema`(替换 FieldConfig 推导),嵌套 List[struct] items 仍输出空对象(文档注明);④**开箱即用 /docs**——`Nova.run()` 自动挂载 `GET /openapi.json` + `GET /docs`(Swagger UI,幂等,应用已注册的同名端点永不被覆盖),`disable_openapi_docs()` 退出自动托管、`set_openapi_docs(title/version/description/server_url)` 定制元数据、`mount_openapi_docs()` 手动挂载。生成器公开函数现标注 `raises`(调用点本在 raises 上下文,无迁移动作)。
 
+- **DevTools HTML 调试面板(原“纯 JSON API 无可视化”欠账,`nova.devtools`)**：`register_routes()` 现同时挂载 `GET /__nova__/`——自包含单页面板(内联 CSS/JS,无 CDN 依赖,离线/内网可用),浏览器直连五个 JSON 端点渲染:顶部计数卡(routes / requests / orm / timelines)+ ORM profiling 状态徽章,Requests / Routes / ORM Queries / Middleware 四表,默认 2s 自动轮询(可关)。安全:响应带受限 `Content-Security-Policy`(仅同源 fetch 与内联 script/style),且全部渲染值(请求 path / SQL / params 等应用日志可控内容)前端 HTML 转义——未转义即存储型 XSS 汇点,文档注明 `/__nova__/*` 为调试端点、生产应确保不可达。实现:新 `nova.devtools.panel` 子模块(纯静态文档 handler,单向被 `types` 依赖),数据面零改动。
+
 ### Changed
 
 - **H2 端到端回归补网**：`h2` 入 pixi 开发依赖(`tests/run_tests.sh` section 53 的 `import h2` 门禁从 SKIP 转实跑;本地实测 25/25)。真实 h2 客户端下 chunked/SSE 在 H2 通道发出多 DATA 帧并正确结束——PLAN #15 原「单缓冲 DATA 帧」注记为不实假设,已修正。H2 传输本体在 Flare 层,Nova 无传输改动。

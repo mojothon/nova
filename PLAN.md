@@ -234,6 +234,7 @@ OpenAPI 生成器是手写字符串拼接,servers URL 硬编码 http://127.0.0.1
 异步 ORM 只覆盖 PostgreSQL(asyncpg 后台 loop),SQLite(FFI 直连)与 MySQL 没有异步路径。
 
 DevTools 是纯 JSON API(设计如此),没有内建 HTML 调试面板,也没有把请求日志、ORM 剖析可视化。
+  - **2026-09-04 已落地**：`register_routes()` 增挂 `GET /__nova__/` 自包含 HTML 面板(`nova.devtools.panel` 子模块,内联 CSS/JS 无 CDN,前端 fetch 五 JSON 端点渲染,计数卡 + 四表 + 2s 轮询;受限 CSP + 渲染值前端转义防存储型 XSS)。数据面零改动,`test_devtools.mojo` 15→16。
 
 三、生态边界(有意移出内核,不是 bug,但要心里有数)
 
