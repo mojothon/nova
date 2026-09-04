@@ -12,8 +12,13 @@ Validates:
 - Empty route list produces valid skeleton
 """
 
-from std.collections import List
-from nova.openapi.gen import RouteDesc, emit_openapi_json
+from std.collections import List, Optional
+from nova.openapi.gen import (
+    RouteDesc,
+    SecurityScheme,
+    struct_json_schema,
+    emit_openapi_json,
+)
 from nova.validation.field import FieldConfig
 
 
@@ -267,6 +272,12 @@ def main() raises:
     tests.append("test_operation_id")
     tests.append("test_empty_routes")
     tests.append("test_required_auth_default")
+    tests.append("test_custom_server_url")
+    tests.append("test_extra_schemes_and_route_auth")
+    tests.append("test_route_auth_empty_is_public")
+    tests.append("test_struct_json_schema_reflection")
+    tests.append("test_response_schema_binding")
+    tests.append("test_request_schema_override")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -292,6 +303,18 @@ def main() raises:
                 test_empty_routes()
             elif name == "test_required_auth_default":
                 test_required_auth_default()
+            elif name == "test_custom_server_url":
+                test_custom_server_url()
+            elif name == "test_extra_schemes_and_route_auth":
+                test_extra_schemes_and_route_auth()
+            elif name == "test_route_auth_empty_is_public":
+                test_route_auth_empty_is_public()
+            elif name == "test_struct_json_schema_reflection":
+                test_struct_json_schema_reflection()
+            elif name == "test_response_schema_binding":
+                test_response_schema_binding()
+            elif name == "test_request_schema_override":
+                test_request_schema_override()
             passed += 1
             print("  PASS " + name)
         except e:
@@ -301,3 +324,157 @@ def main() raises:
     print(String(passed) + "/" + String(total) + " tests passed")
     if passed < total:
         raise Error("Some tests FAILED")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 11: Custom servers URL (was hard-coded to 127.0.0.1:8080)
+# ═══════════════════════════════════════════════════════════════════
+
+def test_custom_server_url() raises:
+    var routes = List[RouteDesc]()
+    var json_str = emit_openapi_json(
+        routes^, "API", "1.0.0", server_url="https://api.example.com/v1"
+    )
+    assert_true('"servers"' in json_str, "should have servers array")
+    assert_true(
+        '"https://api.example.com/v1"' in json_str, "should use custom server URL"
+    )
+    assert_false(
+        '"http://127.0.0.1:8080"' in json_str, "default URL must be replaced"
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 12: Extra security schemes + per-route scheme pinning (OR)
+# ═══════════════════════════════════════════════════════════════════
+
+def test_extra_schemes_and_route_auth() raises:
+    var routes = List[RouteDesc]()
+    var public_route = RouteDesc.new("get", "/ping", "ping", "system")
+    public_route.public()
+    routes.append(public_route^)
+    var protected = RouteDesc.new("get", "/stats", "stats", "system")
+    routes.append(protected^)
+    var keyed = RouteDesc.new("post", "/keys", "issue key", "system")
+    var pinned = List[String]()
+    pinned.append("apiKeyAuth")
+    pinned.append("cookieAuth")
+    keyed.auth(pinned^)
+    routes.append(keyed^)
+
+    var extra = List[SecurityScheme]()
+    var api_key = SecurityScheme(name="apiKeyAuth", kind="apiKey")
+    api_key.api_key_in = "header"
+    api_key.api_key_name = "X-API-Key"
+    extra.append(api_key^)
+    var cookie = SecurityScheme(name="cookieAuth", kind="apiKey")
+    cookie.api_key_in = "cookie"
+    cookie.api_key_name = "session"
+    extra.append(cookie^)
+
+    var json_str = emit_openapi_json(
+        routes^, "API", "1.0.0", extra_schemes=Optional(extra^)
+    )
+
+    # components/securitySchemes carries both extra declarations.
+    assert_true('"apiKeyAuth"' in json_str, "apiKey scheme should be declared")
+    assert_true('"cookieAuth"' in json_str, "cookie scheme should be declared")
+    assert_true('"X-API-Key"' in json_str, "apiKey header name present")
+    assert_true('"type":"apiKey"' in json_str, "apiKey scheme type present")
+    assert_true('"in":"cookie"' in json_str, "cookie location present")
+    # The built-in bearerAuth declaration is untouched.
+    assert_true('"bearerAuth"' in json_str, "built-in bearerAuth kept")
+    # Per-route pinning → operation-level OR security list.
+    assert_true(
+        '"security":[{"apiKeyAuth":[]},{"cookieAuth":[]}]' in json_str,
+        "pinned route should carry OR of apiKeyAuth + cookieAuth",
+    )
+
+
+def test_route_auth_empty_is_public() raises:
+    var routes = List[RouteDesc]()
+    var r = RouteDesc.new("get", "/x", "x", "t")
+    var empty = List[String]()
+    r.auth(empty^)
+    routes.append(r^)
+    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    assert_true('"security":[]' in json_str, "empty scheme list → public")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 14: struct_json_schema — compile-time field reflection
+# ═══════════════════════════════════════════════════════════════════
+
+struct UserModel:
+    var name: String
+    var age: Int
+    var tags: List[String]
+    var nickname: Optional[String]
+
+    def __init__(out self, name: String, age: Int):
+        self.name = name
+        self.age = age
+        self.tags = List[String]()
+        self.nickname = None
+
+
+def test_struct_json_schema_reflection() raises:
+    var schema = struct_json_schema[UserModel]()
+    assert_true('"type":"object"' in schema, "object schema")
+    assert_true('"properties"' in schema, "properties present")
+    assert_true('"name"' in schema, "string field present")
+    assert_true('"type":"string"' in schema, "string type mapped")
+    assert_true('"age"' in schema, "int field present")
+    assert_true('"type":"integer"' in schema, "int type mapped")
+    assert_true('"tags"' in schema, "list field present")
+    assert_true('"type":"array"' in schema, "list type mapped")
+    assert_true('"items"' in schema, "array items present")
+    assert_true(
+        '"required":["name","age","tags"]' in schema,
+        "required keeps non-optional fields (declaration order)",
+    )
+    assert_true('"nickname"' in schema, "optional field still listed")
+    # Optional fields are nullable and never required.
+    var req_region = schema.find('"required"')
+    assert_true(req_region >= 0, "required region exists")
+    var nickname_in_req = _json_contains_key(
+        String(schema[byte=req_region: schema.byte_length()]), "nickname"
+    )
+    assert_false(nickname_in_req, "optional nickname must not be required")
+
+
+def _json_contains_key(region: String, key: String) -> Bool:
+    var needle = '"' + key + '"'
+    return region.find(needle) >= 0
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 15: response schema binding (200 body no longer an empty object)
+# ═══════════════════════════════════════════════════════════════════
+
+def test_response_schema_binding() raises:
+    var routes = List[RouteDesc]()
+    var get = RouteDesc.new("get", "/users/{id}", "get one", "users")
+    get.set_response_schema(struct_json_schema[UserModel]())
+    routes.append(get^)
+    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    assert_true('"name"' in json_str, "response schema has name field")
+    assert_true('"type":"array"' in json_str, "response schema has tags array")
+    assert_true('"type":"integer"' in json_str, "response schema has integer age")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 16: request schema override replaces FieldConfig-derived body
+# ═══════════════════════════════════════════════════════════════════
+
+def test_request_schema_override() raises:
+    var routes = List[RouteDesc]()
+    var post = RouteDesc.new("post", "/users", "create", "users")
+    post.set_request_schema(
+        '{"type":"object","properties":{"name":{"type":"string"}},'
+        + '"required":["name"]}'
+    )
+    routes.append(post^)
+    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    assert_true('"requestBody"' in json_str, "requestBody present")
+    assert_true('"name"' in json_str, "override schema field present")

@@ -12,9 +12,52 @@ from the Router trie (``walk_routes()``), eliminating manual
 ``RouteDesc`` construction for basic APIs.
 """
 
-from std.collections import List
+from std.collections import List, Optional
 from nova.validation.field import FieldConfig
 from nova.routing.router import Router, RouteMeta
+
+
+# ── Security scheme ──────────────────────────────────────────────
+
+
+struct SecurityScheme(Movable, Copyable):
+    """Description of one OpenAPI security scheme.
+
+    Emitted under ``components/securitySchemes``.  Supported kinds:
+
+    - ``kind="http"`` — HTTP auth, ``http_scheme="bearer"`` (default,
+      with an optional ``bearer_format``) or ``"basic"``.
+    - ``kind="apiKey"`` — API key carried in a ``header``, ``query``
+      parameter or ``cookie`` (``api_key_in`` / ``api_key_name``).
+
+    ``oauth2`` / ``openIdConnect`` are deliberately not emitted by this
+    generator (no first-class support in Nova's auth surface).
+
+    Fields:
+        name: Scheme key in the ``components/securitySchemes`` map.
+        kind: ``"http"`` (default) or ``"apiKey"``.
+        http_scheme: for ``kind="http"`` — ``"bearer"`` or ``"basic"``.
+        bearer_format: optional (e.g. ``"JWT"``); only for bearer.
+        api_key_in: for ``kind="apiKey"`` — header/query/cookie.
+        api_key_name: for ``kind="apiKey"`` — header/query/cookie name.
+        description: optional human-readable description.
+    """
+    var name: String
+    var kind: String
+    var http_scheme: String
+    var bearer_format: String
+    var api_key_in: String
+    var api_key_name: String
+    var description: String
+
+    def __init__(out self, name: String, kind: String = "http"):
+        self.name = name
+        self.kind = kind
+        self.http_scheme = "bearer"
+        self.bearer_format = "JWT"
+        self.api_key_in = "header"
+        self.api_key_name = ""
+        self.description = ""
 
 
 # ── Route descriptor ─────────────────────────────────────────────
@@ -31,6 +74,15 @@ struct RouteDesc(Movable):
         request_fields: List of ``FieldConfig`` for request body schema.
         tag: Grouping tag (``"users"``, ``"auth"``, etc.).
         requires_auth: ``True`` when the route is protected by Bearer JWT.
+        route_schemes: Per-route security-scheme override — unset means
+            "inherit the document-level security" (default bearerAuth),
+            an empty list means public, a non-empty list pins exactly
+            those scheme names (OR semantics per OpenAPI).
+        response_schema: Explicit JSON-Schema fragment for the 200 body
+            (from :func:`struct_json_schema` or hand-written); empty
+            keeps the default ``{"type":"object"}`` placeholder.
+        request_schema_override: Explicit request-body JSON-Schema
+            fragment that replaces the ``FieldConfig``-derived schema.
     """
     var method: String
     var path: String
@@ -39,6 +91,9 @@ struct RouteDesc(Movable):
     var request_fields: List[FieldConfig]
     var tag: String
     var requires_auth: Bool
+    var route_schemes: Optional[List[String]]
+    var response_schema: String
+    var request_schema_override: String
 
     def __init__(out self, method: String, path: String):
         self.method = method
@@ -48,6 +103,9 @@ struct RouteDesc(Movable):
         self.request_fields = List[FieldConfig]()
         self.tag = ""
         self.requires_auth = True
+        self.route_schemes = Optional[List[String]]()
+        self.response_schema = ""
+        self.request_schema_override = ""
 
     @staticmethod
     def new(
@@ -69,6 +127,30 @@ struct RouteDesc(Movable):
     def public(mut self):
         """Mark the route as public (no authentication required)."""
         self.requires_auth = False
+
+    def auth(mut self, var schemes: List[String]):
+        """Pin this route to exactly the given security-scheme names.
+
+        The emitted operation carries ``security: [{name: []}, ...]``
+        (one entry per name — OR semantics).  An empty list marks the
+        route public.  Unset routes inherit the document-level
+        ``security`` (default ``bearerAuth``).
+        """
+        self.route_schemes = Optional(schemes^)
+
+    def set_response_schema(mut self, schema_json: String):
+        """Bind an explicit JSON-Schema fragment for the 200 body.
+
+        Pass the output of :func:`struct_json_schema` or any
+        ``{"type": ...}`` object fragment.
+        """
+        self.response_schema = schema_json
+
+    def set_request_schema(mut self, schema_json: String):
+        """Replace the ``FieldConfig``-derived request body schema with
+        an explicit JSON-Schema fragment."""
+        self.request_schema_override = schema_json
+        self.has_request_body = True
 
 
 # ── JSON helpers ──────────────────────────────────────────────────
@@ -146,7 +228,9 @@ def emit_openapi_json(
     title: String,
     version: String,
     description: String = "",
-) -> String:
+    server_url: String = "",
+    extra_schemes: Optional[List[SecurityScheme]] = None,
+) raises -> String:
     """Generate a complete OpenAPI 3.0 JSON document.
 
     Args:
@@ -154,11 +238,16 @@ def emit_openapi_json(
         title: API title shown in Swagger UI.
         version: API version string.
         description: Optional API description.
+        server_url: Base URL for the single ``servers`` entry.  Empty
+            keeps the historical default ``http://127.0.0.1:8080``.
+        extra_schemes: Additional security schemes to declare under
+            ``components/securitySchemes`` (the built-in ``bearerAuth``
+            is always present).  Per-route usage is expressed with
+            :meth:`RouteDesc.auth`.
 
     Returns:
         Deterministic OpenAPI 3.0 JSON as a ``String``.
     """
-    # Extract path params from path templates like "/users/{id}/posts/{pid}".
     var out = String("{")
     out += _js("openapi") + ":" + _js("3.0.3")
     # -- info --
@@ -169,8 +258,11 @@ def emit_openapi_json(
         out += "," + _js("description") + ":" + _js(description)
     out += "}"
     # -- servers --
+    var srv_url = server_url
+    if srv_url.byte_length() == 0:
+        srv_url = "http://127.0.0.1:8080"
     out += "," + _js("servers") + ":[{"
-    out += _js("url") + ":" + _js("http://127.0.0.1:8080")
+    out += _js("url") + ":" + _js(srv_url)
     out += "}]"
     # -- tags --
     out += "," + _js("tags") + ":" + _emit_tags(routes)
@@ -185,8 +277,35 @@ def emit_openapi_json(
     out += _js("type") + ":" + _js("http")
     out += "," + _js("scheme") + ":" + _js("bearer")
     out += "," + _js("bearerFormat") + ":" + _js("JWT")
+    if extra_schemes:
+        var extras_count = len(extra_schemes.value())
+        for si in range(extras_count):
+            out += "," + _emit_scheme_def(extra_schemes.value()[si].copy())
     out += "}}"
     out += "}"
+    out += "}"
+    return out^
+
+
+def _emit_scheme_def(sch: SecurityScheme) raises -> String:
+    """Emit one ``components/securitySchemes`` entry from a scheme desc."""
+    var out = _js(sch.name) + ":{"
+    if sch.kind == "apiKey":
+        out += _js("type") + ":" + _js("apiKey")
+        out += "," + _js("in") + ":" + _js(sch.api_key_in)
+        out += "," + _js("name") + ":" + _js(sch.api_key_name)
+    elif sch.kind == "http":
+        out += _js("type") + ":" + _js("http")
+        out += "," + _js("scheme") + ":" + _js(sch.http_scheme)
+        if sch.http_scheme == "bearer":
+            out += "," + _js("bearerFormat") + ":" + _js(sch.bearer_format)
+    else:
+        raise Error(
+            "SecurityScheme kind '" + sch.kind
+            + "' not supported (use 'http' or 'apiKey')"
+        )
+    if sch.description.byte_length() > 0:
+        out += "," + _js("description") + ":" + _js(sch.description)
     out += "}"
     return out^
 
@@ -267,7 +386,18 @@ def _emit_operation(desc: RouteDesc) -> String:
         out += "," + _js("summary") + ":" + _js(desc.summary)
 
     # -- security override --
-    if not desc.requires_auth:
+    if desc.route_schemes:
+        var scheme_count = len(desc.route_schemes.value())
+        if scheme_count == 0:
+            out += "," + _js("security") + ":[]"
+        else:
+            out += "," + _js("security") + ":["
+            for si in range(scheme_count):
+                if si > 0:
+                    out += ","
+                out += "{" + _js(desc.route_schemes.value()[si]) + ":[]}"
+            out += "]"
+    elif not desc.requires_auth:
         out += "," + _js("security") + ":[]"
 
     # -- parameters (path params) --
@@ -290,22 +420,24 @@ def _emit_operation(desc: RouteDesc) -> String:
         out += _js("required") + ":true"
         out += "," + _js("content") + ":{"
         out += _js("application/json") + ":{"
-        out += _js("schema") + ":" + _emit_request_schema(desc.request_fields)
+        out += _js("schema") + ":"
+        if desc.request_schema_override.byte_length() > 0:
+            out += desc.request_schema_override
+        else:
+            out += _emit_request_schema(desc.request_fields)
         out += "}}}"
 
     # -- responses --
     out += "," + _js("responses") + ":{"
     out += _js("200") + ":{" + _js("description") + ":" + _js("Successful Response")
-    out += ","
-    # Add content to 200 response if it's a GET.
-    if desc.method == "get":
-        out += _js("content") + ":{"
-        out += _js("application/json") + ":{" + _js("schema") + ":{" + _js("type") + ":" + _js("object") + "}}"
-        out += "}"
+    out += "," + _js("content") + ":{"
+    out += _js("application/json") + ":{"
+    out += _js("schema") + ":"
+    if desc.response_schema.byte_length() > 0:
+        out += desc.response_schema
     else:
-        out += _js("content") + ":{"
-        out += _js("application/json") + ":{" + _js("schema") + ":{" + _js("type") + ":" + _js("object") + "}}"
-        out += "}"
+        out += "{" + _js("type") + ":" + _js("object") + "}"
+    out += "}}"
     out += "}"
     out += "," + _js("422") + ":{" + _js("description") + ":" + _js("Validation Error")
     out += "," + _js("content") + ":{"
@@ -415,6 +547,16 @@ def _make_op_id(method: String, path: String) -> String:
 # ── Auto-derivation from Router ────────────────────────────────────
 
 
+def path_tag(path: String) -> String:
+    """Extract an OpenAPI grouping tag from the first path segment.
+
+    ``/users/{id}/posts`` → ``"Users"``; ``/`` → ``""``.  Public helper
+    for callers that build ``RouteDesc`` values directly (the Nova
+    facade uses it when auto-mounting ``/docs``).
+    """
+    return _path_tag(path)
+
+
 def auto_route_descs(router: Router) raises -> List[RouteDesc]:
     """Derive ``RouteDesc`` values from a ``Router``'s registered routes.
 
@@ -446,6 +588,8 @@ def emit_openapi_from_router(
     title: String,
     version: String,
     description: String = "",
+    server_url: String = "",
+    extra_schemes: Optional[List[SecurityScheme]] = None,
 ) raises -> String:
     """Generate a complete OpenAPI 3.0 JSON document from a ``Router``.
 
@@ -458,12 +602,16 @@ def emit_openapi_from_router(
         title: API title for Swagger UI.
         version: API version string.
         description: Optional API description.
+        server_url: Base URL for the single ``servers`` entry; empty
+            keeps the default ``http://127.0.0.1:8080``.
+        extra_schemes: Additional ``components/securitySchemes``
+            declarations besides the built-in ``bearerAuth``.
 
     Returns:
         Deterministic OpenAPI 3.0 JSON as ``String``.
     """
     var descs = auto_route_descs(router)
-    return emit_openapi_json(descs^, title, version, description)
+    return emit_openapi_json(descs^, title, version, description, server_url, extra_schemes)
 
 
 def _path_tag(path: String) -> String:
@@ -499,3 +647,143 @@ def _path_tag(path: String) -> String:
         else:
             tag += chr(c)
     return tag^
+
+
+# ── Struct reflection (auto JSON Schema) ─────────────────────────
+
+
+def struct_json_schema[T: Movable]() raises -> String:
+    """Auto-derive an object JSON Schema from a Mojo struct's fields.
+
+    Reflects *T* at compile time: every ``var`` field becomes a
+    ``properties`` entry, mapped from its Mojo type — ``Bool`` →
+    boolean, ``Int``/``Int64``/… → integer, ``Float32``/``Float64`` →
+    number, ``String`` → string, ``List[X]`` → array (the item type is
+    mapped when *X* is a scalar, otherwise the item schema is ``{}``),
+    and ``Optional[X]`` → *X* (field left out of ``required``).
+
+    Compile-time limits of Mojo reflection (documented honestly):
+    custom nested structs map to the ``{}`` placeholder — the generator
+    cannot reflect a nested struct's own fields — and unknown scalar
+    types fall back to ``string``.  Override any entry by attaching a
+    hand-written fragment with :meth:`RouteDesc.set_request_schema` /
+    :meth:`RouteDesc.set_response_schema` instead.
+
+    Args:
+        T: A plain Mojo struct with ``var`` fields (must be ``Movable``).
+
+    Returns:
+        A JSON-Schema object fragment as ``String``, ready to feed to
+        :meth:`RouteDesc.set_response_schema` / :meth:`RouteDesc.set_request_schema`.
+    """
+    comptime field_names = reflect[T].field_names()
+    comptime field_types = reflect[T].field_types()
+    comptime field_count = reflect[T].field_count()
+    var out = String("{")
+    out += _js("type") + ":" + _js("object")
+    out += "," + _js("properties") + ":{"
+    var has_prop = False
+    comptime for i in range(field_count):
+        comptime cname = field_names[i]
+        if has_prop:
+            out += ","
+        has_prop = True
+        var res = _prop_for_field[field_types[i]](String(cname))
+        out += res[0]
+    out += "}"
+    # Second pass collects required names (keeps declaration order).
+    var req = List[String]()
+    comptime for i in range(field_count):
+        comptime cname = field_names[i]
+        var res = _prop_for_field[field_types[i]](String(cname))
+        if res[1]:
+            req.append(res[2])
+    if len(req) > 0:
+        out += "," + _js("required") + ":["
+        for i in range(len(req)):
+            if i > 0:
+                out += ","
+            out += _js(req[i])
+        out += "]"
+    out += "}"
+    return out^
+
+
+def _prop_for_field[F: AnyType](nm: String) raises -> Tuple[String, Bool, String]:
+    """Reflect one field: returns (JSON property fragment, required, name)."""
+    var tname = String(reflect[F].name())
+    var req = True
+    var optional_prefix = "std.collections.optional.Optional["
+    if tname.find(optional_prefix) == 0:
+        req = False
+        var inner = String(tname[byte=optional_prefix.byte_length(): tname.byte_length() - 1])
+        return Tuple[String, Bool, String](_js(nm) + ":" + _json_type_of(inner), req, nm)
+    return Tuple[String, Bool, String](_js(nm) + ":" + _json_type_of(tname), req, nm)
+
+
+def _json_type_of(t: String) -> String:
+    """Map a reflected type name to a JSON Schema fragment.
+
+    Best-effort by name heuristics (see :func:`struct_json_schema` for
+    the documented boundary); returns ``string`` for unknown scalars.
+    """
+    if t == "Bool":
+        return "{" + _js("type") + ":" + _js("boolean") + "}"
+    if t == "String":
+        return "{" + _js("type") + ":" + _js("string") + "}"
+    var li = _sub_index(t, "List[")
+    if li >= 0:
+        var items = "{}"
+        var close = _char_index(t, ord("]"), li + 5)
+        if close > li + 5:
+            var inner = String(t[byte=li + 5: close])
+            var mapped = _json_type_of(inner)
+            if mapped != "{}":
+                items = mapped
+        return (
+            "{" + _js("type") + ":" + _js("array")
+            + "," + _js("items") + ":" + items + "}"
+        )
+    if _sub_index(t, "SIMD[DType.float") >= 0:
+        return "{" + _js("type") + ":" + _js("number") + "}"
+    if _sub_index(t, "SIMD[DType.") >= 0:
+        return "{" + _js("type") + ":" + _js("integer") + "}"
+    # Module-qualified names (e.g. "tutorial.User") are custom structs:
+    # the generator cannot reflect their inner fields — unknown shape.
+    if _sub_index(t, ".") >= 0:
+        return "{}"
+    return "{" + _js("type") + ":" + _js("string") + "}"
+
+
+def _sub_index(hay: String, needle: String) -> Int:
+    """Byte-wise substring index (strstr); ``-1`` when absent."""
+    var hp = hay.unsafe_ptr()
+    var np = needle.unsafe_ptr()
+    var hn = hay.byte_length()
+    var nn = needle.byte_length()
+    if nn == 0:
+        return 0
+    if hn < nn:
+        return -1
+    for i in range(0, hn - nn + 1):
+        var ok = True
+        for j in range(nn):
+            if Int(hp.unsafe_offset(i + j)[]) != Int(np.unsafe_offset(j)[]):
+                ok = False
+                break
+        if ok:
+            return i
+    return -1
+
+
+def _char_index(hay: String, ch: Int, start_at: Int) -> Int:
+    """Byte index of the first occurrence of byte ``ch`` at/after start."""
+    var start = start_at
+    var p = hay.unsafe_ptr()
+    var n = hay.byte_length()
+    if start < 0:
+        start = 0
+    for i in range(start, n):
+        if Int(p.unsafe_offset(i)[]) == ch:
+            return i
+    return -1
