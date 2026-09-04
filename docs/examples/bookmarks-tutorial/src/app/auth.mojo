@@ -14,6 +14,7 @@ from nova.core.middleware import Pipeline
 from nova.core.rand import constant_time_compare, random_hex
 from nova.core.request import NovaRequest
 from nova.http import Response
+from nova.orm import Query
 from nova.security import jwt_create, jwt_verify
 from nova.session import session_destroy, session_get, session_rotate, session_set
 
@@ -74,12 +75,16 @@ def logout_user(req: NovaRequest) raises:
 
 
 def find_user_by_username(name: String) raises -> PythonObject:
-    """按用户名找用户;命中返回 (id, username, email, password_hash)。"""
+    """按用户名查用户;命中返回 (id, username, email, password_hash),否则 None.
+
+    第七章之前这里用 find_all + Python 全表过滤;现在改成 WHERE 查询,
+    走 users(username) 唯一索引,而不是把所有行读进内存再筛。
+    """
     var engine = get_engine()
-    var rows = engine.find_all[User]()
-    return Python.evaluate(
-        "lambda rows, n: next((r for r in rows if r[1] == n), None)"
-    )(rows, PythonObject(name))
+    var q = Query[User]()
+    q.bind(engine)
+    q.filter_eq("username", PythonObject(name))
+    return q.first()
 
 
 # ── CSRF:Synchronizer Token ──────────────────────────────
@@ -111,14 +116,15 @@ def build_remember_token(uid: Int, email: String) raises -> String:
 
 
 def _remembered_username(sub: String) raises -> String:
-    """JWT 里的用户 id 仍存在于库时返回其用户名,否则空串。"""
+    """JWT 里的用户 id 仍存在于库时返回其用户名,否则空串.
+
+    主键查找用 find_by_id,一条 WHERE id = ? 就够,不必全表扫描。
+    """
     var engine = get_engine()
-    var rows = engine.find_all[User]()
-    return String(
-        Python.evaluate(
-            "lambda rows, i: next((r[1] for r in rows if r[0] == int(i)), '')"
-        )(rows, PythonObject(sub))
-    )
+    var row = engine.find_by_id[User](Int(sub))
+    if not is_some(row):
+        return ""
+    return String(row[1])
 
 
 def remember_me_auto(var req: NovaRequest, pipeline: Pipeline) raises -> Response:

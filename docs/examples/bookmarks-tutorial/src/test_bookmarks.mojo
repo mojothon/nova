@@ -1,9 +1,10 @@
-"""第 6 章收尾:用 TestClient 从进程内完整验证书签应用.
+"""第 7 章收尾:用 TestClient 从进程内完整验证书签应用.
 
 运行: pixi run test
 
 TestClient 直接在内存里驱动应用,不需要起 HTTP 服务器;它自带 cookie
-jar,登录态、remember_me 都与真实浏览器行为一致。
+jar,登录态、remember_me 都与真实浏览器行为一致。第七章新增两条断言:
+重复注册同名被拒(应用层与数据库层各一条)。
 """
 
 from std.collections import List
@@ -13,6 +14,8 @@ from nova.http import HeaderMap
 from nova.testing import TestClient, body_text
 from nova.testing.check import check
 
+from app.db import get_engine
+from app.models import User
 from main import build_app
 
 
@@ -196,7 +199,7 @@ def main() raises:
     check(body_text(r).find("My Bookmarks") >= 0)
     _ok("10b remember-me restores session after cookie wipe")
 
-    # 11) CSRF:无 token 的写请求被拒
+    # 11) CSRF:无 token 的写请求被拒,状态 403
     var stripped = Python.dict()
     var setk = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")
     _ = setk(stripped, PythonObject("username"), PythonObject("bob"))
@@ -206,7 +209,35 @@ def main() raises:
     check(r.status == 403)
     _ok("11 csrf-less POST rejected with 403")
 
-    print("书签教程冒烟测试全部通过:11 项断言 green")
+    # 12) 重复注册同名:应用层预检直接挡下 → 422 + 已被占用文案
+    r = client.get("/register")
+    check(r.status == 200)
+    csrf = _csrf_from(body_text(r))
+    check(csrf != "")
+    r = client.post(
+        "/register",
+        body=_form_body(_fields("alice", "alice@example.com", "secret123", csrf, "")),
+        headers=_form_headers(),
+    )
+    check(r.status == 422)
+    check(body_text(r).find("That username is already taken") >= 0)
+    _ok("12 duplicate username rejected with 422")
+
+    # 13) 数据库级兜底:绕过应用层直接 save 同名用户,唯一索引拒绝写入
+    var engine = get_engine()
+    var dup = User()
+    dup.username = "alice"
+    dup.email = "alice@example.com"
+    dup.password_hash = "irrelevant"
+    var rejected = False
+    try:
+        _ = engine.save[User](dup)
+    except:
+        rejected = True
+    check(rejected)
+    _ok("13 unique index rejects duplicate at the database")
+
+    print("书签教程冒烟测试全部通过:13 项断言 green")
 
 
 def _urlencode_fields(id_s: String, csrf: String) raises -> PythonObject:

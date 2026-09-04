@@ -25,6 +25,13 @@ def init_db(dsn: String = "sqlite:///bookmarks.db") raises:
     # 幂等:内部使用 CREATE TABLE IF NOT EXISTS。
     engine.create_all[User]()
 
+    # 唯一索引:username 全库唯一。ORM 从 struct 推断列,不表达约束语义,
+    # 「用户名不重复」这种业务规则用原生 SQL 声明(幂等:IF NOT EXISTS)。
+    _ = engine.driver.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)",
+        Python.list(),
+    )
+
     var fks = Python.list()
     _ = fks.append(PythonObject("FOREIGN KEY (user_id) REFERENCES users(id)"))
     engine.create_table_with_fks[Bookmark](fks)

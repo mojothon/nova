@@ -7,7 +7,9 @@
 3. **会话**:signed cookie + 服务端存储,注册 / 登录 / 登出;
 4. **CSRF**:给每个 POST 上 Synchronizer Token;
 5. **记住我**:14 天 JWT cookie + 中间件自动登录;
-6. **i18n**:中英文界面切换,外加 11 项端到端断言收尾。
+6. **i18n**:中英文界面切换;
+7. **数据完整性**:唯一索引 + 按列查询,「重名注册」由数据库说「不」——
+   外加 13 项端到端断言收尾。
 
 与第一篇(todo 教程,纯 API)不同,这一篇的代码在浏览器里可见、可点、可提交。它也是 Nova「全栈能力」的巡礼:ORM、会话、JWT、中间件、模板、i18n、测试,全都长在一个进程里。
 
@@ -22,15 +24,16 @@
 
 ## 你要构建什么
 
-**Nova Bookmarks**:每个用户拥有自己的书签列表。六章走完,你有一个:
+**Nova Bookmarks**:每个用户拥有自己的书签列表。七章走完,你有一个:
 
 - 落地页:未登录看到「注册 / 登录」入口,已登录看到「去我的书签」;
-- 注册页:用户名唯一性校验、邮箱形状校验、密码长度校验,错误回显表单;
+- 注册页:用户名唯一性校验(应用层预检 + 数据库唯一索引双层防线)、
+  邮箱形状校验、密码长度校验,错误回显表单;
 - 登录页:密码校验、可勾选「记住我」(14 天免登录);
 - 书签页:登录后可见,列出自己的书签,可新增、可删除;
 - 中文 / English 界面一键切换,刷新保持;
-- 11 项自动断言:注册 → 登录 → 增删书签 → 登出 → CSRF 拦截 → 记住我复活,
-  全部走真 HTTP(TestClient)验证。
+- 13 项自动断言:注册 → 登录 → 增删书签 → 登出 → CSRF 拦截 → 记住我复活
+  → 重复注册被拒,全部走真 HTTP(TestClient)验证。
 
 完整工程与逐章快照都在 nova 仓库里:
 
@@ -42,16 +45,17 @@ docs/examples/bookmarks-tutorial/
 ├── ch3/src/             # 第三章快照:+ 注册/登录/登出
 ├── ch4/src/             # 第四章快照:+ 书签 CRUD 与页面守卫
 ├── ch5/src/             # 第五章快照:+ CSRF 与记住我
-├── src/                 # 终点态 = 第六章(含 test_bookmarks.mojo)
+├── ch6/src/             # 第六章快照:+ i18n 与端到端测试
+├── src/                 # 终点态 = 第七章(+ 唯一索引/按列查询,含 test_bookmarks.mojo)
 ├── templates/           # Jinja2 模板(终版,i18n 词条版)
 └── static/              # 静态资源(样式)
 ```
 
 逐章快照只包含 `src/`,用来做「每章都编译得过去」的门禁;模板与静态资产在
 教程中是渐进式改写的,仓库只保留终版。**建议读者跟着正文自己敲一遍**,
-卡住时对照对应章的 `chN/src/`;想跑通全流程,直接看第六章的 `src/`。
+卡住时对照对应章的 `chN/src/`;想跑通全流程,直接看第七章的 `src/`。
 
-## 六章地图
+## 七章地图
 
 | 章 | 主题 | 你会点亮的能力 |
 | --- | --- | --- |
@@ -60,7 +64,8 @@ docs/examples/bookmarks-tutorial/
 | 3 | 账号:注册与登录 | 会话中间件、bcrypt 哈希、`redirect` |
 | 4 | 我的书签 | 页面守卫、表单处理、外键归属 |
 | 5 | 给 POST 上锁 | CSRF Synchronizer Token、JWT 记住我 |
-| 6 | 多语言与收尾 | i18n 词条、TestClient 端到端断言 |
+| 6 | 多语言与回归 | i18n 词条、TestClient 端到端断言 |
+| 7 | 数据完整性 | 唯一索引、`q.filter_eq` / `find_by_id` 精确查询 |
 
 每一章结尾都有「现在运行它」与「常见坑」。
 
@@ -1554,26 +1559,27 @@ remember_me_auto 用 JWT 把你静默登回来了。
   AttributeError —— 但被 `_recovery` 兜成 500,症状是「注册页能开、
   一提交就 500」。装配时先钉密钥再起服务。
 
-第五章结束,书签应用安全上已经完整。最后一章做两件事:让界面说两种
-语言;把整个流程固化成 11 条端到端断言。
+第五章结束,书签应用安全上已经完整。第六章做两件事:让界面说两种语言;
+把整个流程固化成 11 条端到端断言。第七章还会把「用户名唯一」从应用层
+预检升级成数据库规则——终点态 `src/` 会再往前推一步。
 
 ---
 
-## 第六章 多语言与收尾: i18n + 端到端测试
+## 第六章 多语言与回归: i18n + 端到端测试
 
-最后一章有两块独立的内容,但都指向同一个目标:让这个教程工程「可以
-交付」。i18n 把第五章里所有英文硬编码文案外置成词条,支持中英文切换;
-端到端测试用 TestClient 走真实 HTTP,把注册 → 登录 → CRUD → 登出 →
-CSRF → 记住我全流程固化成 11 条断言,一句 `pixi run test` 全绿。
+这一章有两块独立的内容,但都指向同一个目标:让这个教程工程「可以交付」。
+i18n 把第五章里所有英文硬编码文案外置成词条,支持中英文切换;端到端测试
+用 TestClient 走真实 HTTP,把注册 → 登录 → CRUD → 登出 → CSRF → 记住我
+全流程固化成 11 条断言,一句 `pixi run test` 全绿。
 
-这一章的代码就是 `docs/examples/bookmarks-tutorial/src/` 的终点态,
-也是前五章快照收敛的目标。
+这一章的代码收进快照 `docs/examples/bookmarks-tutorial/ch6/src/`;第七章
+会在它的基础上把查询与约束下沉到数据库,再补两条断言。
 
 ### 6.1 i18n:词条、挂载、翻译
 
 Nova 的 i18n 是轻量词条系统:一份 `{locale: {key: message}}` 目录,
 一个中间件决定当前语言(cookie > query 参数 > 默认),模板里用 `t(key)`
-取词。看装配(终点态 main.mojo):
+取词。看装配(第六章 main.mojo):
 
 ```mojo
 from nova.i18n import i18n_context, locale, mount_i18n
@@ -1586,7 +1592,7 @@ def _catalog() -> PythonObject:
     _ = en.__setitem__("nav.register", "Register")
     _ = en.__setitem__("nav.bookmarks", "My bookmarks")
     _ = en.__setitem__("home.title", "Save what you want to read again.")
-    # ...(完整词条见终点态 src/main.mojo)...
+    # ...(完整词条见 ch6/src/main.mojo)...
 
     var zh = Python.dict()
     _ = zh.__setitem__("nav.login", "登录")
@@ -1643,7 +1649,7 @@ def _ctx(req: NovaRequest, page: String) raises -> PythonObject:
 ```
 
 **词条化改造的本质是「值搬到哪」的问题**:第五章里错误文案是 views 里
-的英文字符串字面量;终点态把它们换成 key,值统一进 `_catalog`:
+的英文字符串字面量;第六章把它们换成 key,值统一进 `_catalog`:
 
 ```mojo
 # 第五章(views 里):
@@ -1701,7 +1707,7 @@ csrf_token」也一并收敛:它在 `_ctx` 里已保证(已登录才有),模板�
 
 ### 6.3 端到端测试:11 条断言
 
-终点态的 `src/test_bookmarks.mojo` 不测单元函数,而是用 Nova 的
+第六章快照的 `ch6/src/test_bookmarks.mojo` 不测单元函数,而是用 Nova 的
 TestClient 把整个应用当黑盒:建临时库、起 app、然后像真实浏览器一样发
 HTTP 请求、追 cookie、解析 HTML。核心结构:
 
@@ -1742,7 +1748,7 @@ def _csrf_from(html: String) raises -> String:
     return rest[byte=0:end]
 ```
 
-然后是一串直白的断言序列(节选,完整见终点态源码):
+然后是一串直白的断言序列(节选,完整见 `ch6/src/test_bookmarks.mojo`):
 
 ```mojo
 # 注册 ada → 拿到会话 cookie,重定向到 /bookmarks
@@ -1769,15 +1775,17 @@ print("书签教程冒烟测试全部通过:11 项断言 green")
 跑测试(注意 cwd 必须在工程根 —— 模板与 db 都相对 cwd):
 
 ```bash
-pixi run test
+pixi run mojo run ch6/src/test_bookmarks.mojo
 # 书签教程冒烟测试全部通过:11 项断言 green
 ```
 
-手工验收终态应用:
+(第六章结束时是 11 条;第七章会给终点态 `src/` 的测试补到 13 条。)
+
+手工验收第六章应用:
 
 ```bash
-pixi run mojo run src/main.mojo
-# Nova Bookmarks(终点态)运行在 http://127.0.0.1:8000
+pixi run mojo run ch6/src/main.mojo
+# Nova Bookmarks 运行在 http://127.0.0.1:8000
 ```
 
 浏览器里完整走一遍:注册(中文界面下表单文案也是中文)→ 加书签 →
@@ -1793,44 +1801,316 @@ pixi run mojo run src/main.mojo
 - **测试必须在工程根跑**:TestClient 驱动 `build_app()` 时,模板解析与
   `bookmarks.db` 都相对 cwd;在别的目录跑会模板 404 或连到错误库。
 - **TestClient 的 base_url**:会话 cookie、`remember_me` cookie 的提取
-  都依赖测试里固定的 host 与 cookie jar 管理;照终点态测试的帮手函数写,
-  别手搓 cookie 解析。
+  都依赖测试里固定的 host 与 cookie jar 管理;照 `ch6/src` 测试的帮手
+  函数写,别手搓 cookie 解析。
 - **语言 cookie 与测试隔离**:跑测试前删掉旧 `bookmarks.db`(测试开头
   会做);i18n cookie 是随 TestClient 客户端实例走的,每个客户端自带
   cookie jar,测试之间天然隔离。
 
 ---
 
+## 第七章 数据完整性:唯一索引与精确查询
+
+六章走完,书签应用功能完整、双语文案、11 条端到端断言全绿。但把代码
+翻开,有两个「能跑,但没做对」的地方一直在那里:
+
+1. **过滤在 Python 侧,不在数据库侧**。`find_user_by_username` 每次把
+   `users` 全表 `find_all` 读进内存,再用 Python 逐行比对;`bookmarks`
+   列表和删除前的归属校验也一样。表小无所谓,表大了就是「读一堆、丢
+   一堆」。
+2. **「用户名唯一」只有应用层检查,没有数据库保证**。第三章的预检是
+   一段普通代码:它认真、它友好(能回显表单),但它不可能是保证——两条
+   并发请求同时注册同名、或者将来另一个代码路径直接写库,预检都会漏。
+
+第七章把这两笔债一起还掉:把过滤改造成数据库里的 WHERE 查询(顺手让
+`users.username` 的索引真正被用上),再给 `users.username` 建唯一索引,
+让「重名」从「我们检查了」变成「数据库不允许」。这一章的代码就是终点态
+`docs/examples/bookmarks-tutorial/src/`。
+
+### 7.1 按列查询:q.filter_eq 与 find_by_id
+
+Nova ORM 的 `Query[T]` 是链式查询构造器:`bind` 一个 engine,用
+`filter_eq(列, 值)` 加条件,最后用 `all()` / `first()` / `count()` /
+`delete()` 收尾。它拼出来的是一条带占位符的 SQL(参数化查询,值永远不
+拼进 SQL 字符串)。
+
+把 `auth.mojo` 里的全表扫描换成按列查询:
+
+```mojo
+def find_user_by_username(name: String) raises -> PythonObject:
+    """按用户名查用户;命中返回 (id, username, email, password_hash),否则 None.
+
+    第七章之前这里用 find_all + Python 全表过滤;现在改成 WHERE 查询,
+    走 users(username) 唯一索引,而不是把所有行读进内存再筛。
+    """
+    var engine = get_engine()
+    var q = Query[User]()
+    q.bind(engine)
+    q.filter_eq("username", PythonObject(name))
+    return q.first()
+```
+
+改动只有三行,语义却变了:`WHERE username = ?` 由数据库执行,`first()`
+取第一行(没有就是 `None`)。行形状与 `find_all` 一致,`register_post`
+和 `login_post` 里 `row[1]` / `row[3]` 的下标完全不用动——这就是「只改
+数据访问,不改业务代码」的接口红利。
+
+记住我中间件里那个「按 id 找用户名」的全表扫描,改成主键查找:
+
+```mojo
+def _remembered_username(sub: String) raises -> String:
+    """JWT 里的用户 id 仍存在于库时返回其用户名,否则空串.
+
+    主键查找用 find_by_id,一条 WHERE id = ? 就够,不必全表扫描。
+    """
+    var engine = get_engine()
+    var row = engine.find_by_id[User](Int(sub))
+    if not is_some(row):
+        return ""
+    return String(row[1])
+```
+
+`find_by_id` 是主键的直接通道:按用户 id 取一行,比 `filter_eq("id", …)`
+更短,意图也更明确。
+
+书签页同理——只取当前用户的书签:
+
+```mojo
+    var d = _ctx(req, "bookmarks")
+    var engine = get_engine()
+    # WHERE user_id = ?:只读当前用户的书签,而不是全表读入再在 Python 里筛。
+    var q = Query[Bookmark]()
+    q.bind(engine)
+    q.filter_eq("user_id", PythonObject(Int(current_user_id(req))))
+    var mine = q.all()
+```
+
+### 7.2 唯一索引:让数据库说「不」
+
+现在处理第二笔债。第四章里注册重名靠 `register_post` 的预检;第五章
+你给表单加了 CSRF;第六章词条化后错误文案来自 `err.username_taken`。
+但它们都只是「应用层惯例」。数据库说「不」的方式是**唯一索引**:
+
+```mojo
+    # 幂等:内部使用 CREATE TABLE IF NOT EXISTS。
+    engine.create_all[User]()
+
+    # 唯一索引:username 全库唯一。ORM 从 struct 推断列,不表达约束语义,
+    # 「用户名不重复」这种业务规则用原生 SQL 声明(幂等:IF NOT EXISTS)。
+    _ = engine.driver.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)",
+        Python.list(),
+    )
+```
+
+两件事值得拆开看。
+
+第一,为什么是原生 SQL?Nova ORM 的表结构来自模型 struct(`id` /
+`username` / `email` / `password_hash` 四列),它没有「唯一」这种约束
+语义——第二章 `create_all` 只建表,不建索引。约束属于数据库 DDL,教程
+用一段 SQL 直接表达,并把执行放在 `init_db` 里、建表之后。`IF NOT
+EXISTS` 让它幂等:每次启动都执行,但只生效一次——数据库重启、重复
+部署都不会炸。
+
+第二,唯一索引同时是**约束**和**索引**:它既让重复值写不进去,也让
+`WHERE username = ?`(7.1 改的那条查询)有路可走。如果只建了索引忘了
+改查询,索引是死的;只改了查询没建索引,查询还是全表扫。两件事必须
+配套——这正是 7.1 与 7.2 写在同一章的原因。
+
+唯一约束是数据库级的:无论请求从哪来(浏览器、脚本、另一台服务器上的
+代码)、同时来了几条,SQLite 都只让一条 INSERT 成功,其余撞上
+`UNIQUE constraint failed`。它不依赖你的检查代码写得对不对。
+
+### 7.3 双保险:预检 + 约束兜底
+
+预检要保留吗?要。预检的意义是**即时、友好**:用户名一重,马上回显
+表单、给出中文/英文错误,不用等数据库抛异常。但预检不可能是最后防线。
+
+`register_post` 现在的形状——先预检,再 `save`:
+
+```mojo
+    # 双保险:上面的预检是给用户的即时反馈,唯一索引才是硬保证——
+    # 并发注册同名时,两条 INSERT 只有一条能成功,败者在这里撞上 UNIQUE 约束。
+    try:
+        var engine = get_engine()
+        var new_id = engine.save[User](u)
+        login_user(req, new_id, username)
+        return redirect("/bookmarks", 303)
+    except:
+        # 数据库拒绝了重复用户名:与预检给出同一个错误,表单回显旧值。
+        var d2 = _ctx(req, "register")
+        _dict_set(d2, "csrf_token", PythonObject(csrf_token_for(req)))
+        var errs2 = Python.list()
+        _ = errs2.append(PythonObject("err.username_taken"))
+        _dict_set(d2, "errors", errs2)
+        _dict_set(d2, "old_username", PythonObject(username))
+        _dict_set(d2, "old_email", PythonObject(email))
+        return _render("templates/register.html", d2, status=422)
+```
+
+`save` 撞上唯一索引时,SQLite 的异常会一路穿过 ORM 抛到 Mojo 层——被
+`except` 接住后,渲染的正是预检失败时那个 422 页面:同一个错误词条、
+同样的表单回显。用户完全无感:他能看到的唯一区别是「这次的重名是被
+数据库拦下的,而不是被我们的代码猜中的」。
+
+`login_user` 与重定向放进 `try` 里是因为它们依赖 `new_id`——Mojo 的
+`try` 块里声明的变量块外不可见,把「保存 → 建会话 → 跳转」整段收进
+块内,代码比预声明 `var new_id = 0` 更干净。
+
+删除书签的归属校验也一样——第四章是「先扫全表验归属,再 `delete_by_id`」,
+第七章把两步合成一条 SQL:
+
+```mojo
+    var id_s = _field(fd, "bookmark_id")
+    var engine = get_engine()
+    # 归属校验与删除合成一条 SQL:WHERE id = ? AND user_id = ?。
+    # 别人的书签(或已不存在)命不中条件 → 0 行,统一 404,不泄露存在性。
+    var q = Query[Bookmark]()
+    q.bind(engine)
+    q.filter_eq("id", PythonObject(Int(id_s)))
+    q.filter_eq("user_id", PythonObject(Int(current_user_id(req))))
+    var removed = q.delete()
+    if removed == 0:
+        return text("Not found", 404)
+    return redirect("/bookmarks", 303)
+```
+
+两个条件取交集(`AND`):书签存在且属于当前用户,`delete()` 才删得掉一行。
+`removed == 0` 同时覆盖「不存在」与「是别人的」——第四章学过的泄露控制
+(404 而不是 403)原样保留,而且这次连「先查后删」的窗口都没有了。
+
+### 7.4 端到端测试:13 条断言
+
+第六章的测试是 11 条。第七章补两条,一条打应用层,一条打数据库层:
+
+```mojo
+    # 12) 重复注册同名:应用层预检直接挡下 → 422 + 已被占用文案
+    r = client.get("/register")
+    check(r.status == 200)
+    csrf = _csrf_from(body_text(r))
+    check(csrf != "")
+    r = client.post(
+        "/register",
+        body=_form_body(_fields("alice", "alice@example.com", "secret123", csrf, "")),
+        headers=_form_headers(),
+    )
+    check(r.status == 422)
+    check(body_text(r).find("That username is already taken") >= 0)
+    _ok("12 duplicate username rejected with 422")
+
+    # 13) 数据库级兜底:绕过应用层直接 save 同名用户,唯一索引拒绝写入
+    var engine = get_engine()
+    var dup = User()
+    dup.username = "alice"
+    dup.email = "alice@example.com"
+    dup.password_hash = "irrelevant"
+    var rejected = False
+    try:
+        _ = engine.save[User](dup)
+    except:
+        rejected = True
+    check(rejected)
+    _ok("13 unique index rejects duplicate at the database")
+```
+
+第 12 条走 HTTP:用合法 CSRF token 再注册一次 `alice`,预检把它挡成
+422,页面里出现 "That username is already taken."。这一条即使没有唯一
+索引也会过——它验证的是「用户看到的是友好错误」。
+
+第 13 条是给第七章专门写的:绕过应用层,直接 `engine.save` 一个同名
+`User`。唯一索引存在,`save` 抛错,`rejected` 为真。这一条在第六章的
+代码上会失败(那时没有索引,save 会成功)——它验证的是「数据库真的
+说『不』」。两条合在一起,才把「双保险」钉死:体验归应用层,保证归
+数据库。
+
+跑终点态测试:
+
+```bash
+pixi run test
+# 书签教程冒烟测试全部通过:13 项断言 green
+```
+
+### 7.5 现在运行它
+
+```bash
+pixi run mojo run src/main.mojo
+# Nova Bookmarks 运行在 http://127.0.0.1:8000
+```
+
+浏览器里注册 `alice`,登出,再注册一次 `alice`——422,页面说用户名
+已被占用。想亲眼看「数据库说不」,用 sqlite3 命令行直插一条重名:
+
+```bash
+sqlite3 bookmarks.db \
+  "INSERT INTO users (username, email, password_hash)
+   VALUES ('alice', 'x@example.com', 'irrelevant');"
+# Error: UNIQUE constraint failed: users.username
+```
+
+或者查询索引是否存在:
+
+```bash
+sqlite3 bookmarks.db "PRAGMA index_list('users');"
+# seq  name                unique  origin  partial
+# 0    idx_users_username  1       c       0
+```
+
+`PRAGMA index_list` 里 `unique = 1` 的那一行,就是第七章的成果。
+
+### 7.6 常见坑
+
+- **只建索引不改查询**:索引是给查询用的;`find_all` + Python 过滤依然
+  走全表。7.1 和 7.2 必须一起做,否则「优化」只是给数据库多留了一份
+  要维护的冗余。
+- **忘了 `IF NOT EXISTS`**:`init_db` 每次启动都会执行,没有
+  `IF NOT EXISTS`,第二次启动直接报「index already exists」。
+- **把 `except` 当万能兜底**:`register_post` 里 `save` 撞上的唯一约束
+  只有 username 一个来源,所以「catch 到就按重名处理」是安全的。真实
+  应用里 `save` 可能因别的原因失败(磁盘满、约束不止一个)——要看异常
+  类型再决定渲染什么,而不是一律当重名。
+- **`filter_eq` 列名拼错**:列名是运行时字符串,拼错不会编译报错,而是
+  运行时 `no such column`。跟 6.5 的词条 key 一样,是字符串型错误——
+  端到端测试(第 12、13 条)是它们的第一道哨兵。
+- **`first()` 没命中返回 `None`**:还记得第三章的 `is_some` 吗?查询
+  空结果在 Mojo 里是 Python `None`,别对空行直接下标。
+
+第七章结束——终点态 `src/` 现在带着唯一索引、按列查询和 13 条断言。
+往下翻,看看七章下来你手里攥着的东西。
+
+---
+
 ## 七章之后,你手里有什么
 
-六章走完,你亲手把 Nova 的浏览器侧全能力点亮了一遍:
+七章走完,你亲手把 Nova 的浏览器侧全能力点亮了一遍:
 
 - **页面**:Jinja2 模板继承(`base.html` + `{% block %}`)、错误回显、
   空态、跨页状态(顶栏登录态);
 - **数据**:Nova ORM 的模型四件套、`create_all` / `create_table_with_fks`
-  建表、`save` / `find_all` / `delete_by_id` 增删查;
+  建表、`save` / `find_all` / `delete_by_id` 增删查,以及第七章的
+  `q.filter_eq` / `find_by_id` 按列查询与原生 SQL 唯一索引;
 - **会话**:`mount_session` + `session_get` / `session_set` /
   `session_rotate` / `session_destroy`,登录态封装成业务原语;
 - **安全**:bcrypt 密码哈希、Synchronizer Token 自实现 CSRF、
   JWT 记住我 + 自动登录中间件、归属校验、404 而非 403 的泄露控制;
 - **i18n**:`mount_i18n` 词条系统、query > cookie > 默认的语言决策链、
   cookie 持久化语言偏好;
-- **测试**:TestClient 端到端黑盒断言,11 项覆盖全流程。
+- **测试**:TestClient 端到端黑盒断言,13 项覆盖全流程(第六章 11 条
+  + 第七章重复注册两条)。
 
 代码的完整形态在 `docs/examples/bookmarks-tutorial/`:
 
 | 想看什么 | 去哪 |
 | --- | --- |
-| 每一章能独立编译的快照 | `ch1/src/` … `ch5/src/` |
+| 每一章能独立编译的快照 | `ch1/src/` … `ch6/src/` |
 | 终点态(含测试) | `src/` |
 | 模板与静态资产(终版) | `templates/`、`static/` |
 | 与正文配套的冒烟门禁 | nova 仓库 `scripts/tutorial_smoke.sh` |
 
 想继续往前走,方向建议:
 
-1. **给查询上索引**:把 `find_user_by_username` / `_bookmarks_for` 的全表
-   扫描换成 Nova ORM 的 `q.filter_eq`,再给 `users.username` 建唯一索引
-   (顺带拿到「注册重名」的数据库级保证);
+1. **第七章的作业**:给 `bookmarks` 表建 `(user_id, url)` 唯一索引,把
+   「同一链接收藏两次」也变成数据库规则——建索引、处理冲突、补断言,
+   照第七章的节奏完整走一遍;
 2. **把页面守卫收进中间件**:第四章手动写的四行守卫,提炼成
    `require_login` 中间件,`req` 上打标记,handler 按需声明;
 3. **Flash 消息**:注册成功、删除完成给一条「toast」,而不是干巴巴的

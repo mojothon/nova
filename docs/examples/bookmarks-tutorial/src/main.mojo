@@ -1,7 +1,8 @@
-"""Nova Bookmarks —— 第二篇教程的最终形态(第 6 章).
+"""Nova Bookmarks —— 第二篇教程的最终形态(第 7 章).
 
 带登录(会话 + 密码哈希 + JWT 记住我)、书签增/查/删(Jinja2 页面 +
-表单 + CSRF)、多语言(en/zh)。路由与装配都在 ``build_app()``。
+表单 + CSRF)、多语言(en/zh),以及唯一索引与按列查询(第七章)。
+路由与装配都在 ``build_app()``。
 """
 
 from std.python import Python, PythonObject
