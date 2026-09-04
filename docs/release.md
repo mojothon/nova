@@ -73,7 +73,8 @@ Docs：
 
 流程：
 
-- （0.13.1 发布执行后补：全量测试结果、零警告门禁、打包上传、干净环境冒烟。）
+- 全量测试 **88 passed / 0 failed / 1 skipped**（0.13.1 实测，与 0.13.0 同基线；1 skipped 为 HTTP/2 e2e，`h2` 包未装优雅跳过）。零警告门禁 PASS（含 recipe source 形状静态校验）。
+- `nova-0.13.1-hb0f4dca_0` 已打包上传 mojo-force（2026-09-04）。干净环境验证（scratch pixi 项目仅声明 mojo + nova + python，**不声明 bcrypt/jinja2**）：`nova smoke test: ok`；`import bcrypt 5.0.0 / jinja2 3.1.6` 随 nova run-deps 透传成功；`nova.security.hash` 生产回退路径（无 mojo-bcrypt、无手动声明）hash_password/verify_password 往返通过——0.13.0 run-deps 缺口随 0.13.1 闭环。
 
 兼容性：
 
