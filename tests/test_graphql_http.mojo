@@ -229,6 +229,49 @@ def test_state_live_after_mutation() raises:
     print("[OK] test_state_live_after_mutation passed")
 
 
+# ── Test: variables + directives + fragment over HTTP ───────────────
+
+
+def test_post_variables_fragment_directives() raises:
+    var schema = GraphQLSchema("TestSchema")
+    schema.object_type("User", Python.evaluate("lambda: []")())
+    var user_resolver = Python.evaluate(
+        "lambda args, ctx: {'id': int(args.get('id', 0)),"
+        " 'name': 'N' + str(args.get('id', 0))}"
+    )
+    schema.query("user", "User", user_resolver)
+    var gql = GraphQLHandler(schema^)
+    var app = Nova()
+    gql.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    # $id reaches the resolver; @include gates a field; fragment spreads.
+    var r1 = client.post(
+        "/graphql",
+        body=_str_to_bytes(
+            '{"query":"query Q($id: Int!, $showName: Boolean!)'
+            + '{ user(id: $id) { id name @include(if: $showName) } }",'
+            + '"variables":{"id": 9, "showName": true}}'
+        ),
+    )
+    _assert_true(r1.status == 200, "variables request returns 200")
+    var b1 = body_text(r1)
+    _assert_true(b1.find('"id": 9') != -1, "variable reached resolver")
+    _assert_true(b1.find('"name": "N9"') != -1, "@include(true) keeps field")
+
+    var r2 = client.post(
+        "/graphql",
+        body=_str_to_bytes(
+            '{"query":"query Q($id: Int!) { user(id: $id) { ...F } } '
+            + 'fragment F on User { id name }",'
+            + '"variables":{"id": 3}}'
+        ),
+    )
+    var b2 = body_text(r2)
+    _assert_true(b2.find('"name": "N3"') != -1, "fragment spread over HTTP")
+    print("[OK] test_post_variables_fragment_directives passed")
+
+
 # ── Runner ─────────────────────────────────────────────────────────
 
 
@@ -242,4 +285,5 @@ def main() raises:
     test_introspection()
     test_unknown_field_errors()
     test_state_live_after_mutation()
+    test_post_variables_fragment_directives()
     print("All GraphQL-over-HTTP tests passed")

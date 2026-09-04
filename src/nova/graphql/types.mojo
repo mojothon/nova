@@ -16,8 +16,10 @@
 #
 # The document parser is a pure-Mojo recursive-descent parser: it
 # supports nested selection sets, field arguments, multiple top-level
-# fields, named operations, and skips directives/variables. Mutations
-# are registered and executed separately from queries.
+# fields, named operations, variables (via the executor's variables
+# map), named + inline fragments, and the built-in ``@skip`` /
+# ``@include`` directives. Mutations are registered and executed
+# separately from queries.
 
 from std.python import Python, PythonObject
 
@@ -25,6 +27,187 @@ from nova.graphql.parser import (
     _parse_document,
     _tokenize,
 )
+
+
+# ── Execution helpers (module-level) ─────────────────────────────────
+
+
+def _py_is_list(obj: PythonObject) raises -> Bool:
+    """True when *obj* is a Python list."""
+    var isl = Python.evaluate("lambda x: int(isinstance(x, list))")
+    return Int(py=Python.int(isl(obj))) != 0
+
+
+def _py_is_dict(obj: PythonObject) raises -> Bool:
+    """True when *obj* is a Python dict."""
+    var isd = Python.evaluate("lambda x: int(isinstance(x, dict))")
+    return Int(py=Python.int(isd(obj))) != 0
+
+
+def _py_keys(obj: PythonObject) raises -> PythonObject:
+    """The keys of a Python dict, as a Python list."""
+    return Python.evaluate("lambda d: list(d.keys())")(obj)
+
+
+def _py_contains(obj: PythonObject, key: String) raises -> Bool:
+    """True when dict *obj* has key *key*."""
+    var has = Python.evaluate("lambda d, k: int(k in d)")
+    return Int(py=Python.int(has(obj, PythonObject(key)))) != 0
+
+
+def _py_get(obj: PythonObject, key: String, default: PythonObject) raises -> PythonObject:
+    """``dict.get()`` over Python interop."""
+    var get = Python.evaluate("lambda d, k, dv: d.get(k, dv)")
+    return get(obj, PythonObject(key), default)
+
+
+def _py_none() raises -> PythonObject:
+    """A Python ``None`` object."""
+    return Python.evaluate("lambda: None")()
+
+
+def _py_truthy(obj: PythonObject) raises -> Bool:
+    """Python ``bool(obj)`` — ``None``/``False``/``0``/``""`` are falsey."""
+    var t = Python.evaluate("lambda x: int(bool(x))")
+    return Int(py=Python.int(t(obj))) != 0
+
+
+def _resolve_variables(
+    obj: PythonObject, variables: PythonObject,
+) raises -> PythonObject:
+    """Deep-copy *obj*, replacing ``{"__nova_var__": name}`` markers.
+
+    The parser emits a marker dict for every ``$name`` reference; this
+    pass substitutes the matching entry from *variables* (a Python
+    dict), resolving a missing variable to ``None``.  Lists and dicts
+    are rebuilt recursively.
+    """
+    if _py_is_list(obj):
+        var out = Python.list()
+        for i in range(len(obj)):
+            _ = out.append(_resolve_variables(obj[i], variables))
+        return out
+    if _py_is_dict(obj):
+        if _py_contains(obj, "__nova_var__"):
+            return _py_get(
+                variables, String(obj["__nova_var__"]), _py_none()
+            )
+        var out = Python.dict()
+        var keys = _py_keys(obj)
+        for i in range(len(keys)):
+            var key = keys[i]
+            _ = out.__setitem__(
+                key, value=_resolve_variables(obj[key], variables)
+            )
+        return out
+    return obj
+
+
+def _expand_selections(
+    selections: PythonObject, fragments: PythonObject, active: PythonObject,
+) raises -> PythonObject:
+    """Expand fragment spreads / inline fragments inside a selection list.
+
+    A spread node is replaced by the target fragment's (recursively
+    expanded) selections; an inline ``... on Type { ... }`` fragment
+    merges its selection set.  Directives carried on the spread / inline
+    fragment are merged onto each expanded field so ``@skip`` /
+    ``@include`` apply to the whole fragment, matching the spec.
+
+    *active* is a Python set of fragment names being expanded — it
+    guards against cyclic fragment definitions (a re-entered fragment is
+    skipped, not expanded forever).
+    """
+    var out = Python.list()
+    var add = Python.evaluate("lambda s, n: s.add(n)")
+    var discard = Python.evaluate("lambda s, n: s.discard(n)")
+    var contains_active = Python.evaluate("lambda s, n: int(n in s)")
+    var contains_frag = Python.evaluate("lambda d, k: int(k in d)")
+    var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
+    for i in range(len(selections)):
+        var node = selections[i]
+        if not _py_is_dict(node):
+            _ = out.append(node)
+            continue
+        if _py_contains(node, "spread"):
+            var spread_name = String(node["spread"])
+            var reentered = Int(py=Python.int(
+                contains_active(active, PythonObject(spread_name))
+            )) != 0
+            var defined = Int(py=Python.int(
+                contains_frag(fragments, PythonObject(spread_name))
+            )) != 0
+            if not reentered and defined:
+                _ = add(active, PythonObject(spread_name))
+                var expanded = _expand_selections(
+                    fragments[spread_name]["selections"], fragments, active
+                )
+                _ = discard(active, PythonObject(spread_name))
+                for j in range(len(expanded)):
+                    var item = expanded[j]
+                    if _py_is_dict(item) and _py_contains(item, "directives"):
+                        var merged = concat(node["directives"], item["directives"])
+                        _ = item.__setitem__("directives", value=merged)
+                    _ = out.append(item)
+            continue
+        if _py_contains(node, "inline_on"):
+            var expanded = _expand_selections(
+                node["selections"], fragments, active
+            )
+            for j in range(len(expanded)):
+                var item = expanded[j]
+                if _py_is_dict(item) and _py_contains(item, "directives"):
+                    var merged = concat(node["directives"], item["directives"])
+                    _ = item.__setitem__("directives", value=merged)
+                _ = out.append(item)
+            continue
+        if _py_contains(node, "selections"):
+            _ = node.__setitem__(
+                "selections",
+                value=_expand_selections(
+                    node["selections"], fragments, active
+                ),
+            )
+        _ = out.append(node)
+    return out
+
+
+def _directives_allow(node: PythonObject) raises -> Bool:
+    """Apply the built-in ``@skip`` / ``@include`` to one selection node.
+
+    ``@skip(if: v)`` removes the node when *v* is truthy;
+    ``@include(if: v)`` removes it when *v* is falsey.  A missing or
+    non-boolean ``if`` argument is treated as falsey (a simplification
+    of the spec's coercion/validation rules).
+    """
+    if not _py_is_dict(node) or not _py_contains(node, "directives"):
+        return True
+    var dirs = node["directives"]
+    for i in range(len(dirs)):
+        var d = dirs[i]
+        var dname = String(d["name"])
+        if dname == "skip":
+            if _py_truthy(_py_get(d["args"], "if", _py_none())):
+                return False
+        elif dname == "include":
+            if not _py_truthy(_py_get(d["args"], "if", _py_none())):
+                return False
+    return True
+
+
+def _filter_directives(selections: PythonObject) raises -> PythonObject:
+    """Drop nodes excluded by ``@skip`` / ``@include``, recursively."""
+    var out = Python.list()
+    for i in range(len(selections)):
+        var node = selections[i]
+        if not _directives_allow(node):
+            continue
+        if _py_is_dict(node) and _py_contains(node, "selections"):
+            _ = node.__setitem__(
+                "selections", value=_filter_directives(node["selections"])
+            )
+        _ = out.append(node)
+    return out
 
 
 # ── Type kind enum ──────────────────────────────────────────────────
@@ -335,12 +518,21 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         """Execute the (named) operation of a GraphQL document.
 
         When *operation_name* is empty the first operation is used.
-        Supports nested selections, field arguments, multiple top-level
-        fields, and separate query vs. mutation field lookup.
+        Supports nested selections, field arguments, variables (from
+        ``context["variables"]``), named + inline fragments, and the
+        built-in ``@skip`` / ``@include`` directives.  Queries and
+        mutations look up their fields from separate maps.
         """
         var errors = Python.list()
         var tokens = _tokenize(query)
-        var ops = _parse_document(tokens)
+        var doc = _parse_document(tokens)
+        var ops = doc["operations"]
+        # Index fragment definitions by name for spread expansion.
+        var fragments = Python.dict()
+        var fragment_defs = doc["fragments"]
+        for fi in range(len(fragment_defs)):
+            var fdef = fragment_defs[fi]
+            _ = fragments.__setitem__(fdef["name"], value=fdef)
         if len(ops) == 0:
             _ = errors.append(PythonObject("Empty query"))
             var empty_result = Python.dict()
@@ -373,10 +565,26 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             op = ops[0]
 
         var op_type = String(op["type"])
-        var selections = op["selections"]
         var fields_map = self._query_fields
         if op_type == "mutation":
             fields_map = self._mutation_fields
+
+        # 1. substitute $variables from context["variables"]
+        # 2. expand named + inline fragments
+        # 3. apply @skip / @include to every selection set
+        var variables = Python.dict()
+        var ctx_has_vars = Python.evaluate("lambda d: int('variables' in d)")(
+            context
+        )
+        if Int(py=Python.int(ctx_has_vars)) != 0:
+            variables = context["variables"]
+        var selections = _resolve_variables(op["selections"], variables)
+        selections = _expand_selections(
+            selections,
+            fragments,
+            Python.evaluate("lambda: set()")(),
+        )
+        selections = _filter_directives(selections)
 
         var data = Python.dict()
         var get = Python.evaluate("lambda d,k: d.get(k)")
@@ -466,7 +674,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 Python.evaluate("lambda o: int(o is None)")(val)
             )) != 0:
                 continue
-            # Apply a registered type-level resolver (args, source_value)
+            # Apply a registered type-level resolver (args, source_value);
+            # nested field arguments now reach the resolver.
             var tr = get(self._resolvers, PythonObject(type_name))
             if tr is not None and Int(py=Python.int(
                 Python.evaluate("lambda o: int(o is None)")(tr)
@@ -475,8 +684,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 if res_fn is not None and Int(py=Python.int(
                     Python.evaluate("lambda o: int(o is None)")(res_fn)
                 )) == 0:
-                    var empty_args = Python.dict()
-                    val = res_fn(empty_args, val)
+                    var node_args = _py_get(node, "args", Python.dict())
+                    val = res_fn(node_args, val)
             if len(sub) > 0:
                 var child_type = self._field_type_name(type_name, fname)
                 val = self._filter_data(val, sub, child_type)

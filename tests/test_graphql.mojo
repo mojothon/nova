@@ -402,26 +402,187 @@ def test_type_resolver() raises:
 # ── Tests: Variables and directives ─────────────────────────────────
 
 
-def test_variables_and_directives() raises:
+def _demo_schema() raises -> GraphQLSchema:
     var schema = GraphQLSchema("demo")
     var fields = Python.list()
+    _ = fields.append(FieldDef.id("id").to_py())
     _ = fields.append(FieldDef.string("name").to_py())
+    _ = fields.append(FieldDef.int("age").to_py())
     schema.object_type("User", fields)
     var users_resolver = Python.evaluate(
-        "lambda a,c: [{'name':'Alice'}] if a.get('id') is None else "
-        "[{'name':'N' + str(a['id'])}]"
+        "lambda a,c: [{'id': i, 'name': 'N' + str(a.get('id', i)), 'age': 20 + i}"
+        " for i in (range(a['id'], a['id'] + 2) if 'id' in a else range(1, 3))]"
     )
     schema.query("users", "[User]", users_resolver)
+    return schema
 
-    var doc = "query ($id: Int) { users(id: $id) @skip(if: false) { name } }"
-    var result = schema.execute(doc, Python.dict())
+
+def test_variables_and_directives() raises:
+    var schema = _demo_schema()
+
+    # $id reaches the resolver; @include(if: $withName) keeps the field.
+    var ctx = Python.dict()
+    var variables = Python.evaluate("lambda: {'id': 5, 'withName': True}")()
+    _ = ctx.__setitem__("variables", value=variables)
+    var doc = (
+        "query ($id: Int, $withName: Boolean!) "
+        "{ users(id: $id) @include(if: $withName) { name } }"
+    )
+    var result = schema.execute(doc, ctx)
     var errors = result["errors"]
-    _assert_equal_int(len(errors), 0, "variables/directives skipped")
+    _assert_equal_int(len(errors), 0, "no errors with variables")
     var data = result["data"]
     var users = data["users"]
-    _assert_equal_int(len(users), 1, "one user")
-    _assert_equal_str(String(users[0]["name"]), "Alice", "var ref resolved to None")
+    _assert_equal_int(len(users), 2, "two users for id=5")
+    _assert_equal_str(String(users[0]["name"]), "N5", "variable reached resolver")
+
+    # @skip(if: $withName) with a true variable drops the field.
+    var ctx2 = Python.dict()
+    _ = ctx2.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'id': 1, 'withName': True}")()
+    )
+    var doc2 = (
+        "query ($id: Int, $withName: Boolean!) "
+        "{ users(id: $id) @skip(if: $withName) { name } }"
+    )
+    var result2 = schema.execute(doc2, ctx2)
+    var errors2 = result2["errors"]
+    _assert_equal_int(len(errors2), 0, "no errors on skip")
+    var has_users = Int(py=Python.int(
+        Python.evaluate("lambda d: int('users' in d)")(result2["data"])
+    ))
+    _assert_true(has_users == 0, "@skip(true) drops the field")
     print("[OK] test_variables_and_directives passed")
+
+
+def test_directives_on_fields() raises:
+    var schema = _demo_schema()
+
+    # @skip removes one field, siblings stay.
+    var doc = "query Q($w: Boolean!) { users { id @skip(if: $w) name } }"
+    var ctx = Python.dict()
+    _ = ctx.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'w': True}")()
+    )
+    var result = schema.execute(doc, ctx)
+    var users = result["data"]["users"]
+    _assert_equal_str(String(users[0]["name"]), "N1", "name kept")
+    var has_id = Int(py=Python.int(
+        Python.evaluate("lambda u: int('id' in u)")(users[0])
+    ))
+    _assert_true(has_id == 0, "@skip(true) removes id")
+
+    # @include(if: false) removes the field too.
+    var doc2 = "query Q($w: Boolean!) { users { id @include(if: $w) name } }"
+    var ctx2 = Python.dict()
+    _ = ctx2.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'w': False}")()
+    )
+    var result2 = schema.execute(doc2, ctx2)
+    var users2 = result2["data"]["users"]
+    var has_id2 = Int(py=Python.int(
+        Python.evaluate("lambda u: int('id' in u)")(users2[0])
+    ))
+    _assert_true(has_id2 == 0, "@include(false) removes id")
+    print("[OK] test_directives_on_fields passed")
+
+
+# ── Tests: Fragments ────────────────────────────────────────────────
+
+
+def test_fragment_spread() raises:
+    var schema = _demo_schema()
+
+    # Named fragment defined after the operation.
+    var doc = (
+        "query Q { users { ...U } } "
+        "fragment U on User { name }"
+    )
+    var result = schema.execute(doc, Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "fragment spread runs clean")
+    var users = result["data"]["users"]
+    _assert_equal_int(len(users), 2, "two users")
+    _assert_equal_str(String(users[0]["name"]), "N1", "fragment field applied")
+    var has_id = Int(py=Python.int(
+        Python.evaluate("lambda u: int('id' in u)")(users[0])
+    ))
+    _assert_true(has_id == 0, "fields outside fragment not leaked")
+    print("[OK] test_fragment_spread passed")
+
+
+def test_inline_fragment() raises:
+    var schema = _demo_schema()
+    var doc = "{ users { ... on User { name } } }"
+    var result = schema.execute(doc, Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "inline fragment runs clean")
+    var users = result["data"]["users"]
+    _assert_equal_str(String(users[0]["name"]), "N1", "inline fragment applied")
+    print("[OK] test_inline_fragment passed")
+
+
+def test_fragment_level_directive() raises:
+    var schema = _demo_schema()
+
+    # @skip on the spread drops the whole fragment.
+    var doc = (
+        "query Q($w: Boolean!) { users { ...U @skip(if: $w) name } } "
+        "fragment U on User { age }"
+    )
+    var ctx = Python.dict()
+    _ = ctx.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'w': True}")()
+    )
+    var result = schema.execute(doc, ctx)
+    var users = result["data"]["users"]
+    _assert_equal_str(String(users[0]["name"]), "N1", "sibling field kept")
+    var has_age = Int(py=Python.int(
+        Python.evaluate("lambda u: int('age' in u)")(users[0])
+    ))
+    _assert_true(has_age == 0, "@skip(true) drops fragment fields")
+
+    # With the directive off, fragment fields appear.
+    var ctx2 = Python.dict()
+    _ = ctx2.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'w': False}")()
+    )
+    var result2 = schema.execute(doc, ctx2)
+    var users2 = result2["data"]["users"]
+    _assert_equal_str(String(users2[0]["age"]), "21", "fragment field present")
+    print("[OK] test_fragment_level_directive passed")
+
+
+# ── Tests: Nested field arguments ───────────────────────────────────
+
+
+def test_nested_args_to_type_resolver() raises:
+    var schema = GraphQLSchema("demo")
+    var fields = Python.list()
+    _ = fields.append(FieldDef.string("fullName").to_py())
+    _ = fields.append(FieldDef.int("age").to_py())
+    schema.object_type("User", fields)
+    var users_resolver = Python.evaluate(
+        "lambda a,c: [{'fullName': {'first': 'Ada', 'last': 'Lovelace'},"
+        " 'age': 36}]"
+    )
+    schema.query("users", "[User]", users_resolver)
+    var full_name_resolver = Python.evaluate(
+        "lambda a, src: src['first'] + ' ' + src['last'] + '-' + str(a.get('n', 0))"
+    )
+    schema.resolver("User", "fullName", full_name_resolver)
+
+    var result = schema.execute(
+        "{ users { fullName(n: 2) age } }", Python.dict()
+    )
+    var data = result["data"]
+    var users = data["users"]
+    _assert_equal_str(
+        String(users[0]["fullName"]),
+        "Ada Lovelace-2",
+        "nested field args reach the type resolver",
+    )
+    print("[OK] test_nested_args_to_type_resolver passed")
 
 
 # ── Tests: SDL + introspection with mutations ───────────────────────
@@ -492,8 +653,13 @@ def main() raises:
     test_named_operation()
     test_type_resolver()
     test_variables_and_directives()
+    test_directives_on_fields()
+    test_fragment_spread()
+    test_inline_fragment()
+    test_fragment_level_directive()
+    test_nested_args_to_type_resolver()
     test_sdl_mutation()
     test_introspection_mutation_type()
     print()
     print("-" * 60)
-    print("ALL GRAPHQL TESTS PASSED (25/25)")
+    print("ALL GRAPHQL TESTS PASSED (30/30)")

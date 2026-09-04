@@ -220,11 +220,16 @@ def _parse_value(tokens: PythonObject, pos: PythonObject) raises -> PythonObject
             _pos_set(pos, _pos_get(pos) + 1)
         return obj
     if kind == "$":
-        # variable reference — resolve to None (no variable map support)
+        # variable reference — keep a marker dict so the executor can
+        # substitute the real value from the variables map later.
         _pos_set(pos, i + 1)
+        var var_name = ""
         if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+            var_name = String(_token_value(tokens, _pos_get(pos)))
             _pos_set(pos, _pos_get(pos) + 1)
-        return Python.evaluate("lambda: None")()
+        var var_ref = Python.dict()
+        _ = var_ref.__setitem__("__nova_var__", value=PythonObject(var_name))
+        return var_ref
     # Unknown token — consume and return None
     _pos_set(pos, i + 1)
     return Python.evaluate("lambda: None")()
@@ -249,40 +254,97 @@ def _parse_arguments(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
     return args
 
 
+def _parse_directives(tokens: PythonObject, pos: PythonObject) raises -> PythonObject:
+    """Parse zero or more ``@dir(args)`` directives into a list of dicts."""
+    var directives = Python.list()
+    while _token_kind(tokens, _pos_get(pos)) == "@":
+        _pos_set(pos, _pos_get(pos) + 1)
+        var dir_name = ""
+        if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+            dir_name = String(_token_value(tokens, _pos_get(pos)))
+            _pos_set(pos, _pos_get(pos) + 1)
+        var dir_args = Python.dict()
+        if _token_kind(tokens, _pos_get(pos)) == "(":
+            dir_args = _parse_arguments(tokens, pos)
+        var d = Python.dict()
+        _ = d.__setitem__("name", value=PythonObject(dir_name))
+        _ = d.__setitem__("args", value=dir_args)
+        _ = directives.append(d)
+    return directives
+
+
 def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonObject:
+    """Parse one selection: a field, a fragment spread, or an inline fragment.
+
+    Field nodes carry ``field``/``args``/``selections``/``directives``.
+    Fragment spreads carry ``spread`` (the fragment name); inline
+    fragments carry ``inline_on`` (the type condition) and ``selections``.
+    The executor expands fragments and applies the built-in
+    ``@skip``/``@include`` directives.
+    """
     var kind = _token_kind(tokens, _pos_get(pos))
-    if kind != "IDENT":
-        # Fragment spread or directive — consume and skip
-        if kind == ".":
+    if kind == ".":
+        # Fragment spread or inline fragment: `...Name` / `... on Type { }`
+        while _token_kind(tokens, _pos_get(pos)) == ".":
             _pos_set(pos, _pos_get(pos) + 1)
-        elif kind == "@":
-            _pos_set(pos, _pos_get(pos) + 1)
+        if _token_kind(tokens, _pos_get(pos)) != "IDENT":
+            return Python.evaluate("lambda: None")()
+        var word = String(_token_value(tokens, _pos_get(pos)))
+        _pos_set(pos, _pos_get(pos) + 1)
+        var directives = _parse_directives(tokens, pos)
+        if word == "on":
+            # Inline fragment with a type condition.
+            var type_name = ""
             if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+                type_name = String(_token_value(tokens, _pos_get(pos)))
                 _pos_set(pos, _pos_get(pos) + 1)
-            if _token_kind(tokens, _pos_get(pos)) == "(":
-                _ = _parse_arguments(tokens, pos)
-        else:
+            var trailing = _parse_directives(tokens, pos)
+            if len(trailing) > 0:
+                var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
+                directives = concat(directives, trailing)
+            var sub = Python.list()
+            if _token_kind(tokens, _pos_get(pos)) == "{":
+                sub = _parse_selection_set(tokens, pos)
+            var node = Python.dict()
+            _ = node.__setitem__("inline_on", value=PythonObject(type_name))
+            _ = node.__setitem__("selections", value=sub)
+            _ = node.__setitem__("directives", value=directives)
+            return node
+        var spread = Python.dict()
+        _ = spread.__setitem__("spread", value=PythonObject(word))
+        _ = spread.__setitem__("directives", value=directives)
+        return spread
+    if kind == "@":
+        # Stray directive where a selection was expected — consume and skip.
+        _pos_set(pos, _pos_get(pos) + 1)
+        if _token_kind(tokens, _pos_get(pos)) == "IDENT":
             _pos_set(pos, _pos_get(pos) + 1)
+        if _token_kind(tokens, _pos_get(pos)) == "(":
+            _ = _parse_arguments(tokens, pos)
+        return Python.evaluate("lambda: None")()
+    if kind != "IDENT":
+        _pos_set(pos, _pos_get(pos) + 1)
         return Python.evaluate("lambda: None")()
     var name = String(_token_value(tokens, _pos_get(pos)))
     _pos_set(pos, _pos_get(pos) + 1)
     var args = Python.dict()
     if _token_kind(tokens, _pos_get(pos)) == "(":
         args = _parse_arguments(tokens, pos)
-    # Skip directives before the sub-selection (`field @dir { ... }`)
-    while _token_kind(tokens, _pos_get(pos)) == "@":
-        _pos_set(pos, _pos_get(pos) + 1)
-        if _token_kind(tokens, _pos_get(pos)) == "IDENT":
-            _pos_set(pos, _pos_get(pos) + 1)
-        if _token_kind(tokens, _pos_get(pos)) == "(":
-            _ = _parse_arguments(tokens, pos)
+    # Directives may appear before or after the sub-selection
+    # (`field @dir { ... }` and `field { ... } @dir`).
+    var directives = _parse_directives(tokens, pos)
     var sub = Python.list()
     if _token_kind(tokens, _pos_get(pos)) == "{":
         sub = _parse_selection_set(tokens, pos)
+    var trailing = _parse_directives(tokens, pos)
+    if len(trailing) > 0:
+        var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
+        directives = concat(directives, trailing)
     var node = Python.dict()
     _ = node.__setitem__("field", value=PythonObject(name))
     _ = node.__setitem__("args", value=args)
     _ = node.__setitem__("selections", value=sub)
+    _ = node.__setitem__("directives", value=directives)
     return node
 
 
@@ -300,6 +362,45 @@ def _parse_selection_set(tokens: PythonObject, pos: PythonObject) raises -> Pyth
     if _token_kind(tokens, _pos_get(pos)) == "}":
         _pos_set(pos, _pos_get(pos) + 1)
     return selections
+
+
+def _parse_fragment_definition(
+    tokens: PythonObject, pos: PythonObject,
+) raises -> PythonObject:
+    """Parse ``fragment Name on TypeName { ... }``.
+
+    Returns a dict ``{"name", "type", "selections"}``, or Python ``None``
+    when the next tokens are not a fragment definition (the position is
+    left untouched in that case).
+    """
+    var kind = _token_kind(tokens, _pos_get(pos))
+    if kind != "IDENT":
+        return Python.evaluate("lambda: None")()
+    if String(_token_value(tokens, _pos_get(pos))) != "fragment":
+        return Python.evaluate("lambda: None")()
+    _pos_set(pos, _pos_get(pos) + 1)
+    var name = ""
+    if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+        name = String(_token_value(tokens, _pos_get(pos)))
+        _pos_set(pos, _pos_get(pos) + 1)
+    var on_word = ""
+    if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+        on_word = String(_token_value(tokens, _pos_get(pos)))
+        _pos_set(pos, _pos_get(pos) + 1)
+    var type_name = ""
+    if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+        type_name = String(_token_value(tokens, _pos_get(pos)))
+        _pos_set(pos, _pos_get(pos) + 1)
+    if on_word != "on":
+        return Python.evaluate("lambda: None")()
+    var selections = Python.list()
+    if _token_kind(tokens, _pos_get(pos)) == "{":
+        selections = _parse_selection_set(tokens, pos)
+    var frag = Python.dict()
+    _ = frag.__setitem__("name", value=PythonObject(name))
+    _ = frag.__setitem__("type", value=PythonObject(type_name))
+    _ = frag.__setitem__("selections", value=selections)
+    return frag
 
 
 def _parse_operation(tokens: PythonObject, pos: PythonObject) raises -> PythonObject:
@@ -330,15 +431,23 @@ def _parse_operation(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
 
 
 def _parse_document(tokens: PythonObject) raises -> PythonObject:
-    """Parse a full document into a Python list of operation dicts."""
+    """Parse a full document into ``{"operations": [...], "fragments": [...]}``."""
     var ops = Python.list()
+    var frags = Python.list()
     var pos = _mk_pos()
     while _token_kind(tokens, _pos_get(pos)) != "":
         var before = _pos_get(pos)
+        var frag = _parse_fragment_definition(tokens, pos)
+        if frag is not None:
+            _ = frags.append(frag)
+            continue
         var op = _parse_operation(tokens, pos)
         if op is not None:
             _ = ops.append(op)
         elif _pos_get(pos) == before:
             # No progress — advance to avoid an infinite loop
             _pos_set(pos, before + 1)
-    return ops
+    var doc = Python.dict()
+    _ = doc.__setitem__("operations", value=ops)
+    _ = doc.__setitem__("fragments", value=frags)
+    return doc

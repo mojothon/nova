@@ -39,7 +39,7 @@ gql.register_routes(app)          # 默认 POST /graphql
 
 - `query`（必填）：GraphQL 文档字符串。
 - `operationName`（可选）：当文档含多个操作时选择执行哪一个；缺省执行第一个操作。
-- `variables`（可选）：透传给 resolver 的变量字典（经 context 的 `variables` 键访问）。
+- `variables`（可选）：变量字典，运行时按名字替换文档里的 `$var` 引用（经 context 的 `variables` 键访问）。
 
 ```json
 {
@@ -47,6 +47,24 @@ gql.register_routes(app)          # 默认 POST /graphql
   "operationName": "B"
 }
 ```
+
+## 查询语言支持
+
+执行引擎是自研递归下降解析器，支持的文档语法：
+
+- 嵌套 selection set、字段参数（顶层与嵌套字段参数都会传给 resolver）。
+- **Variables**：`query ($id: Int) { user(id: $id) { name } }` 配合请求体里的 `variables: {"id": 5}`；缺失的变量解析为 `null`。
+- **Fragments**：具名片段（`...Frag`，`fragment Frag on Type { ... }`）与内联片段（`... on Type { ... }`）；片段可循环展开保护。内联片段的 `on Type` 类型条件当前不做类型判断，直接并入（简化）。
+- **Directives**：内置 `@skip(if: ...)` / `@include(if: ...)`，`if` 参数支持变量或字面量；作用于字段、片段展开的整组字段。
+
+```json
+{
+  "query": "query Q($id: Int!, $withName: Boolean!) { user(id: $id) { id name @include(if: $withName) } }",
+  "variables": {"id": 9, "withName": true}
+}
+```
+
+目前**不支持**：subscription 操作、自定义 directive、schema 层字段/参数的类型校验（只做名字匹配）、片段级类型条件判断。
 
 ## 响应与错误
 
