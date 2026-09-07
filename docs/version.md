@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**0.13.1**（2026-09-04）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**1.0.0**（2026-09-07）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **1.0.0** | 2026-09-07 | **首个稳定版**——0.x 阶段收口：SSE API 改名（`background_sse_stream` → `sync_sse_stream`）、WS 房间事件驱动 hub 模型（`WsRoom` over flare 0.2，旧协作 API 移除）、GraphQL 语义补齐（DataLoader / 变量 / 片段 / 校验 / 自定义 directive / subscription）、OpenAPI 生成器补全 + `/docs` 自动托管、DevTools HTML 面板、gRPC 生态回吸（`nova.grpc`）、异步 ORM 三后端统一 API（`AsyncEngine`，PG/SQLite/MySQL）；两处破坏性变更收口后 API 冻结，自此仅 MAJOR 破坏 |
 | **0.13.1** | 2026-09-04 | 分发包运行依赖补齐（bcrypt/jinja2 进 conda run-deps，修复 0.13.0 回归：干净环境内置 hash/模板能力 ModuleNotFoundError→500）+ rattler Overdepending 静态误报结论 + 文档代码块编译门禁收口；纯 PATCH 修复无破坏性变更 |
 | **0.13.0** | 2026-09-03 | ORM 按列类型读取层（`nova.orm.TypedRow[T]`：typed getter + from_row + typed_rows）、TestClient 内置 cookie 会话保持、迁移 ADD COLUMN 类型保真（B 层遗留收口）、架构债务 #4 五个最大文件拆分收官（900+ 行清零）、A 层「应用就绪」验证资产（worker 生命周期 e2e + PG/MySQL docker 冒烟）+ GPU/MAX 推理路径验证、MCP 池化代理挂起修复（flare ≥0.1.6）；纯新增 + 修复 + 治理，无破坏性变更 |
 | **0.12.0** | 2026-08-31 | 内核轨四项收官：任务执行历史持久化（`nova.tasks.history`，Redis-backed + 状态查询 API）、i18n 管线（`nova.i18n` opt-in 独立包，locale 协商 + 模板本地化）、trace 采样策略配置（`nova.observability.sampler`，对齐 OTel 三采样器）、数据库迁移工具增强（`nova.orm.migration_scripts`，autogenerate 可逆迁移 + versions 目录组织，对齐 Alembic）；纯新增无破坏性变更 |

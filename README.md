@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="#"><img src="https://img.shields.io/badge/Mojo-1.0.0%20final-FF4B4B.svg?style=flat-square&logo=mojo" alt="Mojo Version"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Version-0.13.1-blue.svg?style=flat-square" alt="Nova Version"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Version-1.0.0-blue.svg?style=flat-square" alt="Nova Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Engine-Flare-blue.svg?style=flat-square" alt="Engine"></a>
   <a href="#"><img src="https://img.shields.io/badge/Performance-118k%2B%20QPS%20(4-Worker)-brightgreen.svg?style=flat-square" alt="Performance"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square" alt="License"></a>
@@ -28,6 +28,7 @@
 - **修订号 (PATCH)**：向后兼容的缺陷修复时递增。
 - 版本号单一来源为根目录 `VERSION` 文件，`pixi.toml` 与文档同步维护。
 - 在 `1.0.0` 之前（0.x 阶段），任何 0.x.y → 0.x.z 升级都视为可包含不兼容变更的版本，但在 **同一次版本号内**（例如 0.4.0 → 0.4.1）保证不引入破坏性变更。
+- **自 1.0.0（2026-09-07）起**：不兼容变更只在 MAJOR 递增时引入，MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更（含 1.0.0 收口的最后两处）已封存于 [迁移指南](docs/migration-guide.md)。
 - 变更明细始终记录于 [CHANGELOG.md](CHANGELOG.md)，遵循 Keep a Changelog 规范。
 - 发布决策规则与端到端发布流程见 [docs/release.md](docs/release.md)。当前分发渠道：**Prefix conda channel（`mojo-force`）**——`pixi add nova -c https://prefix.dev/mojo-force` 安装，自 0.5.0 起持续分发（0.12.0 起含任务执行历史 / i18n 管线 / trace 采样 / 迁移工具增强四项内核能力；0.11.1 起含服务端会话 + H3 GIL 修复；MCP/A2A 全栈随 0.10.0 build 4 补传）。源码仓库 `mojothon/nova` 保持私有，不提供 GitHub Releases 源码分发。
 - **0.5.0（2026-08-19）**：零 SDK 的 OTLP/HTTP 导出、异步 ORM（`AsyncEngine`，asyncpg）、公开性能基准报告与贡献者治理资产（CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / issue&PR 模板）；无已知破坏性变更。
