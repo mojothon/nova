@@ -50,9 +50,9 @@
 
 **落地(2026-09-07)**:`schema.batch_loader(type, field, key_field, loader)` + 执行器层收集(`_resolve_layer_batch`,缺字段父对象收集去重 key → 一次 loader 调用 → 按 key 回填)→ 常规过滤/子选择/字段级 resolver 正交叠加;loader 抛错按整批无值(不产生执行错误),原值优先。query/mutation 生效;subscription 不重执行选择集(边界文档转正)。docs「批量装载(DataLoader,两阶段批执行)」成文;test_graphql 40→46(6 例:列表层一次调用/去重+部分覆盖/单对象/已有字段跳过/抛错缺席/缺 key 缺席),HTTP 层回归零破坏。
 
-### A-3. WebSocket 房间:协作式广播 → 事件驱动广播(依赖 flare 0.2,需协同)
+### A-3. WebSocket 房间:协作式广播 → 事件驱动广播(**✅ 已落地 2026-09-07,[Unreleased];拍板 DS-1 进 1.0**)
 
-**拍板(DS-1,2026-09-07):纳入 1.0.0 前置**——flare 0.2.0 协同进 1.0(需 flare 仓库排程),nova.ws 重写随之进 1.0;原 PLAN 边界段「维持现状、不改代码」(2026-09-04 注记)随拍板改写。实施前 flare 0.2 未发布,本节为执行方案,状态待实施。
+**拍板(DS-1,2026-09-07):纳入 1.0.0 前置**——flare 0.2.0 协同进 1.0(需 flare 仓库排程),nova.ws 重写随之进 1.0;原 PLAN 边界段「维持现状、不改代码」(2026-09-04 注记)随拍板改写。
 
 现状(证据):flare.ws 1.6 模型 = 每连接一个阻塞 handler 循环(flare/ws/server.mojo:546-570),`WsServer` 不持有任何连接注册表、无 `send_to(peer)`/广播 API、无断连回调(唯一信号是 handler 在 `recv()` 时读到 0 字节抛 `NetworkError`)、无心跳。`WsConnection` 是 Movable 非 Copyable,线程不共享。nova 的 `WsRoom`(room.mojo:141-239)以 peer 地址(ip:port)为成员键、Python dict 挂 `sys._nova_ws_rooms/_queues`、靠每个 handler 主动 `drain()` 才送达——所有限制(静默对端收不到、死连接不清理、per-process)都源自 flare 连接模型。
 
@@ -60,6 +60,10 @@
 1. flare 新增:`WsServer` 持活跃连接注册表(peer → connection handle),线程安全;`send_to(peer, frame)/broadcast(payload)`;断连回调(`on_close(peer, code)`)或每连接 `is_open()` 探针 + 可选 ping/pong 心跳线程(间隔可配);h1 阻塞模型改为每连接读循环由服务器接管(事件回调 trait,与现有 `WsHandler.on_connection` 单线程共享注册表路径对齐,flare 注释已留 room registry 位:server.mojo:477-493/622-647)。
 2. nova 侧:重写 `nova.ws.room`——成员注册表走 flare 新 API(真身份而非 ip:port 字符串),`broadcast` 直接推送(无需 drain),断连自动退房,心跳清理死连接。保留 Python dict 结构只作跨 handler 桥则无必要——直接持有连接句柄。per-process 边界维持(跨进程 fan-out 用 nova 既有跨进程事件总线或 Redis 桥,文档注明)。
 3. 版本窗口:nova pixi 依赖 `flare` 窗口收窄/升级至 0.2 系,跑全量回归(flare 破坏面由 flare 侧 CHANGELOG 迁移指南负责,nova 只吃新 API)。
+
+**落地(2026-09-07,flare 0.2.0 发布 + nova 重写)**:
+- **flare 0.2.0(2026-09-07 发布 prefix.dev mojo-force)**:`WsHub` 并发事件驱动 WS 服务器(server.mojo:823-1480,注释明标 flare 0.2)——每 peer owner 线程 + 线程安全出站队列(`WsHubCore` 注册表 register/unregister/enqueue/drain/broadcast_wire/peer_count/connection_ids),`WsHubHandler` trait(`on_open`/`on_message`/`on_close`,经 cb_lock 串行化),`WsHubRef` 跨线程 `send_text`/`send_binary`/`close_peer`/`broadcast_text`/`broadcast_binary`;`flare.ws` 顶层导出。v1 限制:无 server-driven 心跳、`close()` 不强制活跃 peer 断开(文档化,0.2.x 候选)。
+- **nova 侧**:flare 依赖窗口 `>=0.2.0,<0.3`;`nova.ws` 顶层导出 hub 四件;`WsRoom` 重写为 hub 房间——成员=hub `peer_id`(真身份,非 ip:port)、join 幂等/leave no-op/broadcast 直推(deliver-or-drop)、on_close 自动退房。**纯 Mojo**:hub 回调运行于 flare pthread,Python interop 从 Mojo pthread 调用在 Python 3.14 下崩溃(实测),故房间状态不用 `sys` dict;join/leave/broadcast 设计为回调内使用(flare 串行化回调 → 无锁),跨线程推送经线程安全 `WsHubRef`。`broadcast_to_room` 全局函数移除(纯 Mojo 无进程级状态来源)=1.0 planned breaking。docs/websockets.md 房间章重写(协作 drain → 事件驱动直推);tests/test_wsroom.mojo 重写 4/4 真连(fork-and-serve 双 peer:静默对端被直推/MEMBERCOUNT 房内人数回显/断连自动退房计数回落/房间隔离/churn 存活),零警告。
 
 改动面:flare(server.mojo/连接模块,较大)+ nova(room.mojo 重写 ~250 行)+ run_tests 新增 WS 广播回归(真连两客户端,断连清理、心跳剔除)。
 
@@ -121,7 +125,7 @@
 - **P1 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-2 GraphQL-over-SSE subscription,test_graphql_http 12→15。
 - **P2(已落地 ✅)**:A-2b DataLoader 两阶段批执行(拍板进 1.0,见 DS-2)。
 - **P3(已落地 ✅)**:A-4 异步 ORM 统一 API + SQLite/MySQL 线程池后端(拍板口径=统一 API + 池化,见 DS-3;本地实测:async sqlite 6/6、async mysql 4 例 docker 冒烟、同步 ORM 全回归零破坏)。
-- **P4(待实施,跨仓库、需 flare 0.2 协同)**:A-3 WS 房间事件驱动化(拍板纳入 1.0.0 前置,见 DS-1;flare 0.2 排程 + nova 侧重写 + 回归)。
+- **P4 ✅ 已落地**(2026-09-07):A-3 WS 房间事件驱动化(flare 0.2.0 发布 + nova pixi 窗口 `>=0.2.0,<0.3` + room.mojo 纯 Mojo hub 重写 + test_wsroom 真连 4/4,详见 A-3 落地段)。
 - **1.1 排期项**:A-6 .proto 编译器(拍板定 1.1,见 DS-2)。
 - 恒定:A-7 维持。
 
@@ -129,7 +133,7 @@
 
 ## 1.0.0 发布门
 
-1. P0-P4 全绿(拍板后范围:P0-1/P0-2/P1 已 ✅;DataLoader(P2)、async ORM(P3)已 ✅;flare 0.2 WS(P4)待实施)+ A-7 记录;.proto 编译器(A-6)按拍板排 1.1,不在 1.0 门内。
+1. P0-P4 全绿(拍板后范围:P0-1/P0-2/P1 已 ✅;DataLoader(P2)、async ORM(P3)已 ✅;flare 0.2 WS(P4)已 ✅,2026-09-07 落地)+ A-7 记录;.proto 编译器(A-6)按拍板排 1.1,不在 1.0 门内。
 2. [Unreleased] 最后一轮 planned breaking(sync_sse_stream 改名)与各 Added 一并归档为 1.0.0。
 3. 原 v1-release-readiness.md 三步收口(版本同步、迁移矩阵封 0.x、已知限制清单固化)照旧执行。
 
@@ -139,7 +143,7 @@
 - **DS-2(.proto 编译器 / DataLoader)**:拍板——**DataLoader 两阶段批执行进 1.0**(A-2b 前移,排在 async ORM 之前;与订阅执行器统一设计);**.proto 编译器 1.1**(A-6 保持 1.1,1.0 以增强文档边界 + 可复用校验件发布)。
 - **DS-3(异步 ORM SQLite 语义)**:拍板——按文档化**「统一 API + 池化」交付即为闭环**(A-4 纳入 1.0),不要求真非阻塞。
 
-执行序(拍板后):P0 OpenAPI→GraphQL 校验/条件/directive(P0-1/P0-2 ✅)→ P1 subscription ✅ → DataLoader(P2 ✅)→ async ORM(P3 ✅)→ **flare 0.2 WS(P4)→ 1.0.0 发布门**。P4 为跨仓库协同项,flare 0.2 排程后开工(截至 2026-09-07 收口)。
+执行序(拍板后):P0 OpenAPI→GraphQL 校验/条件/directive(P0-1/P0-2 ✅)→ P1 subscription ✅ → DataLoader(P2 ✅)→ async ORM(P3 ✅)→ **flare 0.2 WS(P4 ✅ 2026-09-07)→ 1.0.0 发布门**。P4 为跨仓库协同项,已于 2026-09-07(flare 0.2.0 发布当日)落地。至此 P0-P4 全绿,剩余 = 发布门三步收口([Unreleased] 的 sync_sse_stream 改名 + 各 Added 归档为 1.0.0、版本同步、迁移矩阵封 0.x、1.0 已知限制固化,见 v1-release-readiness.md)。
 
 ## 参照文件
 
