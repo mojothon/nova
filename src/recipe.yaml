@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "0.13.1"
+  version: "1.0.0"
 
 package:
   name: "nova"
-  version: 0.13.1
+  version: 1.0.0
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
@@ -22,7 +22,8 @@ source:
 
 build:
   # number 0:0.13.0(hb0f4dca_0)2026-09-03 首发、0.13.1(hb0f4dca_0)2026-09-04
-  # 首发(prefix.dev 不可覆盖,新版本号即从 number 0 起)。
+  # 首发、1.0.0(hb0f4dca_0)2026-09-07 首发(prefix.dev 不可覆盖,新版本号即从
+  # number 0 起)。
   # 0.12.0 历史:number 0 为 2026-09-01 首发;number 1 为同版本修复 rebuild——
   # Cookie 头缺失 bug(NovaRequest 只把白名单头复制进 self.headers,Cookie 特殊
   # 处理只进 _cookie_header,导致 session/i18n/CSRF 中间件 req.header("Cookie")
@@ -57,8 +58,10 @@ requirements:
     - json >= 0.1.0,<0.2
     # nova.mojoc 惰性引用 flare 顶层包:flare.mojoc 由独立发布的 flare 包提供。
     # 0.5.4 起依赖 flare.post_streaming(真流式),需要 flare >= 0.1.5;
-    # 0.13.0 起收紧到 >= 0.1.6(代理池化客户端挂起修复,见 CHANGELOG 0.13.0 Fixed)。
-    - flare >= 0.1.6,<0.2
+    # 0.13.0 收紧到 >= 0.1.6(代理池化客户端挂起修复,见 CHANGELOG 0.13.0 Fixed)。
+    # 1.0.0 收紧到 >= 0.2.0:事件驱动 WS hub(nova.ws WsRoom = hub peer 线程 +
+    # WsHubRef 线程安全推送)与 nova.grpc 窗口(flare.grpc re-export)均为 flare 0.2 API。
+    - flare >= 0.2.0,<0.3
     # 内置 nova.security.hash 的「生产」哈希路径:原生 KDF 由独立 mojo-bcrypt
     # 仓库(dev 链接 ../mojo-bcrypt,不在分发包内)提供,发布环境 hash_password
     # 走 except 回退 —— 运行时 import 纯 Python bcrypt。缺 bcrypt 时该回退再抛
