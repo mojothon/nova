@@ -16,6 +16,8 @@ from std.collections import List, Optional
 from nova.openapi.gen import (
     RouteDesc,
     SecurityScheme,
+    SchemaComponent,
+    schema_component,
     struct_json_schema,
     emit_openapi_json,
 )
@@ -278,6 +280,9 @@ def main() raises:
     tests.append("test_struct_json_schema_reflection")
     tests.append("test_response_schema_binding")
     tests.append("test_request_schema_override")
+    tests.append("test_nested_struct_refs")
+    tests.append("test_schema_components_emit")
+    tests.append("test_missing_component_rejected")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -315,6 +320,12 @@ def main() raises:
                 test_response_schema_binding()
             elif name == "test_request_schema_override":
                 test_request_schema_override()
+            elif name == "test_nested_struct_refs":
+                test_nested_struct_refs()
+            elif name == "test_schema_components_emit":
+                test_schema_components_emit()
+            elif name == "test_missing_component_rejected":
+                test_missing_component_rejected()
             passed += 1
             print("  PASS " + name)
         except e:
@@ -478,3 +489,70 @@ def test_request_schema_override() raises:
     var json_str = emit_openapi_json(routes^, "API", "1.0.0")
     assert_true('"requestBody"' in json_str, "requestBody present")
     assert_true('"name"' in json_str, "override schema field present")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 17: nested List[struct] → $ref + components/schemas validation
+# ═══════════════════════════════════════════════════════════════════
+
+struct NestedItem(Movable):
+    var id: Int
+    var label: String
+
+    def __init__(out self, id: Int):
+        self.id = id
+        self.label = ""
+
+
+struct WithNested(Movable):
+    var name: String
+    var items: List[NestedItem]
+
+    def __init__(out self, name: String):
+        self.name = name
+        self.items = List[NestedItem]()
+
+
+def test_nested_struct_refs() raises:
+    var schema = struct_json_schema[WithNested]()
+    assert_true(
+        '"$ref":"#/components/schemas/NestedItem"' in schema,
+        "nested List[struct] items reference a component",
+    )
+    assert_false(
+        '"items":{}' in schema,
+        "no silent empty items object for nested structs",
+    )
+    assert_true('"type":"array"' in schema, "list still maps to array")
+
+
+def test_schema_components_emit() raises:
+    var routes = List[RouteDesc]()
+    var get = RouteDesc.new("get", "/things", "list things", "things")
+    get.set_response_schema(struct_json_schema[WithNested]())
+    routes.append(get^)
+    var comps = List[SchemaComponent]()
+    comps.append(schema_component[NestedItem]())
+    var json_str = emit_openapi_json(
+        routes^, "API", "1.0.0",
+        component_schemas=Optional(comps^),
+    )
+    assert_true('"schemas"' in json_str, "components/schemas present")
+    assert_true('"NestedItem"' in json_str, "component emitted")
+    assert_true('"label"' in json_str, "component schema carries fields")
+
+
+def test_missing_component_rejected() raises:
+    var routes = List[RouteDesc]()
+    var get = RouteDesc.new("get", "/things", "list things", "things")
+    get.set_response_schema(struct_json_schema[WithNested]())
+    routes.append(get^)
+    var raised = False
+    try:
+        _ = emit_openapi_json(routes^, "API", "1.0.0")
+    except:
+        raised = True
+    assert_true(
+        raised,
+        "dangling component $ref must raise, not silently emit {}",
+    )

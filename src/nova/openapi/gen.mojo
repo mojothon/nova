@@ -5,6 +5,15 @@ at runtime from ``RouteDesc`` values — each one carries method, path
 template, summary, and an optional list of ``FieldConfig`` for the
 request body JSON Schema.
 
+Nested structs inside auto-derived schemas (``List[blog.Item]``,
+``Optional[blog.Address]``) are referenced with ``$ref`` →
+``#/components/schemas/<short-name>`` rather than inlined — Mojo's
+compile-time reflection cannot destructure a nested struct out of its
+enclosing type, so the shape resolves through a registered component
+(ring-safe).  Register components on the emit call (see
+:func:`schema_component` / ``component_schemas``); references that do
+not resolve are rejected loudly instead of silently becoming ``{}``.
+
 The emitter produces deterministic JSON suitable for Swagger UI.
 
 Added in v0.4: :func:`emit_openapi_from_router` auto-derives routes
@@ -153,6 +162,122 @@ struct RouteDesc(Movable):
         self.has_request_body = True
 
 
+# ── Schema components & reference validation ──────────────────────
+
+
+struct SchemaComponent(Movable, Copyable):
+    """A named JSON-Schema component emitted under ``components/schemas``.
+
+    Auto-derived schemas reference nested structs by ``$ref`` instead
+    of inlining them (see :func:`struct_json_schema`); each referenced
+    name must be registered as a component on the emit call or the
+    emitter raises.  :func:`schema_component` builds an entry from a
+    struct in one call.
+
+    Fields:
+        name: Key in ``components/schemas``.  :func:`schema_component`
+            derives it automatically as the short (last dot-separated
+            segment) struct name — the same key ``struct_json_schema``
+            uses in its ``$ref`` targets.
+        schema: JSON-Schema object fragment for the component (e.g. the
+            output of :func:`struct_json_schema`).
+    """
+
+    var name: String
+    var schema: String
+
+    def __init__(out self, name: String, schema: String):
+        self.name = name
+        self.schema = schema
+
+
+def schema_component[T: Movable]() raises -> SchemaComponent:
+    """Build a ``components/schemas`` entry from struct *T* in one call.
+
+    The component name is the short struct name (``blog.Item`` →
+    ``"Item"``) — the exact key :func:`struct_json_schema` emits in
+    ``$ref`` targets for nested structs, so registering the component
+    satisfies the reference.  Example::
+
+        var comps = List[SchemaComponent]()
+        comps.append(schema_component[Item]())
+        var spec = emit_openapi_json(routes^, "API", "1.0.0",
+                                     component_schemas=Optional(comps^))
+    """
+    return SchemaComponent(
+        _short_name(String(reflect[T].name())), struct_json_schema[T]()
+    )
+
+
+def _short_name(qualified: String) -> String:
+    """Last dot-separated segment of a reflected type name.
+
+    ``"blog.Item"`` → ``"Item"``; input returned unchanged when the
+    name carries no dot.
+    """
+    var r = _char_rindex(qualified, ord("."))
+    if r < 0:
+        return String(qualified)
+    return String(qualified[byte=r + 1: qualified.byte_length()])
+
+
+def _char_rindex(hay: String, ch: Int) -> Int:
+    """Byte index of the last occurrence of byte ``ch``; ``-1`` if absent."""
+    var p = hay.unsafe_ptr()
+    var i = hay.byte_length() - 1
+    while i >= 0:
+        if Int(p.unsafe_offset(i)[]) == ch:
+            return i
+        i -= 1
+    return -1
+
+
+def _ref_targets(text: String) raises -> List[String]:
+    """Collect every ``"$ref":"#/components/schemas/<name>"`` name.
+
+    Scans the raw fragment byte-wise for the exact reference prefix and
+    returns each referenced short name in document order.
+    """
+    var out = List[String]()
+    var prefix = '"$ref":"#/components/schemas/'
+    var pn = prefix.byte_length()
+    var pp = prefix.unsafe_ptr()
+    var tp = text.unsafe_ptr()
+    var n = text.byte_length()
+    var i = 0
+    while i + pn <= n:
+        var matched = True
+        for j in range(pn):
+            if Int(tp.unsafe_offset(i + j)[]) != Int(pp.unsafe_offset(j)[]):
+                matched = False
+                break
+        if matched:
+            var end = i + pn
+            var start_name = end
+            while end < n and Int(tp.unsafe_offset(end)[]) != ord('"'):
+                end += 1
+            if end > start_name:
+                out.append(String(text[byte=start_name:end]))
+            i = end
+        else:
+            i += 1
+    return out^
+
+
+def _append_unique_refs(text: String, mut dst: List[String]) raises:
+    """Append each distinct ``$ref`` target from *text* to *dst*."""
+    var refs = _ref_targets(text)
+    for i in range(len(refs)):
+        var r = refs[i]
+        var dup = False
+        for j in range(len(dst)):
+            if dst[j] == r:
+                dup = True
+                break
+        if not dup:
+            dst.append(r^)
+
+
 # ── JSON helpers ──────────────────────────────────────────────────
 
 
@@ -230,6 +355,7 @@ def emit_openapi_json(
     description: String = "",
     server_url: String = "",
     extra_schemes: Optional[List[SecurityScheme]] = None,
+    component_schemas: Optional[List[SchemaComponent]] = None,
 ) raises -> String:
     """Generate a complete OpenAPI 3.0 JSON document.
 
@@ -244,10 +370,57 @@ def emit_openapi_json(
             ``components/securitySchemes`` (the built-in ``bearerAuth``
             is always present).  Per-route usage is expressed with
             :meth:`RouteDesc.auth`.
+        component_schemas: Named schemas to emit under
+            ``components/schemas``.  Auto-derived schemas reference
+            nested structs by ``$ref`` (see :func:`struct_json_schema`);
+            every referenced name must be registered here or the emitter
+            raises instead of emitting a broken document.
+            :func:`schema_component` builds one entry from a struct.
 
     Returns:
         Deterministic OpenAPI 3.0 JSON as a ``String``.
     """
+    # Validate schema-component references before assembling output so a
+    # dangling ``$ref`` fails loudly (never a silent ``{}`` item).
+    var comp_names = List[String]()
+    var comp_texts = List[String]()
+    if component_schemas:
+        var n_comps = len(component_schemas.value())
+        for ci in range(n_comps):
+            var cname = component_schemas.value()[ci].name
+            if cname.byte_length() == 0:
+                raise Error("schema component name must not be empty")
+            for j in range(len(comp_names)):
+                if comp_names[j] == cname:
+                    raise Error(
+                        "duplicate schema component name '" + cname + "'"
+                    )
+            comp_names.append(cname^)
+            var cschema = component_schemas.value()[ci].schema
+            comp_texts.append(cschema^)
+    var seen_refs = List[String]()
+    for i in range(len(routes)):
+        if routes[i].response_schema.byte_length() > 0:
+            _append_unique_refs(routes[i].response_schema, seen_refs)
+        if routes[i].request_schema_override.byte_length() > 0:
+            _append_unique_refs(routes[i].request_schema_override, seen_refs)
+    for i in range(len(comp_texts)):
+        _append_unique_refs(comp_texts[i], seen_refs)
+    for i in range(len(seen_refs)):
+        var ref_name = seen_refs[i]
+        var found = False
+        for j in range(len(comp_names)):
+            if comp_names[j] == ref_name:
+                found = True
+                break
+        if not found:
+            raise Error(
+                "OpenAPI schema references '#/components/schemas/"
+                + ref_name
+                + "' but no component with that name is registered; "
+                + "pass component_schemas=[schema_component[T]()] "
+                + "to emit_openapi_json / emit_openapi_from_router"
+            )
     var out = String("{")
     out += _js("openapi") + ":" + _js("3.0.3")
     # -- info --
@@ -281,7 +454,17 @@ def emit_openapi_json(
         var extras_count = len(extra_schemes.value())
         for si in range(extras_count):
             out += "," + _emit_scheme_def(extra_schemes.value()[si].copy())
-    out += "}}"
+    out += "}"
+    if component_schemas:
+        if len(component_schemas.value()) > 0:
+            out += "," + _js("schemas") + ":{"
+            var n_comps = len(component_schemas.value())
+            for si in range(n_comps):
+                if si > 0:
+                    out += ","
+                out += _js(component_schemas.value()[si].name)
+                out += ":" + component_schemas.value()[si].schema
+            out += "}"
     out += "}"
     out += "}"
     return out^
@@ -590,6 +773,7 @@ def emit_openapi_from_router(
     description: String = "",
     server_url: String = "",
     extra_schemes: Optional[List[SecurityScheme]] = None,
+    component_schemas: Optional[List[SchemaComponent]] = None,
 ) raises -> String:
     """Generate a complete OpenAPI 3.0 JSON document from a ``Router``.
 
@@ -606,12 +790,17 @@ def emit_openapi_from_router(
             keeps the default ``http://127.0.0.1:8080``.
         extra_schemes: Additional ``components/securitySchemes``
             declarations besides the built-in ``bearerAuth``.
+        component_schemas: Named schemas for ``components/schemas``
+            (see :func:`emit_openapi_json`).
 
     Returns:
         Deterministic OpenAPI 3.0 JSON as ``String``.
     """
     var descs = auto_route_descs(router)
-    return emit_openapi_json(descs^, title, version, description, server_url, extra_schemes)
+    return emit_openapi_json(
+        descs^, title, version, description, server_url, extra_schemes,
+        component_schemas,
+    )
 
 
 def _path_tag(path: String) -> String:
@@ -659,13 +848,18 @@ def struct_json_schema[T: Movable]() raises -> String:
     ``properties`` entry, mapped from its Mojo type — ``Bool`` →
     boolean, ``Int``/``Int64``/… → integer, ``Float32``/``Float64`` →
     number, ``String`` → string, ``List[X]`` → array (the item type is
-    mapped when *X* is a scalar, otherwise the item schema is ``{}``),
-    and ``Optional[X]`` → *X* (field left out of ``required``).
+    mapped by the same rules), and ``Optional[X]`` → *X* (field left
+    out of ``required``).
 
-    Compile-time limits of Mojo reflection (documented honestly):
-    custom nested structs map to the ``{}`` placeholder — the generator
-    cannot reflect a nested struct's own fields — and unknown scalar
-    types fall back to ``string``.  Override any entry by attaching a
+    Custom nested structs (module-qualified names such as
+    ``blog.Item``) map to a ``$ref`` of ``#/components/schemas/<short
+    name>`` instead of an empty object — JSON Schema resolves the
+    shape through a registered component, which keeps the reference
+    ring-safe.  Register the components on the emit call (see
+    :func:`schema_component` and the ``component_schemas`` parameter of
+    :func:`emit_openapi_json`); a dangling reference is rejected at
+    emit time rather than silently degrading.  Unknown scalar types
+    fall back to ``string``.  Override any entry by attaching a
     hand-written fragment with :meth:`RouteDesc.set_request_schema` /
     :meth:`RouteDesc.set_response_schema` instead.
 
@@ -724,8 +918,13 @@ def _prop_for_field[F: AnyType](nm: String) raises -> Tuple[String, Bool, String
 def _json_type_of(t: String) -> String:
     """Map a reflected type name to a JSON Schema fragment.
 
-    Best-effort by name heuristics (see :func:`struct_json_schema` for
-    the documented boundary); returns ``string`` for unknown scalars.
+    Scalar heuristics cover ``Bool``/``String``/ints/``SIMD``/floats;
+    ``List[X]`` maps to an array whose items follow the same rules.
+    Module-qualified names (custom structs such as ``tutorial.User``)
+    map to a ``$ref`` of ``#/components/schemas/<short-name>`` — emit
+    with a registered component (see :func:`schema_component`); a
+    dangling reference is rejected at emit time instead of silently
+    degrading to ``{}``.
     """
     if t == "Bool":
         return "{" + _js("type") + ":" + _js("boolean") + "}"
@@ -733,25 +932,26 @@ def _json_type_of(t: String) -> String:
         return "{" + _js("type") + ":" + _js("string") + "}"
     var li = _sub_index(t, "List[")
     if li >= 0:
-        var items = "{}"
         var close = _char_index(t, ord("]"), li + 5)
         if close > li + 5:
             var inner = String(t[byte=li + 5: close])
-            var mapped = _json_type_of(inner)
-            if mapped != "{}":
-                items = mapped
-        return (
-            "{" + _js("type") + ":" + _js("array")
-            + "," + _js("items") + ":" + items + "}"
-        )
+            return (
+                "{" + _js("type") + ":" + _js("array")
+                + "," + _js("items") + ":" + _json_type_of(inner) + "}"
+            )
+        return "{" + _js("type") + ":" + _js("array") + "}"
     if _sub_index(t, "SIMD[DType.float") >= 0:
         return "{" + _js("type") + ":" + _js("number") + "}"
     if _sub_index(t, "SIMD[DType.") >= 0:
         return "{" + _js("type") + ":" + _js("integer") + "}"
-    # Module-qualified names (e.g. "tutorial.User") are custom structs:
-    # the generator cannot reflect their inner fields — unknown shape.
+    # Module-qualified names (e.g. "blog.Item") are custom structs:
+    # JSON Schema resolves their shape via $ref to a registered
+    # component (ring-safe; dangling refs rejected at emit time).
     if _sub_index(t, ".") >= 0:
-        return "{}"
+        return (
+            "{" + _js("$ref") + ":" + _js("#/components/schemas/"
+            + _short_name(t)) + "}"
+        )
     return "{" + _js("type") + ":" + _js("string") + "}"
 
 

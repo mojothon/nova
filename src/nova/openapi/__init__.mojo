@@ -41,6 +41,8 @@ from nova.openapi.gen import (
     emit_openapi_json,
     RouteDesc,
     SecurityScheme,
+    SchemaComponent,
+    schema_component,
     auto_route_descs,
     emit_openapi_from_router,
     struct_json_schema,
