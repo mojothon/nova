@@ -7,7 +7,7 @@ Adds:
 - ``SseHelper`` — convenience static constructor for Nova handler patterns.
 - ``nova_sse_stream()`` — synchronous producer pattern (bounded streams).
 - ``sync_sse_stream()`` — synchronous producer with content-type control.
-  (Renamed from ``background_sse_stream`` in 0.14.0 — the old name claimed
+  (Renamed from ``background_sse_stream`` in 1.0.0 — the old name claimed
   a background thread it never started; the genuine background path lives
   in ``nova.http.streaming.background_stream_response``.)
 - ``StreamingResponse`` — struct with builder methods for content-type
@@ -204,7 +204,7 @@ def sync_sse_stream(
     best for bounded streams with a fixed number of events.  It is the
     content-type-controllable counterpart of :func:`nova_sse_stream`.
 
-    Renamed from ``background_sse_stream`` in 0.14.0: the old name
+    Renamed from ``background_sse_stream`` in 1.0.0: the old name
     implied a background thread that this helper never started.  For a
     genuine background stream (the handler returns while a Python
     producer thread keeps filling the response), use

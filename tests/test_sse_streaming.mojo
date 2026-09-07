@@ -5,7 +5,7 @@ NOTE (2026-08-18): the compositor closures (``sync_sse_stream`` /
 ``def(...) raises thin -> ...`` parameters, so module-level functions now
 convert directly and are unit tested here.
 NOTE (2026-09-04): ``background_sse_stream`` was renamed
-``sync_sse_stream`` (0.14.0) — it never ran a background thread.
+``sync_sse_stream`` (1.0.0) — it never ran a background thread.
 
 Remaining limitation:
 - ``nova_sse_stream`` needs a ``NovaRequest``, which requires a

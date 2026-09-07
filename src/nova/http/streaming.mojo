@@ -23,7 +23,7 @@ adds:
   iterables and background producers.
 
 The ``sync_sse_stream`` helper in ``nova.http.sse`` (renamed from
-``background_sse_stream`` in 0.14.0) runs its producer synchronously;
+``background_sse_stream`` in 1.0.0) runs its producer synchronously;
 this module's ``background_stream_response`` is the true background
 path.
 
