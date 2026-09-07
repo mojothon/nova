@@ -22,6 +22,8 @@
 
 - **DevTools HTML 调试面板(原“纯 JSON API 无可视化”欠账,`nova.devtools`)**：`register_routes()` 现同时挂载 `GET /__nova__/`——自包含单页面板(内联 CSS/JS,无 CDN 依赖,离线/内网可用),浏览器直连五个 JSON 端点渲染:顶部计数卡(routes / requests / orm / timelines)+ ORM profiling 状态徽章,Requests / Routes / ORM Queries / Middleware 四表,默认 2s 自动轮询(可关)。安全:响应带受限 `Content-Security-Policy`(仅同源 fetch 与内联 script/style),且全部渲染值(请求 path / SQL / params 等应用日志可控内容)前端 HTML 转义——未转义即存储型 XSS 汇点,文档注明 `/__nova__/*` 为调试端点、生产应确保不可达。实现:新 `nova.devtools.panel` 子模块(纯静态文档 handler,单向被 `types` 依赖),数据面零改动。
 
+- **gRPC 生态边界回吸(`nova.grpc`,PLAN §三 2026-09-07)**：Flare 完整 gRPC 栈(unary/四流式/LPM framing/proto3 wire codec/metadata/status/interceptor/`grpc.health.v1.Health`/`grpc.reflection.v1alpha`)原为生态侧——`src/nova` 无 grpc 模块、无文档,应用要用 gRPC 得自包一层 `flare.grpc`。现以 `nova.grpc` 窗口收回(窗口规则同 `nova.http`:应用不再直接 import `flare.*`;`flare.grpc` 全公开面 re-export)。窗口固定多方法/多服务组合的官方姿势:单个 `GrpcService` handler 按 `ctx.path` 分派,服务 = 组合 handler struct 的 Copyable 字段(业务与标准服务同权,`HealthService` 等直接作字段挂同端口),未知方法自返 UNIMPLEMENTED。无 `.proto` 编译器——protobuf 消息以手写 wire codec(`ProtoWriter`/`ProtoReader`,低层恒写、默认值省略策略自管,约定同 `flare.grpc.health`)表达。`docs/grpc.md` 成文 + mkdocs nav「高级功能」。
+
 ### Changed
 
 - **H2 端到端回归补网**：`h2` 入 pixi 开发依赖(`tests/run_tests.sh` section 53 的 `import h2` 门禁从 SKIP 转实跑;本地实测 25/25)。真实 h2 客户端下 chunked/SSE 在 H2 通道发出多 DATA 帧并正确结束——PLAN #15 原「单缓冲 DATA 帧」注记为不实假设,已修正。H2 传输本体在 Flare 层,Nova 无传输改动。
@@ -29,6 +31,8 @@
 ### Tests
 
 - `tests/test_graphql.mojo` 25→30(variables 到 resolver/@skip 丢弃/@include 保留/具名+内联 fragment/fragment 级 directive/嵌套 args 到 type resolver);`tests/test_graphql_http.mojo` 9→10(POST variables+fragment+directive 端到端)。
+
+- `tests/grpc_echo_server.mojo` + `tests/test_grpc.mojo`(run_tests.sh §79):gRPC 栈的首个真实回归网(此前 Flare gRPC 生态零使用、零测试)——组合 handler(应用 Echo RPC + 标准 `grpc.health.v1.Health`)以单个 `GrpcService` 挂载,真实 h2c 环回客户端断言 unary 往返(message+int64)/trailer metadata/initial→trailing 透传/健康检查 SERVING·SERVICE_UNKNOWN/未知方法 UNIMPLEMENTED(本地实测 7/7,零警告)。
 
 ## [0.13.1] - 2026-09-04 — 分发包运行依赖补齐 + 文档代码块门禁收口
 

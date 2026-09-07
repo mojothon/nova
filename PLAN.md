@@ -238,7 +238,7 @@ DevTools 是纯 JSON API(设计如此),没有内建 HTML 调试面板,也没有�
 
 三、生态边界(有意移出内核,不是 bug,但要心里有数)
 
-OAuth2 服务端已外置 nova_oauth,多租户只留扩展点 + nova_starter 参考模式,gRPC 没有框架级 API——Flare 底层有完整栈,但 src/nova 下无 grpc 模块、无文档,想从 nova 用 gRPC 得自己包一层;WASM 因 Mojo 官方无 target 已正式关闭。这些"缺"是定位选择,回吸与否取决于叙事需要。
+OAuth2 服务端已外置 nova_oauth,多租户只留扩展点 + nova_starter 参考模式;WASM 因 Mojo 官方无 target 已正式关闭。gRPC 原缺框架级 API,已于 **2026-09-07 回吸**:`src/nova/grpc/__init__.mojo` 以单一窗口收回 `flare.grpc` 全公开面(窗口规则同 `nova.http`,应用不再直接 import flare.*),并固定多方法/多服务组合姿势(单 `GrpcService` handler 按 ctx.path 分派,服务=组合 struct 字段,health/reflection 与业务服务同权挂同端口,未知方法 UNIMPLEMENTED);无 .proto 编译器,消息用手写 wire codec 表达。落地:`docs/grpc.md` + mkdocs nav;首个真实回归网(Flare gRPC 生态此前零使用零测试)——`tests/grpc_echo_server.mojo`(组合 Echo+Health)+ `tests/test_grpc.mojo`(真实 h2c 环回 7/7)由 run_tests.sh §79 编排。CHANGELOG [Unreleased] Added/Tests 成文。
 
 四、治理与验证欠账
 
