@@ -198,9 +198,9 @@ def _sdk_version() -> String:
         var v = String(raw.strip())
         if v.byte_length() > 0:
             return v
-        return "0.8.0"
+        return "1.0.0"
     except:
-        return "0.8.0"
+        return "1.0.0"
 
 
 def _snapshot_spans() raises -> PythonObject:
