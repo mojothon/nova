@@ -67,6 +67,8 @@
 
 ### A-4. 异步 ORM 扩展 SQLite / MySQL
 
+**✅ 已落地(2026-09-07,P3)**——按拍板 DS-3「统一 API + 池化即闭环」交付:`AsyncEngine.connect(url)` 由 URL scheme 分发三后端(`postgresql://` → asyncpg 事件循环线程 + asyncpg 原生池,原路径零变化;`sqlite:///file.db` → stdlib sqlite3 于后台线程池,连接按工作线程独占、`?` 占位符原样、`:memory:` 显式拒绝;`mysql://` → mysql.connector 于同款线程池,连接按线程独占、每连接会话 ANSI_QUOTES、`?`→`%s`)。方言差异引擎内部消化:`comptime_mysql_column_defs[T]` 按后端生成 DDL 列定义(MySQL:id `BIGINT NOT NULL AUTO_INCREMENT` + 尾部 `PRIMARY KEY`,余列复用 PG 类型映射);MySQL 无 RETURNING → `async_save`/`async_delete_by_id` 在同连接经 `SELECT LAST_INSERT_ID()`/驱动受影响行数取值(单工作单元,避免两次调用落在不同工作线程读到错 id)。测试:新增 `tests/test_async_orm_sqlite.mojo`(run_tests.sh §80,本机零外部依赖常跑)6 例 + `tests/test_async_orm_mysql.mojo`(db_smoke.sh 第 3 步,docker MySQL8)4 例;PG 由既有 `test_async_orm.mojo` 回归,同步 ORM 全回归零破坏。docs/orm.md「异步 ORM」章重写为三后端矩阵 + 诚实语义(async_exec 返回值后端惯例 / 非真非阻塞 / `:memory:` 限制)。本节原方案保留为设计记录。
+
 **拍板(DS-3,2026-09-07):统一 API + 池化即闭环**——接受「文档化统一 `async_*` 面 + 连接池/后台线程收益」为 1.0 交付语义(非真非阻塞),SQLite/MySQL 纳入 1.0 扩展(排在 DataLoader 之后)。
 
 现状(证据):`AsyncEngine`(async_engine.mojo:206-446)仅 PG(asyncpg),自述"each async_* call blocks the caller… benefit is at the pool layer"(async_engine.mojo:41-45)——即 API 是同步阻塞调用、价值在连接池/事务内多语句,不是非阻塞。驱动矩阵:`SQLiteDriver`/`SQLiteFFIDriver`(nova.orm.sqlite / sqlite_ffi)、`PostgresDriver`、`MySQLDriver`(nova.orm.mysql)、`ConnectionPool`(nova.orm.pool)。
@@ -118,7 +120,7 @@
 - **P0-2 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-1 GraphQL 校验/片段条件/自定义 directive,test_graphql 40/40。
 - **P1 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-2 GraphQL-over-SSE subscription,test_graphql_http 12→15。
 - **P2(已落地 ✅)**:A-2b DataLoader 两阶段批执行(拍板进 1.0,见 DS-2)。
-- **P3(待实施)**:A-4 异步 ORM SQLite/MySQL(拍板口径=统一 API + 池化,见 DS-3)。
+- **P3(已落地 ✅)**:A-4 异步 ORM 统一 API + SQLite/MySQL 线程池后端(拍板口径=统一 API + 池化,见 DS-3;本地实测:async sqlite 6/6、async mysql 4 例 docker 冒烟、同步 ORM 全回归零破坏)。
 - **P4(待实施,跨仓库、需 flare 0.2 协同)**:A-3 WS 房间事件驱动化(拍板纳入 1.0.0 前置,见 DS-1;flare 0.2 排程 + nova 侧重写 + 回归)。
 - **1.1 排期项**:A-6 .proto 编译器(拍板定 1.1,见 DS-2)。
 - 恒定:A-7 维持。
@@ -127,7 +129,7 @@
 
 ## 1.0.0 发布门
 
-1. P0-P4 全绿(拍板后范围:P0-1/P0-2/P1 已 ✅;DataLoader、async ORM、flare 0.2 WS 待实施)+ A-7 记录;.proto 编译器(A-6)按拍板排 1.1,不在 1.0 门内。
+1. P0-P4 全绿(拍板后范围:P0-1/P0-2/P1 已 ✅;DataLoader(P2)、async ORM(P3)已 ✅;flare 0.2 WS(P4)待实施)+ A-7 记录;.proto 编译器(A-6)按拍板排 1.1,不在 1.0 门内。
 2. [Unreleased] 最后一轮 planned breaking(sync_sse_stream 改名)与各 Added 一并归档为 1.0.0。
 3. 原 v1-release-readiness.md 三步收口(版本同步、迁移矩阵封 0.x、已知限制清单固化)照旧执行。
 
@@ -137,7 +139,7 @@
 - **DS-2(.proto 编译器 / DataLoader)**:拍板——**DataLoader 两阶段批执行进 1.0**(A-2b 前移,排在 async ORM 之前;与订阅执行器统一设计);**.proto 编译器 1.1**(A-6 保持 1.1,1.0 以增强文档边界 + 可复用校验件发布)。
 - **DS-3(异步 ORM SQLite 语义)**:拍板——按文档化**「统一 API + 池化」交付即为闭环**(A-4 纳入 1.0),不要求真非阻塞。
 
-执行序(拍板后):P0 OpenAPI→GraphQL 校验/条件/directive(P0-1/P0-2 ✅)→ P1 subscription ✅ → **DataLoader → async ORM → flare 0.2 WS → 1.0.0 发布门**。DataLoader/async ORM/flare WS 尚未开工(截至 2026-09-07 收口)。
+执行序(拍板后):P0 OpenAPI→GraphQL 校验/条件/directive(P0-1/P0-2 ✅)→ P1 subscription ✅ → DataLoader(P2 ✅)→ async ORM(P3 ✅)→ **flare 0.2 WS(P4)→ 1.0.0 发布门**。P4 为跨仓库协同项,flare 0.2 排程后开工(截至 2026-09-07 收口)。
 
 ## 参照文件
 

@@ -39,7 +39,7 @@
 - 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie**（基于内存池的基数树），支持动态路径参数、路由组（`RouterGroup`）、版本化路由（`VersionedGroup`），$O(K)$ 级极速匹配。
 - 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression` 中间件，支持上下文状态传递与自定义中间件。
 - 🌐 **HTTP/1.1 + HTTP/2 + HTTP/3 + TLS + 流式 (Protocol)**: 基于 Flare sans-I/O 的 HTTP/2（ALPN h2）与 HTTP/3（QUIC, `run(http3=True)`,后台线程共享同一 app handler）,TLS 阻塞握手、HTTP/1.1 keep-alive、SSE / NDJSON / 流式响应与后台任务。
-- 🗄️ **ORM 全家桶 (Data Layer)**: 同步 ORM 支持 SQLite / PostgreSQL / MySQL，含连接池、关系、Migration v2；**异步 ORM**（`AsyncEngine`，asyncpg 驱动 + 专用事件循环线程）解除高并发下同步 ORM 阻塞事件循环的问题。另有 `ETag/304` 与 `ResponseCache` 缓存层，支持 **Redis 分布式后端**（`CacheMiddleware.redis()`，跨 worker/跨进程共享缓存）。
+- 🗄️ **ORM 全家桶 (Data Layer)**: 同步 ORM 支持 SQLite / PostgreSQL / MySQL，含连接池、关系、Migration v2；**异步 ORM**（`AsyncEngine` 统一 API + 三后端：PostgreSQL=asyncpg 事件循环池、SQLite/MySQL=后台线程池）解除高并发下同步 ORM 阻塞事件循环的问题。另有 `ETag/304` 与 `ResponseCache` 缓存层，支持 **Redis 分布式后端**（`CacheMiddleware.redis()`，跨 worker/跨进程共享缓存）。
 - 📈 **可观测性 (Observability)**: metrics / health（liveness + readiness）/ 结构化日志轮转 / W3C 分布式追踪，以及 **零 SDK 的 OTLP/HTTP 导出**（对接 OpenTelemetry Collector / Grafana Tempo / Jaeger）。
 - 🛡️ **安全套件 (Security)**: JWT、bcrypt 风格哈希、CSRF、Security Headers、请求校验（Schema → 422）、API 版本化。
 - 🤖 **AI Agent 栈 (AI Stack)**: MCP Server/Client（tools / resources / prompts 全量）、A2A（Agent Card / Task / 持久化）、LLM 多厂商 Provider（OpenAI / Anthropic 零 SDK 原生客户端 + Fallback + CostLedger）、ReAct Agent 编排 / HITL / SSE / 多智能体（`MultiAgentOrchestrator`）。
@@ -137,7 +137,7 @@ Latency      3.83ms   (97.30% < 84.71ms)
 | **底层运行时** | Flare (epoll/kqueue) | Uvicorn / asyncio |
 | **路由算法** | Arena Segment Trie | 正则表达式匹配 |
 | **类型系统** | 严格编译期检查 | 运行时 Pydantic 校验 |
-| **数据库集成** | 原生 ORM（同步 + 异步 asyncpg） | SQLAlchemy / asyncpg |
+| **数据库集成** | 原生 ORM（同步 + 异步 AsyncEngine：PG/SQLite/MySQL 三后端） | SQLAlchemy / asyncpg |
 | **AI 生态** | 内置 MCP / A2A / LLM / Agent | 需自行组装 |
 
 ## 🚀 快速开始 (Quick Start)

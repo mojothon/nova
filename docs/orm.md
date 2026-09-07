@@ -100,26 +100,33 @@ var users = session.find_all(User)
 
 ## 异步 ORM（AsyncEngine）
 
-`AsyncEngine` 基于 Python `asyncpg` 在独立后台 asyncio 事件循环上运行，
-为 PostgreSQL 提供异步路径：连接池由 asyncpg 原生管理（单事件循环复用
-连接、不占每连接一线程），SQL 生成复用 `NovaModel` 反射，`?` 占位符
-自动转换为 asyncpg 的 `$1 $2 ...` 编号。API 形态与 `Engine` 平行，
-带 `async_` 前缀。
+`AsyncEngine` 是一个类、三个后端，由 `AsyncEngine.connect(url)` 的 URL
+scheme 选择，统一提供带 `async_` 前缀、与 `Engine` 平行的 API：
+
+| 后端 | URL | 运行时 |
+|------|-----|--------|
+| PostgreSQL | `postgresql://user:pass@host:5432/db` | Python `asyncpg` 于独立后台 asyncio 事件循环线程，asyncpg 原生连接池（单事件循环复用连接、不占每连接一线程），`?` 占位符自动转 `$1 $2 ...` |
+| SQLite | `sqlite:///path/to/file.db` | Python `sqlite3`（标准库）于后台线程池，连接按工作线程独占，无跨线程共享 |
+| MySQL | `mysql://user:pass@host:3306/db` | Python `mysql.connector`（同步驱动）于同款线程池，连接按线程独占，会话启用 ANSI_QUOTES 以支持 nova 全库统一的双引号标识符 |
+
+SQL 生成统一复用 `NovaModel` 反射；`?` 占位符在任意后端都可用，由后端
+翻译成本地惯例（`$1`/`?`/`%s`）。方言差异在引擎内部消化：DDL 列定义
+按后端生成（PostgreSQL identity / SQLite AUTOINCREMENT / MySQL
+AUTO_INCREMENT + PRIMARY KEY）；`async_save` 的返回值在 PostgreSQL 与
+SQLite 经 `INSERT ... RETURNING` 取回，MySQL 无 `RETURNING`，改为在
+同一连接上 `SELECT LAST_INSERT_ID()`；`async_delete_by_id` 同理。
 
 ```mojo
 from nova.orm import AsyncEngine
 
-# 连接（asyncpg DSN，支持 unix socket peer auth）
-var engine = AsyncEngine.connect(
-    "postgresql://user:pass@host:5432/mydb",
-    min_size=2, max_size=10,
-)
+# 连接（SQLite 无需任何外部驱动）
+var engine = AsyncEngine.connect("sqlite:///app.db")
 
-# 建表 + CRUD
-engine.create_all[User]()
+# 建表 + CRUD（async_create_all[User, Post]() 亦可用）
+engine.async_create_table[User]()
 var uid = engine.async_save[User](user)
-var rows = engine.async_find_all[User]()
-var one = engine.async_find_by_id[User](uid)
+var rows = engine.async_find_all[User]()        # list[tuple]
+var one = engine.async_find_by_id[User](uid)    # tuple 或 None
 engine.async_delete_by_id[User](uid)
 var n = engine.async_count[User]()
 
@@ -135,8 +142,23 @@ engine.async_transaction(stmts)
 engine.close()
 ```
 
-依赖：`pip install asyncpg`（非 pixi 依赖）。CI 在 asyncpg 缺失或无
-PostgreSQL 可达时自动 SKIP（`NOVA_TEST_PG_URL` 可指定测试 DSN）。
+诚实语义说明：
+
+- `async_exec` / `async_transaction` 的逐语句返回值按后端惯例：
+  PostgreSQL 返回 asyncpg 状态文本（如 `INSERT 0 1`），SQLite/MySQL
+  返回 DBAPI 受影响行数（整数）。
+- `sqlite:///:memory:` 被拒绝：池化引擎无法让各工作线程共享同一内存库；
+  内存场景请用同步 `Engine`。
+- SQLite 本身是文件库，异步收益在池复用与统一 API；写串行化由 SQLite
+  自身完成（WAL + busy timeout）。
+- Mojo 无语言级 async/await：每个 `async_*` 调用都会阻塞调用方直至
+  完成；异步收益是结构性的——真连接池、DB 往返不再钉死调用方线程。
+
+依赖（均非 pixi 依赖，测试缺失时自动 SKIP）：SQLite 后端零额外依赖
+（标准库）；PostgreSQL 需 `pip install asyncpg`；MySQL 需
+`pip install mysql-connector-python`。CI 冒烟：`NOVA_TEST_PG_URL` /
+`NOVA_TEST_MYSQL_URL` 指向 docker 化的 PostgreSQL 16 / MySQL 8
+（见 `scripts/db_smoke.sh`），SQLite 后端在本机测试常跑（零外部依赖）。
 
 ## 迁移
 

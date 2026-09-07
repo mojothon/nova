@@ -1669,7 +1669,7 @@ if bash "$SCRIPT_DIR/../scripts/db_smoke.sh" > /tmp/nova_db_smoke.log 2>&1; then
         log_skip "docker PG/MySQL smoke (docker/network unavailable)"
         cat /tmp/nova_db_smoke.log
     else
-        log_pass "docker PG/MySQL smoke (async PG ORM + PG/MySQL sync drivers)"
+        log_pass "docker PG/MySQL smoke (async PG+MySQL ORM + PG/MySQL sync drivers)"
     fi
 else
     log_fail "docker PG/MySQL smoke"
@@ -1759,6 +1759,13 @@ else
     exit 3
 fi
 rm -f /tmp/nova_grpc_e2e_srv /tmp/nova_grpc_e2e_server.log
+
+# ---------------------------------------------------------------------------
+# 80. AsyncEngine SQLite backend (thread-pool async engine; no docker)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 80. AsyncEngine SQLite backend (async_* CRUD / raw SQL / tx) ---"
+unit_run test_async_orm_sqlite.mojo "AsyncEngine sqlite backend (async_* CRUD/tx/raw SQL)" /tmp/nova_async_orm_sqlite.log
 
 # ---------------------------------------------------------------------------
 # Summary

@@ -28,6 +28,8 @@
 
 - **gRPC 生态边界回吸(`nova.grpc`,PLAN §三 2026-09-07)**：Flare 完整 gRPC 栈(unary/四流式/LPM framing/proto3 wire codec/metadata/status/interceptor/`grpc.health.v1.Health`/`grpc.reflection.v1alpha`)原为生态侧——`src/nova` 无 grpc 模块、无文档,应用要用 gRPC 得自包一层 `flare.grpc`。现以 `nova.grpc` 窗口收回(窗口规则同 `nova.http`:应用不再直接 import `flare.*`;`flare.grpc` 全公开面 re-export)。窗口固定多方法/多服务组合的官方姿势:单个 `GrpcService` handler 按 `ctx.path` 分派,服务 = 组合 handler struct 的 Copyable 字段(业务与标准服务同权,`HealthService` 等直接作字段挂同端口),未知方法自返 UNIMPLEMENTED。无 `.proto` 编译器——protobuf 消息以手写 wire codec(`ProtoWriter`/`ProtoReader`,低层恒写、默认值省略策略自管,约定同 `flare.grpc.health`)表达。`docs/grpc.md` 成文 + mkdocs nav「高级功能」。
 
+- **异步 ORM 统一 API + 三后端(原「1.0 前最大项」A-4,拍板 DS-3 进 1.0,`nova.orm`)**：`AsyncEngine.connect(url)` 由 URL scheme 选择后端——`postgresql://`(asyncpg 事件循环线程 + asyncpg 原生池,沿用原路径,零行为变化)、`sqlite:///file.db`(标准库 sqlite3 于后台线程池执行,连接按工作线程独占、无跨线程共享;`?` 占位符原样;WAL + busy timeout;`sqlite:///:memory:` 显式拒绝——池化引擎无法让各工作线程共享同一内存库,指引走同步 `Engine`)、`mysql://`(同步 mysql.connector 于同款线程池,连接按线程独占,每连接会话启用 ANSI_QUOTES 以兼容 nova 全库统一的双引号标识符,`?` → `%s`)。同一 `async_*` API 全后端可用,方言差异在引擎内部消化:DDL 列定义按后端生成(`comptime_mysql_column_defs[T]` 新增:id `BIGINT NOT NULL AUTO_INCREMENT` + 尾部 `PRIMARY KEY`,其余列复用 PG 类型映射——BIGINT/REAL/DOUBLE PRECISION/BOOLEAN/TEXT,MySQL 均按字面接受);`async_save` 返回 id 在 PG/SQLite 经 `INSERT ... RETURNING`,MySQL 无 RETURNING → 改为同连接 `SELECT LAST_INSERT_ID()`(单工作单元,避免两次调用落在不同工作线程读到错 id);`async_delete_by_id` 同理(PG/SQLite 经 RETURNING 计行,MySQL 用驱动受影响行数)。诚实语义:Mojo 无语言级 async,每次调用仍阻塞调用方——异步收益是结构性的(真连接池、DB 往返不钉死调用方线程);`async_exec`/`async_transaction` 逐语句返回值 PG=asyncpg 状态文本、SQLite/MySQL=DBAPI 受影响行数(文档明确标注);min_size 预热使不可达库在 `connect()` 即报错。生命周期契约同前(close 幂等不 raises)。测试与治理:见下方 Tests / Docs 条目。
+
 ### Changed
 
 - **H2 端到端回归补网**：`h2` 入 pixi 开发依赖(`tests/run_tests.sh` section 53 的 `import h2` 门禁从 SKIP 转实跑;本地实测 25/25)。真实 h2 客户端下 chunked/SSE 在 H2 通道发出多 DATA 帧并正确结束——PLAN #15 原「单缓冲 DATA 帧」注记为不实假设,已修正。H2 传输本体在 Flare 层,Nova 无传输改动。
@@ -44,6 +46,8 @@
 - `tests/test_openapi.mojo` 16→19(嵌套 struct `$ref` 断言 / components/schemas 注册后 emit / 缺注册即 raise);`tests/test_openapi_auto.mojo` 6/6 与 `tests/test_openapi_docs.mojo` 5/5 回归零破坏。
 
 - `tests/grpc_echo_server.mojo` + `tests/test_grpc.mojo`(run_tests.sh §79):gRPC 栈的首个真实回归网(此前 Flare gRPC 生态零使用、零测试)——组合 handler(应用 Echo RPC + 标准 `grpc.health.v1.Health`)以单个 `GrpcService` 挂载,真实 h2c 环回客户端断言 unary 往返(message+int64)/trailer metadata/initial→trailing 透传/健康检查 SERVING·SERVICE_UNKNOWN/未知方法 UNIMPLEMENTED(本地实测 7/7,零警告)。
+
+- `tests/test_async_orm_sqlite.mojo`(run_tests.sh 新 §80,AsyncEngine SQLite 线程池后端,本机零外部依赖常跑)6 例:save→id 往返 / find_by_id / count / find_all、多行删除与缺失 id 行数(0)、双模型 `async_create_all`、raw SQL `?` 占位符 + exec 行数(1)、`async_transaction` 提交与失败整体回滚、`dialect()`/`db_url()`/close 幂等 + 关闭后操作 raise;`tests/test_async_orm_mysql.mojo`(db_smoke.sh 新增第 3 步,docker MySQL8,`NOVA_TEST_MYSQL_URL`)4 例:CRUD 往返(含 save→LAST_INSERT_ID)、raw SQL rowcount、事务提交/回滚、生命周期;PG 路径由既有 `tests/test_async_orm.mojo` 回归,同步 ORM(test_orm)实测零破坏,均零 lint 诊断。
 
 ### Docs / 治理(2026-09-07)
 

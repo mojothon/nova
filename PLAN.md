@@ -238,6 +238,7 @@ OpenAPI 生成器是手写字符串拼接,servers URL 硬编码 http://127.0.0.1
 
 异步 ORM 只覆盖 PostgreSQL(asyncpg 后台 loop),SQLite(FFI 直连)与 MySQL 没有异步路径。
   - **2026-09-07 拍板(DS-3):统一 API + 池化即闭环**——SQLite/MySQL 异步路径纳入 1.0(P3 待实施,非真非阻塞语义如实文档化),见 v1-gap-closure-plan A-4。
+  - **2026-09-07 已落地(P3)**:`AsyncEngine.connect(url)` 按 URL scheme 分发三后端——`postgresql://`=asyncpg 事件循环线程 + asyncpg 原生池(原路径零变化);`sqlite:///file.db`=stdlib sqlite3 于后台线程池(连接按工作线程独占、`?` 原样、`:memory:` 显式拒绝);`mysql://`=mysql.connector 于同款线程池(每连接会话 ANSI_QUOTES、`?`→`%s`)。同一 `async_*` API 全后端可用:DDL 列定义按后端生成(`comptime_mysql_column_defs`),MySQL 无 RETURNING → `async_save`/`async_delete_by_id` 同连接经 LAST_INSERT_ID/受影响行数取值。新增 `tests/test_async_orm_sqlite.mojo`(run_tests.sh §80,本机零外部依赖常跑)6 例 + `tests/test_async_orm_mysql.mojo`(db_smoke.sh 第 3 步,docker MySQL8)4 例;PG 路径由既有 test_async_orm 回归,同步 ORM 全回归零破坏。docs/orm.md「异步 ORM」章重写为三后端矩阵 + 诚实语义。
 
 DevTools 是纯 JSON API(设计如此),没有内建 HTML 调试面板,也没有把请求日志、ORM 剖析可视化。
   - **2026-09-04 已落地**：`register_routes()` 增挂 `GET /__nova__/` 自包含 HTML 面板(`nova.devtools.panel` 子模块,内联 CSS/JS 无 CDN,前端 fetch 五 JSON 端点渲染,计数卡 + 四表 + 2s 轮询;受限 CSP + 渲染值前端转义防存储型 XSS)。数据面零改动,`test_devtools.mojo` 15→16。

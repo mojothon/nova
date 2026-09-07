@@ -13,7 +13,7 @@ Nova 打破 Web 开发中"开发效率"与"运行性能"的二元对立。借助
 | 运行时 | Flare (epoll/kqueue) | Uvicorn/asyncio |
 | 路由算法 | Arena Segment Trie | 正则匹配 |
 | 类型系统 | 编译期检查 | 运行时 Pydantic |
-| 数据库 | 原生 ORM（同步 + 异步 asyncpg） | SQLAlchemy/asyncpg |
+| 数据库 | 原生 ORM（同步 + 异步 AsyncEngine：PG/SQLite/MySQL 三后端） | SQLAlchemy/asyncpg |
 
 ## 核心特性
 
@@ -22,7 +22,7 @@ Nova 打破 Web 开发中"开发效率"与"运行性能"的二元对立。借助
 - **基数树路由**：Arena-based Segment Trie，O(K) 匹配复杂度，支持动态参数与版本化
 - **洋葱模型中间件**：内置 RequestID / Recovery / Logger / CORS / RateLimit / Compression
 - **HTTP/2 + TLS + 流式**：SSE / NDJSON / StreamingResponse / 后台任务
-- **多后端 ORM**：SQLite / PostgreSQL / MySQL，链式查询 + Session 事务 + 异步 AsyncEngine（asyncpg）
+- **多后端 ORM**：SQLite / PostgreSQL / MySQL，链式查询 + Session 事务 + 异步 AsyncEngine（PostgreSQL=asyncpg 事件循环池；SQLite/MySQL=线程池后端）
 - **可观测性**：metrics / health（liveness+readiness）/ NDJSON 结构化日志 / W3C trace / OTLP 导出（零 SDK）
 - **安全套件**：JWT / bcrypt 风格哈希 / CSRF / 安全头 / 请求校验 / API 版本化
 - **AI Agent 栈**：MCP Server/Client、A2A、LLM 多厂商 Provider、Agent 编排 / HITL / SSE / 多智能体

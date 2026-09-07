@@ -9,6 +9,9 @@
 #                                    (AsyncEngine + asyncpg, NOVA_TEST_PG_URL)
 #   2. tests/test_db_smoke.mojo    - sync driver smoke on PG + MySQL
 #                                    (connect / DDL / CRUD / tx / close)
+#   3. tests/test_async_orm_mysql.mojo - async ORM on MySQL
+#                                    (AsyncEngine thread-pool mysql.connector
+#                                    backend, NOVA_TEST_MYSQL_URL)
 #
 # Graceful degradation (each prints "SKIP:" and exits 0 so run_tests.sh
 # counts a skip instead of a failure):
@@ -25,6 +28,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/deploy/docker-compose.db.yml"
 DRIVER_LOG=/tmp/nova_db_smoke_driver.log
 ASYNC_LOG=/tmp/nova_db_smoke_async.log
+ASYNC_MYSQL_LOG=/tmp/nova_db_smoke_async_mysql.log
 
 PG_URL="${NOVA_TEST_PG_URL:-postgresql://nova:nova@127.0.0.1:15432/nova_db}"
 MYSQL_URL="${NOVA_TEST_MYSQL_URL:-mysql://nova:nova@127.0.0.1:13306/nova_db}"
@@ -93,10 +97,24 @@ if ! NOVA_TEST_PG_URL="$PG_URL" NOVA_TEST_MYSQL_URL="$MYSQL_URL" \
 fi
 tail -5 "$DRIVER_LOG"
 
+# 3) Async ORM on MySQL (AsyncEngine + thread-pool mysql.connector).
+echo "=== async MySQL ORM suite (test_async_orm_mysql.mojo) ==="
+if ! NOVA_TEST_MYSQL_URL="$MYSQL_URL" \
+        pixi run mojo run -I src "$ROOT/tests/test_async_orm_mysql.mojo" >"$ASYNC_MYSQL_LOG" 2>&1; then
+    echo "FAIL: async MySQL ORM suite failed"
+    cat "$ASYNC_MYSQL_LOG"
+    fail=1
+elif grep -q "SKIP:" "$ASYNC_MYSQL_LOG"; then
+    echo "SKIP: async MySQL ORM suite (mysql.connector or MySQL unavailable)"
+    cat "$ASYNC_MYSQL_LOG"
+else
+    tail -3 "$ASYNC_MYSQL_LOG"
+fi
+
 echo ""
 if [ "$fail" -eq 0 ]; then
-    echo "PASS: dockerized PG/MySQL smoke (async PG ORM + sync drivers)"
+    echo "PASS: dockerized PG/MySQL smoke (async PG+MySQL ORM + sync drivers)"
 else
-    echo "FAIL: see $ASYNC_LOG / $DRIVER_LOG"
+    echo "FAIL: see $ASYNC_LOG / $ASYNC_MYSQL_LOG / $DRIVER_LOG"
 fi
 exit "$fail"

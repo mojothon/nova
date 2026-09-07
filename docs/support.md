@@ -47,7 +47,7 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 以下为当前版本（0.x，Mojo 1.0 工具链）已确认的限制与平台承诺，选型前请核对：
 
-- **语言级 async/await 尚未落地**：Mojo 尚无语义化协程/`async`/`await`，Nova 不提供「语言内 async 函数」形态。高并发由三条既有路径承载——多 Worker 进程（`--workers N`，SO_REUSEPORT 内核连接分发）、flare 异步 I/O 事件循环（HTTP/WS 不占线程）、异步 ORM（`AsyncEngine`，asyncpg 驱动 + 专用事件循环线程）。待 Mojo 上游 async/await 就绪后评估原生并发模型升级（见下方路线图「跨轨底层演进项」）。
+- **语言级 async/await 尚未落地**：Mojo 尚无语义化协程/`async`/`await`，Nova 不提供「语言内 async 函数」形态。高并发由三条既有路径承载——多 Worker 进程（`--workers N`，SO_REUSEPORT 内核连接分发）、flare 异步 I/O 事件循环（HTTP/WS 不占线程）、异步 ORM（`AsyncEngine`：PostgreSQL=asyncpg 事件循环池；SQLite/MySQL=后台线程池后端）。待 Mojo 上游 async/await 就绪后评估原生并发模型升级（见下方路线图「跨轨底层演进项」）。
 - **Windows 不受支持**：依赖 epoll/kqueue 语义、`/proc` 进程管理（worker 生命周期经 `/proc/<pid>/cmdline` 解析）与 POSIX 信号；正式支持平台为 Linux x86_64（macOS 生态轨样例偶测，不承诺）。Windows 原生支持跟进随上游生态就绪推进。
 - **编译环境**：须 Mojo 1.0.0 final（conda channel: max）与 pixi 管理的完整运行时（Python 3.14 + MAX）；跨机裸执行编译产物须显式导出 `CONDA_PREFIX` / `MODULAR_HOME` / `LD_LIBRARY_PATH` / `PYTHONHOME` / `MOJO_PYTHON_LIBRARY`（缺省即报错，详见 DEPENDENCIES.md 与运行日志常见问题）。
 - **GPU 推理**：`nova.llm.MaxEngineProvider` GPU 路径要求 NVIDIA driver ≥ 580（或设 `MODULAR_NVPTX_COMPILER_PATH` 指向系统 `ptxas`）+ 共享主机显式 `CUDA_VISIBLE_DEVICES` 选卡；量化编码须用 `"bfloat16"`。CPU 路径无此约束。
