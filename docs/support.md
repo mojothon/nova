@@ -11,7 +11,7 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 - **PATCH (0.0.X)**：向后兼容的缺陷修复时递增，保证不引入破坏性变更。
 - 版本号单一来源为根目录 `VERSION` 文件；`pixi.toml`、README 徽章、docs 与 recipe 必须与之同步。
 
-**1.0 之后**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺），公共 API 冻结范围以 `nova` 包顶层导出面为准。
+**1.0 起（1.0.0，2026-09-07 激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺），公共 API 冻结范围以 `nova` 包顶层导出面为准。0.x 阶段的全部破坏性变更（含 1.0.0 收口的最后两处）已封存于 [迁移指南](migration-guide.md)。
 
 ## 二、支持窗口
 
@@ -35,7 +35,7 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（0.13.1 实测 88 passed / 0 failed / 1 skipped）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过，全部为 CI 强制。
+- **发布门禁**：全量测试（1.0.0 实测 92 passed / 0 failed / 0 skipped）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过，全部为 CI 强制。
 
 ## 五、维护治理
 
@@ -45,14 +45,15 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 ## 六、当前已知限制 (Known Limitations)
 
-以下为当前版本（0.x，Mojo 1.0 工具链）已确认的限制与平台承诺，选型前请核对：
+以下为当前版本（1.0.0，Mojo 1.0 工具链）已确认的限制与平台承诺，选型前请核对。1.0 发布时把 1.1/边界项目（.proto 编译器，拍板 DS-2 排 1.1；Mojo 语言与生态层限制）正式固化为「1.0 已知限制」（非缺陷）：
 
 - **语言级 async/await 尚未落地**：Mojo 尚无语义化协程/`async`/`await`，Nova 不提供「语言内 async 函数」形态。高并发由三条既有路径承载——多 Worker 进程（`--workers N`，SO_REUSEPORT 内核连接分发）、flare 异步 I/O 事件循环（HTTP/WS 不占线程）、异步 ORM（`AsyncEngine`：PostgreSQL=asyncpg 事件循环池；SQLite/MySQL=后台线程池后端）。待 Mojo 上游 async/await 就绪后评估原生并发模型升级（见下方路线图「跨轨底层演进项」）。
 - **Windows 不受支持**：依赖 epoll/kqueue 语义、`/proc` 进程管理（worker 生命周期经 `/proc/<pid>/cmdline` 解析）与 POSIX 信号；正式支持平台为 Linux x86_64（macOS 生态轨样例偶测，不承诺）。Windows 原生支持跟进随上游生态就绪推进。
 - **编译环境**：须 Mojo 1.0.0 final（conda channel: max）与 pixi 管理的完整运行时（Python 3.14 + MAX）；跨机裸执行编译产物须显式导出 `CONDA_PREFIX` / `MODULAR_HOME` / `LD_LIBRARY_PATH` / `PYTHONHOME` / `MOJO_PYTHON_LIBRARY`（缺省即报错，详见 DEPENDENCIES.md 与运行日志常见问题）。
 - **GPU 推理**：`nova.llm.MaxEngineProvider` GPU 路径要求 NVIDIA driver ≥ 580（或设 `MODULAR_NVPTX_COMPILER_PATH` 指向系统 `ptxas`）+ 共享主机显式 `CUDA_VISIBLE_DEVICES` 选卡；量化编码须用 `"bfloat16"`。CPU 路径无此约束。
 - **ORM Bool 读取边界**：SQLite 驱动按存储类别返回 Bool 列（0/1 整数）；`TypedRow[T]` 提供类型化读取（`get_bool` 原生接受 0/1/bool），裸 tuple 消费仍须显式转换——Mojo↔Python interop 边界，非缺陷。
-- **性能声明的可复现前提**：README/docs 中单 Worker 31k+ / 4 Worker 117k+ QPS 为 first-party 实测（Nova 0.11.1 / Mojo 1.0.0 final 软硬件快照，见 [benchmarks.md](benchmarks.md)「测试环境」）；复现须对齐该快照与 `wrk` 压测方法，第三方独立复现结果方可作对比基准。
+- **性能声明的可复现前提**：性能数字均为 first-party 实测——当前基线（Nova 1.0.0 内核，2026-09-07 采集）：1 worker 92,690 / 4 workers 339,097 QPS（`deploy/bench-repro` 一键可复现）；历史 0.11.1 快照 31k/117k 方法学不同（带完整中间件链），见 [benchmarks.md](benchmarks.md)「测试环境」与「第三方可复现基准」；复现须对齐对应快照与 `wrk` 压测方法，第三方独立复现结果方可作对比基准。
+- **gRPC 无 .proto 编译器**：protobuf 消息以手写 wire codec（`ProtoWriter` / `ProtoReader`）表达（低层恒写、默认值省略策略自管），暂无 schema 文件生成器——按拍板 DS-2 排 1.1；1.0 以增强文档边界发布（见 docs/grpc.md）。
 
 ## 七、路线图（双轨：内核轨 MINOR 增量 + 生态轨并行）
 

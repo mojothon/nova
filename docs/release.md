@@ -1,11 +1,12 @@
 # 发布策略与流程 (Release Policy & Process)
 
-Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。本页是发布决策与执行的标准流程（即 RELEASING 文档），与 [版本与兼容性承诺](../README.md) 一脉相承。
+Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。本页是发布决策与执行的标准流程（即 RELEASING 文档），与 [版本与兼容性承诺](../README.md) 一脉相承。1.0.0（2026-09-07）发布后进入稳定期：0.x 阶段结束，语义化承诺激活（见下）。
 
 ## 版本决策规则
 
 - **MAJOR (X.0.0)**：存在不兼容 API 变更时递增，随发布提供迁移指南。
-- **MINOR (0.X.0)**：以向后兼容方式新增功能时递增。0.x 阶段（1.0.0 之前）MINOR 可包含不兼容变更，但必须在 release notes 中逐条标注。
+- **MINOR (0.X.0)**：以向后兼容方式新增功能时递增。0.x 阶段（1.0.0 之前）MINOR 可包含不兼容变更，但必须在 release notes 中逐条标注（该例外自 1.0.0 起失效）。
+- **1.0 语义化承诺（2026-09-07 激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺），公共 API 冻结范围以 `nova` 包顶层导出面为准。
 - **PATCH (0.0.X)**：向后兼容的缺陷修复时递增，保证不引入破坏性变更。
 - 版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档必须与之同步。
 
@@ -34,14 +35,14 @@ Nova 的发布渠道形态：
 
 ## 发布就绪检查清单
 
-- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（0.13.1 归档完成）。
-- [x] 全量测试通过：`pixi run test`（0.13.1 实测见下方 0.13.1 Release Notes 流程段；外部依赖测试优雅 SKIP 不影响发布）。
+- [x] `[Unreleased]` 内容已按 Keep a Changelog 整理为版本段，无遗留草稿条目（1.0.0 归档完成；两处计划内破坏性变更收口）。
+- [x] 全量测试通过：`pixi run test`（1.0.0 实测见下方 1.0.0 Release Notes 流程段；外部依赖测试优雅 SKIP 不影响发布）。
 - [x] 零警告门禁：`mojo build -I src src/main.mojo -o nova -Xlinker -L<env>/lib -Xlinker -lpython3.14` 编译无警告，src + tests lint 为 0。（HTTP/3 GIL 规避自 0.11.1 起要求链接 libpython。）
-- [x] 文档导航已注册到 `mkdocs.yml`：0.12.0 期 i18n.md、plans/strategy-v1.md；0.13.0 期 docs/tutorial.md（教程节）+ docs/index.md 引导。（0.13.1 无新文档，无需注册。）
-- [x] README 徽章 / 版本段与 `VERSION` 一致（0.13.1）。
-- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 0.13.1 段）。
-- [x] `src/recipe.yaml` source/script 有改动时已真跑 `make build` 一次（0.13.0 教训：source 目录 path 收窄为 `- path: nova` 的提交从未真打包——rattler-build 对目录 path 是内容平铺，work/ 丢 nova/ 包目录，`mojo precompile nova` 发布时才炸；已回退 `- path: .`。目录平铺形状现由 `scripts/zero_warning_gate.sh` 静态校验兜底，但打包脚本其他改动仍须发布前本地真打包验证。0.13.1 run-deps 改动已本地 rattler 重建验证 depends 含 bcrypt/jinja2，发布打包见 0.13.1 流程段）。
-- [ ] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新），`pixi run tutorial-smoke` 通过。（0.12.0 与 0.13.0 均为纯增量无破坏性变更，0.13.1 为纯 PATCH 修复亦无破坏性变更，本条留空；含破坏性变更的发布必须勾选，详见上文「破坏性变更的教程复核」。）
+- [x] 文档导航已注册到 `mkdocs.yml`：0.12.0 期 i18n.md、plans/strategy-v1.md；0.13.0 期 docs/tutorial.md（教程节）+ docs/index.md 引导。（1.0.0 无新文档，无需注册；既有文档集已同步版本位。）
+- [x] README 徽章 / 版本段与 `VERSION` 一致（1.0.0；1.0 语义化承诺激活注记已加入版本段）。
+- [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 1.0.0 段）。
+- [x] `src/recipe.yaml` source/script 有改动时已真跑 `make build` 一次（0.13.0 教训：source 目录 path 收窄为 `- path: nova` 的提交从未真打包——rattler-build 对目录 path 是内容平铺，work/ 丢 nova/ 包目录，`mojo precompile nova` 发布时才炸；已回退 `- path: .`。目录平铺形状现由 `scripts/zero_warning_gate.sh` 静态校验兜底，但打包脚本其他改动仍须发布前本地真打包验证。1.0.0 有 flare run-dep 窗口改动，已本地 rattler 重建验证 depends 含 flare 0.2；发布打包见 1.0.0 流程段）。
+- [x] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新，依赖窗口 `>=1.0.0,<1.1`），`pixi run tutorial-smoke` 通过。（1.0.0 为 MAJOR、含两处计划内破坏性变更收口，本条已勾选，复核记录见 1.0.0 Release Notes「流程」段。）
 
 ## 发布流程
 
@@ -55,7 +56,38 @@ Nova 的发布渠道形态：
 
 ## 回滚策略
 
-发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级；1.0 稳定期同理），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
+
+## 1.0 Release Notes（归档）
+
+**2026-09-07 发布 1.0.0**——首个稳定版本：0.x 阶段收口 + API 冻结。
+
+本次 MAJOR 将 0.x 阶段（0.1.0–0.13.1）正式收口：1.0 前最大项（2026-09-07 拍板，见 docs/plans/）全部落地——GraphQL DataLoader 两阶段批执行与 subscription、OpenAPI 生成器补全（servers 可配 / 多 security scheme / 嵌套 struct `$ref` / 自动托管 `/docs`）、DevTools HTML 面板、gRPC 生态边界回吸（`nova.grpc`）、异步 ORM 统一 API 三后端（PG/SQLite/MySQL）、flare 0.2 事件驱动 WS hub 与纯 Mojo 房间（`nova.ws`），并完成两处计划内破坏性变更收口。自此语义化承诺激活：不兼容变更只在 MAJOR 递增时引入，公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 全部破坏性变更封存于[迁移指南](migration-guide.md)。
+
+Breaking Changes（0.x 最后两处计划内收口，随本版一次性迁移，见迁移指南「1.0.0」小节）：
+
+- `background_sse_stream` → `sync_sse_stream`（改名，签名与行为不变；真后台路径请用 `background_stream_response`）。
+- WebSocket 房间由协作 drain 模型改为 flare 0.2 事件驱动 hub 模型（`nova.ws.WsRoom`，纯 Mojo）：旧 `join/leave/drain/broadcast(exclude_sender)` 协作 API 与全局 `broadcast_to_room` 移除；迁移示例见 docs/websockets.md「事件驱动房间」。
+
+Dependency：
+
+- 分发 run-dep flare 窗口 `>= 0.1.6,<0.2` → `>= 0.2.0,<0.3`（事件驱动 hub / grpc re-export 均需 flare 0.2；决策链见 recipe.yaml 注释）。随本版真打包验证（rattler-build 重建 + 干净环境安装冒烟，见「流程」）。
+
+Docs：
+
+- 迁移指南：版本表新增 0.13.x → 1.0.0 行（两处破坏性变更 + 纯增量清单），0.14.0 小节改 1.0.0 小节并补 WebSocket 房间条目；0.x 封存说明。
+- 教程（todo/bookmarks）与文档示例依赖窗口升 `>=1.0.0,<1.1`（1.0.0 跳出旧 `<0.14` 窗口）；tutorial 正文「0.14 起」措辞同步 1.0.0。
+- support.md：发布门禁基线刷新为 1.0.0（92 passed / 0 failed / 0 skipped）；「1.0 已知限制」固化（gRPC 无 .proto 编译器排 1.1 等）；性能基线注记刷新为 1.0.0（1 worker 92,690 / 4 workers 339,097 QPS，2026-09-07 采集）。
+- README / docs/version.md / PLAN.md 版本位与 0.14.0 悬空引用同步 1.0.0；otlp 版本 fallback `"0.8.0"` → `"1.0.0"`（发布环境无根目录 VERSION 文件，SDK version 必须正确上报）。
+
+流程：
+
+- 全量测试：1.0.0 发布门禁 92 passed / 0 failed / 0 skipped（2026-09-07 实测；外部依赖测试优雅 SKIP 不计失败）。
+- 零警告构建（`mojo build` 主程序）+ src/tests lint 0。
+- 教程复核（MAJOR 强制）：todo-tutorial 与 bookmarks 无受影响 API 使用（两处破坏性变更均不在教程路径）；`pixi run tutorial-smoke` 通过。
+- 打包：`make build` 真打包验证——产物 `nova-1.0.0-hb0f4dca_0.conda` depends 含 `flare >=0.2.0,<0.3`（recipe 窗口修复生效）；`make upload` 上传 mojo-force 成功。
+- 冒烟：解压 .conda 用其 `nova.mojoc` 编译自包含 bench app（deploy/bench-repro/bench_app.mojo），起服验证 `/health` → `{"status":"ok"}`、`/` → `Hello, Nova!`（0.13.1 同款冒烟路径；干净 env `pixi add` 安装冒烟可作复核，CDN 不稳时本路径即为发布门禁冒烟）。
+- tag `v1.0.0`（仓库私有期 GitHub Release 不对外公开，流程保留）。
 
 ## 0.13.1 Release Notes（归档）
 

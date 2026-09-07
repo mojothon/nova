@@ -8,7 +8,13 @@
 
 **0.x 阶段稳定性说明（C 层治理）**：按 SemVer 2.0.0，`0.x` 主版本号未到 1.0.0 前，**MINOR 版本（如 0.13.0）允许包含破坏性变更**，且 0.8.0 之前的部分 PATCH 亦曾破坏——因此升级任何 0.x 版本前，请先核对目标条目中的 `### Breaking Changes` 块与[迁移指南](docs/migration-guide.md)再落地，勿在 CI 中自动静默升级。
 
+**1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
+
 ## [Unreleased]
+
+## [1.0.0] - 2026-09-07 — 首个稳定版本：0.x 阶段收口 + API 冻结（Mojo 生态首个成熟服务端 Web 框架稳定版）
+
+本版本为 0.x 阶段收口：2026-09-07 拍板的「1.0 前最大项」全部落地——GraphQL DataLoader 两阶段批执行与 subscription（SSE 轮询流）、OpenAPI 生成器补全（servers 可配 / 多 security scheme / 嵌套 struct `$ref` / 自动托管 `/docs`）、DevTools HTML 面板、gRPC 生态边界回吸（`nova.grpc`）、异步 ORM 统一 API 三后端（PG/SQLite/MySQL）、flare 0.2 事件驱动 WS hub 与纯 Mojo 房间（`nova.ws`）。两处计划内破坏性变更随本版收口（见下），此后 API 冻结、仅 MAJOR 破坏。
 
 ### Breaking Changes
 

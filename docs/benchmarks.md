@@ -182,4 +182,4 @@ python3 tests/bench.py --baseline               # 记录当前基线
 - `run_repro.sh`：构建镜像 → 起服 → `/health` 就绪 → `wrk -t8 -c400 -d10s` 连跑 3 次取中位数。
 - 方法学契约与局限（同机相对验证、绝对数不可跨硬件）见 `deploy/bench-repro/README.md`。
 
-当前内核基线（2026-09-07，Nova 0.13.1，`deploy/bench-repro/bench_app.mojo` 裸热路径，无附加中间件）：**4 workers 339,097 QPS、1 worker 92,690 QPS**（同机同负载采集）。注意与上文 0.11.1 的 31k/117k 基线**方法学不同**（后者带完整中间件链），不可直接比较。
+当前内核基线（2026-09-07 采集，Nova 1.0.0 内核，`deploy/bench-repro/bench_app.mojo` 裸热路径，无附加中间件）：**4 workers 339,097 QPS、1 worker 92,690 QPS**（同机同负载采集；0.13.1→1.0.0 无热路径代码变更，该基线即为 1.0.0 性能声明快照）。注意与上文 0.11.1 的 31k/117k 基线**方法学不同**（后者带完整中间件链），不可直接比较。
