@@ -10,6 +10,8 @@
 
 ### A-1. GraphQL:类型校验、片段级类型条件、自定义 directive(nova 内,纯增量)
 
+**✅ 已落地(2026-09-07,P0-2,commit 2c35eb7)**:静态收集替换无条件展开——`GraphQLSchema._collect_group` 递归收集,fragment spread / 内联类型条件按当前对象类型决定并入或整组丢弃;schema 层校验(未知嵌套字段/scalar 子选择/未知 fragment/类型/directive 名、错位 directive 均报错短路 data null);自定义 directive `schema.directive(name, locations, handler)`(handler 返回真值即丢弃节点);export_state/from_state 同步 custom_directives。docs/graphql_http.md「校验语义」成文。本节原方案保留为设计记录。
+
 现状(证据):
 - 类型树完整:`ObjectType`/`EnumType`/`InputType` 注册 API(types.mojo:407/425/435/446/466)、`FieldDef`(types.mojo:263)已带返回类型;但执行期字段解析只做名字匹配(`get(fields_map, field_name)`,types.mojo:605;嵌套 `_filter_item`:679),名字不存在也不报校验错。
 - 片段展开在 types.mojo `_expand_selections`:106,`@skip/@include` 应用在 `_directives_allow`:175-195 / `_filter_directives`:198。自定义 directive:解析器接受任意 directive 名(parser.mojo:257-273),执行只认 skip/include——其余目前静默忽略,需改为"未注册即校验错误"。
@@ -40,13 +42,15 @@
 
 风险:中。Mojo 同步下"订阅事件源"只能是轮询或回调线程入队(nova.ws WsRoom 队列同构可复用模式);需明确帧结束/客户端断开/超时的清理路径。不做 DataLoader(见 A-2b 决策)。
 
-### A-2b. DataLoader 批执行(建议 1.1;1.0 文档边界)
+### A-2b. DataLoader 批执行(**拍板 2026-09-07:两阶段批执行进 1.0**,待实施)
 
 现状(证据):执行器单遍解析树自上而下执行(types.mojo:515-628),resolver 签名无"暂挂/批回收"通道。真 DataLoader = 层间 batch flush + 值替换,需要执行模型改造为可两阶段——与 subscription 执行器改造同源但更大,单独推进。
 
-1.0 前替代(消除"N+1 无解"的痛点):请求级缓存助手 + 文档化批查询模式(resolver 内先查 request cache,未命中用单条 IN 查询灌回 cache)。执行器层两阶段批执行列为 1.1(与订阅执行器统一设计)。文档在 graphql_http.md 以"已知边界 + 推荐模式"固化。
+**拍板(DS-2,2026-09-07)**:两阶段批执行**纳入 1.0.0**(替代原"建议 1.1"建议),执行器改造与订阅执行器统一设计,排在 async ORM(P3)之前。实施前可先落地请求级缓存助手 + 文档化批查询模式(PLAN 第一节"仍不落地"注记随拍板改写)。docs/graphql_http.md 边界段需在实施后同步转正。
 
 ### A-3. WebSocket 房间:协作式广播 → 事件驱动广播(依赖 flare 0.2,需协同)
+
+**拍板(DS-1,2026-09-07):纳入 1.0.0 前置**——flare 0.2.0 协同进 1.0(需 flare 仓库排程),nova.ws 重写随之进 1.0;原 PLAN 边界段「维持现状、不改代码」(2026-09-04 注记)随拍板改写。实施前 flare 0.2 未发布,本节为执行方案,状态待实施。
 
 现状(证据):flare.ws 1.6 模型 = 每连接一个阻塞 handler 循环(flare/ws/server.mojo:546-570),`WsServer` 不持有任何连接注册表、无 `send_to(peer)`/广播 API、无断连回调(唯一信号是 handler 在 `recv()` 时读到 0 字节抛 `NetworkError`)、无心跳。`WsConnection` 是 Movable 非 Copyable,线程不共享。nova 的 `WsRoom`(room.mojo:141-239)以 peer 地址(ip:port)为成员键、Python dict 挂 `sys._nova_ws_rooms/_queues`、靠每个 handler 主动 `drain()` 才送达——所有限制(静默对端收不到、死连接不清理、per-process)都源自 flare 连接模型。
 
@@ -61,6 +65,8 @@
 
 ### A-4. 异步 ORM 扩展 SQLite / MySQL
 
+**拍板(DS-3,2026-09-07):统一 API + 池化即闭环**——接受「文档化统一 `async_*` 面 + 连接池/后台线程收益」为 1.0 交付语义(非真非阻塞),SQLite/MySQL 纳入 1.0 扩展(排在 DataLoader 之后)。
+
 现状(证据):`AsyncEngine`(async_engine.mojo:206-446)仅 PG(asyncpg),自述"each async_* call blocks the caller… benefit is at the pool layer"(async_engine.mojo:41-45)——即 API 是同步阻塞调用、价值在连接池/事务内多语句,不是非阻塞。驱动矩阵:`SQLiteDriver`/`SQLiteFFIDriver`(nova.orm.sqlite / sqlite_ffi)、`PostgresDriver`、`MySQLDriver`(nova.orm.mysql)、`ConnectionPool`(nova.orm.pool)。
 
 方案:把 AsyncEngine 泛化为 URL → 驱动分发,统一 `async_*` API:
@@ -71,9 +77,11 @@
 
 改动面:async_engine.mojo 抽象 + 每驱动适配 + __init__ re-export + 测试 6-10 条。
 
-风险:中。诚实结论先行:SQLite"异步"的真实收益有限,本项主要诉求是 API 面完整 + 文档不再说"仅 PG"。若用户接受"文档化统一 API + 池化"为 1.0 语义,可做;若要求真非阻塞,Mojo 同步模型下不可达(编译期),须保持边界。
+风险:中。诚实结论先行:SQLite"异步"的真实收益有限,本项主要诉求是 API 面完整 + 文档不再说"仅 PG"。拍板已接受「文档化统一 API + 池化」为 1.0 语义(DS-3);真非阻塞在 Mojo 同步模型下不可达(编译期),如实文档化即可,不设边界回退。
 
 ### A-5. OpenAPI:嵌套 List[struct] items 空对象
+
+**✅ 已落地(2026-09-07,P0-1,commit 337e45b)**——走方案 2:`SchemaComponent` + `schema_component[T]()` 注册,嵌套 struct 自动 schema 从内联改为 `$ref` → `#/components/schemas/<short-name>`;`emit_openapi_json(component_schemas=...)` 对空名/重名/悬空引用 loud raise(不再静默 `{}`)。1.0 验收线达成。本节原方案保留为设计记录。
 
 现状(证据):`struct_json_schema[T]`(gen.mojo:655-709)用 Mojo 内建 `reflect[T]`(field_names/field_types/field_count,comptime 展开),单字段 `_prop_for_field[F]`(712-721)把类型名 `reflect[F].name()` 当字符串,`_json_type_of`(724-755)文本启发式映射:含 `.` 的模块限定名(自定义 struct)返回 `{}`(753-754);List 分支(734-746)对内层 struct 同样得 `{}` 而落回默认 items `{}`。emit_openapi 的 `components` 目前只有 securitySchemes(gen.mojo:274),无 schemas 聚合点。根因是**字符串启发式 + 反射无法从 `List[X]` 解出 X 类型**做递归——Mojo 1.0 reflect 无嵌套解构。
 
@@ -85,7 +93,7 @@
 
 风险:低-中(取决于 Mojo 类型解构能力勘查结果)。
 
-### A-6. gRPC:.proto 编译器(建议 1.1;1.0 以增强文档边界)
+### A-6. gRPC:.proto 编译器(**拍板定 1.1**,2026-09-07;1.0 以增强文档边界)
 
 现状(证据):`nova.grpc/__init__.mojo:79-83` 明示 "proto3 without codegen… hand-written with ProtoWriter/ProtoReader";flare.grpc 的 reflection v1alpha 属运行时反射协议,不带 .proto 文本解析器。
 
@@ -103,27 +111,31 @@
 
 依赖关系:None 可并行,但单作者按主题串行更稳(仓库既有节奏:一版一主题 + 治理完备 + 零警告门禁)。
 
-建议批次:
-- **P0**(nova 内、增量、低风险,先闭环):A-5 OpenAPI(先勘查 flare 递归技巧)→ A-1 GraphQL 校验/片段条件/自定义 directive。
-- **P1**(nova 内、量大):A-2 GraphQL-over-SSE subscription。
-- **P2**:A-4 异步 ORM SQLite/MySQL(先读 mysql.mojo 定驱动;SQLite 语义以文档/池化为准)。
-- **P3**(跨仓库、需 flare 0.2 协同):A-3 WS 房间事件驱动化(nova 侧重写 + flare 0.2 升级 + 回归)。
-- **P4**(1.1 决策项):A-6 .proto 编译器、A-2b DataLoader——经下方决策 DS-2 定归属。
+执行批次(2026-09-07 拍板后;已执行部分标注 ✅):
+- **P0-1 ✅ 已落地**(2026-09-07,commit 337e45b):A-5 OpenAPI 嵌套 List[struct] items via SchemaComponent($ref + loud raise),test_openapi 16→19。
+- **P0-2 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-1 GraphQL 校验/片段条件/自定义 directive,test_graphql 40/40。
+- **P1 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-2 GraphQL-over-SSE subscription,test_graphql_http 12→15。
+- **P2(待实施)**:A-2b DataLoader 两阶段批执行(拍板进 1.0,见 DS-2)。
+- **P3(待实施)**:A-4 异步 ORM SQLite/MySQL(拍板口径=统一 API + 池化,见 DS-3)。
+- **P4(待实施,跨仓库、需 flare 0.2 协同)**:A-3 WS 房间事件驱动化(拍板纳入 1.0.0 前置,见 DS-1;flare 0.2 排程 + nova 侧重写 + 回归)。
+- **1.1 排期项**:A-6 .proto 编译器(拍板定 1.1,见 DS-2)。
 - 恒定:A-7 维持。
 
 每批完成后:CHANGELOG([Unreleased] Added/Breaking 对齐)、docstring 与 docs 去"限制/不支持"注记、run_tests.sh 新节、零警告门禁全绿,再进下一批。
 
 ## 1.0.0 发布门
 
-1. P0-P3 全绿 + A-7 记录(或经 DS-1/DS-2 调整范围后的等价集合)。
+1. P0-P4 全绿(拍板后范围:P0-1/P0-2/P1 已 ✅;DataLoader、async ORM、flare 0.2 WS 待实施)+ A-7 记录;.proto 编译器(A-6)按拍板排 1.1,不在 1.0 门内。
 2. [Unreleased] 最后一轮 planned breaking(sync_sse_stream 改名)与各 Added 一并归档为 1.0.0。
 3. 原 v1-release-readiness.md 三步收口(版本同步、迁移矩阵封 0.x、已知限制清单固化)照旧执行。
 
-## 决策请求(待用户拍板,影响 1.0.0 范围与时间线)
+## 决策记录(2026-09-07 下午用户拍板,已定案)
 
-- **DS-1(WS 房间)**:A-3 需要 flare 0.2.0 先行(跨仓库协同、有破坏面)。选项:(a) 纳入 1.0.0 前置(需 flare 仓库排程,1.0 时间线随 flare 0.2);(b) 1.0.0 以现状边界发布(限制已文档化、不静默),flare 0.2 + nova.ws 重写作为 1.1 首个主题。
-- **DS-2(.proto 编译器 / DataLoader)**:两者规模均达"独立主题",建议 1.1 排程、1.0 以文档决策 + 替代件(A-6 校验件 / A-2b 请求级缓存)发布。若用户坚持 1.0 前闭环,则 P4 前移并显著推迟 1.0.0。
-- **DS-3(异步 ORM SQLite 语义)**:按文档化"统一 API + 池化"交付即为闭环,或要求保留边界。
+- **DS-1(WS 房间)**:拍板选 (a)——**纳入 1.0.0 前置**。A-3 需要 flare 0.2.0 先行(跨仓库协同),1.0 时间线随 flare 0.2 排程;nova.ws 重写进 1.0,PLAN 边界段「维持现状」注记随此改写。
+- **DS-2(.proto 编译器 / DataLoader)**:拍板——**DataLoader 两阶段批执行进 1.0**(A-2b 前移,排在 async ORM 之前;与订阅执行器统一设计);**.proto 编译器 1.1**(A-6 保持 1.1,1.0 以增强文档边界 + 可复用校验件发布)。
+- **DS-3(异步 ORM SQLite 语义)**:拍板——按文档化**「统一 API + 池化」交付即为闭环**(A-4 纳入 1.0),不要求真非阻塞。
+
+执行序(拍板后):P0 OpenAPI→GraphQL 校验/条件/directive(P0-1/P0-2 ✅)→ P1 subscription ✅ → **DataLoader → async ORM → flare 0.2 WS → 1.0.0 发布门**。DataLoader/async ORM/flare WS 尚未开工(截至 2026-09-07 收口)。
 
 ## 参照文件
 

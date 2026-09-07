@@ -218,12 +218,14 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
   - **2026-09-04 部分闭环**：variables 注入($引用在解析期为标记、执行期按 context["variables"] 深度替换,缺失解析为 None)、具名 fragment(`fragment F on Type{}` 收集+`...F` 展开,环保护)与内联 fragment(`... on Type{}` 无条件并入,类型条件不作判断——文档注明)、内置 @skip/@include(if 支持变量/字面量,作用于字段与 fragment 展开整组)、嵌套字段 args 透传 type-level resolver(原被强置空 dict)。HTTP 层原已透传 variables。parser/types.mojo docstring 的 "skips directives/variables" 注记已移除。测试 test_graphql.mojo 30/30、test_graphql_http.mojo 10/10;文档 docs/graphql_http.md「查询语言支持」新增。
   - **2026-09-07 subscription 闭环**:解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册根订阅字段(poller 轮询驱动、cursor 可续增量),`GraphQLSchema.subscribe()` 静态收集(变量/类型条件/directive/校验;单根字段与匿名多操作限制),HTTP 层经 `background_stream_response` 开 SSE 轮询流——逐轮 `event: <field>/data: <json>`、收尾 `complete`、poller 抛错发 `error` 帧;`GraphQLHandler(subscription_poll_ms=1000, subscription_max_ms=0)` 调参,`queue.Full` 断连清理(≤0.5s 退线程)。轮询器自组装 payload,不重执行选择集;test_graphql_http 12→15,docs/graphql_http.md「Subscription(SSE 轮询流)」成文。
   - **仍不落地(后续大项,非裁剪遗留)**:DataLoader 批执行——需执行器两阶段批执行改造(与订阅执行器统一设计),超出「语义补齐」粒度,保持为已知限制(见 v1-gap-closure-plan A-2b)。
+  - **2026-09-07 拍板:DataLoader 两阶段批执行纳入 1.0**(见 v1-gap-closure-plan DS-2)——排 P2 待实施(async ORM 之前),执行器改造与订阅执行器统一设计;本注记原「仍不落地/1.1 建议」口径随拍板改写。
 
 - HTTP/2 流式响应受限。PLAN #15 完成时自注"SSE/chunked 在 H2 上为单缓冲 DATA 帧",即 H2 通道上流式能力不可用;而 H2 端到端测试又因缺 h2 包默认 SKIP,回归保护也是空的。
   - **2026-09-04 澄清+回归补网**：h2/hpack 已入 pixi 开发依赖,section 53 H2 e2e 不再 SKIP(本地实测 25/25,含 chunked/SSE「多个 DATA 帧+流结束」断言)——「单缓冲 DATA 帧」是不实假设,流式在 H2 上可用,PLAN #15 注记已修正。H2 传输本体在 Flare 层,Nova 无改动。
 
 - WebSocket 房间是协作式广播。WsRoom 的 Limitations 写得直白:消息要等对端自己 recv() 后 drain() 才投递(静默对端永远收不到)、死连接不自动清理、房间状态 per-process 不跨 worker/不分布式,文档建议重实时 fan-out 直接上外部 pub/sub。
   - **结论(保留为边界,不改代码)**:根因是 flare.ws 连接模型——单连接单 handler、Nova 拿不到其它连接的写权,drain 后投递是该模型下唯一安全路径;flame 是外部依赖,改连接语义需 fork flare。当前文档指引(重实时走外部 pub/sub)即正确姿势,维持现状。
+  - **2026-09-07 拍板覆盖(DS-1):WS 房间事件驱动化纳入 1.0.0 前置**——flare 0.2 协同(nova 侧重写 + flare 0.2 升级 + 回归),原「维持现状」边界注记随拍板改写;待 flare 0.2 排程后实施(见 v1-gap-closure-plan A-3/P4)。
 
 - background_sse_stream 名不副实——它是 nova_sse_stream 的同步别名,真正后台路径在 http/streaming.mojo,两处 docstring 互相承认这一点;这是会咬人的 API 陷阱,改语义或改名即可。
   - **2026-09-04 已改名**：`background_sse_stream` → `sync_sse_stream`(破坏性改名,随 0.14.0 发布;改名理由+真后台路径指引写入 sse.mojo/streaming.mojo docstring 与迁移指南)。
@@ -231,8 +233,10 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
 二、完善性欠账(已有雏形,离"生产级"差半步)
 
 OpenAPI 生成器是手写字符串拼接,servers URL 硬编码 http://127.0.0.1:8080、全局 security 硬编码一个 bearerAuth,无法表达 per-route 的多 scheme(apiKey/cookie);request/response 的 JSON Schema 依赖 RouteDesc 手工携带,自动反射不支持嵌套 List[struct];swagger_ui_html 与 /openapi.json 约定存在但不自动托管,没有开箱即用的 /docs。
+  - **2026-09-07 P0-1 已闭环**:嵌套 List[struct] items 经 `SchemaComponent` 自动 `$ref`(不再输出空对象,缺失/重名 loud raise)——commit 337e45b,test_openapi 16→19(servers 可配/多 security scheme//docs 自动托管等其余项属 [Unreleased] 既有增量,见 CHANGELOG)。
 
 异步 ORM 只覆盖 PostgreSQL(asyncpg 后台 loop),SQLite(FFI 直连)与 MySQL 没有异步路径。
+  - **2026-09-07 拍板(DS-3):统一 API + 池化即闭环**——SQLite/MySQL 异步路径纳入 1.0(P3 待实施,非真非阻塞语义如实文档化),见 v1-gap-closure-plan A-4。
 
 DevTools 是纯 JSON API(设计如此),没有内建 HTML 调试面板,也没有把请求日志、ORM 剖析可视化。
   - **2026-09-04 已落地**：`register_routes()` 增挂 `GET /__nova__/` 自包含 HTML 面板(`nova.devtools.panel` 子模块,内联 CSS/JS 无 CDN,前端 fetch 五 JSON 端点渲染,计数卡 + 四表 + 2s 轮询;受限 CSP + 渲染值前端转义防存储型 XSS)。数据面零改动,`test_devtools.mojo` 15→16。

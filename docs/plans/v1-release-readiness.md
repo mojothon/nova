@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-对三个问题的直接回答:①Nova 的功能缺口已收敛到"边界与后续大项"级别——31/31 规划能力与 0.7-0.9 生产闭环(P0-P3)全部落地,文档自述的已知限制集中在 GraphQL DataLoader 批执行、WebSocket 协作式广播、异步 ORM 仅覆盖 PG 等少数几处(GraphQL subscription 已于 2026-09-07 随 [Unreleased] 落地,不再属缺口),且大部分被判定为"可接受的已知边界"而非缺陷;②可以用于 web application 开发——这是当前 Mojo 生态中唯一具备完整服务端能力集(HTTP/1.1+H2+H3、TLS、WebSocket、SSE、ORM+迁移、任务、缓存、会话、安全、GraphQL、gRPC、MCP/A2A/LLM、OpenAPI+/docs、TestClient)的框架,0.13.1 全量测试 88 passed / 0 failed / 1 skipped、零弃用警告门禁、Mojo 1.0.0 已正式发布并全面开源(Apache 2.0);③可以推进到 v1.0.0——连续五个发布版本(0.11.0→0.13.1)零破坏性变更、support.md 已预写 1.0 承诺(仅 MAJOR 破坏、API 与行为双承诺、冻结面=顶层导出),建议把 [Unreleased] 中最后一轮计划内破坏性变更(background_sse_stream → sync_sse_stream 改名)作为 1.0.0 的收口一并发布,之后正式激活 1.0 语义化承诺。
+对三个问题的直接回答:①Nova 的功能缺口已收敛——31/31 规划能力与 0.7-0.9 生产闭环全部落地,2026-09-07 拍板把最后三项剩余大项(DataLoader 两阶段批执行、异步 ORM 统一 API+池化、WS 房间事件驱动化经 flare 0.2 协同)全部纳入 1.0.0 范围排期实施,仅 .proto 编译器与生态/语言层限制留 1.1/边界(GraphQL subscription 与 OpenAPI 嵌套 $ref、自定义 directive/校验已随 [Unreleased] 落地,不再属缺口);②可以用于 web application 开发——这是当前 Mojo 生态中唯一具备完整服务端能力集(HTTP/1.1+H2+H3、TLS、WebSocket、SSE、ORM+迁移、任务、缓存、会话、安全、GraphQL、gRPC、MCP/A2A/LLM、OpenAPI+/docs、TestClient)的框架,0.13.1 全量测试 88 passed / 0 failed / 1 skipped、零弃用警告门禁、Mojo 1.0.0 已正式发布并全面开源(Apache 2.0);③可以推进到 v1.0.0——连续五个发布版本(0.11.0→0.13.1)零破坏性变更、support.md 已预写 1.0 承诺(仅 MAJOR 破坏、API 与行为双承诺、冻结面=顶层导出),建议把 [Unreleased] 中最后一轮计划内破坏性变更(background_sse_stream → sync_sse_stream 改名)作为 1.0.0 的收口一并发布,之后正式激活 1.0 语义化承诺;1.0.0 发布门 = P0-P4 全绿(见 docs/plans/v1-gap-closure-plan.md 决策记录)。
 
 ## 一、当前版本状态(截至 2026-09-07)
 
@@ -12,14 +12,14 @@
 
 ### A. 框架内已知限制(文档自述;分为"接受边界"与"后续大项")
 
-| 项 | 状态 | 出处 |
+| 项 | 状态(2026-09-07 拍板后) | 出处 |
 | --- | --- | --- |
-| GraphQL:DataLoader 批执行 | subscription 已落地(2026-09-07,[Unreleased] Added,经 SSE 轮询流);DataLoader = 执行器两阶段批执行,建议 1.1(与订阅执行器统一设计),1.0 文档边界 + 请求级缓存/批查询模式已固化 | PLAN A-2b;docs/graphql_http.md「Subscription(SSE 轮询流)」 |
-| GraphQL:自定义 directive、schema 层类型校验、片段级类型条件判断 | 明确标注"不支持"(名字匹配不校验类型) | docs/graphql_http.md:67 |
-| WebSocket 房间 = 协作式广播 | 边界结论:静默对端收不到、死连接不自动清理、per-process 不跨 worker/不分布式;重实时 fan-out 文档指引走外部 pub/sub | PLAN 边界段(根因在 flare.ws 连接模型,改语义需 fork flare) |
-| 异步 ORM 仅覆盖 PostgreSQL(asyncpg 后台 loop) | SQLite(FFI 直连)与 MySQL 无异步路径 | PLAN 完善性欠账 |
-| OpenAPI schema 反射:嵌套 List[struct] items 输出空对象 | 文档注明 | [Unreleased] Added/OpenAPI |
-| gRPC:无 .proto 编译器,protobuf 消息用手写 wire codec(ProtoWriter/ProtoReader) | 生态约定,自管默认值省略策略 | [Unreleased] Added/grpc;docs/grpc.md |
+| GraphQL:自定义 directive、schema 层类型校验、片段级类型条件判断 | **✅ 已闭环(P0-2,commit 2c35eb7)**——静态收集 + schema 层校验 + `schema.directive()` 自定义钩子,test_graphql 40/40;「不支持」注记已随 docs/graphql_http.md「校验语义」转正 | docs/graphql_http.md「查询语言支持」「校验语义」 |
+| OpenAPI schema 反射:嵌套 List[struct] items 输出空对象 | **✅ 已闭环(P0-1,commit 337e45b)**——`SchemaComponent` + 嵌套 struct 自动 `$ref`→components/schemas,空名/重名/悬空引用 loud raise(不再静默 `{}`),test_openapi 16→19 | docs/openapi.md;[Unreleased] Added/OpenAPI |
+| GraphQL:DataLoader 批执行 | subscription 已落地(2026-09-07);DataLoader 拍板**进 1.0**(P2 待实施,两阶段批执行与订阅执行器统一设计) | PLAN A-2b/DS-2;docs/graphql_http.md |
+| WebSocket 房间 = 协作式广播 | 拍板**纳入 1.0.0 前置(DS-1)**:flare 0.2 协同事件驱动化 + nova.ws 重写(待实施);原"维持现状"边界结论已改写 | PLAN 第一节;A-3/DS-1 |
+| 异步 ORM 仅覆盖 PostgreSQL(asyncpg 后台 loop) | 拍板 DS-3:**统一 API + 池化即闭环**(P3 待实施,SQLite/MySQL 纳入 1.0,非真非阻塞语义如实文档化) | PLAN 完善性欠账;A-4/DS-3 |
+| gRPC:无 .proto 编译器,protobuf 消息用手写 wire codec(ProtoWriter/ProtoReader) | 拍板 DS-2:**排 1.1**;1.0 以增强文档边界 + 可复用校验件发布 | A-6/DS-2;docs/grpc.md |
 | 部分能力测试需外部依赖(docker PG/MySQL/redis、asyncpg),CI 无外部依赖环境按 SKIP 出口 | 设计如此,有 db_smoke/冒名镜像离线路径 | PLAN 治理;db_smoke.sh 头注释 |
 
 ### B. 有意外置、由生态包承载(选型时知晓,非内核缺陷)
@@ -38,15 +38,15 @@ OAuth2 服务端(nova_oauth)、SaaS 多租户参考模式(nova_starter,含 tenan
 
 ## 四、是否可以指定到 v1.0.0:可以,且就绪度高
 
-支持证据:①语义化纪律已成型——0.12.0 起版本条目强制独立 Breaking Changes 块,0.10→0.11 之后连续五版(0.11.0/0.11.1/0.12.0/0.13.0/0.13.1)官方 release notes 均标注"无破坏性变更";②docs/support.md 已预写 1.0 承诺条款(不兼容变更只在 MAJOR 引入;MINOR/PATCH 严格向后兼容,API 与行为双承诺;公共 API 冻结范围 = nova 包顶层导出面),即"1.0 是什么"早已定义;③能力主线无未落地项——PLAN 31/31 与 P0-P3 全部完成,剩余缺口(见二-A)均为边界或需独立设计的后续大项,不构成 1.0 阻塞;④外部不确定性已消除——Mojo 1.0.0 发布并开源,分发包 run-deps 闭环,发布流水线 0.5.0→0.13.1 十八个版本演练成熟。
+支持证据:①语义化纪律已成型——0.12.0 起版本条目强制独立 Breaking Changes 块,0.10→0.11 之后连续五版(0.11.0/0.11.1/0.12.0/0.13.0/0.13.1)官方 release notes 均标注"无破坏性变更";②docs/support.md 已预写 1.0 承诺条款(不兼容变更只在 MAJOR 引入;MINOR/PATCH 严格向后兼容,API 与行为双承诺;公共 API 冻结范围 = nova 包顶层导出面),即"1.0 是什么"早已定义;③能力主线无未落地项——PLAN 31/31 全部完成;2026-09-07 拍板后的剩余实施项(DataLoader P2、async ORM P3、flare 0.2 WS P4)已明确纳入 1.0 范围并有执行序,不构成范围不确定性;仅 .proto 编译器(A-6)按拍板排 1.1;④外部不确定性已消除——Mojo 1.0.0 发布并开源,分发包 run-deps 闭环,发布流水线 0.5.0→0.13.1 十八个版本演练成熟。
 
 建议的三步收口动作(2026-09-07 评估):
 
 1. 把 [Unreleased] 的最后一轮计划内破坏性变更(sync_sse_stream 改名)并入 1.0.0 发布,作为 0.x 阶段的破坏性收口,一次性冻结公共 API。1.0.0 之后 sync_sse_stream 即成为长期 API。
 2. 1.0.0 发布物按既有流程执行:VERSION/pixi.toml/recipe 三处同步、[Unreleased] 归档、release notes 兼容性段宣告"自此仅 MAJOR 破坏"、迁移矩阵封存 0.x 全段、docs/version.md 与 README 版本位刷新。
-3. 把二-A 的已知限制以"1.0 已知限制"正式固化进文档(而非按缺陷对待),并在 PLAN/README 明示冻结面与限制清单,防止 1.0 后被当作未修缺陷质疑。
+3. 把拍板后仍属 1.1/边界的项目(.proto 编译器、生态与语言层限制)以"1.0 已知限制"正式固化进文档(而非按缺陷对待),并在 PLAN/README 明示冻结面与限制清单,防止 1.0 后被当作未修缺陷质疑。
 
-结论:可以指定到 v1.0.0——框架成熟度、稳定性记录与生态时机(自家 Mojo 1.0.0 同月正式化)三者兼备;唯一前置是把计划内破坏性变更收口进 1.0.0,此后严格兑现 MAJOR-only 破坏的语义化承诺。
+结论:可以指定到 v1.0.0——框架成熟度、稳定性记录与生态时机(自家 Mojo 1.0.0 同月正式化)三者兼备;前置条件两项:一是把计划内破坏性变更收口进 1.0.0,二是 P2-P4(DataLoader/async ORM/flare 0.2 WS)按 2026-09-07 拍板执行序实施完毕,此后严格兑现 MAJOR-only 破坏的语义化承诺。
 
 ## 五、References
 
