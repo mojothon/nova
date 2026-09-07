@@ -162,6 +162,14 @@ struct BackgroundStreamSource(ChunkSource, Movable):
             # Eagerly queued iterable (no thread): empty queue means EOS.
             return Optional[List[UInt8]]()
         if not _thread_alive(self._thread):
+            # The producer has finished, so no further ``put`` can land.
+            # A trailing chunk enqueued between the empty ``get`` above
+            # and the thread's exit is therefore still in the queue —
+            # drain it before declaring EOS or the final frame (e.g. a
+            # GraphQL subscription ``complete``) is silently dropped.
+            var last = _queue_get_or_none(self._queue, 0.0)
+            if not _is_py_none(last):
+                return Optional[List[UInt8]](_py_bytes_to_list(last))
             return Optional[List[UInt8]]()
         return Optional[List[UInt8]](_str_to_bytes(self._keepalive))
 
@@ -174,6 +182,7 @@ def background_stream_response(
     content_type: String = "text/event-stream",
     buffer_size: Int = 256,
     keepalive: String = "\n",
+    put_timeout_s: Float64 = 0.0,
 ) raises -> Response:
     """Stream a response from a Python producer running on a daemon thread.
 
@@ -189,6 +198,11 @@ def background_stream_response(
             producer on ``put`` when the queue is full (backpressure).
         keepalive: Frame emitted while the queue is momentarily empty
             and the producer is still running.
+        put_timeout_s: When > 0, each ``put`` blocks at most this many
+            seconds and raises ``queue.Full`` on a saturated queue.
+            Long-lived producers (e.g. polling subscriptions) use this
+            to observe a disconnected consumer and exit instead of
+            blocking forever.
 
     Returns:
         ``Response`` with a streaming (chunked) body.
@@ -196,9 +210,10 @@ def background_stream_response(
     var q = _new_queue(buffer_size)
     var threading = Python.import_module("threading")
     var _make_target = Python.evaluate(
-        "lambda p, qq: (lambda: p(qq.put))"
+        "lambda p, qq, t: (lambda: p((lambda v: qq.put(v, timeout=t))"
+        " if t > 0 else qq.put))"
     )
-    var target = _make_target(producer, q)
+    var target = _make_target(producer, q, PythonObject(put_timeout_s))
     var t = threading.Thread(target=target, daemon=True)
     _ = Python.evaluate("lambda th: th.start()")(t)
 

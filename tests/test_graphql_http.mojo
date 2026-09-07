@@ -5,6 +5,8 @@
 from std.python import Python, PythonObject
 from nova.graphql import GraphQLSchema, GraphQLHandler
 from nova.app import Nova
+from nova.http import Response
+from nova.http.cancel import Cancel
 from nova.testing.client import TestClient, body_text
 
 
@@ -18,6 +20,31 @@ def _str_to_bytes(s: String) raises -> List[UInt8]:
     var p = s.unsafe_ptr()
     for i in range(s.byte_length()):
         out.append(p.unsafe_offset(i)[])
+    return out^
+
+
+def _count_sub(haystack: String, needle: String) raises -> Int:
+    """Count non-overlapping occurrences of *needle* in *haystack*."""
+    var n = Int(0)
+    var at = haystack.find(needle)
+    while at >= 0:
+        n += 1
+        at = haystack.find(needle, at + needle.byte_length())
+    return n
+
+
+def _drain_stream(mut resp: Response) raises -> String:
+    """Drain a streaming response's ``body_stream`` into one String."""
+    var out = String()
+    var src = resp.body_stream.take()
+    var cancel = Cancel.never()
+    while True:
+        var maybe = src.next(cancel)
+        if not maybe:
+            break
+        var chunk = maybe.value().copy()
+        for i in range(len(chunk)):
+            out += chr(Int(chunk[i]))
     return out^
 
 
@@ -53,7 +80,7 @@ def test_post_query() raises:
     var client = TestClient.from_app(app)
 
     var resp = client.post(
-        "/graphql", body=_str_to_bytes('{"query":"{ hello { name } }"}')^
+        "/graphql", body=_str_to_bytes('{"query":"{ hello { name } }"}')
     )
     _assert_true(resp.status == 200, "query returns 200")
     var body = body_text(resp)
@@ -77,7 +104,7 @@ def test_post_operation_name() raises:
         body=_str_to_bytes(
             '{"query":"query A { hello { name } } query B { user { id } }",'
             + '"operationName":"B"}'
-        )^,
+        ),
     )
     _assert_true(resp.status == 200, "operationName returns 200")
     var body = body_text(resp)
@@ -100,7 +127,7 @@ def test_post_mutation() raises:
         "/graphql",
         body=_str_to_bytes(
             '{"query":"mutation { setUser { id name } }"}'
-        )^,
+        ),
     )
     _assert_true(resp.status == 200, "mutation returns 200")
     var body = body_text(resp)
@@ -136,7 +163,7 @@ def test_bad_json_400() raises:
     var client = TestClient.from_app(app)
 
     var resp = client.post(
-        "/graphql", body=_str_to_bytes("{not json")^
+        "/graphql", body=_str_to_bytes("{not json")
     )
     _assert_true(resp.status == 400, "bad JSON returns 400")
     var body = body_text(resp)
@@ -155,7 +182,7 @@ def test_missing_query_400() raises:
     var client = TestClient.from_app(app)
 
     var resp = client.post(
-        "/graphql", body=_str_to_bytes('{"operationName":"B"}')^
+        "/graphql", body=_str_to_bytes('{"operationName":"B"}')
     )
     _assert_true(resp.status == 400, "missing query returns 400")
     var body = body_text(resp)
@@ -177,7 +204,7 @@ def test_introspection() raises:
         "/graphql",
         body=_str_to_bytes(
             '{"query":"{ __schema { queryType { name } } }"}'
-        )^,
+        ),
     )
     _assert_true(resp.status == 200, "introspection returns 200")
     var body = body_text(resp)
@@ -196,7 +223,7 @@ def test_unknown_field_errors() raises:
     var client = TestClient.from_app(app)
 
     var resp = client.post(
-        "/graphql", body=_str_to_bytes('{"query":"{ nope }"}')^
+        "/graphql", body=_str_to_bytes('{"query":"{ nope }"}')
     )
     _assert_true(resp.status == 200, "unknown field returns 200")
     var body = body_text(resp)
@@ -216,10 +243,10 @@ def test_state_live_after_mutation() raises:
     var client = TestClient.from_app(app)
 
     var r1 = client.post(
-        "/graphql", body=_str_to_bytes('{"query":"{ hello { name } }"}')^
+        "/graphql", body=_str_to_bytes('{"query":"{ hello { name } }"}')
     )
     var r2 = client.post(
-        "/graphql", body=_str_to_bytes('{"query":"{ user { id } }"}')^
+        "/graphql", body=_str_to_bytes('{"query":"{ user { id } }"}')
     )
     _assert_true(
         body_text(r1).find('"name": "World"') != -1
@@ -272,6 +299,178 @@ def test_post_variables_fragment_directives() raises:
     print("[OK] test_post_variables_fragment_directives passed")
 
 
+# ── Test: registered custom directive gates a field over HTTP ──────
+
+
+def test_post_custom_directive() raises:
+    var schema = GraphQLSchema("TestSchema")
+    schema.object_type("User", Python.evaluate("lambda: []")())
+    var user_resolver = Python.evaluate(
+        "lambda args, ctx: {'id': 7, 'name': 'Alice'}"
+    )
+    schema.query("user", "User", user_resolver)
+    var locs = Python.list()
+    _ = locs.append("FIELD")
+    var handler = Python.evaluate(
+        "lambda args, ctx: args.get('only') == 'yes'"
+    )
+    schema.directive("secret", locs, handler)
+    var gql = GraphQLHandler(schema^)
+    var app = Nova()
+    gql.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var r_keep = client.post(
+        "/graphql",
+        body=_str_to_bytes(
+            '{"query":"{ user @secret(only: \\"no\\") { id } }"}'
+        ),
+    )
+    _assert_true(r_keep.status == 200, "directive request returns 200")
+    var b_keep = body_text(r_keep)
+    _assert_true(b_keep.find('"id": 7') != -1, "passing directive keeps field")
+
+    var r_drop = client.post(
+        "/graphql",
+        body=_str_to_bytes(
+            '{"query":"{ user @secret(only: \\"yes\\") { id } }"}'
+        ),
+    )
+    _assert_true(r_drop.status == 200, "gated request still returns 200")
+    var b_drop = body_text(r_drop)
+    _assert_true(b_drop.find('"id"') == -1, "denying directive drops field")
+    print("[OK] test_post_custom_directive passed")
+
+
+# ── Test: inline type condition filters over HTTP ──────────────────
+
+
+def test_post_inline_type_condition() raises:
+    var schema = GraphQLSchema("TestSchema")
+    schema.object_type("User", Python.evaluate("lambda: []")())
+    schema.object_type("Admin", Python.evaluate("lambda: []")())
+    var user_resolver = Python.evaluate(
+        "lambda args, ctx: {'id': 7, 'name': 'Alice'}"
+    )
+    schema.query("user", "User", user_resolver)
+    var gql = GraphQLHandler(schema^)
+    var app = Nova()
+    gql.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var resp = client.post(
+        "/graphql",
+        body=_str_to_bytes(
+            '{"query":"{ user { ... on Admin { id } name } }"}'
+        ),
+    )
+    _assert_true(resp.status == 200, "type-condition request returns 200")
+    var body = body_text(resp)
+    _assert_true(body.find('"name": "Alice"') != -1, "matching field kept")
+    _assert_true(body.find('"id": 7') == -1, "mismatched inline group dropped")
+    print("[OK] test_post_inline_type_condition passed")
+
+
+# ── Test: subscription documents open an SSE stream ────────────────
+
+
+def _subscription_schema() raises -> Tuple[GraphQLSchema, PythonObject]:
+    """Ping query + a counting 'ticks' subscription (cursor-driven).
+
+    The second element is a Python list that records every poller call,
+    so tests can assert the loop polls more than once.
+    """
+    var schema = GraphQLSchema("TestSchema")
+    schema.object_type("User", Python.evaluate("lambda: []")())
+    var ping = Python.evaluate("lambda args, ctx: 'pong'")
+    schema.query("ping", "String", ping)
+    var calls = Python.list()
+    var poller = Python.evaluate(
+        "lambda c: (lambda args, ctx, cursor: "
+        "(c.append(cursor), {'events': [{'data': {'seq': (cursor or 0) + 1}}], "
+        "'cursor': (cursor or 0) + 1})[1])"
+    )(calls)
+    schema.subscription("ticks", "Int", poller)
+    return schema^, calls
+
+
+def test_post_subscription_sse() raises:
+    var pair = _subscription_schema()
+    var schema = pair[0]
+    var calls = pair[1]
+    var gql = GraphQLHandler(
+        schema^, subscription_poll_ms=15, subscription_max_ms=250
+    )
+    var app = Nova()
+    gql.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var resp = client.post(
+        "/graphql",
+        body=_str_to_bytes('{"query":"subscription { ticks }"}'),
+    )
+    _assert_true(resp.status == 200, "subscription returns 200")
+    var ct = resp.headers.get("Content-Type")
+    _assert_true(ct.find("text/event-stream") != -1, "SSE content type")
+    var body = _drain_stream(resp)
+    _assert_true(len(calls) >= 2, "poller polled repeatedly")
+    _assert_true(body.find("event: ticks") != -1, "event frame names the field")
+    _assert_true(_count_sub(body, "data: {") >= 2, "multiple polled data frames")
+    _assert_true(body.find('"seq": 2') != -1, "cursor advanced across polls")
+    _assert_true(body.find("event: complete") != -1, "closing complete frame")
+    print("[OK] test_post_subscription_sse passed")
+
+
+def test_post_subscription_validation() raises:
+    var pair = _subscription_schema()
+    var schema = pair[0]
+    var gql = GraphQLHandler(schema^)
+    var app = Nova()
+    gql.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var r1 = client.post(
+        "/graphql",
+        body=_str_to_bytes('{"query":"subscription { nope }"}'),
+    )
+    _assert_true(r1.status == 200, "validation failure returns 200")
+    var b1 = body_text(r1)
+    _assert_true(b1.find('"data": null') != -1, "data nulled on validation error")
+    _assert_true(b1.find("Unknown field: nope") != -1, "message names field")
+    _assert_true(b1.find("event-stream") == -1, "no SSE on validation error")
+
+    var r2 = client.post(
+        "/graphql",
+        body=_str_to_bytes(
+            '{"query":"subscription A { ticks } subscription B { ticks }"}'
+        ),
+    )
+    var b2 = body_text(r2)
+    _assert_true(
+        b2.find("Must provide operation name") != -1,
+        "anonymous multi-operation subscription rejected",
+    )
+    print("[OK] test_post_subscription_validation passed")
+
+
+def test_post_query_with_subscription_registered() raises:
+    var pair = _subscription_schema()
+    var schema = pair[0]
+    var gql = GraphQLHandler(schema^)
+    var app = Nova()
+    gql.register_routes(app)
+    var client = TestClient.from_app(app)
+
+    var resp = client.post(
+        "/graphql", body=_str_to_bytes('{"query":"{ ping }"}')
+    )
+    _assert_true(resp.status == 200, "query still works alongside subscriptions")
+    var body = body_text(resp)
+    _assert_true(body.find('"ping": "pong"') != -1, "query resolves to JSON")
+    _assert_true(body.find("event-stream") == -1, "no SSE for a query document")
+    print("[OK] test_post_query_with_subscription_registered passed")
+
+
 # ── Runner ─────────────────────────────────────────────────────────
 
 
@@ -286,4 +485,9 @@ def main() raises:
     test_unknown_field_errors()
     test_state_live_after_mutation()
     test_post_variables_fragment_directives()
+    test_post_custom_directive()
+    test_post_inline_type_condition()
+    test_post_subscription_sse()
+    test_post_subscription_validation()
+    test_post_query_with_subscription_registered()
     print("All GraphQL-over-HTTP tests passed")

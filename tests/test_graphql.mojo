@@ -245,6 +245,7 @@ def test_nested_selection() raises:
     var user_fields = Python.list()
     _ = user_fields.append(FieldDef.string("name").to_py())
     _ = user_fields.append(FieldDef.int("age").to_py())
+    _ = user_fields.append(FieldDef("posts", "[Post]").to_py())
     schema.object_type("User", user_fields)
     var post_fields = Python.list()
     _ = post_fields.append(FieldDef.string("title").to_py())
@@ -627,6 +628,189 @@ def test_introspection_mutation_type() raises:
     print("[OK] test_introspection_mutation_type passed")
 
 
+# ═══════════════════════════════════════════════════════════════════
+# Type-condition filtering + schema validation + custom directives
+# ═══════════════════════════════════════════════════════════════════
+
+
+def _nested_schema() raises -> GraphQLSchema:
+    """User(id/name/age) + Post(title) with a list resolver."""
+    var schema = GraphQLSchema("demo")
+    var user_fields = Python.list()
+    _ = user_fields.append(FieldDef.id("id").to_py())
+    _ = user_fields.append(FieldDef.string("name").to_py())
+    _ = user_fields.append(FieldDef.int("age").to_py())
+    schema.object_type("User", user_fields)
+    var post_fields = Python.list()
+    _ = post_fields.append(FieldDef.string("title").to_py())
+    schema.object_type("Post", post_fields)
+    var users_resolver = Python.evaluate(
+        "lambda a,c: [{'id': 1, 'name': 'Alice', 'age': 30}]"
+    )
+    schema.query("users", "[User]", users_resolver)
+    return schema
+
+
+def test_inline_type_condition_mismatch() raises:
+    var schema = _nested_schema()
+    var result = schema.execute(
+        "{ users { ... on Post { title } name } }", Python.dict()
+    )
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "mismatched inline condition is not an error")
+    var users = result["data"]["users"]
+    var u0 = users[0]
+    _assert_equal_str(String(u0["name"]), "Alice", "matching field kept")
+    _assert_true(_is_none(Python.evaluate("lambda d: d.get('title')")(u0)),
+                 "mismatched inline group dropped")
+    print("[OK] test_inline_type_condition_mismatch passed")
+
+
+def test_named_fragment_type_mismatch() raises:
+    var schema = _nested_schema()
+    var doc = (
+        "{ users { ...P name } } "
+        "fragment P on Post { title }"
+    )
+    var result = schema.execute(doc, Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "mismatched fragment is not an error")
+    var u0 = result["data"]["users"][0]
+    _assert_equal_str(String(u0["name"]), "Alice", "matching field kept")
+    _assert_true(_is_none(Python.evaluate("lambda d: d.get('title')")(u0)),
+                 "mismatched fragment group dropped")
+    print("[OK] test_named_fragment_type_mismatch passed")
+
+
+def test_unknown_nested_field_validation() raises:
+    var schema = _nested_schema()
+    var result = schema.execute("{ users { name nope } }", Python.dict())
+    var errors = result["errors"]
+    _assert_true(len(errors) > 0, "unknown nested field is a validation error")
+    _assert_true(
+        String(errors[0]).find("Unknown field: nope") != -1, "message names field"
+    )
+    _assert_true(_is_none(result["data"]), "validation error nulls data")
+    print("[OK] test_unknown_nested_field_validation passed")
+
+
+def test_scalar_subselection_validation() raises:
+    var schema = _nested_schema()
+    var result = schema.execute("{ users { age { x } } }", Python.dict())
+    var errors = result["errors"]
+    _assert_true(len(errors) > 0, "scalar sub-selection is a validation error")
+    _assert_true(
+        String(errors[0]).find("cannot have sub-selections") != -1,
+        "message explains sub-selections",
+    )
+    print("[OK] test_scalar_subselection_validation passed")
+
+
+def test_unknown_fragment_validation() raises:
+    var schema = _nested_schema()
+    var r1 = schema.execute("{ users { ...Missing } }", Python.dict())
+    var e1 = r1["errors"]
+    _assert_true(len(e1) > 0, "undefined fragment is a validation error")
+    _assert_true(
+        String(e1[0]).find("Unknown fragment: Missing") != -1, "message names fragment"
+    )
+    var r2 = schema.execute("{ users { ... on Nope { x } } }", Python.dict())
+    var e2 = r2["errors"]
+    _assert_true(len(e2) > 0, "unknown inline type is a validation error")
+    _assert_true(
+        String(e2[0]).find("Unknown fragment type: Nope") != -1,
+        "message names type",
+    )
+    print("[OK] test_unknown_fragment_validation passed")
+
+
+def test_unknown_directive_validation() raises:
+    var schema = _nested_schema()
+    var result = schema.execute("{ users @secret { name } }", Python.dict())
+    var errors = result["errors"]
+    _assert_true(len(errors) > 0, "unregistered directive is a validation error")
+    _assert_true(
+        String(errors[0]).find("Unknown directive: @secret") != -1,
+        "message names directive",
+    )
+    print("[OK] test_unknown_directive_validation passed")
+
+
+def test_directive_wrong_location() raises:
+    var schema = _nested_schema()
+    var locs = Python.list()
+    _ = locs.append("FIELD")
+    var handler = Python.evaluate("lambda a, c: True")
+    schema.directive("owner", locs, handler)
+    var result = schema.execute(
+        "{ users { ... on User @owner { name } } }", Python.dict()
+    )
+    var errors = result["errors"]
+    _assert_true(len(errors) > 0, "misplaced directive is a validation error")
+    _assert_true(
+        String(errors[0]).find("not allowed on 'INLINE_FRAGMENT'") != -1,
+        "message names offending location",
+    )
+    print("[OK] test_directive_wrong_location passed")
+
+
+def test_custom_directive_field() raises:
+    var schema = _nested_schema()
+    var locs = Python.list()
+    _ = locs.append("FIELD")
+    var handler = Python.evaluate(
+        "lambda args, ctx: args.get('role') != ctx.get('role')"
+    )
+    schema.directive("auth", locs, handler)
+    var ctx = Python.dict()
+    _ = ctx.__setitem__("role", value=PythonObject("user"))
+
+    var keep = schema.execute(
+        '{ users @auth(role: "user") { name } }', ctx
+    )
+    var keep_errors = keep["errors"]
+    _assert_equal_int(len(keep_errors), 0, "authorized field runs")
+    _assert_equal_str(
+        String(keep["data"]["users"][0]["name"]), "Alice", "field kept"
+    )
+
+    var drop = schema.execute(
+        '{ users @auth(role: "admin") { name } }', ctx
+    )
+    var drop_errors = drop["errors"]
+    _assert_equal_int(len(drop_errors), 0, "denied field is not an error")
+    _assert_true(
+        _is_none(Python.evaluate("lambda d: d.get('users')")(drop["data"])),
+        "field dropped by custom directive",
+    )
+    print("[OK] test_custom_directive_field passed")
+
+
+def test_custom_directive_inline_fragment() raises:
+    var schema = _nested_schema()
+    # Empty location list allows the directive anywhere.
+    var locs = Python.evaluate("lambda: []")()
+    var handler = Python.evaluate(
+        "lambda args, ctx: args.get('role') != ctx.get('role')"
+    )
+    schema.directive("auth", locs, handler)
+    var ctx = Python.dict()
+    _ = ctx.__setitem__("role", value=PythonObject("user"))
+
+    var result = schema.execute(
+        '{ users { ... on User @auth(role: "admin") { name } age } }', ctx
+    )
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "fragment directive runs clean")
+    var u0 = result["data"]["users"][0]
+    _assert_true(
+        _is_none(Python.evaluate("lambda d: d.get('name')")(u0)),
+        "directive on fragment gates the whole group",
+    )
+    _assert_equal_int(Int(py=Python.int(u0["age"])), 30, "sibling field kept")
+    print("[OK] test_custom_directive_inline_fragment passed")
+
+
 def main() raises:
     print("=== GraphQL Tests ===")
     print()
@@ -660,6 +844,15 @@ def main() raises:
     test_nested_args_to_type_resolver()
     test_sdl_mutation()
     test_introspection_mutation_type()
+    test_inline_type_condition_mismatch()
+    test_named_fragment_type_mismatch()
+    test_unknown_nested_field_validation()
+    test_scalar_subselection_validation()
+    test_unknown_fragment_validation()
+    test_unknown_directive_validation()
+    test_directive_wrong_location()
+    test_custom_directive_field()
+    test_custom_directive_inline_fragment()
     print()
     print("-" * 60)
-    print("ALL GRAPHQL TESTS PASSED (30/30)")
+    print("ALL GRAPHQL TESTS PASSED (40/40)")

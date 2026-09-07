@@ -409,7 +409,7 @@ def _parse_operation(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
     var kind = _token_kind(tokens, _pos_get(pos))
     if kind == "IDENT":
         var kw = String(_token_value(tokens, _pos_get(pos)))
-        if kw == "query" or kw == "mutation":
+        if kw == "query" or kw == "mutation" or kw == "subscription":
             op_type = kw
             _pos_set(pos, _pos_get(pos) + 1)
             var nxt = _token_kind(tokens, _pos_get(pos))

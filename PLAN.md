@@ -216,7 +216,8 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
 
 - GraphQL 只算"半成品"。执行引擎自己注明"skips directives/variables"(types.mojo),变量引用一律解析成 None(parser.mojo:222),fragment spread 与 directive 被解析后丢弃,整个模块搜不到 Subscription——HTTP 层只覆盖 query/mutation/introspection,strategy 里规划的 Subscription 与 DataLoader 从未落地。这是目前协议面最大的剪裁。
   - **2026-09-04 部分闭环**：variables 注入($引用在解析期为标记、执行期按 context["variables"] 深度替换,缺失解析为 None)、具名 fragment(`fragment F on Type{}` 收集+`...F` 展开,环保护)与内联 fragment(`... on Type{}` 无条件并入,类型条件不作判断——文档注明)、内置 @skip/@include(if 支持变量/字面量,作用于字段与 fragment 展开整组)、嵌套字段 args 透传 type-level resolver(原被强置空 dict)。HTTP 层原已透传 variables。parser/types.mojo docstring 的 "skips directives/variables" 注记已移除。测试 test_graphql.mojo 30/30、test_graphql_http.mojo 10/10;文档 docs/graphql_http.md「查询语言支持」新增。
-  - **仍不落地(后续大项,非裁剪遗留)**:subscription 操作与 DataLoader——前者需 GraphQL-over-SSE/WS 传输 + 异步事件源,后者需同层批执行改造,均超出「语义补齐」粒度,保持为已知限制(文档列出)。
+  - **2026-09-07 subscription 闭环**:解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册根订阅字段(poller 轮询驱动、cursor 可续增量),`GraphQLSchema.subscribe()` 静态收集(变量/类型条件/directive/校验;单根字段与匿名多操作限制),HTTP 层经 `background_stream_response` 开 SSE 轮询流——逐轮 `event: <field>/data: <json>`、收尾 `complete`、poller 抛错发 `error` 帧;`GraphQLHandler(subscription_poll_ms=1000, subscription_max_ms=0)` 调参,`queue.Full` 断连清理(≤0.5s 退线程)。轮询器自组装 payload,不重执行选择集;test_graphql_http 12→15,docs/graphql_http.md「Subscription(SSE 轮询流)」成文。
+  - **仍不落地(后续大项,非裁剪遗留)**:DataLoader 批执行——需执行器两阶段批执行改造(与订阅执行器统一设计),超出「语义补齐」粒度,保持为已知限制(见 v1-gap-closure-plan A-2b)。
 
 - HTTP/2 流式响应受限。PLAN #15 完成时自注"SSE/chunked 在 H2 上为单缓冲 DATA 帧",即 H2 通道上流式能力不可用;而 H2 端到端测试又因缺 h2 包默认 SKIP,回归保护也是空的。
   - **2026-09-04 澄清+回归补网**：h2/hpack 已入 pixi 开发依赖,section 53 H2 e2e 不再 SKIP(本地实测 25/25,含 chunked/SSE「多个 DATA 帧+流结束」断言)——「单缓冲 DATA 帧」是不实假设,流式在 H2 上可用,PLAN #15 注记已修正。H2 传输本体在 Flare 层,Nova 无改动。

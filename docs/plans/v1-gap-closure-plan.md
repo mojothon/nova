@@ -1,0 +1,130 @@
+# Nova v1.0.0 缺口清除执行计划(2026-09-07)
+
+## 背景与决策
+
+`docs/plans/v1-release-readiness.md` 评估结论 + 用户拍板:**先消除「框架内已知限制」A 类清单,再发布 1.0.0**。本文档基于 2026-09-07 对 4 个调研子代理 + 本人对 `gen.mojo`/`room.mojo`/`app.mojo`/`async_engine.mojo`/`orm/__init__.mojo`/`grpc/__init__.mojo` 的代码级复核,给出逐项方案、改动面、依赖、档位与执行序。事实引用一律带文件证据;凡属设计判断均显式标注。
+
+关键外部事实:flare 0.1.6 是本仓库的编译产物依赖(pixi `flare>=0.1.0,<0.2`),源码在兄弟仓库 `/home/rontom/mojo_project/flare/src/flare/`。nova 的 WS 封装在 `src/nova/ws/`(独立包,非 `nova.http`);`nova.grpc` re-export flare.grpc。
+
+## 分项方案
+
+### A-1. GraphQL:类型校验、片段级类型条件、自定义 directive(nova 内,纯增量)
+
+现状(证据):
+- 类型树完整:`ObjectType`/`EnumType`/`InputType` 注册 API(types.mojo:407/425/435/446/466)、`FieldDef`(types.mojo:263)已带返回类型;但执行期字段解析只做名字匹配(`get(fields_map, field_name)`,types.mojo:605;嵌套 `_filter_item`:679),名字不存在也不报校验错。
+- 片段展开在 types.mojo `_expand_selections`:106,`@skip/@include` 应用在 `_directives_allow`:175-195 / `_filter_directives`:198。自定义 directive:解析器接受任意 directive 名(parser.mojo:257-273),执行只认 skip/include——其余目前静默忽略,需改为"未注册即校验错误"。
+- 片段级类型条件 `... on Type`:parser 已解析(有证据:2026-09 版 Added 记录"内联片段类型条件简化:无条件并入"),但"有类型条件"时的判断是简化处理;需改为按 node 类型做条件过滤(条件类型==目标字段所在类型或其实现的接口时并入,否则跳过)。
+
+方案(一组改动,集中于 types.mojo + parser.mojo + http.mojo):
+1. 校验:执行前先走一遍"解析树 × schema"静态校验(未知字段名、未知 directive、directive 参数类型、类型条件无意义),失败返回 GraphQL 错误(带路径与位置),不进入执行。FieldDef/InputType 现有元数据足够支撑名字级与标量类型级校验。
+2. 片段级类型条件:展开时以当前选择集的 object type 为判据,条件不匹配的 selection 整组跳过(与 @skip/@include 同层)。
+3. 自定义 directive:新增 schema 注册 `directive(name, locations)` + 每 directive 一个编译期/运行期钩子(参数经 variables/常量解析后应用);至少覆盖字段/片段位置。skip/include 保留为内置。
+
+改动面:parser.mojo(类型条件保留语义)、types.mojo(校验遍历 + directive 分发 + 条件过滤)、http.mojo(错误透传格式)、docstring 去"不支持"注记。新增测试 8-12 条(test_graphql.mojo / test_graphql_http.mojo 扩节)。
+
+风险:低-中。注意把"名字匹配不校验类型"的旧注记从 `docs/graphql_http.md` 移除并在 CHANGELOG Added 记录(从"已知限制"转正为能力,属于 1.0 文档义务)。
+
+### A-2. GraphQL:subscription 操作(经 SSE;nova 内,1.0.0 前最大项)
+
+**✅ 已落地(2026-09-07,[Unreleased])**：解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册 + `subscribe(query, op, context)` 静态收集三形;HTTP 层经 `background_stream_response` 开 SSE 轮询流(`subscription_poll_ms`/`subscription_max_ms` 调参,`queue.Full` 断连清理)。DataLoader 仍按 A-2b 决策留作边界。本节原方案(轮询器自组装 payload、不做选择集重执行)与落地一致,保留下述作为设计记录。
+
+现状(证据):解析器只认 query/mutation 操作字(parser.mojo:407/412,`subscription` 会回落 query);执行器 `execute_operation`(types.mojo:515-628)只有单次响应语义。HTTP 层薄(http.mojo:88-93 per-request context dict)。长连接推送件已具备:`nova.http.streaming.background_stream_response`(streaming.mojo:172)、SSE 模块(sync_sse_stream:197 / heartbeat_sse_response:377 / SseReplayBuffer:491)。WS 是独立服务器(nova/ws/,`run_ws_server`:42,不自带端口路由),不与 HTTP 路由集成——WS 通道成本显著高于 SSE 通道。
+
+方案:GraphQL-over-SSE 订阅,HTTP 单入口。
+1. schema 新增订阅域:注册 `subscription_resolver`(事件类型 + 初始 payload 构造)。
+2. parser/types:操作字 `subscription` + 顶层选择集支持。
+3. HTTP 层:检测 operationType=subscription → 返回 `text/event-stream`;事件模型走拉取:框架在后台流循环中调用用户提供的 `on_poll(ctx, since)`(返回增量事件列表,Mojo 同步模型下的务实形态),并逐条发 `event: <name>` / `data: <payload>`;支持 `SseReplayBuffer` 断线补发与心跳。
+4. 文档:订阅现经 SSE;WS 通道列为后续。
+
+改动面:types.mojo(订阅注册+执行器分支)、http.mojo(SSE 长连接路径)、streaming 复用;测试:test_graphql_http 扩 subscription 场景(TestClient 对 SSE 流的读取)。
+
+风险:中。Mojo 同步下"订阅事件源"只能是轮询或回调线程入队(nova.ws WsRoom 队列同构可复用模式);需明确帧结束/客户端断开/超时的清理路径。不做 DataLoader(见 A-2b 决策)。
+
+### A-2b. DataLoader 批执行(建议 1.1;1.0 文档边界)
+
+现状(证据):执行器单遍解析树自上而下执行(types.mojo:515-628),resolver 签名无"暂挂/批回收"通道。真 DataLoader = 层间 batch flush + 值替换,需要执行模型改造为可两阶段——与 subscription 执行器改造同源但更大,单独推进。
+
+1.0 前替代(消除"N+1 无解"的痛点):请求级缓存助手 + 文档化批查询模式(resolver 内先查 request cache,未命中用单条 IN 查询灌回 cache)。执行器层两阶段批执行列为 1.1(与订阅执行器统一设计)。文档在 graphql_http.md 以"已知边界 + 推荐模式"固化。
+
+### A-3. WebSocket 房间:协作式广播 → 事件驱动广播(依赖 flare 0.2,需协同)
+
+现状(证据):flare.ws 1.6 模型 = 每连接一个阻塞 handler 循环(flare/ws/server.mojo:546-570),`WsServer` 不持有任何连接注册表、无 `send_to(peer)`/广播 API、无断连回调(唯一信号是 handler 在 `recv()` 时读到 0 字节抛 `NetworkError`)、无心跳。`WsConnection` 是 Movable 非 Copyable,线程不共享。nova 的 `WsRoom`(room.mojo:141-239)以 peer 地址(ip:port)为成员键、Python dict 挂 `sys._nova_ws_rooms/_queues`、靠每个 handler 主动 `drain()` 才送达——所有限制(静默对端收不到、死连接不清理、per-process)都源自 flare 连接模型。
+
+方案:flare 0.2.0 提供连接管理面(nova 无法在窗口内绕过):
+1. flare 新增:`WsServer` 持活跃连接注册表(peer → connection handle),线程安全;`send_to(peer, frame)/broadcast(payload)`;断连回调(`on_close(peer, code)`)或每连接 `is_open()` 探针 + 可选 ping/pong 心跳线程(间隔可配);h1 阻塞模型改为每连接读循环由服务器接管(事件回调 trait,与现有 `WsHandler.on_connection` 单线程共享注册表路径对齐,flare 注释已留 room registry 位:server.mojo:477-493/622-647)。
+2. nova 侧:重写 `nova.ws.room`——成员注册表走 flare 新 API(真身份而非 ip:port 字符串),`broadcast` 直接推送(无需 drain),断连自动退房,心跳清理死连接。保留 Python dict 结构只作跨 handler 桥则无必要——直接持有连接句柄。per-process 边界维持(跨进程 fan-out 用 nova 既有跨进程事件总线或 Redis 桥,文档注明)。
+3. 版本窗口:nova pixi 依赖 `flare` 窗口收窄/升级至 0.2 系,跑全量回归(flare 破坏面由 flare 侧 CHANGELOG 迁移指南负责,nova 只吃新 API)。
+
+改动面:flare(server.mojo/连接模块,较大)+ nova(room.mojo 重写 ~250 行)+ run_tests 新增 WS 广播回归(真连两客户端,断连清理、心跳剔除)。
+
+风险:中-高(跨仓库、需 flare 0.2 先行发布;破坏 flare 公开面需 flare 侧 Breaking 流程)。这是清单中唯一**不能由 nova 单方闭环**的项——须与 flare 仓库排程协同。
+
+### A-4. 异步 ORM 扩展 SQLite / MySQL
+
+现状(证据):`AsyncEngine`(async_engine.mojo:206-446)仅 PG(asyncpg),自述"each async_* call blocks the caller… benefit is at the pool layer"(async_engine.mojo:41-45)——即 API 是同步阻塞调用、价值在连接池/事务内多语句,不是非阻塞。驱动矩阵:`SQLiteDriver`/`SQLiteFFIDriver`(nova.orm.sqlite / sqlite_ffi)、`PostgresDriver`、`MySQLDriver`(nova.orm.mysql)、`ConnectionPool`(nova.orm.pool)。
+
+方案:把 AsyncEngine 泛化为 URL → 驱动分发,统一 `async_*` API:
+1. PG:维持 asyncpg 路径。
+2. SQLite:新增异步后端 = 后台线程池(或单后台线程 + 队列)执行 sqlite3 同步驱动,连接按线程;收益诚实标注:池化复用 + 调用线程不长期占用 flare worker 语义(仅当线程池满),对单文件库收益有限,主要价值在 API 统一与迁移(PLAN #9 的 async_* 面覆盖全库)。
+3. MySQL:现有驱动若为纯同步 Python(如 PyMySQL/psycopg 系),同 SQLite 线程池方案;若选 async 驱动(asyncmy)则复用 asyncpg 的 loop-thread 模式。按现有 MySQLDriver 实现决定(实施时读 mysql.mojo 确认)。
+4. 测试:pg docker 已有(db_smoke);sqlite async 可本机回归(SKIP 例外降到最小);mysql 走 docker 冒烟。
+
+改动面:async_engine.mojo 抽象 + 每驱动适配 + __init__ re-export + 测试 6-10 条。
+
+风险:中。诚实结论先行:SQLite"异步"的真实收益有限,本项主要诉求是 API 面完整 + 文档不再说"仅 PG"。若用户接受"文档化统一 API + 池化"为 1.0 语义,可做;若要求真非阻塞,Mojo 同步模型下不可达(编译期),须保持边界。
+
+### A-5. OpenAPI:嵌套 List[struct] items 空对象
+
+现状(证据):`struct_json_schema[T]`(gen.mojo:655-709)用 Mojo 内建 `reflect[T]`(field_names/field_types/field_count,comptime 展开),单字段 `_prop_for_field[F]`(712-721)把类型名 `reflect[F].name()` 当字符串,`_json_type_of`(724-755)文本启发式映射:含 `.` 的模块限定名(自定义 struct)返回 `{}`(753-754);List 分支(734-746)对内层 struct 同样得 `{}` 而落回默认 items `{}`。emit_openapi 的 `components` 目前只有 securitySchemes(gen.mojo:274),无 schemas 聚合点。根因是**字符串启发式 + 反射无法从 `List[X]` 解出 X 类型**做递归——Mojo 1.0 reflect 无嵌套解构。
+
+方案(两级):
+1. 勘查先行:flare 侧有 comptime spec generator(gen.mojo 自述"Unlike flare's…",第 1-13 行),若 flare 已实现递归结构反射则照搬其类型解构技巧,在本仓可解时直接内联递归(items = 内层 struct 的完整 object schema)。
+2. 若 Mojo 限制确认无解(证据充分后):引入显式 schema 注册 + $ref 引用——新增 emit 端 `components/schemas` 聚合 + `register_component[T]` 注册 API;反射遇 `List[含点类型]` 时 items 输出 `{"$ref": "#/components/schemas/<短名>"}`;未注册的嵌套 struct 在 emit 时报**明确错误**(消除静默空对象),文档更新注册要求。
+
+改动面:gen.mojo + emit 端 + 注册 API + 测试(反射单元 + emit 端到端)。1.0 验收线:**不再静默输出空对象**(要么递归展开,要么 $ref,要么显式报错)。
+
+风险:低-中(取决于 Mojo 类型解构能力勘查结果)。
+
+### A-6. gRPC:.proto 编译器(建议 1.1;1.0 以增强文档边界)
+
+现状(证据):`nova.grpc/__init__.mojo:79-83` 明示 "proto3 without codegen… hand-written with ProtoWriter/ProtoReader";flare.grpc 的 reflection v1alpha 属运行时反射协议,不带 .proto 文本解析器。
+
+方案评估:纯 Mojo proto3 词法+语法+语义校验+codegen 是全新大模块(估计 3-5 个子模块、1500-3000 行 + 测试网),且 codegen 产物形态(生成 .mojo 代码?运行时描述表?)需先设计;Mojo 编译期 codegen 目前无成熟路径(无宏系统/无模板引擎生成源码进构建的官方范式)。生态早期阶段手写 wire codec + 文档约定仍是合理姿态。
+
+1.0 前替代:把"自管默认值省略策略"从注释升级为**可复用校验件**(descriptor 描述表 + wire 往返自检 helper),并在 docs/grpc.md 固化"无 .proto 编译器"为明确设计决策(非欠账)与迁移路径。真编译器排 1.1(独立主题)。
+
+### A-7. CI/测试外部依赖 SKIP(维持,非代码缺口)
+
+现状(证据):db_smoke.sh / run_tests.sh 门禁对 docker PG/MySQL/redis、asyncpg 缺省 SKIP;0.13.1 全量 88 passed / 0 failed / 1 skipped。这是**测试资源约束**,不是框架功能缺口;1.0.0 发布质量不依赖本机 CI 跑 docker(有 db_smoke/冒名镜像离线路径)。
+
+处置:维持;仅在各主题 CHANGELOG/Docs 记录。不设任何代码工作。
+
+## 执行序与依赖拓扑
+
+依赖关系:None 可并行,但单作者按主题串行更稳(仓库既有节奏:一版一主题 + 治理完备 + 零警告门禁)。
+
+建议批次:
+- **P0**(nova 内、增量、低风险,先闭环):A-5 OpenAPI(先勘查 flare 递归技巧)→ A-1 GraphQL 校验/片段条件/自定义 directive。
+- **P1**(nova 内、量大):A-2 GraphQL-over-SSE subscription。
+- **P2**:A-4 异步 ORM SQLite/MySQL(先读 mysql.mojo 定驱动;SQLite 语义以文档/池化为准)。
+- **P3**(跨仓库、需 flare 0.2 协同):A-3 WS 房间事件驱动化(nova 侧重写 + flare 0.2 升级 + 回归)。
+- **P4**(1.1 决策项):A-6 .proto 编译器、A-2b DataLoader——经下方决策 DS-2 定归属。
+- 恒定:A-7 维持。
+
+每批完成后:CHANGELOG([Unreleased] Added/Breaking 对齐)、docstring 与 docs 去"限制/不支持"注记、run_tests.sh 新节、零警告门禁全绿,再进下一批。
+
+## 1.0.0 发布门
+
+1. P0-P3 全绿 + A-7 记录(或经 DS-1/DS-2 调整范围后的等价集合)。
+2. [Unreleased] 最后一轮 planned breaking(sync_sse_stream 改名)与各 Added 一并归档为 1.0.0。
+3. 原 v1-release-readiness.md 三步收口(版本同步、迁移矩阵封 0.x、已知限制清单固化)照旧执行。
+
+## 决策请求(待用户拍板,影响 1.0.0 范围与时间线)
+
+- **DS-1(WS 房间)**:A-3 需要 flare 0.2.0 先行(跨仓库协同、有破坏面)。选项:(a) 纳入 1.0.0 前置(需 flare 仓库排程,1.0 时间线随 flare 0.2);(b) 1.0.0 以现状边界发布(限制已文档化、不静默),flare 0.2 + nova.ws 重写作为 1.1 首个主题。
+- **DS-2(.proto 编译器 / DataLoader)**:两者规模均达"独立主题",建议 1.1 排程、1.0 以文档决策 + 替代件(A-6 校验件 / A-2b 请求级缓存)发布。若用户坚持 1.0 前闭环,则 P4 前移并显著推迟 1.0.0。
+- **DS-3(异步 ORM SQLite 语义)**:按文档化"统一 API + 池化"交付即为闭环,或要求保留边界。
+
+## 参照文件
+
+PLAN.md(缺口四类段落)、docs/graphql_http.md:67、docs/grpc.md、docs/benchmarks.md、src/nova/graphql/{parser,types,http}.mojo、src/nova/openapi/gen.mojo、src/nova/ws/{app,room}.mojo、src/nova/orm/{async_engine,__init__,mysql}.mojo、src/nova/grpc/__init__.mojo、flare 源码(/home/rontom/mojo_project/flare/src/flare/ws/server.mojo)。

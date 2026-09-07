@@ -19,7 +19,20 @@
 # fields, named operations, variables (via the executor's variables
 # map), named + inline fragments, and the built-in ``@skip`` /
 # ``@include`` directives. Mutations are registered and executed
-# separately from queries.
+# separately from queries; subscription fields (registered via
+# :meth:`GraphQLSchema.subscription`) run over the SSE channel mounted
+# by :class:`nova.graphql.http.GraphQLHandler` — call
+# :meth:`GraphQLSchema.subscribe` to prepare one.
+#
+# Before execution every document is statically collected against the
+# schema: fragment spreads and inline fragments only contribute their
+# selection set when the fragment's type condition matches the
+# enclosing object type (unmatched conditions are dropped, matching
+# GraphQL's abstract-type semantics as far as this engine models
+# them), unknown fields / fragments / fragment types / directive
+# names are validation errors, and registered custom directives (see
+# :meth:`GraphQLSchema.directive`) can gate any field or fragment
+# node at runtime through a Python handler.
 
 from std.python import Python, PythonObject
 
@@ -66,6 +79,22 @@ def _py_none() raises -> PythonObject:
     return Python.evaluate("lambda: None")()
 
 
+def _is_py_none(obj: PythonObject) raises -> Bool:
+    """True when *obj* is Python ``None``."""
+    var isn = Python.evaluate("lambda x: int(x is None)")
+    return Int(py=Python.int(isn(obj))) != 0
+
+
+def _index_fragments(doc: PythonObject) raises -> PythonObject:
+    """Index a parsed document's fragment definitions by name."""
+    var fragments = Python.dict()
+    var fragment_defs = doc["fragments"]
+    for fi in range(len(fragment_defs)):
+        var fdef = fragment_defs[fi]
+        _ = fragments.__setitem__(fdef["name"], value=fdef)
+    return fragments
+
+
 def _py_truthy(obj: PythonObject) raises -> Bool:
     """Python ``bool(obj)`` — ``None``/``False``/``0``/``""`` are falsey."""
     var t = Python.evaluate("lambda x: int(bool(x))")
@@ -103,85 +132,40 @@ def _resolve_variables(
     return obj
 
 
-def _expand_selections(
-    selections: PythonObject, fragments: PythonObject, active: PythonObject,
-) raises -> PythonObject:
-    """Expand fragment spreads / inline fragments inside a selection list.
-
-    A spread node is replaced by the target fragment's (recursively
-    expanded) selections; an inline ``... on Type { ... }`` fragment
-    merges its selection set.  Directives carried on the spread / inline
-    fragment are merged onto each expanded field so ``@skip`` /
-    ``@include`` apply to the whole fragment, matching the spec.
-
-    *active* is a Python set of fragment names being expanded — it
-    guards against cyclic fragment definitions (a re-entered fragment is
-    skipped, not expanded forever).
-    """
-    var out = Python.list()
-    var add = Python.evaluate("lambda s, n: s.add(n)")
-    var discard = Python.evaluate("lambda s, n: s.discard(n)")
-    var contains_active = Python.evaluate("lambda s, n: int(n in s)")
-    var contains_frag = Python.evaluate("lambda d, k: int(k in d)")
-    var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
-    for i in range(len(selections)):
-        var node = selections[i]
-        if not _py_is_dict(node):
-            _ = out.append(node)
-            continue
-        if _py_contains(node, "spread"):
-            var spread_name = String(node["spread"])
-            var reentered = Int(py=Python.int(
-                contains_active(active, PythonObject(spread_name))
-            )) != 0
-            var defined = Int(py=Python.int(
-                contains_frag(fragments, PythonObject(spread_name))
-            )) != 0
-            if not reentered and defined:
-                _ = add(active, PythonObject(spread_name))
-                var expanded = _expand_selections(
-                    fragments[spread_name]["selections"], fragments, active
-                )
-                _ = discard(active, PythonObject(spread_name))
-                for j in range(len(expanded)):
-                    var item = expanded[j]
-                    if _py_is_dict(item) and _py_contains(item, "directives"):
-                        var merged = concat(node["directives"], item["directives"])
-                        _ = item.__setitem__("directives", value=merged)
-                    _ = out.append(item)
-            continue
-        if _py_contains(node, "inline_on"):
-            var expanded = _expand_selections(
-                node["selections"], fragments, active
-            )
-            for j in range(len(expanded)):
-                var item = expanded[j]
-                if _py_is_dict(item) and _py_contains(item, "directives"):
-                    var merged = concat(node["directives"], item["directives"])
-                    _ = item.__setitem__("directives", value=merged)
-                _ = out.append(item)
-            continue
-        if _py_contains(node, "selections"):
-            _ = node.__setitem__(
-                "selections",
-                value=_expand_selections(
-                    node["selections"], fragments, active
-                ),
-            )
-        _ = out.append(node)
-    return out
+def _py_is_none(obj: PythonObject) raises -> Bool:
+    """True when *obj* is Python ``None``."""
+    var is_n = Python.evaluate("lambda o: int(o is None)")
+    return Int(py=Python.int(is_n(obj))) != 0
 
 
-def _directives_allow(node: PythonObject) raises -> Bool:
-    """Apply the built-in ``@skip`` / ``@include`` to one selection node.
+def _type_is_scalar(t: String) -> Bool:
+    """True for the five built-in GraphQL scalar type names."""
+    return (
+        t == "String" or t == "Int" or t == "Float"
+        or t == "Boolean" or t == "ID"
+    )
+
+
+def _directives_allow(
+    node: PythonObject, context: PythonObject, custom: PythonObject,
+) raises -> Bool:
+    """Apply ``@skip`` / ``@include`` and registered custom directives.
 
     ``@skip(if: v)`` removes the node when *v* is truthy;
     ``@include(if: v)`` removes it when *v* is falsey.  A missing or
     non-boolean ``if`` argument is treated as falsey (a simplification
     of the spec's coercion/validation rules).
+
+    *custom* is the schema's directive registry mapping a name to
+    ``{"locations": [...], "handler": callable}``.  A custom directive's
+    handler receives ``(args, context)`` — *args* already variable-
+    resolved — and returns a truthy value to drop the annotated node.
+    Handlers that raise keep the node (directive errors do not abort a
+    query).
     """
     if not _py_is_dict(node) or not _py_contains(node, "directives"):
         return True
+    var has = Python.evaluate("lambda d, k: int(k in d)")
     var dirs = node["directives"]
     for i in range(len(dirs)):
         var d = dirs[i]
@@ -192,19 +176,37 @@ def _directives_allow(node: PythonObject) raises -> Bool:
         elif dname == "include":
             if not _py_truthy(_py_get(d["args"], "if", _py_none())):
                 return False
+        elif Int(py=Python.int(
+            has(custom, PythonObject(dname))
+        )) != 0:
+            var entry = custom[dname]
+            var handler = entry["handler"]
+            try:
+                var drop = handler(
+                    _py_get(d, "args", Python.dict()), context
+                )
+                if _py_truthy(drop):
+                    return False
+            except:
+                pass  # a raising custom directive keeps the node
     return True
 
 
-def _filter_directives(selections: PythonObject) raises -> PythonObject:
-    """Drop nodes excluded by ``@skip`` / ``@include``, recursively."""
+def _filter_directives(
+    selections: PythonObject, context: PythonObject, custom: PythonObject,
+) raises -> PythonObject:
+    """Drop nodes excluded by directives (built-in + custom), recursively."""
     var out = Python.list()
     for i in range(len(selections)):
         var node = selections[i]
-        if not _directives_allow(node):
+        if not _directives_allow(node, context, custom):
             continue
         if _py_is_dict(node) and _py_contains(node, "selections"):
             _ = node.__setitem__(
-                "selections", value=_filter_directives(node["selections"])
+                "selections",
+                value=_filter_directives(
+                    node["selections"], context, custom
+                ),
             )
         _ = out.append(node)
     return out
@@ -387,20 +389,24 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
     var name: String
     var types: PythonObject           # dict: type_name → type_def
-    var _query_fields: PythonObject   # dict: field_name → resolver_fn
-    var _mutation_fields: PythonObject  # dict: field_name → resolver_fn
+    var _query_fields: PythonObject   # dict: field_name → field def
+    var _mutation_fields: PythonObject  # dict: field_name → field def
+    var _subscription_fields: PythonObject  # dict: field_name → field def
     var _resolvers: PythonObject      # dict: type_name → dict: field_name → resolver_fn
     var _enum_defs: PythonObject      # dict: enum_name → values
     var _input_defs: PythonObject     # dict: input_name → fields
+    var _custom_directives: PythonObject  # dict: name → {locations, handler}
 
     def __init__(out self, name: String = "") raises:
         self.name = name
         self.types = Python.dict()
         self._query_fields = Python.dict()
         self._mutation_fields = Python.dict()
+        self._subscription_fields = Python.dict()
         self._resolvers = Python.dict()
         self._enum_defs = Python.dict()
         self._input_defs = Python.dict()
+        self._custom_directives = Python.dict()
 
     # ── Type registration ──────────────────────────────────────────
 
@@ -478,6 +484,37 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         _ = field.__setitem__("resolver", value=resolver)
         _ = self._mutation_fields.__setitem__(PythonObject(name), value=field)
 
+    def subscription(
+        mut self, name: String, return_type: String, poller: PythonObject,
+    ) raises:
+        """Register a subscription field with a poller.
+
+        *poller* is a Python callable ``(args, context, cursor)`` that
+        returns one poll batch as a Python dict::
+
+            {"events": [{"event": "<name>", "data": {...}}, ...],
+             "cursor": <opaque-or-None>}
+
+        *cursor* is whatever the poller last returned and is fed back
+        on the next poll (``None`` on the first call), so the poller
+        can implement resumable incremental delivery.  Each event's
+        ``data`` is emitted as the SSE frame payload verbatim (the
+        subscription channel does not re-execute the selection set —
+        pollers assemble their payloads themselves).  ``event`` falls
+        back to the subscription field name when absent.
+
+        Subscriptions run over the SSE channel mounted by
+        :class:`nova.graphql.http.GraphQLHandler` (see
+        :meth:`subscribe`); they are not executable through
+        ``execute_operation``.
+        """
+        var field = Python.dict()
+        _ = field.__setitem__("name", value=PythonObject(name))
+        _ = field.__setitem__("type", value=PythonObject(return_type))
+        _ = field.__setitem__("description", value=PythonObject(""))
+        _ = field.__setitem__("resolver", value=poller)
+        _ = self._subscription_fields.__setitem__(PythonObject(name), value=field)
+
     # ── Resolver registration ──────────────────────────────────────
 
     def resolver(
@@ -501,6 +538,36 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         else:
             _ = type_resolvers.__setitem__(PythonObject(field_name), value=resolver)
 
+    # ── Custom directive registration ──────────────────────────────
+
+    def directive(
+        mut self, name: String, locations: PythonObject, handler: PythonObject,
+    ) raises:
+        """Register a custom directive with a runtime handler.
+
+        *locations* is a Python list of strings naming the locations the
+        directive may be applied to: ``"FIELD"`` (including root query /
+        mutation fields), ``"FRAGMENT_SPREAD"`` or
+        ``"INLINE_FRAGMENT"``.  An empty list allows any location.
+
+        *handler* is a Python callable ``(args, context)``: it receives
+        the directive's parsed arguments — with ``$variables`` already
+        resolved from the request — plus the executor context, and
+        returns a truthy value to drop the annotated node (a falsy value
+        keeps it).  Applying a directive to a fragment spread or inline
+        fragment gates the whole fragment, because spread directives are
+        merged onto every expanded field.  ``@skip`` / ``@include`` stay
+        built in; a directive name that is neither built-in nor
+        registered is a validation error (``errors`` is returned and the
+        query is not executed).
+        """
+        var entry = Python.dict()
+        _ = entry.__setitem__("locations", value=locations)
+        _ = entry.__setitem__("handler", value=handler)
+        _ = self._custom_directives.__setitem__(
+            PythonObject(name), value=entry
+        )
+
     # ── Query execution ────────────────────────────────────────────
 
     def execute(mut self, query: String, context: PythonObject) raises -> PythonObject:
@@ -519,72 +586,80 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
         When *operation_name* is empty the first operation is used.
         Supports nested selections, field arguments, variables (from
-        ``context["variables"]``), named + inline fragments, and the
-        built-in ``@skip`` / ``@include`` directives.  Queries and
+        ``context["variables"]``), named + inline fragments whose type
+        conditions are honored against the enclosing object type, the
+        built-in ``@skip`` / ``@include`` directives, and registered
+        custom directives (see :meth:`directive`).  The selection tree
+        is validated against the schema before execution; validation
+        errors return ``data: null`` with ``errors``.  Queries and
         mutations look up their fields from separate maps.
         """
         var errors = Python.list()
         var tokens = _tokenize(query)
         var doc = _parse_document(tokens)
         var ops = doc["operations"]
-        # Index fragment definitions by name for spread expansion.
-        var fragments = Python.dict()
-        var fragment_defs = doc["fragments"]
-        for fi in range(len(fragment_defs)):
-            var fdef = fragment_defs[fi]
-            _ = fragments.__setitem__(fdef["name"], value=fdef)
-        if len(ops) == 0:
-            _ = errors.append(PythonObject("Empty query"))
-            var empty_result = Python.dict()
-            _ = empty_result.__setitem__(
-                "data", value=Python.evaluate("lambda: None")()
-            )
-            _ = empty_result.__setitem__("errors", value=errors)
-            return empty_result
-
-        var op = Python.evaluate("lambda: None")()
-        if operation_name != "":
-            for i in range(len(ops)):
-                var nm = Python.evaluate("lambda o: o.get('name', '')")(ops[i])
-                if nm is not None and String(nm) == operation_name:
-                    op = ops[i]
-                    break
-            if op is None or Int(py=Python.int(
-                Python.evaluate("lambda o: int(o is None)")(op)
-            )) != 0:
-                _ = errors.append(
-                    PythonObject("Unknown operation: " + operation_name)
-                )
-                var notfound = Python.dict()
-                _ = notfound.__setitem__(
-                    "data", value=Python.evaluate("lambda: None")()
-                )
-                _ = notfound.__setitem__("errors", value=errors)
-                return notfound
-        else:
-            op = ops[0]
+        var fragments = _index_fragments(doc)
+        var op = self._pick_operation(ops, operation_name, errors)
+        if _is_py_none(op):
+            var invalid = Python.dict()
+            _ = invalid.__setitem__("data", value=_py_none())
+            _ = invalid.__setitem__("errors", value=errors)
+            return invalid
 
         var op_type = String(op["type"])
+        if op_type == "subscription":
+            var sub_only = Python.dict()
+            _ = sub_only.__setitem__("data", value=_py_none())
+            var e_list = Python.list()
+            _ = e_list.append(
+                PythonObject(
+                    "Subscription operations run over the SSE channel"
+                    " (GraphQLSchema.subscribe / GraphQLHandler); they are"
+                    " not executable as one-shot requests"
+                )
+            )
+            _ = sub_only.__setitem__("errors", value=e_list)
+            return sub_only
         var fields_map = self._query_fields
         if op_type == "mutation":
             fields_map = self._mutation_fields
 
         # 1. substitute $variables from context["variables"]
-        # 2. expand named + inline fragments
-        # 3. apply @skip / @include to every selection set
+        # 2. statically collect the selection tree: expand fragment
+        #    spreads / inline fragments whose type condition matches the
+        #    enclosing object type (others are dropped wholesale), and
+        #    validate fields, fragment targets, directive names and
+        #    locations against the schema.  Validation errors
+        #    short-circuit execution with a null data, per the spec.
+        # 3. apply @skip / @include / registered custom directives
         var variables = Python.dict()
         var ctx_has_vars = Python.evaluate("lambda d: int('variables' in d)")(
             context
         )
         if Int(py=Python.int(ctx_has_vars)) != 0:
             variables = context["variables"]
+        var root_type_name = "Query"
+        if op_type == "mutation":
+            root_type_name = "Mutation"
         var selections = _resolve_variables(op["selections"], variables)
-        selections = _expand_selections(
+        selections = self._collect_group(
             selections,
+            root_type_name,
+            fields_map,
             fragments,
             Python.evaluate("lambda: set()")(),
+            errors,
         )
-        selections = _filter_directives(selections)
+        if len(errors) > 0:
+            var invalid = Python.dict()
+            _ = invalid.__setitem__(
+                "data", value=Python.evaluate("lambda: None")()
+            )
+            _ = invalid.__setitem__("errors", value=errors)
+            return invalid
+        selections = _filter_directives(
+            selections, context, self._custom_directives
+        )
 
         var data = Python.dict()
         var get = Python.evaluate("lambda d,k: d.get(k)")
@@ -627,7 +702,383 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         _ = result.__setitem__("errors", value=errors)
         return result
 
+    # ── Subscription preparation ────────────────────────────────────
+
+    def subscribe(
+        mut self,
+        query: String,
+        operation_name: String,
+        context: PythonObject,
+    ) raises -> PythonObject:
+        """Prepare a subscription operation for an SSE event stream.
+
+        This is the subscription half of :meth:`execute_operation`.  It
+        parses *query*, resolves the operation against the schema and
+        returns one of three shapes (a Python dict):
+
+        * ``{"kind": "ok", "field": ..., "return_type": ...,
+          "poller": <callable>, "args": {...}}`` — the operation is a
+          subscription; the caller opens a long-lived SSE stream and
+          drives *poller* (see :meth:`subscription` for its contract).
+          This shape already ran static collection against the
+          subscription fields (type conditions, custom directives,
+          variables, validation); it carries a single top-level field.
+        * ``{"kind": "not_subscription", "type": "query"|"mutation"}``
+          — route the document through :meth:`execute_operation`
+          instead (the same HTTP endpoint serves all three kinds).
+        * ``{"kind": "error", "errors": [...]}`` — validation failure
+          (a `data: null` response, as with one-shot execution).
+
+        Subscription channel rules, enforced here: the request must
+        name its operation when the document holds more than one; the
+        operation must be a subscription; and its (collected) top-level
+        selection must be exactly one field.  Subscriptions are not
+        executable through :meth:`execute_operation` — that path
+        returns an error directing callers here.
+        """
+        var errors = Python.list()
+        var tokens = _tokenize(query)
+        var doc = _parse_document(tokens)
+        var ops = doc["operations"]
+        var fragments = _index_fragments(doc)
+        if operation_name == "" and len(ops) > 1:
+            _ = errors.append(
+                PythonObject(
+                    "Must provide operation name if query contains multiple"
+                    " operations"
+                )
+            )
+            var multi = Python.dict()
+            _ = multi.__setitem__("kind", value=PythonObject("error"))
+            _ = multi.__setitem__("errors", value=errors)
+            return multi
+        var op = self._pick_operation(ops, operation_name, errors)
+        if _is_py_none(op):
+            var bad = Python.dict()
+            _ = bad.__setitem__("kind", value=PythonObject("error"))
+            _ = bad.__setitem__("errors", value=errors)
+            return bad
+        var op_type = String(op["type"])
+        if op_type != "subscription":
+            var other = Python.dict()
+            _ = other.__setitem__("kind", value=PythonObject("not_subscription"))
+            _ = other.__setitem__("type", value=op["type"])
+            return other
+        var variables = Python.evaluate("lambda: {}")()
+        if _py_contains(context, "variables"):
+            variables = context["variables"]
+        var fields_map = self._subscription_fields
+        var selections = _resolve_variables(op["selections"], variables)
+        selections = self._collect_group(
+            selections,
+            "Subscription",
+            fields_map,
+            fragments,
+            Python.evaluate("lambda: set()")(),
+            errors,
+        )
+        if len(errors) > 0:
+            var invalid = Python.dict()
+            _ = invalid.__setitem__("kind", value=PythonObject("error"))
+            _ = invalid.__setitem__("errors", value=errors)
+            return invalid
+        var custom = _py_get(context, "custom_directives", self._custom_directives)
+        selections = _filter_directives(selections, context, custom)
+        if len(selections) != 1:
+            var multi_root = Python.dict()
+            _ = multi_root.__setitem__("kind", value=PythonObject("error"))
+            var mf_errors = Python.list()
+            _ = mf_errors.append(
+                PythonObject(
+                    "Subscription must select exactly one top-level field"
+                )
+            )
+            _ = multi_root.__setitem__("errors", value=mf_errors)
+            return multi_root
+        var sel = selections[0]
+        var field_name = String(sel["field"])
+        var field_def = _py_get(
+            self._subscription_fields, field_name, _py_none()
+        )
+        if _is_py_none(field_def):
+            var unknown = Python.dict()
+            _ = unknown.__setitem__("kind", value=PythonObject("error"))
+            var uf_errors = Python.list()
+            _ = uf_errors.append(PythonObject("Unknown field: " + field_name))
+            _ = unknown.__setitem__("errors", value=uf_errors)
+            return unknown
+        var prepared = Python.dict()
+        _ = prepared.__setitem__("kind", value=PythonObject("ok"))
+        _ = prepared.__setitem__("field", value=PythonObject(field_name))
+        _ = prepared.__setitem__(
+            "return_type", value=field_def["type"]
+        )
+        _ = prepared.__setitem__("poller", value=field_def["resolver"])
+        _ = prepared.__setitem__("args", value=sel["args"])
+        _ = prepared.__setitem__("selections", value=sel["selections"])
+        return prepared
+
     # ── Internal helpers ────────────────────────────────────────────
+
+    def _pick_operation(
+        mut self,
+        ops: PythonObject,
+        operation_name: String,
+        errors: PythonObject,
+    ) raises -> PythonObject:
+        """Pick the operation named *operation_name* (first when empty).
+
+        Appends to *errors* and returns Python ``None`` when the
+        document is empty or the name is unknown.
+        """
+        if len(ops) == 0:
+            _ = errors.append(PythonObject("Empty query"))
+            return _py_none()
+        if operation_name != "":
+            for i in range(len(ops)):
+                var nm = _py_get(ops[i], "name", PythonObject(""))
+                if String(nm) == operation_name:
+                    return ops[i]
+            _ = errors.append(
+                PythonObject("Unknown operation: " + operation_name)
+            )
+            return _py_none()
+        return ops[0]
+
+    def _type_exists(mut self, tname: String) raises -> Bool:
+        """True when *tname* is registered in the schema (any kind)."""
+        var has = Python.evaluate("lambda d, k: int(k in d)")
+        return Int(py=Python.int(has(self.types, PythonObject(tname)))) != 0
+
+
+    def _ctx_type_declares(mut self, ctx_type: String) raises -> Bool:
+        """Whether *ctx_type* carries a closed field declaration.
+
+        The Query / Mutation roots and registered object types with a
+        non-empty field list declare their fields strictly.  Open types
+        — object types registered with an empty field list (used for
+        pass-through data) and unregistered names — do not, so fields on
+        them are not validated.
+        """
+        if ctx_type == "Query" or ctx_type == "Mutation":
+            return True
+        if not self._type_exists(ctx_type):
+            return False
+        var tdef = _py_get(self.types, ctx_type, _py_none())
+        var fields = _py_get(tdef, "fields", _py_none())
+        if fields is None or _py_is_none(fields):
+            return False
+        return len(fields) > 0
+
+
+    def _ctx_field_def(
+        mut self, ctx_type: String, root_map: PythonObject, fname: String,
+    ) raises -> PythonObject:
+        """The field definition dict for *fname* on *ctx_type*, else None.
+
+        Query / Mutation roots resolve against *root_map* — the
+        registered top-level field dicts, each carrying ``type``;
+        object types scan their declared ``fields`` list.
+        """
+        if ctx_type == "Query" or ctx_type == "Mutation":
+            return _py_get(root_map, fname, _py_none())
+        var tdef = _py_get(self.types, ctx_type, _py_none())
+        var fields = _py_get(tdef, "fields", Python.list())
+        for i in range(len(fields)):
+            var fdef = fields[i]
+            if String(fdef["name"]) == fname:
+                return fdef
+        return _py_none()
+
+
+    def _validate_directives_node(
+        mut self, node: PythonObject, loc: String, errors: PythonObject,
+    ) raises:
+        """Check directive names and locations on one selection node.
+
+        The built-in ``@skip`` / ``@include`` are always allowed.
+        *loc* is ``FIELD``, ``FRAGMENT_SPREAD`` or ``INLINE_FRAGMENT``.
+        """
+        if not _py_contains(node, "directives"):
+            return
+        var dirs = node["directives"]
+        for i in range(len(dirs)):
+            var dname = String(dirs[i]["name"])
+            if dname == "skip" or dname == "include":
+                continue
+            var entry = _py_get(self._custom_directives, dname, _py_none())
+            if entry is None or _py_is_none(entry):
+                _ = errors.append(PythonObject("Unknown directive: @" + dname))
+                continue
+            var locs = entry["locations"]
+            var allowed = False
+            if locs is not None and not _py_is_none(locs) and len(locs) == 0:
+                allowed = True
+            else:
+                for j in range(len(locs)):
+                    if String(locs[j]) == loc:
+                        allowed = True
+                        break
+            if not allowed:
+                _ = errors.append(PythonObject(
+                    "Directive '@" + dname + "' is not allowed on '" + loc + "'"
+                ))
+
+
+    def _merge_node_directives(
+        mut self, node: PythonObject, items: PythonObject,
+    ) raises -> PythonObject:
+        """Merge *node*'s directives onto each expanded dict in *items*."""
+        var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
+        var out = Python.list()
+        for i in range(len(items)):
+            var item = items[i]
+            if _py_is_dict(item) and _py_contains(item, "directives") \
+                and _py_contains(node, "directives"):
+                var own = item["directives"]
+                var merged = concat(node["directives"], own)
+                _ = item.__setitem__("directives", value=merged)
+            _ = out.append(item)
+        return out
+
+
+    def _collect_group(
+        mut self,
+        selections: PythonObject,
+        ctx_type: String,
+        root_map: PythonObject,
+        fragments: PythonObject,
+        active: PythonObject,
+        errors: PythonObject,
+    ) raises -> PythonObject:
+        """Expand + validate one selection group under object type *ctx_type*.
+
+        Returns a Python list of pure field nodes (every fragment has
+        been expanded or dropped):
+
+        * Fragment spreads expand to the target fragment's selections
+          when the fragment's type condition equals *ctx_type*; a
+          different condition drops the spread wholesale (matching the
+          spec's abstract-type semantics as far as this engine models
+          them — interface/union implementation is not modeled, so a
+          condition matches only the exact type).  Directives on the
+          spread are merged onto every expanded field.
+        * Inline ``... on T { ... }`` fragments behave the same way.
+        * Fields are validated against the schema when the enclosing
+          type declares its fields; scalar sub-selections, unknown
+          fragments, unknown fragment types, unknown directive names
+          and misplaced custom directives are appended to *errors*.
+          Unknown fragments and directive names are not re-reported per
+          use site — each distinct problem is reported once.
+        """
+        var out = Python.list()
+        var add = Python.evaluate("lambda s, n: s.add(n)")
+        var discard = Python.evaluate("lambda s, n: s.discard(n)")
+        var in_active = Python.evaluate("lambda s, n: int(n in s)")
+        for i in range(len(selections)):
+            var node = selections[i]
+            if not _py_is_dict(node):
+                _ = out.append(node)
+                continue
+            if _py_contains(node, "spread"):
+                var spread_name = String(node["spread"])
+                self._validate_directives_node(
+                    node, "FRAGMENT_SPREAD", errors
+                )
+                var reentered = Int(py=Python.int(
+                    in_active(active, PythonObject(spread_name))
+                )) != 0
+                if reentered:
+                    continue  # cyclic fragment guard
+                var frag = _py_get(fragments, spread_name, _py_none())
+                if frag is None or _py_is_none(frag):
+                    _ = errors.append(PythonObject(
+                        "Unknown fragment: " + spread_name
+                    ))
+                    continue
+                var frag_type = String(frag["type"])
+                if not self._type_exists(frag_type):
+                    _ = errors.append(PythonObject(
+                        "Unknown fragment type: " + frag_type
+                    ))
+                    continue
+                if frag_type != ctx_type:
+                    continue  # type condition does not match here
+                _ = add(active, PythonObject(spread_name))
+                var expanded = self._collect_group(
+                    frag["selections"],
+                    frag_type,
+                    root_map,
+                    fragments,
+                    active,
+                    errors,
+                )
+                _ = discard(active, PythonObject(spread_name))
+                var merged = self._merge_node_directives(node, expanded)
+                for j in range(len(merged)):
+                    _ = out.append(merged[j])
+                continue
+            if _py_contains(node, "inline_on"):
+                self._validate_directives_node(
+                    node, "INLINE_FRAGMENT", errors
+                )
+                var cond_type = String(node["inline_on"])
+                if not self._type_exists(cond_type):
+                    _ = errors.append(PythonObject(
+                        "Unknown fragment type: " + cond_type
+                    ))
+                    continue
+                if cond_type != ctx_type:
+                    continue  # inline condition does not match here
+                var expanded = self._collect_group(
+                    node["selections"],
+                    cond_type,
+                    root_map,
+                    fragments,
+                    active,
+                    errors,
+                )
+                var merged = self._merge_node_directives(node, expanded)
+                for j in range(len(merged)):
+                    _ = out.append(merged[j])
+                continue
+            # Field node.
+            var fname = String(node["field"])
+            if fname == "__typename" or fname == "__schema":
+                _ = out.append(node)
+                continue
+            var fdef = _py_none()
+            if self._ctx_type_declares(ctx_type):
+                var fd = self._ctx_field_def(ctx_type, root_map, fname)
+                if fd is None or _py_is_none(fd):
+                    _ = errors.append(PythonObject(
+                        "Unknown field: " + fname
+                    ))
+                    continue
+                fdef = fd
+            self._validate_directives_node(node, "FIELD", errors)
+            if _py_contains(node, "selections") and len(node["selections"]) > 0:
+                var child_ctx = ""
+                if fdef is not None and not _py_is_none(fdef):
+                    child_ctx = self._base_type_name(String(fdef["type"]))
+                if child_ctx != "" and _type_is_scalar(child_ctx):
+                    _ = errors.append(PythonObject(
+                        "Field '" + fname + "' of scalar type '" + child_ctx
+                        + "' cannot have sub-selections"
+                    ))
+                else:
+                    var sub = self._collect_group(
+                        node["selections"],
+                        child_ctx,
+                        root_map,
+                        fragments,
+                        active,
+                        errors,
+                    )
+                    _ = node.__setitem__("selections", value=sub)
+            _ = out.append(node)
+        return out
+
 
     def _base_type_name(mut self, type_str: String) -> String:
         """Strip wrappers like ``[User!]!`` down to ``User``."""
@@ -843,9 +1294,11 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         _ = st.__setitem__("types", value=self.types)
         _ = st.__setitem__("query_fields", value=self._query_fields)
         _ = st.__setitem__("mutation_fields", value=self._mutation_fields)
+        _ = st.__setitem__("subscription_fields", value=self._subscription_fields)
         _ = st.__setitem__("resolvers", value=self._resolvers)
         _ = st.__setitem__("enum_defs", value=self._enum_defs)
         _ = st.__setitem__("input_defs", value=self._input_defs)
+        _ = st.__setitem__("custom_directives", value=self._custom_directives)
         return st
 
     @staticmethod
@@ -855,7 +1308,13 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         schema.types = st["types"]
         schema._query_fields = st["query_fields"]
         schema._mutation_fields = st["mutation_fields"]
+        schema._subscription_fields = _py_get(
+            st, "subscription_fields", schema._subscription_fields
+        )
         schema._resolvers = st["resolvers"]
         schema._enum_defs = st["enum_defs"]
         schema._input_defs = st["input_defs"]
+        schema._custom_directives = _py_get(
+            st, "custom_directives", schema._custom_directives
+        )
         return schema^
