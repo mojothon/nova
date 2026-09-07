@@ -1,0 +1,21 @@
+[workspace]
+name = "nova-bench"
+description = "Nova reproducible benchmark (third-party verification target)"
+channels = [
+    "https://conda.modular.com/max/",
+    "conda-forge",
+    "https://repo.prefix.dev/modular-community",
+    "https://prefix.dev/mojo-force",
+]
+platforms = ["linux-64"]
+
+[dependencies]
+mojo = ">=1.0.0"
+nova = ">=0.13.1"
+python = ">=3.12,<3.15"
+
+[tasks]
+# bench_app.mojo is pre-built at image build time (see Dockerfile); this task
+# re-runs it inside the activated pixi environment so the dynamic libraries
+# (libpython3.14, conda libstdc++) are resolvable at runtime.
+bench = "exec /app/bench_app --workers ${NOVA_WORKERS:-4}"
