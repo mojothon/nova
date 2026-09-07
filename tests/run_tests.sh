@@ -1752,7 +1752,7 @@ if pixi run mojo build -I src "$SCRIPT_DIR/grpc_echo_server.mojo" \
     fi
 
     kill $SERVER_PID 2>/dev/null || true
-    wait $SERVER_PID 2>/dev/null
+    wait $SERVER_PID 2>/dev/null || true   # SIGTERM → 143; must not abort under set -e
     rm -f /tmp/nova_grpc_e2e_test.log
 else
     log_fail "gRPC e2e server build"
