@@ -34,6 +34,10 @@
 
 - `tests/grpc_echo_server.mojo` + `tests/test_grpc.mojo`(run_tests.sh §79):gRPC 栈的首个真实回归网(此前 Flare gRPC 生态零使用、零测试)——组合 handler(应用 Echo RPC + 标准 `grpc.health.v1.Health`)以单个 `GrpcService` 挂载,真实 h2c 环回客户端断言 unary 往返(message+int64)/trailer metadata/initial→trailing 透传/健康检查 SERVING·SERVICE_UNKNOWN/未知方法 UNIMPLEMENTED(本地实测 7/7,零警告)。
 
+### Docs / 治理(2026-09-07)
+
+- **第三方可复现基准(`deploy/bench-repro/`,PLAN 四章)**：TechEmpower Framework Benchmarks 已于 2026-03-24 官方停运(GitHub issue #10932,仓库归档只读、不接受 PR、无继任者),治理项「TechEmpower 第三方基准」的外部榜单提交通道关闭 → 转型交付 docker 一键可复现基准包:`pixi.toml`/`Dockerfile`/`bench_app.mojo` 三件自包含(镜像仅装 pixi,从**已发布** `mojo`/`nova` 包构建并预编译,零源码树依赖,供应链可逐行审计),`run_repro.sh` 一键 build→serve→`wrk -t8 -c400 -d10s`×3 取中位数。docs/benchmarks.md 新增「第三方可复现基准」章并修订 First-party 声明与跨框架对比通道表述。当前内核基线(0.13.1 裸热路径,方法学区别于 0.11.1 带中间件链的 31k/117k):4 workers **339,097** QPS / 1 worker **92,690** QPS(2026-09-07 本机采集)。安全公告渠道评估为既有 SECURITY.md/support.md 已覆盖(GitHub Private vulnerability reporting + 协调披露),采纳 GitHub Security Advisory 为公告载体,无新代码;CI 节 77 docker smoke 维持按设计 SKIP。
+
 ## [0.13.1] - 2026-09-04 — 分发包运行依赖补齐 + 文档代码块门禁收口
 
 ### Fixed

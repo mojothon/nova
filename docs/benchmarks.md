@@ -162,7 +162,7 @@ python3 tests/bench.py --baseline               # 记录当前基线
 1. **本基准衡量的是框架热路径**：`GET /` 只读场景剥离了业务逻辑、数据库 I/O 与序列化成本。真实应用吞吐受业务负载支配，本数据代表框架本身的性能上限。
 2. **硬件依赖**：绝对 QPS 随 CPU 代际、核心数、内存带宽变化。扩展比（3.77x）与相对量级更具参考意义。
 3. **未覆盖场景**：TLS/HTTP/2 握手吞吐、WebSocket、SSE 流式、静态文件等各有独立基准（见 `tests/run_tests.sh` section 53 HTTPS/H2 门禁），不在本报告范围内。
-4. **权威跨框架基准**（如 TechEmpower Framework Benchmarks）尚未参与，跨语言对比建议以权威基准为准。
+4. **跨框架横向对比通道**：TechEmpower Framework Benchmarks 已于 2026-03-24 官方退役（GitHub issue #10932，仓库归档只读、不再接受 PR），外部榜单通道关闭；跨语言对比以本报告「第三方可复现基准」一节的独立复现方法学为准绳。
 
 ## 数据出处
 
@@ -172,4 +172,14 @@ python3 tests/bench.py --baseline               # 记录当前基线
 
 ## First-party 属性声明
 
-本报告全部性能数值均为 **first-party 自测**：由本仓库作者在「测试环境」单台 i7-9700K（Linux x86_64）上以 `wrk` 4.1.0 测得，对应「软件版本快照」所列版本（Nova 0.11.1 / Mojo 1.0.0 final / MAX 26.5.0），**尚未经第三方独立复现**。对外引用（文档、对比、评审材料）请同时注明：① first-party 属性；② 软件版本快照；③ 硬件环境（绝对 QPS 不可跨机器直接对比）。独立复现路径见上文「复现步骤」——按快照版本 `pixi install` 后执行 `pixi run mojo build` → `./nova --workers 4` → `bash scripts/benchmark.sh` 即可。任何第三方复现结果与本文档口径一致时，方可用于跨框架横向对比。
+本报告全部性能数值均为 **first-party 自测**：由本仓库作者在「测试环境」单台 i7-9700K（Linux x86_64）上以 `wrk` 4.1.0 测得，对应「软件版本快照」所列版本（Nova 0.11.1 / Mojo 1.0.0 final / MAX 26.5.0），**尚未经第三方独立复现**。对外引用（文档、对比、评审材料）请同时注明：① first-party 属性；② 软件版本快照；③ 硬件环境（绝对 QPS 不可跨机器直接对比）。两种独立复现路径：源码路径按快照版本 `pixi install` 后 `pixi run mojo build` → `./nova --workers 4` → `bash scripts/benchmark.sh`；**无工具链路径**用 `deploy/bench-repro/`（docker 一键，仅依赖发布的 Nova 包，见下节）。任何第三方复现结果与本文档口径一致时，方可用于跨框架横向对比。
+
+## 第三方可复现基准（2026-09-07）
+
+治理项「TechEmpower 第三方基准（流程/外部项）」的落地：TechEmpower Framework Benchmarks 已于 2026-03-24 官方退役并归档只读（GitHub issue #10932，不再接受 PR，无继任者），外部榜单提交通道关闭。治理动作转型为交付 **`deploy/bench-repro/` 可复现基准包**——第三方在任意联网 Linux 机器上以 docker 一键复现 Nova 的 QPS 数字，无需 Mojo 工具链，也不依赖本仓库源码树：
+
+- `pixi.toml` / `Dockerfile` / `bench_app.mojo` 三件共约百行，供应链可逐行审计：镜像仅装 pixi，并从**已发布的** `mojo`（conda.modular.com/max）与 `nova`（prefix.dev `mojo-force`）包构建，构建期预编译基准应用。
+- `run_repro.sh`：构建镜像 → 起服 → `/health` 就绪 → `wrk -t8 -c400 -d10s` 连跑 3 次取中位数。
+- 方法学契约与局限（同机相对验证、绝对数不可跨硬件）见 `deploy/bench-repro/README.md`。
+
+当前内核基线（2026-09-07，Nova 0.13.1，`deploy/bench-repro/bench_app.mojo` 裸热路径，无附加中间件）：**4 workers 339,097 QPS、1 worker 92,690 QPS**（同机同负载采集）。注意与上文 0.11.1 的 31k/117k 基线**方法学不同**（后者带完整中间件链），不可直接比较。
