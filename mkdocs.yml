@@ -68,6 +68,7 @@ nav:
     - Redis 集成: redis.md
     - DevTools 自省: devtools.md
     - GraphQL over HTTP: graphql_http.md
+    - gRPC: grpc.md
     - CLI 与热重载: dev.md
   - 可观测性: observability.md
   - AI Agent 栈:
