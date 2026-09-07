@@ -1,249 +1,147 @@
-"""WebSocket room-based broadcasting for Nova.
+"""WebSocket rooms for Nova (hub model, flare >= 0.2) — pure Mojo.
 
-``WsRoom`` provides lightweight room management for Flare's
-``WsConnection``. Because ``WsConnection`` is ``Movable`` (not ``Copyable``)
-and cannot be wrapped in ``PythonObject`` (Mojo 1.0b2 limitation), room
-membership is tracked by **peer address identity** (``ip:port`` string).
-Messages are relayed cooperatively: each handler must call ``drain()``
-periodically to deliver queued broadcasts to its own connection.
+``WsRoom`` is a named room meant to live inside a
+:class:`flare.ws.WsHubHandler` implementation.  Membership is tracked
+by the hub's integer ``peer_id`` (a real connection identity, not an
+``ip:port`` string); broadcasts are pushed straight through a
+:class:`WsHubRef` — there is no drain protocol, and no Python bridge.
 
-Under the hood, member lists and message queues live in Python dicts
-on ``sys._nova_ws_rooms`` and ``sys._nova_ws_queues``.
+Threading model
+---------------
+Flare's hub serialises all handler callbacks (``on_open`` /
+``on_message`` / ``on_close``) with an internal mutex, and this room is
+a *callback-bound* type: call ``join`` / ``leave`` / ``broadcast`` only
+from inside a handler callback.  Because callbacks never run
+concurrently, the room needs no locks of its own.
+
+An important consequence: this module is intentionally pure Mojo.  Hub
+callbacks run on per-peer OS threads that flare starts directly via
+``pthread_create``; calling into the Python runtime from such a thread
+crashes the interpreter (verified on Python 3.14), so a room can never
+keep its state in a ``sys`` dict the way older Nova integrations did.
+
+Cross-thread pushes (e.g. an HTTP handler that wants to push to *every*
+peer) should use the thread-safe ``WsHubRef`` directly — ``send_text`` /
+``broadcast_text`` are safe from any thread.
 
 Usage::
 
-    from nova.ws.room import WsRoom
-    from nova.ws import WsConnection, WsOpcode
+    from nova.ws import (
+        WsRoom, WsHub, WsHubConfig, WsHubHandler, WsHubRef,
+        WsFrame, WsOpcode,
+    )
+    from flare.net import SocketAddr
 
-    def chat_handler(mut conn: WsConnection) raises:
-        var room = WsRoom("lobby")
-        room.join(conn)
-        while True:
-            var frame = conn.recv()
-            if frame.opcode == WsOpcode.CLOSE:
-                room.leave(conn)
-                break
-            room.broadcast(frame.text_payload())
-            room.drain(conn)   # deliver queued messages
+    struct ChatHub(WsHubHandler):
+        var room: WsRoom
 
-Limitations:
-* Messages are delivered only after ``drain()`` is called, which happens
-  after each ``recv()`` returns.  A silent peer will not receive
-  broadcasts until it sends a frame of its own (blocking-read
-  constraint).  For real-time fan-out without this limitation, use an
-  external pub/sub (Redis, NATS).
-* Room state is per-process (not distributed).
-* Dead connections are NOT automatically pruned — broadcasts are
-  best-effort and ``send_text`` errors are silently ignored.
-* ``broadcast_to_room`` is a convenience that cannot call ``drain()``
-  (it has no connection reference).
+        def __init__(out self, var room: WsRoom):
+            self.room = room^
+
+        def on_open(mut self, hub: WsHubRef, peer_id: Int) raises:
+            # Peer registered — admit it to the room.
+            self.room.join(hub, peer_id)
+
+        def on_message(
+            mut self, hub: WsHubRef, peer_id: Int, frame: WsFrame
+        ) raises:
+            if frame.opcode == WsOpcode.TEXT:
+                _ = self.room.broadcast(frame.text_payload())
+
+        def on_close(mut self, hub: WsHubRef, peer_id: Int) raises:
+            # Peer gone — prune it; it can no longer be delivered to.
+            self.room.leave(peer_id)
+
+Delivery is deliver-or-drop: ``broadcast`` snapshots the member list
+and calls ``send_text`` per member; a peer that just closed, or whose
+outbound queue is full, is skipped instead of erroring.  ``on_close``
+is invoked after the peer's slot is already unregistered, so a pruned
+peer is never delivered to afterwards.
+
+No server-driven heartbeat yet (flare hub v1 limitation): a dead but
+open peer is pruned when its read/write fails, which also triggers
+``on_close`` → ``leave``.
 """
 
-from std.python import Python, PythonObject
 from std.collections import List
 
-from flare.net import SocketAddr
-from nova.ws import WsConnection, WsCloseCode
+from flare.ws import WsHubRef
 
 
-# ── Python-side global storage helpers ─────────────────────────────────────────
+struct WsRoom(Copyable, Movable):
+    """A named WebSocket room over the flare WS hub.
 
-
-def _rooms_dict() raises -> PythonObject:
-    """Return (or create) the global rooms dict on ``sys``."""
-    var py_fn = Python.evaluate(
-        "lambda: __import__('sys').__dict__.setdefault("
-        "    '_nova_ws_rooms', dict())"
-    )
-    return py_fn()
-
-
-def _queues_dict() raises -> PythonObject:
-    """Return (or create) the global message-queue dict on ``sys``."""
-    var py_fn = Python.evaluate(
-        "lambda: __import__('sys').__dict__.setdefault("
-        "    '_nova_ws_queues', dict())"
-    )
-    return py_fn()
-
-
-def _room_members(room_id: String) raises -> PythonObject:
-    """Return (or create) the member list for *room_id*."""
-    var rooms = _rooms_dict()
-    var py_has = Python.evaluate("lambda d, k: k in d")
-    if Int(py=Python.int(py_has(rooms, PythonObject(room_id)))) == 0:
-        var py_setitem = Python.evaluate(
-            "lambda d, k, v: d.__setitem__(k, v)"
-        )
-        _ = py_setitem(rooms, PythonObject(room_id), Python.evaluate("lambda: []")())
-    var py_get = Python.evaluate("lambda d, k: d[k]")
-    return py_get(rooms, PythonObject(room_id))
-
-
-def _room_queue(room_id: String) raises -> PythonObject:
-    """Return (or create) the message queue list for *room_id*."""
-    var queues = _queues_dict()
-    var py_has = Python.evaluate("lambda d, k: k in d")
-    if Int(py=Python.int(py_has(queues, PythonObject(room_id)))) == 0:
-        var py_setitem = Python.evaluate(
-            "lambda d, k, v: d.__setitem__(k, v)"
-        )
-        _ = py_setitem(queues, PythonObject(room_id), Python.evaluate("lambda: []")())
-    var py_get = Python.evaluate("lambda d, k: d[k]")
-    return py_get(queues, PythonObject(room_id))
-
-
-def _peer_key(addr: SocketAddr) -> String:
-    """Convert a SocketAddr to a room-member identity string."""
-    return String(addr.ip) + ":" + String(Int(addr.port))
-
-
-def _pop_peer_messages(queue: PythonObject, key: String) raises -> PythonObject:
-    """Pop all queued ``(peer, message)`` entries addressed to *key*.
-
-    Walks the queue backward so popping does not shift indices of
-    unprocessed entries.  Returns a Python list of message strings in
-    delivery order (last-enqueued first, matching ``drain()``'s original
-    semantics).  Entries for other peers remain in *queue*.
-
-    This pure queue-semantics function is unit-testable without a live
-    ``WsConnection``; ``WsRoom.drain()`` is a thin wrapper around it.
-    """
-    var result = Python.evaluate("lambda: []")()
-    var py_len = Python.evaluate("lambda lst: len(lst)")
-    if Int(py=Python.int(py_len(queue))) == 0:
-        return result
-
-    var py_get = Python.evaluate("lambda lst, i: lst[i]")
-    var py_pop = Python.evaluate("lambda lst, i: lst.pop(i)")
-    var py_str = Python.evaluate("lambda s: str(s)")
-    var py_append = Python.evaluate("lambda lst, x: lst.append(x)")
-
-    var i = Int(py=Python.int(py_len(queue))) - 1
-    while i >= 0:
-        var entry = py_get(queue, PythonObject(i))
-        var entry_peer = py_str(
-            Python.evaluate("lambda t: t[0]")(entry)
-        )
-        if String(entry_peer) == key:
-            _ = py_append(
-                result,
-                Python.evaluate("lambda t: str(t[1])")(entry),
-            )
-            _ = py_pop(queue, PythonObject(i))
-        i -= 1
-    return result
-
-
-# ── WsRoom ─────────────────────────────────────────────────────────────────────
-
-
-struct WsRoom(Movable):
-    """A named WebSocket room with join / leave / broadcast / drain.
-
-    Connections join by calling :meth:`join` with a borrowed
-    ``WsConnection``; they leave with :meth:`leave`.
-    :meth:`broadcast` enqueues a text message for all members.
-    :meth:`drain` delivers queued messages to the calling connection.
+    Callback-bound: use this only from inside a ``WsHubHandler``
+    callback (flare serialises callbacks, so no locks are needed).
+    Cross-thread pushes to all peers go through ``WsHubRef`` instead.
 
     Fields:
         id: Room identifier (any string key).
     """
 
     var id: String
+    var members: List[Int]
+    var core_addr: Int
 
     def __init__(out self, var id: String):
         self.id = id^
+        self.members = List[Int]()
+        self.core_addr = 0
 
     # ── membership ─────────────────────────────────────────────────────────
 
-    def join(self, mut conn: WsConnection) raises:
-        """Add *conn*'s peer address to this room's member list.
+    def join(mut self, hub: WsHubRef, peer_id: Int) raises:
+        """Add *peer_id* to this room (idempotent).
 
-        The peer identity is ``ip:port``; duplicate joins of the
-        same peer are stored verbatim (caller is responsible for
-        avoiding duplicates).
+        Call from ``WsHubHandler.on_open`` (or ``on_message`` for
+        app-level room admission).  The first join also remembers the
+        hub's core address so later broadcasts can push without taking
+        the callback's ``hub`` parameter.
         """
-        var members = _room_members(self.id)
-        var key = _peer_key(conn.peer_addr())
-        var py_append = Python.evaluate("lambda lst, x: lst.append(x)")
-        _ = py_append(members, PythonObject(key))
+        if self.core_addr == 0:
+            self.core_addr = hub.core_addr
+        for i in range(len(self.members)):
+            if self.members[i] == peer_id:
+                return
+        self.members.append(peer_id)
 
-    def leave(self, mut conn: WsConnection) raises:
-        """Remove *conn*'s peer from the member list of this room.
+    def leave(mut self, peer_id: Int) raises:
+        """Remove *peer_id* from this room (no-op if absent).
 
-        If the peer appears multiple times only the first occurrence
-        is removed.
+        Call from ``WsHubHandler.on_close``.  The peer's slot is already
+        unregistered by the time ``on_close`` runs, so no delivery is
+        attempted for it afterwards.
         """
-        var members = _room_members(self.id)
-        var key = _peer_key(conn.peer_addr())
-        var py_remove = Python.evaluate(
-            "lambda lst, x: lst.remove(x) if x in lst else None"
-        )
-        _ = py_remove(members, PythonObject(key))
+        for i in range(len(self.members)):
+            if self.members[i] == peer_id:
+                _ = self.members.pop(i)
+                return
 
     def member_count(self) raises -> Int:
-        """Return the current number of members in this room."""
-        var members = _room_members(self.id)
-        return Int(py=Python.int(
-            Python.evaluate("lambda lst: len(lst)")(members)
-        ))
+        """Number of peers currently in this room."""
+        return len(self.members)
 
-    def members(self) raises -> PythonObject:
-        """Return the raw member identity list (Python list of strings).
-
-        The caller can inspect it with Python interop:
-        ``len()``, ``Python.evaluate``, etc.
-        """
-        return _room_members(self.id)
+    def peer_ids(self) raises -> List[Int]:
+        """Copy of the member peer ids in this room."""
+        var out = List[Int]()
+        for i in range(len(self.members)):
+            out.append(self.members[i])
+        return out^
 
     # ── messaging ──────────────────────────────────────────────────────────
 
-    def broadcast(self, message: String) raises:
-        """Enqueue *message* for every member in this room.
+    def broadcast(mut self, message: String) -> Int:
+        """Push *message* to every member; returns deliveries.
 
-        The message is delivered when each member calls :meth:`drain`.
-        All members receive the message including the sender — the
-        sender can filter locally if needed.
+        Deliver-or-drop: peers that just disconnected or whose outbound
+        queue is full are skipped.  Returns 0 when no peer has joined
+        yet (no hub attached).
         """
-        var queue = _room_queue(self.id)
-        var members = _room_members(self.id)
-        var n = Int(py=Python.int(
-            Python.evaluate("lambda lst: len(lst)")(members)
-        ))
-        if n == 0:
-            return
-        var py_get = Python.evaluate("lambda lst, i: lst[i]")
-        var py_append = Python.evaluate("lambda lst, x: lst.append(x)")
-        for i in range(n):
-            var peer = py_get(members, PythonObject(i))
-            _ = py_append(queue, Python.evaluate("lambda p, m: (p, m)")(
-                peer, PythonObject(message)))
-
-    def drain(self, mut conn: WsConnection) raises:
-        """Deliver all queued messages addressed to *conn*'s peer.
-
-        Messages are popped from the queue and sent via
-        ``conn.send_text()``.  Errors during send are silently
-        swallowed (the message is already dequeued).
-        """
-        var queue = _room_queue(self.id)
-        var msgs = _pop_peer_messages(queue, _peer_key(conn.peer_addr()))
-        var py_len = Python.evaluate("lambda lst: len(lst)")
-        var py_get = Python.evaluate("lambda lst, i: lst[i]")
-        var n = Int(py=Python.int(py_len(msgs)))
-        for j in range(n):
-            try:
-                conn.send_text(String(py_get(msgs, PythonObject(j))))
-            except:
-                pass
-
-
-def broadcast_to_room(room_id: String, message: String) raises:
-    """Convenience: enqueue *message* for all members of *room_id*.
-
-    All members receive the message.  Each member must call
-    ``room.drain(conn)`` to actually deliver it.
-    """
-    var room = WsRoom(room_id)
-    room.broadcast(message)
+        if self.core_addr == 0 or len(self.members) == 0:
+            return 0
+        var hub = WsHubRef(self.core_addr)
+        var delivered = 0
+        for i in range(len(self.members)):
+            if hub.send_text(self.members[i], message):
+                delivered += 1
+        return delivered

@@ -1,354 +1,264 @@
-"""WebSocket room tests — verify WsRoom lifecycle, membership tracking,
-and message queue semantics.
+"""WebSocket room tests — event-driven hub model (flare >= 0.2).
 
-``join()``/``leave()`` require a live ``WsConnection`` (no TCP stream in
-unit tests), so they are exercised in integration scenarios.  The queue
-semantics of ``drain()`` are covered here via the extracted pure function
-``_pop_peer_messages``, which needs no connection.
+``nova.ws.WsRoom`` now sits on Flare's concurrent WebSocket hub:
+membership is tracked by hub ``peer_id`` and broadcasts are pushed
+through ``WsHubRef`` (no drain protocol).  These tests serve a real
+``WsHub`` in a forked child and drive it with ``WsClient`` peers:
+
+- test_logic_membership: join idempotence / leave / peer_ids /
+  member_count, plus the no-hub broadcast fallback (returns 0).
+- test_logic_isolation: rooms are independent registries; a broadcast
+  on one room never touches another's members.
+- test_fanout_push_and_count: two peers join; a message from one
+  reaches the *silent* second peer without it sending anything (the
+  push model — the old cooperative ``drain()`` constraint is gone).
+  A ``MEMBERCOUNT`` control frame echoes live room size back.
+- test_prune_and_churn: closing a peer auto-prunes it from the room
+  (``on_close`` → ``leave``); a fresh peer can still join afterwards
+  and the hub keeps serving (accept loop + registry survive churn).
 """
 
-from std.python import Python, PythonObject
+from std.collections import List
 
-from nova.ws.room import (
-    WsRoom,
-    broadcast_to_room,
-    _rooms_dict,
-    _queues_dict,
-    _room_members,
-    _room_queue,
-    _peer_key,
-    _pop_peer_messages,
-)
 from flare.net import SocketAddr
-from nova.testing.check import check
+from flare.utils.posix_proc import SIGTERM, exit, fork, kill, usleep, waitpid
+from flare.ws import WsClient, WsFrame, WsOpcode
+
+from nova.ws import WsRoom, WsHub, WsHubConfig, WsHubHandler, WsHubRef
 
 
-# ── helpers ──────────────────────────────────────────────────────────────────
+# ── server-side room handler ──────────────────────────────────────────────────
 
 
-def _add_test_member(room_id: String, peer: String) raises:
-    var members = _room_members(room_id)
-    var py_append = Python.evaluate("lambda lst, x: lst.append(x)")
-    _ = py_append(members, PythonObject(peer))
+struct RoomServer(WsHubHandler):
+    """Join every peer to one room; relay TEXT frames to the room.
+
+    ``MEMBERCOUNT`` is a control frame that echoes the room's current
+    member count back to the sender — it lets the client assert on
+    server-side join / leave state.
+    """
+
+    var room: WsRoom
+
+    def __init__(out self, var room: WsRoom):
+        self.room = room^
+
+    def on_open(mut self, hub: WsHubRef, peer_id: Int) raises -> None:
+        self.room.join(hub, peer_id)
+
+    def on_message(
+        mut self, hub: WsHubRef, peer_id: Int, frame: WsFrame
+    ) raises -> None:
+        if frame.opcode != WsOpcode.TEXT:
+            return
+        var text = frame.text_payload()
+        if text == "MEMBERCOUNT":
+            _ = hub.send_text(
+                peer_id, "count=" + String(self.room.member_count())
+            )
+        else:
+            _ = self.room.broadcast(text)
+
+    def on_close(mut self, hub: WsHubRef, peer_id: Int) raises -> None:
+        self.room.leave(peer_id)
 
 
-def _seed_entry(room_id: String, peer: String, msg: String) raises:
-    var queue = _room_queue(room_id)
-    var py_append = Python.evaluate("lambda lst, x: lst.append(x)")
-    _ = py_append(queue, Python.evaluate("lambda p, m: (p, m)")(
-        PythonObject(peer), PythonObject(msg)))
+# ── helpers ───────────────────────────────────────────────────────────────────
 
 
-def _queue_len(room_id: String) raises -> Int:
-    var queue = _room_queue(room_id)
-    return Int(py=Python.int(
-        Python.evaluate("lambda lst: len(lst)")(queue)
-    ))
+def _expect_text(frame: WsFrame, want: String, ctx: String) raises:
+    if frame.opcode != WsOpcode.TEXT:
+        raise Error(ctx + ": opcode " + String(frame.opcode) + ", want TEXT")
+    if frame.text_payload() != want:
+        raise Error(
+            ctx + ": payload '" + frame.text_payload() + "', want '" + want + "'"
+        )
 
 
-def _clear_rooms() raises:
-    var rooms = _rooms_dict()
-    var py_clear = Python.evaluate("lambda d: d.clear()")
-    _ = py_clear(rooms)
-    var queues = _queues_dict()
-    _ = py_clear(queues)
+# ── logic tests (no network) ──────────────────────────────────────────────────
 
 
-# ── tests ────────────────────────────────────────────────────────────────────
+def test_logic_membership() raises:
+    """Join is idempotent; leave is a no-op when absent; broadcasts
+    without an attached hub return 0 deliveries."""
+    var room = WsRoom("t_logic_membership")
+    var hub0 = WsHubRef(0)  # unattached: attach is skipped
+    room.join(hub0, 7)
+    room.join(hub0, 7)
+    room.join(hub0, 9)
+    if room.member_count() != 2:
+        raise Error("membership: want 2 members after dedupe, got "
+            + String(room.member_count()))
+    var ids = room.peer_ids()
+    if len(ids) != 2:
+        raise Error("membership: peer_ids want len 2, got " + String(len(ids)))
+    room.leave(9)
+    room.leave(9)  # absent: no-op
+    if room.member_count() != 1:
+        raise Error("membership: want 1 member after leave, got "
+            + String(room.member_count()))
+    var delivered = room.broadcast("nobody-home")
+    if delivered != 0:
+        raise Error("membership: no-hub broadcast want 0, got "
+            + String(delivered))
+    room.leave(7)
 
 
-def test_create() raises:
-    _clear_rooms()
-    var room = WsRoom("lobby")
-    check(room.id == "lobby", "id mismatch")
+def test_logic_isolation() raises:
+    """Two rooms are independent registries; broadcasting on one never
+    leaks into the other's members."""
+    var room_a = WsRoom("t_logic_iso_a")
+    var room_b = WsRoom("t_logic_iso_b")
+    var hub0 = WsHubRef(0)
+    room_a.join(hub0, 1)
+    room_a.join(hub0, 2)
+    room_b.join(hub0, 3)
+    if room_a.member_count() != 2 or room_b.member_count() != 1:
+        raise Error("isolation: room_a/room_b counts mismatch")
+    var iso_delivered = room_a.broadcast("only-a")  # no hub → 0
+    if iso_delivered != 0:
+        raise Error("isolation: unattached broadcast returned non-zero")
+    if room_a.member_count() != 2 or room_b.member_count() != 1:
+        raise Error("isolation: membership leaked across rooms")
+    room_a.leave(1)
+    room_a.leave(2)
+    room_b.leave(3)
 
 
-def test_member_count_empty() raises:
-    _clear_rooms()
-    var room = WsRoom("empty_room")
-    check(room.member_count() == 0, "expected 0 members")
+# ── end-to-end tests (fork-and-serve) ─────────────────────────────────────────
 
 
-def test_members_empty() raises:
-    _clear_rooms()
-    var room = WsRoom("empty")
-    var mlist = room.members()
-    var n = Int(py=Python.int(
-        Python.evaluate("lambda lst: len(lst)")(mlist)
-    ))
-    check(n == 0, "expected empty members list")
+def test_fanout_push_and_count() raises:
+    """Two live peers; a message from one is pushed to the silent other
+    (no drain needed), and MEMBERCOUNT echoes the live room size."""
+    var srv = WsHub.bind(SocketAddr.localhost(0))
+    var port = srv.local_addr().port  # read before fork
+    var pid = fork()
+    if pid == 0:
+        # Child: serve the room hub until the parent kills us.
+        var handler = RoomServer(WsRoom("lobby"))
+        var cfg = WsHubConfig(
+            max_connections=16, queue_cap=16 * 1024, poll_tick_ms=5
+        )
+        try:
+            srv.serve_hub(handler^, cfg)
+        except e:
+            print("[room-child] serve_hub error: " + String(e))
+        exit(0)
+
+    var url = "ws://127.0.0.1:" + String(port)
+    try:
+        usleep(400_000)
+        var c1 = WsClient.connect(url)
+        var c2 = WsClient.connect(url)
+        usleep(80_000)
+
+        # Both peers are in the room (server-side count echo).
+        c1.send_text("MEMBERCOUNT")
+        _expect_text(c1.recv(), "count=2", "two peers joined")
+
+        # c1 broadcasts; the *silent* c2 receives the push without
+        # having sent anything (old model required drain()).
+        c1.send_text("hello-push")
+        _expect_text(c1.recv(), "hello-push", "c1 echo")
+        _expect_text(c2.recv(), "hello-push", "c2 silent push")
+
+        c1.close()
+        c2.close()
+    except e:
+        _ = kill(pid, SIGTERM)
+        waitpid(pid)
+        raise Error("fanout push FAILED: " + String(e))
+    _ = kill(pid, SIGTERM)
+    waitpid(pid)
 
 
-def test_member_count_with_members() raises:
-    _clear_rooms()
-    _add_test_member("room_a", "192.168.1.1:8080")
-    _add_test_member("room_a", "10.0.0.2:9000")
-    var room = WsRoom("room_a")
-    check(room.member_count() == 2, "expected 2 members")
+def test_prune_and_churn() raises:
+    """Closing a peer auto-prunes it (on_close → leave); the hub and the
+    room survive the churn for a fresh peer."""
+    var srv = WsHub.bind(SocketAddr.localhost(0))
+    var port = srv.local_addr().port
+    var pid = fork()
+    if pid == 0:
+        # Child: serve the room hub until the parent kills us.
+        var handler = RoomServer(WsRoom("lobby"))
+        var cfg = WsHubConfig(
+            max_connections=16, queue_cap=16 * 1024, poll_tick_ms=5
+        )
+        try:
+            srv.serve_hub(handler^, cfg)
+        except e:
+            print("[room-child] serve_hub error: " + String(e))
+        exit(0)
+
+    var url = "ws://127.0.0.1:" + String(port)
+    try:
+        usleep(400_000)
+        var c1 = WsClient.connect(url)
+        var c2 = WsClient.connect(url)
+        usleep(80_000)
+
+        c1.send_text("MEMBERCOUNT")
+        _expect_text(c1.recv(), "count=2", "two peers before prune")
+
+        # Disconnect c2: on_close runs → leave → member count drops.
+        c2.close()
+        usleep(250_000)
+        c1.send_text("MEMBERCOUNT")
+        _expect_text(c1.recv(), "count=1", "peer pruned on close")
+
+        # Broadcast now reaches only c1.
+        c1.send_text("only-one")
+        _expect_text(c1.recv(), "only-one", "single-member fanout")
+
+        # A fresh peer reconnects: accept loop + registry survived.
+        var c3 = WsClient.connect(url)
+        usleep(80_000)
+        c1.send_text("MEMBERCOUNT")
+        _expect_text(c1.recv(), "count=2", "reconnected peer re-joins")
+
+        c3.send_text("again")
+        _expect_text(c3.recv(), "again", "c3 echo after churn")
+        _expect_text(c1.recv(), "again", "c1 fanout after churn")
+
+        c1.close()
+        c3.close()
+    except e:
+        _ = kill(pid, SIGTERM)
+        waitpid(pid)
+        raise Error("prune/churn FAILED: " + String(e))
+    _ = kill(pid, SIGTERM)
+    waitpid(pid)
 
 
-def test_members_with_members() raises:
-    _clear_rooms()
-    _add_test_member("room_b", "10.0.0.1:3000")
-    var room = WsRoom("room_b")
-    var mlist = room.members()
-    var n = Int(py=Python.int(
-        Python.evaluate("lambda lst: len(lst)")(mlist)
-    ))
-    check(n == 1, "expected 1 member")
-
-
-def test_broadcast_empty_room() raises:
-    _clear_rooms()
-    var room = WsRoom("empty_bcast")
-    room.broadcast("nobody here")
-    check(_queue_len("empty_bcast") == 0, (
-        "no queue entries expected for empty room"
-    ))
-
-
-def test_broadcast_enqueues() raises:
-    _clear_rooms()
-    _add_test_member("chat", "peer_a")
-    _add_test_member("chat", "peer_b")
-    var room = WsRoom("chat")
-    room.broadcast("hello")
-    # Each member gets one copy
-    check(_queue_len("chat") == 2, (
-        "expected 2 queue entries (1 per member)"
-    ))
-
-
-def test_broadcast_multiple() raises:
-    _clear_rooms()
-    _add_test_member("multi", "a")
-    _add_test_member("multi", "b")
-    var room = WsRoom("multi")
-    room.broadcast("msg1")
-    room.broadcast("msg2")
-    room.broadcast("msg3")
-    check(_queue_len("multi") == 6, "expected 6 entries (3 msgs * 2 members)")
-
-
-def test_broadcast_queue_contains_peer_msg_pairs() raises:
-    _clear_rooms()
-    _add_test_member("pairs", "peer_x")
-    var room = WsRoom("pairs")
-    room.broadcast("test_msg")
-    var queue = _room_queue("pairs")
-    var entry = Python.evaluate("lambda lst: lst[0]")(queue)
-    var peer = Python.evaluate("lambda t: t[0]")(entry)
-    var msg = Python.evaluate("lambda t: t[1]")(entry)
-    var py_str = Python.evaluate("lambda s: str(s)")
-    check(String(py_str(peer)) == "peer_x", "peer key mismatch")
-    check(String(py_str(msg)) == "test_msg", "message mismatch")
-
-
-def test_peer_key() raises:
-    var addr = SocketAddr.unspecified(8080)
-    var key = _peer_key(addr)
-    check(String(key).startswith("0.0.0.0:"), (
-        "peer key should contain ip:port"
-    ))
-
-
-def test_broadcast_to_room_convenience() raises:
-    _clear_rooms()
-    _add_test_member("conv", "p1")
-    _add_test_member("conv", "p2")
-    broadcast_to_room("conv", "convenience_msg")
-    check(_queue_len("conv") == 2, (
-        "convenience function should enqueue messages"
-    ))
-
-
-def test_rooms_independent() raises:
-    _clear_rooms()
-    _add_test_member("room_1", "a")
-    _add_test_member("room_2", "b")
-    _add_test_member("room_2", "c")
-    var r1 = WsRoom("room_1")
-    var r2 = WsRoom("room_2")
-    check(r1.member_count() == 1, "room_1 should have 1 member")
-    check(r2.member_count() == 2, "room_2 should have 2 members")
-
-
-def test_broadcast_one_room_not_affect_another() raises:
-    _clear_rooms()
-    _add_test_member("room_a", "x")
-    _add_test_member("room_b", "y")
-    var ra = WsRoom("room_a")
-    ra.broadcast("for_a")
-    check(_queue_len("room_a") == 1, "room_a queue")
-    check(_queue_len("room_b") == 0, "room_b should be empty")
-
-
-def test_drain_pops_own_messages() raises:
-    _clear_rooms()
-    _seed_entry("drain_a", "p1", "m1")
-    _seed_entry("drain_a", "p2", "m2")
-    _seed_entry("drain_a", "p1", "m3")
-    var queue = _room_queue("drain_a")
-    var msgs = _pop_peer_messages(queue, "p1")
-    var py_len = Python.evaluate("lambda lst: len(lst)")
-    var py_get = Python.evaluate("lambda lst, i: lst[i]")
-    var py_str = Python.evaluate("lambda s: str(s)")
-    # Delivery order is last-enqueued first → ['m3', 'm1']
-    check(Int(py=Python.int(py_len(msgs))) == 2, "expected 2 own messages")
-    check(String(py_str(py_get(msgs, PythonObject(0)))) == "m3", (
-        "m3 delivered first"
-    ))
-    check(String(py_str(py_get(msgs, PythonObject(1)))) == "m1", (
-        "m1 delivered second"
-    ))
-    # The other peer's entry must stay in the queue.
-    check(Int(py=Python.int(py_len(queue))) == 1, "queue keeps other peer")
-    var remaining = py_get(queue, PythonObject(0))
-    check(String(py_str(Python.evaluate("lambda t: t[0]")(remaining))) == "p2", (
-        "remaining entry belongs to p2"
-    ))
-
-
-def test_drain_empty_queue_safe() raises:
-    _clear_rooms()
-    var queue = _room_queue("empty_drain")
-    var msgs = _pop_peer_messages(queue, "nobody")
-    var py_len = Python.evaluate("lambda lst: len(lst)")
-    check(Int(py=Python.int(py_len(msgs))) == 0, "empty queue yields nothing")
-    check(Int(py=Python.int(py_len(queue))) == 0, "queue stays empty")
-
-
-def test_drain_no_match_keeps_queue() raises:
-    _clear_rooms()
-    _seed_entry("drain_c", "p1", "m1")
-    _seed_entry("drain_c", "p2", "m2")
-    var queue = _room_queue("drain_c")
-    var msgs = _pop_peer_messages(queue, "ghost")
-    var py_len = Python.evaluate("lambda lst: len(lst)")
-    check(Int(py=Python.int(py_len(msgs))) == 0, "no messages for ghost")
-    check(Int(py=Python.int(py_len(queue))) == 2, "queue unchanged")
-
-
-# ── runner ───────────────────────────────────────────────────────────────────
+# ── main dispatch ─────────────────────────────────────────────────────────────
 
 
 def main() raises:
+    var tests = List[String]()
+    tests.append("logic membership")
+    tests.append("logic isolation")
+    tests.append("fanout push + count")
+    tests.append("prune + churn")
+
     var passed = 0
-    var tests = 16
-
-    try:
-        test_create()
-        passed += 1
-        print("[PASS] create")
-    except e:
-        print("[FAIL] create —", String(e))
-
-    try:
-        test_member_count_empty()
-        passed += 1
-        print("[PASS] member_count empty")
-    except e:
-        print("[FAIL] member_count empty —", String(e))
-
-    try:
-        test_members_empty()
-        passed += 1
-        print("[PASS] members empty")
-    except e:
-        print("[FAIL] members empty —", String(e))
-
-    try:
-        test_member_count_with_members()
-        passed += 1
-        print("[PASS] member_count with members")
-    except e:
-        print("[FAIL] member_count with members —", String(e))
-
-    try:
-        test_members_with_members()
-        passed += 1
-        print("[PASS] members with members")
-    except e:
-        print("[FAIL] members with members —", String(e))
-
-    try:
-        test_broadcast_empty_room()
-        passed += 1
-        print("[PASS] broadcast empty room")
-    except e:
-        print("[FAIL] broadcast empty room —", String(e))
-
-    try:
-        test_broadcast_enqueues()
-        passed += 1
-        print("[PASS] broadcast enqueues")
-    except e:
-        print("[FAIL] broadcast enqueues —", String(e))
-
-    try:
-        test_broadcast_multiple()
-        passed += 1
-        print("[PASS] broadcast multiple")
-    except e:
-        print("[FAIL] broadcast multiple —", String(e))
-
-    try:
-        test_broadcast_queue_contains_peer_msg_pairs()
-        passed += 1
-        print("[PASS] broadcast queue pairs")
-    except e:
-        print("[FAIL] broadcast queue pairs —", String(e))
-
-    try:
-        test_peer_key()
-        passed += 1
-        print("[PASS] peer_key")
-    except e:
-        print("[FAIL] peer_key —", String(e))
-
-    try:
-        test_broadcast_to_room_convenience()
-        passed += 1
-        print("[PASS] broadcast_to_room convenience")
-    except e:
-        print("[FAIL] broadcast_to_room convenience —", String(e))
-
-    try:
-        test_rooms_independent()
-        passed += 1
-        print("[PASS] rooms independent")
-    except e:
-        print("[FAIL] rooms independent —", String(e))
-
-    try:
-        test_broadcast_one_room_not_affect_another()
-        passed += 1
-        print("[PASS] broadcast isolation")
-    except e:
-        print("[FAIL] broadcast isolation —", String(e))
-
-    try:
-        test_drain_pops_own_messages()
-        passed += 1
-        print("[PASS] drain pops own messages")
-    except e:
-        print("[FAIL] drain pops own messages —", String(e))
-
-    try:
-        test_drain_empty_queue_safe()
-        passed += 1
-        print("[PASS] drain empty queue safe")
-    except e:
-        print("[FAIL] drain empty queue safe —", String(e))
-
-    try:
-        test_drain_no_match_keeps_queue()
-        passed += 1
-        print("[PASS] drain no-match keeps queue")
-    except e:
-        print("[FAIL] drain no-match keeps queue —", String(e))
+    var total = len(tests)
+    for name in tests:
+        try:
+            if name == "logic membership":
+                test_logic_membership()
+            elif name == "logic isolation":
+                test_logic_isolation()
+            elif name == "fanout push + count":
+                test_fanout_push_and_count()
+            elif name == "prune + churn":
+                test_prune_and_churn()
+            passed += 1
+            print("[PASS] " + name)
+        except e:
+            print("[FAIL] " + name + " — " + String(e))
 
     print()
-    print("Results:", passed, "/", tests, "passed")
-    if passed < tests:
-        raise Error("Some tests failed")
+    print("Results:", String(passed), "/", String(total), "passed")
+    if passed < total:
+        raise Error("Some WS room tests failed")

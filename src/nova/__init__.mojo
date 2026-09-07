@@ -177,5 +177,4 @@ from nova.ws import (
     run_ws_server,
     run_ws_server_multicore,
     WsRoom,
-    broadcast_to_room,
 )
