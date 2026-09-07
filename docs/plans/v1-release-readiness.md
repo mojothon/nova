@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-对三个问题的直接回答:①Nova 的功能缺口已收敛——31/31 规划能力与 0.7-0.9 生产闭环全部落地,2026-09-07 拍板把最后三项剩余大项(DataLoader 两阶段批执行、异步 ORM 统一 API+池化、WS 房间事件驱动化经 flare 0.2 协同)全部纳入 1.0.0 范围排期实施,仅 .proto 编译器与生态/语言层限制留 1.1/边界(GraphQL subscription 与 OpenAPI 嵌套 $ref、自定义 directive/校验已随 [Unreleased] 落地,不再属缺口);②可以用于 web application 开发——这是当前 Mojo 生态中唯一具备完整服务端能力集(HTTP/1.1+H2+H3、TLS、WebSocket、SSE、ORM+迁移、任务、缓存、会话、安全、GraphQL、gRPC、MCP/A2A/LLM、OpenAPI+/docs、TestClient)的框架,0.13.1 全量测试 88 passed / 0 failed / 1 skipped、零弃用警告门禁、Mojo 1.0.0 已正式发布并全面开源(Apache 2.0);③可以推进到 v1.0.0——连续五个发布版本(0.11.0→0.13.1)零破坏性变更、support.md 已预写 1.0 承诺(仅 MAJOR 破坏、API 与行为双承诺、冻结面=顶层导出),建议把 [Unreleased] 中最后一轮计划内破坏性变更(background_sse_stream → sync_sse_stream 改名)作为 1.0.0 的收口一并发布,之后正式激活 1.0 语义化承诺;1.0.0 发布门 = P0-P4 全绿(见 docs/plans/v1-gap-closure-plan.md 决策记录)。
+对三个问题的直接回答:①Nova 的功能缺口已收敛——31/31 规划能力与 0.7-0.9 生产闭环全部落地;2026-09-07 拍板把剩余大项(DataLoader 两阶段批执行、异步 ORM 统一 API+池化、WS 房间事件驱动化经 flare 0.2 协同)全部纳入 1.0.0 范围排期实施——其中 DataLoader 已随当日 [Unreleased] 落地(两阶段批执行,test_graphql 40→46),余 async ORM(P3)与 flare 0.2 WS 协同(P4)按执行序待实施;仅 .proto 编译器与生态/语言层限制留 1.1/边界(GraphQL subscription、OpenAPI 嵌套 $ref、自定义 directive/校验均已随 [Unreleased] 落地,不再属缺口);②可以用于 web application 开发——这是当前 Mojo 生态中唯一具备完整服务端能力集(HTTP/1.1+H2+H3、TLS、WebSocket、SSE、ORM+迁移、任务、缓存、会话、安全、GraphQL、gRPC、MCP/A2A/LLM、OpenAPI+/docs、TestClient)的框架,0.13.1 全量测试 88 passed / 0 failed / 1 skipped、零弃用警告门禁、Mojo 1.0.0 已正式发布并全面开源(Apache 2.0);③可以推进到 v1.0.0——连续五个发布版本(0.11.0→0.13.1)零破坏性变更、support.md 已预写 1.0 承诺(仅 MAJOR 破坏、API 与行为双承诺、冻结面=顶层导出),建议把 [Unreleased] 中最后一轮计划内破坏性变更(background_sse_stream → sync_sse_stream 改名)作为 1.0.0 的收口一并发布,之后正式激活 1.0 语义化承诺;1.0.0 发布门 = P0-P4 全绿(见 docs/plans/v1-gap-closure-plan.md 决策记录)。
 
 ## 一、当前版本状态(截至 2026-09-07)
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | GraphQL:自定义 directive、schema 层类型校验、片段级类型条件判断 | **✅ 已闭环(P0-2,commit 2c35eb7)**——静态收集 + schema 层校验 + `schema.directive()` 自定义钩子,test_graphql 40/40;「不支持」注记已随 docs/graphql_http.md「校验语义」转正 | docs/graphql_http.md「查询语言支持」「校验语义」 |
 | OpenAPI schema 反射:嵌套 List[struct] items 输出空对象 | **✅ 已闭环(P0-1,commit 337e45b)**——`SchemaComponent` + 嵌套 struct 自动 `$ref`→components/schemas,空名/重名/悬空引用 loud raise(不再静默 `{}`),test_openapi 16→19 | docs/openapi.md;[Unreleased] Added/OpenAPI |
-| GraphQL:DataLoader 批执行 | subscription 已落地(2026-09-07);DataLoader 拍板**进 1.0**(P2 待实施,两阶段批执行与订阅执行器统一设计) | PLAN A-2b/DS-2;docs/graphql_http.md |
+| GraphQL:DataLoader 批执行 | **✅ 已闭环(P2,2026-09-07)**——`schema.batch_loader` 两阶段批执行落地(层收集 → 一次 loader → 按 key 回填),test_graphql 40→46;subscription 不重执行选择集(边界转正) | PLAN A-2b/DS-2;docs/graphql_http.md「批量装载」 |
 | WebSocket 房间 = 协作式广播 | 拍板**纳入 1.0.0 前置(DS-1)**:flare 0.2 协同事件驱动化 + nova.ws 重写(待实施);原"维持现状"边界结论已改写 | PLAN 第一节;A-3/DS-1 |
 | 异步 ORM 仅覆盖 PostgreSQL(asyncpg 后台 loop) | 拍板 DS-3:**统一 API + 池化即闭环**(P3 待实施,SQLite/MySQL 纳入 1.0,非真非阻塞语义如实文档化) | PLAN 完善性欠账;A-4/DS-3 |
 | gRPC:无 .proto 编译器,protobuf 消息用手写 wire codec(ProtoWriter/ProtoReader) | 拍板 DS-2:**排 1.1**;1.0 以增强文档边界 + 可复用校验件发布 | A-6/DS-2;docs/grpc.md |
@@ -38,7 +38,7 @@ OAuth2 服务端(nova_oauth)、SaaS 多租户参考模式(nova_starter,含 tenan
 
 ## 四、是否可以指定到 v1.0.0:可以,且就绪度高
 
-支持证据:①语义化纪律已成型——0.12.0 起版本条目强制独立 Breaking Changes 块,0.10→0.11 之后连续五版(0.11.0/0.11.1/0.12.0/0.13.0/0.13.1)官方 release notes 均标注"无破坏性变更";②docs/support.md 已预写 1.0 承诺条款(不兼容变更只在 MAJOR 引入;MINOR/PATCH 严格向后兼容,API 与行为双承诺;公共 API 冻结范围 = nova 包顶层导出面),即"1.0 是什么"早已定义;③能力主线无未落地项——PLAN 31/31 全部完成;2026-09-07 拍板后的剩余实施项(DataLoader P2、async ORM P3、flare 0.2 WS P4)已明确纳入 1.0 范围并有执行序,不构成范围不确定性;仅 .proto 编译器(A-6)按拍板排 1.1;④外部不确定性已消除——Mojo 1.0.0 发布并开源,分发包 run-deps 闭环,发布流水线 0.5.0→0.13.1 十八个版本演练成熟。
+支持证据:①语义化纪律已成型——0.12.0 起版本条目强制独立 Breaking Changes 块,0.10→0.11 之后连续五版(0.11.0/0.11.1/0.12.0/0.13.0/0.13.1)官方 release notes 均标注"无破坏性变更";②docs/support.md 已预写 1.0 承诺条款(不兼容变更只在 MAJOR 引入;MINOR/PATCH 严格向后兼容,API 与行为双承诺;公共 API 冻结范围 = nova 包顶层导出面),即"1.0 是什么"早已定义;③能力主线无未落地项——PLAN 31/31 全部完成;2026-09-07 拍板后的实施序列中 DataLoader(P2)已落地,async ORM(P3)与 flare 0.2 WS(P4)明确纳入 1.0 范围并有执行序,不构成范围不确定性;仅 .proto 编译器(A-6)按拍板排 1.1;④外部不确定性已消除——Mojo 1.0.0 发布并开源,分发包 run-deps 闭环,发布流水线 0.5.0→0.13.1 十八个版本演练成熟。
 
 建议的三步收口动作(2026-09-07 评估):
 

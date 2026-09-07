@@ -219,6 +219,7 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
   - **2026-09-07 subscription 闭环**:解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册根订阅字段(poller 轮询驱动、cursor 可续增量),`GraphQLSchema.subscribe()` 静态收集(变量/类型条件/directive/校验;单根字段与匿名多操作限制),HTTP 层经 `background_stream_response` 开 SSE 轮询流——逐轮 `event: <field>/data: <json>`、收尾 `complete`、poller 抛错发 `error` 帧;`GraphQLHandler(subscription_poll_ms=1000, subscription_max_ms=0)` 调参,`queue.Full` 断连清理(≤0.5s 退线程)。轮询器自组装 payload,不重执行选择集;test_graphql_http 12→15,docs/graphql_http.md「Subscription(SSE 轮询流)」成文。
   - **仍不落地(后续大项,非裁剪遗留)**:DataLoader 批执行——需执行器两阶段批执行改造(与订阅执行器统一设计),超出「语义补齐」粒度,保持为已知限制(见 v1-gap-closure-plan A-2b)。
   - **2026-09-07 拍板:DataLoader 两阶段批执行纳入 1.0**(见 v1-gap-closure-plan DS-2)——排 P2 待实施(async ORM 之前),执行器改造与订阅执行器统一设计;本注记原「仍不落地/1.1 建议」口径随拍板改写。
+  - **2026-09-07 已落地(P2)**:`schema.batch_loader(type, field, key_field, loader)`——执行器层收集 + 一次 loader 调用 + 按 key 回填(缺字段父对象才装载,原值优先,loader 抛错按整批无值),query/mutation 生效(subscription 不重执行选择集,边界见 docs);test_graphql 40→46 全绿 + HTTP 层回归零破坏。
 
 - HTTP/2 流式响应受限。PLAN #15 完成时自注"SSE/chunked 在 H2 上为单缓冲 DATA 帧",即 H2 通道上流式能力不可用;而 H2 端到端测试又因缺 h2 包默认 SKIP,回归保护也是空的。
   - **2026-09-04 澄清+回归补网**：h2/hpack 已入 pixi 开发依赖,section 53 H2 e2e 不再 SKIP(本地实测 25/25,含 chunked/SSE「多个 DATA 帧+流结束」断言)——「单缓冲 DATA 帧」是不实假设,流式在 H2 上可用,PLAN #15 注记已修正。H2 传输本体在 Flare 层,Nova 无改动。

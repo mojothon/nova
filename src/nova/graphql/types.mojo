@@ -393,6 +393,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
     var _mutation_fields: PythonObject  # dict: field_name → field def
     var _subscription_fields: PythonObject  # dict: field_name → field def
     var _resolvers: PythonObject      # dict: type_name → dict: field_name → resolver_fn
+    var _batch_loaders: PythonObject  # dict: type_name → dict: field_name → {key_field, loader}
     var _enum_defs: PythonObject      # dict: enum_name → values
     var _input_defs: PythonObject     # dict: input_name → fields
     var _custom_directives: PythonObject  # dict: name → {locations, handler}
@@ -404,6 +405,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         self._mutation_fields = Python.dict()
         self._subscription_fields = Python.dict()
         self._resolvers = Python.dict()
+        self._batch_loaders = Python.dict()
         self._enum_defs = Python.dict()
         self._input_defs = Python.dict()
         self._custom_directives = Python.dict()
@@ -537,6 +539,52 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             _ = self._resolvers.__setitem__(PythonObject(type_name), value=new_dict)
         else:
             _ = type_resolvers.__setitem__(PythonObject(field_name), value=resolver)
+
+    def batch_loader(
+        mut self,
+        type_name: String,
+        field_name: String,
+        key_field: String,
+        loader: PythonObject,
+    ) raises:
+        """Register a two-phase batch loader (DataLoader) for one field.
+
+        Solves the N+1 problem for nested fields whose value is not
+        produced by the parent resolver: when a layer of parent objects
+        (a list returned by a parent field, or a single object) requests
+        *field_name* but the individual parent dicts do not carry the
+        field, the executor collects every parent's *key_field* value,
+        deduplicates them into a key list, and calls *loader* exactly
+        once with ``(keys, context)``.  *loader* returns a Python dict
+        mapping each key to that parent's value for the field (the raw
+        data the field resolver would otherwise return).  Values are
+        then injected per parent and flow through the normal nested
+        selection filtering (and any registered type-level resolver for
+        the same field).
+
+        *field_name* must already be declared on *type_name* via
+        :meth:`object_type` (the schema needs it for validation and for
+        resolving the nested return type).  A parent that already holds
+        the field skips the batch.  A key that is missing from the
+        loader result leaves the field absent for that parent, and a
+        loader that raises is treated as "no values" for the whole
+        batch (the field is dropped, like an unset field — matching how
+        deep type-level resolver errors surface elsewhere in the
+        executor).
+        """
+        var get = Python.evaluate("lambda d,k: d.get(k)")
+        var type_loaders = get(self._batch_loaders, PythonObject(type_name))
+        var entry = Python.dict()
+        _ = entry.__setitem__("key_field", value=PythonObject(key_field))
+        _ = entry.__setitem__("loader", value=loader)
+        if type_loaders is None or Int(py=Python.int(
+            Python.evaluate("lambda o: int(o is None)")(type_loaders)
+        )) != 0:
+            var new_dict = Python.dict()
+            _ = new_dict.__setitem__(PythonObject(field_name), value=entry)
+            _ = self._batch_loaders.__setitem__(PythonObject(type_name), value=new_dict)
+        else:
+            _ = type_loaders.__setitem__(PythonObject(field_name), value=entry)
 
     # ── Custom directive registration ──────────────────────────────
 
@@ -694,7 +742,9 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 )
                 continue
             var return_type = String(field_def["type"])
-            var filtered = self._filter_data(raw_data, sel["selections"], return_type)
+            var filtered = self._filter_data(
+                raw_data, sel["selections"], return_type, context
+            )
             _ = data.__setitem__(PythonObject(field_name), value=filtered)
 
         var result = Python.dict()
@@ -1110,12 +1160,92 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 return String(f["type"])
         return ""
 
-    def _filter_item(
-        mut self, item: PythonObject, selection: PythonObject, type_name: String,
+    def _resolve_layer_batch(
+        mut self,
+        items: PythonObject,
+        selection: PythonObject,
+        type_name: String,
+        context: PythonObject,
     ) raises -> PythonObject:
-        """Filter one object against a nested selection, applying type resolvers."""
+        """Two-phase batch resolution for one object layer.
+
+        Collects every requested field on *type_name* that has a
+        registered batch loader (see :meth:`batch_loader`) but is absent
+        from the parent objects, deduplicates their *key_field* values
+        into one key list, calls the loader once with ``(keys,
+        context)``, and returns a mapping ``{field_name: {key: value}}``
+        for later per-parent injection by :meth:`_filter_item`.  A
+        loader that raises resolves to an empty mapping for that field
+        (the field is dropped for the whole layer, matching deep
+        resolver-error behaviour); a key missing from the result leaves
+        the field absent for that parent.
+        """
+        var batch = Python.dict()
+        var get = Python.evaluate("lambda d,k: d.get(k)")
+        var loader_map = get(self._batch_loaders, PythonObject(type_name))
+        if loader_map is None or Int(py=Python.int(
+            Python.evaluate("lambda o: int(o is None)")(loader_map)
+        )) != 0:
+            return batch
+        for j in range(len(selection)):
+            var node = selection[j]
+            var fname = String(node["field"])
+            var entry = get(loader_map, PythonObject(fname))
+            if entry is None or Int(py=Python.int(
+                Python.evaluate("lambda o: int(o is None)")(entry)
+            )) != 0:
+                continue
+            var key_field = String(entry["key_field"])
+            var loader = entry["loader"]
+            var keys = Python.list()
+            var seen = Python.evaluate("lambda: set()")()
+            for i in range(len(items)):
+                var item = items[i]
+                var present = get(item, PythonObject(fname))
+                if present is not None and Int(py=Python.int(
+                    Python.evaluate("lambda o: int(o is None)")(present)
+                )) == 0:
+                    continue  # parent already carries the field
+                var key = get(item, PythonObject(key_field))
+                if key is None or Int(py=Python.int(
+                    Python.evaluate("lambda o: int(o is None)")(key)
+                )) != 0:
+                    continue
+                if Int(py=Python.int(seen.__contains__(key))) == 0:
+                    _ = seen.add(key)
+                    _ = keys.append(key)
+            if len(keys) == 0:
+                continue
+            var values = Python.dict()
+            try:
+                values = loader(keys, context)
+            except:
+                continue  # whole-batch failure drops the field
+            if not (values is not None and Int(py=Python.int(
+                Python.evaluate("lambda o: int(isinstance(o, dict))")(values)
+            )) != 0):
+                continue  # loader must return a dict; treat as no batch
+            _ = batch.__setitem__(PythonObject(fname), value=values)
+        return batch
+
+    def _filter_item(
+        mut self,
+        item: PythonObject,
+        selection: PythonObject,
+        type_name: String,
+        batch: PythonObject,
+        context: PythonObject,
+    ) raises -> PythonObject:
+        """Filter one object against a nested selection, applying type resolvers.
+
+        When a requested field is absent from the parent object and the
+        layer batch map (:meth:`_resolve_layer_batch`) carries it, the
+        field is resolved per-parent from the batch results before the
+        regular resolver / sub-selection pipeline runs.
+        """
         var out = Python.dict()
         var get = Python.evaluate("lambda d,k: d.get(k)")
+        var contains = Python.evaluate("lambda d, k: int(k in d)")
         for j in range(len(selection)):
             var node = selection[j]
             var fname = String(node["field"])
@@ -1124,7 +1254,31 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             if val is None or Int(py=Python.int(
                 Python.evaluate("lambda o: int(o is None)")(val)
             )) != 0:
-                continue
+                # Batch loader fallback: field absent from the parent
+                # value but resolved layer-wide in phase one.
+                var loader_map = get(self._batch_loaders, PythonObject(type_name))
+                if loader_map is not None and Int(py=Python.int(
+                    Python.evaluate("lambda o: int(o is None)")(loader_map)
+                )) == 0:
+                    var entry = get(loader_map, PythonObject(fname))
+                    if entry is not None and Int(py=Python.int(
+                        Python.evaluate("lambda o: int(o is None)")(entry)
+                    )) == 0:
+                        var key_field = String(entry["key_field"])
+                        var key = get(item, PythonObject(key_field))
+                        var layer_values = get(batch, PythonObject(fname))
+                        if key is not None and layer_values is not None and Int(
+                            py=Python.int(
+                                Python.evaluate("lambda o: int(o is None)")(key)
+                            )
+                        ) == 0 and Int(py=Python.int(contains(layer_values, key))) != 0:
+                            val = get(layer_values, key)
+                        else:
+                            continue
+                if val is None or Int(py=Python.int(
+                    Python.evaluate("lambda o: int(o is None)")(val)
+                )) != 0:
+                    continue
             # Apply a registered type-level resolver (args, source_value);
             # nested field arguments now reach the resolver.
             var tr = get(self._resolvers, PythonObject(type_name))
@@ -1139,18 +1293,24 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     val = res_fn(node_args, val)
             if len(sub) > 0:
                 var child_type = self._field_type_name(type_name, fname)
-                val = self._filter_data(val, sub, child_type)
+                val = self._filter_data(val, sub, child_type, context)
             _ = out.__setitem__(PythonObject(fname), value=val)
         return out
 
     def _filter_data(
-        mut self, data: PythonObject, selection: PythonObject, type_name: String,
+        mut self,
+        data: PythonObject,
+        selection: PythonObject,
+        type_name: String,
+        context: PythonObject,
     ) raises -> PythonObject:
         """Recursively filter data to only include requested fields.
 
         *selection* is a list of parsed field nodes ``{field, args,
         selections}``; nested nodes trigger recursive filtering and
-        registered type resolvers are applied along the way.
+        registered type resolvers are applied along the way.  Each
+        object layer first runs :meth:`_resolve_layer_batch` so batch
+        loaders execute exactly once per layer (two-phase execution).
         """
         if data is None or Int(py=Python.int(
             Python.evaluate("lambda o: int(o is None)")(data)
@@ -1161,11 +1321,20 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var base = self._base_type_name(type_name)
         var _is_list = Python.evaluate("lambda x: int(isinstance(x, list))")(data)
         if Int(py=Python.int(_is_list)) != 0:
+            var batch = self._resolve_layer_batch(
+                data, selection, base, context
+            )
             var out = Python.list()
             for i in range(len(data)):
-                _ = out.append(self._filter_item(data[i], selection, base))
+                _ = out.append(
+                    self._filter_item(data[i], selection, base, batch, context)
+                )
             return out
-        return self._filter_item(data, selection, base)
+        var single = Python.evaluate("lambda d: [d]")(data)
+        var batch_single = self._resolve_layer_batch(
+            single, selection, base, context
+        )
+        return self._filter_item(data, selection, base, batch_single, context)
 
     def _introspect_schema_data(mut self) raises -> PythonObject:
         """Return a simplified __schema dict (types, queryType, mutationType)."""
@@ -1296,6 +1465,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         _ = st.__setitem__("mutation_fields", value=self._mutation_fields)
         _ = st.__setitem__("subscription_fields", value=self._subscription_fields)
         _ = st.__setitem__("resolvers", value=self._resolvers)
+        _ = st.__setitem__("batch_loaders", value=self._batch_loaders)
         _ = st.__setitem__("enum_defs", value=self._enum_defs)
         _ = st.__setitem__("input_defs", value=self._input_defs)
         _ = st.__setitem__("custom_directives", value=self._custom_directives)
@@ -1312,6 +1482,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             st, "subscription_fields", schema._subscription_fields
         )
         schema._resolvers = st["resolvers"]
+        schema._batch_loaders = _py_get(st, "batch_loaders", schema._batch_loaders)
         schema._enum_defs = st["enum_defs"]
         schema._input_defs = st["input_defs"]
         schema._custom_directives = _py_get(

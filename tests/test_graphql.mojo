@@ -811,6 +811,188 @@ def test_custom_directive_inline_fragment() raises:
     print("[OK] test_custom_directive_inline_fragment passed")
 
 
+# ── Tests: Two-phase batch loaders (DataLoader) ──────────────────────
+
+
+def _user_post_schema() raises -> GraphQLSchema:
+    """User(id/name/posts) + Post(title); users resolver returns id-less rows."""
+    var schema = GraphQLSchema("demo")
+    var post_fields = Python.list()
+    _ = post_fields.append(FieldDef.string("title").to_py())
+    schema.object_type("Post", post_fields)
+    var user_fields = Python.list()
+    _ = user_fields.append(FieldDef.id("id").to_py())
+    _ = user_fields.append(FieldDef.string("name").to_py())
+    var posts_field = FieldDef("posts", "Post")
+    posts_field.list_type()
+    _ = user_fields.append(posts_field.to_py())
+    schema.object_type("User", user_fields)
+    var users_resolver = Python.evaluate(
+        "lambda a,c: [{'id': 1, 'name': 'Alice'}, {'id': 2, 'name': 'Bob'}]"
+    )
+    schema.query("users", "[User]", users_resolver)
+    return schema
+
+
+def _counting_posts_loader() raises -> Tuple[PythonObject, PythonObject]:
+    """Return (counter_dict, loader); loader counts calls and key set."""
+    var counter = Python.evaluate("lambda: {'calls': 0, 'keys': []}")()
+    var loader = Python.evaluate(
+        "lambda st: (lambda keys, ctx: "
+        "st.__setitem__('calls', st['calls'] + 1) or "
+        "st.__setitem__('keys', st['keys'] + list(keys)) or "
+        "{k: [{'title': 'T' + str(k) + '-' + str(i)} for i in range(2)] "
+        "for k in keys})"
+    )(counter)
+    return counter, loader
+
+
+def test_batch_loader_list_n1() raises:
+    var schema = _user_post_schema()
+    var pair = _counting_posts_loader()
+    var counter = pair[0]
+    var loader = pair[1]
+    schema.batch_loader("User", "posts", "id", loader)
+
+    var result = schema.execute(
+        "{ users { id name posts { title } } }", Python.dict()
+    )
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "batch loader runs clean")
+    var users = result["data"]["users"]
+    _assert_equal_int(
+        Int(py=Python.int(counter["calls"])), 1, "one loader call for the layer"
+    )
+    var p0 = users[0]["posts"]
+    _assert_equal_int(len(p0), 2, "user 1 posts loaded")
+    _assert_equal_str(String(p0[0]["title"]), "T1-0", "nested selection filtered")
+    var p1 = users[1]["posts"]
+    _assert_equal_int(len(p1), 2, "user 2 posts loaded")
+    _assert_equal_str(String(p1[1]["title"]), "T2-1", "user 2 post title")
+    print("[OK] test_batch_loader_list_n1 passed")
+
+
+def test_batch_loader_dedup_and_missing_keys() raises:
+    var schema = _user_post_schema()
+    var pair = _counting_posts_loader()
+    var counter = pair[0]
+    var loader = pair[1]
+    schema.batch_loader("User", "posts", "id", loader)
+    # Second user row repeats id=1 to prove key dedup across the layer.
+    var users_resolver = Python.evaluate(
+        "lambda a,c: [{'id': 1, 'name': 'A'}, {'id': 1, 'name': 'A2'}, "
+        "{'id': 2, 'name': 'B'}]"
+    )
+    schema.query("users", "[User]", users_resolver)
+
+    var result = schema.execute("{ users { name posts { title } } }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "dedup layer runs clean")
+    var keys = counter["keys"]
+    _assert_equal_int(len(keys), 2, "deduplicated key list has two entries")
+    _assert_equal_int(Int(py=Python.int(keys[0])), 1, "first key")
+    _assert_equal_int(Int(py=Python.int(keys[1])), 2, "second key")
+    _assert_equal_int(
+        Int(py=Python.int(counter["calls"])), 1, "still a single loader call"
+    )
+    var users = result["data"]["users"]
+    _assert_equal_int(len(users[1]["posts"]), 2, "duplicate-key parent also filled")
+    print("[OK] test_batch_loader_dedup_and_missing_keys passed")
+
+
+def test_batch_loader_single_object() raises:
+    var schema = GraphQLSchema("demo")
+    var post_fields = Python.list()
+    _ = post_fields.append(FieldDef.string("title").to_py())
+    schema.object_type("Post", post_fields)
+    var user_fields = Python.list()
+    _ = user_fields.append(FieldDef.id("id").to_py())
+    var posts_field = FieldDef("posts", "Post")
+    posts_field.list_type()
+    _ = user_fields.append(posts_field.to_py())
+    schema.object_type("User", user_fields)
+    var user_resolver = Python.evaluate(
+        "lambda a,c: {'id': a.get('id', 7)}"
+    )
+    schema.query("user", "User", user_resolver)
+    var pair = _counting_posts_loader()
+    var counter = pair[0]
+    var loader = pair[1]
+    schema.batch_loader("User", "posts", "id", loader)
+
+    var result = schema.execute("{ user(id: 3) { id posts { title } } }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "single-object batch runs clean")
+    _assert_equal_int(
+        Int(py=Python.int(counter["calls"])), 1, "single parent triggers one call"
+    )
+    var u = result["data"]["user"]
+    _assert_equal_int(len(u["posts"]), 2, "single object posts loaded")
+    _assert_equal_str(String(u["posts"][0]["title"]), "T3-0", "key from id field")
+    print("[OK] test_batch_loader_single_object passed")
+
+
+def test_batch_loader_keeps_present_field() raises:
+    """A parent that already carries the field is not sent to the loader."""
+    var schema = _user_post_schema()
+    var pair = _counting_posts_loader()
+    var counter = pair[0]
+    var loader = pair[1]
+    schema.batch_loader("User", "posts", "id", loader)
+    var users_resolver = Python.evaluate(
+        "lambda a,c: [{'id': 1, 'name': 'A', "
+        "'posts': [{'title': 'inline'}]}]"
+    )
+    schema.query("users", "[User]", users_resolver)
+
+    var result = schema.execute("{ users { name posts { title } } }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "present field runs clean")
+    _assert_equal_int(
+        Int(py=Python.int(counter["calls"])), 0, "loader not called when field present"
+    )
+    var u0 = result["data"]["users"][0]
+    _assert_equal_str(
+        String(u0["posts"][0]["title"]), "inline", "inline value kept"
+    )
+    print("[OK] test_batch_loader_keeps_present_field passed")
+
+
+def test_batch_loader_raising_is_dropped() raises:
+    var schema = _user_post_schema()
+    var loader = Python.evaluate("lambda keys, ctx: (_ for _ in ()).throw(Exception('boom'))")
+    schema.batch_loader("User", "posts", "id", loader)
+
+    var result = schema.execute("{ users { id posts { title } } }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "raising loader is not an execution error")
+    var users = result["data"]["users"]
+    _assert_true(
+        _is_none(Python.evaluate("lambda d: d.get('posts')")(users[0])),
+        "failed batch drops the field per parent",
+    )
+    print("[OK] test_batch_loader_raising_is_dropped passed")
+
+
+def test_batch_loader_missing_key_value() raises:
+    var schema = _user_post_schema()
+    var loader = Python.evaluate(
+        "lambda keys, ctx: {k: [{'title': 'only'}] for k in keys if k == 1}"
+    )
+    schema.batch_loader("User", "posts", "id", loader)
+
+    var result = schema.execute("{ users { id posts { title } } }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "partial loader result runs clean")
+    var users = result["data"]["users"]
+    _assert_equal_int(len(users[0]["posts"]), 1, "covered key resolved")
+    _assert_true(
+        _is_none(Python.evaluate("lambda d: d.get('posts')")(users[1])),
+        "uncovered key leaves field absent",
+    )
+    print("[OK] test_batch_loader_missing_key_value passed")
+
+
 def main() raises:
     print("=== GraphQL Tests ===")
     print()
@@ -853,6 +1035,12 @@ def main() raises:
     test_directive_wrong_location()
     test_custom_directive_field()
     test_custom_directive_inline_fragment()
+    test_batch_loader_list_n1()
+    test_batch_loader_dedup_and_missing_keys()
+    test_batch_loader_single_object()
+    test_batch_loader_keeps_present_field()
+    test_batch_loader_raising_is_dropped()
+    test_batch_loader_missing_key_value()
     print()
     print("-" * 60)
     print("ALL GRAPHQL TESTS PASSED (40/40)")

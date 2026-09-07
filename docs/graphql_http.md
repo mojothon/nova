@@ -76,6 +76,26 @@ schema.directive(
 # → context.role == "admin" 时保留 users，否则 users 整组被丢弃
 ```
 
+### 批量装载（DataLoader，两阶段批执行）
+
+消除嵌套列表的 N+1：当父 resolver 返回整层父对象（如 `users` 返回若干 user dict）而子字段（如 `posts`）不在父 dict 里时，若逐父对象单独解析会造成每父对象一次查询。`schema.batch_loader(type_name, field_name, key_field, loader)` 把该字段注册为批量装载：执行器在**进入每一层对象时先收集**该层所有父对象的 `key_field` 值（去重），**一次调用** loader `(keys, context) -> {key: value}`，再把结果按 key 回填给各父对象，随后照常走嵌套选择过滤与字段级 resolver。父对象已自带该字段时跳过装载（原值优先）；loader 结果缺某 key 则该父对象字段缺席；loader 抛异常视为整批无值（字段整层缺席，不产生执行错误）。
+
+`field_name` 必须先经 `schema.object_type` 声明（schema 需要它做字段校验与子选择类型推导）：
+
+```mojo
+schema.batch_loader(
+    "User",                # 父对象类型名
+    "posts",               # 需要批量装载的字段（须已在 User 中声明）
+    "id",                  # 从父对象取装载键的字段
+    Python.evaluate(
+        "lambda keys, ctx: {u: _load_posts(u) for u in keys}"
+    ),                     # 一次拿到全部 key；返回 {key: 值}
+)
+# 查询 { users { id posts { title } } } → loader 仅调用一次
+```
+
+实现要点：执行器对 `_filter_data` 每层先跑层收集（`_resolve_layer_batch`），相同 key 跨层去重；装载结果与常规过滤路径（类型级 resolver、子选择递归）正交叠加。两阶段设计只作用于 query/mutation 执行，subscription 不重跑选择集（见下文边界）。
+
 ## 校验语义
 
 执行前（静态收集阶段，见 `nova.graphql.types` 模块 doc）对选择树做校验，任何一条失败即返回 `{"data": null, "errors": [...]}`、不执行查询（与规范一致）：
@@ -134,15 +154,15 @@ var gql = GraphQLHandler(schema^, subscription_poll_ms=1000, subscription_max_ms
 - 匿名多操作：文档含多个操作且未提供 `operationName` 时报 `Must provide operation name if query contains multiple operations`。
 - 字段名、类型条件、directive、变量等校验与 query/mutation 同层（未知字段报 `Unknown field: X`）。
 
-### 断连清理与 DataLoader 边界
+### 断连清理与流边界
 
 流式通道复用 `nova.http.streaming.background_stream_response`：有界队列 + daemon producer 线程，`put_timeout_s=0.5`。消费者断连后队列填满，producer 的下一次 `put` 于 0.5 秒内抛 `queue.Full` 并静默结束线程（不泄漏、无 traceback）；配合 `subscription_max_ms` 上限可保证流在任一断连场景下都有界收尾。
 
-**边界声明**：本轮订阅是「轮询器自组装 payload」——每个事件由 poller 直接返回，不解析顶层字段的嵌套选择集、不经执行器重跑（DataLoader 批量解析不纳入本轮；选择集只用于静态校验与默认 `event:` 名）。需要复杂响应形状时由 poller 自行组装。
+**边界声明**：订阅是「轮询器自组装 payload」——每个事件由 poller 直接返回，不解析顶层字段的嵌套选择集、不经执行器重跑（两阶段 DataLoader 批执行只作用于 query/mutation；选择集只用于静态校验与默认 `event:` 名）。需要复杂响应形状时由 poller 自行组装。
 
 ## 实现说明
 
-挂载遵循与 `nova.devtools` 相同的模式：`GraphQLHandler` 构造时调用 `schema.export_state()` 把 schema 的 Python-backed 集合（types / query_fields / mutation_fields / subscription_fields / resolvers / enums / inputs / custom_directives）快照进 `sys._nova_graphql` 槽位；路由 handler 是模块级 thin 闭包，每次请求从槽位读取快照并恢复 schema（Python 对象按引用共享，天然保持 live）。因此 route handler 无需捕获 schema 值，多请求间状态一致。SSE 订阅的 Python 轮询运行时以 `exec` 构建并缓存于 `sys._nova_graphql_sub`，挂载调参（poll/max）经 `sys._nova_graphql_http` 槽位随 `register_routes` 写入。
+挂载遵循与 `nova.devtools` 相同的模式：`GraphQLHandler` 构造时调用 `schema.export_state()` 把 schema 的 Python-backed 集合（types / query_fields / mutation_fields / subscription_fields / resolvers / batch_loaders / enums / inputs / custom_directives）快照进 `sys._nova_graphql` 槽位；路由 handler 是模块级 thin 闭包，每次请求从槽位读取快照并恢复 schema（Python 对象按引用共享，天然保持 live）。因此 route handler 无需捕获 schema 值，多请求间状态一致。SSE 订阅的 Python 轮询运行时以 `exec` 构建并缓存于 `sys._nova_graphql_sub`，挂载调参（poll/max）经 `sys._nova_graphql_http` 槽位随 `register_routes` 写入。
 
 `GraphQLSchema.export_state()` / `from_state()` 是公开 API，可用于其它自定义挂载场景（如 WebSocket 内嵌 GraphQL 执行）。
 
@@ -156,6 +176,7 @@ var gql = GraphQLHandler(schema^, subscription_poll_ms=1000, subscription_max_ms
 | Subscription 字段 | `subscription(name, type, poller)` | 顶层订阅（poller 轮询驱动） |
 | 订阅准备 | `subscribe(query, op, context)` | 静态收集：ok / not_subscription / error 三形 |
 | 字段 resolver | `resolver(type, field, fn)` | 嵌套字段解析 |
+| 批量装载 | `batch_loader(type, field, key_field, loader)` | 两阶段批执行(DataLoader)消除 N+1 |
 | 执行 | `execute` / `execute_operation` | 首个操作 / 具名操作 |
 | 自省 | `__schema` / `__typename` | 运行时内省 |
 | SDL | `to_sdl()` | 输出 schema 定义 |

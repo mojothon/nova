@@ -28,7 +28,7 @@
 
 ### A-2. GraphQL:subscription 操作(经 SSE;nova 内,1.0.0 前最大项)
 
-**✅ 已落地(2026-09-07,[Unreleased])**：解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册 + `subscribe(query, op, context)` 静态收集三形;HTTP 层经 `background_stream_response` 开 SSE 轮询流(`subscription_poll_ms`/`subscription_max_ms` 调参,`queue.Full` 断连清理)。DataLoader 仍按 A-2b 决策留作边界。本节原方案(轮询器自组装 payload、不做选择集重执行)与落地一致,保留下述作为设计记录。
+**✅ 已落地(2026-09-07,[Unreleased])**：解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册 + `subscribe(query, op, context)` 静态收集三形;HTTP 层经 `background_stream_response` 开 SSE 轮询流(`subscription_poll_ms`/`subscription_max_ms` 调参,`queue.Full` 断连清理)。DataLoader 批执行随后落地(P2,见 A-2b)——subscription 不重执行选择集,两者互不冲突。本节原方案(轮询器自组装 payload、不做选择集重执行)与落地一致,保留下述作为设计记录。
 
 现状(证据):解析器只认 query/mutation 操作字(parser.mojo:407/412,`subscription` 会回落 query);执行器 `execute_operation`(types.mojo:515-628)只有单次响应语义。HTTP 层薄(http.mojo:88-93 per-request context dict)。长连接推送件已具备:`nova.http.streaming.background_stream_response`(streaming.mojo:172)、SSE 模块(sync_sse_stream:197 / heartbeat_sse_response:377 / SseReplayBuffer:491)。WS 是独立服务器(nova/ws/,`run_ws_server`:42,不自带端口路由),不与 HTTP 路由集成——WS 通道成本显著高于 SSE 通道。
 
@@ -40,13 +40,15 @@
 
 改动面:types.mojo(订阅注册+执行器分支)、http.mojo(SSE 长连接路径)、streaming 复用;测试:test_graphql_http 扩 subscription 场景(TestClient 对 SSE 流的读取)。
 
-风险:中。Mojo 同步下"订阅事件源"只能是轮询或回调线程入队(nova.ws WsRoom 队列同构可复用模式);需明确帧结束/客户端断开/超时的清理路径。不做 DataLoader(见 A-2b 决策)。
+风险:中。Mojo 同步下"订阅事件源"只能是轮询或回调线程入队(nova.ws WsRoom 队列同构可复用模式);需明确帧结束/客户端断开/超时的清理路径。订阅路径不做 DataLoader(两阶段批执行只作用于 query/mutation,见 A-2b 落地)。
 
-### A-2b. DataLoader 批执行(**拍板 2026-09-07:两阶段批执行进 1.0**,待实施)
+### A-2b. DataLoader 批执行(**✅ 已落地 2026-09-07,[Unreleased];拍板 DS-2 进 1.0**)
 
 现状(证据):执行器单遍解析树自上而下执行(types.mojo:515-628),resolver 签名无"暂挂/批回收"通道。真 DataLoader = 层间 batch flush + 值替换,需要执行模型改造为可两阶段——与 subscription 执行器改造同源但更大,单独推进。
 
 **拍板(DS-2,2026-09-07)**:两阶段批执行**纳入 1.0.0**(替代原"建议 1.1"建议),执行器改造与订阅执行器统一设计,排在 async ORM(P3)之前。实施前可先落地请求级缓存助手 + 文档化批查询模式(PLAN 第一节"仍不落地"注记随拍板改写)。docs/graphql_http.md 边界段需在实施后同步转正。
+
+**落地(2026-09-07)**:`schema.batch_loader(type, field, key_field, loader)` + 执行器层收集(`_resolve_layer_batch`,缺字段父对象收集去重 key → 一次 loader 调用 → 按 key 回填)→ 常规过滤/子选择/字段级 resolver 正交叠加;loader 抛错按整批无值(不产生执行错误),原值优先。query/mutation 生效;subscription 不重执行选择集(边界文档转正)。docs「批量装载(DataLoader,两阶段批执行)」成文;test_graphql 40→46(6 例:列表层一次调用/去重+部分覆盖/单对象/已有字段跳过/抛错缺席/缺 key 缺席),HTTP 层回归零破坏。
 
 ### A-3. WebSocket 房间:协作式广播 → 事件驱动广播(依赖 flare 0.2,需协同)
 
@@ -115,7 +117,7 @@
 - **P0-1 ✅ 已落地**(2026-09-07,commit 337e45b):A-5 OpenAPI 嵌套 List[struct] items via SchemaComponent($ref + loud raise),test_openapi 16→19。
 - **P0-2 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-1 GraphQL 校验/片段条件/自定义 directive,test_graphql 40/40。
 - **P1 ✅ 已落地**(2026-09-07,commit 2c35eb7):A-2 GraphQL-over-SSE subscription,test_graphql_http 12→15。
-- **P2(待实施)**:A-2b DataLoader 两阶段批执行(拍板进 1.0,见 DS-2)。
+- **P2(已落地 ✅)**:A-2b DataLoader 两阶段批执行(拍板进 1.0,见 DS-2)。
 - **P3(待实施)**:A-4 异步 ORM SQLite/MySQL(拍板口径=统一 API + 池化,见 DS-3)。
 - **P4(待实施,跨仓库、需 flare 0.2 协同)**:A-3 WS 房间事件驱动化(拍板纳入 1.0.0 前置,见 DS-1;flare 0.2 排程 + nova 侧重写 + 回归)。
 - **1.1 排期项**:A-6 .proto 编译器(拍板定 1.1,见 DS-2)。
