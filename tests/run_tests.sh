@@ -1718,6 +1718,49 @@ unit_run test_logging_unit.mojo "utils/logging level filter (NDJSON file sink)" 
 unit_run test_cli_unit.mojo "cli help paths + scaffold roundtrip" /tmp/nova_cli_unit.log
 
 # ---------------------------------------------------------------------------
+# 79. gRPC e2e (nova.grpc — ecosystem-boundary pull-back)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 79. gRPC e2e (nova.grpc window: real h2c loopback, unary+health+status) ---"
+
+# The gRPC stack used to be ecosystem-side (Flare-only, no nova module, no
+# tests anywhere). tests/grpc_echo_server.mojo + tests/test_grpc.mojo are the
+# first regression net over it: composite multi-method handler (app Echo RPC
+# + the standard grpc.health.v1.Health) mounted as one GrpcService, driven by
+# a real GrpcClient over loopback h2c.
+pkill -f /tmp/nova_grpc_e2e_srv 2>/dev/null || true
+
+if pixi run mojo build -I src "$SCRIPT_DIR/grpc_echo_server.mojo" \
+    -o /tmp/nova_grpc_e2e_srv \
+    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+    PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
+    NOVA_TEST_GRPC_PORT=50053 \
+    LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+    CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
+        /tmp/nova_grpc_e2e_srv > /tmp/nova_grpc_e2e_server.log 2>&1 &
+    SERVER_PID=$!
+
+    # The client suite retries its first connect for up to 20 s, so the
+    # server build/JIT skew needs no separate readiness probe here.
+    if NOVA_TEST_GRPC_PORT=50053 pixi run mojo run -I src \
+        "$SCRIPT_DIR/test_grpc.mojo" 2>&1 | tee /tmp/nova_grpc_e2e_test.log; then
+        log_pass "gRPC e2e (nova.grpc unary/health/UNIMPLEMENTED over h2c)"
+    else
+        log_fail "gRPC e2e (nova.grpc unary/health/UNIMPLEMENTED)"
+        cat /tmp/nova_grpc_e2e_server.log
+        cat /tmp/nova_grpc_e2e_test.log
+    fi
+
+    kill $SERVER_PID 2>/dev/null || true
+    wait $SERVER_PID 2>/dev/null
+    rm -f /tmp/nova_grpc_e2e_test.log
+else
+    log_fail "gRPC e2e server build"
+    exit 3
+fi
+rm -f /tmp/nova_grpc_e2e_srv /tmp/nova_grpc_e2e_server.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
