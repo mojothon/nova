@@ -11,7 +11,7 @@ platforms = ["linux-64"]
 
 [dependencies]
 mojo = ">=1.0.0"
-nova = ">=0.13.0,<0.14"
+nova = ">=1.0.0,<1.1"
 # nova.security.hash 与 TemplateResponse.jinja2 需要运行时 python 模块;
 # 0.13.0 发布包 run-deps 的缺口(bcrypt/jinja2 缺失)已由 0.13.1 补齐,
 # 此处显式声明保留亦无害(在 0.13.0 上亦自足)。

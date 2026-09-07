@@ -89,7 +89,7 @@ channels = ["https://repo.prefix.dev/modular-community"]
 platforms = ["linux-64"]
 
 [dependencies]
-nova = ">=0.13.0,<0.14"
+nova = ">=1.0.0,<1.1"
 
 [tasks]
 run = "mojo run src/main.mojo"

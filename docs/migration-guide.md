@@ -1,6 +1,6 @@
 # 迁移指南 (Migration Guide)
 
-本指南面向两类读者:一是把应用从 Nova 旧版本(0.1.x–0.11.x)升级到 0.12.0 的开发者;二是在 Nova 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更,本指南汇总这些变更与升级步骤,避免逐个版本排查。
+本指南汇总 Nova 0.x 阶段(0.1.x–1.0.0)的全部破坏性变更与机械性升级步骤,面向在 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更;自 1.0.0(2026-09-07)起不兼容变更只在 MAJOR 递增时引入,公共 API 冻结范围以 `nova` 包顶层导出面为准,0.x 阶段全部变更已在此封存。
 
 完整变更明细见 [CHANGELOG.md](../CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](../README.md)。
 
@@ -22,7 +22,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 | 0.10.x → 0.11.x | AI Agent 栈补齐 + 服务端会话(纯增量) | 无破坏性变更;会话为可选挂载(`nova.session`),MCP/A2A 增强为协议面扩展 |
 | 0.11.0 → 0.11.1 | HTTP/3 GIL 修复(bugfix) | **构建变更**(运行 API 不变):启用 HTTP/3 的应用须链接 libpython——`mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14`(与 SQLite FFI 的 `-lsqlite3` 同模式);`mojo run`/JIT 不可用 |
 | 0.11.x → 0.12.x | 内核轨四项收官(任务执行历史 / i18n 管线 / trace 采样 / 迁移工具增强,纯新增) | 无破坏性变更;`TaskMessage` 下沉至 `nova.tasks.types` 但 `nova.tasks.broker` 原导入路径保持向后兼容;i18n / 迁移工具均为 opt-in 按需接入 |
-| 0.13.x → 0.14.x | SSE API 改名 + GraphQL 语义补齐 + H2 回归补网 | **一处破坏性变更**(见下方):`background_sse_stream` → `sync_sse_stream`;GraphQL 与 H2 部分纯增量 |
+| 0.13.x → 1.0.0 | **首个稳定版**(0.x 阶段收口,API 冻结,自此仅 MAJOR 破坏) | **两处破坏性变更**(见下方):`background_sse_stream` → `sync_sse_stream`、WebSocket 房间事件驱动 hub 模型(旧协作 API + `broadcast_to_room` 移除);GraphQL 语义补齐 / OpenAPI / DevTools / gRPC / async ORM / flare 0.2 WS 部分纯增量 |
 
 ## 二、升级步骤
 
@@ -34,9 +34,11 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ## 三、已知变更(按版本)
 
-### 0.14.0
+### 1.0.0（0.x 阶段收口;自此仅 MAJOR 破坏）
 
 - **`background_sse_stream` → `sync_sse_stream`（`nova.http.sse`）**：旧名暗示后台线程,实际同步跑完 producer 才返回(与 `nova_sse_stream` 同构、多了 content_type 控制)。改名后语义显式——同步填充 SSE 流。真后台(handler 返回后由 Python 线程持续填充)请用 `nova.http.streaming.background_stream_response`。迁移:全库搜 `background_sse_stream` 改为 `sync_sse_stream` 即可,签名与行为不变。
+
+- **WebSocket 房间改事件驱动 hub 模型（`nova.ws.WsRoom`，随 flare 0.2 落地，DS-1 拍板）**：房间不再基于「阻塞连接 handler + Python 队列的协作 drain」模式,改为 flare 0.2 并发 hub 上回调内使用的纯 Mojo 房间——成员以 hub `peer_id` 标识、`broadcast` 直接推送(deliver-or-drop,无 `drain`)、断连在 `on_close` 自动退房。旧协作 API 移除:`join(mut conn)` / `leave(mut conn)` / `drain(mut conn)` / `broadcast(msg, exclude_sender=...)` 不再存在;`broadcast_to_room(room_id, msg)` 全局函数移除(纯 Mojo 房间无进程级状态来源)。迁移:旧 handler 迁移为 `WsHubHandler`(on_open 里 `room.join(hub, peer_id)`、on_message 里广播、on_close 里 `room.leave(peer_id)`),示例见 docs/websockets.md「事件驱动房间」;跨线程推送改用线程安全的 `WsHubRef.send_text` / `broadcast_text`。
 
 ### 0.10.0
 

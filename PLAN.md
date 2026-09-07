@@ -229,7 +229,7 @@ P2 完成。Agent 会话 token 预算 compact 已于 0.6.0 落地 `AgentSession.
   - **2026-09-07 拍板覆盖(DS-1):WS 房间事件驱动化纳入 1.0.0 前置**——flare 0.2 协同(nova 侧重写 + flare 0.2 升级 + 回归),原「维持现状」边界注记随拍板改写;待 flare 0.2 排程后实施(见 v1-gap-closure-plan A-3/P4)。
 
 - background_sse_stream 名不副实——它是 nova_sse_stream 的同步别名,真正后台路径在 http/streaming.mojo,两处 docstring 互相承认这一点;这是会咬人的 API 陷阱,改语义或改名即可。
-  - **2026-09-04 已改名**：`background_sse_stream` → `sync_sse_stream`(破坏性改名,随 0.14.0 发布;改名理由+真后台路径指引写入 sse.mojo/streaming.mojo docstring 与迁移指南)。
+  - **2026-09-04 已改名**：`background_sse_stream` → `sync_sse_stream`(破坏性改名,随 1.0.0 发布;改名理由+真后台路径指引写入 sse.mojo/streaming.mojo docstring 与迁移指南)。
 
 二、完善性欠账(已有雏形,离"生产级"差半步)
 
