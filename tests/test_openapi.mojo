@@ -10,6 +10,8 @@ Validates:
 - Multiple routes grouped by path template
 - Operation ID generation pattern
 - Empty route list produces valid skeleton
+- Emitted documents parse as real JSON; component schemas and extra
+  security schemes land at the OpenAPI-spec nesting level
 """
 
 from std.collections import List, Optional
@@ -22,6 +24,7 @@ from nova.openapi.gen import (
     emit_openapi_json,
 )
 from nova.validation.field import FieldConfig
+from json import loads
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -283,6 +286,8 @@ def main() raises:
     tests.append("test_nested_struct_refs")
     tests.append("test_schema_components_emit")
     tests.append("test_missing_component_rejected")
+    tests.append("test_spec_parses_as_json")
+    tests.append("test_component_and_scheme_nesting")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -326,6 +331,10 @@ def main() raises:
                 test_schema_components_emit()
             elif name == "test_missing_component_rejected":
                 test_missing_component_rejected()
+            elif name == "test_spec_parses_as_json":
+                test_spec_parses_as_json()
+            elif name == "test_component_and_scheme_nesting":
+                test_component_and_scheme_nesting()
             passed += 1
             print("  PASS " + name)
         except e:
@@ -555,4 +564,143 @@ def test_missing_component_rejected() raises:
     assert_true(
         raised,
         "dangling component $ref must raise, not silently emit {}",
+    )
+
+
+# ═══════════════════════════════════════════════════════════════
+# Test 18: emitted documents parse as real JSON (root is closed)
+# ═══════════════════════════════════════════════════════════════
+
+def test_spec_parses_as_json() raises:
+    # Plain skeleton — no extras, no component schemas.
+    var plain_routes = List[RouteDesc]()
+    var plain = emit_openapi_json(plain_routes^, "API", "1.0.0")
+    var d0 = loads(plain)
+    assert_true(d0.is_object(), "plain spec parses to a JSON object")
+    assert_true(d0["openapi"].string_value() == "3.0.3", "openapi version")
+    assert_true(d0["info"]["title"].string_value() == "API", "title under info")
+    assert_true(d0["paths"].is_object(), "paths is an object")
+    assert_true(d0["security"].is_array(), "global security is an array")
+    assert_true(
+        d0["components"]["securitySchemes"]["bearerAuth"]["type"].string_value()
+        == "http",
+        "bearerAuth scheme reachable",
+    )
+
+    # A route carrying {param} templates must also parse (braces live
+    # inside JSON strings and must not unbalance the document).
+    var param_routes = List[RouteDesc]()
+    param_routes.append(
+        RouteDesc.new("get", "/users/{id}", "get user", "users")
+    )
+    var with_params = emit_openapi_json(param_routes^, "API", "1.0.0")
+    var d1 = loads(with_params)
+    assert_true(
+        d1["paths"]["/users/{id}"].is_object(),
+        "path template key survives parsing",
+    )
+
+    # Component schemas registered.
+    var comp_routes = List[RouteDesc]()
+    var get = RouteDesc.new("get", "/things", "list things", "things")
+    get.set_response_schema(struct_json_schema[WithNested]())
+    comp_routes.append(get^)
+    var comps = List[SchemaComponent]()
+    comps.append(schema_component[NestedItem]())
+    var spec_c = emit_openapi_json(
+        comp_routes^,
+        "API",
+        "1.0.0",
+        component_schemas=Optional(comps^),
+    )
+    var d2 = loads(spec_c)
+    assert_true(d2.is_object(), "spec with component schemas parses")
+
+    # Extra security schemes declared.
+    var extra = List[SecurityScheme]()
+    var api_key = SecurityScheme(name="apiKeyAuth", kind="apiKey")
+    api_key.api_key_in = "header"
+    api_key.api_key_name = "X-API-Key"
+    extra.append(api_key^)
+    var stats_routes = List[RouteDesc]()
+    stats_routes.append(RouteDesc.new("get", "/stats", "stats", "system"))
+    var spec_e = emit_openapi_json(
+        stats_routes^,
+        "API",
+        "1.0.0",
+        extra_schemes=Optional(extra^),
+    )
+    var d3 = loads(spec_e)
+    assert_true(d3.is_object(), "spec with extra schemes parses")
+
+
+# ═══════════════════════════════════════════════════════════════
+# Test 19: components/schemas and extra schemes nest correctly
+# ═══════════════════════════════════════════════════════════════
+
+def test_component_and_scheme_nesting() raises:
+    # components/schemas must sit *beside* securitySchemes under
+    # components, and extra schemes must sit *beside* bearerAuth under
+    # securitySchemes — otherwise Swagger UI cannot resolve the $refs.
+    var descs = List[RouteDesc]()
+    var get = RouteDesc.new("get", "/things", "list", "things")
+    get.set_response_schema(struct_json_schema[WithNested]())
+    descs.append(get^)
+
+    var comps = List[SchemaComponent]()
+    comps.append(schema_component[NestedItem]())
+
+    var extra = List[SecurityScheme]()
+    var api_key = SecurityScheme(name="apiKeyAuth", kind="apiKey")
+    api_key.api_key_in = "header"
+    api_key.api_key_name = "X-API-Key"
+    extra.append(api_key^)
+
+    var spec = emit_openapi_json(
+        descs^,
+        "API",
+        "1.0.0",
+        extra_schemes=Optional(extra^),
+        component_schemas=Optional(comps^),
+    )
+    var doc = loads(spec)
+    var comps_map = doc["components"]
+    assert_true(comps_map.is_object(), "components is an object")
+
+    # Extra schemes are siblings of bearerAuth inside securitySchemes.
+    var schemes = comps_map["securitySchemes"]
+    assert_true(
+        schemes["bearerAuth"].is_object(),
+        "bearerAuth sits under securitySchemes",
+    )
+    assert_true(
+        schemes["bearerAuth"]["type"].string_value() == "http",
+        "bearerAuth is the http/bearer scheme",
+    )
+    var api_key_scheme = schemes["apiKeyAuth"]
+    assert_true(
+        api_key_scheme.is_object(),
+        "extra scheme sits beside bearerAuth (not nested inside it)",
+    )
+    assert_true(
+        api_key_scheme["type"].string_value() == "apiKey",
+        "extra scheme kind preserved",
+    )
+    assert_true(
+        api_key_scheme["in"].string_value() == "header",
+        "extra scheme location preserved",
+    )
+
+    # Registered schemas are siblings of securitySchemes inside
+    # components (the location $refs point at).
+    var registered = comps_map["schemas"]
+    assert_true(
+        registered.is_object(),
+        "schemas sits beside securitySchemes under components",
+    )
+    var nested = registered["NestedItem"]
+    assert_true(nested.is_object(), "NestedItem component registered")
+    assert_true(
+        nested["properties"]["label"]["type"].string_value() == "string",
+        "NestedItem carries reflected fields",
     )

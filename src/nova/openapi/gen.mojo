@@ -450,11 +450,12 @@ def emit_openapi_json(
     out += _js("type") + ":" + _js("http")
     out += "," + _js("scheme") + ":" + _js("bearer")
     out += "," + _js("bearerFormat") + ":" + _js("JWT")
+    out += "}"  # close bearerAuth
     if extra_schemes:
         var extras_count = len(extra_schemes.value())
         for si in range(extras_count):
             out += "," + _emit_scheme_def(extra_schemes.value()[si].copy())
-    out += "}"
+    out += "}"  # close securitySchemes
     if component_schemas:
         if len(component_schemas.value()) > 0:
             out += "," + _js("schemas") + ":{"
@@ -464,9 +465,9 @@ def emit_openapi_json(
                     out += ","
                 out += _js(component_schemas.value()[si].name)
                 out += ":" + component_schemas.value()[si].schema
-            out += "}"
-    out += "}"
-    out += "}"
+            out += "}"  # close schemas
+    out += "}"  # close components
+    out += "}"  # close root document
     return out^
 
 
