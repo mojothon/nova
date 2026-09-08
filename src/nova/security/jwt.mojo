@@ -63,6 +63,47 @@ def _now_unix() -> Int:
     return wall_clock_s()
 
 
+def _json_escape(s: String) -> String:
+    """Escape a string for embedding inside a JSON string literal.
+
+    jwt_create assembles the payload JSON by hand, so any claim
+    containing ``"``, ``\\`` or a control character must be escaped —
+    otherwise the payload is malformed for every standard JWT consumer
+    and a crafted value can smuggle extra claims (e.g. a second
+    ``"role"``).  Byte-exact for UTF-8 input: only ASCII specials are
+    rewritten, multi-byte sequences pass through untouched.
+    """
+    var out = String(capacity=s.byte_length() * 2)
+    var p = s.unsafe_ptr()
+    for i in range(s.byte_length()):
+        var c = Int(p.unsafe_offset(i)[])
+        if c == 34:  # '"'
+            out += "\\\""
+        elif c == 92:  # backslash
+            out += "\\\\"
+        elif c == 10:  # newline
+            out += "\\n"
+        elif c == 13:  # carriage return
+            out += "\\r"
+        elif c == 9:  # tab
+            out += "\\t"
+        elif c < 32:
+            out += "\\u" + _hex4(c)
+        else:
+            out += chr(c)
+    return out^
+
+
+def _hex4(v: Int) -> String:
+    """Format a byte as exactly 4 lowercase hex digits (no ``\\u``)."""
+    var hex_chars = "0123456789abcdef"
+    var out = String(capacity=4)
+    for j in range(3, -1, -1):
+        var nibble = hex_chars.unsafe_ptr().unsafe_offset((v >> (j * 4)) & 0xF)[]
+        out += chr(Int(nibble))
+    return out^
+
+
 # ── JWT creation ────────────────────────────────────────────────────
 
 
@@ -93,12 +134,14 @@ def jwt_create(
     var iat = _now_unix()
     var exp = iat + expires_in
 
-    # Build JSON strings manually (no parser overhead).
+    # Build JSON strings manually (no parser overhead).  String claims
+    # are escaped so arbitrary user ids / emails / roles cannot corrupt
+    # the payload JSON or smuggle extra claims (see _json_escape).
     var header_json = '{"alg":"HS256","typ":"JWT"}'
     var payload_json = (
-        '{"sub":"' + user_id + '"'
-        + ',"role":"' + role + '"'
-        + ',"email":"' + email + '"'
+        '{"sub":"' + _json_escape(user_id) + '"'
+        + ',"role":"' + _json_escape(role) + '"'
+        + ',"email":"' + _json_escape(email) + '"'
         + ',"iat":' + String(iat)
         + ',"exp":' + String(exp) + '}'
     )

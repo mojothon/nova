@@ -248,6 +248,39 @@ def test_different_tokens_differ() raises:
 
 
 # ═══════════════════════════════════════════════════════════════════════
+# Test 11: Special characters in claims are JSON-escaped on the wire
+# ═══════════════════════════════════════════════════════════════════════
+
+def test_special_char_claims_roundtrip() raises:
+    """Special characters in claims must round-trip byte-exact.
+
+    jwt_create builds the payload JSON by string concatenation.  A
+    naive ``'"' + sub + '"'`` embedding turns a ``"`` / backslash /
+    newline inside a claim into malformed payload JSON (breaking every
+    real JWT consumer) or, worse, allows a crafted ``sub`` to smuggle
+    an extra ``"role"`` claim.  jwt_verify round-trips through Python's
+    ``json.loads``, so these claims must come back byte-exact.
+    """
+    var secret = "escape-test-secret-key-32-bytes!!"
+    var user_id = '42"X\\Y'  # double quote + backslash
+    var email = "admin+\"quoted\"@test.com\nline2\ttab"
+    var token = jwt_create(secret, user_id, "user", email, 3600)
+
+    # The payload segment must parse as JSON and come back byte-exact.
+    var claims = jwt_verify(secret, token)
+    assert_true(String(claims["sub"]) == user_id, "sub round-trips byte-exact")
+    assert_true(String(claims["role"]) == "user", "role preserved")
+    assert_true(String(claims["email"]) == email, "email round-trips byte-exact")
+
+    # Claim-injection attempt: a sub that would smuggle "role":"admin".
+    var evil = '1","role":"admin'
+    var t2 = jwt_create(secret, evil, "user", "a@b.com", 3600)
+    var c2 = jwt_verify(secret, t2)
+    assert_true(String(c2["sub"]) == evil, "injected sub stays literal")
+    assert_true(String(c2["role"]) == "user", "role cannot be smuggled via sub")
+
+
+# ═══════════════════════════════════════════════════════════════════════
 # Runner
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -266,6 +299,7 @@ def main() raises:
     tests.append("test_empty_segments")
     tests.append("test_not_expired_token_verifies")
     tests.append("test_different_tokens_differ")
+    tests.append("test_special_char_claims_roundtrip")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -291,6 +325,8 @@ def main() raises:
                 test_not_expired_token_verifies()
             elif name == "test_different_tokens_differ":
                 test_different_tokens_differ()
+            elif name == "test_special_char_claims_roundtrip":
+                test_special_char_claims_roundtrip()
             passed += 1
             print("  PASS " + name)
         except e:
