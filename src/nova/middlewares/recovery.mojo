@@ -130,7 +130,9 @@ def _escape_json(s: String) -> String:
         elif c == 9:  # tab
             out += "\\t"
         elif c < 32:
-            out += "\\u" + _hex4(c)
+            # _hex4 already emits the "\\u" prefix — do not prepend it
+            # again or the escape becomes an invalid "\\u\\uXXXX".
+            out += _hex4(c)
         else:
             out += chr(c)
     return out^

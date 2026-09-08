@@ -6,6 +6,7 @@ in isolation and in combination via TestClient.
 
 from std.collections import List
 from std.python import Python, PythonObject
+from json import loads
 from nova.http import Response, HeaderMap
 
 from nova.core.request import NovaRequest
@@ -81,6 +82,11 @@ def _ok(req: NovaRequest) raises -> Response:
 
 def _crash(req: NovaRequest) raises -> Response:
     raise Error("simulated crash")
+
+
+def _crash_ctrl(req: NovaRequest) raises -> Response:
+    """Raise a detail containing a rare control byte (< 32, not \t/\n/\r)."""
+    raise Error("boom" + chr(1) + "end")
 
 
 # ── Test: CorsConfig ─────────────────────────────────────────────────────
@@ -254,6 +260,35 @@ def test_recovery_include_detail() raises:
     print("[PASS] recovery_include_detail")
 
 
+def test_recovery_ctrl_detail_escapes() raises:
+    """Rare control bytes (< 32, not \t/\n/\r) in detail escape to one
+    ``\\uXXXX`` so the response body stays valid JSON.
+
+    Regression: the c<32 branch appended ``"\\u" + _hex4(c)`` while
+    _hex4 already emits the ``\\u`` prefix, producing invalid
+    ``\\u\\uXXXX`` escapes for bytes like \\x01.  The real-parse
+    round-trip below fails on the old code.
+    """
+    var recovery = RecoveryMiddleware(True, False)
+    var app = Nova()
+    app.add_middleware(recovery.install())
+    app.get("/ctrl", _crash_ctrl)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/ctrl")
+    assert_true(resp.status == 500, "ctrl detail → 500")
+    var body = _body_str(resp)
+    # Real parse: a "\\u\\u0001" escape makes json.loads raise.
+    var val = loads(body)
+    assert_true(
+        val["error"].string_value() == "Internal Server Error", "error field"
+    )
+    assert_true(
+        val["detail"].string_value() == "boom" + chr(1) + "end",
+        "control byte round-trips byte-exact through the escape",
+    )
+    print("[PASS] recovery_ctrl_detail_escapes")
+
+
 # ── Test: RateLimitMiddleware ────────────────────────────────────────────
 
 def test_ratelimit_allows() raises:
@@ -405,6 +440,7 @@ def main() raises:
     test_recovery_catches()
     test_recovery_ok_passthrough()
     test_recovery_include_detail()
+    test_recovery_ctrl_detail_escapes()
 
     # RateLimitMiddleware
     test_ratelimit_allows()
@@ -419,4 +455,4 @@ def main() raises:
     test_composition_basic()
     test_composition_with_crash()
 
-    print("\n=== ALL MIDDLEWARE TESTS PASSED (" + String(20) + " tests) ===")
+    print("\n=== ALL MIDDLEWARE TESTS PASSED (" + String(21) + " tests) ===")
