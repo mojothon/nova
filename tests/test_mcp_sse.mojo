@@ -19,6 +19,7 @@ Validates:
 
 from std.collections import List, Optional, Dict
 from std.python import Python, PythonObject
+from json import loads
 from json.prelude import dumps
 
 from nova.http import HeaderMap
@@ -126,6 +127,19 @@ def test_get_missing_session_400() raises:
     assert_true(resp.status == 400, "missing session should be 400, got " + String(resp.status))
     var body = _bytes_to_str(resp.body)
     assert_true(body.find("Missing MCP-Session-Id header") >= 0, "error should mention missing header")
+    # The hand-built JSON-RPC error frame must parse as valid JSON-RPC.
+    var frame = loads(body)
+    assert_true(
+        frame["jsonrpc"].string_value() == "2.0", "frame carries jsonrpc 2.0"
+    )
+    assert_true(
+        Int(frame["error"]["code"].int_value()) == -32000,
+        "frame carries the -32000 server error code",
+    )
+    assert_true(
+        frame["error"]["message"].string_value().find("MCP-Session-Id") >= 0,
+        "frame message names the missing header",
+    )
     assert_true(_pool_len() == 0, "no subscriber should be registered")
 
 
