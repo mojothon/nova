@@ -56,6 +56,8 @@ CI 门禁（`.github/workflows/ci.yml`）：
 
 新增行为必须先写失败测试（test-driven）：在 `tests/` 增加测试，再实现。依赖外部服务（PostgreSQL/asyncpg、OpenAI/Anthropic mock、PG 实例等）的测试应优雅跳过并退出 0，保证无外部环境时 CI 保持绿色（参考 `tests/test_async_orm.mojo` 的 SKIP 模式）。
 
+生成 JSON 文档 / 手拼 JSON 字符串的模块（OpenAPI、JWT、MCP 帧、LLM payload、错误响应体等）必须用真实 JSON 解析断言结构与取值（`from json import loads` 后校验键、值、嵌套层级），不能只做子串匹配——子串断言无法发现未闭合对象、错层嵌套、缺少转义或 claim 注入（参考 `tests/test_openapi.mojo`、`tests/test_jwt.mojo` 的解析式断言）。
+
 ## 编码规范
 
 - **零警告门禁**：新增 / 修改的 `.mojo` 文件必须保持 lint 0（编译器弃用警告与 docstring 警告都算）。提交前用 `mojo build` / IDE lint 确认。
