@@ -1821,6 +1821,13 @@ echo "--- 88. Content negotiation (headers, ETags, ranges) ---"
 unit_run test_content_negotiation.mojo "Content negotiation (Accept*/ETag/Range headers + static answers)" /tmp/nova_content_negotiation.log
 
 # ---------------------------------------------------------------------------
+# 89. Same answers read back off the socket (ranges, revalidation, HEAD)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 89. Range/HEAD framing on the wire ---"
+unit_run test_static_range_wire.mojo "Static ranges, 304/416 and HEAD as the wire sees them" /tmp/nova_static_range_wire.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
