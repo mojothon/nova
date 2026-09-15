@@ -224,6 +224,14 @@ def _compression_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response
     if resp.headers.contains("content-encoding"):
         return resp^
 
+    # A Content-Range names bytes of the *uncompressed* representation. Gzipping
+    # the payload would leave that header pointing at bytes that no longer exist
+    # — and a 304 has no payload to compress in the first place.
+    if resp.headers.contains("Content-Range"):
+        return resp^
+    if resp.status == 304:
+        return resp^
+
     try:
         if encoding == "br" and brotli_ok:
             var compressed = compress_brotli(
