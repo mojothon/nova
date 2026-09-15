@@ -63,6 +63,14 @@
 
 - **`nova create` 生成的项目此前无法编译**（模板从未被编译过）：① 导入了 nova 并不存在的 `HTTPMethod`；② 路由 handler 是无参闭包，不符合 `Nova.get` 要求的 `def(NovaRequest) raises thin -> Response`；③ `%NAME%` 占位符在 `src/main.mojo` 里从未被替换；④ 生成的 `src/__init__.mojo` 会让 `-I src` 下的兄弟包（`app.*`）**无法解析**。现已全部修好：脚手架产物可编译、可服务（实测 `/` 返回 `{"message": "Welcome to <name>!"}`、绑定 `NOVA_PORT`），模板 docstring 也不再触发大小写告警。测试随之加严：`tests/test_cli_unit.mojo` 除目录树外还断言入口的内容不变量（占位符已替换、无过期导入、handler 签名匹配、读 launcher 下发的 `NOVA_PORT`、include 根无 `__init__.mojo`）。
 
+- **`CompressionMiddleware` 会把自带的 `206` 响应压坏**：中间件此前只看「是否已有 `Content-Encoding`」与「body 是否小于 `min_size_bytes`」，既不看状态码也不看 `Content-Range`。实测一条返回 `Content-Range: bytes 0-199/4096` 的 206 路由，在 `Accept-Encoding: gzip` 下被压成 49 字节 gzip 流，而 `Content-Range` 仍描述**未压缩**表示的字节区间——客户端按该区间取到的是压缩字节，不是它要的那一段。现在含 `Content-Range` 的响应与 `304` 一律跳过压缩（`Content-Range` 描述的是未压缩表示，`304` 本来就没有 payload 可压）。
+
+- **静态挂载的 `HEAD` 会连 body 一起发回**：RFC 9110 §9.3.2 要求 HEAD 与 GET 给出相同的头、但不带 payload；此前 `StaticFiles` 完全不知道请求方法，HEAD 与 GET 返回同一份字节——在 keep-alive 连接上，多出的 payload 会被客户端当成下一个响应的开头，整条连接就此错帧。`serve()` 新增 `method` 参数（默认 `"GET"`，旧调用点不受影响），`NovaAppHandler` 传入真实方法，`HEAD` 时只丢 body、保留 `ETag` / `Accept-Ranges` / `Content-Length` 等头。**已知残留**：Flare 的 reactor 按它拿到的 body 长度重新成帧，所以 HEAD 目前回的是 `Content-Length: 0` 而不是 GET 本该声明的长度；`tests/test_static_range_wire.mojo` 里那条断言把现状钉住，并注明「reactor 学会尊重 handler 已设的 `Content-Length` 后，此断言应改为 `== "10"`」。
+
+### Tests
+
+- **`tests/test_static_range_wire.mojo`（7 例，`pixi run test-static-range-wire`，`tests/run_tests.sh` 第 89 项）**：把范围 / 再验证 / HEAD 的断言从 `TestClient` 下移到**套接字**。`TestClient` 的接缝在 handler 内部，看到的是框架构造出的 `Response`，不是客户端真正收到的字节——报文分帧这类错误它一行都测不到。覆盖：`206` 只带切片且 `Content-Length` 与实际载荷一致、`416` 与 `304` 不带任何 payload、`HEAD` 不发送载荷、压缩不得触碰带 `Content-Range` 的响应；并保留一条对照断言（普通 200 仍会被 gzip），防止「不压缩部分响应」退化成「干脆不压缩了」。
+
 ## [1.0.0] - 2026-09-07 — 首个稳定版本：0.x 阶段收口 + API 冻结（Mojo 生态首个成熟服务端 Web 框架稳定版）
 
 本版本为 0.x 阶段收口：2026-09-07 拍板的「1.0 前最大项」全部落地——GraphQL DataLoader 两阶段批执行与 subscription（SSE 轮询流）、OpenAPI 生成器补全（servers 可配 / 多 security scheme / 嵌套 struct `$ref` / 自动托管 `/docs`）、DevTools HTML 面板、gRPC 生态边界回吸（`nova.grpc`）、异步 ORM 统一 API 三后端（PG/SQLite/MySQL）、flare 0.2 事件驱动 WS hub 与纯 Mojo 房间（`nova.ws`）。两处计划内破坏性变更随本版收口（见下），此后 API 冻结、仅 MAJOR 破坏。
