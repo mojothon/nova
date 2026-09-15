@@ -154,6 +154,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
                             rel,
                             req.headers.get("If-None-Match"),
                             req.headers.get("Range"),
+                            method,
                         )
                         return self._apply_after_hooks(sf_resp^, 0)
                     except e:

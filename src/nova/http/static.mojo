@@ -212,6 +212,25 @@ def _native_read_file(p: String) raises -> List[UInt8]:
 # ── StaticFiles ────────────────────────────────────────────────────
 
 
+def _head_is_headers_only(var resp: Response, method: String) raises -> Response:
+    """RFC 9110 §9.3.2 — HEAD answers with GET's headers and no payload.
+
+    Only the body goes. A client sends HEAD for the length and the validator
+    it would have received, so ``Content-Length``, ``ETag``,
+    ``Accept-Ranges`` and friends are all left exactly as the GET built them.
+    ``Content-Length`` is re-declared *after* the payload is dropped, because
+    the reactor re-frames the reply from the body it is handed.
+
+    An already empty body — a 304, a 416 — is left alone: those have no
+    length to advertise and must not gain a ``Content-Length: 0``.
+    """
+    if method == "HEAD" and len(resp.body) > 0:
+        var length = String(len(resp.body))
+        resp.body = List[UInt8]()
+        resp.headers.set("Content-Length", length)
+    return resp^
+
+
 struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
     """Serve files from a directory on the local filesystem.
 
@@ -245,6 +264,7 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         url_path: String,
         if_none_match: String = "",
         range_header: String = "",
+        method: String = "GET",
     ) raises -> Response:
         """Read and serve the file at ``url_path`` relative to ``base_dir``.
 
@@ -255,6 +275,8 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
                 ``304`` when it matches the file's ETag.
             range_header: Raw ``Range`` header, answered with ``206``
                 (or ``416`` — see below) when it asks for a byte range.
+            method: Request method. ``"HEAD"`` gets the same headers a
+                ``GET`` would have produced and no payload.
 
         Returns:
             ``Response`` with the file contents and correct ``Content-Type``.
@@ -280,13 +302,19 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
             if self.index.byte_length() > 0:
                 var idx_path = _native_path_join(fs_path, self.index)
                 if _native_file_exists(idx_path):
-                    return self._serve_file(idx_path^, if_none_match, range_header)
+                    return _head_is_headers_only(
+                        self._serve_file(idx_path^, if_none_match, range_header),
+                        method,
+                    )
             return Response(status=404, reason="Not Found")
 
         if not _native_file_exists(fs_path):
             return Response(status=404, reason="Not Found")
 
-        return self._serve_file(fs_path^, if_none_match, range_header)
+        return _head_is_headers_only(
+            self._serve_file(fs_path^, if_none_match, range_header), method
+        )
+
 
     def _serve_file(
         self,
