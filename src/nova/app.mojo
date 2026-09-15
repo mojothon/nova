@@ -5,7 +5,10 @@ Provides a FastAPI-inspired API on top of :class:`Router`,
 """
 
 from flare.net import SocketAddr
-from nova.http import HttpServer, Request, Response, Handler, ServerConfig
+from nova.http import (
+    HttpServer, Request, Response, Handler, ServerConfig,
+    DEFAULT_OFFLOAD_THREADS, DEFAULT_OFFLOAD_CAPACITY,
+)
 from nova.http.server import not_found
 from flare.tcp import TcpListener
 
@@ -78,6 +81,10 @@ struct Nova(Movable):
     var openapi_version: String
     var openapi_description: String
     var openapi_server_url: String
+    var offload_threads: Int
+    """Worker pthreads serving offloaded raw routes (see :meth:`raw_get`)."""
+    var offload_capacity: Int
+    """Max concurrently parked requests before the pool degrades to inline."""
 
     def __init__(out self) raises:
         self.router = Optional(Router())
@@ -100,6 +107,8 @@ struct Nova(Movable):
         self.openapi_version = "0.0.0"
         self.openapi_description = ""
         self.openapi_server_url = ""
+        self.offload_threads = DEFAULT_OFFLOAD_THREADS
+        self.offload_capacity = DEFAULT_OFFLOAD_CAPACITY
 
     # --- Middleware / route registration ---
 
@@ -111,47 +120,162 @@ struct Nova(Movable):
 
     # --- HTTP method shortcuts ---
 
-    def get(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def get(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register a GET route."""
         var router = self.router.take()
-        router.add_route("GET", path, handler)
+        router.add_route("GET", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
 
-    def post(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def post(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register a POST route."""
         var router = self.router.take()
-        router.add_route("POST", path, handler)
+        router.add_route("POST", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
 
-    def put(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def put(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register a PUT route."""
         var router = self.router.take()
-        router.add_route("PUT", path, handler)
+        router.add_route("PUT", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
 
-    def delete(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def delete(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register a DELETE route."""
         var router = self.router.take()
-        router.add_route("DELETE", path, handler)
+        router.add_route("DELETE", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
 
-    def patch(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def patch(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register a PATCH route."""
         var router = self.router.take()
-        router.add_route("PATCH", path, handler)
+        router.add_route("PATCH", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
 
-    def options(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def options(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register an OPTIONS route."""
         var router = self.router.take()
-        router.add_route("OPTIONS", path, handler)
+        router.add_route("OPTIONS", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
 
-    def head(mut self, path: String, handler: def(NovaRequest) raises thin -> Response) raises:
+    def head(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
         """Register a HEAD route."""
         var router = self.router.take()
-        router.add_route("HEAD", path, handler)
+        router.add_route("HEAD", path, handler, max_concurrent=max_concurrent)
         self.router = Optional(router^)
+
+    # --- Raw (pure-Mojo) route lane ---
+
+    def raw_route(
+        mut self,
+        method: String,
+        path: String,
+        handler: def(Request) raises thin -> Response,
+        offload: Bool = True,
+        max_concurrent: Int = 0,
+    ) raises:
+        """Register a raw route — see :mod:`nova.routing.raw`.
+
+        A raw route is matched by exact ``METHOD path`` and served with
+        no ``NovaRequest``, no middleware, no DI and no hooks, so the
+        whole path is pure Mojo.  That is what makes ``offload=True``
+        safe: the handler then runs on a worker pthread instead of the
+        reactor, and a slow endpoint no longer freezes every other
+        keep-alive connection.
+
+        Raw routes deliberately have no access to the ORM, sessions,
+        i18n or templates — all of those go through Python and must
+        stay on the reactor thread.
+
+        .. warning::
+
+           Raw routes bypass the middleware chain entirely — including
+           security middleware (auth, CSRF, CORS, security headers).
+           Only register endpoints here that are either public by
+           design or do their own checks; never register a sensitive
+           route as raw.
+
+        Args:
+            method: HTTP method in uppercase.
+            path: Exact path (query strings are not part of the key).
+            handler: Pure-Mojo handler taking Flare's ``Request``.
+            offload: Serve this route on a worker pthread.
+            max_concurrent: Admission cap; ``0`` means unlimited.
+        """
+        var router = self.router.take()
+        router.add_raw(
+            method, path, handler, offload=offload,
+            max_concurrent=max_concurrent,
+        )
+        self.router = Optional(router^)
+
+    def raw_get(
+        mut self,
+        path: String,
+        handler: def(Request) raises thin -> Response,
+        offload: Bool = True,
+        max_concurrent: Int = 0,
+    ) raises:
+        """Register a raw GET route — see :meth:`raw_route`."""
+        self.raw_route(
+            "GET", path, handler, offload=offload,
+            max_concurrent=max_concurrent,
+        )
+
+    def raw_post(
+        mut self,
+        path: String,
+        handler: def(Request) raises thin -> Response,
+        offload: Bool = True,
+        max_concurrent: Int = 0,
+    ) raises:
+        """Register a raw POST route — see :meth:`raw_route`."""
+        self.raw_route(
+            "POST", path, handler, offload=offload,
+            max_concurrent=max_concurrent,
+        )
+
+    def build_handler(mut self) raises -> NovaAppHandler:
+        """Materialise the request handler that ``run()`` would serve.
+
+        Exposed so tests can drive the real handler over real sockets
+        (``TestClient`` never enters the reactor, so anything that
+        depends on *where* a handler runs — connection parking,
+        keep-alive scheduling — needs this plus
+        :func:`nova.testing.fork_offload_server`).
+
+        Returns:
+            A handler owning this app's router, middleware chain and
+            static mounts.  The app is left with an empty router, so
+            this is a one-shot operation (as in ``run()``).
+        """
+        var router = self.router.take()
+        var mws = self.middlewares.take()
+        var excs = self.exception_handlers.take()
+        var before = self.before_request_hooks.take()
+        var after = self.after_request_hooks.take()
+        var mounts = self.static_mounts.take()
+        var proxies = self.trusted_proxies.take()
+        # max_body_size may be unset — Optional[Int] copies as-is.
+        return NovaAppHandler(
+            router^, mws^, excs^, before^, after^, self.max_body_size,
+            mounts^, proxies^,
+        )
+
+    def set_offload(
+        mut self,
+        threads: Int = DEFAULT_OFFLOAD_THREADS,
+        capacity: Int = DEFAULT_OFFLOAD_CAPACITY,
+    ):
+        """Size the worker pool that serves offloaded raw routes.
+
+        Args:
+            threads: Worker pthreads. More threads absorb more
+                concurrent slow requests; they do not make one request
+                faster.
+            capacity: Max concurrently parked requests; beyond this the
+                pool degrades to inline serving.
+        """
+        self.offload_threads = threads
+        self.offload_capacity = capacity
 
     # --- Exception handling ---
 
@@ -445,25 +569,8 @@ struct Nova(Movable):
             self.mount_openapi_docs()
 
         # Build the handler that bridges Flare ↔ Nova.
-        var router = self.router.take()
-        var mws = self.middlewares.take()
-        var excs = self.exception_handlers.take()
-        var before = self.before_request_hooks.take()
-        var after = self.after_request_hooks.take()
         var shutdown = self.shutdown_handlers.take()
-        var static_mounts = self.static_mounts.take()
-
-        # max_body_size may be empty (not set) — guard the take()
-        var max_body: Optional[Int]
-        if self.max_body_size:
-            max_body = Optional(self.max_body_size.take())
-        else:
-            max_body = Optional[Int]()
-
-        var handler = NovaAppHandler(
-            router^, mws^, excs^, before^, after^, max_body^, static_mounts^,
-            self.trusted_proxies.take(),
-        )
+        var handler = self.build_handler()
 
         # HTTP/3 runs on a background thread that shares the app handler
         # with the TCP serve loop: move the handler into an ArcPointer
@@ -512,7 +619,17 @@ struct Nova(Movable):
                 host, port, reuse_port, graceful_shutdown_ms,
             )
         else:
-            _serve(SharedNovaHandler(shared.copy()), host, port, reuse_port)
+            if shared[].router.raw.has_offload() and (
+                ssl_certfile != "" or graceful_shutdown_ms > 0
+            ):
+                print(
+                    "Nova: warning — offloaded raw routes need the"
+                    " plain-HTTP serve path; serving them inline."
+                )
+            _serve(
+                SharedNovaHandler(shared.copy()), host, port, reuse_port,
+                self.offload_threads, self.offload_capacity,
+            )
 
         # Stop the H3 background thread once the TCP loop has exited.
         if h3:
@@ -530,7 +647,14 @@ struct Nova(Movable):
                     print("Nova: shutdown handler error: " + String(e))
 
 
-def _serve(var handler: SharedNovaHandler, host: String, port: Int, reuse_port: Bool = False) raises:
+def _serve(
+    var handler: SharedNovaHandler,
+    host: String,
+    port: Int,
+    reuse_port: Bool = False,
+    offload_threads: Int = DEFAULT_OFFLOAD_THREADS,
+    offload_capacity: Int = DEFAULT_OFFLOAD_CAPACITY,
+) raises:
     """Free-function bridge: owns ``handler`` and passes it to the server."""
     var addr_str = host + ":" + String(port)
     var addr = SocketAddr.parse(addr_str)
@@ -566,7 +690,14 @@ def _serve(var handler: SharedNovaHandler, host: String, port: Int, reuse_port: 
         print("SO_REUSEPORT enabled — ready for multi-process scaling.")
     print("Powered by Nova Team.")
 
-    server.serve(handler^)
+    if handler.has_offload():
+        print(
+            "Offload enabled — " + String(offload_threads)
+            + " worker pthreads for parked raw routes."
+        )
+        server.serve_offload(handler^, offload_threads, offload_capacity)
+    else:
+        server.serve(handler^)
 
 
 def _serve_tls(

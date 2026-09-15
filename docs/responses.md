@@ -66,16 +66,40 @@ return redirect("/dashboard", status=302)
 根据 `Accept` 请求头自动选择响应格式：
 
 ```mojo
-from nova.http.responses import negotiate_response
+from nova.http.responses import negotiate, negotiate_response
 
 def smart_handler(req: NovaRequest) raises -> Response:
     var accept = req.header("Accept")
-    var html_body = "<h1>Users</h1><ul>...</ul>"
-    var json_body = '{"users": [...]}'
-    return negotiate_response(html_body, json_body, accept)
+    return negotiate_response(
+        accept,
+        json_data='{"users": [...]}',
+        html_data="<h1>Users</h1><ul>...</ul>",
+        text_data="Alice, Bob",
+    )
 ```
 
-`negotiate(accept_header)` 函数本身可用于判断首选 MIME 类型。支持 `application/json`、`text/html`、`text/plain`，质量值 q 按优先级排序。
+`negotiate(accept_header)` 只返回首选 MIME 类型（三选一）：
+
+| `Accept` | 结果 | 理由 |
+|----------|------|------|
+| `""` / `*/*` | `application/json` | 没有偏好也不是错，默认值比报错有用 |
+| `application/json, text/html` | `application/json` | q 相同时按客户端书写顺序取第一个 |
+| `text/html;q=0.9, application/json;q=1.0` | `application/json` | q 高者胜 |
+| `application/json;q=0` | `application/json` | 三种全被否决时退回默认，而不是失败 |
+| `text/*` | `text/plain` | 历史行为保留 |
+| `image/png` | `application/json` | 服务端产不出它要求的类型 |
+
+q 值按**千分数整数**比较（`q=0.5` → `500`），不用浮点：两个看起来相等的偏好不该因为二进制舍入而分出胜负。
+
+需要更细的控制（具体的 q 值、`text/*` vs `*/*` 的特异性、`Accept-Encoding` 的 `q=0` 否决、`Accept-Language` 的 RFC 4647 前缀过滤、ETag 比较、`Range` 解析）直接调用纯函数模块 `nova.http.negotiation`，`negotiate()` 只是它的一个策略封装：
+
+```mojo
+from nova.http.negotiation import media_quality, best_language_match, select_encoding
+
+var q = media_quality("text/*;q=0.5, */*;q=1.0", "text/html")   # 500：特异性优先于更高的 q
+var enc = select_encoding("gzip;q=0, *", ["gzip", "br"])        # "br"：* 不能复活被否决的编码
+var lang = best_language_match("de", ["en", "de-DE"])           # "de-DE"：语言匹配到地区变体
+```
 
 ## 静态文件服务
 
@@ -84,7 +108,7 @@ def smart_handler(req: NovaRequest) raises -> Response:
 ```mojo
 from nova.http.static import StaticFiles
 
-app.mount_static("/static", StaticFiles("public/", cache_control="max-age=3600"))
+app.mount_static("/static", StaticFiles("public/", cache_seconds=3600))
 app.mount_static("/assets", StaticFiles("assets/", index="index.html"))
 ```
 

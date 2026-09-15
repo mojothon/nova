@@ -1768,6 +1768,59 @@ echo "--- 80. AsyncEngine SQLite backend (async_* CRUD / raw SQL / tx) ---"
 unit_run test_async_orm_sqlite.mojo "AsyncEngine sqlite backend (async_* CRUD/tx/raw SQL)" /tmp/nova_async_orm_sqlite.log
 
 # ---------------------------------------------------------------------------
+# 81. Backpressure (per-route concurrency gates)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 81. Backpressure (per-route concurrency gates) ---"
+unit_run test_backpressure.mojo "Backpressure (gate admit/shed/release-on-error)" /tmp/nova_backpressure.log
+
+# ---------------------------------------------------------------------------
+# 82. Offloaded raw lane (slow endpoints off the reactor)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 82. Offloaded raw lane (slow endpoints off the reactor) ---"
+unit_run test_offload_lane.mojo "Offloaded raw lane (park/parallel/keep-alive/gate)" /tmp/nova_offload_lane.log
+
+echo ""
+echo "--- 83. serve --doctor (pre-flight diagnostics) ---"
+unit_run test_serve_doctor.mojo "serve --doctor (JSON pre-flight report)" /tmp/nova_cli_doctor.log
+
+# ---------------------------------------------------------------------------
+# 84. Transport-level test client (middleware chain / framing / timeouts)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 84. Transport-level test client (real socket) ---"
+unit_run test_transport_client.mojo "Transport-level client (wire framing/timeouts/hooks)" /tmp/nova_transport_client.log
+
+# ---------------------------------------------------------------------------
+# 85. Credential redaction (logs, traces, debug header summaries)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 85. Credential redaction (logs and traces) ---"
+unit_run test_credential_redaction.mojo "Credential redaction ([secret, N bytes])" /tmp/nova_credential_redaction.log
+
+# ---------------------------------------------------------------------------
+# 86. JSON escaping (one escaper, real-parser gate)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 86. JSON escaping (one implementation, parsed by json.loads) ---"
+unit_run test_json_escape.mojo "JSON escaping (UTF-8 byte-exact, all call sites agree)" /tmp/nova_json_escape.log
+
+# ---------------------------------------------------------------------------
+# 87. RFC 9457 problem details (opt-in error shape)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 87. RFC 9457 problem details (opt-in) ---"
+unit_run test_problem_details.mojo "RFC 9457 problem details (opt-in middleware)" /tmp/nova_problem_details.log
+
+# ---------------------------------------------------------------------------
+# 88. Content negotiation (Accept* parsing, ETags, byte ranges)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 88. Content negotiation (headers, ETags, ranges) ---"
+unit_run test_content_negotiation.mojo "Content negotiation (Accept*/ETag/Range headers + static answers)" /tmp/nova_content_negotiation.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

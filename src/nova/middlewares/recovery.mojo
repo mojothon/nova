@@ -18,6 +18,7 @@ from nova.http import Response
 from std.python import Python, PythonObject
 
 from nova.core.request import NovaRequest
+from nova.core.json_escape import json_escape
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json, text
 from nova.middlewares._config import (
@@ -114,40 +115,14 @@ def _error_response(detail: String, include_detail: Bool) raises -> Response:
 
 
 def _escape_json(s: String) -> String:
-    """Minimal JSON string escaping."""
-    var out = String(capacity=s.byte_length() * 2)
-    var p = s.unsafe_ptr()
-    for i in range(s.byte_length()):
-        var c = Int(p.unsafe_offset(i)[])
-        if c == 34:  # '"'
-            out += "\\\""
-        elif c == 92:  # backslash
-            out += "\\\\"
-        elif c == 10:  # newline
-            out += "\\n"
-        elif c == 13:  # carriage return
-            out += "\\r"
-        elif c == 9:  # tab
-            out += "\\t"
-        elif c < 32:
-            # _hex4 already emits the "\\u" prefix — do not prepend it
-            # again or the escape becomes an invalid "\\u\\uXXXX".
-            out += _hex4(c)
-        else:
-            out += chr(c)
-    return out^
+    """Escape ``s`` for a JSON string literal.
 
-
-def _hex4(v: Int) -> String:
-    """Format an int as 4-digit hex string."""
-    var hex_chars = "0123456789abcdef"
-    var out = String(capacity=6)  # "\\uXXXX"
-    out += "\\u"
-    for j in range(3, -1, -1):
-        var nibble = hex_chars.unsafe_ptr().unsafe_offset((v >> (j * 4)) & 0xF)[]
-        out += chr(Int(nibble))
-    return out^
-
+    Delegates to :func:`nova.core.json_escape.json_escape`. The
+    hand-rolled version that used to live here rebuilt the string one
+    byte at a time with ``chr``, which re-encoded non-ASCII: an error
+    detail containing ``café`` reached the client as ``cafÃ©``.
+    """
+    return json_escape(s)
 
 def _stderr_line(msg: String) raises:
     """Write to stderr."""

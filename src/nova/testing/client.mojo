@@ -40,6 +40,46 @@ from json.prelude import loads, Value
 from nova.core.request import NovaRequest
 from nova.app import Nova, NovaAppHandler, StaticMount
 from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook
+from nova.testing.cookies import TestCookieJar
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Handler extraction (shared with the transport-level client)
+# ═══════════════════════════════════════════════════════════════════
+
+
+def handler_from_app(mut app: Nova) raises -> NovaAppHandler:
+    """Extract the composed handler out of a configured ``Nova`` app.
+
+    Takes the router, middleware list, exception handlers, per-request
+    hooks and static mounts out of ``app`` (exactly what ``Nova.run()``
+    hands to the server) and returns them as one ``NovaAppHandler``.
+
+    Shared by both test clients — the in-process one and the transport
+    level one — so "same app, two transports" cannot drift: whichever
+    client you pick, the composition rules are the same function.
+
+    After this call the original ``app`` is no longer useable: its
+    internals have been moved out.
+    """
+    var router = app.router.take()
+    var middlewares = app.middlewares.take()
+    var exception_handlers = app.exception_handlers.take()
+    var before_hooks = app.before_request_hooks.take()
+    var after_hooks = app.after_request_hooks.take()
+    var static_mounts = app.static_mounts.take()
+    # max_body_size may be empty (not set) — guard the take()
+    var max_body_size: Optional[Int]
+    if app.max_body_size:
+        max_body_size = Optional(app.max_body_size.take())
+    else:
+        max_body_size = Optional[Int]()
+    var trusted_proxies = app.trusted_proxies.take()
+    return NovaAppHandler(
+        router^, middlewares^, exception_handlers^,
+        before_hooks^, after_hooks^, max_body_size^,
+        static_mounts^, trusted_proxies^,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -127,11 +167,11 @@ struct TestClient(Movable):
 
     Fields:
         handler: The composed ``NovaAppHandler`` (private).
-        _cookies: Name/value pairs collected from ``Set-Cookie``.
+        _jar: Cookie storage shared with the transport-level client.
     """
 
     var handler: NovaAppHandler
-    var _cookies: List[String]
+    var _jar: TestCookieJar
 
     # ── Constructors ──────────────────────────────────────────
 
@@ -142,7 +182,7 @@ struct TestClient(Movable):
         convenience methods.  For most tests, prefer ``from_app()``.
         """
         self.handler = handler^
-        self._cookies = List[String]()
+        self._jar = TestCookieJar()
 
     @staticmethod
     def from_app(mut app: Nova) raises -> TestClient:
@@ -160,26 +200,7 @@ struct TestClient(Movable):
         Returns:
             ``TestClient`` ready to issue requests.
         """
-        var router = app.router.take()
-        var middlewares = app.middlewares.take()
-        var exception_handlers = app.exception_handlers.take()
-        var before_hooks = app.before_request_hooks.take()
-        var after_hooks = app.after_request_hooks.take()
-        var static_mounts = app.static_mounts.take()
-        # max_body_size may be empty (not set) — guard the take()
-        var max_body_size: Optional[Int]
-        if app.max_body_size:
-            max_body_size = Optional(app.max_body_size.take())
-        else:
-            max_body_size = Optional[Int]()
-        var trusted_proxies = app.trusted_proxies.take()
-        return TestClient(
-            NovaAppHandler(
-                router^, middlewares^, exception_handlers^,
-                before_hooks^, after_hooks^, max_body_size^,
-                static_mounts^, trusted_proxies^,
-            )
-        )
+        return TestClient(handler_from_app(app))
 
     # ── Core request method ───────────────────────────────────
 
@@ -217,14 +238,22 @@ struct TestClient(Movable):
         )
         # Cookie jar: inject stored cookies unless the caller supplied an
         # explicit Cookie header (explicit wins, preserving hand-rolled tests).
-        if headers.get("Cookie") == "" and len(self._cookies) > 0:
-            headers.set("Cookie", self._join_cookies())
+        if headers.get("Cookie") == "" and not self._jar.is_empty():
+            headers.set("Cookie", self._jar.header_value())
         req.headers = headers^
         var resp = self.handler.serve(req)
-        self._absorb_set_cookie(resp)
+        self._jar.absorb(resp)
         return resp^
 
     # ── Cookie jar ─────────────────────────────────────────────
+
+    def cookie_header(self) -> String:
+        """The ``Cookie`` value the next request would send (``a=1; b=2``).
+
+        Useful when a test wants to assert on the jar without making a
+        request — e.g. "after login the client holds a signed session".
+        """
+        return self._jar.header_value()
 
     def cookie(self, name: String) -> String:
         """Return the jar value for ``name``, or ``""`` if absent.
@@ -232,11 +261,7 @@ struct TestClient(Movable):
         Mirrors ``HeaderMap.get`` semantics so tests can assert on an
         empty string meaning "no cookie".
         """
-        for i in range(len(self._cookies)):
-            var entry = self._cookies[i]
-            if entry[byte=0 : entry.find("=")] == name:
-                return String(entry[byte=entry.find("=") + 1 :])
-        return ""
+        return self._jar.get(name)
 
     def set_cookie(mut self, name: String, value: String) raises:
         """Insert or replace a cookie in the jar manually.
@@ -245,70 +270,11 @@ struct TestClient(Movable):
         request (e.g. when the handshake endpoint is not part of the
         test).
         """
-        for i in range(len(self._cookies)):
-            if self._cookies[i][byte=0 : self._cookies[i].find("=")] == name:
-                self._cookies[i] = name + "=" + value
-                return
-        self._cookies.append(name + "=" + value)
+        self._jar.set(name, value)
 
     def clear_cookies(mut self):
         """Empty the jar."""
-        while len(self._cookies) > 0:
-            var _ = self._cookies.pop()
-
-    def _find_cookie(self, name: String) -> Int:
-        for i in range(len(self._cookies)):
-            if self._cookies[i][byte=0 : self._cookies[i].find("=")] == name:
-                return i
-        return -1
-
-    def _join_cookies(self) -> String:
-        var out = String("")
-        for i in range(len(self._cookies)):
-            if i > 0:
-                out += String("; ")
-            out += self._cookies[i]
-        return out
-
-    def _drop_cookie(mut self, name: String) raises:
-        var idx = self._find_cookie(name)
-        if idx >= 0:
-            _ = self._cookies.pop(idx)
-
-    def _set_from_header(mut self, name: String, value: String) raises:
-        var idx = self._find_cookie(name)
-        if idx >= 0:
-            self._cookies[idx] = name + "=" + value
-        else:
-            self._cookies.append(name + "=" + value)
-
-    def _absorb_set_cookie(mut self, resp: Response) raises:
-        """Collect ``Set-Cookie`` headers from ``resp`` into the jar.
-
-        Handles session-like attributes: ``Max-Age=0`` (or an ``Expires``
-        attribute in the past) removes the cookie; any other value upserts
-        it.  Values are stored verbatim — ``nova.session`` signed cookies
-        keep their signature.
-        """
-        var header = resp.headers.get("Set-Cookie")
-        if header == "":
-            return
-        var eq = header.find("=")
-        if eq <= 0:
-            return
-        var name = String(header[byte=0:eq])
-        var value = String(header[byte=eq + 1:])
-        # Split attributes after the first ';' following the value.
-        var semi = value.find(";")
-        if semi >= 0:
-            var v_slice = String(value[byte=0:semi])
-            value = v_slice
-        var upper = String(" " + header.upper() + " ")
-        var expired = upper.find(" MAX-AGE=0") >= 0 or upper.find(" MAX-AGE = 0") >= 0
-        if expired or upper.find(" EXPIRES=THU, 01 JAN 1970") >= 0:
-            _ = self._drop_cookie(name)
-        else:
-            _ = self._set_from_header(name, value)
+        self._jar.clear()
 
     # ── HTTP method shortcuts ─────────────────────────────────
 

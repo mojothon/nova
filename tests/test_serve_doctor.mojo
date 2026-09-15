@@ -1,0 +1,271 @@
+# ── nova serve --doctor: pre-flight diagnostics contract ─────────────
+#
+# What makes the doctor safe to run against a live deployment is what
+# it *doesn't* do: it never binds the port, never forks anything and
+# never imports (compiles/runs) the application.  Those three promises
+# are asserted here, alongside the report shape (checks[] with detail +
+# fix) and the exit-code contract ("0 = a real serve would come up").
+#
+# Run: pixi run mojo run -I src tests/test_serve_doctor.mojo
+
+from std.collections import List
+from std.python import Python, PythonObject
+
+from flare.net import SocketAddr
+
+from nova.cli.doctor import build_report, _port_accepting
+from nova.cli.options import ServeOptions
+from nova.http import HttpServer
+from nova.testing.check import check
+
+comptime FREE_PORT: Int = 18502
+"""Port nothing listens on during this suite."""
+comptime BUSY_PORT: Int = 18501
+"""Port this suite binds itself to fake a stale server."""
+comptime REAL_ENTRY: String = "src/main.mojo"
+"""A real, servable entry file (the framework's own demo app)."""
+
+
+def _dict_has(doc: PythonObject, key: String) raises -> Bool:
+    """``True`` when *doc* contains *key*."""
+    return Bool(
+        py=Python.evaluate("lambda d, k: k in d")(doc, PythonObject(key))
+    )
+
+
+def _json_of(raw: String) raises -> PythonObject:
+    """Parse *raw* as JSON — the report must be machine-readable."""
+    var json_mod = Python.import_module("json")
+    return json_mod.loads(PythonObject(raw))
+
+
+def _report(var opts: ServeOptions) raises -> PythonObject:
+    """Build a report for *opts* and return it parsed as JSON."""
+    var report = build_report(opts^)
+    return _json_of(report.to_json())
+
+
+def _status_of(doc: PythonObject, name: String) raises -> String:
+    """Status of the check called *name*; empty when absent."""
+    var checks = doc["checks"]
+    var n = Int(py=Python.import_module("builtins").len(checks))
+    for i in range(n):
+        if String(checks[i]["name"]) == name:
+            return String(checks[i]["status"])
+    return ""
+
+
+def _bool_field(doc: PythonObject, section: String, key: String) raises -> String:
+    """Read a boolean report field as the string ``"true"``/``"false"``."""
+    var value = doc[section][key]
+    return String(
+        py=Python.evaluate("lambda v: 'true' if v else 'false'")(value)
+    )
+
+
+def _detail_of(doc: PythonObject, name: String) raises -> String:
+    """Detail of the check called *name*; empty when absent."""
+    var checks = doc["checks"]
+    var n = Int(py=Python.import_module("builtins").len(checks))
+    for i in range(n):
+        if String(checks[i]["name"]) == name:
+            return String(checks[i]["detail"])
+    return ""
+
+
+def _tmp_entry(body: String) raises -> String:
+    """Write *body* to a temp file and return its path."""
+    var tempfile = Python.import_module("tempfile")
+    var os = Python.import_module("os")
+    var fd_path = Python.evaluate(
+        "lambda t: t.mkstemp(suffix='.mojo', prefix='nova_doctor_')"
+    )(tempfile)
+    var fd = fd_path[0]
+    var path = String(fd_path[1])
+    _ = Python.evaluate("lambda o, f, b: o.write(f, b.encode())")(
+        os, fd, PythonObject(body)
+    )
+    _ = Python.evaluate("lambda o, f: o.close(f)")(os, fd)
+    return path
+
+
+def _remove_file(path: String) raises:
+    """Delete *path*, ignoring errors."""
+    _ = Python.evaluate("lambda o, p: o.remove(p) if o.path.exists(p) else None")(
+        Python.import_module("os"), PythonObject(path)
+    )
+
+
+def test_report_shape() raises:
+    """The report carries platform, interpreter, app, topology, checks."""
+    var doc = _report(ServeOptions(port=FREE_PORT, entry=REAL_ENTRY))
+
+    var sections = List[String]()
+    sections.append("platform")
+    sections.append("interpreter")
+    sections.append("app")
+    sections.append("topology")
+    sections.append("checks")
+    sections.append("summary")
+    for i in range(len(sections)):
+        check(
+            _dict_has(doc, sections[i]),
+            "report must contain the '" + sections[i] + "' section",
+        )
+
+    check(
+        Int(py=Python.import_module("builtins").len(doc["checks"])) > 0,
+        "report must contain at least one check",
+    )
+    check(
+        String(doc["app"]["inspected"]) == "static",
+        "the app must be inspected statically, not imported",
+    )
+    check(
+        _bool_field(doc, "app", "imported") == "false",
+        "the report must state that the app was not imported",
+    )
+
+
+def test_every_check_carries_detail_and_fix() raises:
+    """Every check[] entry has name, status, detail and fix."""
+    var opts = ServeOptions(port=FREE_PORT, entry="nope/missing.mojo")
+    var doc = _report(opts^)
+    var checks = doc["checks"]
+    var n = Int(py=Python.import_module("builtins").len(checks))
+
+    var keys = List[String]()
+    keys.append("name")
+    keys.append("status")
+    keys.append("detail")
+    keys.append("fix")
+    for i in range(n):
+        var entry = checks[i]
+        for j in range(len(keys)):
+            check(
+                _dict_has(entry, keys[j]),
+                "check " + String(i) + " must carry '" + keys[j] + "'",
+            )
+        var status = String(entry["status"])
+        check(
+            status == "pass" or status == "warn" or status == "fail",
+            "check " + String(entry["name"]) + " has status '" + status + "'",
+        )
+
+
+def test_healthy_startup_exits_zero() raises:
+    """A servable entry on a free port: nothing would stop the serve."""
+    check(
+        not _port_accepting(FREE_PORT),
+        "port " + String(FREE_PORT) + " must be free for this test",
+    )
+    var opts = ServeOptions(port=FREE_PORT, entry=REAL_ENTRY)
+    var report = build_report(opts^)
+    check(
+        not report.failed(),
+        "a servable entry must not report a blocking failure",
+    )
+    check(report.exit_code() == 0, "exit code must be 0 when nothing blocks")
+
+
+def test_missing_entry_fails() raises:
+    """A missing entry is a blocking failure — and still yields a report."""
+    var opts = ServeOptions(port=FREE_PORT, entry="does/not/exist.mojo")
+    var report = build_report(opts^)
+
+    check(report.failed(), "a missing entry must fail the doctor")
+    check(report.exit_code() == 1, "a blocking failure must exit 1")
+
+    var doc = _json_of(report.to_json())
+    check(
+        _status_of(doc, "entry-file") == "fail",
+        "the entry-file check must fail",
+    )
+    check(
+        _detail_of(doc, "entry-file").byte_length() > 0,
+        "a failed check must explain itself in 'detail'",
+    )
+
+
+def test_busy_port_fails() raises:
+    """An occupied port fails the way a real bind failure would."""
+    # Bound by *this* process, so the doctor's connect probe answers.
+    var server = HttpServer.bind(SocketAddr.localhost(UInt16(BUSY_PORT)))
+    var opts = ServeOptions(port=BUSY_PORT, entry=REAL_ENTRY)
+    var report = build_report(opts^)
+
+    check(report.failed(), "an occupied port must fail the doctor")
+    var doc = _json_of(report.to_json())
+    check(
+        _status_of(doc, "port-free") == "fail",
+        "the port-free check must report 'fail'",
+    )
+    check(
+        _detail_of(doc, "port-free").find("already accepting") >= 0,
+        "the port-free detail must say the port is taken",
+    )
+    # The listener outlived the doctor: proves the probe never bound the
+    # port itself (a bind would have stolen or shadowed it).
+    check(
+        _port_accepting(BUSY_PORT),
+        "the test listener must still own the port after the doctor ran",
+    )
+    _ = server
+
+
+def test_doctor_never_binds() raises:
+    """After doctoring a free port, the port is still free."""
+    check(
+        not _port_accepting(FREE_PORT),
+        "port " + String(FREE_PORT) + " must start free",
+    )
+    var opts = ServeOptions(port=FREE_PORT, entry=REAL_ENTRY)
+    _ = build_report(opts^)
+    check(
+        not _port_accepting(FREE_PORT),
+        "the doctor must not leave a listener behind",
+    )
+
+
+def test_doctor_never_imports_the_app() raises:
+    """An un-compilable entry still gets a report — it is never run.
+
+    If the doctor imported (compiled/executed) the entry, this file
+    would blow up instead of producing a report; that is exactly the
+    side effect a diagnostics tool must not have.
+    """
+    var path = _tmp_entry("this is not valid mojo @@@ {{{ completely bogus\n")
+    try:
+        var opts = ServeOptions(port=FREE_PORT, entry=path)
+        var report = build_report(opts^)
+        var doc = _json_of(report.to_json())
+
+        check(
+            _bool_field(doc, "app", "found") == "true",
+            "the entry file itself should be reported as found",
+        )
+        check(
+            _bool_field(doc, "app", "imported") == "false",
+            "the app must never be imported",
+        )
+        check(
+            _bool_field(doc, "app", "declares_app") == "false",
+            "a bogus entry declares no app",
+        )
+        check(
+            _status_of(doc, "app-declared") == "fail",
+            "a bogus entry must fail the app-declared check",
+        )
+    finally:
+        _remove_file(path)
+
+
+def main() raises:
+    test_report_shape()
+    test_every_check_carries_detail_and_fix()
+    test_healthy_startup_exits_zero()
+    test_missing_entry_fails()
+    test_busy_port_fails()
+    test_doctor_never_binds()
+    test_doctor_never_imports_the_app()
+    print("test_serve_doctor: 7 passed")

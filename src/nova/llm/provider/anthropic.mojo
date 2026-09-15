@@ -12,12 +12,19 @@ from std.os import getenv
 from nova.http.client import HttpClient
 from nova.http.request import Request, Method
 from nova.http.response import Response
-from nova.http.sse import SseChannel, SseEvent
+from nova.http.headers import HeaderMap
+from nova.http.sse import SseChannel, SseEvent, stream_response
 from nova.llm.structured import extract_schema
 from nova.llm.types import ChatRequest, ChatResponse, StreamChunk
+from nova.llm.streaming import OpenAISseSource
+from flare.tcp import TcpStream
+from flare.tls import TlsStream
 
 from nova.llm.provider.wire import _json_escape, _str_to_bytes
-from nova.llm.provider.sse import _parse_anthropic_sse
+from nova.llm.provider.sse import (
+    _parse_anthropic_sse,
+    AnthropicContentDeltaSseSource,
+)
 
 
 struct AnthropicProvider(Movable):
@@ -244,3 +251,93 @@ struct AnthropicProvider(Movable):
                 ch.push(SseEvent.message(chunks[i].content))
         ch.close()
         return ch^
+
+    # ── incremental stream sources ───────────────────────────────────────
+
+    def _messages_url(self) raises -> String:
+        """The full ``<base_url>/v1/messages`` URL."""
+        var url = self.base_url
+        if url.endswith("/"):
+            url = String(url[byte = 0:url.byte_length() - 1]).copy().copy()
+        url += "/v1/messages"
+        return url^
+
+    def _stream_headers(self) raises -> HeaderMap:
+        """Anthropic request headers for the streaming POST."""
+        var hm = HeaderMap()
+        hm.set("Content-Type", "application/json")
+        hm.set("Accept", "application/json, text/event-stream")
+        hm.set("x-api-key", self.api_key)
+        hm.set("anthropic-version", self.api_version)
+        return hm^
+
+    def stream_source_tls(
+        self, request: ChatRequest, want_usage: Bool = False
+    ) raises -> AnthropicContentDeltaSseSource[TlsStream]:
+        """An incremental Anthropic content source over TLS.
+
+        Each ``next()`` yields one ``data: {"content":...}`` SSE event
+        per upstream ``content_block_delta`` as the model produces it.
+        Public so callers can wrap the stream (e.g. persist the reply at
+        end-of-stream) and still use Nova's SSE framing.  With
+        ``want_usage`` set, usage from ``message_start``/``message_delta``
+        is surfaced as a terminal ``data:`` frame after the last delta.
+        """
+        var body = Self.build_payload(request, self.default_model, True)
+        var dl = self._http.post_streaming(
+            self._messages_url(), body, self._stream_headers()
+        )
+        if dl.status < 200 or dl.status >= 300:
+            raise Error(
+                "Anthropic HTTP "
+                + String(dl.status)
+                + ": streaming rejected"
+            )
+        return AnthropicContentDeltaSseSource[TlsStream](
+            OpenAISseSource[TlsStream](dl^), want_usage
+        )
+
+    def stream_source_clear(
+        self, request: ChatRequest, want_usage: Bool = False
+    ) raises -> AnthropicContentDeltaSseSource[TcpStream]:
+        """Cleartext twin of :meth:`stream_source_tls` for ``http://`` bases."""
+        var body = Self.build_payload(request, self.default_model, True)
+        var dl = self._http.post_streaming_clear(
+            self._messages_url(), body, self._stream_headers()
+        )
+        if dl.status < 200 or dl.status >= 300:
+            raise Error(
+                "Anthropic HTTP "
+                + String(dl.status)
+                + ": streaming rejected"
+            )
+        return AnthropicContentDeltaSseSource[TcpStream](
+            OpenAISseSource[TcpStream](dl^), want_usage
+        )
+
+    def chat_to_sse_stream(self, request: ChatRequest) raises -> Response:
+        """Stream the Anthropic reply as Nova SSE **as it is produced**.
+
+        Each writable edge pulls one ``content_block_delta`` frame off
+        the incremental upstream download and re-frames it as a compact
+        ``data: {"content":"<delta>"}`` event, giving the client a
+        typewriter effect (non-content frames — ping, message_start,
+        message_delta — are skipped).  Supports both HTTPS and cleartext
+        ``http://`` bases.
+
+        Args:
+            request: ``ChatRequest`` (stream is forced on).
+
+        Returns:
+            A streaming ``Response`` (``text/event-stream``).
+        """
+        var url = self._messages_url()
+        var resp: Response
+        if url.startswith("https://"):
+            resp = stream_response(self.stream_source_tls(request))
+        else:
+            resp = stream_response(self.stream_source_clear(request))
+        resp.headers.set("Content-Type", "text/event-stream")
+        resp.headers.set("Cache-Control", "no-cache")
+        resp.headers.set("X-Accel-Buffering", "no")
+        return resp^

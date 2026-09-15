@@ -15,6 +15,8 @@ Run modes (mutually exclusive):
 3. no flag          → Single-process legacy mode.
 """
 
+from std.os import getenv
+
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.http import Response
@@ -52,14 +54,34 @@ def _print_banner(host: String, port: Int, mode: String) raises:
     print("Routes: /  /health")
 
 
+def _resolve_host() -> String:
+    """Bind host: ``NOVA_HOST`` when the launcher set it, else loopback.
+
+    ``nova serve --host …`` exports NOVA_HOST before spawning the app,
+    so an entry that hardcodes a host would silently ignore the CLI.
+    """
+    return getenv("NOVA_HOST", "127.0.0.1")
+
+
+def _resolve_port() -> Int:
+    """Bind port: ``NOVA_PORT`` when the launcher set it, else 8080."""
+    try:
+        return Int(getenv("NOVA_PORT", "8080"))
+    except:
+        return 8080
+
+
 def main() raises:
+    var host = _resolve_host()
+    var port = _resolve_port()
+
     # ── Worker mode ────────────────────────────────────────────
     if is_worker_mode():
         var app = _build_app()
-        _print_banner("127.0.0.1", 8080, "Worker")
+        _print_banner(host, port, "Worker")
         app.run(
-            host="127.0.0.1",
-            port=8080,
+            host=host,
+            port=port,
             reuse_port=True,
             graceful_shutdown_ms=10_000,
         )
@@ -76,10 +98,10 @@ def main() raises:
 
     # ── Single-process legacy mode ─────────────────────────────
     var app = _build_app()
-    _print_banner("127.0.0.1", 8080, "Single-Process")
+    _print_banner(host, port, "Single-Process")
     app.run(
-        host="127.0.0.1",
-        port=8080,
+        host=host,
+        port=port,
         reuse_port=True,
         graceful_shutdown_ms=10_000,
     )

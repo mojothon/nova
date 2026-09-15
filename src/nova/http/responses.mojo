@@ -9,11 +9,12 @@ Struct auto-serialization via ``json_response[T]`` uses the
 ``dumps()`` or string concatenation needed.
 """
 
-from std.python import Python, PythonObject
 from flare.http import Response, Cookie
 from std.collections import List, Optional
 from std.memory import unsafe_memcpy
 from json.prelude import serialize_json
+
+from nova.http.negotiation import parse_accept_list
 
 # -- String-to-bytes helper --------------------------------------------------
 
@@ -175,6 +176,10 @@ def json_response_list[
 # -- Content Negotiation ------------------------------------------------------
 # Based on the ``Accept`` request header, auto-select the best response
 # format.  Inspired by Express ``res.format()`` and Gin ``c.NegotiateFormat()``.
+#
+# The parsing lives in :mod:`nova.http.negotiation` — pure Mojo, no Python
+# hop per request.  What is left here is only the *policy*: which of the
+# three built-in representations a given media range points at.
 
 
 def negotiate(
@@ -193,10 +198,15 @@ def negotiate(
     * ``"text/html"``
     * ``"text/plain"``
 
-    When ``accept_header`` is empty or ``"*/*"``, defaults to
-    ``"application/json"``.  Quality values (``q=...``) are
-    respected for tie-breaking, but only the three built-in
-    types are considered.
+    When ``accept_header`` is empty, ``"*/*"``, lists nothing this
+    server can produce, or refuses everything it can (``q=0``),
+    ``"application/json"`` is returned — there is no "nothing" answer
+    in this API, and silently failing a request because the client's
+    ``Accept`` was unhelpful would be worse than a default.
+
+    Quality values (``q=...``) decide the winner; ties go to whichever
+    built-in type the client listed **first**, which is what caller code
+    already relies on and is at least not arbitrary.
 
     Args:
         accept_header: Value of the ``Accept`` request header.
@@ -220,48 +230,37 @@ def negotiate(
     if accept_header == "" or accept_header == "*/*":
         return "application/json"
 
-    # Use Python for all string parsing (avoid Mojo StringSlice issues)
-    var py_strip = Python.evaluate("lambda s: s.strip()")
-    var py_split_media = Python.evaluate(
-        "lambda part: part.split(';')[0].strip()"
-    )
-    var py_parse_q = Python.evaluate(
-        "lambda part: float(part.split(';')[1].strip().split('=')[1]) "
-        "if ';' in part and 'q=' in part.split(';')[1] else 1.0"
-    )
-
-    var py_accept = PythonObject(accept_header)
-    var parts = py_accept.split(",")
-
+    var items = parse_accept_list(accept_header)
     var best_type = "application/json"
-    var best_q = PythonObject(-1.0)
+    var best_q = -1
 
-    for i in range(len(parts)):
-        var part = py_strip(parts[i])
-        var media_type = String(py_split_media(part))
-
-        # Parse q value
-        var q_val = py_parse_q(part)
-
-        # Normalize media type (use Mojo string compares)
-        var norm = media_type
-        if norm == "application/json" or norm == "text/json":
-            var cmp = Python.evaluate("lambda a,b: a > b")(q_val, best_q)
-            if Int(py=Python.int(cmp)) == 1:
-                best_type = "application/json"
-                best_q = q_val
-        elif norm == "text/html" or norm == "text/xhtml":
-            var cmp = Python.evaluate("lambda a,b: a > b")(q_val, best_q)
-            if Int(py=Python.int(cmp)) == 1:
-                best_type = "text/html"
-                best_q = q_val
-        elif norm == "text/plain" or norm == "text/*":
-            var cmp = Python.evaluate("lambda a,b: a > b")(q_val, best_q)
-            if Int(py=Python.int(cmp)) == 1:
-                best_type = "text/plain"
-                best_q = q_val
+    for i in range(len(items)):
+        if items[i].q == 0:
+            continue  # "never send me this"
+        var builtin = _builtin_media(items[i].value)
+        if builtin.byte_length() == 0:
+            continue
+        if items[i].q > best_q:
+            best_q = items[i].q
+            best_type = builtin
 
     return best_type
+
+
+def _builtin_media(value: String) -> String:
+    """Map one ``Accept`` entry onto the types this module can produce.
+
+    Returns ``""`` for anything else — wildcards included. ``text/*``
+    counts as ``text/plain`` because that is what earlier versions did
+    and callers pass a plain-text body for it.
+    """
+    if value == "application/json" or value == "text/json":
+        return "application/json"
+    if value == "text/html" or value == "text/xhtml":
+        return "text/html"
+    if value == "text/plain" or value == "text/*":
+        return "text/plain"
+    return ""
 
 
 def negotiate_response(

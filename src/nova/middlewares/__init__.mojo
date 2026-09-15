@@ -55,5 +55,6 @@ from nova.middlewares.logger import (
 )
 from nova.middlewares.recovery import RecoveryMiddleware
 from nova.middlewares.compression import CompressionMiddleware
+from nova.middlewares.problem import ProblemDetailsMiddleware
 from nova.middlewares.ratelimit import RateLimitMiddleware
 from nova.middlewares.requestid import RequestIDMiddleware

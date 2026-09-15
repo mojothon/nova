@@ -33,6 +33,7 @@ from flare.crypto.hmac import hmac_sha256, base64url_encode, base64url_decode
 from std.python import Python, PythonObject
 
 from nova.core.clock import wall_clock_s
+from nova.core.json_escape import json_escape
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -64,48 +65,19 @@ def _now_unix() -> Int:
 
 
 def _json_escape(s: String) -> String:
-    """Escape a string for embedding inside a JSON string literal.
+    """Escape ``s`` for embedding inside a JSON string literal.
 
-    jwt_create assembles the payload JSON by hand, so any claim
-    containing ``"``, ``\\`` or a control character must be escaped —
-    otherwise the payload is malformed for every standard JWT consumer
-    and a crafted value can smuggle extra claims (e.g. a second
-    ``"role"``).  Byte-exact for UTF-8 input: only ASCII specials are
-    rewritten, multi-byte sequences pass through untouched.
+    Delegates to :func:`nova.core.json_escape.json_escape`: the
+    hand-rolled version here rebuilt the string one byte at a time with
+    ``chr``, which re-encoded non-ASCII — a ``sub`` or ``email`` claim
+    containing ``é`` landed in the token as ``Ã©``, i.e. the token
+    carried a different claim value than the one that was signed
+    into it.
+
+    Byte-exact for UTF-8 input: only ASCII specials are rewritten,
+    multi-byte sequences pass through untouched.
     """
-    var out = String(capacity=s.byte_length() * 2)
-    var p = s.unsafe_ptr()
-    for i in range(s.byte_length()):
-        var c = Int(p.unsafe_offset(i)[])
-        if c == 34:  # '"'
-            out += "\\\""
-        elif c == 92:  # backslash
-            out += "\\\\"
-        elif c == 10:  # newline
-            out += "\\n"
-        elif c == 13:  # carriage return
-            out += "\\r"
-        elif c == 9:  # tab
-            out += "\\t"
-        elif c < 32:
-            out += "\\u" + _hex4(c)
-        else:
-            out += chr(c)
-    return out^
-
-
-def _hex4(v: Int) -> String:
-    """Format a byte as exactly 4 lowercase hex digits (no ``\\u``)."""
-    var hex_chars = "0123456789abcdef"
-    var out = String(capacity=4)
-    for j in range(3, -1, -1):
-        var nibble = hex_chars.unsafe_ptr().unsafe_offset((v >> (j * 4)) & 0xF)[]
-        out += chr(Int(nibble))
-    return out^
-
-
-# ── JWT creation ────────────────────────────────────────────────────
-
+    return json_escape(s)
 
 def jwt_create(
     secret: String,

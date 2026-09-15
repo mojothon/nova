@@ -1,6 +1,47 @@
 from std.ffi import c_int, external_call
+from std.os import path
 from std.python import Python, PythonObject
+
+from flare.tcp import TcpStream
+
+from nova.cli.interpreter import link_flags
 from nova.utils.logging import Logger, LOG_LEVEL_INFO
+
+comptime READY_TIMEOUT_MS: Int = 10_000
+"""How long the launcher waits for the app to accept connections."""
+comptime READY_POLL_MS: Int = 100
+"""Poll interval while waiting for the app to come up."""
+comptime READY_PROBE_HOST: String = "127.0.0.1"
+"""Loopback address used for the readiness probe."""
+
+
+def _sleep_ms(ms: Int):
+    """Sleep via libc ``usleep`` (no Python hop)."""
+    _ = external_call["usleep", c_int, c_int](c_int(ms * 1000))
+
+
+def _probe_port(port: Int) -> Bool:
+    """``True`` when the app is accepting connections on *port*.
+
+    Outbound ``connect()`` only — the launcher never binds, so it
+    cannot mask a port conflict or leave a listener behind.
+    """
+    try:
+        _ = TcpStream.connect(READY_PROBE_HOST, UInt16(port))
+        return True
+    except:
+        return False
+
+
+def _exit_code_or_minus_one(poll_result: PythonObject) raises -> Int:
+    """Normalise ``Popen.poll()`` / ``wait()`` to an ``Int``.
+
+    ``None`` (still running) becomes ``-1``; anything else is the real
+    exit status.  ``0`` is *not* treated as "running" — a worker that
+    already exited successfully during startup is a failure here.
+    """
+    var to_int = Python.evaluate("lambda p: -1 if p is None else int(p)")
+    return Int(py=to_int(poll_result))
 
 
 def _system(cmd: String) -> Int:
@@ -52,9 +93,16 @@ struct Runner:
         """Compile the Mojo entry point (native libc ``system(3)``)."""
         self.logger.info("Building " + self.entry + " ...")
 
-        var cmd = "mojo build " + self.entry + " -o " + self.binary
+        var cmd = "mojo build"
+        # Default Nova layout keeps the app packages under src/.
+        if path.exists("src"):
+            cmd += " -I src"
+        cmd += " " + self.entry + " -o " + self.binary
+        # Without this the link fails: Mojo does not put the embedded
+        # interpreter's own lib dir on the linker search path, so every
+        # build ends in "undefined reference to PyGILState_Ensure".
+        cmd += link_flags()
 
-        # Native libc system(3) — no Python hop for the build step.
         var ret = _system(cmd)
 
         if ret != 0:
@@ -67,6 +115,14 @@ struct Runner:
     def start_workers(self, process_list: PythonObject) raises:
         """Start ``N`` worker processes and store their handles in ``process_list``."""
         var subprocess = Python.import_module("subprocess")
+        var os_mod = Python.import_module("os")
+
+        # How the host/port reach the app: children inherit this
+        # environment, and a Nova entry reads NOVA_HOST / NOVA_PORT (see
+        # src/main.mojo).  Passing them as argv instead would require
+        # every entry to grow an argument parser.
+        os_mod.environ["NOVA_HOST"] = PythonObject(self.host)
+        os_mod.environ["NOVA_PORT"] = PythonObject(String(self.port))
 
         for i in range(self.workers):
             var cmd = Python.list()
@@ -93,19 +149,66 @@ struct Runner:
         # Clear the list
         process_list.clear()
 
-    def run_once(self) raises:
+    def _first_exit_code(self, processes: PythonObject) raises -> Int:
+        """Exit status of the first worker that already died, else ``-1``."""
+        var count = Int(py=Python.import_module("builtins").len(processes))
+        for i in range(count):
+            var rc = _exit_code_or_minus_one(processes[i].poll())
+            if rc >= 0:
+                return rc
+        return -1
+
+    def _await_ready(self, processes: PythonObject) raises -> Bool:
+        """Wait until the app accepts connections — or a worker dies.
+
+        This is the "the app really imported and bound" signal: the
+        compiled binary binds only after ``Nova.run()`` has built the
+        handler, so a refused connection means the app is not up yet.
+        """
+        var waited = 0
+        while waited < READY_TIMEOUT_MS:
+            if _probe_port(self.port):
+                return True
+            if self._first_exit_code(processes) >= 0:
+                return False
+            _sleep_ms(READY_POLL_MS)
+            waited += READY_POLL_MS
+        return _probe_port(self.port)
+
+    def run_once(self) raises -> Int:
         """
         Production mode: compile once, start ``N`` workers, and block
         until the operator exits.
+
+        Returns:
+            ``0`` when the run ended on its own, otherwise the first
+            non-zero worker exit status — so ``nova serve`` exits the
+            way the application did.
         """
         if not self.build():
-            return
+            return 1
 
-        var subprocess = Python.import_module("subprocess")
         var builtins   = Python.import_module("builtins")
         var processes  = Python.list()
 
         self.start_workers(processes)
+
+        # The ready line is a promise, so print it only once the app
+        # has really imported and bound.  Printing it any earlier tells
+        # the operator "up" while the worker may already be gone.
+        if not self._await_ready(processes):
+            var rc = self._first_exit_code(processes)
+            if rc < 0:
+                rc = 1
+            self.logger.info(
+                "Startup FAILED: " + READY_PROBE_HOST + ":"
+                + String(self.port) + " never accepted a connection"
+                + " (worker exit code: " + String(rc) + ")"
+            )
+            self.stop_workers(processes)
+            if rc > 0:
+                return rc
+            return 1
 
         self.logger.info(
             "Nova is running on http://"
@@ -117,8 +220,12 @@ struct Runner:
         # Block: wait for every child process to exit
         var len_fn = builtins.len
         var count = Int(py=len_fn(processes))
+        var exit_code = 0
         for i in range(count):
-            processes[i].wait()
+            var rc = _exit_code_or_minus_one(processes[i].wait())
+            if rc != 0 and exit_code == 0:
+                exit_code = rc
+        return exit_code
 
     def run_with_reload(self) raises:
         """
@@ -145,11 +252,21 @@ struct Runner:
         var processes  = Python.list()
         self.start_workers(processes)
 
-        self.logger.info(
-            "Nova dev server on http://"
-            + self.host + ":" + String(self.port)
-            + " | Watching src/ for changes... (Ctrl+C to stop)"
-        )
+        # Same contract as production: no "online" claim until the app
+        # actually bound.  Dev mode keeps watching either way, so a
+        # broken first start is reported and then waits for a fix.
+        if self._await_ready(processes):
+            self.logger.info(
+                "Nova dev server on http://"
+                + self.host + ":" + String(self.port)
+                + " | Watching src/ for changes... (Ctrl+C to stop)"
+            )
+        else:
+            self.logger.info(
+                "Startup FAILED: " + READY_PROBE_HOST + ":"
+                + String(self.port) + " never accepted a connection."
+                + " Fix the error and save to retry."
+            )
 
         # Use a Python list as a cross-language signal box
         var signal_box = Python.list()

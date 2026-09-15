@@ -19,6 +19,8 @@ from nova.http.sse import stream_response, SseChannel, SseEvent
 from nova.llm.structured import render_response_format
 from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
+from flare.tcp import TcpStream
+from flare.tls import TlsStream
 
 from nova.llm.provider.wire import _json_escape, _str_to_bytes
 from nova.llm.provider.sse import _parse_openai_sse, ContentDeltaSseSource
@@ -220,6 +222,68 @@ struct OpenAIProvider(Movable):
         ch.close()
         return ch^
 
+    # ── public stream sources (apps may observe/forward deltas) ─────────
+
+    def _chat_url(self) raises -> String:
+        """The full ``<base_url>/chat/completions`` URL."""
+        var url = self.base_url
+        if url.endswith("/"):
+            var trimmed = String(url[byte=0:url.byte_length() - 1])
+            url = trimmed^
+        url += "/chat/completions"
+        return url^
+
+    def _chat_headers(self) raises -> HeaderMap:
+        """Request headers for the streaming POST."""
+        var hm = HeaderMap()
+        if self.api_key.byte_length() > 0:
+            hm.set("Authorization", "Bearer " + self.api_key)
+        return hm^
+
+    def stream_source_tls(
+        self, request: ChatRequest, want_usage: Bool = False
+    ) raises -> ContentDeltaSseSource[TlsStream]:
+        """An incremental content source over a TLS upstream download.
+
+        Each ``next()`` yields one ``data: {"content":...}`` SSE event as
+        the model produces it.  Public so callers can wrap the stream
+        (e.g. persist the reply at end-of-stream) and still use Nova's
+        SSE framing.  With ``want_usage`` set, the upstream usage trailer
+        is surfaced as a terminal ``data:`` frame after the last delta.
+        """
+        var body = Self.build_payload(request, self.default_model, True)
+        var dl = self._http.post_streaming(
+            self._chat_url(), body, self._chat_headers()
+        )
+        if dl.status < 200 or dl.status >= 300:
+            raise Error(
+                "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
+            )
+        return ContentDeltaSseSource[TlsStream](
+            OpenAISseSource[TlsStream](dl^), want_usage
+        )
+
+    def stream_source_clear(
+        self, request: ChatRequest, want_usage: Bool = False
+    ) raises -> ContentDeltaSseSource[TcpStream]:
+        """Cleartext twin of :meth:`stream_source_tls`.
+
+        Used when ``base_url`` is ``http://`` — Flare's
+        ``post_streaming`` is HTTPS-only, while
+        ``post_streaming_clear`` streams the same way over plaintext.
+        """
+        var body = Self.build_payload(request, self.default_model, True)
+        var dl = self._http.post_streaming_clear(
+            self._chat_url(), body, self._chat_headers()
+        )
+        if dl.status < 200 or dl.status >= 300:
+            raise Error(
+                "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
+            )
+        return ContentDeltaSseSource[TcpStream](
+            OpenAISseSource[TcpStream](dl^), want_usage
+        )
+
     def chat_to_sse_stream(self, request: ChatRequest) raises -> Response:
         """Stream the OpenAI reply as Nova SSE **as it is produced**.
 
@@ -236,11 +300,13 @@ struct OpenAIProvider(Movable):
         content (the leading role announcement, usage, the ``[DONE]``
         sentinel) are skipped.
 
-        The upstream connection is TLS HTTP/1.1 with a 60s read bound
-        (``SO_RCVTIMEO``) — a stalled model surfaces as an error instead
-        of blocking the reactor forever. Note the reactor is
-        single-threaded: while ``next()`` waits on the upstream socket,
-        other connections are not served.
+        The upstream connection uses a 60s read bound (``SO_RCVTIMEO``)
+        so a stalled model surfaces as an error instead of blocking the
+        reactor forever. Note the reactor is single-threaded: while
+        ``next()`` waits on the upstream socket, other connections are
+        not served.
+
+        HTTPS and cleartext ``http://`` bases are both supported.
 
         Args:
             request: ``ChatRequest`` (stream is forced on).
@@ -249,23 +315,12 @@ struct OpenAIProvider(Movable):
             A streaming ``Response`` (``text/event-stream``) whose body
             ends when the upstream stream does.
         """
-        var body = Self.build_payload(request, self.default_model, True)
-        var url = self.base_url
-        if url.endswith("/"):
-            var trimmed = String(url[byte=0:url.byte_length() - 1])
-            url = trimmed^
-        url += "/chat/completions"
-        var hm = HeaderMap()
-        if self.api_key.byte_length() > 0:
-            hm.set("Authorization", "Bearer " + self.api_key)
-        var dl = self._http.post_streaming(url, body, hm)
-        if dl.status < 200 or dl.status >= 300:
-            raise Error(
-                "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
-            )
-        var resp = stream_response(
-            ContentDeltaSseSource(OpenAISseSource(dl^))
-        )
+        var url = self._chat_url()
+        var resp: Response
+        if url.startswith("https://"):
+            resp = stream_response(self.stream_source_tls(request))
+        else:
+            resp = stream_response(self.stream_source_clear(request))
         resp.headers.set("Content-Type", "text/event-stream")
         resp.headers.set("Cache-Control", "no-cache")
         resp.headers.set("X-Accel-Buffering", "no")

@@ -11,6 +11,11 @@ Usage::
     # Custom config:
     var logger = LoggerMiddleware(prefix="[myapp]", log_level=LOG_LEVEL_DEBUG)
     app.add_middleware(logger.install()^)
+
+At DEBUG each request also gets a ``HDR`` line listing its headers. Those
+go through :func:`nova.security.redact.redact_header_summary` first, so
+credentials render as ``[secret, N bytes]``: turning debug logging on is
+not supposed to mean rotating every token in the system afterwards.
 """
 
 from nova.http import Response
@@ -20,6 +25,7 @@ from std.time import perf_counter_ns
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.middlewares._config import _next_id, _mw_config_store, _mw_config_get
+from nova.security.redact import redact_header_summary
 
 
 # ── Log level constants ──────────────────────────────────────────────────────
@@ -88,6 +94,13 @@ def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     var start_ns = perf_counter_ns()
 
     _stderr_line(prefix + " IN  " + method + " " + url + " from " + req.client_ip())
+
+    # At DEBUG the headers are worth having (why did auth fail?) — redacted
+    # first, because Authorization/Cookie land in exactly the same log file
+    # everything else does, and one debug session should not mean rotating
+    # every credential that went through it.
+    if log_level <= LOG_LEVEL_DEBUG:
+        _stderr_line(prefix + " HDR " + method + " " + url + " " + redact_header_summary(req.headers))
 
     var resp = pipeline.next(req^)
 

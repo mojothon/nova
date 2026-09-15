@@ -191,6 +191,7 @@ output/*
 
 # 根目录编译产物二进制(锚定根,避免误伤 src/nova/ 源码包)
 /nova
+/nova_server
 /nova.db
 /nova.db-shm
 /nova.db-wal

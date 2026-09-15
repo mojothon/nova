@@ -104,7 +104,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-64/mojo-compiler-1.0.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.5.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.0.0-release.conda
-      - conda: https://prefix.dev/mojo-force/linux-64/flare-0.2.0-hb0f4dca_0.conda
+      - conda: https://prefix.dev/mojo-force/linux-64/flare-0.2.0-hb0f4dca_2.conda
       - conda: https://prefix.dev/mojo-force/linux-64/json-0.1.1-hb0f4dca_0.conda
       - pypi: https://files.pythonhosted.org/packages/6f/de/bf1b60de3dede5c2731e6788617a512bc0ebd9693eac297ee74086f101d7/asyncpg-0.31.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
 packages:
@@ -1357,9 +1357,9 @@ packages:
   run_exports: {}
   size: 24040
   timestamp: 1785891558838
-- conda: https://prefix.dev/mojo-force/linux-64/flare-0.2.0-hb0f4dca_0.conda
-  sha256: 8f240d57591d566373f2ee5b7ace7b0a52555f391034aabfb4cba370c8291646
-  md5: 935035c3fb7408ec7b6e4ba18465bc56
+- conda: https://prefix.dev/mojo-force/linux-64/flare-0.2.0-hb0f4dca_2.conda
+  sha256: d1042ea2d4cbecfbc07adf53e3e87c72dd4192fea000fdcc50f07312e1b7dce1
+  md5: f2bea40dafba4b8742c816f06bc519e4
   depends:
   - mojo >=1.0.0
   - json >=0.1.0,<0.2
@@ -1367,17 +1367,17 @@ packages:
   - brotli
   - openssl >=3,<4
   - libgcc >=16
+  - libzlib >=1.3.2,<2.0a0
   - libbrotlicommon >=1.2.0,<1.3.0a0
   - libbrotlienc >=1.2.0,<1.3.0a0
   - libbrotlidec >=1.2.0,<1.3.0a0
-  - libzlib >=1.3.2,<2.0a0
   - openssl >=3.6.4,<4.0a0
   constrains:
   - __glibc >=2.17
   license: MIT
   run_exports: {}
-  size: 8972312
-  timestamp: 1788776890842
+  size: 9090712
+  timestamp: 1789433964489
 - conda: https://prefix.dev/mojo-force/linux-64/json-0.1.1-hb0f4dca_0.conda
   sha256: c077c0100eecd63c6d5d659bce439f7c8c34375648a664613d8d743792be495e
   md5: 9d0741371f4a8dbef8b35344796be542

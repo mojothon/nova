@@ -1,0 +1,374 @@
+"""RFC 9457 problem details — document shape and opt-in adoption.
+
+Two things get tested here. The first is the document itself: every
+body this module emits has to survive a **real parser** (``loads``),
+because a hand-built JSON object that merely *looks* right in a
+substring assertion is exactly the bug class this replaces.
+
+The second is the adoption contract. Nova is past 1.0.0, so the default
+error shape is not allowed to change under people: without
+``ProblemDetailsMiddleware`` installed the old bodies stay exactly as
+they were, and with it every error — including ones from handlers that
+still build bodies by hand — comes out as problem+json.
+"""
+
+from std.collections import List
+
+from json import loads
+
+from nova.app import Nova
+from nova.core.exception import http_exception
+from nova.core.request import NovaRequest
+from nova.http import Response
+from nova.http.problem import (
+    PROBLEM_CONTENT_TYPE,
+    ProblemDetail,
+    problem,
+    problem_from_body,
+    title_for_status,
+    validation_problem,
+)
+from nova.http.responses import text
+from nova.middlewares.problem import ProblemDetailsMiddleware
+from nova.middlewares.recovery import RecoveryMiddleware
+from nova.testing import TestClient, body_text
+from nova.testing.check import check
+
+
+# ── Document shape ───────────────────────────────────────────────
+
+
+def case_document_parses_and_carries_every_member() raises:
+    """The five standard members, verified by a real parser."""
+    var p = problem(404, "no such thing", "/nope")
+    var doc = p.to_json()
+    var parsed = loads(doc)
+    check(parsed.is_object(), "a problem is a JSON object")
+    check(parsed["type"].string_value() == "about:blank", "type defaults to about:blank")
+    check(parsed["title"].string_value() == "Not Found", "title comes from the status")
+    check(parsed["status"].int_value() == 404, "status is present")
+    check(parsed["detail"].string_value() == "no such thing", "detail is present")
+    check(parsed["instance"].string_value() == "/nope", "instance is present")
+
+
+def case_optional_members_are_omitted_when_empty() raises:
+    """A problem must not carry empty strings — clients render them."""
+    var doc = problem(500).to_json()
+    check(doc.find("detail") < 0, "no detail member when there is no detail")
+    check(doc.find("instance") < 0, "no instance member when there is no instance")
+    check(loads(doc).is_object(), "the shorter document still parses")
+
+
+def case_response_carries_the_media_type() raises:
+    """Content type and status come along for free."""
+    var resp = problem(503, "try later", "/queue").to_response()
+    check(resp.status == 503, "status is preserved")
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "content type is application/problem+json",
+    )
+    check(
+        String(resp.headers.get("Content-Length")).find("0") != 0,
+        "Content-Length is not zero",
+    )
+    check(loads(body_text(resp)).is_object(), "the response body parses")
+
+
+def case_titles_come_from_the_status() raises:
+    """The title table covers the statuses Nova actually returns."""
+    check(title_for_status(400) == "Bad Request", "400")
+    check(title_for_status(401) == "Unauthorized", "401")
+    check(title_for_status(403) == "Forbidden", "403")
+    check(title_for_status(404) == "Not Found", "404")
+    check(title_for_status(405) == "Method Not Allowed", "405")
+    check(title_for_status(422) == "Unprocessable Content", "422")
+    check(title_for_status(429) == "Too Many Requests", "429")
+    check(title_for_status(500) == "Internal Server Error", "500")
+    check(title_for_status(503) == "Service Unavailable", "503")
+    check(title_for_status(599) == "Error", "an unknown status still gets a title")
+
+
+def case_extension_members_stay_typed() raises:
+    """Arrays stay arrays — not flattened into a string."""
+    var errors = List[String]()
+    errors.append("email is required")
+    errors.append("age must be > 0")
+    var doc = validation_problem(errors, "/signup").to_json()
+    var parsed = loads(doc)
+    check(parsed["errors"].is_array(), "errors is a JSON array, not a string")
+    check(parsed["status"].int_value() == 422, "validation is 422")
+    check(parsed["title"].string_value() == "Unprocessable Content", "title is 422's")
+
+
+# ── Converting the bodies Nova already writes ────────────────────
+
+
+def case_legacy_shapes_are_recognised() raises:
+    """``detail``, then ``error``, then ``message``."""
+    var p = problem_from_body(404, '{"status":404,"detail":"no route"}')
+    check(loads(p.to_json())["detail"].string_value() == "no route", "detail is picked up")
+    var e = problem_from_body(500, '{"error":"boom"}')
+    check(loads(e.to_json())["detail"].string_value() == "boom", "error is picked up")
+    var m = problem_from_body(400, '{"message":"bad input"}')
+    check(loads(m.to_json())["detail"].string_value() == "bad input", "message is picked up")
+
+
+def case_existing_escapes_are_not_escaped_again() raises:
+    """A value carried across from JSON is copied as JSON.
+
+    Re-escaping it is the classic double-escape: ``\\"`` in the source
+    becomes ``\\\\\\"`` in the output, and the client sees a backslash
+    the server never sent.
+    """
+    var p = problem_from_body(404, '{"detail":"no \\"such\\" user"}')
+    var parsed = loads(p.to_json())
+    check(
+        parsed["detail"].string_value() == 'no "such" user',
+        "the value arrives exactly as written",
+    )
+
+
+def case_validation_arrays_become_extension_members() raises:
+    """``{"detail": [...]}`` keeps the array instead of summarising it."""
+    var p = problem_from_body(422, '{"detail":["email is required","age must be > 0"]}')
+    var parsed = loads(p.to_json())
+    check(parsed["errors"].is_array(), "the array survives as an extension member")
+
+
+def case_non_json_bodies_become_plain_detail() raises:
+    """An HTML or plain-text error still becomes a useful problem."""
+    var p = problem_from_body(404, "Not Found", "/x")
+    var parsed = loads(p.to_json())
+    check(parsed["detail"].string_value() == "Not Found", "plain text becomes detail")
+    check(parsed["title"].string_value() == "Not Found", "title still comes from status")
+
+
+def case_oversized_bodies_are_trimmed() raises:
+    """A huge body must not be copied into the response verbatim."""
+    var big = String("x")
+    for _ in range(12):
+        big = String(big) + String(big)
+    var p = problem_from_body(500, big)
+    var parsed = loads(p.to_json())
+    check(
+        parsed["detail"].string_value().byte_length() <= 210,
+        "detail is trimmed",
+    )
+
+
+# ── Opt-in middleware ────────────────────────────────────────────
+
+
+def _ok(req: NovaRequest) raises -> Response:
+    return text("ok")
+
+
+def _boom(req: NovaRequest) raises -> Response:
+    raise Error("kaboom")
+
+
+def _legacy_400(req: NovaRequest) raises -> Response:
+    """A handler that still builds its error body by hand."""
+    var body = List[UInt8]()
+    for b in String('{"error":"bad input"}').as_bytes():
+        body.append(b)
+    var resp = Response(status=400, body=body^)
+    resp.headers.set("Content-Type", "application/json")
+    return resp^
+
+
+def _retry_after(req: NovaRequest) raises -> Response:
+    var body = List[UInt8]()
+    for b in String("too fast").as_bytes():
+        body.append(b)
+    var resp = Response(status=429, body=body^)
+    resp.headers.set("Content-Type", "text/plain")
+    resp.headers.set("Retry-After", "30")
+    return resp^
+
+
+def _already_problem(req: NovaRequest) raises -> Response:
+    return problem(409, "already exists", "/dup").to_response()
+
+
+def _app_with_problems(include_instance: Bool = True) raises -> Nova:
+    var app = Nova()
+    app.get("/ok", _ok)
+    app.get("/boom", _boom)
+    app.get("/legacy", _legacy_400)
+    app.get("/retry", _retry_after)
+    app.get("/dup", _already_problem)
+    var problems = ProblemDetailsMiddleware(include_instance)
+    app.add_middleware(problems.install())
+    var recovery = RecoveryMiddleware()
+    app.add_middleware(recovery.install())
+    return app^
+
+
+def case_middleware_rewrites_the_404() raises:
+    """An unmatched route comes back as a problem document."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/nope")
+    check(resp.status == 404, "status is preserved")
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "content type is problem+json",
+    )
+    var parsed = loads(body_text(resp))
+    check(parsed["title"].string_value() == "Not Found", "title is Not Found")
+    check(parsed["instance"].string_value() == "/nope", "instance is the path")
+
+
+def case_middleware_leaves_success_alone() raises:
+    """Only errors are rewritten — 200 keeps its own content type."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/ok")
+    check(resp.status == 200, "status is 200")
+    check(body_text(resp) == "ok", "body is unchanged")
+    check(
+        String(resp.headers.get("Content-Type")).find("problem") < 0,
+        "content type is not problem+json",
+    )
+
+
+def case_middleware_rewrites_a_recovery_500() raises:
+    """Installed outside recovery, it catches the 500 recovery makes."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/boom")
+    check(resp.status == 500, "status is 500")
+    var parsed = loads(body_text(resp))
+    check(
+        parsed["title"].string_value() == "Internal Server Error",
+        "title is Internal Server Error",
+    )
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "content type is problem+json",
+    )
+
+
+def case_middleware_rewrites_hand_written_bodies() raises:
+    """Handlers that never heard of RFC 9457 still get normalised."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/legacy")
+    check(resp.status == 400, "status is preserved")
+    var parsed = loads(body_text(resp))
+    check(parsed["title"].string_value() == "Bad Request", "title comes from the status")
+    check(
+        parsed["detail"].string_value() == "bad input",
+        "the hand-written message survives",
+    )
+
+
+def case_middleware_is_idempotent() raises:
+    """A response that is already a problem document is left alone."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/dup")
+    check(resp.status == 409, "status is preserved")
+    var parsed = loads(body_text(resp))
+    check(parsed["detail"].string_value() == "already exists", "detail is untouched")
+
+
+def case_useful_headers_survive() raises:
+    """``Retry-After`` carries meaning a problem document cannot.
+
+    Dropping it would turn a polite 429 into one the client cannot act
+    on.
+    """
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/retry")
+    check(resp.status == 429, "status is preserved")
+    check(String(resp.headers.get("Retry-After")) == "30", "Retry-After survives")
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "but the body is still a problem document",
+    )
+
+
+def case_instance_can_be_switched_off() raises:
+    """Paths can carry ids and tokens; make that opt-out-able."""
+    var app = _app_with_problems(False)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/nope")
+    check(
+        body_text(resp).find("instance") < 0,
+        "no instance member when include_instance is off",
+    )
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "still a problem document",
+    )
+
+
+def case_default_shape_is_unchanged_without_it() raises:
+    """The 1.0 promise: no middleware, no behaviour change.
+
+    This is the case that would fail if someone made problem+json the
+    default in a minor release.
+    """
+    var app = Nova()
+    app.get("/ok", _ok)
+    app.get("/legacy", _legacy_400)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/legacy")
+    check(resp.status == 400, "status is unchanged")
+    check(
+        String(resp.headers.get("Content-Type")).find("problem") < 0,
+        "an unadopted app keeps its own content type",
+    )
+    check(body_text(resp) == '{"error":"bad input"}', "and its own body")
+
+
+def _raise_400(req: NovaRequest) raises -> Response:
+    var err = http_exception(400, "bad\rinput\twith control")
+    raise err
+
+
+def case_control_characters_stay_valid_json() raises:
+    """A detail with a control byte used to produce non-JSON.
+
+    The built-in formatter escaped only ``"``, backslash, newline and
+    ``\t``; a carriage return went out raw, and raw control bytes
+    below 0x20 are not legal inside a JSON string.
+    """
+    var app = Nova()
+    app.get("/bad", _raise_400)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/bad")
+    check(resp.status == 400, "status is 400")
+    var parsed = loads(body_text(resp))
+    check(
+        parsed["detail"].string_value() == "bad\rinput\twith control",
+        "the detail survives a real parser",
+    )
+
+
+def main() raises:
+    """Run every problem-details case."""
+    print("[nova.http] problem details (RFC 9457)")
+    case_document_parses_and_carries_every_member()
+    case_optional_members_are_omitted_when_empty()
+    case_response_carries_the_media_type()
+    case_titles_come_from_the_status()
+    case_extension_members_stay_typed()
+    case_legacy_shapes_are_recognised()
+    case_existing_escapes_are_not_escaped_again()
+    case_validation_arrays_become_extension_members()
+    case_non_json_bodies_become_plain_detail()
+    case_oversized_bodies_are_trimmed()
+    case_middleware_rewrites_the_404()
+    case_middleware_leaves_success_alone()
+    case_middleware_rewrites_a_recovery_500()
+    case_middleware_rewrites_hand_written_bodies()
+    case_middleware_is_idempotent()
+    case_useful_headers_survive()
+    case_instance_can_be_switched_off()
+    case_default_shape_is_unchanged_without_it()
+    case_control_characters_stay_valid_json()
+    print("PASS: problem details")

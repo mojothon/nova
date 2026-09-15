@@ -25,6 +25,13 @@ from nova.security import (
   Verifies native and legacy ``$2b$`` formats.
 * ``CsrfMiddleware`` — Double-submit cookie CSRF protection.
 * ``SecurityHeadersMiddleware`` — Helmet-style security response headers.
+
+* :func:`redact_value(value) -> String` — render secrets as
+  ``[secret, N bytes]`` so logs keep the shape but not the credential.
+* :func:`redact_headers(headers)` / :func:`redact_headers_in_place(headers)` —
+  mask credential-bearing entries of a ``HeaderMap``.
+* :func:`redact_wire(raw_bytes) -> String` — same, over raw HTTP bytes
+  (the shape you paste from a transport trace).
 """
 
 from nova.security.jwt import jwt_create, jwt_verify
@@ -34,4 +41,14 @@ from nova.security.csrf import (
 )
 from nova.security.headers import (
     SecurityHeadersMiddleware, SecurityHeadersConfig,
+)
+from nova.security.redact import (
+    is_sensitive_header,
+    redact_value,
+    redact_header_value,
+    redact_headers,
+    redact_headers_in_place,
+    redact_header_summary,
+    redact_wire,
+    sensitive_header_names,
 )

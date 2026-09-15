@@ -29,6 +29,52 @@ def get_user(req: NovaRequest) raises -> Response:
 
 非 HTTP 异常统一回退为 500，原始异常消息作为 detail。
 
+## RFC 9457 problem+json（可选）
+
+上面这个 `{"status": N, "detail": "..."}` 是 Nova 的默认形状，**1.0 之后不会改变**。想统一成
+[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) 的 `application/problem+json`，挂一个中间件即可——
+它会把**所有** 4xx/5xx 响应（含 handler 手写的 `{"error": ...}`）在出站前重写：
+
+```mojo
+from nova.middlewares.problem import ProblemDetailsMiddleware
+
+var problems = ProblemDetailsMiddleware()
+app.add_middleware(problems.install())   # 必须装在 Recovery 之外（即更早 add）
+var recovery = RecoveryMiddleware()
+app.add_middleware(recovery.install())
+```
+
+重写后的响应：
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "No route matches GET /nope",
+  "instance": "/nope"
+}
+```
+
+- `title` 来自状态码（人读，不含内部细节）；`instance` 默认是请求路径；
+  路径可能带 id/token 时可用 `ProblemDetailsMiddleware(False)` 关掉。
+- 已是 `problem+json` 的响应原样放行（幂等）；
+  `Retry-After` / `WWW-Authenticate` / `Allow` / `Vary` 会被保留——丢了它们，429 就变成了没法行动的 429。
+- 原 body 若是 JSON，其 `detail` / `error` / `message` 会被**按 JSON 原样搬运**（不会二次转义）；
+  422 的 `{"detail":[...]}` 会转成 `errors` 数组成员。
+
+想自己产出 problem 文档（而不是事后重写）：
+
+```mojo
+from nova.http.problem import problem, validation_problem
+
+return problem(409, "already exists", "/users/1").to_response()
+
+var errors = List[String]()
+errors.append("email is required")
+return validation_problem(errors, "/signup").to_response()
+```
+
 ## 注册自定义异常处理器
 
 ```mojo

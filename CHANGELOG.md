@@ -12,6 +12,57 @@
 
 ## [Unreleased]
 
+### Added
+
+- **统一 JSON 转义模块 `nova.core.json_escape`**：移植 gld-json 的 `scan_plain_string` 思路——先 SIMD（32 字节/次）扫出第一个需要转义的字节，再把前面的整段原样拷走，字符串里没有特殊字符时只有「一次扫描 + 一次拷贝」，没有逐字节分支。对外 `scan_plain_string` / `scan_plain_bytes` / `needs_escape` / `json_escape` / `json_escape_bytes`（后者对**原始字节**做 UTF-8 走查，非法序列 → U+FFFD，覆盖代理对/过长编码/超 U+10FFFF）。**已收编此前散落的四份实现**：`recovery._escape_json`、`security.jwt._json_escape`、`llm.provider.wire._json_escape`、`core.exception._default_error_response`。其中前两份按字节 `chr(b)` 重建字符串，会把 `café` 变成 `cafÃ©`（JWT 的 `sub`/`email` 声明**签名的是一个值、token 里装的却是另一个值**）；第四份只转义引号/反斜杠/换行/制表符，detail 里带回车时直接产出**非法 JSON**。回归由 `tests/test_json_escape.mojo`（19 例）守住：非 ASCII 逐字节精确、`json.loads` 真实解析往返、跨 SIMD 窗口、三处调用点必须给出同一结果。
+
+- **RFC 9457 `application/problem+json`（`nova.http.problem` + `ProblemDetailsMiddleware`）**：`ProblemDetail` 结构体（type/title/status/detail/instance + 扩展成员，**扩展成员按已渲染 JSON 存放**，数组不会被压成字符串）、`problem()` / `validation_problem()` / `problem_from_body()` / `title_for_status()`。`ProblemDetailsMiddleware` **可选启用**，装在出站层把 4xx/5xx 统一重写为 problem 文档：原 body 是 JSON 时 `detail`/`error`/`message` **按 JSON 原样搬运**（不二次转义），422 的 `{"detail":[...]}` 转成 `errors` 数组成员，`Retry-After`/`WWW-Authenticate`/`Allow`/`Vary` 保留，已是 problem+json 的响应原样放行（幂等），`include_instance=False` 可关掉 `instance`（路径可能带 id/token）。**默认错误形状不变**——1.0 之后行为不可在 MINOR 里改，`tests/test_problem_details.mojo` 有一例专门钉住「不装中间件时旧形状必须原样」。
+
+- **README「诚实的局限性」一节**：按 bellows 的做法逐条列出**已验证**（命令可复现 + 数字）、**未验证**（只有 Linux、只有单机 wrk、无第三方安全审计、PG/MySQL 仅 docker 冒烟、LLM 仅 OpenAI/Anthropic、H3 未做互通）、**已知缺口**（默认路径仍有 Python interop、多 worker 无共享内存状态、无 `url_for`、静态文件无 Range、错误体未统一、内容协商不完整、出站客户端无 `Timeout`/`Retry`/`Auth` 抽象、WS 无服务端心跳、SSE 无事件日志、**Mojo 1.0.0 的 `assert`/`debug_assert` 被编译成空操作故 Nova 一律用 `nova.testing.check`**）与**不适合的场景**（WSGI/ASGI 生态、Windows、纯 Python 团队）。
+
+- **传输层测试客户端 `nova.testing.transport.TransportClient`**：把测试接缝从「应用层合成 `Request` 直接调 handler」下移到**套接字**——`from_app()` 用与生产相同的 `handler_from_app()` 组合 fork 出真实 reactor 子进程，之后每个请求都是手写的 HTTP/1.1 字节写进真实 loopback 连接，再按 `Content-Length`/chunked 把状态、头、体解析回 `WireResponse`。应用边界以下的东西（报文分帧、头解析、keep-alive、idle/write 超时、背压）这才真正被测到——`TestClient` 对这些一行都执行不到。配套：`WireRequest` / `WireResponse` / `parse_response` / `read_response_bytes`。用法见 `docs/testing.md`。
+
+- **`event_hooks`**：`TransportClient.on_request(RequestEventHook(fn))` / `on_response(ResponseEventHook(fn))`，分别在**序列化之前**与**解析之后**接管再交还请求/响应（沿用 Nova 既有的 hook 约定，因此钩子也能改写请求，例如补 token、盖 trace id）。钩子无法捕获外部变量，所以客户端自带 `request_log`（`"GET /path"`）与 `response_log`（状态码序列）供断言读取。每次交互都带套接字级 `timeout_ms`，卡住的路由会**失败**而不是挂住 CI。
+
+- **凭据脱敏 `nova.security.redact`**：`is_sensitive_header` / `redact_value` / `redact_header_value` / `redact_headers` / `redact_headers_in_place` / `redact_header_summary` / `redact_wire`。`Authorization`、`Cookie`、`Set-Cookie`、`X-Api-Key`、`X-CSRF-Token` 等（大小写与空格不敏感）一律打印为 `[secret, N bytes]`（N = 字节长度，保留"确实发了凭据 / 有多长"的信息但不泄露内容）；其余头原样放行。`redact_header_summary` 服务中间件的 `Dict` 视图（单行日志），`redact_wire` 服务原始字节（粘贴件式 trace，宁可多遮：body 里长得像凭据头的行也一并遮掉）。**已接入 observability**：`LoggerMiddleware` 的 DEBUG `HDR` 行走 `redact_header_summary`，`TransportClient(trace=True)` 的报文打印走 `redact_wire`。
+
+- **Cookie jar 抽出为 `nova.testing.cookies.TestCookieJar`**：`TestClient` 与 `TransportClient` 共用同一份实现（含"多条 `Set-Cookie` 全部吸收"、`Max-Age=0` 删除语义），`TestClient` 的公开方法不变，新增 `cookie_header()`。此前只有 `Set-Cookie` 的第一条会被吸收。
+
+- **`nova serve --doctor` 部署前预检**（`src/nova/cli/doctor.mojo`）：一次调用输出一份 JSON 报告（`platform` / `interpreter` / `app` / `topology` / `checks[]` / `summary`），`checks[]` 每项都带 `detail` 与 `fix`，覆盖 entry-file、app-declared、app-served、routes-registered、interpreter、interpreter-version、libpython、link-path、pixi-env、compiler、port-range、port-free、host-exposure、workers、reuse-port、graceful-shutdown、offload-pool。**不 bind**（端口只用一次出向 `connect()` 探测）、**不 fork**（连 shell 都不起）、**不二次 import**（应用从不被编译或执行，入口只当文本读，`app.imported` 恒为 `false`）。退出码与真实启动一致：`0` = 所有阻塞项通过，`1` = 至少一项会让 `nova serve` 停下；`warn` 不影响退出码。
+
+- **`nova serve` 子命令**（与 `nova run` 等价），以及 `run_cli()` / `parse_and_run()` 现在返回进程退出码，CLI 可执行文件经 `std.sys.exit` 透传，因此 `nova serve --doctor` 可以直接用作部署门禁。
+
+- **内容协商与条件请求原语 `nova.http.negotiation`**：纯函数、纯 Mojo（无 Python interop），把五种同构的「客户端给出一组可选项、服务端挑一个、谁都不合适就说明白」的判断实现一次——`Accept`（`media_quality` / `best_media_match`，**特异性优先于更高的 q**：`text/*;q=0.5` 胜过 `*/*;q=1.0`）、`Accept-Encoding`（`select_encoding`，`gzip;q=0, *` 不会「用通配符复活」被显式否决的编码）、`Accept-Language`（`best_language_match`，RFC 4647 基本过滤：`de` 匹配 `de-DE`，反之不成立）、`If-None-Match`（`parse_etag_list` / `etag_matches`，弱比较、去 `W/` 与引号、`*` 匹配任意表示、`content_etag` 强校验器）、`Range`（`parse_range` / `RangeResult` / `content_range_value` / `unsatisfied_range_value`，含 `bytes=100-` 与后缀式 `bytes=-100`，**越界或 `N > M` 是不可满足而非「返回截断的 200」**，多区间与非字节单位按 RFC 许可整体忽略）。q 值统一按**千分数整数**比较（`q=0.5` → `500`）而非浮点：两个看起来相等的偏好不该因二进制舍入分胜负。模块 docstring 写明了两处有意的 RFC 偏离（编码协商永不失败请求，因为 Nova 总能发 identity；多区间拒绝假装支持）。
+
+- **`StaticFiles` 支持条件请求与字节范围**：每个响应都带 `ETag` 与 `Accept-Ranges: bytes`；`If-None-Match` 命中返回 `304`（含 `*`）且不传 body；单区间 `Range` 返回 `206` + `Content-Range: bytes start-end/size`；越界返回 `416` + `Content-Range: bytes */size`。**判定顺序是 range 先于 validator**——命中 `If-None-Match` 但 range 越界时给 `416` 而不是 `304`（信息量更大，客户端缓存副本与这个问题无关）。两处诚实说明已写进代码注释与 `docs/static-files.md`：validator 是**内容哈希**（FNV-1a/64）而非常见的 `size-mtime`，因为 Mojo 1.0 的 `std.os.path` 没有 `stat`/`mtime`（也因此 304 仍会读一次文件）；`Range` 是「读完再切片」，因为 Mojo 1.0 无可移植 seek——行为正确，内存非最优。
+
+- **`negotiate()` 去 Python 化**：`nova.http.responses.negotiate` 原先每请求用三次 `Python.evaluate` 构造 lambda 来拆 `Accept`（`py_strip`/`py_split_media`/`py_parse_q` 三个闭包 + `float` 比较），现改为调用 `nova.http.negotiation.parse_accept_list`，只保留「哪个 media 对应三种内建表示」的策略部分。**行为不变**：空头 / `*/*` → `application/json`，q 值决定胜负，同 q 时按客户端书写顺序取第一个（`tests/test_negotiation.mojo` 原样通过）；新增的正确性：`q=0` 视为否决，三种全被否决时退回默认 `application/json` 而非返回第一个被拒的类型。
+
+### Added
+
+- **慢端点隔离之并发闸门（背压，`nova.core.backpressure.ConcurrencyGate`）**：`Nova.get/post/put/delete/patch/options/head` 与 `Router.add_route` 新增可选 `max_concurrent` 参数（默认 0 = 不限制，行为与之前完全一致）。在飞请求达到上限时后续请求直接返回 `503` + `Retry-After: 1`，不再排队——一个 60 ms 的端点最多占用 N 个槽位而不是占满整个 reactor。闸门在 handler 抛异常时同样释放槽位（不会出现「一个 500 把路由永久降到 limit-1」）。注意：单线程 reactor 上请求本就不重叠，因此闸门只在 handler 真并行的场景（卸载车道）触发；多 Worker 下每进程独立计数。
+
+- **慢端点隔离之卸载车道（raw route，`app.raw_get` / `app.raw_post` / `app.raw_route`）**：注册为 raw 的路由按 `METHOD /path` 精确匹配，不构造 `NovaRequest`、不跑中间件/hooks/DI，整条路径纯 Mojo，因此可安全地在 worker pthread 上执行（`NovaAppHandler.wants_offload` 只对显式注册且 `offload=True` 的 raw 路由返回 True，其余一切照旧）。配套 `Nova.set_offload(threads, capacity)`；依赖 flare ≥ 0.2.0 build 2 的 `OffloadHandler` / `HttpServer.serve_offload`（已在 `nova.http` 再导出，勿直接 import `flare.http`）。实测单进程下快路径 p99 从 **360.51 ms 降到 5.50 ms**（约 65×，方法与数据见 `docs/benchmarks.md`）。约束与用法见新增 `docs/slow-endpoints.md`。
+
+- **`Nova.build_handler()`**：把 `run()` 内部的 handler 构造暴露出来，`TestClient` 之外的传输层测试（fork 真实服务 + socket 驱动）可复用它；`run()` 改为调用它（行为不变）。
+
+- **`nova.testing.fork_server` / `fork_offload_server` / `kill_forked_server`**：再导出 flare 的 fork 助手，测「handler 跑在哪个线程」这类问题不必再直接 import `flare.testing`。
+
+- **混合慢/快端点基准**：`scripts/bench_slowlane.mojo`（`/slow` 60 ms + `/fast` 双 raw 路由服务，支持 `--offload` / `BENCH_OFFLOAD=1` 与 `--workers N`）+ `scripts/bench_slowlane.sh`（两路 wrk 同时压，分别统计慢/快两侧吞吐与 p99）。
+
+### Changed
+
+- **ready 日志行改到应用 import 成功之后打印**。`nova serve` 现在会探端口直到应用真的 accept（默认 10s 超时），期间 worker 若已退出则报 `Startup FAILED: … never accepted a connection (worker exit code: N)` 并不打印 "Nova is running"；`--reload` 模式同规则。在此之前这句正文会在应用尚未绑定时就谎报在线。
+- **`nova serve` 退出码透传**：构建失败返回 `1`；正常运行期间 worker 的非零退出码原样返回，不再一律 `0`。
+- **`--host` / `--port` 现在真的传给应用**：launcher 通过 `NOVA_HOST` / `NOVA_PORT` 环境变量下发给子进程，`src/main.mojo` 与 `nova create` 生成的入口模板均已读取（此前 `__host`/`--port` 被解析后丢弃，应用仍绑死 `127.0.0.1:8080`）。
+- **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
+
+### Fixed
+
+- **文档里的 `StaticFiles` 与 `negotiate_response` 签名是错的**：`docs/static-files.md` 与 `docs/responses.md` 写的是 `StaticFiles(dir=…, cache_control="max-age=3600")`，实际构造参数是 `(base_dir, cache_seconds=0, index="index.html")`（`cache_seconds` 是 **Int 秒数**，不是 Cache-Control 字符串），照文档抄无法编译；`docs/responses.md` 里 `negotiate_response(html, json, accept)` 的实参顺序也是反的（真实签名是 `(accept_header, json_data, html_data=…, text_data=…, status=200)`）。三处示例已改正，并按新增能力补了「条件请求」「字节范围」与协商语义表。
+
+- **`nova create` 生成的项目此前无法编译**（模板从未被编译过）：① 导入了 nova 并不存在的 `HTTPMethod`；② 路由 handler 是无参闭包，不符合 `Nova.get` 要求的 `def(NovaRequest) raises thin -> Response`；③ `%NAME%` 占位符在 `src/main.mojo` 里从未被替换；④ 生成的 `src/__init__.mojo` 会让 `-I src` 下的兄弟包（`app.*`）**无法解析**。现已全部修好：脚手架产物可编译、可服务（实测 `/` 返回 `{"message": "Welcome to <name>!"}`、绑定 `NOVA_PORT`），模板 docstring 也不再触发大小写告警。测试随之加严：`tests/test_cli_unit.mojo` 除目录树外还断言入口的内容不变量（占位符已替换、无过期导入、handler 签名匹配、读 launcher 下发的 `NOVA_PORT`、include 根无 `__init__.mojo`）。
+
 ## [1.0.0] - 2026-09-07 — 首个稳定版本：0.x 阶段收口 + API 冻结（Mojo 生态首个成熟服务端 Web 框架稳定版）
 
 本版本为 0.x 阶段收口：2026-09-07 拍板的「1.0 前最大项」全部落地——GraphQL DataLoader 两阶段批执行与 subscription（SSE 轮询流）、OpenAPI 生成器补全（servers 可配 / 多 security scheme / 嵌套 struct `$ref` / 自动托管 `/docs`）、DevTools HTML 面板、gRPC 生态边界回吸（`nova.grpc`）、异步 ORM 统一 API 三后端（PG/SQLite/MySQL）、flare 0.2 事件驱动 WS hub 与纯 Mojo 房间（`nova.ws`）。两处计划内破坏性变更随本版收口（见下），此后 API 冻结、仅 MAJOR 破坏。

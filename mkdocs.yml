@@ -84,6 +84,7 @@ nav:
     - 架构设计: architecture.md
     - 多 Worker 模型: worker.md
   - 性能基准: benchmarks.md
+  - 慢端点隔离: slow-endpoints.md
   - 版本记录: version.md
   - 支持政策与维护承诺: support.md
   - 迁移指南: migration-guide.md

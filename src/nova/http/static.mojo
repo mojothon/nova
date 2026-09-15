@@ -17,12 +17,34 @@ Features:
 * ``Cache-Control`` header support (default: ``public, max-age=0``).
 * Optional ``index`` file serving (e.g. ``index.html`` for ``/``).
 * Path traversal protection (``..`` segments rejected → 403).
+* Conditional requests: every response carries an ``ETag`` and honours
+  ``If-None-Match`` with ``304 Not Modified``.
+* Single-range requests: ``206 Partial Content`` + ``Content-Range``,
+  ``416`` when the range cannot be satisfied.
+
+Two honesty notes about this implementation:
+
+* The validator is a **content hash** (:func:`nova.http.negotiation.content_etag`),
+  not the usual size+mtime, because Mojo 1.0's ``std.os.path`` has no
+  ``stat``. It therefore costs one hash pass over bytes already in
+  memory, and a ``304`` still reads the file once.
+* A ``Range`` request reads the whole file and slices it, because there
+  is no portable seek in Mojo 1.0 either. Correct, not memory-optimal —
+  which matches what :meth:`serve` already did for every request.
 """
 
 from std.collections import List
 from std.os import path
 
 from flare.http import Response
+
+from nova.http.negotiation import (
+    content_etag,
+    content_range_value,
+    etag_matches,
+    parse_range,
+    unsatisfied_range_value,
+)
 
 
 # ── MIME type registry ──────────────────────────────────────────────
@@ -218,17 +240,27 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         self.cache_seconds = cache_seconds
         self.index = index
 
-    def serve(self, url_path: String) raises -> Response:
+    def serve(
+        self,
+        url_path: String,
+        if_none_match: String = "",
+        range_header: String = "",
+    ) raises -> Response:
         """Read and serve the file at ``url_path`` relative to ``base_dir``.
 
         Args:
             url_path: URL path relative to the mount prefix
                       (e.g. ``"/logo.png"``).
+            if_none_match: Raw ``If-None-Match`` header, answered with
+                ``304`` when it matches the file's ETag.
+            range_header: Raw ``Range`` header, answered with ``206``
+                (or ``416`` — see below) when it asks for a byte range.
 
         Returns:
             ``Response`` with the file contents and correct ``Content-Type``.
             Returns 403 for unsafe paths, 404 for missing files / directories
-            without an index file.
+            without an index file, 304 for an unchanged validator, 416 for a
+            syntactically valid range that lies past EOF.
         """
         # Strip leading slash for fs path
         var rel = url_path
@@ -248,34 +280,87 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
             if self.index.byte_length() > 0:
                 var idx_path = _native_path_join(fs_path, self.index)
                 if _native_file_exists(idx_path):
-                    return self._serve_file(idx_path^)
+                    return self._serve_file(idx_path^, if_none_match, range_header)
             return Response(status=404, reason="Not Found")
 
         if not _native_file_exists(fs_path):
             return Response(status=404, reason="Not Found")
 
-        return self._serve_file(fs_path^)
+        return self._serve_file(fs_path^, if_none_match, range_header)
 
-    def _serve_file(self, fs_path: String) raises -> Response:
-        """Read ``fs_path`` from disk and build a Response."""
+    def _serve_file(
+        self,
+        fs_path: String,
+        if_none_match: String = "",
+        range_header: String = "",
+    ) raises -> Response:
+        """Read ``fs_path`` from disk and build a Response.
+
+        Order matters: a range is resolved *before* the validator, so an
+        unsatisfiable range answers 416 even when ``If-None-Match`` would
+        have matched (RFC 9110 §15.3.7 — the 416 is the more informative
+        answer, and the client's cached copy is irrelevant to it).
+        """
         var body = _native_read_file(fs_path)
+        var size = len(body)
+        var etag = content_etag(body)
+        var wanted = parse_range(range_header, size)
+
+        if wanted.present and not wanted.satisfiable:
+            var unsatisfied = Response(status=416, reason="Range Not Satisfiable")
+            unsatisfied.headers.set("Content-Type", "text/plain; charset=utf-8")
+            unsatisfied.headers.set("Accept-Ranges", "bytes")
+            unsatisfied.headers.set("ETag", etag)
+            unsatisfied.headers.set(
+                "Content-Range", unsatisfied_range_value(size)
+            )
+            unsatisfied.headers.set("Content-Length", "0")
+            return unsatisfied^
 
         # Determine MIME type from extension
         var ext = _path_ext(fs_path)
         var mime = _mime_type(ext)
+        var cache_control = self._cache_control()
+
+        # Unchanged and no range requested → 304, no body.
+        if not wanted.present and etag_matches(if_none_match, etag):
+            var fresh = Response(status=304, reason="Not Modified")
+            fresh.headers.set("Content-Type", mime)
+            fresh.headers.set("Cache-Control", cache_control)
+            fresh.headers.set("Accept-Ranges", "bytes")
+            fresh.headers.set("ETag", etag)
+            return fresh^
+
+        if wanted.present:
+            var sliced = List[UInt8]()
+            sliced.resize(wanted.length(), UInt8(0))
+            for i in range(wanted.length()):
+                sliced[i] = body[wanted.start + i]
+
+            var partial = Response(status=206, reason="Partial Content")
+            partial.headers.set("Content-Type", mime)
+            partial.headers.set("Cache-Control", cache_control)
+            partial.headers.set("Accept-Ranges", "bytes")
+            partial.headers.set("ETag", etag)
+            partial.headers.set(
+                "Content-Range",
+                content_range_value(wanted.start, wanted.end, size),
+            )
+            partial.headers.set("Content-Length", String(len(sliced)))
+            partial.body = sliced^
+            return partial^
 
         var resp = Response(status=200, reason="OK")
         resp.headers.set("Content-Type", mime)
-        resp.headers.set("Content-Length", String(len(body)))
-
-        # Cache-Control
-        if self.cache_seconds > 0:
-            resp.headers.set(
-                "Cache-Control",
-                "public, max-age=" + String(self.cache_seconds),
-            )
-        else:
-            resp.headers.set("Cache-Control", "no-cache")
-
+        resp.headers.set("Content-Length", String(size))
+        resp.headers.set("Cache-Control", cache_control)
+        resp.headers.set("Accept-Ranges", "bytes")
+        resp.headers.set("ETag", etag)
         resp.body = body^
         return resp^
+
+    def _cache_control(self) -> String:
+        """``Cache-Control`` value this mount advertises."""
+        if self.cache_seconds > 0:
+            return "public, max-age=" + String(self.cache_seconds)
+        return "no-cache"

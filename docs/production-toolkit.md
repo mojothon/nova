@@ -106,3 +106,51 @@ var db = driver.connect("sqlite:///app.db")   # 打开即 WAL + foreign_keys
 - `executemany` 走 ctypes 一次性序列化 + 纯 Mojo 绑定循环：10k 行批插约 14.9ms（Python sqlite3 基线 4.9ms），相比 Python 逐参数互操作提速约 80 倍。
 - 类型覆盖 int64 / float / text(UTF-8) / blob / null，事务与错误路径齐全。
 - 注意：JIT（`mojo run`）无法解析 libsqlite3 符号，需 `mojo build -Xlinker -lsqlite3` 构建。
+
+## 部署前预检（`nova serve --doctor`）
+
+一次调用输出一份 JSON 报告，回答一个问题：**现在 `nova serve` 能不能起得来**。
+
+```bash
+nova serve --doctor                      # 默认 src/main.mojo:8080
+nova serve --doctor --port 9000 --workers 4
+nova serve --doctor && nova serve        # 作为部署门禁
+```
+
+报告结构：
+
+```jsonc
+{
+  "platform":    { "os": "linux", "cpu_cores": 8, "cwd": "...", "compiler": "..." },
+  "interpreter": { "version": "3.14 ...", "prefix": "...", "in_pixi_env": true,
+                   "libpython": ".../lib/libpython3.14.so.1.0", "libpython_found": true },
+  "app":         { "entry": "src/main.mojo", "found": true, "declares_app": true,
+                   "serves_app": true, "routes": 2, "raw_routes": 0,
+                   "offload": false, "imported": false, "inspected": "static" },
+  "topology":    { "host": "127.0.0.1", "port": 8080, "workers": 1, "mode": "single",
+                   "reuse_port": true, "graceful_shutdown_ms": 10000,
+                   "tls": false, "offload": false, "offload_threads": 4 },
+  "checks":      [ { "name": "port-free", "status": "fail",
+                     "detail": "something is already accepting connections on 127.0.0.1:8080 — the bind would fail",
+                     "fix": "stop the stale process or start on another port (--port <n>)" } ],
+  "summary":     { "pass": 16, "warn": 0, "fail": 1 },
+  "ok": false, "exit_code": 1
+}
+```
+
+覆盖的检查：`entry-file`、`app-declared`、`app-served`、`routes-registered`、`interpreter`、`interpreter-version`、`libpython`、`link-path`、`pixi-env`、`compiler`、`port-range`、`port-free`、`host-exposure`、`workers`、`reuse-port`、`graceful-shutdown`、`offload-pool`。
+
+三条纪律保证了它可以放心跑在生产机器上：
+
+- **不 bind**：端口只用一次出向 `connect()` 探测，既不抢占运行中的服务，也不会留下监听套接字。
+- **不 fork**：连 shell 都不起，一个子进程都不会有。
+- **不二次 import**：应用**从不**被编译或执行，入口文件只当文本读（`app.imported` 恒为 `false`）。导入一次的診断工具会把模块级副作用多跑一遍，那是把诊断变成事故。
+
+退出码与真实启动一致：`0` = 所有阻塞项通过（启动会继续），`1` = 至少一项会让 `nova serve` 停下。`status` 为 `warn` 不影响退出码——它表示"能起来，但不是你想要的那样"（例如 `--workers` 超过核数、多 worker 没开 `reuse_port`、绑定 `0.0.0.0`）。
+
+配套的两条启动语义（同一次改动引入）：
+
+1. **ready 日志行在应用 import 成功之后才打印**。launcher 会探端口直到应用真的 accept（默认 10s 超时），期间若 worker 已退出则直接报 `Startup FAILED: ... never accepted a connection (worker exit code: N)`，不再先骗一句 "Nova is running"。
+2. **退出码透传**：构建失败返回 `1`，正常运行期间 worker 的非零退出码原样返回——`nova serve` 以应用的退出方式退出。
+
+顺带修掉两个会让上面两条失真的问题：`Nova.run()` 的构建命令现在带上 `-I src` 与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`（否则链接必挂在 `undefined reference to PyGILState_Ensure`），`--host/--port` 现在通过 `NOVA_HOST` / `NOVA_PORT` 传给子进程（`src/main.mojo` 与 `nova create` 模板均已读取），否则ready 行报的端口并不是应用真正绑定的端口。

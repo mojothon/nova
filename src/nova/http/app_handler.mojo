@@ -8,11 +8,14 @@ facade (:mod:`nova.app`) can share it without a circular import.
 """
 
 from flare.http import Request, Response, Handler
+from nova.http import OffloadHandler
 
 from std.collections import Optional, List, Dict
 from std.memory import ArcPointer
 
 from nova.routing.router import Router
+from nova.routing.raw import RawRouteHandler
+from nova.core.backpressure import ConcurrencyGate
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.exception import (
@@ -20,6 +23,17 @@ from nova.core.exception import (
 )
 from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook
 from nova.http.static import StaticFiles
+
+
+# ── Helpers ───────────────────────────────────────────────────────────
+
+
+def _path_only(url: String) -> String:
+    """Strip the query string from *url* for exact route lookups."""
+    var q = url.find("?")
+    if q >= 0:
+        return String(url[byte=0:q])
+    return url
 
 
 # ── Static mount descriptor ──────────────────────────────────────────
@@ -44,12 +58,13 @@ struct StaticMount(Copyable, Movable):
 # ── Nova application handler ─────────────────────────────────────────
 
 
-struct NovaAppHandler(Handler, Movable):
+struct NovaAppHandler(OffloadHandler, Movable):
     """Bridges Flare ``Handler`` to Nova's middleware pipeline per request.
 
     One instance is created per ``Nova.run()`` call.  It implements the
-    ``Handler`` trait (``serve(Request) -> Response``) so it can be
-    passed directly to Flare's ``HttpServer.serve()``.
+    ``OffloadHandler`` trait (``serve`` + ``wants_offload``) so it can be
+    passed to Flare's ``HttpServer.serve()`` *and*
+    ``HttpServer.serve_offload()``.
     """
 
     var router: Router
@@ -63,6 +78,15 @@ struct NovaAppHandler(Handler, Movable):
     """Proxy IPs allowed to set ``X-Forwarded-For``.  Empty = no proxy
     trust; ``NovaRequest.client_ip()`` then always returns the direct
     peer (spoof-proof by construction)."""
+    var _no_gate: ConcurrencyGate
+    """Disabled gate handed to routes without an admission cap, so the
+    hot path never allocates one per request."""
+    var _has_raw: Bool
+    """Cached ``router.raw.count() > 0`` — lets the per-request raw
+    lookup (and the string it builds) be skipped entirely for apps that
+    never registered a raw route."""
+    var _raw_offload: Bool
+    """Cached ``router.raw.has_offload()`` — gates ``wants_offload``."""
 
     def __init__(
         out self,
@@ -83,11 +107,24 @@ struct NovaAppHandler(Handler, Movable):
         self.max_body_size = max_body_size^
         self.static_mounts = static_mounts^
         self.trusted_proxies = trusted_proxies^
+        self._no_gate = ConcurrencyGate(0)
+        self._has_raw = self.router.raw.count() > 0
+        self._raw_offload = self.router.raw.has_offload()
 
     def serve(self, req: Request) raises -> Response:
         # 0. Snapshot method + path for hooks / error reporting
         var method = String(req.method)
         var url = String(req.url)
+
+        # 0-raw. Raw (pure-Mojo) lane: no NovaRequest, no middleware, no
+        # DI, no hooks — and therefore no Python.  Everything on this
+        # path may run on a worker pthread, where Python interop would
+        # be a segfault rather than an error.
+        var raw_hit: Optional[RawRouteHandler] = Optional[RawRouteHandler]()
+        if self._has_raw:
+            raw_hit = self.router.raw.lookup(method, _path_only(url))
+        if raw_hit:
+            return self._serve_raw(raw_hit.take(), req, url)
 
         # 0a. Run before_request hooks (if any).
         if len(self.before_hooks) > 0:
@@ -113,7 +150,11 @@ struct NovaAppHandler(Handler, Movable):
                 if url.startswith(sm.prefix):
                     var rel = String(url[byte=sm.prefix.byte_length():url.byte_length()])
                     try:
-                        var sf_resp = sm.handler.serve(rel)
+                        var sf_resp = sm.handler.serve(
+                            rel,
+                            req.headers.get("If-None-Match"),
+                            req.headers.get("Range"),
+                        )
                         return self._apply_after_hooks(sf_resp^, 0)
                     except e:
                         var sf_msg = String(e)
@@ -137,6 +178,19 @@ struct NovaAppHandler(Handler, Movable):
         # 3. Build pipeline — use matched handler or 404 fallback.
         if handler_idx_opt:
             var handler_idx = handler_idx_opt.take()
+            # 3a. Backpressure: reject instead of queueing when this
+            # route has hit its concurrency cap.
+            var gate = self._no_gate
+            var gate_opt = self.router.gate(handler_idx)
+            if gate_opt:
+                gate = gate_opt.value()
+            if not gate.try_acquire():
+                var busy = self._dispatch_error(
+                    method, url, 503,
+                    "Too many concurrent requests for this route",
+                )
+                busy.headers.set("Retry-After", "1")
+                return self._apply_after_hooks(busy^, 0)
             var pipeline = Pipeline(
                 mw_clone^,
                 self.router.handlers[handler_idx].f,
@@ -144,8 +198,10 @@ struct NovaAppHandler(Handler, Movable):
             var nova_req = NovaRequest(req, params^, self.trusted_proxies)
             try:
                 var resp = pipeline.next(nova_req^)
+                gate.release()
                 return self._apply_after_hooks(resp^, 0)
             except e:
+                gate.release()
                 var msg = String(e)
                 var parsed = _parse_http_error(msg)
                 var error_resp = self._dispatch_error(
@@ -178,6 +234,54 @@ struct NovaAppHandler(Handler, Movable):
                 method, url, parsed.status_code, parsed.detail,
             )
             return self._apply_after_hooks(error_resp^, 0)
+
+    def wants_offload(self, ref req: Request) -> Bool:
+        """Park raw routes that asked for it; keep everything else inline.
+
+        Only routes registered through ``Router.add_raw`` with
+        ``offload=True`` are handed to a worker pthread.  Everything
+        else — the whole NovaRequest/middleware/DI pipeline — stays on
+        the reactor thread, because that pipeline calls into CPython and
+        a Mojo pthread has no thread state to call into.
+        """
+        if not self._raw_offload:
+            return False
+        try:
+            var hit = self.router.raw.lookup(
+                String(req.method), _path_only(String(req.url))
+            )
+            if hit:
+                return hit.value().offload
+        except:
+            return False
+        return False
+
+    def _serve_raw(
+        self, var route: RawRouteHandler, req: Request, url: String,
+    ) raises -> Response:
+        """Run a raw (pure-Mojo) route: no NovaRequest, no middleware.
+
+        Safe to run on a worker pthread — nothing on this path touches
+        Python.  The admission gate is honoured here too, so a capped
+        raw route sheds load instead of filling the offload pool.
+        """
+        if self.max_body_size:
+            var limit = self.max_body_size.value()
+            if len(req.body) > limit:
+                return _default_error_response(413, "Request body too large")
+        if not route.gate.try_acquire():
+            var busy = _default_error_response(
+                503, "Too many concurrent requests for this route"
+            )
+            busy.headers.set("Retry-After", "1")
+            return busy^
+        try:
+            var resp = route.f(req)
+            route.gate.release()
+            return resp^
+        except e:
+            route.gate.release()
+            return _default_error_response(500, String(e))
 
     def _apply_after_hooks(
         self, var resp: Response, index: Int,
@@ -221,7 +325,7 @@ def _not_found_terminal(req: NovaRequest) raises -> Response:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-struct SharedNovaHandler(Handler, Movable):
+struct SharedNovaHandler(OffloadHandler, Movable):
     """``Handler`` adapter that serves requests through a shared
     :class:`NovaAppHandler` held in an ``ArcPointer``.
 
@@ -239,3 +343,11 @@ struct SharedNovaHandler(Handler, Movable):
 
     def serve(self, req: Request) raises -> Response:
         return self.arc[].serve(req)
+
+    def wants_offload(self, ref req: Request) -> Bool:
+        """Delegate the admission decision to the shared app handler."""
+        return self.arc[].wants_offload(req)
+
+    def has_offload(self) -> Bool:
+        """``True`` when the app registered at least one offloaded route."""
+        return self.arc[].router.raw.has_offload()

@@ -55,6 +55,25 @@ app.add_middleware(RecoveryMiddleware(include_detail=True))
 app.add_middleware(RecoveryMiddleware(detail="Internal Server Error"))
 ```
 
+### Problem Details 中间件（RFC 9457）
+
+把 4xx/5xx 响应统一重写为 `application/problem+json`。**可选**——1.0 之后默认错误形状不变，不挂这个中间件就和以前一样。
+
+```mojo
+var problems = ProblemDetailsMiddleware()
+app.add_middleware(problems.install())      # 必须装早于 Recovery（在外层才能看到它造的 500）
+var recovery = RecoveryMiddleware()
+app.add_middleware(recovery.install())
+
+# 路径可能带 id / token 时，关掉 instance
+var quiet = ProblemDetailsMiddleware(False)
+app.add_middleware(quiet.install())
+```
+
+- 已是 `problem+json` 的响应原样放行（幂等）；`Retry-After` / `WWW-Authenticate` / `Allow` / `Vary` 保留。
+- 原 body 是 JSON 时搬运 `detail` / `error` / `message`（不二次转义）；`{"detail":[...]}` → `errors` 数组成员。
+- 手册另见 [异常处理](exception-handling.md#rfc-9457-problemjson可选)。
+
 ### 压缩中间件
 
 ```mojo

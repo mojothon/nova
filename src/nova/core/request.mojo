@@ -90,6 +90,12 @@ struct NovaRequest(Movable):
             # CSRF middleware all read it there (raw value, unparsed).
             self.headers["Cookie"] = cookie_hdr
 
+        # CSRF double-submit header. ``nova.security.CsrfMiddleware`` compares
+        # ``req.header(header_name)`` against the ``csrf_token`` cookie, so the
+        # header MUST be in this dict — without an explicit grab the kernel
+        # middleware reads "" and rejects every unsafe method with 403.
+        self._grab_header(req, "X-CSRF-Token")
+
         # Extended headers for TestClient / debugging convenience.
         self._grab_header(req, "Accept")
         self._grab_header(req, "User-Agent")

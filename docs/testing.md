@@ -107,6 +107,51 @@ assert_eq(resp.headers.get("X-A"), "1")
 assert_eq(resp.headers.get("X-B"), "2")
 ```
 
+## 传输层测试客户端（TransportClient）
+
+`TestClient` 把接缝放在**应用层**：合成一个 `Request` 直接调 handler。它跑得到中间件链，
+但接缝以下的东西——报文分帧、头解析、keep-alive、服务端 idle/write 超时、背压——一行都没执行。
+这些不是"慢一点"的问题，是**根本测不到**。
+
+`TransportClient` 把接缝下移到 httpx `MockTransport` 所在的位置——套接字：
+`from_app()` 用与生产完全相同的 handler 组合 fork 出一个真实 reactor 子进程，
+之后每个请求都是手写的 HTTP/1.1 字节写进真实的 loopback 连接，再从回包里把状态和分帧解析回来。
+
+```mojo
+var client = TransportClient.from_app(app)
+var resp = client.get("/hello")
+
+assert_eq(resp.status, 200)
+assert_eq(resp.text(), "world")
+client.close()   # 收掉子进程
+```
+
+两个只为测试准备的把手：
+
+- **超时**：每次请求都带套接字级收发超时（`timeout_ms`），卡住的路由会**失败**而不是挂住 CI；
+  想测服务端自己的定时器就传 `idle_timeout_ms` / `write_timeout_ms`（传小一点，例如 150）。
+- **event hooks**：`on_request` / `on_response` 的回调分别在"序列化之前"和"解析之后"看到
+  请求与响应——挂 token、盖 trace id、断言即将发出去的内容都在这。钩子是**接管再交还**
+  （与 Nova 其他 hook 一致），所以它也能改写请求。
+
+```mojo
+def stamp(var req: WireRequest) raises -> WireRequest:
+    req.set_header("Authorization", "Bearer test-token")
+    return req^
+
+client.on_request(RequestEventHook(stamp))
+```
+
+钩子无法捕获外部变量，因此客户端自己记账：`client.request_log`（`"GET /path"`）与
+`client.response_log`（状态码序列），断言从这两个列表读，不用闭包。
+
+`trace=True` 会把每次交互打印出来，但先过 `nova.security.redact`：
+凭据打印成 `[secret, N bytes]`，调一次 debug 不该意味着之后要把所有 token 轮换一遍。
+
+> 迁移契约：`TransportClient.from_app()` 与 `TestClient.from_app()` 用的是同一个
+> `handler_from_app()`，cookie jar 也是同一份实现，所以断言可以原样搬过去——
+> `tests/test_transport_client.mojo` 里有一个用例专门钉住"两种传输答案必须一致"。
+
 ## 测试异常处理
 
 ```mojo

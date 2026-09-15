@@ -12,8 +12,8 @@ var app = Nova()
 # 将 public/ 目录挂载到 /static 路径下
 app.mount_static("/static", StaticFiles("public/"))
 
-# 带缓存策略
-app.mount_static("/assets", StaticFiles("assets/", cache_control="max-age=86400"))
+# 带缓存策略（秒）
+app.mount_static("/assets", StaticFiles("assets/", cache_seconds=86400))
 ```
 
 请求 `GET /static/style.css` → 返回 `public/style.css`。
@@ -22,9 +22,9 @@ app.mount_static("/assets", StaticFiles("assets/", cache_control="max-age=86400"
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `dir` | String | 必填 | 本地文件目录路径 |
-| `index` | String | "" | 目录索引文件（如 "index.html"） |
-| `cache_control` | String | "" | Cache-Control 响应头值 |
+| `base_dir` | String | 必填 | 本地文件目录路径 |
+| `cache_seconds` | Int | `0` | `Cache-Control: public, max-age=N` 的秒数；`0` 表示 `no-cache` |
+| `index` | String | `"index.html"` | 目录索引文件；空字符串关闭（目录请求返回 404） |
 
 ## MIME 类型自动检测
 
@@ -60,11 +60,49 @@ app.mount_static("/", StaticFiles("public/", index="index.html"))
 # GET /about → public/about/ + index.html（如果 about/ 是目录）
 ```
 
+## 条件请求（ETag / 304）
+
+每个响应都带 `ETag`，`StaticFiles` 自动处理 `If-None-Match`：
+
+```
+GET /static/app.js                → 200 + ETag: "3f2a…"
+GET /static/app.js                → 304（请求带 If-None-Match: "3f2a…"）
+GET /static/app.js                → 304（请求带 If-None-Match: *）
+```
+
+要点：
+
+- validator 是**内容哈希**（`nova.http.negotiation.content_etag`，FNV-1a/64），不是常见的 `size-mtime`。原因是 Mojo 1.0 的 `std.os.path` 只有 `getsize`，没有 `stat` / `mtime`；要拿修改时间只能走 Python。内容哈希不需要额外 syscall，而且能区分"改了内容但长度没变"。
+- 因此 **304 仍然会读一次文件**（先算哈希才知道能不能复用）。这不是零成本，只是省掉了传输。
+- 哈希**不是密码学强度**：能写文件的人可以构造碰撞。用于重新验证足够，用于完整性校验则不行。
+
+## 字节范围（Range / 206 / 416）
+
+单区间 `Range` 请求按 RFC 9110 处理，支持的三种写法：
+
+| 请求头 | 结果 |
+|--------|------|
+| `Range: bytes=0-99` | `206` + `Content-Range: bytes 0-99/N` |
+| `Range: bytes=100-` | `206`，到文件末尾 |
+| `Range: bytes=-100` | `206`，最后 100 字节 |
+| `Range: bytes=500-600`（超出文件） | `416` + `Content-Range: bytes */N` |
+| `Range: bytes=0-9,20-29`（多区间） | 忽略，按 `200` 返回全文 |
+| `Range: items=0-5`（非字节单位） | 忽略，按 `200` 返回全文 |
+
+语义上的两个取舍（有意如此）：
+
+- **多区间不实现**，而不是"只返回第一个区间"。`multipart/byteranges` 是一个真特性，假装支持而只给一段是在骗客户端。
+- **不可满足的范围先于条件请求判定**：带 `If-None-Match` 且命中、同时 range 越界时，答案是 `416` 而不是 `304`——`416` 信息量更大，客户端缓存的那份副本对这个问题没有参考价值。
+- 所有响应都带 `Accept-Ranges: bytes`，包括 `304` 和 `416`。
+
+!!! note "诚实说明"
+    当前 `Range` 是"读完整个文件再切片"，因为 Mojo 1.0 没有可移植的 seek；内存占用与不带 range 的请求相同。行为正确，但不是内存最优——超过几十 MB 的资源请交给 CDN。
+
 ## 多目录挂载
 
 ```mojo
 app.mount_static("/static", StaticFiles("dist/"))
-app.mount_static("/media", StaticFiles("uploads/", cache_control="max-age=3600"))
+app.mount_static("/media", StaticFiles("uploads/", cache_seconds=3600))
 ```
 
 ## 路由优先级

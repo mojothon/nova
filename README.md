@@ -38,7 +38,7 @@
 - ⚡ **极致性能 (Blazing Fast)**: 基于 Flare 异步 I/O 引擎 + SO_REUSEPORT 内核级分发，单 Worker 实测 **31,000+ QPS**，4 Worker 扩展至 **117,000+ QPS**（近线性 3.77x），达成 100k+ 目标，逼近 Go/Rust 级别性能。
 - 🧵 **多 Worker 进程模型 (3 Modes)**: `nova worker.mojo` 提供单进程（默认）、`--worker` 从属、`--workers N` 主从监督三种运行时模式；master 每 500ms 监控、崩溃自动重启，优雅停机（SIGTERM → 10s → SIGKILL）。
 - 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie**（基于内存池的基数树），支持动态路径参数、路由组（`RouterGroup`）、版本化路由（`VersionedGroup`），$O(K)$ 级极速匹配。
-- 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression` 中间件，支持上下文状态传递与自定义中间件。
+- 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression`、`ProblemDetails`（RFC 9457 错误体）中间件，支持上下文状态传递与自定义中间件。
 - 🌐 **HTTP/1.1 + HTTP/2 + HTTP/3 + TLS + 流式 (Protocol)**: 基于 Flare sans-I/O 的 HTTP/2（ALPN h2）与 HTTP/3（QUIC, `run(http3=True)`,后台线程共享同一 app handler）,TLS 阻塞握手、HTTP/1.1 keep-alive、SSE / NDJSON / 流式响应与后台任务。
 - 🗄️ **ORM 全家桶 (Data Layer)**: 同步 ORM 支持 SQLite / PostgreSQL / MySQL，含连接池、关系、Migration v2；**异步 ORM**（`AsyncEngine` 统一 API + 三后端：PostgreSQL=asyncpg 事件循环池、SQLite/MySQL=后台线程池）解除高并发下同步 ORM 阻塞事件循环的问题。另有 `ETag/304` 与 `ResponseCache` 缓存层，支持 **Redis 分布式后端**（`CacheMiddleware.redis()`，跨 worker/跨进程共享缓存）。
 - 📈 **可观测性 (Observability)**: metrics / health（liveness + readiness）/ 结构化日志轮转 / W3C 分布式追踪，以及 **零 SDK 的 OTLP/HTTP 导出**（对接 OpenTelemetry Collector / Grafana Tempo / Jaeger）。
@@ -97,7 +97,7 @@ nova/
 ├── datastar.mojo  Datastar SSE 超媒体事件（patch-elements / patch-signals）
 ├── http/          HTTP/1.1 + HTTP/2 + HTTP/3(QUIC) + TLS、responses、StaticFiles、模板、SSE/NDJSON、流式
 ├── routing/       Segment Trie、RouterGroup、RouteRecord、版本化路由 + validation/ 校验
-├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression
+├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression / ProblemDetails
 ├── observability/ metrics、health、NDJSON 结构化日志（W3C trace）、OTLP/HTTP 导出
 ├── security/      JWT、bcrypt 风格、CSRF、SecurityHeaders
 ├── cache/         ETag + 304、ResponseCache + Redis 分布式后端
@@ -199,9 +199,52 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 
 ## 🧪 测试与质量保障 (Testing & Quality)
 
-- **全量测试**：`pixi run test`（57 sections，63 个 Mojo 测试文件）整跑通过 —— **60 passed / 0 failed / 1 skipped**（2026-08-19），覆盖 HTTPS/TLS 12/12、HTTP/2 25/25、API 60/60、benchmark min 8000 QPS、OTLP 8 项、AsyncORM 5 项等。
+- **全量测试**：`pixi run test` 整跑通过 —— **99 passed / 0 failed / 0 skipped**（2026-09-15），覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 111 个 Mojo 测试文件。
 - **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（flare/json 走独立发布的 pixi 依赖）；当前 src + tests 全库 0 警告。
 - **CI**：`.github/workflows/ci.yml` 含构建、零警告门禁、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
+- **转义与 JSON 生成类模块**必须经 `from json import loads` 真实解析断言（禁止纯子串匹配），否则发现不了根未闭合/错层/转义缺失；详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## ⚠️ 诚实的局限性 (Honest Limitations)
+
+前面的章节讲的是 Nova **能**做什么。这一节讲它**不能**做什么、什么**没被验证过**，以及我们是怎么知道的。对已经发布 1.0.0 的项目，这比再多一个特性更能说明可信度——**发现本节与实现不符，请直接报 issue**。
+
+### ✅ 已验证（命令可复现）
+
+| 项目 | 状态 | 怎么复现 |
+| --- | --- | --- |
+| 全量测试 | 98 passed / 0 failed / 0 skipped | `pixi run test` |
+| 零弃用警告 | src + tests 全库 0 警告 | `bash scripts/zero_warning_gate.sh` |
+| 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
+| 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发） | 同上 |
+| 慢端点隔离 | 快路径 p99 360.51 ms → 5.50 ms | 同上（卸载车道） |
+| 平台 | Linux x86-64（Ubuntu）+ Mojo 1.0.0 final | — |
+
+### ❌ 未验证（请勿当作已支持）
+
+- **只有 Linux**。macOS / Windows 从未编译或运行过；`--workers` 依赖读取 `/proc/self/cmdline`，Windows 上必然不可用。
+- **性能数字只来自单机 wrk**：回环网络 + keep-alive + 极小 JSON，无 TLS、无数据库、无跨机。117k 是上界，不是生产吞吐——真实业务请把这些数字当成"框架开销的下界"。
+- **没有第三方安全审计**。JWT / 密码哈希 / CSRF 是自有实现，未经密码学审计；默认配置不等于合规结论。
+- **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`），没有长时间、高并发或故障注入测试；生产默认仍是 SQLite。
+- **LLM Provider 只对接过 OpenAI / Anthropic**（公开 API + 本地 mock）。Gemini / Vertex / Ollama 未接入。
+- **HTTP/3 用 flare 原生客户端验证**，未与浏览器或第三方 QUIC 栈做互通测试。
+
+### 🚧 已知缺口（按影响排序）
+
+1. **默认请求路径仍有 Python interop**：`NovaRequest` 构造时两次 `Python.dict()`，多个中间件每请求 `import_module("sys")` 读配置。因此默认路径受 GIL 约束；要拿满性能必须走 raw route + 卸载车道（纯 Mojo：不建 `NovaRequest`、不跑 Python 中间件）。
+2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / WS 房间 / 限流计数 / 响应缓存要跨 worker 一致，必须挂 Redis 或外部存储（会话与缓存已支持 Redis 后端）。
+3. **没有 `url_for`**：路径模板只在路由注册处写一遍，改名仍要全局搜索，拼错在运行时才暴露。
+4. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
+5. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
+6. **出站 HTTP 客户端没有统一抽象**：`Timeout(connect, total)` / `Retry(backoff_factor, status_forcelist)` / `Auth` trait 尚未抽出，各 provider 自行处理超时与重试。
+7. **WebSocket 无服务端心跳**：死连接只能等 TCP 层发现（见 `src/nova/ws/room.mojo` 顶部说明）。
+8. **SSE 无事件日志**：支持 `Last-Event-ID` 续传，但事件不落盘，进程重启后无法重放。
+9. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
+
+### 🚫 不适合的场景
+
+- 需要 WSGI / ASGI 现成中间件生态——Nova 不兼容二者。
+- 需要 Windows 原生部署。
+- 团队只写 Python、且不接受 Mojo 工具链（pixi + prefix.dev 渠道）。
 
 ## 🗺️ 演进路线图 (Roadmap)
 

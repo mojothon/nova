@@ -105,3 +105,13 @@ for i in range(len(routes)):
 - 基于 Arena-based Segment Trie 实现 O(K) 路由匹配（K = URL 段数）
 - 支持零拷贝路径解析
 - 静态路由与动态路由使用同一数据结构，内存紧凑
+
+## Raw 路由（卸载车道）
+
+除常规路由外，`Nova` 还支持 **raw 路由**：按 `METHOD /path` 精确匹配，不构造 `NovaRequest`、不跑中间件，整条路径纯 Mojo，因此可以放到 worker pthread 上执行，避免慢端点阻塞事件循环。
+
+```mojo
+app.raw_get("/heavy", heavy_handler)   # 默认 offload=True
+```
+
+raw 路由不支持路径参数，也拿不到 DI、session、ORM 等 Python 侧能力——这些约束是安全卸载的前提。完整说明见[慢端点隔离](slow-endpoints.md)。

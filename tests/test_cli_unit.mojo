@@ -24,11 +24,26 @@ def _help_args(flag: String) raises -> List[String]:
     return args^
 
 
+def _dict_bool(verdict: PythonObject, key: String) raises -> Bool:
+    """Read one boolean out of the scaffold verdict dict."""
+    var as_int = Python.evaluate("lambda d, k: 1 if d[k] else 0")
+    return Int(py=as_int(verdict, PythonObject(key))) == 1
+
+
 def _scaffold_tree_ok(
     tmpdir: PythonObject, os: PythonObject, shutil: PythonObject
 ) raises -> PythonObject:
-    """chdir into tmpdir, scaffold ``probe_app`` and report whether the
-    expected tree exists; always restore cwd and remove tmpdir."""
+    """chdir into tmpdir, scaffold ``probe_app`` and report what the
+    generated tree looks like; always restore cwd and remove tmpdir.
+
+    Returns a dict of booleans — the tree check plus the *content*
+    invariants of the generated entry.  The content checks exist
+    because a template can be a perfect tree and still not compile:
+    unresolved ``%NAME%``, an import of a symbol nova never had, a
+    handler whose signature does not match ``Nova.get``, or a stray
+    ``src/__init__.mojo`` (which makes every sibling package
+    unresolvable under ``-I src``).
+    """
     var getcwd = Python.evaluate("lambda o: o.getcwd()")
     var cwd = getcwd(os)
     var chdir = Python.evaluate("lambda o, d: o.chdir(d)")
@@ -39,16 +54,25 @@ def _scaffold_tree_ok(
         # (src/nova/cli/scaffold.mojo): pixi.toml at the top level, then
         # src/main.mojo + src/app/models.mojo.  No README is generated.
         var probe = String(Python.evaluate("lambda d: str(d) + '/probe_app'")(tmpdir))
-        var path_checks = Python.evaluate(
-            "lambda o, p: ("
+        var verdict = Python.evaluate(
+            "lambda o, p, rd: {"
+            "'tree': ("
             "o.path.isdir(p + '/src') and "
             "o.path.isfile(p + '/pixi.toml') and "
             "o.path.isfile(p + '/src/main.mojo') and "
             "o.path.isdir(p + '/src/app') and "
             "o.path.isfile(p + '/src/app/models.mojo') and "
-            "o.path.isdir(p + '/src/app/controllers'))"
-        )
-        return path_checks(os, probe)
+            "o.path.isdir(p + '/src/app/controllers')),"
+            "'substituted': '%NAME%' not in rd(p + '/src/main.mojo'),"
+            "'no_root_init': not o.path.isfile(p + '/src/__init__.mojo'),"
+            "'no_stale_import': 'HTTPMethod' not in rd(p + '/src/main.mojo'),"
+            "'handler_signature': ("
+            "'NovaRequest' in rd(p + '/src/main.mojo') and "
+            "'app.get(' in rd(p + '/src/main.mojo')),"
+            "'honours_launcher_env': 'NOVA_PORT' in rd(p + '/src/main.mojo')"
+            "}"
+        )(os, probe, Python.evaluate("lambda f: open(f).read()"))
+        return verdict
     finally:
         chdir(os, cwd)
         _ = Python.evaluate(
@@ -58,8 +82,8 @@ def _scaffold_tree_ok(
 
 def main() raises:
     # 1. Help paths must return without constructing a Runner.
-    parse_and_run(_help_args("--help"))
-    parse_and_run(_help_args("-h"))
+    _ = parse_and_run(_help_args("--help"))
+    _ = parse_and_run(_help_args("-h"))
     print_help()
     print("PASS: parse_and_run help paths return cleanly")
 
@@ -71,8 +95,30 @@ def main() raises:
         tempfile
     )
 
-    var tree_ok = _scaffold_tree_ok(tmpdir, os, shutil)
-    var ok_int = Int(py=Python.int(Python.evaluate("lambda v: 1 if v else 0")(tree_ok)))
-    check(ok_int == 1, "create_project must scaffold the expected tree")
+    var verdict = _scaffold_tree_ok(tmpdir, os, shutil)
+    check(
+        _dict_bool(verdict, "tree"),
+        "create_project must scaffold the expected tree",
+    )
+    check(
+        _dict_bool(verdict, "substituted"),
+        "the generated entry must have %NAME% replaced by the project name",
+    )
+    check(
+        _dict_bool(verdict, "no_root_init"),
+        "no __init__.mojo at the include root — it hides the app package",
+    )
+    check(
+        _dict_bool(verdict, "no_stale_import"),
+        "the generated entry must not import symbols nova does not export",
+    )
+    check(
+        _dict_bool(verdict, "handler_signature"),
+        "the generated route handler must match the Nova.get signature",
+    )
+    check(
+        _dict_bool(verdict, "honours_launcher_env"),
+        "the generated entry must read NOVA_PORT from the launcher",
+    )
 
     print("PASS: cli scaffold roundtrip (create_project in temp dir)")

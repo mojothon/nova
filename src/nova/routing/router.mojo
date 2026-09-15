@@ -2,7 +2,9 @@
 
 from nova.http import Handler, Request, Response, not_found
 from std.collections import List, Dict, Optional
+from nova.core.backpressure import ConcurrencyGate
 from nova.core.request import NovaRequest
+from nova.routing.raw import RawRouter
 
 
 # ── Route metadata (for introspection / OpenAPI) ─────────────────
@@ -76,10 +78,16 @@ struct RouteNode(Movable):
 struct Router(Movable, Handler):
     var nodes: List[RouteNode]
     var handlers: List[RouteHandler]
+    var limits: Dict[Int, ConcurrencyGate]
+    """Per-route admission caps keyed by ``handler_idx`` (backpressure)."""
+    var raw: RawRouter
+    """Raw (pure-Mojo) route lane — see :mod:`nova.routing.raw`."""
 
     def __init__(out self):
         self.nodes = List[RouteNode]()
         self.handlers = List[RouteHandler]()
+        self.limits = Dict[Int, ConcurrencyGate]()
+        self.raw = RawRouter()
         # Index 0 is always the virtual root node (Root)
         self.nodes.append(RouteNode("ROOT"))
 
@@ -102,8 +110,19 @@ struct Router(Movable, Handler):
         method: String,
         path: String,
         handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
     ) raises:
-        """Insert a route into the segment trie."""
+        """Insert a route into the segment trie.
+
+        Args:
+            method: HTTP method in uppercase.
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap for this route — at most this
+                many requests in flight at once; further requests get a
+                503 instead of queueing.  ``0`` (default) means
+                unlimited, which is the pre-existing behaviour.
+        """
         var segments = self._parse_segments(method, String(path))
         var curr_idx = 0
 
@@ -133,6 +152,38 @@ struct Router(Movable, Handler):
         var h_idx = len(self.handlers)
         self.handlers.append(RouteHandler(handler))
         self.nodes[curr_idx].handler_idx = h_idx
+        if max_concurrent > 0:
+            self.limits[h_idx] = ConcurrencyGate(max_concurrent)
+
+    def add_raw(
+        mut self,
+        method: String,
+        path: String,
+        handler: def(Request) raises thin -> Response,
+        offload: Bool = True,
+        max_concurrent: Int = 0,
+    ) raises:
+        """Register a raw (pure-Mojo) route — see :mod:`nova.routing.raw`.
+
+        Args:
+            method: HTTP method in uppercase.
+            path: Exact path matched literally (no path parameters).
+            handler: Pure-Mojo handler taking Flare's ``Request``.
+            offload: Serve this route on a worker pthread.
+            max_concurrent: Admission cap (``0`` = unlimited).
+        """
+        self.raw.add(
+            method, path, handler, offload=offload,
+            max_concurrent=max_concurrent,
+        )
+
+    def gate(self, handler_idx: Int) raises -> Optional[ConcurrencyGate]:
+        """Return the admission gate for a route, or ``None`` if it has one.
+
+        Args:
+            handler_idx: Index returned by :meth:`match`.
+        """
+        return self.limits.find(handler_idx)
 
     def _walk_trie(self, req: Request, mut params: Dict[String, String]) raises -> Optional[Int]:
         """Walk the trie to match a route and extract path params without

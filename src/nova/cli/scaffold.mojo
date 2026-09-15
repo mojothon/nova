@@ -41,8 +41,10 @@ def create_project(name: String) raises:
     ctrl_dir.mkdir(parents=True)
 
     _py_write(name + "/pixi.toml", _tmpl_replace(_PIXI_TEMPLATE, name))
-    _py_write(name + "/src/__init__.mojo", "")
-    _py_write(name + "/src/main.mojo", _MAIN_TEMPLATE)
+    # Note: no src/__init__.mojo.  An __init__.mojo at the include root
+    # makes mojo treat that directory as the package itself, and every
+    # sibling package (app.*) then becomes unresolvable under ``-I src``.
+    _py_write(name + "/src/main.mojo", _tmpl_replace(_MAIN_TEMPLATE, name))
     _py_write(name + "/src/app/__init__.mojo", "")
     _py_write(name + "/src/app/controllers/__init__.mojo", "")
     _py_write(name + "/src/app/models.mojo", _MODELS_TEMPLATE)
@@ -236,7 +238,7 @@ python = ">=3.10"
 mojo = {version = ">=24.5", channel = "https://conda.modular.com/max"}
 """
 
-comptime _MAIN_TEMPLATE = '''"""%NAME% application entry point.
+comptime _MAIN_TEMPLATE = '''"""Application entry point for %NAME%.
 
 Run::
 
@@ -244,24 +246,31 @@ Run::
     nova run --reload
 """
 
+from std.os import getenv
 from std.python import Python
 from nova import Nova
-from nova.http import HTTPMethod
+from nova.core.request import NovaRequest
+from nova.http import Response
+from nova.http.responses import json
 from app.models import User
 
 
 def main() raises:
     var app = Nova()
 
+    # NOVA_HOST / NOVA_PORT come from the launcher (nova serve --host/--port).
+    var host = getenv("NOVA_HOST", "127.0.0.1")
+    var port = Int(getenv("NOVA_PORT", "8080"))
+
     # ── Routes ──────────────────────────────────────
 
-    def index():
-        return {"message": "Welcome to %NAME%!"}
+    def index(req: NovaRequest) raises -> Response:
+        return json('{"message": "Welcome to %NAME%!"}')
 
     app.get("/", index)
 
     # ── Start ────────────────────────────────────────
-    app.run("127.0.0.1", 8080)
+    app.run(host, port)
 '''
 
 comptime _MODELS_TEMPLATE = '''"""Application models for %NAME%.

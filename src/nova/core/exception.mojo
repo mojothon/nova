@@ -19,6 +19,7 @@ Design:
 
 from nova.http import Response
 from std.collections import Dict, Optional, Set
+from nova.core.json_escape import json_escape
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -127,38 +128,18 @@ def _default_error_response(
     Produces::
 
         {"status": N, "detail": "message"}
+
+    Escaping is :func:`nova.core.json_escape.json_escape`'s job. The
+    version that used to live here handled the double quote, the backslash, newline and
+    ``\t`` and copied everything else through — which is how a detail
+    containing a carriage return or any other control byte produced a
+    response that is not valid JSON at all.
     """
     from nova.http.responses import json
 
     var body = String('{"status":') + String(status) + ',"detail":"'
-    # Escape double-quotes and backslashes in the detail text, copying
-    # non-ASCII UTF-8 through as verbatim byte runs (never chr() per byte,
-    # which would double-encode multibyte characters).
-    var safe = ""
-    var d_bytes = detail.as_bytes()
-    var n = detail.byte_length()
-    var run_start = 0
-    for i in range(n):
-        var b = d_bytes[i]
-        if b == UInt8(ord('"')):
-            safe += detail[byte=run_start:i]
-            safe += '\\"'
-            run_start = i + 1
-        elif b == UInt8(ord("\\")):
-            safe += detail[byte=run_start:i]
-            safe += "\\\\"
-            run_start = i + 1
-        elif b == UInt8(ord("\n")):
-            safe += detail[byte=run_start:i]
-            safe += "\\n"
-            run_start = i + 1
-        elif b == UInt8(ord("\t")):
-            safe += detail[byte=run_start:i]
-            safe += "\\t"
-            run_start = i + 1
-    if run_start < n:
-        safe += detail[byte=run_start:n]
-    body += safe + '"}'
+    body += json_escape(detail)
+    body += '"}'
     return json(body, status)
 
 

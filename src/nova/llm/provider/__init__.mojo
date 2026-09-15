@@ -20,6 +20,7 @@ from nova.llm.provider.openai import (
 from nova.llm.provider.anthropic import AnthropicProvider
 from nova.llm.provider.sse import (
     ContentDeltaSseSource,
+    AnthropicContentDeltaSseSource,
     _parse_openai_sse,
     _parse_anthropic_sse,
     _sse_data_payload,
