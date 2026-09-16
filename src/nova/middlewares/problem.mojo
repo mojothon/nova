@@ -28,19 +28,12 @@ What it does, per response:
 """
 
 from std.collections import List
-from std.python import Python, PythonObject
 
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.problem import PROBLEM_CONTENT_TYPE, problem_from_body
-from nova.middlewares._config import (
-    _next_id,
-    _mw_config_store,
-    _mw_config_get,
-    _py_bool_val,
-    _py_bool_from_obj,
-)
+from nova.middlewares.configs import ProblemConfig, middleware_config_problem
 
 
 comptime _CARRIED = "Retry-After|WWW-Authenticate|Allow|Vary"
@@ -65,25 +58,17 @@ struct ProblemDetailsMiddleware(Movable, Copyable):
         self.include_instance = include_instance
 
     def install(mut self) raises -> MiddlewareHandler:
-        """Store config and return a ``MiddlewareHandler``."""
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(
-            config,
-            PythonObject("include_instance"),
-            _py_bool_val(self.include_instance),
+        """Return a ``MiddlewareHandler`` carrying this instance's config."""
+        var config = ProblemConfig(self.include_instance)
+        return MiddlewareHandler(
+            _problem_fn, "", middleware_config_problem(config^)
         )
-
-        var key = "problem_" + String(_next_id())
-        _mw_config_store(key, config)
-
-        return MiddlewareHandler(_problem_fn, key)
 
 
 def _problem_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Rewrite error responses into problem documents."""
-    var config = _mw_config_get(pipeline.current_config_key())
-    var include_instance = _py_bool_from_obj(config["include_instance"])
+    var config = pipeline.cfg().value()[].problem.copy()
+    var include_instance = config.include_instance
     var url = req.url
 
     var resp = pipeline.next(req^)

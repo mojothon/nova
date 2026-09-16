@@ -31,6 +31,10 @@ from std.collections import List
 comptime MW_NONE = 0
 comptime MW_CORS = 1
 comptime MW_REQUEST_ID = 2
+comptime MW_LOGGER = 3
+comptime MW_RECOVERY = 4
+comptime MW_PROBLEM = 5
+comptime MW_RATE_LIMIT = 6
 
 
 # ── RequestID ───────────────────────────────────────────────────────────────
@@ -114,6 +118,104 @@ struct CorsConfig(Movable, Copyable):
         return c^
 
 
+# ── Logger ──────────────────────────────────────────────────────────────────
+
+
+struct LoggerConfig(Movable, Copyable):
+    """Configuration for ``LoggerMiddleware``.
+
+    The level constants live beside the middleware (``LOG_LEVEL_*``) because
+    they are part of its public surface; this struct holds the *values* the
+    request path needs.
+    """
+
+    var prefix: String
+    var log_level: Int
+
+    def __init__(out self):
+        self.prefix = "[nova]"
+        self.log_level = 1  # LOG_LEVEL_INFO
+
+    def __init__(out self, prefix: String, log_level: Int):
+        self.prefix = prefix
+        self.log_level = log_level
+
+
+# ── Recovery ────────────────────────────────────────────────────────────────
+
+
+struct RecoveryConfig(Movable, Copyable):
+    """Configuration for ``RecoveryMiddleware``."""
+
+    var include_detail: Bool
+    var log_to_stderr: Bool
+
+    def __init__(out self):
+        self.include_detail = False
+        self.log_to_stderr = True
+
+    def __init__(out self, include_detail: Bool, log_to_stderr: Bool):
+        self.include_detail = include_detail
+        self.log_to_stderr = log_to_stderr
+
+
+# ── Problem details ─────────────────────────────────────────────────────────
+
+
+struct ProblemConfig(Movable, Copyable):
+    """Configuration for ``ProblemDetailsMiddleware``."""
+
+    var include_instance: Bool
+
+    def __init__(out self):
+        self.include_instance = True
+
+    def __init__(out self, include_instance: Bool):
+        self.include_instance = include_instance
+
+
+# ── Rate limit ──────────────────────────────────────────────────────────────
+
+
+struct RateLimitConfig(Movable, Copyable):
+    """Configuration for ``RateLimitMiddleware``.
+
+    ``cell_addr`` is the address of the atomic counter pair the limiter ticks.
+    It is allocated at install time and deliberately leaked (see
+    ``_alloc_cell`` in the middleware): middleware structs are copyable and
+    every copy shares the address, so freeing any of them would free it for
+    all. Carrying it here means two instances ticking two buckets can no
+    longer disagree about which bucket is theirs.
+    """
+
+    var rate: Int
+    var burst: Int
+    var status_code: Int
+    var message: String
+    var cell_addr: Int
+
+    def __init__(out self):
+        self.rate = 100
+        self.burst = 20
+        self.status_code = 429
+        self.message = '{"error":"Too Many Requests"}'
+        self.cell_addr = 0
+
+    def __init__(
+        out self,
+        rate: Int,
+        burst: Int,
+        status_code: Int,
+        message: String,
+        cell_addr: Int,
+    ):
+        self.rate = rate
+        self.burst = burst
+        self.status_code = status_code
+        self.message = message
+        self.cell_addr = cell_addr
+
+
 # ── Carrier ─────────────────────────────────────────────────────────────────
 
 
@@ -133,11 +235,19 @@ struct MiddlewareConfig(Movable, Copyable):
     var kind: Int
     var cors: CorsConfig
     var request_id: RequestIDConfig
+    var logger: LoggerConfig
+    var recovery: RecoveryConfig
+    var problem: ProblemConfig
+    var rate_limit: RateLimitConfig
 
     def __init__(out self):
         self.kind = MW_NONE
         self.cors = CorsConfig()
         self.request_id = RequestIDConfig()
+        self.logger = LoggerConfig()
+        self.recovery = RecoveryConfig()
+        self.problem = ProblemConfig()
+        self.rate_limit = RateLimitConfig()
 
 
 def middleware_config_none() -> MiddlewareConfig:
@@ -160,4 +270,38 @@ def middleware_config_request_id(
     var cfg = MiddlewareConfig()
     cfg.kind = MW_REQUEST_ID
     cfg.request_id = config^
+    return cfg^
+
+
+def middleware_config_logger(var config: LoggerConfig) -> MiddlewareConfig:
+    """Wrap a logger config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_LOGGER
+    cfg.logger = config^
+    return cfg^
+
+
+def middleware_config_recovery(var config: RecoveryConfig) -> MiddlewareConfig:
+    """Wrap a recovery config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_RECOVERY
+    cfg.recovery = config^
+    return cfg^
+
+
+def middleware_config_problem(var config: ProblemConfig) -> MiddlewareConfig:
+    """Wrap a problem-details config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_PROBLEM
+    cfg.problem = config^
+    return cfg^
+
+
+def middleware_config_rate_limit(
+    var config: RateLimitConfig,
+) -> MiddlewareConfig:
+    """Wrap a rate-limit config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_RATE_LIMIT
+    cfg.rate_limit = config^
     return cfg^

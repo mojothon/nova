@@ -19,12 +19,12 @@ not supposed to mean rotating every token in the system afterwards.
 """
 
 from nova.http import Response
-from std.python import Python, PythonObject
+from std.python import Python
 from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.middlewares._config import _next_id, _mw_config_store, _mw_config_get
+from nova.middlewares.configs import LoggerConfig, middleware_config_logger
 from nova.security.redact import redact_header_summary
 
 
@@ -58,16 +58,11 @@ struct LoggerMiddleware(Movable, Copyable):
         self.log_level = log_level
 
     def install(mut self) raises -> MiddlewareHandler:
-        """Store config and return a ``MiddlewareHandler``."""
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(config, PythonObject("prefix"), PythonObject(self.prefix))
-        _ = _set(config, PythonObject("log_level"), Python.int(self.log_level))
-
-        var key = "logger_" + String(_next_id())
-        _mw_config_store(key, config)
-
-        return MiddlewareHandler(_logger_fn, key)
+        """Return a ``MiddlewareHandler`` carrying this instance's config."""
+        var config = LoggerConfig(self.prefix, self.log_level)
+        return MiddlewareHandler(
+            _logger_fn, "", middleware_config_logger(config^)
+        )
 
     @staticmethod
     def development() -> LoggerMiddleware:
@@ -79,9 +74,9 @@ struct LoggerMiddleware(Movable, Copyable):
 
 def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Log method, url, status, and latency around the inner handler."""
-    var config = _mw_config_get(pipeline.current_config_key())
-    var prefix = String(config["prefix"])
-    var log_level = Int(py=Python.int(config["log_level"]))
+    var config = pipeline.cfg().value()[].logger.copy()
+    var prefix = config.prefix
+    var log_level = config.log_level
 
     var method = req.method
     var url = req.url

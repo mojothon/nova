@@ -23,13 +23,12 @@ from std.atomic import Atomic, Ordering
 from std.collections import List
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
-from std.python import Python, PythonObject
 from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
-from nova.middlewares._config import _next_id, _mw_config_store, _mw_config_get
+from nova.middlewares.configs import RateLimitConfig, middleware_config_rate_limit
 
 
 # ── Shared atomic cell helpers ──────────────────────────────────────────────
@@ -122,18 +121,13 @@ struct RateLimitMiddleware(Movable, Copyable):
         _cell_store_i64(cell_addr, CELL_TOKENS, Int64(self.burst) * 1_000_000_000)
         _cell_store_i64(cell_addr, CELL_LAST_REFILL, 0)
 
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(config, PythonObject("rate"), Python.int(self.rate))
-        _ = _set(config, PythonObject("burst"), Python.int(self.burst))
-        _ = _set(config, PythonObject("status_code"), Python.int(self.status_code))
-        _ = _set(config, PythonObject("message"), PythonObject(self.message))
-        _ = _set(config, PythonObject("cell_addr"), Python.int(cell_addr))
+        var config = RateLimitConfig(
+            self.rate, self.burst, self.status_code, self.message, cell_addr
+        )
 
-        var key = "ratelimit_" + String(_next_id())
-        _mw_config_store(key, config)
-
-        return MiddlewareHandler(_ratelimit_fn, key)
+        return MiddlewareHandler(
+            _ratelimit_fn, "", middleware_config_rate_limit(config^)
+        )
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
@@ -145,11 +139,11 @@ def _ratelimit_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     ``burst`` and < 1 second has elapsed since the last reset,
     returns 429. Otherwise, resets the counter and allows the request.
     """
-    var config = _mw_config_get(pipeline.current_config_key())
-    var burst = Int(py=Python.int(config["burst"]))
-    var status_code = Int(py=Python.int(config["status_code"]))
-    var message = String(config["message"])
-    var cell_addr = Int(py=Python.int(config["cell_addr"]))
+    var config = pipeline.cfg().value()[].rate_limit.copy()
+    var burst = config.burst
+    var status_code = config.status_code
+    var message = config.message
+    var cell_addr = config.cell_addr
 
     # Atomically increment request counter in this window
     var count = _cell_fetch_add_i64(cell_addr, CELL_TOKENS, 1) + 1

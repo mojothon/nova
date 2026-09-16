@@ -15,15 +15,13 @@ Usage::
 """
 
 from nova.http import Response
-from std.python import Python, PythonObject
+from std.python import Python
 
 from nova.core.request import NovaRequest
 from nova.core.json_escape import json_escape
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json, text
-from nova.middlewares._config import (
-    _next_id, _mw_config_store, _mw_config_get, _py_bool_val, _py_bool_from_obj,
-)
+from nova.middlewares.configs import RecoveryConfig, middleware_config_recovery
 
 
 # ── RecoveryMiddleware ───────────────────────────────────────────────────────
@@ -56,25 +54,20 @@ struct RecoveryMiddleware(Movable, Copyable):
         self.log_to_stderr = log_to_stderr
 
     def install(mut self) raises -> MiddlewareHandler:
-        """Store config and return a ``MiddlewareHandler``."""
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(config, PythonObject("include_detail"), _py_bool_val(self.include_detail))
-        _ = _set(config, PythonObject("log_to_stderr"), _py_bool_val(self.log_to_stderr))
-
-        var key = "recovery_" + String(_next_id())
-        _mw_config_store(key, config)
-
-        return MiddlewareHandler(_recovery_fn, key)
+        """Return a ``MiddlewareHandler`` carrying this instance's config."""
+        var config = RecoveryConfig(self.include_detail, self.log_to_stderr)
+        return MiddlewareHandler(
+            _recovery_fn, "", middleware_config_recovery(config^)
+        )
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _recovery_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Catch exceptions and return 500 JSON."""
-    var config = _mw_config_get(pipeline.current_config_key())
-    var include_detail = _py_bool_from_obj(config["include_detail"])
-    var log_to_stderr = _py_bool_from_obj(config["log_to_stderr"])
+    var config = pipeline.cfg().value()[].recovery.copy()
+    var include_detail = config.include_detail
+    var log_to_stderr = config.log_to_stderr
 
     var url = req.url
     var method = req.method
