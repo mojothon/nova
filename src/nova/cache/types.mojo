@@ -371,5 +371,5 @@ struct CacheMiddleware(Movable, Copyable):
         process — one Redis-backed whale quietly overriding every other mount.
         """
         return MiddlewareHandler(
-            _cache_fn, "", middleware_config_cache(self._config.copy())
+            _cache_fn, middleware_config_cache(self._config.copy())
         )

@@ -14,6 +14,7 @@ from std.collections import List, Dict
 from nova.http import Request, Response
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.configs import MetricsConfig, middleware_config_metrics
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -105,19 +106,19 @@ def _mw_let_exception_pass(var req: NovaRequest, pipeline: Pipeline) raises -> R
     return pipeline.next(req^)
 
 
-def _mw_outer_keeps_key(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    """Read my own config key on the way in, stamp it on the way out."""
-    var mine = pipeline.current_config_key()
+def _mw_outer_keeps_cfg(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Read my own config on the way in, stamp it on the way out."""
+    var mine = pipeline.cfg().value()[].metrics.exclude_path
     var resp = pipeline.next(req^)
-    resp.headers.set("X-Outer-Key", mine)
+    resp.headers.set("X-Outer-Exclude", mine)
     return resp^
 
 
-def _mw_inner_keeps_key(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+def _mw_inner_keeps_cfg(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Same, one layer in — the two must not answer for each other."""
-    var mine = pipeline.current_config_key()
+    var mine = pipeline.cfg().value()[].metrics.exclude_path
     var resp = pipeline.next(req^)
-    resp.headers.set("X-Inner-Key", mine)
+    resp.headers.set("X-Inner-Exclude", mine)
     return resp^
 
 
@@ -126,16 +127,28 @@ def _mw_inner_keeps_key(var req: NovaRequest, pipeline: Pipeline) raises -> Resp
 # ═══════════════════════════════════════════════════════════════════════
 
 
-def test_pipeline_reports_each_middleware_key() raises:
-    """Each middleware reads its own config key, not the last one installed.
+def test_pipeline_reports_each_middleware_config() raises:
+    """Each middleware reads its own config, not the last one installed.
 
-    Config used to ride in a single per-type ``sys`` slot, so a second
-    instance of the same middleware retuned the first. Keys now travel with
-    the handler and the pipeline says whose body is running.
+    The pipeline reports whose body is running by cursor, so the config has to
+    be taken on the way in — before ``next()`` moves that cursor. This used to
+    assert it with a key string; the middleware now stamps a value it could
+    only have read from its own config, which fails for the same reason but
+    exercises the path middleware actually take.
     """
     var mw_list = List[MiddlewareHandler]()
-    mw_list.append(MiddlewareHandler(_mw_outer_keeps_key, "outer_cfg"))
-    mw_list.append(MiddlewareHandler(_mw_inner_keeps_key, "inner_cfg"))
+    mw_list.append(
+        MiddlewareHandler(
+            _mw_outer_keeps_cfg,
+            middleware_config_metrics(MetricsConfig("/outer")),
+        )
+    )
+    mw_list.append(
+        MiddlewareHandler(
+            _mw_inner_keeps_cfg,
+            middleware_config_metrics(MetricsConfig("/inner")),
+        )
+    )
     var pipeline = Pipeline(mw_list^, _core_ok)
 
     var flare_req = Request(method="GET", url="/test")
@@ -144,19 +157,20 @@ def test_pipeline_reports_each_middleware_key() raises:
     var resp = pipeline.next(nova_req^)
 
     assert_true(
-        String(resp.headers.get("X-Outer-Key")) == "outer_cfg",
-        "outer reads its own key, got '"
-        + String(resp.headers.get("X-Outer-Key")) + "'",
+        String(resp.headers.get("X-Outer-Exclude")) == "/outer",
+        "outer reads its own config, got '"
+        + String(resp.headers.get("X-Outer-Exclude")) + "'",
     )
     assert_true(
-        String(resp.headers.get("X-Inner-Key")) == "inner_cfg",
-        "inner reads its own key, got '"
-        + String(resp.headers.get("X-Inner-Key")) + "'",
+        String(resp.headers.get("X-Inner-Exclude")) == "/inner",
+        "inner reads its own config, got '"
+        + String(resp.headers.get("X-Inner-Exclude")) + "'",
     )
 
-    # A middleware installed without a key sees an empty one, not a neighbour's.
+    # A middleware installed without config sees the empty carrier, not a
+    # neighbour's.
     var plain = List[MiddlewareHandler]()
-    plain.append(MiddlewareHandler(_mw_inner_keeps_key))
+    plain.append(MiddlewareHandler(_mw_inner_keeps_cfg))
     var plain_pipeline = Pipeline(plain^, _core_ok)
     var flare_req2 = Request(method="GET", url="/test")
     var params2 = Dict[String, String]()
@@ -164,8 +178,8 @@ def test_pipeline_reports_each_middleware_key() raises:
     var resp2 = plain_pipeline.next(nova_req2^)
 
     assert_true(
-        String(resp2.headers.get("X-Inner-Key")) == "",
-        "a keyless middleware sees an empty key",
+        String(resp2.headers.get("X-Inner-Exclude")) == "/metrics",
+        "a middleware installed without config sees the default",
     )
 
 
@@ -344,7 +358,7 @@ def main() raises:
     tests.append("test_empty_middleware_chain")
     tests.append("test_multi_middleware")
     tests.append("test_abort_skips_inner")
-    tests.append("test_pipeline_reports_each_middleware_key")
+    tests.append("test_pipeline_reports_each_middleware_config")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -366,8 +380,8 @@ def main() raises:
                 test_multi_middleware()
             elif name == "test_abort_skips_inner":
                 test_abort_skips_inner()
-            elif name == "test_pipeline_reports_each_middleware_key":
-                test_pipeline_reports_each_middleware_key()
+            elif name == "test_pipeline_reports_each_middleware_config":
+                test_pipeline_reports_each_middleware_config()
             passed += 1
             print("  PASS " + name)
         except e:

@@ -119,7 +119,5 @@ struct SecurityHeadersMiddleware(Movable):
         config now travels with the handler being installed.
         """
         return MiddlewareHandler(
-            _sec_headers_fn,
-            "",
-            middleware_config_security_headers(self._config.copy()),
+            _sec_headers_fn, middleware_config_security_headers(self._config.copy()),
         )

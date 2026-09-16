@@ -151,7 +151,7 @@ struct TraceMiddleware(Movable, Copyable):
             self.sampler.ratio,
         )
         return MiddlewareHandler(
-            _trace_mw_fn, "", middleware_config_trace(config^)
+            _trace_mw_fn, middleware_config_trace(config^)
         )
 
 

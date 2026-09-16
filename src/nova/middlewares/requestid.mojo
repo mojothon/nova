@@ -61,7 +61,7 @@ struct RequestIDMiddleware(Movable, Copyable):
             self.header_name, self.generate_id, self.prefix
         )
         return MiddlewareHandler(
-            _requestid_fn, "", middleware_config_request_id(config^)
+            _requestid_fn, middleware_config_request_id(config^)
         )
 
 

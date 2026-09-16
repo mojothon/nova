@@ -485,7 +485,7 @@ struct MetricsMiddleware(Movable, Copyable):
         var config = MetricsConfig(self.exclude_path)
 
         return MiddlewareHandler(
-            _metrics_mw_fn, "", middleware_config_metrics(config^)
+            _metrics_mw_fn, middleware_config_metrics(config^)
         )
 
 

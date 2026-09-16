@@ -312,7 +312,7 @@ struct SessionMiddleware(Copyable, Movable):
             self.redis,
         )
         return MiddlewareHandler(
-            _session_fn, "", middleware_config_session(config^)
+            _session_fn, middleware_config_session(config^)
         )
 
 

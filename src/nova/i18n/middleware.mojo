@@ -199,8 +199,8 @@ def mount_i18n(
     # catalogs in one process remain last-write-wins. Narrowing that means
     # moving the catalog into Mojo too, which is a separate change.
     var cfg = middleware_config_i18n(I18nConfig(cookie_name, query_param))
-    app.add_middleware(MiddlewareHandler(_i18n_fn, "", cfg.copy()))
-    return MiddlewareHandler(_i18n_fn, "", cfg^)
+    app.add_middleware(MiddlewareHandler(_i18n_fn, cfg.copy()))
+    return MiddlewareHandler(_i18n_fn, cfg^)
 
 
 # ── handler-side API ───────────────────────────────────────────────────────

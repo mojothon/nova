@@ -122,5 +122,5 @@ struct CsrfMiddleware(Movable):
         last. The config now travels with the handler being installed.
         """
         return MiddlewareHandler(
-            _csrf_fn, "", middleware_config_csrf(self._config.copy())
+            _csrf_fn, middleware_config_csrf(self._config.copy())
         )

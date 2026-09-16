@@ -61,7 +61,7 @@ struct LoggerMiddleware(Movable, Copyable):
         """Return a ``MiddlewareHandler`` carrying this instance's config."""
         var config = LoggerConfig(self.prefix, self.log_level)
         return MiddlewareHandler(
-            _logger_fn, "", middleware_config_logger(config^)
+            _logger_fn, middleware_config_logger(config^)
         )
 
     @staticmethod

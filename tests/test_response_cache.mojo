@@ -179,7 +179,7 @@ def test_config_permissive() raises:
     var c = CacheConfig.permissive(ttl_sec=30.0)
     assert_true(c.ttl_seconds == 30.0, "permissive honours ttl_sec")
     assert_equal(c.max_entries, 1000, "permissive keeps default entries")
-    assert_equal(c.backend, "memory", "permissive stays in-process")
+    assert_true(c.backend == "memory", "permissive stays in-process")
 
 
 def test_config_production() raises:

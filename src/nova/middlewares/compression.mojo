@@ -81,7 +81,7 @@ struct CompressionMiddleware(Movable, Copyable):
             self.enable_gzip,
         )
         return MiddlewareHandler(
-            _compression_fn, "", middleware_config_compression(config^)
+            _compression_fn, middleware_config_compression(config^)
         )
 
 
