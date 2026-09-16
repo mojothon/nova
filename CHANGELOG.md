@@ -12,6 +12,17 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **中间件「配置键」通道整体移除**：`MiddlewareHandler` 的第三个 `config_key` 形参、
+  `Pipeline.current_config_key()` 与 `nova.middlewares._config`（`_mw_config_store` /
+  `_mw_config_get` / `_next_id`）一并删除，连同一个词未提地留下它们会让新手误以为还有两套
+  写法。受影响面只限于**照 `docs/middleware.md` 旧小节写过的第三方中间件**——框架自带中间件
+  的用法（`CompressionMiddleware()` 之类）一字未改。迁移是两行：`install()` 里把配置包进
+  `middleware_config_<name>()` 交给 handler，请求侧换成 `pipeline.cfg()`（同样须在
+  `next()` 之前读）；详见 `docs/middleware.md`「带配置的中间件」。之所以算破坏而不是顺手删：
+  这三个名字曾在公开文档里出现。留它的代价是每次路过都要解释两句为什么不能用。
+
 ### Added
 
 - **`url_for` 反向路由（`nova.routing.url_for`）**：给路由起名字（`app.get(path, h, name="post")`，`RouterGroup` 的六个方法同样收 `name=`，`include_router` 透传），之后用 `app.url_for("post", params)` 反查 URL，路径模板只写一遍。值按 RFC 3986 **逐组件百分号编码**（未保留字符之外全部转义，含 `/`、`?`、`#`、`%`），因此值不可能改变所在 URL 的形状：`id` 为 `../admin` 得到 `/users/..%2Fadmin`。多余的值进查询串并**按键排序**（同一调用永远同一 URL，这些字符串会落进缓存与 ETag 之类的地方）。三处「不可构造就报错」而不是拼出半截 URL：名字重复（注册时）、名字不存在、缺少某个路径参数的值。配套 `encode_uri_component` / `build_path` / `build_query`。
@@ -78,10 +89,20 @@
   分开才不成环；② 载体是 `ArcPointer` 而非每请求拷贝——一份含 `List[String]` 的配置
   每请求复制一遍就是纯垃圾。
 
-  **未迁移完**（仍是旧路径，逐个搬即可：`install()` 改为带上自己的 config struct，
-  请求侧改为 `pipeline.cfg()`；两套可以共存，`config_key` 字段正是为此保留）：
-  logger、recovery、ratelimit、compression、problem+json、session、csrf、
-  security headers、i18n、cache、trace、metrics、mcp、tasks scheduler。
+  **四批迁完**（含 CORS/RequestID 共 15 个中间件），旧通道 `src/nova/middlewares/_config.mojo`
+  已删除，配置项与其他 Python 读取方式不再存在于任何中间件的请求路径上。
+
+  迁移过程中翻出**三处旧的常量 key 单例**（`"cache"` / `"sec_headers"` / `"csrf"`），
+  是当年那份「后装覆盖先装、无报错、单 app 测不出」清单里漏下的：进程里任一处再装一次，
+  第一个实例的 HSTS、方法白名单、缓存 TTL 就变成后来者的配置 —— security headers 与 CSRF
+  尤其要紧。现已各自带着自己的配置，并补了守护用例（**做过变异验证**：改回忽略实例配置，
+  用例确实变红）。
+
+  **剩下的边界（不是一时懒）**：① `metrics` 的**埋点**仍在 `sys` 上 —— 指标是全进程累积
+  状态（registry 要跨请求汇总），搬进来等于先用 Mojo 重写 registry，所以这条请求路径还不是
+  零 Python；② `i18n` 的**翻译目录**同理仍在 `sys`，一个进程装两份不同目录仍是最后写 wins；
+  ③ `NovaRequest` 的 DI 容器是 `Python.dict()`，DI 里存的本就是 sqlite3 连接这类 Python 对象，
+  只要有 DI 就必然有 Python，只能延迟首次写入、根除不了。三者都不是「配置传递」这一步能带走的。
 
 - **`std.os.stat` 前提更正**：此前记录「`std.os.stat` 一个时间字段都没有」，据此认定 `size-mtime` 校验器不可达——**这句是错的**。`stat_result` 有 `st_mtimespec`（类型 `_CTimeSpec`，可访问 `tv_sec`，纳秒字段取不到），所以一次 `stat` 同时给出 size 与**秒级** mtime，本版据此实现了 `Last-Modified` 与 `etag="size-mtime"`。没有 `getmtime` 的只是 `std.os.path`。
 
@@ -140,13 +161,13 @@
 
 - **GraphQL DataLoader 两阶段批执行(原「1.0 前最大项」A-2b,拍板 DS-2 进 1.0,`nova.graphql`)**：消除嵌套列表 N+1——`schema.batch_loader(type_name, field_name, key_field, loader)` 注册批量装载(loader 为 Python callable `(keys, context) -> {key: value}`);执行器 `_filter_data` 每层先跑层收集(`_resolve_layer_batch`):把该层缺字段的父对象按 `key_field` 收集去重成 key 列表,一次调用 loader,结果按 key 回填,随后照常走嵌套选择过滤与字段级 resolver。父对象自带字段时跳过装载(原值优先)、loader 结果缺 key 则字段缺席、loader 抛异常按整批无值(字段整层缺席,不产生执行错误)。两阶段只作用于 query/mutation(subscription 不重执行选择集,边界同步改写);`export_state`/`from_state` 同步携带 batch loader(HTTP 挂载 live 可用)。`docs/graphql_http.md`「批量装载(DataLoader,两阶段批执行)」成文,PLAN §一/§二与两份 v1 计划文档注记随拍板同步。测试:`tests/test_graphql.mojo` 新增 6 例(列表层一次调用+值装配/跨层 key 去重+部分覆盖/单对象层/已有字段跳过装载/loader 抛错按缺席/loader 结果缺 key),全量 40/40 通过,HTTP 层回归零破坏。
 
-- **GraphQL 语义补齐(原“skips directives/variables”剪裁,parser/types/http)**：①**Variables 注入**——`$name` 引用在解析期保留标记、执行期按 `context["variables"]` 深度替换(缺失解析为 `None`,HTTP 层原已透传);②**Fragments 与类型条件**——具名片段 `fragment F on Type { ... }`(文档级收集、`...F` 展开、循环引用保护)与内联片段 `... on Type { ... }`;执行前静态收集按**当前对象类型**过滤片段类型条件(对象类型链由 schema 字段声明类型推导,条件不匹配整组丢弃;不建模 interface/union 实现关系,相等才匹配——务实边界成文);③**内置 directives**——`@skip(if:)` / `@include(if:)`,作用于字段与 fragment 展开的整组字段,`if` 支持变量或字面量;④**嵌套字段 args 透传**——type-level resolver 原收到强置空 dict,现收到对应字段实参;⑤**静态校验与自定义 directive**——执行前校验嵌套未知字段(`Unknown field`,对象类型声明非空字段列表时)、scalar 子选择、未知 fragment / fragment 类型 / directive 名、错位 directive,校验失败短路返回 `data: null`;`GraphQLSchema.directive(name, locations, handler)` 注册自定义 directive(handler `(args, context)` 真值即丢弃节点,支持 FIELD/FRAGMENT_SPREAD/INLINE_FRAGMENT 位置,空位置列表=任意)。模块/函数 docstring 的裁剪注记移除,`docs/graphql_http.md`「查询语言支持」+「校验语义」成文。subscription 已落地(见下方 Added 条目)。
+- **GraphQL 语义补齐(原"skips directives/variables"剪裁,parser/types/http)**：①**Variables 注入**——`$name` 引用在解析期保留标记、执行期按 `context["variables"]` 深度替换(缺失解析为 `None`,HTTP 层原已透传);②**Fragments 与类型条件**——具名片段 `fragment F on Type { ... }`(文档级收集、`...F` 展开、循环引用保护)与内联片段 `... on Type { ... }`;执行前静态收集按**当前对象类型**过滤片段类型条件(对象类型链由 schema 字段声明类型推导,条件不匹配整组丢弃;不建模 interface/union 实现关系,相等才匹配——务实边界成文);③**内置 directives**——`@skip(if:)` / `@include(if:)`,作用于字段与 fragment 展开的整组字段,`if` 支持变量或字面量;④**嵌套字段 args 透传**——type-level resolver 原收到强置空 dict,现收到对应字段实参;⑤**静态校验与自定义 directive**——执行前校验嵌套未知字段(`Unknown field`,对象类型声明非空字段列表时)、scalar 子选择、未知 fragment / fragment 类型 / directive 名、错位 directive,校验失败短路返回 `data: null`;`GraphQLSchema.directive(name, locations, handler)` 注册自定义 directive(handler `(args, context)` 真值即丢弃节点,支持 FIELD/FRAGMENT_SPREAD/INLINE_FRAGMENT 位置,空位置列表=任意)。模块/函数 docstring 的裁剪注记移除,`docs/graphql_http.md`「查询语言支持」+「校验语义」成文。subscription 已落地(见下方 Added 条目)。
 
 - **GraphQL subscription(SSE 轮询流,原「1.0 前最大项」A-2 缺口,parser/types/http)**：解析器补 `subscription` 操作字;`GraphQLSchema.subscription(name, return_type, poller)` 注册根订阅字段——poller 为 Python callable `(args, context, cursor)`,每轮返回 `None`(正常收尾)/事件列表/`{"events": [...], "cursor": ...}`(cursor 自维护、逐轮回喂,实现可续增量);事件 data 即 SSE 帧 payload(裸值默认 `event:` 名 = 字段名,dict 可覆盖),**不重执行顶层选择集**(两阶段 DataLoader 批执行只作用于 query/mutation,选择集仅用于静态校验与默认 event 名;此边界在 docs「断连清理与流边界」成文)。新增 `GraphQLSchema.subscribe(query, operation_name, context)` 静态收集(变量替换 / 类型条件 / 自定义 directive / 校验)返回三形:`{"kind": "ok", "field", "return_type", "poller", "args"}`、`{"kind": "not_subscription", "type"}`(回落 execute_operation)、`{"kind": "error", "errors"}`(data:null);强制「单根字段」(`Subscription must select exactly one top-level field`)与匿名多操作拒绝(`Must provide operation name if query contains multiple operations`);subscription 经 execute_operation 执行报错指引走 subscribe。HTTP 层:subscribe `ok` → `background_stream_response`(有界队列 + `put_timeout_s=0.5`)开 `text/event-stream`,逐轮发 `event: <field>/data: <json>` 帧、收尾 `event: complete`、poller 抛错发 `event: error` 帧后收尾;`GraphQLHandler(subscription_poll_ms=1000, subscription_max_ms=0)` 调参(`max_ms=0` 无限期至 poller 返回 None/抛错/断连)。`docs/graphql_http.md`「Subscription(SSE 轮询流)」章成文(注册与 poller 契约 / 调优 / 单操作与单根字段限制 / 断连清理 / DataLoader 边界),实现说明与能力矩阵同步。
 
-- **OpenAPI 生成器补全(原“servers 硬编码 / 单 bearerAuth / schema 需手工 / /docs 无托管”剪裁,`nova.openapi` + `Nova` facade)**：①**servers 可配置**——`emit_openapi_json` / `emit_openapi_from_router` 新增 `server_url`,缺省保持 `http://127.0.0.1:8080`;②**多 security scheme**——`SecurityScheme`(http/apiKey 声明,apiKey 支持 header/query/cookie)+ `RouteDesc.auth(names)` per-route 固定(按 OpenAPI 展开为 OR 语义,空列表=public,未指定继承文档级 bearerAuth),`public()` 语义不变;③**struct 反射 schema**——`struct_json_schema[T]()` 编译期反射 String/Int/Float/Bool/List[T]/Optional[T](可选字段不进 `required`,可空),`RouteDesc.set_response_schema`(200 body 不再恒空对象占位)/`set_request_schema`(替换 FieldConfig 推导),嵌套自定义 struct 字段改经 `$ref` → `components/schemas/<短名>` 解析(环安全,不再静默空对象;`struct_json_schema` docstring / 模块 doc 成文);④**开箱即用 /docs**——`Nova.run()` 自动挂载 `GET /openapi.json` + `GET /docs`(Swagger UI,幂等,应用已注册的同名端点永不被覆盖),`disable_openapi_docs()` 退出自动托管、`set_openapi_docs(title/version/description/server_url)` 定制元数据、`mount_openapi_docs()` 手动挂载。生成器公开函数现标注 `raises`(调用点本在 raises 上下文,无迁移动作)。
+- **OpenAPI 生成器补全(原"servers 硬编码 / 单 bearerAuth / schema 需手工 / /docs 无托管"剪裁,`nova.openapi` + `Nova` facade)**：①**servers 可配置**——`emit_openapi_json` / `emit_openapi_from_router` 新增 `server_url`,缺省保持 `http://127.0.0.1:8080`;②**多 security scheme**——`SecurityScheme`(http/apiKey 声明,apiKey 支持 header/query/cookie)+ `RouteDesc.auth(names)` per-route 固定(按 OpenAPI 展开为 OR 语义,空列表=public,未指定继承文档级 bearerAuth),`public()` 语义不变;③**struct 反射 schema**——`struct_json_schema[T]()` 编译期反射 String/Int/Float/Bool/List[T]/Optional[T](可选字段不进 `required`,可空),`RouteDesc.set_response_schema`(200 body 不再恒空对象占位)/`set_request_schema`(替换 FieldConfig 推导),嵌套自定义 struct 字段改经 `$ref` → `components/schemas/<短名>` 解析(环安全,不再静默空对象;`struct_json_schema` docstring / 模块 doc 成文);④**开箱即用 /docs**——`Nova.run()` 自动挂载 `GET /openapi.json` + `GET /docs`(Swagger UI,幂等,应用已注册的同名端点永不被覆盖),`disable_openapi_docs()` 退出自动托管、`set_openapi_docs(title/version/description/server_url)` 定制元数据、`mount_openapi_docs()` 手动挂载。生成器公开函数现标注 `raises`(调用点本在 raises 上下文,无迁移动作)。
 
-- **DevTools HTML 调试面板(原“纯 JSON API 无可视化”欠账,`nova.devtools`)**：`register_routes()` 现同时挂载 `GET /__nova__/`——自包含单页面板(内联 CSS/JS,无 CDN 依赖,离线/内网可用),浏览器直连五个 JSON 端点渲染:顶部计数卡(routes / requests / orm / timelines)+ ORM profiling 状态徽章,Requests / Routes / ORM Queries / Middleware 四表,默认 2s 自动轮询(可关)。安全:响应带受限 `Content-Security-Policy`(仅同源 fetch 与内联 script/style),且全部渲染值(请求 path / SQL / params 等应用日志可控内容)前端 HTML 转义——未转义即存储型 XSS 汇点,文档注明 `/__nova__/*` 为调试端点、生产应确保不可达。实现:新 `nova.devtools.panel` 子模块(纯静态文档 handler,单向被 `types` 依赖),数据面零改动。
+- **DevTools HTML 调试面板(原"纯 JSON API 无可视化"欠账,`nova.devtools`)**：`register_routes()` 现同时挂载 `GET /__nova__/`——自包含单页面板(内联 CSS/JS,无 CDN 依赖,离线/内网可用),浏览器直连五个 JSON 端点渲染:顶部计数卡(routes / requests / orm / timelines)+ ORM profiling 状态徽章,Requests / Routes / ORM Queries / Middleware 四表,默认 2s 自动轮询(可关)。安全:响应带受限 `Content-Security-Policy`(仅同源 fetch 与内联 script/style),且全部渲染值(请求 path / SQL / params 等应用日志可控内容)前端 HTML 转义——未转义即存储型 XSS 汇点,文档注明 `/__nova__/*` 为调试端点、生产应确保不可达。实现:新 `nova.devtools.panel` 子模块(纯静态文档 handler,单向被 `types` 依赖),数据面零改动。
 
 - **gRPC 生态边界回吸(`nova.grpc`,PLAN §三 2026-09-07)**：Flare 完整 gRPC 栈(unary/四流式/LPM framing/proto3 wire codec/metadata/status/interceptor/`grpc.health.v1.Health`/`grpc.reflection.v1alpha`)原为生态侧——`src/nova` 无 grpc 模块、无文档,应用要用 gRPC 得自包一层 `flare.grpc`。现以 `nova.grpc` 窗口收回(窗口规则同 `nova.http`:应用不再直接 import `flare.*`;`flare.grpc` 全公开面 re-export)。窗口固定多方法/多服务组合的官方姿势:单个 `GrpcService` handler 按 `ctx.path` 分派,服务 = 组合 handler struct 的 Copyable 字段(业务与标准服务同权,`HealthService` 等直接作字段挂同端口),未知方法自返 UNIMPLEMENTED。无 `.proto` 编译器——protobuf 消息以手写 wire codec(`ProtoWriter`/`ProtoReader`,低层恒写、默认值省略策略自管,约定同 `flare.grpc.health`)表达。`docs/grpc.md` 成文 + mkdocs nav「高级功能」。
 

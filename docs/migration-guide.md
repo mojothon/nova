@@ -34,6 +34,24 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ## 三、已知变更(按版本)
 
+### 待发布（Unreleased）
+
+- **中间件「配置键」通道移除（`MiddlewareHandler` 的 `config_key` 形参 / `Pipeline.current_config_key()` / `nova.middlewares._config`）**：这三个名字曾在 `docs/middleware.md` 里写进「带配置的中间件」小节，所以按 1.0 的承诺计为破坏性变更。框架自带中间件的调用方式（`CompressionMiddleware()` 之类）一字未改，只有自己写过的第三方中间件要动，两行：
+
+  ```mojo
+  # 前
+  var key = "mymw_" + String(_next_id())
+  _mw_config_store(key, config)
+  MiddlewareHandler(_my_mw_fn, key)          # 请求侧 _mw_config_get(pipeline.current_config_key())
+
+  # 后
+  var cfg = middleware_config_none()
+  cfg.my_field = MyConfig(...)               # 字段加在 nova/middlewares/configs.mojo
+  MiddlewareHandler(_my_mw_fn, cfg^)        # 请求侧 pipeline.cfg().value()[].my_field.copy()
+  ```
+
+  删掉的不只是三个符号，而是**每请求 `import_module("sys")` + 逐项 dict 读取**这条路径：留在那里等于同时维护两套配置传递，并且新的维护者分不清该抄哪一段。读法与旧 `current_config_key()` 一样必须在 `pipeline.next()` **之前**（pipeline 记游标不记调用栈）。完整说明见 `docs/middleware.md`「带配置的中间件」。
+
 ### 1.0.0（0.x 阶段收口;自此仅 MAJOR 破坏）
 
 - **`background_sse_stream` → `sync_sse_stream`（`nova.http.sse`）**：旧名暗示后台线程,实际同步跑完 producer 才返回(与 `nova_sse_stream` 同构、多了 content_type 控制)。改名后语义显式——同步填充 SSE 流。真后台(handler 返回后由 Python 线程持续填充)请用 `nova.http.streaming.background_stream_response`。迁移:全库搜 `background_sse_stream` 改为 `sync_sse_stream` 即可,签名与行为不变。

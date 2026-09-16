@@ -116,22 +116,27 @@ app.add_middleware(MiddlewareHandler(auth_mw))
 
 ### 带配置的中间件
 
-中间件函数是函数指针，闭包捕获不到任何状态，所以带配置的中间件把配置存进 `sys._nova_mw_configs`。但 key 必须**跟着 handler 走**，不能写进一个按类型命名的全局槽——否则同进程里第二个实例会悄悄改写第一个的（09-16 修掉的正是这个：两个 app 各装一个 `CompressionMiddleware`，谁的阈值生效取决于谁最后安装）。
+中间件函数是函数指针，闭包捕获不到任何状态，所以配置**跟着 handler 走**：注册时包成一个 `MiddlewareConfig`（放在 `ArcPointer` 里，每请求克隆 handler 只复制引用），请求路径上由 `pipeline.cfg()` 取回。
+
+字段在 `nova/middlewares/configs.mojo` 里集中定义（该模块刻意不 import 任何 nova 模块，否则 `core` ↔ `middlewares` 成环），每个中间件一个字段 + 一个 `middleware_config_<name>()` 包装器负责设好 kind。自带中间件直接就用各自的包装器；第三方中间件要么复用现有字段，要么在 `configs.mojo` 里加一个字段和配套包装器：
 
 ```mojo
-from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
+from nova.middlewares.configs import middleware_config_none
 
 def install(mut self) raises -> MiddlewareHandler:
-    var key = "mymw_" + String(_next_id())   # 每实例唯一
-    _mw_config_store(key, config)
-    return MiddlewareHandler(_my_mw_fn, key) # key 交给 handler
+    var cfg = middleware_config_none()
+    cfg.my_field = MyConfig(...)                # 在 configs.mojo 里新增的字段
+    return MiddlewareHandler(_my_mw_fn, cfg^)   # 配置交给 handler
 
 def _my_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    var config = _mw_config_get(pipeline.current_config_key())
+    var cfg = pipeline.cfg().value()[].my_field.copy()
     ...
 ```
 
-`pipeline.current_config_key()` 要在调用 `pipeline.next()` **之前**读：pipeline 记的是游标而不是调用栈，一旦进入内层，它报的就是内层的 key。不带配置注册的中间件（`MiddlewareHandler(fn)`）读到空串。
+nova 自带的中间件各有一个 `middleware_config_<name>()` 包装器，一次设好字段和 kind（`middleware_config_cors` / `_request_id` / `_logger` / `_recovery` / `_problem` / `_rate_limit` / `_compression` / `_security_headers` / `_csrf` / `_session` / `_cache` / `_i18n` / `_metrics` / `_trace`）。
+`pipeline.cfg()` 返回 `Optional[ArcPointer[MiddlewareConfig]]`，同样要在调用 `pipeline.next()` **之前**读：pipeline 记的是游标而不是调用栈，一旦进入内层，它报的就是内层的配置。不带配置注册的中间件（`MiddlewareHandler(fn)`）拿到空 carrier——字段是默认值，写中间件时记得对"未配置"给出合理默认。
+
+不要在中间件里用 `sys._nova_mw_<类型>_key` 之类的进程级槽：同进程第二个实例会静默改写第一个的，且无报错、单 app 测不出来。真正跨请求累积的东西才放全局（metrics 的埋点 registry、i18n 的翻译目录），并且要在文档里写明。
 
 ## 中间件执行顺序
 
