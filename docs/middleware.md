@@ -152,6 +152,25 @@ def _my_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 6. RateLimitMiddleware（限流）
 7. 自定义业务中间件
 
+### 静态挂载也在链内
+
+`app.mount_static()` 不是绕过中间件链的旁路：文件是**洋葱的核心**——在最内层被读取，响应照常一层层穿回外面。于是：
+
+- 压缩、CORS、安全响应头以及任何自定义中间件都会作用在静态响应上；
+- 中间件也可以在文件被打开**之前**就作答（鉴权 401、限流 429、CORS preflight），此时磁盘根本不会被碰。
+
+```mojo
+app.mount_static("/static", StaticFiles("public/"))   # 默认 middleware=True
+```
+
+热点目录可以显式退出——省掉每请求的 `NovaRequest` 包装和整条链的开销，代价是拿不到上面这些能力（响应只经过 `after_request` 钩子）：
+
+```mojo
+app.mount_static("/static", StaticFiles("public/"), middleware=False)
+```
+
+没有注册任何中间件的应用自动走这条快路径，行为与退出前完全一致。
+
 ## 中间件链中断
 
 中间件可以通过直接返回响应来中断请求链（跳过内层中间件和 handler）：

@@ -59,6 +59,8 @@
 
 ### Fixed
 
+- **静态挂载绕过整条中间件链**：`NovaAppHandler` 的静态分支是第 0c 步，早于第 3 步构造 `Pipeline`，所以静态响应是**直接回给传输层**的——只经过 `after_request` 钩子，`CompressionMiddleware` / `CORSMiddleware` / 安全响应头 / 任何自定义中间件一个都看不到它。对照实验：阈值降到 32 字节时，4096 字节的静态文件仍然没有 `Content-Encoding`，而同样大小的自定义路由被压到 72 字节。修法不是把响应「补送」给中间件，而是**让文件成为洋葱的核心**：`Pipeline` 新增 `static` / `static_rel` 字段，命中的挂载点在 `next()` 走到最内层时才 `serve()`，响应照常一层层穿回外层。这带来第二个能力：中间件可以在文件被打开**之前**就作答（鉴权 401、限流 429、CORS preflight），磁盘根本不会被碰——若改成「先读文件再把 `Response` 交给链」，短路就只能是「读了再丢」。代价是静态请求现在也要付 `NovaRequest` 包装与整条链的开销，因此 `app.mount_static(prefix, sf, middleware=False)` 提供退出开关（响应只走 `after_request`，与修复前完全一致）；没有注册任何中间件的应用自动走这条快路径。
+
 - **中间件的配置是进程级单例，后装的那个会改写先装的**：`install()` 把配置 key 写进 `sys._nova_mw_<类型>_key` 这样一个按**类型**命名的槽里，而中间件函数又只能从同一个槽回读——于是同进程里第二个 `CompressionMiddleware`（或 CORS / logger / recovery / requestid / ratelimit / problem / session / trace / metrics 中的任意一个实例）装好之后，第一个的配置就被悄悄覆盖，两个 app 里谁的阈值生效取决于**谁最后安装**，且没有任何报错。修法：让 key 跟着 handler 走——`MiddlewareHandler` 新增 `config_key` 字段（`install()` 传自己的 key），`Pipeline` 镜像一份 `config_keys` 并新增 `current_config_key()`，中间件函数改为 `_mw_config_get(pipeline.current_config_key())`（须在调用 `next()` **之前**读：pipeline 记的是游标，不是调用栈）。十处 `sys.<x>_key` 单例全部迁移，一个不剩。`cors` 顺带修好另一处旧账：它还把配置硬存在固定 key `"cors"` 上，文档注释与实际实现早已对不上。
 
 - **文档里的 `StaticFiles` 与 `negotiate_response` 签名是错的**：`docs/static-files.md` 与 `docs/responses.md` 写的是 `StaticFiles(dir=…, cache_control="max-age=3600")`，实际构造参数是 `(base_dir, cache_seconds=0, index="index.html")`（`cache_seconds` 是 **Int 秒数**，不是 Cache-Control 字符串），照文档抄无法编译；`docs/responses.md` 里 `negotiate_response(html, json, accept)` 的实参顺序也是反的（真实签名是 `(accept_header, json_data, html_data=…, text_data=…, status=200)`）。三处示例已改正，并按新增能力补了「条件请求」「字节范围」与协商语义表。
@@ -74,6 +76,8 @@
 ### Tests
 
 - **`tests/test_compression.mojo`（7 例，`pixi run test-compression`，`tests/run_tests.sh` 第 90 项）**：压缩中间件此前**一个快测试都没有**——上面的 206 缺陷只在那个要 fork 进程、编译 5–8 分钟的 wire 测试里被守住，改中间件却跑全量来验是很贵的。本文件在 `TestClient` 层钉住「压什么、不压什么」：普通大 body 被 gzip（且 `Content-Length` 重写、`Vary` 带上）、小于阈值不动、已声明 `Content-Encoding` 不二次压缩、`206`（含忘了写 `Content-Range` 的）不动、零阈值下 `204` / `304` 仍然无载荷。六例都做过变异验证：把三处跳过条件临时改成 `if False`，第一条 206 用例立刻失败——不是一组永远绿的断言。第 7 例 `case_two_apps_keep_their_own_config` 是本次的回归哨兵：同进程两个 app、两个阈值（32 / 8192），各自按自己的配置应答，且**换顺序再问一遍**——在旧实现下它第一条断言就红（后装的 8192 把先装的 32 盖掉了）。
+
+- **`tests/test_static.mojo` 追加 4 例**（共 17 例）：钉住「静态挂载是洋葱的核心，不是旁路」——① 自定义中间件给它盖的头出现在静态响应上（旧实现下第一条断言就红：`expected 'yes' got ''`，已做变异验证）；② 复现本条的对照实验：4096 字节文件 + 32 字节阈值 → `Content-Encoding: gzip` 且载荷真的变小；③ 中间件可以在文件被读取**之前**短路（返回 401，且 body 里不会出现文件内容）；④ `middleware=False` 时同一个挂载点拿不到中间件盖的头——退出开关本身也要有人守，否则它会悄悄退化成「默认绕过」。
 
 - **`tests/test_middleware.mojo` 追加 1 例**（共 9 例）：在 pipeline 层直接钉住新机制——外层/内层两个中间件各自把 `pipeline.current_config_key()` 盖到响应头上，断言是 `"outer_cfg"` / `"inner_cfg"` 而非同一个；外加一条「无 key 的中间件读到空串，而不是邻居的」。机制本身不该只靠某个中间件的端到端行为来守。
 

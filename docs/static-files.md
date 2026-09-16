@@ -114,11 +114,20 @@ app.mount_static("/media", StaticFiles("uploads/", cache_seconds=3600))
 
 ## 路由优先级
 
-静态文件检查在路由匹配之前执行。如果静态文件存在且路径匹配，直接返回文件，不会进入路由器：
+静态文件检查在路由匹配**之前**执行：URL 命中前缀后由挂载点接管，不再进入路由器——哪怕文件并不存在（此时直接 404，不会回退给路由）。
 
 ```mojo
-app.mount_static("/api", StaticFiles("data/"))     # 不会与路由冲突
-app.get("/api/users", list_users)                  # 仅当静态文件不存在时才走路由
+app.mount_static("/api", StaticFiles("data/"))     # 命中 /api/* 的所有请求
+app.get("/api/users", list_users)                  # /api/users 永远走不到这里
 ```
 
-文件不存在时会回退到路由处理。
+## 静态文件与中间件链
+
+挂载点是**洋葱的核心**，不是旁路：文件在最内层读取，响应再穿回外层。所以压缩、CORS、安全响应头、自定义中间件都会作用在静态响应上，中间件也可以在文件被打开之前就作答（401 / 429 / preflight）。详见[中间件体系](middleware.md#静态挂载也在链内)。
+
+```mojo
+app.mount_static("/static", StaticFiles("public/"))          # 默认 middleware=True
+app.mount_static("/hot", StaticFiles("dist/"), middleware=False)  # 退出：只走 after_request
+```
+
+`middleware=False` 用于热点目录：省掉每请求的 `NovaRequest` 包装与整条链的开销，代价是上面那些能力全部失效。没有注册任何中间件时，所有挂载点自动走这条快路径。
