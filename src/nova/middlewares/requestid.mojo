@@ -16,14 +16,11 @@ Usage::
 """
 
 from nova.http import Response
-from std.python import Python, PythonObject
 from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.middlewares._config import (
-    _next_id, _mw_config_store, _mw_config_get, _py_bool_val, _py_bool_from_obj,
-)
+from nova.middlewares.configs import RequestIDConfig, middleware_config_request_id
 
 
 # ── RequestIDMiddleware ──────────────────────────────────────────────────────
@@ -59,27 +56,23 @@ struct RequestIDMiddleware(Movable, Copyable):
         self.prefix = prefix
 
     def install(mut self) raises -> MiddlewareHandler:
-        """Store config and return a ``MiddlewareHandler``."""
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(config, PythonObject("header_name"), PythonObject(self.header_name))
-        _ = _set(config, PythonObject("generate_id"), _py_bool_val(self.generate_id))
-        _ = _set(config, PythonObject("prefix"), PythonObject(self.prefix))
-
-        var key = "requestid_" + String(_next_id())
-        _mw_config_store(key, config)
-
-        return MiddlewareHandler(_requestid_fn, key)
+        """Return a ``MiddlewareHandler`` carrying this instance's config."""
+        var config = RequestIDConfig(
+            self.header_name, self.generate_id, self.prefix
+        )
+        return MiddlewareHandler(
+            _requestid_fn, "", middleware_config_request_id(config^)
+        )
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _requestid_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Read/generate request ID and echo it on the response."""
-    var config = _mw_config_get(pipeline.current_config_key())
-    var header_name = String(config["header_name"])
-    var generate_id = _py_bool_from_obj(config["generate_id"])
-    var prefix = String(config["prefix"])
+    var config = pipeline.cfg().value()[].request_id.copy()
+    var header_name = config.header_name
+    var generate_id = config.generate_id
+    var prefix = config.prefix
 
     # Read inbound header (case-insensitive lookup via lower-case)
     var req_id = req.header(header_name)

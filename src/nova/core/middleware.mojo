@@ -3,9 +3,10 @@
 from nova.http import Response
 from nova.http.static import StaticFiles
 from std.collections import List, Optional
-from std.memory import Pointer
+from std.memory import ArcPointer, Pointer
 from std.memory.alloc import unsafe_alloc
 from nova.core.request import NovaRequest
+from nova.middlewares.configs import MiddlewareConfig, middleware_config_none
 
 
 # ── MiddlewareHandler ──────────────────────────────────────────────────────
@@ -24,15 +25,22 @@ from nova.core.request import NovaRequest
 # Must use ``raises thin`` (a concrete function-pointer type); bare
 # ``raises`` (trait) is not allowed.
 #
-# ``config_key`` is the middleware's own handle into ``sys._nova_mw_configs``.
-# A MiddlewareHandler is a bare function pointer with nowhere to hang state,
-# so the key has to travel beside it and the pipeline has to say which handler
-# is currently running — otherwise every instance of a middleware type has to
-# agree on one process-wide slot, and the last install silently retunes the
-# earlier ones. Empty means "this middleware carries no config".
+# Mojo has no closures, so a middleware's per-instance configuration cannot be
+# captured by its function. It travels *beside* the function instead:
+#
+#   cfg        — the configuration itself, in Mojo, behind an ArcPointer so a
+#                per-request clone of this handler copies a reference rather
+#                than the payload.
+#   config_key — legacy handle into ``sys._nova_mw_configs``, still used by
+#                middleware not yet migrated off Python storage. Empty for
+#                those that carry their config in ``cfg``.
+#
+# Keeping both during the migration means one instance never has to guess
+# which mechanism it is running under: it reads the one it was installed with.
 struct MiddlewareHandler(Movable, Copyable):
     var f: def(var NovaRequest, Pipeline) raises thin -> Response
     var config_key: String
+    var cfg: ArcPointer[MiddlewareConfig]
 
     @always_inline
     def __init__(
@@ -42,6 +50,18 @@ struct MiddlewareHandler(Movable, Copyable):
     ):
         self.f = f
         self.config_key = config_key
+        self.cfg = ArcPointer(middleware_config_none())
+
+    @always_inline
+    def __init__(
+        out self,
+        f: def(var NovaRequest, Pipeline) raises thin -> Response,
+        config_key: String,
+        var cfg: MiddlewareConfig,
+    ):
+        self.f = f
+        self.config_key = config_key
+        self.cfg = ArcPointer(cfg^)
 
 
 # ── Pipeline ───────────────────────────────────────────────────────────────
@@ -89,6 +109,22 @@ struct Pipeline(Movable):
             self.config_keys.append(self.middlewares[i].config_key)
         self.static = static^
         self.static_rel = static_rel^
+
+    def cfg(self) -> Optional[ArcPointer[MiddlewareConfig]]:
+        """The middleware's own configuration, shared rather than copied.
+
+        Read it on the way *in*, same rule as ``current_config_key()``: the
+        pipeline tracks a cursor. Empty when called from the onion core, where
+        no middleware body is running.
+
+        The returned handle is shared with the installed instance. Do not
+        mutate through it — two installs of the same middleware must not be
+        able to retune each other at request time.
+        """
+        var idx = self.index_ptr[] - 1
+        if idx >= 0 and idx < len(self.middlewares):
+            return self.middlewares[idx].cfg
+        return Optional[ArcPointer[MiddlewareConfig]]()
 
     def current_config_key(self) -> String:
         """The config key of the middleware whose body is running right now.

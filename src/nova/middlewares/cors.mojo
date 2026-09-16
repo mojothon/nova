@@ -19,129 +19,58 @@ Usage::
 
 from nova.http import Response
 from std.collections import List
-from std.python import Python, PythonObject
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
-from nova.middlewares._config import (
-    _next_id, _mw_config_store, _mw_config_get, _py_bool_val, _py_bool_from_obj,
-)
+from nova.middlewares.configs import CorsConfig, middleware_config_cors
 
 
 # ── CorsConfig ───────────────────────────────────────────────────────────────
 
-struct CorsConfig(Movable, Copyable):
-    """Configuration for ``CORSMiddleware``.
+# ``CorsConfig`` lives in ``nova.middlewares.configs`` so that
+# ``nova.core.middleware`` can reference every middleware's config type
+# without importing the middleware itself. Re-exported here so
+# ``from nova.middlewares.cors import CorsConfig`` keeps working.
 
-    Default: deny everything (empty ``allowed_origins``). Use the
-    named-arg constructor or ``CorsConfig.permissive()`` for dev.
-    """
-
-    var allowed_origins: List[String]
-    """Origins permitted for cross-origin requests. ``["*"]`` is wildcard."""
-
-    var allowed_methods: List[String]
-    """Methods in ``Access-Control-Allow-Methods`` on preflight."""
-
-    var allowed_headers: List[String]
-    """Headers in ``Access-Control-Allow-Headers`` on preflight.
-    Empty → echo ``Access-Control-Request-Headers``."""
-
-    var exposed_headers: List[String]
-    """Headers in ``Access-Control-Expose-Headers`` on actual responses."""
-
-    var max_age: Int
-    """``Access-Control-Max-Age`` in seconds. Default 86400 (24h)."""
-
-    var allow_credentials: Bool
-    """When True, sets ``Access-Control-Allow-Credentials: true``;
-    wildcard origin is NOT used (spec requirement)."""
-
-    def __init__(out self):
-        self.allowed_origins = List[String]()
-        self.allowed_methods = List[String]()
-        self.allowed_methods.append("GET")
-        self.allowed_methods.append("HEAD")
-        self.allowed_methods.append("POST")
-        self.allowed_headers = List[String]()
-        self.allowed_headers.append("Content-Type")
-        self.allowed_headers.append("Authorization")
-        self.exposed_headers = List[String]()
-        self.max_age = 86400
-        self.allow_credentials = False
-
-    @staticmethod
-    def permissive() -> CorsConfig:
-        """Wildcard-everything config for local dev / public APIs."""
-        var c = CorsConfig()
-        c.allowed_origins.append("*")
-        c.allowed_methods.append("PUT")
-        c.allowed_methods.append("DELETE")
-        c.allowed_methods.append("PATCH")
-        c.allowed_methods.append("OPTIONS")
-        return c^
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-def _origin_allowed(origin: String, config: PythonObject) raises -> Bool:
-    """Check if *origin* is in config's ``allowed_origins`` list."""
+def _origin_allowed(origin: String, config: CorsConfig) -> Bool:
+    """Check if *origin* is in config's ``allowed_origins`` list.
+
+    Wildcard ``*`` still refuses credentialed requests: the Fetch standard
+    forbids answering those with ``*``, so the caller must fall back to an
+    exact echo. That is why the wildcard branch is not simply "allow".
+    """
     if origin.byte_length() == 0:
         return False
-    var origins = config["allowed_origins"]
-    for i in range(Int(py=Python.int(Python.evaluate("len")(origins)))):
-        var entry = String(origins[i])
+    for i in range(len(config.allowed_origins)):
+        var entry = config.allowed_origins[i]
         if entry == "*":
-            return not _py_bool_from_obj(
-                config.get("allow_credentials", PythonObject(False))
-            )
+            return not config.allow_credentials
         if entry == origin:
             return True
     return False
 
 
-def _join_parts(parts: PythonObject, sep: String) raises -> String:
-    """Join a Python list of strings with *sep* into a Mojo String."""
-    return String(Python.evaluate("lambda p,s: s.join(p)")(parts, PythonObject(sep)))
+def _join_parts(parts: List[String], sep: String) -> String:
+    """Join a list of strings with *sep*."""
+    var out = ""
+    for i in range(len(parts)):
+        if i > 0:
+            out += sep
+        out += parts[i]
+    return out^
 
-
-def _config_to_py(config: CorsConfig) raises -> PythonObject:
-    """Serialize *config* to a Python dict for sys-module storage."""
-    var d = Python.dict()
-    var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-
-    var origins = Python.list()
-    for i in range(len(config.allowed_origins)):
-        _ = origins.append(config.allowed_origins[i])
-    _ = _set(d, PythonObject("allowed_origins"), origins)
-
-    var methods = Python.list()
-    for i in range(len(config.allowed_methods)):
-        _ = methods.append(config.allowed_methods[i])
-    _ = _set(d, PythonObject("allowed_methods"), methods)
-
-    var headers = Python.list()
-    for i in range(len(config.allowed_headers)):
-        _ = headers.append(config.allowed_headers[i])
-    _ = _set(d, PythonObject("allowed_headers"), headers)
-
-    var exposed = Python.list()
-    for i in range(len(config.exposed_headers)):
-        _ = exposed.append(config.exposed_headers[i])
-    _ = _set(d, PythonObject("exposed_headers"), exposed)
-
-    _ = _set(d, PythonObject("max_age"), Python.int(config.max_age))
-    _ = _set(d, PythonObject("allow_credentials"), _py_bool_val(config.allow_credentials))
-
-    return d
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _cors_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """CORS middleware function — reads its own instance's config."""
-    var config = _mw_config_get(pipeline.current_config_key())
+    var config = pipeline.cfg().value()[].cors.copy()
 
     var origin = req.header("Origin")
 
@@ -169,7 +98,7 @@ def _cors_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
 
 def _handle_preflight(
-    origin: String, acrh: String, config: PythonObject
+    origin: String, acrh: String, config: CorsConfig
 ) raises -> Response:
     """Build a 204 preflight response with full CORS headers."""
     var resp = _json_empty(204)
@@ -179,60 +108,55 @@ def _handle_preflight(
     # Allow-Methods
     resp.headers.set(
         "Access-Control-Allow-Methods",
-        _join_parts(config["allowed_methods"], ", "),
+        _join_parts(config.allowed_methods, ", "),
     )
 
-    # Allow-Headers
-    var allowed_headers = config["allowed_headers"]
-    if Python.int(Python.evaluate("len")(allowed_headers)) == 0:
+    # Allow-Headers: echo what the request asked for when the operator did
+    # not pin a list.
+    if len(config.allowed_headers) == 0:
         if acrh != "":
             resp.headers.set("Access-Control-Allow-Headers", acrh)
     else:
         resp.headers.set(
             "Access-Control-Allow-Headers",
-            _join_parts(allowed_headers, ", "),
+            _join_parts(config.allowed_headers, ", "),
         )
 
     # Max-Age
     resp.headers.set(
         "Access-Control-Max-Age",
-        String(Python.int(config["max_age"])),
+        String(config.max_age),
     )
 
     return resp^
 
 
 def _stamp_cors_headers(
-    mut resp: Response, origin: String, config: PythonObject
+    mut resp: Response, origin: String, config: CorsConfig
 ) raises:
     """Attach CORS response headers to *resp*."""
-    var allow_credentials = _py_bool_from_obj(
-        config.get("allow_credentials", PythonObject(False))
-    )
     var allow_value: String
 
-    if allow_credentials:
+    if config.allow_credentials:
         allow_value = origin
         resp.headers.set("Access-Control-Allow-Credentials", "true")
     else:
-        var origins = config["allowed_origins"]
-        var n_origins = Python.int(Python.evaluate("len")(origins))
-        if n_origins == 1 and String(origins[0]) == "*":
+        if len(config.allowed_origins) == 1 and config.allowed_origins[0] == "*":
             allow_value = "*"
-        elif n_origins == 1:
-            allow_value = String(origins[0])
+        elif len(config.allowed_origins) == 1:
+            allow_value = config.allowed_origins[0]
         else:
             allow_value = origin
 
     resp.headers.set("Access-Control-Allow-Origin", allow_value)
     resp.headers.append("Vary", "Origin")
 
-    var exposed = config["exposed_headers"]
-    if Python.int(Python.evaluate("len")(exposed)) > 0:
+    if len(config.exposed_headers) > 0:
         resp.headers.set(
             "Access-Control-Expose-Headers",
-            _join_parts(exposed, ", "),
+            _join_parts(config.exposed_headers, ", "),
         )
+
 
 
 def _json_empty(status: Int) raises -> Response:
@@ -291,11 +215,12 @@ struct CORSMiddleware(Movable, Copyable):
         return CORSMiddleware(CorsConfig.permissive())
 
     def install(mut self) raises -> MiddlewareHandler:
-        """Store config in sys module and return a ``MiddlewareHandler``.
+        """Return a ``MiddlewareHandler`` carrying this instance's config.
 
-        Must be called once per middleware instance, before the server
-        starts accepting requests.
+        Call once per instance, before the server accepts requests. The config
+        travels with the handler, so two installs with different origins have
+        nothing shared for one to overwrite the other in.
         """
-        var key = "cors_" + String(_next_id())
-        _mw_config_store(key, _config_to_py(self.config))
-        return MiddlewareHandler(_cors_fn, key)
+        return MiddlewareHandler(
+            _cors_fn, "", middleware_config_cors(self.config.copy())
+        )
