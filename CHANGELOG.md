@@ -63,13 +63,15 @@
 
 - **`nova create` 生成的项目此前无法编译**（模板从未被编译过）：① 导入了 nova 并不存在的 `HTTPMethod`；② 路由 handler 是无参闭包，不符合 `Nova.get` 要求的 `def(NovaRequest) raises thin -> Response`；③ `%NAME%` 占位符在 `src/main.mojo` 里从未被替换；④ 生成的 `src/__init__.mojo` 会让 `-I src` 下的兄弟包（`app.*`）**无法解析**。现已全部修好：脚手架产物可编译、可服务（实测 `/` 返回 `{"message": "Welcome to <name>!"}`、绑定 `NOVA_PORT`），模板 docstring 也不再触发大小写告警。测试随之加严：`tests/test_cli_unit.mojo` 除目录树外还断言入口的内容不变量（占位符已替换、无过期导入、handler 签名匹配、读 launcher 下发的 `NOVA_PORT`、include 根无 `__init__.mojo`）。
 
-- **`CompressionMiddleware` 会把自带的 `206` 响应压坏**：中间件此前只看「是否已有 `Content-Encoding`」与「body 是否小于 `min_size_bytes`」，既不看状态码也不看 `Content-Range`。实测一条返回 `Content-Range: bytes 0-199/4096` 的 206 路由，在 `Accept-Encoding: gzip` 下被压成 49 字节 gzip 流，而 `Content-Range` 仍描述**未压缩**表示的字节区间——客户端按该区间取到的是压缩字节，不是它要的那一段。现在含 `Content-Range` 的响应与 `304` 一律跳过压缩（`Content-Range` 描述的是未压缩表示，`304` 本来就没有 payload 可压）。
+- **`CompressionMiddleware` 会把自带的 `206` 响应压坏**：中间件此前只看「是否已有 `Content-Encoding`」与「body 是否小于 `min_size_bytes`」，既不看状态码也不看 `Content-Range`。实测一条返回 `Content-Range: bytes 0-199/4096` 的 206 路由，在 `Accept-Encoding: gzip` 下被压成 49 字节 gzip 流，而 `Content-Range` 仍描述**未压缩**表示的字节区间——客户端按该区间取到的是压缩字节，不是它要的那一段。现在含 `Content-Range` 的响应与 `304` 一律跳过压缩（`Content-Range` 描述的是未压缩表示，`304` 本来就没有 payload 可压）。跳过条件从「只有 `Content-Range`」再加一层状态码：`206` 无条件跳过（漏了 `Content-Range` 的 206 仍是部分响应），`1xx` / `204` / `304` 同样跳过——把 `min_size_bytes` 设成 `0` 之后大小这道闸就不再拦它们，而压缩空 body 会产出 20 字节的 gzip 流，把一句诚实的 `204` 变成带载荷的谎话。
 
 - **静态挂载的 `HEAD` 会连 body 一起发回**：RFC 9110 §9.3.2 要求 HEAD 与 GET 给出相同的头、但不带 payload；此前 `StaticFiles` 完全不知道请求方法，HEAD 与 GET 返回同一份字节——在 keep-alive 连接上，多出的 payload 会被客户端当成下一个响应的开头，整条连接就此错帧。`serve()` 新增 `method` 参数（默认 `"GET"`，旧调用点不受影响），`NovaAppHandler` 传入真实方法，`HEAD` 时只丢 body、保留 `ETag` / `Accept-Ranges` / `Content-Length` 等头。长度头也随之正确：`StaticFiles` 在丢掉 body 之后重新声明 `Content-Length`，并依赖 flare ≥ 0.2.0 build 3（无载荷的响应采用 handler 声明的长度，不再一律按 body 长度成帧），因此 HEAD 现在回的是 GET 本该声明的长度（此前是 `0`）。
 
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
 
 ### Tests
+
+- **`tests/test_compression.mojo`（6 例，`pixi run test-compression`，`tests/run_tests.sh` 第 90 项）**：压缩中间件此前**一个快测试都没有**——上面的 206 缺陷只在那个要 fork 进程、编译 5–8 分钟的 wire 测试里被守住，改中间件却跑全量来验是很贵的。本文件在 `TestClient` 层钉住「压什么、不压什么」：普通大 body 被 gzip（且 `Content-Length` 重写、`Vary` 带上）、小于阈值不动、已声明 `Content-Encoding` 不二次压缩、`206`（含忘了写 `Content-Range` 的）不动、零阈值下 `204` / `304` 仍然无载荷。六例都做过变异验证：把三处跳过条件临时改成 `if False`，第一条 206 用例立刻失败——不是一组永远绿的断言。
 
 - **`tests/test_static_range_wire.mojo`（7 例，`pixi run test-static-range-wire`，`tests/run_tests.sh` 第 89 项）**：把范围 / 再验证 / HEAD 的断言从 `TestClient` 下移到**套接字**。`TestClient` 的接缝在 handler 内部，看到的是框架构造出的 `Response`，不是客户端真正收到的字节——报文分帧这类错误它一行都测不到。覆盖：`206` 只带切片且 `Content-Length` 与实际载荷一致、`416` 与 `304` 不带任何 payload、`HEAD` 不发送载荷且长度等于 GET 的（ranged HEAD 则等于切片的）、压缩不得触碰带 `Content-Range` 的响应；并保留一条对照断言（普通 200 仍会被 gzip），防止「不压缩部分响应」退化成「干脆不压缩了」。
 
