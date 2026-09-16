@@ -7,14 +7,41 @@ bug we shipped twice already — a status that is right while the framing around
 it is wrong.
 
 So this file drives a forked server over a real socket and reads replies back
-off the wire. It locks three things the in-process view could not:
+off the wire. It locks four things the in-process view could not:
 
 * a 206/304/416 carries the payload RFC 9110 says it carries — a slice, nothing,
   nothing — with a ``Content-Length`` that agrees with what travelled;
+* every reply weighs exactly its header block plus the payload it declared:
+  bytes written past that boundary are invisible to a client that stops where
+  the headers told it to, and on a keep-alive connection they become the front
+  of the next reply;
 * HEAD answers with GET's headers and **no** payload (§9.3.2);
 * compression never touches a response whose ``Content-Range`` describes the
   *uncompressed* representation — gzip would leave that header pointing at
   bytes that are no longer there.
+
+The fourth bullet — every reply weighs exactly what it declared — is what the
+``_check_reply_is_exactly_its_declared_bytes`` cases exist for, and it is worth
+being precise about why the client-level cases cannot carry it: the client
+reads exactly the bytes a reply declared, so "declared 5, sent 10" and
+"declared 5, sent 5" are the same parsed response. Only the socket can tell
+them apart.
+
+Today, nothing reachable from a handler produces that difference, which the
+mutations for these cases established by accident: the reactor re-frames
+``Content-Length`` from the payload it is handed, so making the 206 send the
+whole file (while declaring the slice's length) gets you a reply that
+*announces* ten bytes — caught by the client-level case first. It only honours
+a handler's declared length when there is no payload at all, which is why HEAD
+could leak bytes six commits ago and why nothing else here can.
+
+These cases therefore stand against the two ways that stops being true:
+
+* the client learning RFC 9110 §6.1's rule that ``204``/``304``/``1xx`` end at
+  their header block — a correct and desirable optimisation that would turn
+  every ``len(body) == 0`` above into an assertion about nothing, all at once;
+* flare changing its length policy. It changed it once already (build 3), in
+  the direction of trusting what the handler declared.
 
 The compression cases use a hand-written 206 route rather than a mounted file:
 the middleware's job is to leave a partial response alone whoever built it, and
@@ -84,6 +111,90 @@ def case_wire_304_travels_empty() raises:
     check(len(r.body) == 0, "no bytes travel with a 304")
     check(String(r.header("ETag")) == etag, "the validator comes back")
     client.close()
+
+
+def case_wire_206_sends_exactly_its_declared_bytes() raises:
+    """Declaring five and sending ten breaks the next reply on the connection.
+
+    The client-level case above reads the slice and stops there:
+    ``TransportClient`` takes exactly the bytes ``Content-Length`` promised and
+    never looks past them, so it reports the same thing whether five bytes or
+    the whole file followed the header block. This counts them off the socket.
+    """
+    var client = _static_client()
+    try:
+        var head = _check_reply_is_exactly_its_declared_bytes(
+            client.port,
+            "GET",
+            "/static/blob.txt",
+            "Range: bytes=0-4\r\n",
+            206,
+            "01234",
+            "206 on the wire",
+        )
+        check(
+            head.lower().find("content-range: bytes 0-4/10") >= 0,
+            "and it still names the slice it is, got: " + head,
+        )
+    finally:
+        client.close()
+
+
+def case_wire_416_sends_nothing_after_its_headers() raises:
+    """``Content-Length: 0`` is a claim about the wire, not a promise to trust.
+
+    The assertion in the case above — ``len(body) == 0`` — cannot fail while
+    the reply declares zero: the client stops the moment the header block is
+    complete and truncates whatever else arrived down to nought. Stray bytes
+    after a 416 are invisible up there, exactly as they were after a HEAD.
+    """
+    var client = _static_client()
+    try:
+        var head = _check_reply_is_exactly_its_declared_bytes(
+            client.port,
+            "GET",
+            "/static/blob.txt",
+            "Range: bytes=50-60\r\n",
+            416,
+            "",
+            "416 on the wire",
+        )
+        check(
+            head.lower().find("content-range: bytes */10") >= 0,
+            "and it still reports how much there is, got: " + head,
+        )
+    finally:
+        client.close()
+
+
+def case_wire_304_sends_nothing_after_its_headers() raises:
+    """A revalidation hit is empty on the wire, not just in the parsed body.
+
+    This one is honest up at the client level today, but only by accident: a
+    304 carries no ``Content-Length``, so the client reads to EOF instead of
+    stopping at a declared boundary, and stray bytes would surface. Stated
+    against the socket the claim survives either accident reversing — someone
+    adding a length to the 304 (legal, when it matches the 200's), or the
+    client switching to keep-alive.
+    """
+    var client = _static_client()
+    try:
+        var etag = String(client.request("GET", "/static/blob.txt").header("ETag"))
+        var head = _check_reply_is_exactly_its_declared_bytes(
+            client.port,
+            "GET",
+            "/static/blob.txt",
+            "If-None-Match: " + etag + "\r\n",
+            304,
+            "",
+            "304 on the wire",
+        )
+        check(
+            head.lower().find("etag:") >= 0,
+            "and the validator still comes back, got: " + head,
+        )
+    finally:
+        client.close()
 
 
 def case_head_answers_with_headers_only() raises:
@@ -321,10 +432,121 @@ def _tag_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     return resp^
 
 
-# ── Hand-rolled HEAD probe ───────────────────────────────────────
+# ── Hand-rolled socket probes ────────────────────────────────────
 
 
-def _request_bytes(method: String, port: Int, target: String) raises -> List[UInt8]:
+def _check_reply_is_exactly_its_declared_bytes(
+    port: Int,
+    method: String,
+    target: String,
+    headers: String,
+    expect_status: Int,
+    expect_body: String,
+    label: String,
+) raises -> String:
+    """Send one request and weigh the reply against what its headers claimed.
+
+    The claim under test: a reply is its header block plus exactly the payload
+    it declared — and for a status that cannot carry one, an empty payload no
+    matter what a ``Content-Length`` says. ``TransportClient`` cannot carry
+    this claim: it stops reading at the declared boundary, so bytes written
+    past it are never seen and never reported.
+
+    Returns the header block as text, so a caller can assert on the headers
+    themselves (the payload's *content* is the neighbouring cases' business).
+    """
+    var s = TcpStream.connect("127.0.0.1", UInt16(port))
+    s.set_recv_timeout(5_000)
+    s.write_all(Span[UInt8, _](_request_bytes(method, port, target, headers)))
+    var raw = _read_header_blocks(s, 1)
+    var end = _block_end(raw, 0)
+    check(
+        end > 0,
+        label + ": a reply arrives, got: " + _slice_text(raw, 0, len(raw)),
+    )
+    var head = _slice_text(raw, 0, end)
+    var status = _status_of(head)
+    check(
+        status == expect_status,
+        label + ": answered " + String(status) + " instead of "
+        + String(expect_status) + ": " + head,
+    )
+
+    var declared = _content_length_of(head)
+    # -1 means "no length declared"; a reply allowed to carry a payload has to
+    # declare one, or this probe has nothing to weigh it against.
+    var expected = declared if _may_carry_a_body(expect_status) else 0
+    check(
+        expected >= 0,
+        label + ": the reply declares a payload length, got: " + head,
+    )
+
+    raw = _read_bytes_until(s, end + expected, raw^)
+    check(
+        len(raw) == end + expected,
+        label + ": the reply is its headers plus the " + String(expected)
+        + " byte(s) it promised, and " + String(len(raw) - end - expected)
+        + " more: " + _slice_text(raw, end, len(raw)),
+    )
+    check(
+        _slice_text(raw, end, len(raw)) == expect_body,
+        label + ": the payload is what it says it is, got: "
+        + _slice_text(raw, end, len(raw)),
+    )
+
+    # A payload written a moment after the headers lands in a later segment,
+    # by which point the count above has already stopped looking.
+    s.set_recv_timeout(300)
+    var late = _pending_bytes(s)
+    check(
+        late.byte_length() == 0,
+        label + ": nothing followed the payload, got: " + late,
+    )
+    s.close()
+    return head^
+
+
+def _status_of(head: String) raises -> Int:
+    """Status code in a header block's first line, or 0 when unreadable."""
+    var parts = head.split(" ")
+    if len(parts) < 2:
+        return 0
+    var code = String(parts[1])
+    if code.byte_length() == 0:
+        return 0
+    for b in code.as_bytes():
+        if b < 48 or b > 57:
+            return 0
+    return Int(code)
+
+
+def _content_length_of(head: String) raises -> Int:
+    """``Content-Length`` in a header block, or -1 when it declares none."""
+    for line in head.split("\r\n"):
+        var text = String(line)
+        var colon = text.find(":")
+        if colon <= 0:
+            continue
+        if String(text[byte=0:colon]).strip().lower() != "content-length":
+            continue
+        var value = String(text[byte=colon + 1:]).strip()
+        if value.byte_length() == 0:
+            return -1
+        for b in value.as_bytes():
+            if b < 48 or b > 57:
+                return -1
+        return Int(value)
+    return -1
+
+
+def _may_carry_a_body(status: Int) -> Bool:
+    """RFC 9110 §6.1 — replies that end at their header block, ever."""
+    return not (status == 204 or status == 304 or (status >= 100 and status < 200))
+
+
+def _request_bytes(
+    method: String, port: Int, target: String, headers: String = ""
+) raises -> List[UInt8]:
     """One HTTP/1.1 request, without ``Connection: close``.
 
     Keep-alive has to be the default here: the whole point is that the
@@ -336,7 +558,9 @@ def _request_bytes(method: String, port: Int, target: String) raises -> List[UIn
         + target
         + " HTTP/1.1\r\nHost: 127.0.0.1:"
         + String(port)
-        + "\r\nAccept: */*\r\n\r\n"
+        + "\r\nAccept: */*\r\n"
+        + headers
+        + "\r\n"
     )
     var out = List[UInt8]()
     for b in text.as_bytes():
@@ -510,6 +734,9 @@ def main() raises:
     case_wire_206_carries_only_the_slice()
     case_wire_416_carries_no_payload()
     case_wire_304_travels_empty()
+    case_wire_206_sends_exactly_its_declared_bytes()
+    case_wire_416_sends_nothing_after_its_headers()
+    case_wire_304_sends_nothing_after_its_headers()
     case_head_answers_with_headers_only()
     case_head_answers_range_headers_without_the_slice()
     case_head_reply_ends_at_its_header_block()
@@ -517,4 +744,4 @@ def main() raises:
     case_head_through_the_middleware_chain_carries_no_payload()
     case_compression_leaves_content_range_alone()
     case_compression_still_compresses_a_plain_body()
-    print("=== static range + HEAD on the wire: 10 cases passed ===")
+    print("=== static range + HEAD on the wire: 13 cases passed ===")
