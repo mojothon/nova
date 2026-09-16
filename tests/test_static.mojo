@@ -8,6 +8,9 @@ Validates:
 - Directory index serving
 - Multiple mount points
 - Cache-Control headers
+- What a request costs: a Range is read at its own offset, a 206 still
+  validates the whole representation, ``etag="size"`` answers from one
+  stat, and a 416 buys no validator at all
 - The mount is the *core of the onion*: middleware sees the static
   response and may answer before the file is read
 """
@@ -86,6 +89,22 @@ def _write_big_file() raises:
     """A 4096-byte, highly compressible file — the size the issue used."""
     var py_big = Python.evaluate("lambda p: open(p, 'w').write('a' * 4096)")
     _ = py_big(PythonObject("/tmp/nova_static_test/big.txt"))
+
+
+def _write_pattern_file() raises:
+    """4096 printable bytes with no period short enough to alias a slice.
+
+    This started life as ``0123456789`` repeating, which looked identifiable
+    and was not: a slice at offset 1000 is the same ten bytes as a slice at
+    offset 0, so a mount that read from the wrong place passed every
+    assertion below. The mutation run is what caught it. Multiply-mixed so
+    that a mis-seek lands on different bytes.
+    """
+    var py_pat = Python.evaluate(
+        "lambda p: open(p, 'w').write(''.join(chr(33 + (i * 2654435761 %"
+        " 4294967296 >> 15) % 90) for i in range(4096)))"
+    )
+    _ = py_pat(PythonObject("/tmp/nova_static_test/pattern.txt"))
 
 
 def _h(name: String, value: String) raises -> HeaderMap:
@@ -359,6 +378,139 @@ def _test_empty_file() raises:
     _assert_str_eq("empty_file: body", body_text(resp), "")
 
 
+def _test_range_is_read_at_its_own_offset() raises:
+    """A slice of a 4096-byte file is the bytes that live at that offset.
+
+    This is the case the old code could not fail: it read the whole file
+    and sliced it, so an off-by-one in the offset had the entire file to
+    work from and every assertion about the slice still passed. Reading
+    at the offset has nowhere to hide.
+    """
+    _setup_test_dir()
+    _write_pattern_file()
+    var app = Nova()
+    app.mount_static(
+        "/static", StaticFiles("/tmp/nova_static_test", etag="size")
+    )
+    var client = TestClient.from_app(app)
+    var whole = body_text(client.get("/static/pattern.txt"))
+    _assert_eq("range_at_offset: the whole file", whole.byte_length(), 4096)
+
+    # The fixture has to be position-dependent or nothing below means
+    # anything: a file of one repeated character would pass at any offset.
+    var head = client.get("/static/pattern.txt", _h("Range", "bytes=0-9"))
+    check(
+        body_text(head) != String(whole[byte=1000:1010]),
+        "range_at_offset: the fixture really does differ by position",
+    )
+
+    var mid = client.get("/static/pattern.txt", _h("Range", "bytes=1000-1009"))
+    _assert_eq("range_at_offset: status", mid.status, 206)
+    _assert_str_eq(
+        "range_at_offset: the middle slice is the bytes at 1000",
+        body_text(mid),
+        String(whole[byte=1000:1010]),
+    )
+    _assert_str_eq(
+        "range_at_offset: it says where it came from",
+        String(mid.headers.get("Content-Range")),
+        "bytes 1000-1009/4096",
+    )
+
+    var tail = client.get("/static/pattern.txt", _h("Range", "bytes=-16"))
+    _assert_eq("range_at_offset: suffix status", tail.status, 206)
+    _assert_str_eq(
+        "range_at_offset: the suffix form lands on the last 16 bytes",
+        body_text(tail),
+        String(whole[byte=4080:4096]),
+    )
+
+
+def _test_a_partial_answer_validates_the_whole_representation() raises:
+    """The ETag on a 206 is the validator of the file, not of the slice.
+
+    That is what makes ``If-Range`` possible, and it is the easiest thing
+    to break while streaming: hash only the bytes you kept and every
+    assertion about the slice still passes, while the validator quietly
+    starts describing a different representation.
+    """
+    _setup_test_dir()
+    _write_pattern_file()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var client = TestClient.from_app(app)
+    var whole = body_text(client.get("/static/pattern.txt"))
+    var whole_etag = String(
+        client.get("/static/pattern.txt").headers.get("ETag")
+    )
+    var partial = client.get(
+        "/static/pattern.txt", _h("Range", "bytes=1000-1009")
+    )
+    _assert_eq("partial_validator: status", partial.status, 206)
+    _assert_str_eq(
+        "partial_validator: the 206 carries the 200's validator",
+        String(partial.headers.get("ETag")),
+        whole_etag,
+    )
+    _assert_str_eq(
+        "partial_validator: and the slice is still the right bytes",
+        body_text(partial),
+        String(whole[byte=1000:1010]),
+    )
+
+
+def _test_size_validator_is_weak_on_purpose() raises:
+    """``etag="size"``: one stat instead of a pass over the bytes.
+
+    The weakness is the deal, so it is visible in the header: ``W/"1000"``
+    is 4096 in hex, and it cannot tell this file from any other 4096-byte
+    file — including one rewritten in place. Cheap, and honest about it.
+    """
+    _setup_test_dir()
+    _write_pattern_file()
+    var app = Nova()
+    app.mount_static(
+        "/static", StaticFiles("/tmp/nova_static_test", etag="size")
+    )
+    var client = TestClient.from_app(app)
+    var etag = String(client.get("/static/pattern.txt").headers.get("ETag"))
+    _assert_str_eq("size_validator: a weak, size-only tag", etag, 'W/"1000"')
+
+    var fresh = client.get("/static/pattern.txt", _h("If-None-Match", etag))
+    _assert_eq("size_validator: a matching tag is 304", fresh.status, 304)
+
+    var stale = client.get(
+        "/static/pattern.txt", _h("If-None-Match", '"deadbeef"')
+    )
+    _assert_eq("size_validator: a different tag is 200", stale.status, 200)
+
+
+def _test_416_carries_no_validator() raises:
+    """A request for bytes that do not exist is answered from the size.
+
+    Deliberate: it used to carry an ETag, which meant hashing the entire
+    file to answer a request that asks for nothing — one cheap request,
+    one full read. RFC 9110 §15.5.17 asks for a ``Content-Range`` here,
+    not for a validator.
+    """
+    _setup_test_dir()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var client = TestClient.from_app(app)
+    var resp = client.get("/static/index.html", _h("Range", "bytes=999-"))
+    _assert_eq("416_validator: status", resp.status, 416)
+    _assert_str_eq(
+        "416_validator: it still reports the size",
+        String(resp.headers.get("Content-Range")),
+        "bytes */14",
+    )
+    _assert_str_eq(
+        "416_validator: and no validator was bought",
+        String(resp.headers.get("ETag")),
+        "",
+    )
+
+
 # ── Main ───────────────────────────────────────────────────────────
 
 
@@ -378,6 +530,10 @@ def main() raises:
     _test_cache_control()
     _test_no_cache_by_default()
     _test_empty_file()
+    _test_range_is_read_at_its_own_offset()
+    _test_a_partial_answer_validates_the_whole_representation()
+    _test_size_validator_is_weak_on_purpose()
+    _test_416_carries_no_validator()
     _test_static_runs_middleware()
     _test_static_is_compressed()
     _test_static_middleware_can_short_circuit()
