@@ -148,6 +148,11 @@ client.on_request(RequestEventHook(stamp))
 `trace=True` 会把每次交互打印出来，但先过 `nova.security.redact`：
 凭据打印成 `[secret, N bytes]`，调一次 debug 不该意味着之后要把所有 token 轮换一遍。
 
+客户端知道自己问的是什么方法：`HEAD` 的回包按 RFC 9110 §9.3.2 结束于头块，它通告的
+`Content-Length` 是等价 GET 会发的长度、不是本次要收的字节数。所以 `client.head("/x")`
+立刻返回，`resp.body` 为空而 `resp.header("Content-Length")` 仍是可用的资源长度——
+一个照字节数去读的客户端会把每次 HEAD 都耗到套接字超时。
+
 > 迁移契约：`TransportClient.from_app()` 与 `TestClient.from_app()` 用的是同一个
 > `handler_from_app()`，cookie jar 也是同一份实现，所以断言可以原样搬过去——
 > `tests/test_transport_client.mojo` 里有一个用例专门钉住"两种传输答案必须一致"。

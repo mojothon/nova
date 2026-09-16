@@ -100,10 +100,10 @@ GET /static/app.js                → 304（请求带 If-None-Match: *）
 
 ## HEAD 请求
 
-`HEAD /static/x` 与 `GET` 给出**相同的响应头**，但**不发送 payload**（RFC 9110 §9.3.2）。`Range` 与 `If-None-Match` 照常参与判定，所以 `HEAD` 也可能得到 `206` 或 `304`——只是都不带 body。
+`HEAD /static/x` 与 `GET` 给出**相同的响应头**，但**不发送 payload**（RFC 9110 §9.3.2）——`Content-Length` 是 GET 本该声明的那个长度，不是 0。`Range` 与 `If-None-Match` 照常参与判定，所以 `HEAD` 也可能得到 `206`（此时 `Content-Length` 是切片长度）或 `304`，只是都不带 body。
 
-!!! note "已知残留：长度头不是 GET 的长度"
-    带 payload 的 HEAD 会让 keep-alive 连接错帧（多出来的字节会被客户端当成下一个响应的开头），所以 body 一定不发。但 Flare 的 reactor 会按它拿到的 body 长度重新生成 `Content-Length`，于是 HEAD 目前回的是 `Content-Length: 0`，而不是 GET 本该声明的那个长度。要真正修掉，得让 reactor 尊重 handler 已经设好的 `Content-Length`；在那之前 `curl -I` 看到的长度不可用（用 `Content-Range` 里的 `/N` 或 `GET` 取长度）。
+!!! note "为什么 body 一定不发"
+    HEAD 带 payload 会让 keep-alive 连接错帧：多出来的字节会被客户端当成下一个响应的开头。所以 `StaticFiles` 先按 GET 构造完整响应，再丢掉 body 并重新声明 `Content-Length`。后者要生效依赖 flare ≥ 0.2.0 build 3——无载荷的响应采用 handler 声明的长度，而不是按（空）body 重新算成 0。
 
 ## 多目录挂载
 
