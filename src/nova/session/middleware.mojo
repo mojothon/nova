@@ -49,7 +49,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.http import Cookie, SameSite, Response, parse_cookie_header, set_cookie
-from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
+from nova.middlewares.configs import SessionConfig, middleware_config_session
 from nova.session.store import _store_delete, _store_get, _store_set
 
 
@@ -175,17 +175,15 @@ def session_id(req: NovaRequest) raises -> String:
 
 def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Load the signed session cookie, run the pipeline, then write back."""
-    var config = _mw_config_get(pipeline.current_config_key())
-    var cookie_name = String(config["cookie_name"])
-    var secret = String(config["secret"])
-    var max_age = Int(py=Python.int(config["max_age"]))
-    var secure = Int(py=Python.int(Python.evaluate("int")(config["secure"]))) != 0
-    var http_only = (
-        Int(py=Python.int(Python.evaluate("int")(config["http_only"]))) != 0
-    )
-    var same_site = String(config["same_site"])
-    var backend = String(config["backend"])
-    var redis = String(config["redis"])
+    var config = pipeline.cfg().value()[].session.copy()
+    var cookie_name = config.cookie_name
+    var secret = config.secret
+    var max_age = config.max_age
+    var secure = config.secure
+    var http_only = config.http_only
+    var same_site = config.same_site
+    var backend = config.backend
+    var redis = config.redis
 
     # 1. read + verify the signed cookie
     var sid = ""
@@ -303,19 +301,19 @@ struct SessionMiddleware(Copyable, Movable):
                 "session: 'secret' is required — pass a random value of at "
                 + "least 32 chars (e.g. from an env var)"
             )
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")
-        _ = _set(config, PythonObject("cookie_name"), PythonObject(self.cookie_name))
-        _ = _set(config, PythonObject("secret"), PythonObject(self.secret))
-        _ = _set(config, PythonObject("max_age"), Python.int(self.max_age))
-        _ = _set(config, PythonObject("secure"), PythonObject(self.secure))
-        _ = _set(config, PythonObject("http_only"), PythonObject(self.http_only))
-        _ = _set(config, PythonObject("same_site"), PythonObject(self.same_site))
-        _ = _set(config, PythonObject("backend"), PythonObject(self.backend))
-        _ = _set(config, PythonObject("redis"), PythonObject(self.redis))
-        var key = "session_" + String(_next_id())
-        _mw_config_store(key, config)
-        return MiddlewareHandler(_session_fn, key)
+        var config = SessionConfig(
+            self.cookie_name,
+            self.secret,
+            self.max_age,
+            self.secure,
+            self.http_only,
+            self.same_site,
+            self.backend,
+            self.redis,
+        )
+        return MiddlewareHandler(
+            _session_fn, "", middleware_config_session(config^)
+        )
 
 
 def mount_session(

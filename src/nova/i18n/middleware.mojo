@@ -41,7 +41,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.i18n.core import resolve_locale, translate as _core_translate
-from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
+from nova.middlewares.configs import I18nConfig, middleware_config_i18n
 
 
 # ── process-wide state (sys slot pattern: Mojo has no module globals) ─────
@@ -113,9 +113,9 @@ def _di_set(di: PythonObject, key: String, value: PythonObject) raises:
 
 def _i18n_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Negotiate the request locale and stash it in ``req.di``."""
-    var config = _mw_config_get(String(_sys()._nova_i18n_key))
-    var cookie_name = String(config["cookie_name"])
-    var query_param = String(config["query_param"])
+    var config = pipeline.cfg().value()[].i18n.copy()
+    var cookie_name = config.cookie_name
+    var query_param = config.query_param
 
     var selected = ""
 
@@ -193,17 +193,14 @@ def mount_i18n(
     sys_mod._nova_i18n_default = PythonObject(default_locale)
     sys_mod._nova_i18n_locales = locales_py
 
-    var config = Python.dict()
-    var _set = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")
-    _ = _set(config, PythonObject("cookie_name"), PythonObject(cookie_name))
-    _ = _set(config, PythonObject("query_param"), PythonObject(query_param))
-    var key = "i18n_" + String(_next_id())
-    _mw_config_store(key, config)
-    sys_mod._nova_i18n_key = PythonObject(key)
-
-    var mw = MiddlewareHandler(_i18n_fn)
-    app.add_middleware(mw^)
-    return MiddlewareHandler(_i18n_fn)
+    # The two readings above (cookie name, query param) travel with the
+    # handler. The catalog below does not: it is still process-wide state on
+    # ``sys``, because it *is* the translations — two mounts with different
+    # catalogs in one process remain last-write-wins. Narrowing that means
+    # moving the catalog into Mojo too, which is a separate change.
+    var cfg = middleware_config_i18n(I18nConfig(cookie_name, query_param))
+    app.add_middleware(MiddlewareHandler(_i18n_fn, "", cfg.copy()))
+    return MiddlewareHandler(_i18n_fn, "", cfg^)
 
 
 # ── handler-side API ───────────────────────────────────────────────────────

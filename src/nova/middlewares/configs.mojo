@@ -38,6 +38,9 @@ comptime MW_RATE_LIMIT = 6
 comptime MW_COMPRESSION = 7
 comptime MW_SECURITY_HEADERS = 8
 comptime MW_CSRF = 9
+comptime MW_SESSION = 10
+comptime MW_CACHE = 11
+comptime MW_I18N = 12
 
 
 # ── RequestID ───────────────────────────────────────────────────────────────
@@ -335,6 +338,162 @@ struct CsrfConfig(Movable, Copyable):
         self.exempt_paths = List[String]()
 
 
+# ── Session ─────────────────────────────────────────────────────────────────
+
+
+struct SessionConfig(Movable, Copyable):
+    """Configuration for ``SessionMiddleware``.
+
+    ``secret`` signs the session cookie; ``install()`` refuses an empty one
+    before this value ever reaches the request path.
+    """
+
+    var cookie_name: String
+    var secret: String
+    var max_age: Int
+    var secure: Bool
+    var http_only: Bool
+    var same_site: String
+    var backend: String
+    var redis: String
+
+    def __init__(out self):
+        self.cookie_name = "sid"
+        self.secret = ""
+        self.max_age = 604800
+        self.secure = False
+        self.http_only = True
+        # Same value as flare's ``SameSite.LAX``. Not imported here
+        # on purpose: this file must not depend on nova (see header).
+        self.same_site = "Lax"
+        self.backend = "memory"
+        self.redis = "127.0.0.1:6379"
+
+    def __init__(
+        out self,
+        cookie_name: String,
+        secret: String,
+        max_age: Int,
+        secure: Bool,
+        http_only: Bool,
+        same_site: String,
+        backend: String,
+        redis: String,
+    ):
+        self.cookie_name = cookie_name
+        self.secret = secret
+        self.max_age = max_age
+        self.secure = secure
+        self.http_only = http_only
+        self.same_site = same_site
+        self.backend = backend
+        self.redis = redis
+
+
+# ── Response cache ──────────────────────────────────────────────────────────
+
+
+struct CacheConfig(Movable, Copyable):
+    """Configuration for ``CacheMiddleware``.
+
+    Constructors here are not ``raises`` even though callers treat some as
+    expensive: nothing assigned can fail, and this struct now sits inside
+    ``MiddlewareConfig``, whose default construction would otherwise have to
+    propagate ``raises`` through the whole pipeline.
+    """
+
+    var ttl_seconds: Float64
+    """Default TTL for cached entries."""
+
+    var max_entries: Int
+    """Max cache entries (LRU eviction)."""
+
+    var cacheable_methods: List[String]
+    var cacheable_statuses: List[Int]
+    var etag_algorithm: String
+    """``"sha256"`` / ``"md5"`` / ``"body_hash"``."""
+
+    var exclude_paths: List[String]
+    var vary_headers: List[String]
+    var backend: String
+    """``"memory"`` (default) / ``"redis"``."""
+
+    var redis_host: String
+    var redis_port: Int
+    var redis_key_prefix: String
+
+    def __init__(out self):
+        self.ttl_seconds = 60.0
+        self.max_entries = 1000
+        self.cacheable_methods = List[String]()
+        self.cacheable_methods.append("GET")
+        self.cacheable_statuses = List[Int]()
+        self.cacheable_statuses.append(200)
+        self.etag_algorithm = "sha256"
+        self.exclude_paths = List[String]()
+        self.vary_headers = List[String]()
+        self.backend = "memory"
+        self.redis_host = "127.0.0.1"
+        self.redis_port = 6379
+        self.redis_key_prefix = "nova:cache:"
+
+    @staticmethod
+    def permissive(ttl_sec: Float64 = 60.0) -> Self:
+        var c = Self()
+        c.ttl_seconds = ttl_sec
+        return c^
+
+    @staticmethod
+    def production(ttl_sec: Float64 = 30.0, max_entries: Int = 5000) -> Self:
+        var c = Self()
+        c.ttl_seconds = ttl_sec
+        c.max_entries = max_entries
+        c.cacheable_statuses = List[Int]()
+        c.cacheable_statuses.append(200)
+        c.cacheable_statuses.append(304)
+        return c^
+
+    @staticmethod
+    def redis(
+        host: String = "127.0.0.1",
+        port: Int = 6379,
+        key_prefix: String = "nova:cache:",
+        ttl_sec: Float64 = 60.0,
+    ) -> Self:
+        """Preset backed by a shared Redis server (cluster-wide cache)."""
+        var c = Self()
+        c.ttl_seconds = ttl_sec
+        c.backend = "redis"
+        c.redis_host = host
+        c.redis_port = port
+        c.redis_key_prefix = key_prefix
+        return c^
+
+
+# ── i18n (request-path half only) ───────────────────────────────────────────
+
+
+struct I18nConfig(Movable, Copyable):
+    """The part of an i18n mount the request path reads.
+
+    Deliberately does **not** include the translation catalog: that stays on
+    ``sys`` as process-wide state, so an i18n mount is still effectively
+    single-instance per process. This struct carries what no longer needs to
+    be shared, which removes the per-request Python read.
+    """
+
+    var cookie_name: String
+    var query_param: String
+
+    def __init__(out self):
+        self.cookie_name = "lang"
+        self.query_param = "lang"
+
+    def __init__(out self, cookie_name: String, query_param: String):
+        self.cookie_name = cookie_name
+        self.query_param = query_param
+
+
 # ── Carrier ─────────────────────────────────────────────────────────────────
 
 
@@ -361,6 +520,9 @@ struct MiddlewareConfig(Movable, Copyable):
     var compression: CompressionConfig
     var security_headers: SecurityHeadersConfig
     var csrf: CsrfConfig
+    var session: SessionConfig
+    var cache: CacheConfig
+    var i18n: I18nConfig
 
     def __init__(out self):
         self.kind = MW_NONE
@@ -373,6 +535,9 @@ struct MiddlewareConfig(Movable, Copyable):
         self.compression = CompressionConfig()
         self.security_headers = SecurityHeadersConfig()
         self.csrf = CsrfConfig()
+        self.session = SessionConfig()
+        self.cache = CacheConfig()
+        self.i18n = I18nConfig()
 
 
 def middleware_config_none() -> MiddlewareConfig:
@@ -457,4 +622,28 @@ def middleware_config_csrf(var config: CsrfConfig) -> MiddlewareConfig:
     var cfg = MiddlewareConfig()
     cfg.kind = MW_CSRF
     cfg.csrf = config^
+    return cfg^
+
+
+def middleware_config_session(var config: SessionConfig) -> MiddlewareConfig:
+    """Wrap a session config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_SESSION
+    cfg.session = config^
+    return cfg^
+
+
+def middleware_config_cache(var config: CacheConfig) -> MiddlewareConfig:
+    """Wrap a cache config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_CACHE
+    cfg.cache = config^
+    return cfg^
+
+
+def middleware_config_i18n(var config: I18nConfig) -> MiddlewareConfig:
+    """Wrap an i18n config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_I18N
+    cfg.i18n = config^
     return cfg^

@@ -21,9 +21,7 @@ from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
 from nova.cache.redis_cache import RedisResponseCache
-from nova.middlewares._config import (
-    _next_id, _mw_config_store, _mw_config_get,
-)
+from nova.middlewares.configs import CacheConfig, middleware_config_cache
 
 
 # ── CacheEntry ────────────────────────────────────────────────────────
@@ -61,72 +59,10 @@ struct CacheEntry(Movable):
         return (now - self.cached_at) > self.ttl
 
 
-# ── CacheConfig ───────────────────────────────────────────────────────
-
-
-struct CacheConfig(Movable, Copyable):
-    """Configuration for ``CacheMiddleware``."""
-
-    var ttl_seconds: Float64      # default TTL for cached entries
-    var max_entries: Int          # max cache entries (LRU eviction)
-    var cacheable_methods: List[String]  # which methods to cache
-    var cacheable_statuses: List[Int]    # only cache these status codes
-    var etag_algorithm: String    # "sha256" / "md5" / "body_hash"
-    var exclude_paths: List[String]      # paths never cached
-    var vary_headers: List[String]       # Vary header values for cache key
-    var backend: String            # "memory" (default) / "redis"
-    var redis_host: String
-    var redis_port: Int
-    var redis_key_prefix: String
-
-    def __init__(out self) raises:
-        self.ttl_seconds = 60.0
-        self.max_entries = 1000
-        self.cacheable_methods = List[String]()
-        self.cacheable_methods.append("GET")
-        self.cacheable_statuses = List[Int]()
-        self.cacheable_statuses.append(200)
-        self.etag_algorithm = "sha256"
-        self.exclude_paths = List[String]()
-        self.vary_headers = List[String]()
-        self.backend = "memory"
-        self.redis_host = "127.0.0.1"
-        self.redis_port = 6379
-        self.redis_key_prefix = "nova:cache:"
-
-    @staticmethod
-    def permissive(ttl_sec: Float64 = 60.0) raises -> Self:
-        var c = Self()
-        c.ttl_seconds = ttl_sec
-        return c^
-
-    @staticmethod
-    def production(
-        ttl_sec: Float64 = 30.0, max_entries: Int = 5000,
-    ) raises -> Self:
-        var c = Self()
-        c.ttl_seconds = ttl_sec
-        c.max_entries = max_entries
-        c.cacheable_statuses = List[Int]()
-        c.cacheable_statuses.append(200)
-        c.cacheable_statuses.append(304)
-        return c^
-
-    @staticmethod
-    def redis(
-        host: String = "127.0.0.1",
-        port: Int = 6379,
-        key_prefix: String = "nova:cache:",
-        ttl_sec: Float64 = 60.0,
-    ) raises -> Self:
-        """Preset backed by a shared Redis server (cluster-wide cache)."""
-        var c = Self()
-        c.ttl_seconds = ttl_sec
-        c.backend = "redis"
-        c.redis_host = host
-        c.redis_port = port
-        c.redis_key_prefix = key_prefix
-        return c^
+# ``CacheConfig`` lives in ``nova.middlewares.configs`` so the request
+# path can carry it without a Python round-trip. Imported above, which
+# re-exports it — ``from nova.cache.types import CacheConfig`` and the
+# presets keep working exactly as before.
 
 
 # ── Cache helpers ────────────────────────────────────────────────────
@@ -155,67 +91,6 @@ def _build_cache_key(req: NovaRequest, vary: List[String]) raises -> String:
         var val = val_opt.value() if val_opt else ""
         parts += ":" + hdr + "=" + val
     return parts
-
-
-def _to_py_config(config: CacheConfig) raises -> PythonObject:
-    """Convert CacheConfig to Python dict for storage."""
-    var d = Python.dict()
-    _ = d.__setitem__("ttl_seconds", value=Python.float(config.ttl_seconds))
-    _ = d.__setitem__("max_entries", value=Python.int(config.max_entries))
-    _ = d.__setitem__("cacheable_methods", value=Python.list())
-    for mid in range(len(config.cacheable_methods)):
-        _ = d["cacheable_methods"].append(PythonObject(config.cacheable_methods[mid]))
-    _ = d.__setitem__("cacheable_statuses", value=Python.list())
-    for sid in range(len(config.cacheable_statuses)):
-        _ = d["cacheable_statuses"].append(Python.int(config.cacheable_statuses[sid]))
-    _ = d.__setitem__("etag_algorithm", value=PythonObject(config.etag_algorithm))
-    _ = d.__setitem__("exclude_paths", value=Python.list())
-    for eid in range(len(config.exclude_paths)):
-        _ = d["exclude_paths"].append(PythonObject(config.exclude_paths[eid]))
-    _ = d.__setitem__("vary_headers", value=Python.list())
-    for vid in range(len(config.vary_headers)):
-        _ = d["vary_headers"].append(PythonObject(config.vary_headers[vid]))
-    _ = d.__setitem__("backend", value=PythonObject(config.backend))
-    _ = d.__setitem__("redis_host", value=PythonObject(config.redis_host))
-    _ = d.__setitem__("redis_port", value=Python.int(config.redis_port))
-    _ = d.__setitem__(
-        "redis_key_prefix", value=PythonObject(config.redis_key_prefix)
-    )
-    return d
-
-
-def _from_py_config(d: PythonObject) raises -> CacheConfig:
-    """Convert Python dict back to CacheConfig."""
-    var c = CacheConfig()
-    c.ttl_seconds = Float64(py=Python.float(d["ttl_seconds"]))
-    c.max_entries = Int(py=Python.int(d["max_entries"]))
-    # methods — build directly into config field (List is not ImplicitlyCopyable)
-    var py_methods = d["cacheable_methods"]
-    var py_len = Python.evaluate("lambda x: len(x)")
-    var n_methods = Int(py=Python.int(py_len(py_methods)))
-    for i in range(n_methods):
-        c.cacheable_methods.append(String(py_methods[PythonObject(i)]))
-    # statuses
-    var py_statuses = d["cacheable_statuses"]
-    var n_statuses = Int(py=Python.int(py_len(py_statuses)))
-    for i in range(n_statuses):
-        c.cacheable_statuses.append(Int(py=Python.int(py_statuses[PythonObject(i)])))
-    # exclude paths
-    var py_exclude = d["exclude_paths"]
-    var n_exclude = Int(py=Python.int(py_len(py_exclude)))
-    for i in range(n_exclude):
-        c.exclude_paths.append(String(py_exclude[PythonObject(i)]))
-    # vary headers
-    var py_vary = d["vary_headers"]
-    var n_vary = Int(py=Python.int(py_len(py_vary)))
-    for i in range(n_vary):
-        c.vary_headers.append(String(py_vary[PythonObject(i)]))
-    # redis backend
-    c.backend = String(d["backend"])
-    c.redis_host = String(d["redis_host"])
-    c.redis_port = Int(py=Python.int(d["redis_port"]))
-    c.redis_key_prefix = String(d["redis_key_prefix"])
-    return c^
 
 
 # ── Response Cache (in-memory, Python dict backend) ──────────────────
@@ -350,7 +225,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     ``RedisResponseCache`` (entries visible to every worker / host
     talking to the same Redis server).
     """
-    var config = _from_py_config(_mw_config_get("cache"))
+    var config = pipeline.cfg().value()[].cache.copy()
     var use_redis = config.backend == "redis"
 
     # Skip non-cacheable methods
@@ -386,9 +261,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                 # 304 Not Modified
                 var resp = Response(status=304, body=List[UInt8]())
                 resp.headers.set("ETag", cached_etag)
-                resp.headers.set("Cache-Control", "public, max-age=" + String(
-                    Python.evaluate("lambda v: str(v)")(Python.int(Int(config.ttl_seconds)))
-                ))
+                resp.headers.set("Cache-Control", "public, max-age=" + String(Int(config.ttl_seconds)))
                 return resp^
 
             # Cache hit — serve from cache
@@ -404,9 +277,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             )
             resp.headers.set("Content-Type", String(cached["content_type"]))
             resp.headers.set("ETag", cached_etag)
-            resp.headers.set("Cache-Control", "public, max-age=" + String(
-                Python.evaluate("lambda v: str(v)")(Python.int(Int(config.ttl_seconds)))
-            ))
+            resp.headers.set("Cache-Control", "public, max-age=" + String(Int(config.ttl_seconds)))
             resp.headers.set("X-Cache", "HIT")
             return resp^
 
@@ -432,9 +303,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             var ct = resp.headers.get("Content-Type")
             var content_type = ct if ct != "" else "text/plain"
             resp.headers.set("ETag", etag)
-            resp.headers.set("Cache-Control", "public, max-age=" + String(
-                Python.evaluate("lambda v: str(v)")(Python.int(Int(config.ttl_seconds)))
-            ))
+            resp.headers.set("Cache-Control", "public, max-age=" + String(Int(config.ttl_seconds)))
             resp.headers.set("X-Cache", "MISS")
             if use_redis:
                 _redis_cache(config).set(
@@ -495,6 +364,12 @@ struct CacheMiddleware(Movable, Copyable):
         return Self(CacheConfig.redis(host, port, key_prefix, ttl_sec))
 
     def install(self) raises -> MiddlewareHandler:
-        var py_config = _to_py_config(self._config)
-        _mw_config_store("cache", py_config)
-        return MiddlewareHandler(_cache_fn)
+        """Return a ``MiddlewareHandler`` carrying this instance's config.
+
+        Stored under the constant key ``"cache"`` before, which meant the cache
+        actually serving your app was whichever instance installed last in the
+        process — one Redis-backed whale quietly overriding every other mount.
+        """
+        return MiddlewareHandler(
+            _cache_fn, "", middleware_config_cache(self._config.copy())
+        )

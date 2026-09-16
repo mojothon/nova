@@ -22,6 +22,7 @@ from nova.testing.check import check
 from nova.testing.client import TestClient
 from nova.middlewares.cors import CORSMiddleware, CorsConfig
 from nova.middlewares.requestid import RequestIDMiddleware
+from nova.cache.types import CacheConfig, CacheMiddleware
 from nova.security.csrf import CsrfConfig, CsrfMiddleware
 from nova.security.headers import SecurityHeadersConfig, SecurityHeadersMiddleware
 
@@ -372,6 +373,46 @@ def _starts_with(s: String, prefix: String) -> Bool:
     return True
 
 
+
+# ── Tests: cache instances keep their own TTL ────────────────────────────────
+
+
+def test_cache_instances_keep_their_own_ttl() raises:
+    """``CacheMiddleware`` used to install under the constant key ``"cache"``,
+    so whichever instance installed last in the process decided the TTL of
+    every mount — including ones that chose something deliberately shorter.
+    Two apps, two advertised max-age values."""
+    var fast = CacheConfig.permissive(ttl_sec=15.0)
+    var slow = CacheConfig.permissive(ttl_sec=90.0)
+
+    var app_fast = Nova()
+    app_fast.disable_openapi_docs()
+    var mw_fast = CacheMiddleware(fast)
+    app_fast.add_middleware(mw_fast.install())
+    app_fast.get("/hi", _ok)
+
+    var app_slow = Nova()
+    app_slow.disable_openapi_docs()
+    var mw_slow = CacheMiddleware(slow)
+    app_slow.add_middleware(mw_slow.install())
+    app_slow.get("/hi", _ok)
+
+    var c_fast = TestClient.from_app(app_fast)
+    var c_slow = TestClient.from_app(app_slow)
+
+    var r_fast = c_fast.get("/hi", headers=HeaderMap())
+    check(
+        String(r_fast.headers.get("Cache-Control")) == "public, max-age=15",
+        "short-lived instance advertises its own 15s",
+    )
+    var r_slow = c_slow.get("/hi", headers=HeaderMap())
+    check(
+        String(r_slow.headers.get("Cache-Control")) == "public, max-age=90",
+        "long-lived instance advertises its own 90s",
+    )
+    print("[PASS] cache_instances_keep_their_own_ttl")
+
+
 def main() raises:
     test_two_apps_keep_distinct_origins()
     test_instance_does_not_accept_the_other_origin()
@@ -384,5 +425,6 @@ def main() raises:
     test_wildcard_with_credentials_refuses_rather_than_echoing_star()
     test_security_headers_instances_do_not_overwrite_each_other()
     test_csrf_instances_keep_their_own_exempt_paths()
+    test_cache_instances_keep_their_own_ttl()
     test_request_id_header_name_and_prefix_are_per_instance()
-    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (12 tests) ===")
+    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (13 tests) ===")
