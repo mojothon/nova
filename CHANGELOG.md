@@ -50,7 +50,15 @@
 
 - **混合慢/快端点基准**：`scripts/bench_slowlane.mojo`（`/slow` 60 ms + `/fast` 双 raw 路由服务，支持 `--offload` / `BENCH_OFFLOAD=1` 与 `--workers N`）+ `scripts/bench_slowlane.sh`（两路 wrk 同时压，分别统计慢/快两侧吞吐与 p99）。
 
+- **`StaticFiles(..., etag="size")` + `nova.http.negotiation.weak_size_etag`**：一次 `getsize` 得到 `W/"<十六进制长度>"` 的**弱**校验器——`304` / `416` / `HEAD` 一次读都不做，`Range` 只剩一次 seek。为「文件太大、不值得为每个 304 读一遍」的目录准备的逃逸口。代价写在字面里：内容改了而长度没变（同长改配置、换个同长数字）它认不出来，下一次重新验证会说「没变」；适合「靠部署整体替换文件」或「`Cache-Control` 已把风险圈住」的场景。默认仍是 `etag="content"`。
+
+- **`nova.http.negotiation.ContentHash`**：把 FNV-1a/64 从 `content_etag` 里拆成可累加的哈希器，读文件时边读边折入，不必为了算校验器把整份表示留在内存里（`content_etag` 行为与取值完全不变）。
+
 ### Changed
+
+- **静态文件按请求真正需要的量读**：此前 `Range` 是「读完整个文件再切片」、304 是「读进来再哈希」，大文件的内存与时间都是全文量级。现在——`open` 的句柄**有** `seek`（没有 `getmtime` 的是 `std.os.path`，一个时间字段都没有的是 `std.os.stat`），所以 `206` 只在那一段上读；`304` 与 `HEAD` 只算校验器、不构造 payload（命中 304 的那一趟不再把文件读进内存）；`416` 由一次 `getsize` 回答。默认的 `etag="content"` 仍然要让每个字节过一遍哈希——强校验器按定义描述整份表示——但**只保留**要发回去的那一段：内存是切片，不是整份文件。
+
+- **`416` 不再带 `ETag`**：它由一次 `getsize` 回答，而买一个内容校验器意味着为「什么都要不到」的请求把整份文件哈希一遍——一个廉价请求换一次全量读，正是该堵住的放大。RFC 9110 §15.5.17 在这里要的是 `Content-Range: bytes */size`（照旧给出）。这是本条里唯一的可观察行为变化，已写进 `docs/static-files.md` 与 `tests/test_static.mojo:: _test_416_carries_no_validator`。
 
 - **ready 日志行改到应用 import 成功之后打印**。`nova serve` 现在会探端口直到应用真的 accept（默认 10s 超时），期间 worker 若已退出则报 `Startup FAILED: … never accepted a connection (worker exit code: N)` 并不打印 "Nova is running"；`--reload` 模式同规则。在此之前这句正文会在应用尚未绑定时就谎报在线。
 - **`nova serve` 退出码透传**：构建失败返回 `1`；正常运行期间 worker 的非零退出码原样返回，不再一律 `0`。
