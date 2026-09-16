@@ -21,12 +21,12 @@ Usage::
 from nova.http import Response
 from nova.http.encoding import compress_gzip, compress_brotli
 from std.collections import List
-from std.python import Python, PythonObject
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.middlewares._config import (
-    _next_id, _mw_config_store, _mw_config_get, _py_bool_val, _py_bool_from_obj,
+from nova.middlewares.configs import (
+    CompressionConfig,
+    middleware_config_compression,
 )
 
 
@@ -72,19 +72,17 @@ struct CompressionMiddleware(Movable, Copyable):
         self.enable_gzip = enable_gzip
 
     def install(mut self) raises -> MiddlewareHandler:
-        """Store config and return a ``MiddlewareHandler``."""
-        var config = Python.dict()
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(config, PythonObject("min_size_bytes"), Python.int(self.min_size_bytes))
-        _ = _set(config, PythonObject("gzip_level"), Python.int(self.gzip_level))
-        _ = _set(config, PythonObject("brotli_quality"), Python.int(self.brotli_quality))
-        _ = _set(config, PythonObject("enable_brotli"), _py_bool_val(self.enable_brotli))
-        _ = _set(config, PythonObject("enable_gzip"), _py_bool_val(self.enable_gzip))
-
-        var key = "compression_" + String(_next_id())
-        _mw_config_store(key, config)
-
-        return MiddlewareHandler(_compression_fn, key)
+        """Return a ``MiddlewareHandler`` carrying this instance's config."""
+        var config = CompressionConfig(
+            self.min_size_bytes,
+            self.gzip_level,
+            self.brotli_quality,
+            self.enable_brotli,
+            self.enable_gzip,
+        )
+        return MiddlewareHandler(
+            _compression_fn, "", middleware_config_compression(config^)
+        )
 
 
 # ── Accept-Encoding negotiation ──────────────────────────────────────────────
@@ -204,12 +202,12 @@ def _compression_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response
     running, so two ``CompressionMiddleware`` instances in one process each
     keep their own thresholds.
     """
-    var config = _mw_config_get(pipeline.current_config_key())
-    var min_size = Int(py=Python.int(config["min_size_bytes"]))
-    var gzip_level = Int(py=Python.int(config["gzip_level"]))
-    var brotli_q = Int(py=Python.int(config["brotli_quality"]))
-    var brotli_ok = _py_bool_from_obj(config["enable_brotli"])
-    var gzip_ok = _py_bool_from_obj(config["enable_gzip"])
+    var config = pipeline.cfg().value()[].compression.copy()
+    var min_size = config.min_size_bytes
+    var gzip_level = config.gzip_level
+    var brotli_q = config.brotli_quality
+    var brotli_ok = config.enable_brotli
+    var gzip_ok = config.enable_gzip
 
     var accept = req.header("Accept-Encoding")
     var encoding = negotiate_encoding(accept, brotli_ok, gzip_ok)

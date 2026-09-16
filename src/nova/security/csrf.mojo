@@ -15,39 +15,16 @@ Usage::
 
 from nova.http import Response
 from std.collections import List
-from std.python import Python, PythonObject
 
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
-from nova.middlewares._config import (
-    _next_id, _mw_config_store, _mw_config_get,
-)
+from nova.middlewares.configs import CsrfConfig, middleware_config_csrf
 
 
-# ── CsrfConfig ─────────────────────────────────────────────────────────
-
-
-struct CsrfConfig(Movable, Copyable):
-    """Configuration for ``CsrfMiddleware``."""
-
-    var cookie_name: String
-    var header_name: String
-    var token_bytes: Int          # length of generated token (default 32)
-    var safe_methods: List[String]
-    var exempt_paths: List[String]  # paths excluded from CSRF check
-
-    def __init__(out self) raises:
-        self.cookie_name = "csrf_token"
-        self.header_name = "X-CSRF-Token"
-        self.token_bytes = 32
-        self.safe_methods = List[String]()
-        self.safe_methods.append("GET")
-        self.safe_methods.append("HEAD")
-        self.safe_methods.append("OPTIONS")
-        self.safe_methods.append("TRACE")
-        self.exempt_paths = List[String]()
+# ``CsrfConfig`` lives in ``nova.middlewares.configs`` and is imported
+# above, so callers looking for it here still find it.
 
 
 # ── Helper: generate random token ──────────────────────────────────────
@@ -65,58 +42,32 @@ def _generate_token(n_bytes: Int) raises -> String:
 # ── Helper: config → Python dict ───────────────────────────────────────
 
 
-def _csrf_config_to_py(config: CsrfConfig) raises -> PythonObject:
-    var d = Python.dict()
-    var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k,v)")
-
-    _ = _set(d, PythonObject("cookie_name"), PythonObject(config.cookie_name))
-    _ = _set(d, PythonObject("header_name"), PythonObject(config.header_name))
-    _ = _set(d, PythonObject("token_bytes"), PythonObject(config.token_bytes))
-
-    var safe = Python.list()
-    for i in range(len(config.safe_methods)):
-        _ = safe.append(PythonObject(config.safe_methods[i]))
-    _ = _set(d, PythonObject("safe_methods"), safe)
-
-    var exempt = Python.list()
-    for i in range(len(config.exempt_paths)):
-        _ = exempt.append(PythonObject(config.exempt_paths[i]))
-    _ = _set(d, PythonObject("exempt_paths"), exempt)
-
-    return d
-
-
 # ── Middleware function ────────────────────────────────────────────────
 
 
 def _csrf_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """CSRF middleware function."""
-    var config = _mw_config_get("csrf")
+    var config = pipeline.cfg().value()[].csrf.copy()
 
     # Check if path is exempt
-    var exempt_list = config.get("exempt_paths", Python.list())
-    var _py_len = Python.evaluate("lambda x: len(x)")
-    var n_exempt = Int(py=_py_len(exempt_list))
-    for i in range(n_exempt):
+    for i in range(len(config.exempt_paths)):
         # req.url is the full URL; extract path after first '?' for comparison
         var req_path = req.url
         var qmark = req_path.find("?")
         if qmark != -1:
             var path_only = String(req_path[byte=0:qmark])
             req_path = path_only^
-        if String(exempt_list[PythonObject(i)]) == req_path:
+        if config.exempt_paths[i] == req_path:
             return pipeline.next(req^)
 
     # Safe methods skip CSRF check
-    var safe = config.get("safe_methods", Python.list())
-    var n_safe = Int(py=_py_len(safe))
-    for i in range(n_safe):
-        if String(safe[PythonObject(i)]) == req.method:
+    for i in range(len(config.safe_methods)):
+        if config.safe_methods[i] == req.method:
             return pipeline.next(req^)
 
     # Extract token from cookie and header
-    var cookie_name = String(config.get("cookie_name", PythonObject("csrf_token")))
-    var header_name = String(config.get("header_name", PythonObject("X-CSRF-Token")))
+    var cookie_name = config.cookie_name
+    var header_name = config.header_name
 
     var cookie_token = req.cookie(cookie_name)
     var header_token = req.header(header_name)
@@ -164,7 +115,12 @@ struct CsrfMiddleware(Movable):
         self._config = config.copy()
 
     def install(self) raises -> MiddlewareHandler:
-        var py_config = _csrf_config_to_py(self._config)
-        _mw_config_store("csrf", py_config)
+        """Return a ``MiddlewareHandler`` carrying this instance's config.
 
-        return MiddlewareHandler(_csrf_fn)
+        Used to store under the constant key ``"csrf"``: two apps with
+        different exempt paths in one process agreed on whichever installed
+        last. The config now travels with the handler being installed.
+        """
+        return MiddlewareHandler(
+            _csrf_fn, "", middleware_config_csrf(self._config.copy())
+        )

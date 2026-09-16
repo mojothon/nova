@@ -35,6 +35,9 @@ comptime MW_LOGGER = 3
 comptime MW_RECOVERY = 4
 comptime MW_PROBLEM = 5
 comptime MW_RATE_LIMIT = 6
+comptime MW_COMPRESSION = 7
+comptime MW_SECURITY_HEADERS = 8
+comptime MW_CSRF = 9
 
 
 # ── RequestID ───────────────────────────────────────────────────────────────
@@ -216,6 +219,122 @@ struct RateLimitConfig(Movable, Copyable):
         self.cell_addr = cell_addr
 
 
+# ── Compression ─────────────────────────────────────────────────────────────
+
+
+struct CompressionConfig(Movable, Copyable):
+    """Configuration for ``CompressionMiddleware``."""
+
+    var min_size_bytes: Int
+    var gzip_level: Int
+    var brotli_quality: Int
+    var enable_brotli: Bool
+    var enable_gzip: Bool
+
+    def __init__(out self):
+        self.min_size_bytes = 1024
+        self.gzip_level = 6
+        self.brotli_quality = 5
+        self.enable_brotli = True
+        self.enable_gzip = True
+
+    def __init__(
+        out self,
+        min_size_bytes: Int,
+        gzip_level: Int,
+        brotli_quality: Int,
+        enable_brotli: Bool,
+        enable_gzip: Bool,
+    ):
+        self.min_size_bytes = min_size_bytes
+        self.gzip_level = gzip_level
+        self.brotli_quality = brotli_quality
+        self.enable_brotli = enable_brotli
+        self.enable_gzip = enable_gzip
+
+
+# ── Security headers ────────────────────────────────────────────────────────
+
+
+struct SecurityHeadersConfig(Movable, Copyable):
+    """Configuration for ``SecurityHeadersMiddleware``.
+
+    Note the constructors are not ``raises``: the carrier
+    (``MiddlewareConfig``) default-constructs every member, and a ``raises``
+    here would force that exemption up through the pipeline construction and
+    into every call site. Nothing being assigned can fail, so it is simply
+    honest to drop it.
+    """
+
+    var content_security_policy: String
+    var hsts_max_age: Int
+    """Seconds. ``0`` disables ``Strict-Transport-Security``."""
+
+    var x_frame_options: String
+    var x_content_type_options: String
+    var referrer_policy: String
+    var permissions_policy: String
+    var cross_origin_embedder_policy: String
+    var cross_origin_opener_policy: String
+    var cross_origin_resource_policy: String
+
+    def __init__(out self):
+        # Sensible defaults: strict CSP off (opt-in), strict framing
+        self.content_security_policy = ""
+        self.hsts_max_age = 0
+        self.x_frame_options = "DENY"
+        self.x_content_type_options = "nosniff"
+        self.referrer_policy = "strict-origin-when-cross-origin"
+        self.permissions_policy = (
+            "accelerometer=(), camera=(), geolocation=(), "
+            "microphone=(), payment=()"
+        )
+        self.cross_origin_embedder_policy = "require-corp"
+        self.cross_origin_opener_policy = "same-origin"
+        self.cross_origin_resource_policy = "same-origin"
+
+    @staticmethod
+    def permissive() -> Self:
+        """Dev-friendly config — relaxed framing, no HSTS."""
+        var c = Self()
+        c.x_frame_options = "SAMEORIGIN"
+        c.cross_origin_embedder_policy = "unsafe-none"
+        c.cross_origin_opener_policy = "unsafe-none"
+        c.cross_origin_resource_policy = "cross-origin"
+        return c^
+
+    @staticmethod
+    def production(hsts_max_age_sec: Int = 31536000) -> Self:
+        """Production-grade config with HSTS."""
+        var c = Self()
+        c.hsts_max_age = hsts_max_age_sec
+        return c^
+
+
+# ── CSRF ────────────────────────────────────────────────────────────────────
+
+
+struct CsrfConfig(Movable, Copyable):
+    """Configuration for ``CsrfMiddleware``."""
+
+    var cookie_name: String
+    var header_name: String
+    var token_bytes: Int
+    var safe_methods: List[String]
+    var exempt_paths: List[String]
+
+    def __init__(out self):
+        self.cookie_name = "csrf_token"
+        self.header_name = "X-CSRF-Token"
+        self.token_bytes = 32
+        self.safe_methods = List[String]()
+        self.safe_methods.append("GET")
+        self.safe_methods.append("HEAD")
+        self.safe_methods.append("OPTIONS")
+        self.safe_methods.append("TRACE")
+        self.exempt_paths = List[String]()
+
+
 # ── Carrier ─────────────────────────────────────────────────────────────────
 
 
@@ -239,6 +358,9 @@ struct MiddlewareConfig(Movable, Copyable):
     var recovery: RecoveryConfig
     var problem: ProblemConfig
     var rate_limit: RateLimitConfig
+    var compression: CompressionConfig
+    var security_headers: SecurityHeadersConfig
+    var csrf: CsrfConfig
 
     def __init__(out self):
         self.kind = MW_NONE
@@ -248,6 +370,9 @@ struct MiddlewareConfig(Movable, Copyable):
         self.recovery = RecoveryConfig()
         self.problem = ProblemConfig()
         self.rate_limit = RateLimitConfig()
+        self.compression = CompressionConfig()
+        self.security_headers = SecurityHeadersConfig()
+        self.csrf = CsrfConfig()
 
 
 def middleware_config_none() -> MiddlewareConfig:
@@ -304,4 +429,32 @@ def middleware_config_rate_limit(
     var cfg = MiddlewareConfig()
     cfg.kind = MW_RATE_LIMIT
     cfg.rate_limit = config^
+    return cfg^
+
+
+def middleware_config_compression(
+    var config: CompressionConfig,
+) -> MiddlewareConfig:
+    """Wrap a compression config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_COMPRESSION
+    cfg.compression = config^
+    return cfg^
+
+
+def middleware_config_security_headers(
+    var config: SecurityHeadersConfig,
+) -> MiddlewareConfig:
+    """Wrap a security-headers config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_SECURITY_HEADERS
+    cfg.security_headers = config^
+    return cfg^
+
+
+def middleware_config_csrf(var config: CsrfConfig) -> MiddlewareConfig:
+    """Wrap a CSRF config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_CSRF
+    cfg.csrf = config^
     return cfg^

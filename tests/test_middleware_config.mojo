@@ -22,6 +22,8 @@ from nova.testing.check import check
 from nova.testing.client import TestClient
 from nova.middlewares.cors import CORSMiddleware, CorsConfig
 from nova.middlewares.requestid import RequestIDMiddleware
+from nova.security.csrf import CsrfConfig, CsrfMiddleware
+from nova.security.headers import SecurityHeadersConfig, SecurityHeadersMiddleware
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -265,6 +267,100 @@ def test_request_id_header_name_and_prefix_are_per_instance() raises:
     print("[PASS] request_id_header_name_and_prefix_are_per_instance")
 
 
+# ── Tests: instances that used to share one constant config key ──────────────
+
+
+def test_security_headers_instances_do_not_overwrite_each_other() raises:
+    """``SecurityHeadersMiddleware`` used to store under the constant key
+    ``"sec_headers"``, so the second install anywhere in the process decided
+    the headers of the first. Two apps, two header sets."""
+    var strict = SecurityHeadersConfig.production(600)
+    var relaxed = SecurityHeadersConfig.permissive()
+
+    var app_strict = Nova()
+    app_strict.disable_openapi_docs()
+    var mw_strict = SecurityHeadersMiddleware(strict)
+    app_strict.add_middleware(mw_strict.install())
+    app_strict.get("/hi", _ok)
+
+    var app_relaxed = Nova()
+    app_relaxed.disable_openapi_docs()
+    var mw_relaxed = SecurityHeadersMiddleware(relaxed)
+    app_relaxed.add_middleware(mw_relaxed.install())
+    app_relaxed.get("/hi", _ok)
+
+    var c_strict = TestClient.from_app(app_strict)
+    var c_relaxed = TestClient.from_app(app_relaxed)
+
+    var rs = c_strict.get("/hi", headers=HeaderMap())
+    var rr = c_relaxed.get("/hi", headers=HeaderMap())
+    check(
+        String(rs.headers.get("Strict-Transport-Security"))
+        == "max-age=600; includeSubDomains",
+        "instance A gets its own HSTS max-age",
+    )
+    check(
+        String(rr.headers.get("Strict-Transport-Security")) == "",
+        "instance B is not stamped with instance A's HSTS",
+    )
+    check(
+        String(rs.headers.get("X-Frame-Options")) == "DENY",
+        "instance A keeps the default framing",
+    )
+    check(
+        String(rr.headers.get("X-Frame-Options")) == "SAMEORIGIN",
+        "instance B keeps the permissive framing",
+    )
+    print("[PASS] security_headers_instances_do_not_overwrite_each_other")
+
+
+def test_csrf_instances_keep_their_own_exempt_paths() raises:
+    """Same bug, CSRF flavour: constant key ``"csrf"``. One instance exempts
+    ``/hooks/webhook``; the other exempts nothing. Only the first should let
+    an untokened POST through."""
+    var exempting = CsrfConfig()
+    exempting.exempt_paths.append("/hooks/webhook")
+    var plain = CsrfConfig()
+
+    var app_ex = Nova()
+    app_ex.disable_openapi_docs()
+    var mw_ex = CsrfMiddleware(exempting)
+    app_ex.add_middleware(mw_ex.install())
+    app_ex.post("/hooks/webhook", _ok)
+
+    var app_plain = Nova()
+    app_plain.disable_openapi_docs()
+    var mw_plain = CsrfMiddleware(plain)
+    app_plain.add_middleware(mw_plain.install())
+    app_plain.post("/hooks/webhook", _ok)
+
+    var c_ex = TestClient.from_app(app_ex)
+    var c_plain = TestClient.from_app(app_plain)
+
+    var form_ex = HeaderMap()
+    form_ex.set("Content-Type", "application/x-www-form-urlencoded")
+    var r_ex = c_ex.post("/hooks/webhook", body=_form_body(), headers=form_ex^)
+    check(r_ex.status == 200, "exempt instance lets the POST through")
+
+    var form_plain = HeaderMap()
+    form_plain.set("Content-Type", "application/x-www-form-urlencoded")
+    var r_plain = c_plain.post(
+        "/hooks/webhook", body=_form_body(), headers=form_plain^
+    )
+    check(r_plain.status == 403, "non-exempt instance refuses it")
+    print("[PASS] csrf_instances_keep_their_own_exempt_paths")
+
+
+def _form_body() raises -> List[UInt8]:
+    """``a=1`` as bytes — TestClient takes bodies as ``List[UInt8]``."""
+    var raw = "a=1"
+    var out = List[UInt8]()
+    var src = raw.unsafe_ptr()
+    for i in range(raw.byte_length()):
+        out.append(src.unsafe_offset(i)[])
+    return out^
+
+
 def _starts_with(s: String, prefix: String) -> Bool:
     if prefix.byte_length() > s.byte_length():
         return False
@@ -286,5 +382,7 @@ def main() raises:
     test_preflight_max_age_comes_from_instance()
     test_credentialed_instance_never_answers_wildcard()
     test_wildcard_with_credentials_refuses_rather_than_echoing_star()
+    test_security_headers_instances_do_not_overwrite_each_other()
+    test_csrf_instances_keep_their_own_exempt_paths()
     test_request_id_header_name_and_prefix_are_per_instance()
-    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (10 tests) ===")
+    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (12 tests) ===")
