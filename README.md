@@ -232,13 +232,12 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 
 1. **默认请求路径仍有 Python interop**：`NovaRequest` 构造时两次 `Python.dict()`，多个中间件每请求 `import_module("sys")` 读配置。因此默认路径受 GIL 约束；要拿满性能必须走 raw route + 卸载车道（纯 Mojo：不建 `NovaRequest`、不跑 Python 中间件）。
 2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / WS 房间 / 限流计数 / 响应缓存要跨 worker 一致，必须挂 Redis 或外部存储（会话与缓存已支持 Redis 后端）。
-3. **没有 `url_for`**：路径模板只在路由注册处写一遍，改名仍要全局搜索，拼错在运行时才暴露。
-4. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
-5. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
-6. **出站 HTTP 客户端没有统一抽象**：`Timeout(connect, total)` / `Retry(backoff_factor, status_forcelist)` / `Auth` trait 尚未抽出，各 provider 自行处理超时与重试。
-7. **WebSocket 无服务端心跳**：死连接只能等 TCP 层发现（见 `src/nova/ws/room.mojo` 顶部说明）。
-8. **SSE 无事件日志**：支持 `Last-Event-ID` 续传，但事件不落盘，进程重启后无法重放。
-9. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
+3. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
+4. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
+5. **出站 HTTP 客户端没有统一抽象**：`Timeout(connect, total)` / `Retry(backoff_factor, status_forcelist)` / `Auth` trait 尚未抽出，各 provider 自行处理超时与重试。
+6. **WebSocket 无服务端心跳**：死连接只能等 TCP 层发现（见 `src/nova/ws/room.mojo` 顶部说明）。
+7. **SSE 无事件日志**：支持 `Last-Event-ID` 续传，但事件不落盘，进程重启后无法重放。
+8. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
 
 ### 🚫 不适合的场景
 

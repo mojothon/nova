@@ -44,6 +44,40 @@ def get_org_user(req: NovaRequest) raises -> Response:
     return json('{"org": ' + org_id + ', "user": ' + user_id + '}')
 ```
 
+## 反向路由（url_for）
+
+给路由起个名字，路径就只存在一处——改路由时所有指向它的链接一起跟着改，而不是去全仓库找 `"/users/" + id`：
+
+```mojo
+app.get("/users/{id}/posts/{slug}", show_post, name="post")
+
+var p = Dict[String, String]()
+p["id"] = "42"
+p["slug"] = "hello"
+app.url_for("post", p)          # /users/42/posts/hello
+```
+
+分组路由的名字在 `include_router` 时一并带入，构建出的 URL 带前缀：
+
+```mojo
+var api = app.group("/api")
+api.get("/users/{id}", get_user, name="api_user")
+app.include_router(api)
+
+app.url_for("api_user", p)      # /api/users/7
+```
+
+两点值得留意：
+
+- **值按组件做百分号编码**，RFC 3986 未保留字符之外的全部转义（含 `/`、`?`、`#`、`%`）。所以值不可能改变它所在 URL 的形状：`id` 为 `../admin` 时得到 `/users/..%2Fadmin`，仍然待在自己的段里，不会爬到别处去。
+- **多余的值进查询串**，按键排序保证同一个调用永远得到同一个 URL：
+
+```mojo
+app.url_for("user", p)          # p 里多了 tab → /users/42?tab=posts
+```
+
+名字重复、名字不存在、缺少某个路径参数的值，都会**抛错**而不是拼出一个半截 URL——`/users//posts` 指向的是作者没写过的东西，比拼不出来更糟。
+
 ## 查询参数
 
 自动解析 URL 查询字符串：

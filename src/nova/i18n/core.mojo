@@ -52,6 +52,19 @@ def resolve_locale(
     Matching is case-insensitive and returns the canonical form from
     *supported*: an exact tag match wins first, then a language-prefix match
     (``zh-CN`` matches supported ``zh``), then the caller's *default*.
+
+    .. note::
+
+       This is **deliberately not**
+       :func:`nova.http.negotiation.best_language_match`, which
+       implements RFC 4647 *basic filtering*
+       — under basic filtering ``zh-CN`` does not match a supported
+       ``zh``, and a site that ships ``zh`` would answer ``zh-TW`` and
+       ``zh-CN`` clients with its default locale. That is the wrong
+       answer for i18n, so this stays on lookup-style truncation
+       fallback. The two coexist on purpose: one is what the RFC says
+       about tag matching, the other is what makes a small translation
+       catalogue reach the readers it was written for.
     """
     var tags = parse_accept_language(header)
     for i in range(len(tags)):

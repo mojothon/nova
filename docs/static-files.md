@@ -60,34 +60,40 @@ app.mount_static("/", StaticFiles("public/", index="index.html"))
 # GET /about → public/about/ + index.html（如果 about/ 是目录）
 ```
 
-## 条件请求（ETag / 304）
+## 条件请求（ETag / Last-Modified / 304）
 
-每个响应都带 `ETag`，`StaticFiles` 自动处理 `If-None-Match`：
+两条轴都支持，按 RFC 9110 §13.2.2 的优先级：**客户端同时发两个头时，ETag 说了算**——ETag 不匹配就是不匹配，不能用一个"看起来挺新"的日期把它救回来。
 
 ```
-GET /static/app.js                → 200 + ETag: "3f2a…"
+GET /static/app.js                → 200 + ETag: "3f2a…" + Last-Modified: Sun, 09 Sep 2001 01:46:40 GMT
 GET /static/app.js                → 304（请求带 If-None-Match: "3f2a…"）
 GET /static/app.js                → 304（请求带 If-None-Match: *）
+GET /static/app.js                → 304（请求带 If-Modified-Since: Sun, 09 Sep 2001 01:46:40 GMT）
+GET /static/app.js                → 200（If-Modified-Since 早于文件时间）
 ```
 
-校验器有两种，用 `etag=` 选：
+`Last-Modified` 与文件大小同出一次 `stat`，不额外花代价。时间精度是**秒**：`std.os.stat` 没有 `st_mtime`，但有 `st_mtimespec`，其 `_CTimeSpec` 暴露 `tv_sec`。（`std.os.path` 确实没有 `getmtime`，所以别去那里找。）
+
+校验器有三种，用 `etag=` 选：
 
 | `etag=` | 校验器 | 代价 | 代价换来的东西 |
 |---------|--------|------|----------------|
 | `"content"`（默认） | 内容哈希 FNV-1a/64，**强**校验器 | 每个请求要让整份文件的字节过一遍哈希 | 改了内容但长度没变也能发现；`206` 上的校验器描述的是整份表示，`If-Range` 才成立 |
-| `"size"` | `W/"<十六进制长度>"`，**弱**校验器 | 一次 `getsize`，不读文件 | 304 / 416 / HEAD 一次读都不做，`Range` 只剩一次 seek |
+| `"size-mtime"` | `W/"<长度>-<mtime>"`，**弱**校验器 | 一次 `stat`，不读文件 | 304 / 416 / HEAD 一次读都不做，`Range` 只剩一次 seek；同长改写**且**改在同一秒内才看不见 |
+| `"size"` | `W/"<十六进制长度>"`，**弱**校验器 | 同样一次 `stat` | 同上，但**任意**同长改写都看不见——留给 mtime 会撒谎的文件系统（归档恢复、`cp -p`、保留时间戳的构建缓存） |
 
 ```mojo
 # 大文件目录：不值得为每个 304 读一遍
-app.mount_static("/video", StaticFiles("video/", etag="size"))
+app.mount_static("/video", StaticFiles("video/", etag="size-mtime"))
 ```
 
 要点：
 
-- 默认不用常见的 `size-mtime`，是因为 Mojo 1.0 拿不到 mtime：`std.os.path` 没有 `getmtime`，`std.os.stat` 虽然存在但**一个时间字段都没有**（只有 `st_size` / `st_mode` / `st_ino` / `st_nlink` / `st_uid` / `st_gid`）。要拿修改时间就得每个请求走一次 Python，这个代价不该付在请求路径上。
-- `etag="size"` 的弱是**字面意义上的弱**：内容改了但长度没变（改个配置项、换个同长的数字），校验器看不出来，下一次重新验证会说"没变"。它适合"文件靠部署整体替换"或"`Cache-Control` 已经把风险圈住"的场景，不适合"同长修改必须立刻可见"的场景。
+- 默认仍是 `content`：它扛得住 `size-mtime` 扛不住的那一刀——同长、同秒、内容不同。弱校验器是"换性能"的选择，不是免费升级。
+- `size` / `size-mtime` 的弱是**字面意义上的弱**：内容改了但长度（和秒）没变时，下一次重新验证会说"没变"。适合"文件靠部署整体替换"或"`Cache-Control` 已经把风险圈住"的场景，不适合"同长修改必须立刻可见"的场景。
 - 内容哈希**不是密码学强度**：能写文件的人可以构造碰撞。用于重新验证足够，用于完整性校验则不行——那是 SRI 的活，不是 ETag 的。
-- 无论哪种校验器，`304` 和 `HEAD` 都只算校验器、不构造 payload：命中的那一趟不会把文件读进内存。`etag="content"` 仍然要逐字节过哈希（强校验器按定义描述整份表示），`etag="size"` 连读都不读。
+- 无论哪种校验器，`304` 和 `HEAD` 都只算校验器、不构造 payload：命中的那一趟不会把文件读进内存。`etag="content"` 仍然要逐字节过哈希（强校验器按定义描述整份表示），`size` / `size-mtime` 连读都不读。
+- 非 `GET` / `HEAD` 的请求不看条件头：一个"要改东西"的请求带上 `If-None-Match` 不是在做重新验证，回 `304` 等于把请求吞掉。
 
 ## 字节范围（Range / 206 / 416）
 
@@ -109,11 +115,11 @@ app.mount_static("/video", StaticFiles("video/", etag="size"))
 - 所有响应都带 `Accept-Ranges: bytes`，包括 `304` 和 `416`。
 
 !!! note "一次请求读多少"
-    大小来自一次 `getsize`，所以 `416`（请求不存在的字节）一次读都不做——顺带一提，它也不带 `ETag`：为了回答一个"什么都要不到"的请求去把整份文件哈希一遍，是不该让廉价请求买到的放大（RFC 9110 §15.5.17 在这里要的是 `Content-Range`，不是校验器）。
+    大小和 mtime 同出一次 `stat`，所以 `416`（请求不存在的字节）一次读都不做——顺带一提，它也不带 `ETag`：为了回答一个"什么都要不到"的请求去把整份文件哈希一遍，是不该让廉价请求买到的放大（RFC 9110 §15.5.17 在这里要的是 `Content-Range`，不是校验器）。
 
-    `Range` 用 `seek` 定位后只读那一段：1 GiB 文件里取 1 KiB 就是 1 KiB 的读，不是读 1 GiB 再丢掉大半。（`open` 的句柄**有** `seek`；没有 `getmtime` 的是 `std.os.path`，没有时间字段的是 `std.os.stat`。）
+    `Range` 用 `seek` 定位后只读那一段：1 GiB 文件里取 1 KiB 就是 1 KiB 的读，不是读 1 GiB 再丢掉大半。（`open` 的句柄**有** `seek`；没有 `getmtime` 的只是 `std.os.path`。）
 
-    唯一的例外是默认的内容校验器：强校验器描述整份表示，所以 `206` 仍然要让每个字节过一遍哈希——但**只保留**要发回去的那一段，内存是切片，不是整份文件。连这一遍都想省，用 `etag="size"`。
+    唯一的例外是默认的内容校验器：强校验器描述整份表示，所以 `206` 仍然要让每个字节过一遍哈希——但**只保留**要发回去的那一段，内存是切片，不是整份文件。连这一遍都想省，用 `etag="size-mtime"`。
 
 ## HEAD 请求
 

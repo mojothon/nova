@@ -14,6 +14,10 @@
 
 ### Added
 
+- **`url_for` 反向路由（`nova.routing.url_for`）**：给路由起名字（`app.get(path, h, name="post")`，`RouterGroup` 的六个方法同样收 `name=`，`include_router` 透传），之后用 `app.url_for("post", params)` 反查 URL，路径模板只写一遍。值按 RFC 3986 **逐组件百分号编码**（未保留字符之外全部转义，含 `/`、`?`、`#`、`%`），因此值不可能改变所在 URL 的形状：`id` 为 `../admin` 得到 `/users/..%2Fadmin`。多余的值进查询串并**按键排序**（同一调用永远同一 URL，这些字符串会落进缓存与 ETag 之类的地方）。三处「不可构造就报错」而不是拼出半截 URL：名字重复（注册时）、名字不存在、缺少某个路径参数的值。配套 `encode_uri_component` / `build_path` / `build_query`。
+
+- **`nova.http.httpdate` + 静态文件的 `Last-Modified` / `If-Modified-Since`**：`http_date()` 输出 IMF-fixdate，`parse_http_date()` 接受三种法定格式（IMF-fixdate / RFC 850 / asctime），读不出来返回 `-1` 而**不是** `0`——把读不懂的条件头当成 epoch 会对服务器上每一份资源回答「已修改」。`StaticFiles` 每个响应带 `Last-Modified`，`If-Modified-Since` 命中返回 `304`（`<=` 而非 `<`：客户端说「我有这一秒的」就是同一个表示）。日期与大小同出一次 `stat`，不额外花代价。两轴的优先级集中在 `negotiation.not_modified()`：**有 `If-None-Match` 就由 ETag 独裁**，日期不救；非 `GET`/`HEAD` 不看条件头（一个要改东西的请求回 `304` 等于把请求吞掉）。新增第三档校验器 `etag="size-mtime"`（`W/"<size>-<hex(秒)>"`，同长改写只有落在同一秒内才看不见），`etag="size"` 留给 mtime 会撒谎的文件系统（归档恢复、`cp -p`、保留时间戳的构建缓存）。
+
 - **统一 JSON 转义模块 `nova.core.json_escape`**：移植 gld-json 的 `scan_plain_string` 思路——先 SIMD（32 字节/次）扫出第一个需要转义的字节，再把前面的整段原样拷走，字符串里没有特殊字符时只有「一次扫描 + 一次拷贝」，没有逐字节分支。对外 `scan_plain_string` / `scan_plain_bytes` / `needs_escape` / `json_escape` / `json_escape_bytes`（后者对**原始字节**做 UTF-8 走查，非法序列 → U+FFFD，覆盖代理对/过长编码/超 U+10FFFF）。**已收编此前散落的四份实现**：`recovery._escape_json`、`security.jwt._json_escape`、`llm.provider.wire._json_escape`、`core.exception._default_error_response`。其中前两份按字节 `chr(b)` 重建字符串，会把 `café` 变成 `cafÃ©`（JWT 的 `sub`/`email` 声明**签名的是一个值、token 里装的却是另一个值**）；第四份只转义引号/反斜杠/换行/制表符，detail 里带回车时直接产出**非法 JSON**。回归由 `tests/test_json_escape.mojo`（19 例）守住：非 ASCII 逐字节精确、`json.loads` 真实解析往返、跨 SIMD 窗口、三处调用点必须给出同一结果。
 
 - **RFC 9457 `application/problem+json`（`nova.http.problem` + `ProblemDetailsMiddleware`）**：`ProblemDetail` 结构体（type/title/status/detail/instance + 扩展成员，**扩展成员按已渲染 JSON 存放**，数组不会被压成字符串）、`problem()` / `validation_problem()` / `problem_from_body()` / `title_for_status()`。`ProblemDetailsMiddleware` **可选启用**，装在出站层把 4xx/5xx 统一重写为 problem 文档：原 body 是 JSON 时 `detail`/`error`/`message` **按 JSON 原样搬运**（不二次转义），422 的 `{"detail":[...]}` 转成 `errors` 数组成员，`Retry-After`/`WWW-Authenticate`/`Allow`/`Vary` 保留，已是 problem+json 的响应原样放行（幂等），`include_instance=False` 可关掉 `instance`（路径可能带 id/token）。**默认错误形状不变**——1.0 之后行为不可在 MINOR 里改，`tests/test_problem_details.mojo` 有一例专门钉住「不装中间件时旧形状必须原样」。
@@ -56,7 +60,9 @@
 
 ### Changed
 
-- **静态文件按请求真正需要的量读**：此前 `Range` 是「读完整个文件再切片」、304 是「读进来再哈希」，大文件的内存与时间都是全文量级。现在——`open` 的句柄**有** `seek`（没有 `getmtime` 的是 `std.os.path`，一个时间字段都没有的是 `std.os.stat`），所以 `206` 只在那一段上读；`304` 与 `HEAD` 只算校验器、不构造 payload（命中 304 的那一趟不再把文件读进内存）；`416` 由一次 `getsize` 回答。默认的 `etag="content"` 仍然要让每个字节过一遍哈希——强校验器按定义描述整份表示——但**只保留**要发回去的那一段：内存是切片，不是整份文件。
+- **`std.os.stat` 前提更正**：此前记录「`std.os.stat` 一个时间字段都没有」，据此认定 `size-mtime` 校验器不可达——**这句是错的**。`stat_result` 有 `st_mtimespec`（类型 `_CTimeSpec`，可访问 `tv_sec`，纳秒字段取不到），所以一次 `stat` 同时给出 size 与**秒级** mtime，本版据此实现了 `Last-Modified` 与 `etag="size-mtime"`。没有 `getmtime` 的只是 `std.os.path`。
+
+- **静态文件按请求真正需要的量读**：此前 `Range` 是「读完整个文件再切片」、304 是「读进来再哈希」，大文件的内存与时间都是全文量级。现在——`open` 的句柄**有** `seek`（没有 `getmtime` 的只是 `std.os.path`；`std.os.stat` **有** `st_mtimespec.tv_sec`，见下条更正），所以 `206` 只在那一段上读；`304` 与 `HEAD` 只算校验器、不构造 payload（命中 304 的那一趟不再把文件读进内存）；`416` 由一次 `getsize` 回答。默认的 `etag="content"` 仍然要让每个字节过一遍哈希——强校验器按定义描述整份表示——但**只保留**要发回去的那一段：内存是切片，不是整份文件。
 
 - **`416` 不再带 `ETag`**：它由一次 `getsize` 回答，而买一个内容校验器意味着为「什么都要不到」的请求把整份文件哈希一遍——一个廉价请求换一次全量读，正是该堵住的放大。RFC 9110 §15.5.17 在这里要的是 `Content-Range: bytes */size`（照旧给出）。这是本条里唯一的可观察行为变化，已写进 `docs/static-files.md` 与 `tests/test_static.mojo:: _test_416_carries_no_validator`。
 
