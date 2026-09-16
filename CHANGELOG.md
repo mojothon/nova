@@ -60,6 +60,29 @@
 
 ### Changed
 
+- **中间件配置不再经 Python（`nova.middlewares.configs`）**：此前中间件把自己的
+  Mojo 配置**序列化进 `sys._nova_mw_configs`**，每请求再从 Python 里读回来——一次
+  `import_module("sys")`、若干次 dict 读取，而 bool 要 `Python.evaluate("int")(v)`、
+  `eval len(p)` 取长度、`eval lambda d: s.join(p)` 做拼接，**每个跨域请求要执行四五段
+  Python 源码字符串**。现在配置随 handler 走：`MiddlewareHandler` 持一份
+  `ArcPointer[MiddlewareConfig]`，请求时 `pipeline.cfg()` 直接给出 struct 字段，
+  每请求只剩一次引用计数增减。首轮迁移 CORS 与 RequestID，两者已完全不碰 Python。
+
+  实测（`scripts/bench_middleware.sh`：默认路径 + 两条中间件 + 带 `Origin` 的请求，
+  wrk 2 线程 / 8 连接 / 10 秒，各跑两次）：**约 14.5k → 41k QPS（2.9×），平均延迟
+  594µs → 240µs**。同一份 bench 用 `git stash` 对改动前后各编译一次取得，
+  不是推算。前提是：这不是「中间件变快了」，而是把每请求那一段 Python 移除的结果——所以收益取决于原来每请求要跑多少 Python，中间件越多、读的字段越多差得越多，单点微调测不出这个量级。
+
+  两个设计取向：① 配置 struct 集中在 `nova/middlewares/configs.mojo` 且**不 import
+  任何 nova 模块**，因为 `core.middleware` 要引用它们、而中间件要引用 `core.middleware`，
+  分开才不成环；② 载体是 `ArcPointer` 而非每请求拷贝——一份含 `List[String]` 的配置
+  每请求复制一遍就是纯垃圾。
+
+  **未迁移完**（仍是旧路径，逐个搬即可：`install()` 改为带上自己的 config struct，
+  请求侧改为 `pipeline.cfg()`；两套可以共存，`config_key` 字段正是为此保留）：
+  logger、recovery、ratelimit、compression、problem+json、session、csrf、
+  security headers、i18n、cache、trace、metrics、mcp、tasks scheduler。
+
 - **`std.os.stat` 前提更正**：此前记录「`std.os.stat` 一个时间字段都没有」，据此认定 `size-mtime` 校验器不可达——**这句是错的**。`stat_result` 有 `st_mtimespec`（类型 `_CTimeSpec`，可访问 `tv_sec`，纳秒字段取不到），所以一次 `stat` 同时给出 size 与**秒级** mtime，本版据此实现了 `Last-Modified` 与 `etag="size-mtime"`。没有 `getmtime` 的只是 `std.os.path`。
 
 - **静态文件按请求真正需要的量读**：此前 `Range` 是「读完整个文件再切片」、304 是「读进来再哈希」，大文件的内存与时间都是全文量级。现在——`open` 的句柄**有** `seek`（没有 `getmtime` 的只是 `std.os.path`；`std.os.stat` **有** `st_mtimespec.tv_sec`，见下条更正），所以 `206` 只在那一段上读；`304` 与 `HEAD` 只算校验器、不构造 payload（命中 304 的那一趟不再把文件读进内存）；`416` 由一次 `getsize` 回答。默认的 `etag="content"` 仍然要让每个字节过一遍哈希——强校验器按定义描述整份表示——但**只保留**要发回去的那一段：内存是切片，不是整份文件。

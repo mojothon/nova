@@ -230,7 +230,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 
 ### 🚧 已知缺口（按影响排序）
 
-1. **默认请求路径仍有 Python interop**：`NovaRequest` 构造时两次 `Python.dict()`，多个中间件每请求 `import_module("sys")` 读配置。因此默认路径受 GIL 约束；要拿满性能必须走 raw route + 卸载车道（纯 Mojo：不建 `NovaRequest`、不跑 Python 中间件）。
+1. **默认请求路径仍有 Python interop**：`NovaRequest` 构造时两次 `Python.dict()`（DI 容器），一部分中间件读配置仍经 Python。中间件那一半正在迁移——CORS 与 RequestID 已改为随 handler 携带 Mojo 配置（`nova.middlewares.configs`），实测两条中间件链 `14.5k → 41k` QPS；其余见 CHANGELOG 的迁移清单。因此默认路径仍受 GIL 约束；要拿满性能仍须走 raw route + 卸载车道（纯 Mojo：不建 `NovaRequest`、不跑 Python 中间件）。
 2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / WS 房间 / 限流计数 / 响应缓存要跨 worker 一致，必须挂 Redis 或外部存储（会话与缓存已支持 Redis 后端）。
 3. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
 4. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
