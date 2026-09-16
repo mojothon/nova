@@ -91,6 +91,19 @@ def _write_big_file() raises:
     _ = py_big(PythonObject("/tmp/nova_static_test/big.txt"))
 
 
+def _date_index_html(seconds: Int) raises:
+    """Give ``index.html`` a known modification time — 14 bytes, 1e9 epoch.
+
+    The date is *set*, not read back from the clock: a test that compared
+    the file's mtime against the file's mtime would pass even if the
+    server were reading a different file's date, or none at all.
+    """
+    var py_utime = Python.evaluate(
+        "lambda p, t: __import__('os').utime(p, (t, t))"
+    )
+    _ = py_utime(PythonObject("/tmp/nova_static_test/index.html"), PythonObject(seconds))
+
+
 def _write_pattern_file() raises:
     """4096 printable bytes with no period short enough to alias a slice.
 
@@ -111,6 +124,17 @@ def _h(name: String, value: String) raises -> HeaderMap:
     """A one-header request map."""
     var h = HeaderMap()
     h.set(name, value)
+    return h^
+
+
+def _h2(
+    name: String, value: String, name2: String, value2: String
+) raises -> HeaderMap:
+    """A two-header request map — for the cases where both conditionals
+    are sent and the order between them must not matter."""
+    var h = HeaderMap()
+    h.set(name, value)
+    h.set(name2, value2)
     return h^
 
 
@@ -511,6 +535,169 @@ def _test_416_carries_no_validator() raises:
     )
 
 
+def _test_last_modified_names_when_the_file_changed() raises:
+    """``Last-Modified`` is the file's own date, in the one wire format.
+
+    Everything about the string is pinned — weekday included — because a
+    date that is one day off still parses, and a client would cache the
+    wrong second. 1e9 is 2001-09-09T01:46:40Z, a Sunday.
+    """
+    _setup_test_dir()
+    _date_index_html(1000000000)
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var client = TestClient.from_app(app)
+    var resp = client.get("/static/index.html")
+    _assert_eq("last_modified: status", resp.status, 200)
+    _assert_str_eq(
+        "last_modified: the file's date, as an IMF-fixdate",
+        String(resp.headers.get("Last-Modified")),
+        "Sun, 09 Sep 2001 01:46:40 GMT",
+    )
+
+
+def _test_if_modified_since_answers_304() raises:
+    """The date axis: at or before the client's date means unchanged.
+
+    The boundaries are the point. A date *equal* to the file's mtime is
+    a 304 (not a 200), a date newer than the file is also a 304, and a
+    date that is not a date is ignored rather than read as "always
+    modified" — or as the epoch, which would call everything stale.
+    """
+    _setup_test_dir()
+    _date_index_html(1000000000)
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var client = TestClient.from_app(app)
+
+    var same = client.get(
+        "/static/index.html",
+        _h("If-Modified-Since", "Sun, 09 Sep 2001 01:46:40 GMT"),
+    )
+    _assert_eq("ims: the client's date is exactly the file's", same.status, 304)
+
+    var older = client.get(
+        "/static/index.html",
+        _h("If-Modified-Since", "Sat, 08 Sep 2001 00:00:00 GMT"),
+    )
+    _assert_eq("ims: an older date is 200", older.status, 200)
+
+    var newer = client.get(
+        "/static/index.html",
+        _h("If-Modified-Since", "Mon, 10 Sep 2001 00:00:00 GMT"),
+    )
+    _assert_eq("ims: newer than the file is 304", newer.status, 304)
+
+    var junk = client.get(
+        "/static/index.html", _h("If-Modified-Since", "yesterday, roughly")
+    )
+    _assert_eq("ims: a date that is not a date is ignored", junk.status, 200)
+
+
+def _test_etag_outranks_if_modified_since() raises:
+    """RFC 9110 §13.2.2: when a client sends both, the ETag decides.
+
+    The interesting direction is the one that looks like a bug report —
+    a stale ETag plus a fresh date must be a **200**. Rescuing it with
+    the date would answer 304 to a client whose cached copy is in fact
+    not this representation.
+    """
+    _setup_test_dir()
+    _date_index_html(1000000000)
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var client = TestClient.from_app(app)
+    var etag = String(client.get("/static/index.html").headers.get("ETag"))
+
+    var stale_tag_fresh_date = client.get(
+        "/static/index.html",
+        _h2(
+            "If-None-Match",
+            '"never-seen-this"',
+            "If-Modified-Since",
+            "Sun, 09 Sep 2001 01:46:40 GMT",
+        ),
+    )
+    _assert_eq(
+        "precedence: a stale ETag is not rescued by a fresh date",
+        stale_tag_fresh_date.status,
+        200,
+    )
+
+    var fresh_tag_old_date = client.get(
+        "/static/index.html",
+        _h2(
+            "If-None-Match",
+            etag,
+            "If-Modified-Since",
+            "Sat, 08 Sep 2001 00:00:00 GMT",
+        ),
+    )
+    _assert_eq(
+        "precedence: a matching ETag is 304 whatever the date says",
+        fresh_tag_old_date.status,
+        304,
+    )
+
+
+def _test_size_mtime_validator_sees_a_same_length_rewrite() raises:
+    """``etag="size-mtime"``: one ``stat``, and it notices the rewrite
+    that ``etag="size"`` cannot.
+
+    Both mounts read the same single stat; the difference is whether the
+    date goes into the validator. Rewriting four bytes with four other
+    bytes and moving the clock is exactly the case that separates them,
+    and it is pinned twice — the value itself, and the contrast with the
+    size-only mount.
+    """
+    _setup_test_dir()
+    var py_write = Python.evaluate("lambda p, c: open(p, 'w').write(c)")
+    _ = py_write(PythonObject("/tmp/nova_static_test/four.txt"), "aaaa")
+    _date_index_html(1000000000)
+    var py_utime = Python.evaluate(
+        "lambda p, t: __import__('os').utime(p, (t, t))"
+    )
+    _ = py_utime(PythonObject("/tmp/nova_static_test/four.txt"), PythonObject(1000000000))
+
+    var app = Nova()
+    app.mount_static(
+        "/dated", StaticFiles("/tmp/nova_static_test", etag="size-mtime")
+    )
+    app.mount_static(
+        "/sized", StaticFiles("/tmp/nova_static_test", etag="size")
+    )
+    var client = TestClient.from_app(app)
+
+    var before = String(
+        client.get("/dated/four.txt").headers.get("ETag")
+    )
+    _assert_str_eq(
+        "size_mtime: size and date, both in the tag",
+        before,
+        'W/"4-de0b6b3a7640000"',
+    )
+    _assert_str_eq(
+        "size_mtime: the size-only mount cannot see the date",
+        String(client.get("/sized/four.txt").headers.get("ETag")),
+        'W/"4"',
+    )
+
+    # Same length, same mount, later clock: the rewrite is visible here...
+    _ = py_write(PythonObject("/tmp/nova_static_test/four.txt"), "bbbb")
+    _ = py_utime(PythonObject("/tmp/nova_static_test/four.txt"), PythonObject(1500000000))
+    var after = String(client.get("/dated/four.txt").headers.get("ETag"))
+    check(
+        after != before,
+        "size_mtime: a same-length rewrite moves the validator",
+    )
+    # ...and invisible there, which is the trade that mount documents.
+    _assert_str_eq(
+        "size_mtime: the size-only mount still says nothing changed",
+        String(client.get("/sized/four.txt").headers.get("ETag")),
+        'W/"4"',
+    )
+
+
 # ── Main ───────────────────────────────────────────────────────────
 
 
@@ -534,6 +721,10 @@ def main() raises:
     _test_a_partial_answer_validates_the_whole_representation()
     _test_size_validator_is_weak_on_purpose()
     _test_416_carries_no_validator()
+    _test_last_modified_names_when_the_file_changed()
+    _test_if_modified_since_answers_304()
+    _test_etag_outranks_if_modified_since()
+    _test_size_mtime_validator_sees_a_same_length_rewrite()
     _test_static_runs_middleware()
     _test_static_is_compressed()
     _test_static_middleware_can_short_circuit()

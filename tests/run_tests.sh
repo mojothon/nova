@@ -1835,6 +1835,20 @@ echo "--- 90. Compression middleware (206/304/204 pass through) ---"
 unit_run test_compression.mojo "Compression middleware leaves partial and bodyless answers alone" /tmp/nova_compression.log
 
 # ---------------------------------------------------------------------------
+# 91. HTTP dates (the calendar behind Last-Modified / If-Modified-Since)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 91. HTTP dates (format, parse, cross-checked against Python) ---"
+unit_run test_httpdate.mojo "HTTP dates (IMF-fixdate/RFC 850/asctime, leap years, rejection)" /tmp/nova_httpdate.log
+
+# ---------------------------------------------------------------------------
+# 92. Reverse routing (url_for)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 92. Reverse routing (url_for) ---"
+unit_run test_url_for.mojo "url_for (named routes, encoding, refusals)" /tmp/nova_url_for.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
