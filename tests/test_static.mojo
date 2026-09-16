@@ -8,17 +8,21 @@ Validates:
 - Directory index serving
 - Multiple mount points
 - Cache-Control headers
+- The mount is the *core of the onion*: middleware sees the static
+  response and may answer before the file is read
 """
 
 from std.collections import List, Dict
 from std.python import Python, PythonObject
 
-from nova.http import Response
+from nova.http import HeaderMap, Response
 
 from nova.app import Nova, NovaAppHandler, StaticMount
+from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http.static import StaticFiles
 from nova.http.responses import text
+from nova.middlewares import CompressionMiddleware
 from nova.testing.client import TestClient, body_text
 from nova.testing.check import check
 
@@ -56,6 +60,39 @@ def _setup_test_dir() raises:
 
 def _hello(req: NovaRequest) raises -> Response:
     return text("hello from route")
+
+
+# ── Middleware helpers ─────────────────────────────────────────────
+#
+# A static mount is the core of the onion, not a side branch in front
+# of it. These three say what that means in practice: the response
+# comes back out through the chain, the chain may answer before the
+# file is opened, and ``middleware=False`` opts out of all of it.
+
+
+def _tag_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Stamps the response on its way back out."""
+    var resp = pipeline.next(req^)
+    resp.headers.set("X-Static-Mw", "yes")
+    return resp^
+
+
+def _deny_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Answers without ever reaching the core — a gate on a directory."""
+    return Response(status=401, reason="Unauthorized")
+
+
+def _write_big_file() raises:
+    """A 4096-byte, highly compressible file — the size the issue used."""
+    var py_big = Python.evaluate("lambda p: open(p, 'w').write('a' * 4096)")
+    _ = py_big(PythonObject("/tmp/nova_static_test/big.txt"))
+
+
+def _h(name: String, value: String) raises -> HeaderMap:
+    """A one-header request map."""
+    var h = HeaderMap()
+    h.set(name, value)
+    return h^
 
 
 def _assert_eq(desc: String, status: Int, expected: Int) raises:
@@ -231,6 +268,86 @@ def _test_no_cache_by_default() raises:
     _assert_str_eq("no_cache_default", cc, "no-cache")
 
 
+def _test_static_runs_middleware() raises:
+    """A static response comes back out through the chain."""
+    _setup_test_dir()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    app.add_middleware(MiddlewareHandler(_tag_mw))
+    var client = TestClient.from_app(app)
+    var resp = client.get("/static/index.html")
+    _assert_eq("static_middleware: status", resp.status, 200)
+    _assert_str_eq(
+        "static_middleware: the chain saw the response",
+        String(resp.headers.get("X-Static-Mw")),
+        "yes",
+    )
+    _assert_str_eq(
+        "static_middleware: body unchanged", body_text(resp), "<h1>Hello</h1>"
+    )
+
+
+def _test_static_is_compressed() raises:
+    """The control experiment: 4096 bytes on disk, threshold 32.
+
+    Before the fix the file answered uncompressed while an identical
+    route body shrank — the mount simply never met the middleware.
+    """
+    _setup_test_dir()
+    _write_big_file()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var comp = CompressionMiddleware(32, 6, 5, False, True)
+    app.add_middleware(comp.install())
+    var client = TestClient.from_app(app)
+    var resp = client.get("/static/big.txt", _h("Accept-Encoding", "gzip"))
+    _assert_eq("static_compressed: status", resp.status, 200)
+    _assert_str_eq(
+        "static_compressed: 4096 bytes over a 32-byte floor is gzipped",
+        String(resp.headers.get("Content-Encoding")),
+        "gzip",
+    )
+    check(
+        len(resp.body) < 4096,
+        "static_compressed: the payload really shrank, got "
+        + String(len(resp.body)) + " bytes",
+    )
+
+
+def _test_static_middleware_can_short_circuit() raises:
+    """A gate on a directory answers before the file is opened."""
+    _setup_test_dir()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    app.add_middleware(MiddlewareHandler(_deny_mw))
+    var client = TestClient.from_app(app)
+    var resp = client.get("/static/index.html")
+    _assert_eq("static_short_circuit: status", resp.status, 401)
+    check(
+        String(body_text(resp)).find("Hello") < 0,
+        "static_short_circuit: the file was never served",
+    )
+
+
+def _test_static_bypass_middleware() raises:
+    """``middleware=False`` keeps the old direct path for hot mounts."""
+    _setup_test_dir()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"), False)
+    app.add_middleware(MiddlewareHandler(_tag_mw))
+    var client = TestClient.from_app(app)
+    var resp = client.get("/static/index.html")
+    _assert_eq("static_bypass: status", resp.status, 200)
+    _assert_str_eq(
+        "static_bypass: the chain is not involved",
+        String(resp.headers.get("X-Static-Mw")),
+        "",
+    )
+    _assert_str_eq(
+        "static_bypass: body unchanged", body_text(resp), "<h1>Hello</h1>"
+    )
+
+
 def _test_empty_file() raises:
     """Empty files are served with 200 and empty body."""
     _setup_test_dir()
@@ -261,4 +378,8 @@ def main() raises:
     _test_cache_control()
     _test_no_cache_by_default()
     _test_empty_file()
+    _test_static_runs_middleware()
+    _test_static_is_compressed()
+    _test_static_middleware_can_short_circuit()
+    _test_static_bypass_middleware()
     print("=== All StaticFiles Tests PASSED ===")
