@@ -24,7 +24,7 @@
 | click | 8.4.2 | pyhc90fa1f_0 | conda | conda-forge |
 | cpython | 3.14.6 | py314hd8ed1ab_102 | conda | conda-forge |
 | exceptiongroup | 1.3.1 | pyhd8ed1ab_0 | conda | conda-forge |
-| flare | 0.1.6 | hb0f4dca_4 | conda | mojo-force |
+| flare | 0.2.0 | hb0f4dca_3 | conda | mojo-force |
 | icu | 78.3 | py310h44b86e0_2 | conda | conda-forge |
 | importlib-metadata | 9.0.0 | pyhcf101f3_0 | conda | conda-forge |
 | jinja2 | 3.1.6 | pyhcf101f3_1 | conda | conda-forge |
