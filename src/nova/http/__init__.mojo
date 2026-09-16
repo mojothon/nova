@@ -20,6 +20,7 @@ from nova.http.error import HttpError, TooManyRedirects
 from nova.http.form import FormData, parse_form_urlencoded, urlencode, urldecode
 from nova.http.handler import Handler, FnHandler, CancelHandler, ViewHandler
 from nova.http.headers import HeaderMap, HeaderInjectionError
+from nova.http.httpdate import http_date, parse_http_date
 from nova.http.multipart import MultipartPart, MultipartForm, parse_multipart_form_data
 from nova.http.negotiation import (
     AcceptItem,
@@ -31,10 +32,12 @@ from nova.http.negotiation import (
     content_range_value,
     etag_matches,
     media_quality,
+    not_modified,
     parse_accept_list,
     parse_etag_list,
     parse_range,
     select_encoding,
+    unmodified_since,
     unsatisfied_range_value,
     weak_etag,
     weak_size_etag,

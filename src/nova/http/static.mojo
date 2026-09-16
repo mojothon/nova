@@ -24,13 +24,17 @@ Features:
 
 What a request costs, because the shape of the code follows from it:
 
-* The size comes from one ``getsize``, so a ``416`` — a request for bytes
-  that do not exist — reads nothing at all.
+* One ``stat`` per request, and that is where the size *and* the
+  modification time come from — so a ``416`` (a request for bytes that do
+  not exist) reads nothing, and ``Last-Modified`` is free. The time
+  reaches us at **one-second** resolution: ``std.os.stat`` has no
+  ``st_mtime``, but it does carry ``st_mtimespec``, whose ``_CTimeSpec``
+  exposes ``tv_sec``.
 * ``open``'s handle *does* have ``seek`` (it is ``std.os.path`` that has
-  no ``getmtime``, and ``std.os.stat`` that carries no timestamps), so a
-  range is read at its own offset: a 1 KiB slice of a 1 GiB file is a
-  1 KiB read, not a 1 GiB read that gets thrown away.
-* The validator is the expensive part, and it comes in two kinds
+  no ``getmtime``), so a range is read at its own offset: a 1 KiB slice
+  of a 1 GiB file is a 1 KiB read, not a 1 GiB read that gets thrown
+  away.
+* The validator is the expensive part, and it comes in three kinds
   (``etag`` argument):
 
   * ``"content"`` (default) — :func:`~nova.http.negotiation.content_etag`,
@@ -39,24 +43,34 @@ What a request costs, because the shape of the code follows from it:
     byte; what it does not have to do is keep them. Memory is the slice.
     A ``304`` / a ``HEAD`` is answered from that hash alone: one pass that
     keeps nothing.
-  * ``"size"`` — :func:`~nova.http.negotiation.weak_size_etag`, one
-    ``stat``. A ``304``, a ``416`` and a ``HEAD`` then cost no read at
-    all, and a range costs only the seek. The price is a genuinely weak
-    validator: a same-length rewrite is invisible.
+  * ``"size-mtime"`` — :func:`~nova.http.negotiation.weak_etag`, the
+    same single ``stat``. A ``304``, a ``416`` and a ``HEAD`` then cost no
+    read at all, and a range costs only the seek. Blind to two things: a
+    rewrite that keeps the length *and* lands in the same second.
+  * ``"size"`` — :func:`~nova.http.negotiation.weak_size_etag`, also one
+    ``stat``, for filesystems whose mtime is a lie (restored archives,
+    ``cp -p``, build caches that preserve timestamps). Blind to any
+    same-length rewrite.
+
+Both conditional axes are answered: ``If-None-Match`` and
+``If-Modified-Since``, with the precedence RFC 9110 §13.2.2 asks for —
+when a client sends both, the ETag decides and the date is ignored.
 """
 
 from std.collections import List
-from std.os import path
+from std.os import path, stat
 
 from flare.http import Response
 
+from nova.http.httpdate import http_date
 from nova.http.negotiation import (
     ContentHash,
     RangeResult,
     content_range_value,
-    etag_matches,
+    not_modified,
     parse_range,
     unsatisfied_range_value,
+    weak_etag,
     weak_size_etag,
 )
 
@@ -206,9 +220,27 @@ def _native_path_join(base: String, rel: String) raises -> String:
 comptime _READ_CHUNK = 65536
 
 
-def _file_size(p: String) raises -> Int:
-    """Size of *p* in bytes — one ``stat``, no open, no read."""
-    return path.getsize(p)
+struct FileStat(Copyable, ImplicitlyCopyable, Movable):
+    """What one ``stat`` told us about a file: its size and its date.
+
+    ``mtime`` is in **whole seconds** because that is all the platform
+    exposes (``stat().st_mtimespec.tv_sec``) and all an HTTP-date can
+    carry anyway; ``-1`` means the date is unknown, in which case the
+    date axis stays silent rather than guessing.
+    """
+
+    var size: Int
+    var mtime: Int
+
+    def __init__(out self, size: Int, mtime: Int):
+        self.size = size
+        self.mtime = mtime
+
+
+def _file_stat(p: String) raises -> FileStat:
+    """Size and modification time of *p* — one ``stat``, no open, no read."""
+    var st = stat(p)
+    return FileStat(st.st_size, st.st_mtimespec.tv_sec)
 
 
 def _read_span(p: String, start: Int, count: Int) raises -> List[UInt8]:
@@ -313,6 +345,31 @@ def _head_is_headers_only(var resp: Response, method: String) raises -> Response
     return resp^
 
 
+def _is_safe_method(method: String) -> Bool:
+    """Whether a conditional request header means "revalidate" here.
+
+    ``If-None-Match`` / ``If-Modified-Since`` are defined for GET and HEAD
+    (RFC 9110 §13.2.2). On a method that means to change something they
+    are not a revalidation, and answering 304 would drop the request
+    instead of carrying it out.
+    """
+    return method == "GET" or method == "HEAD"
+
+
+def _with_last_modified(var resp: Response, mtime: Int) raises -> Response:
+    """Stamp *mtime* onto *resp* as ``Last-Modified`` — when we have one.
+
+    Absent rather than wrong: an unknown date, or one an HTTP-date cannot
+    carry, leaves the header off. A client that gets no date falls back to
+    the ETag, which is the stronger of the two anyway.
+    """
+    if mtime >= 0:
+        var date = http_date(mtime)
+        if date.byte_length() > 0:
+            resp.headers.set("Last-Modified", date)
+    return resp^
+
+
 struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
     """Serve files from a directory on the local filesystem.
 
@@ -326,10 +383,14 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         index: Filename served for directory requests (e.g. ``"index.html"``).
             Empty string disables index serving → returns 404 for directories.
         etag: Which validator to publish. ``"content"`` (default) hashes
-            the bytes — strong, costs one pass over the file. ``"size"``
-            is one ``stat`` — nothing is read for 304 / 416 / HEAD, but
-            the validator is weak and cannot see a same-length rewrite.
-            Anything other than ``"size"`` means ``"content"``.
+            the bytes — strong, costs one pass over the file.
+            ``"size-mtime"`` and ``"size"`` are both one ``stat``: nothing
+            is read for 304 / 416 / HEAD and a range costs only a seek,
+            at the price of a genuinely weak validator. ``"size-mtime"``
+            is blind to a rewrite that keeps the length *and* lands in
+            the same second; ``"size"`` is blind to any same-length
+            rewrite and exists for filesystems whose mtime lies.
+            Anything not recognised means ``"content"``.
     """
 
     var base_dir: String
@@ -353,6 +414,7 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         self,
         url_path: String,
         if_none_match: String = "",
+        if_modified_since: String = "",
         range_header: String = "",
         method: String = "GET",
     ) raises -> Response:
@@ -362,7 +424,13 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
             url_path: URL path relative to the mount prefix
                       (e.g. ``"/logo.png"``).
             if_none_match: Raw ``If-None-Match`` header, answered with
-                ``304`` when it matches the file's ETag.
+                ``304`` when it matches the file's ETag — and it outranks
+                *if_modified_since* when both are sent (RFC 9110 §13.2.2).
+            if_modified_since: Raw ``If-Modified-Since`` header, answered
+                with ``304`` when the file is not newer than that date.
+                Only consulted when there is no ``If-None-Match``, and
+                only for ``GET`` / ``HEAD`` — a conditional on a request
+                that means to change something is not a revalidation.
             range_header: Raw ``Range`` header, answered with ``206``
                 (or ``416`` — see below) when it asks for a byte range.
             method: Request method. ``"HEAD"`` gets the same headers a
@@ -396,8 +464,10 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
                         self._serve_file(
                             idx_path^,
                             if_none_match,
+                            if_modified_since,
                             range_header,
                             method != "HEAD",
+                            _is_safe_method(method),
                         ),
                         method,
                     )
@@ -408,7 +478,12 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
 
         return _head_is_headers_only(
             self._serve_file(
-                fs_path^, if_none_match, range_header, method != "HEAD"
+                fs_path^,
+                if_none_match,
+                if_modified_since,
+                range_header,
+                method != "HEAD",
+                _is_safe_method(method),
             ),
             method,
         )
@@ -418,85 +493,123 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         self,
         fs_path: String,
         if_none_match: String = "",
+        if_modified_since: String = "",
         range_header: String = "",
         want_body: Bool = True,
+        revalidate: Bool = True,
     ) raises -> Response:
         """Answer from ``fs_path``, reading as little of it as possible.
 
         Args:
             fs_path: The file on disk.
             if_none_match: Raw ``If-None-Match``, answered with 304.
+            if_modified_since: Raw ``If-Modified-Since``, answered with
+                304 — and only read when there is no ``If-None-Match``.
             range_header: Raw ``Range``, answered with 206 / 416.
             want_body: ``False`` for a HEAD — the headers are identical
                 and the payload is never read or built.
+            revalidate: Whether the conditionals apply at all. ``False``
+                for a method that is not ``GET`` / ``HEAD``: a conditional
+                on a request that means to change something is not a
+                revalidation, and answering it with 304 would be a lie.
 
         Order matters: a range is resolved *before* the validator, so an
         unsatisfiable range answers 416 even when ``If-None-Match`` would
         have matched (RFC 9110 §15.3.7 — the 416 is the more informative
         answer, and the client's cached copy is irrelevant to it).
         """
-        var size = _file_size(fs_path)
-        var wanted = parse_range(range_header, size)
+        var info = _file_stat(fs_path)
+        var wanted = parse_range(range_header, info.size)
         var mime = _mime_type(_path_ext(fs_path))
         var cache_control = self._cache_control()
 
         if wanted.present and not wanted.satisfiable:
-            return self._unsatisfied_range(size)
+            return self._unsatisfied_range(info.size)
 
-        if self.etag == "size":
-            return self._serve_by_size(
-                fs_path, size, wanted, if_none_match, mime, cache_control,
+        if self.etag == "size" or self.etag == "size-mtime":
+            return self._serve_by_stat(
+                fs_path,
+                info,
+                wanted,
+                if_none_match,
+                if_modified_since,
+                mime,
+                cache_control,
                 want_body,
+                revalidate,
             )
         return self._serve_by_content(
-            fs_path, size, wanted, if_none_match, mime, cache_control,
+            fs_path,
+            info,
+            wanted,
+            if_none_match,
+            if_modified_since,
+            mime,
+            cache_control,
             want_body,
+            revalidate,
         )
 
 
-    def _serve_by_size(
+    def _stat_etag(self, info: FileStat) -> String:
+        """The weak validator for a mount that pays one ``stat``."""
+        if self.etag == "size-mtime":
+            # Second resolution: the platform hands out tv_sec only, so
+            # the sub-second part is always zero. Honest, and no worse
+            # than Last-Modified — which is why the ETag still outranks it.
+            return weak_etag(info.size, info.mtime * 1_000_000_000)
+        return weak_size_etag(info.size)
+
+
+    def _serve_by_stat(
         self,
         fs_path: String,
-        size: Int,
+        info: FileStat,
         wanted: RangeResult,
         if_none_match: String,
+        if_modified_since: String,
         mime: String,
         cache_control: String,
         want_body: Bool,
+        revalidate: Bool,
     ) raises -> Response:
-        """``etag="size"``: the validator is one ``stat``.
+        """``etag="size"`` / ``"size-mtime"``: the validator is one ``stat``.
 
         Nothing is read to answer a 304, a 416 or a HEAD, and a range is a
         seek — the request pays for the bytes it carries, not the file.
         """
-        var etag = weak_size_etag(size)
+        var etag = self._stat_etag(info)
 
-        if not wanted.present and etag_matches(if_none_match, etag):
-            return self._not_modified(mime, cache_control, etag)
+        if revalidate and not wanted.present and not_modified(
+            etag, if_none_match, info.mtime, if_modified_since
+        ):
+            return self._not_modified(mime, cache_control, etag, info.mtime)
 
         if wanted.present:
             var body = List[UInt8]()
             if want_body:
                 body = _read_span(fs_path, wanted.start, wanted.length())
             return self._partial(
-                mime, cache_control, etag, wanted, size, body^
+                mime, cache_control, etag, wanted, info, body^
             )
 
         var body = List[UInt8]()
         if want_body:
-            body = _read_span(fs_path, 0, size)
-        return self._ok(mime, cache_control, etag, body^, size)
+            body = _read_span(fs_path, 0, info.size)
+        return self._ok(mime, cache_control, etag, body^, info)
 
 
     def _serve_by_content(
         self,
         fs_path: String,
-        size: Int,
+        info: FileStat,
         wanted: RangeResult,
         if_none_match: String,
+        if_modified_since: String,
         mime: String,
         cache_control: String,
         want_body: Bool,
+        revalidate: Bool,
     ) raises -> Response:
         """``etag="content"`` (default): a strong validator over the bytes.
 
@@ -510,26 +623,33 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
                 fs_path, wanted.start, wanted.length(), want_body, acc
             )
             return self._partial(
-                mime, cache_control, acc.etag(), wanted, size, sliced^
+                mime, cache_control, acc.etag(), wanted, info, sliced^
             )
 
-        # No range: the whole representation, hashed as it goes.
-        if want_body and if_none_match.byte_length() == 0:
+        # No range, and nothing to revalidate against: the whole
+        # representation, hashed as it goes.
+        var conditional = revalidate and (
+            if_none_match.byte_length() > 0
+            or if_modified_since.byte_length() > 0
+        )
+        if want_body and not conditional:
             var acc = ContentHash()
             var body = _read_span_hashing(fs_path, 0, -1, True, acc)
-            return self._ok(mime, cache_control, acc.etag(), body^, size)
+            return self._ok(mime, cache_control, acc.etag(), body^, info)
 
         # A HEAD, or a client that believes it already has this: hash
         # without keeping anything. A revalidation *miss* then re-reads the
         # bytes it would have had anyway — one extra pass, in exchange for
         # not materialising a body for the hit that usually follows.
         var etag = _hash_etag(fs_path)
-        if etag_matches(if_none_match, etag):
-            return self._not_modified(mime, cache_control, etag)
+        if revalidate and not_modified(
+            etag, if_none_match, info.mtime, if_modified_since
+        ):
+            return self._not_modified(mime, cache_control, etag, info.mtime)
         var body = List[UInt8]()
         if want_body:
-            body = _read_span(fs_path, 0, size)
-        return self._ok(mime, cache_control, etag, body^, size)
+            body = _read_span(fs_path, 0, info.size)
+        return self._ok(mime, cache_control, etag, body^, info)
 
 
     def _ok(
@@ -538,18 +658,18 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         cache_control: String,
         etag: String,
         var body: List[UInt8],
-        length: Int,
+        info: FileStat,
     ) raises -> Response:
         """200 — a HEAD declares the length a GET would have sent, and
         carries no bytes."""
         var resp = Response(status=200, reason="OK")
         resp.headers.set("Content-Type", mime)
-        resp.headers.set("Content-Length", String(length))
+        resp.headers.set("Content-Length", String(info.size))
         resp.headers.set("Cache-Control", cache_control)
         resp.headers.set("Accept-Ranges", "bytes")
         resp.headers.set("ETag", etag)
         resp.body = body^
-        return resp^
+        return _with_last_modified(resp^, info.mtime)
 
 
     def _partial(
@@ -558,7 +678,7 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         cache_control: String,
         etag: String,
         wanted: RangeResult,
-        size: Int,
+        info: FileStat,
         var body: List[UInt8],
     ) raises -> Response:
         """206 — the slice, labelled with where it came from."""
@@ -569,23 +689,27 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         partial.headers.set("ETag", etag)
         partial.headers.set(
             "Content-Range",
-            content_range_value(wanted.start, wanted.end, size),
+            content_range_value(wanted.start, wanted.end, info.size),
         )
         partial.headers.set("Content-Length", String(wanted.length()))
         partial.body = body^
-        return partial^
+        return _with_last_modified(partial^, info.mtime)
 
 
     def _not_modified(
-        self, mime: String, cache_control: String, etag: String
+        self, mime: String, cache_control: String, etag: String, mtime: Int
     ) raises -> Response:
-        """304 — the headers a 200 would have carried, minus the payload."""
+        """304 — the headers a 200 would have carried, minus the payload.
+
+        It keeps ``Last-Modified``: a client revalidating on the date
+        alone has nothing else to set its clock by.
+        """
         var fresh = Response(status=304, reason="Not Modified")
         fresh.headers.set("Content-Type", mime)
         fresh.headers.set("Cache-Control", cache_control)
         fresh.headers.set("Accept-Ranges", "bytes")
         fresh.headers.set("ETag", etag)
-        return fresh^
+        return _with_last_modified(fresh^, mtime)
 
 
     def _unsatisfied_range(self, size: Int) raises -> Response:

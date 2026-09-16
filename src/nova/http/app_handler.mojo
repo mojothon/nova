@@ -176,6 +176,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
                             var sf_resp = sm.handler.serve(
                                 rel,
                                 req.headers.get("If-None-Match"),
+                                req.headers.get("If-Modified-Since"),
                                 req.headers.get("Range"),
                                 method,
                             )

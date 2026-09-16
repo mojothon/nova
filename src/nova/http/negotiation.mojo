@@ -1,10 +1,10 @@
 """HTTP content negotiation and conditional-request primitives.
 
-``Accept``, ``Accept-Encoding``, ``Accept-Language``, ``If-None-Match``
-and ``Range`` are all "the client offers, the server picks, and if
-nothing matches the server says so" — the same algorithm in five
-dialects. One module implements them once, as pure functions over
-header strings, so that:
+``Accept``, ``Accept-Encoding``, ``Accept-Language``, ``If-None-Match``,
+``If-Modified-Since`` and ``Range`` are all "the client offers, the
+server picks, and if nothing matches the server says so" — the same
+algorithm in six dialects. One module implements them once, as pure
+functions over header strings, so that:
 
 * the rules are testable without a server (see
   ``tests/test_content_negotiation.mojo``);
@@ -33,6 +33,8 @@ reproducible.
 """
 
 from std.collections import List
+
+from nova.http.httpdate import parse_http_date
 
 
 comptime Q_MAX = 1000
@@ -325,21 +327,18 @@ struct ContentHash(Movable):
 def content_etag(body: List[UInt8]) -> String:
     """A **strong** validator over the bytes themselves (FNV-1a/64).
 
-    This is the ETag :mod:`nova.http.static` uses by default, and the
-    reason is a plain platform constraint: Mojo 1.0's ``std.os.path``
-    exposes size but no ``getmtime``, and ``std.os.stat`` — which does
-    exist — carries no timestamps at all. The classic ``size-mtime``
-    weak validator is therefore not reachable without a Python hop on
-    every static request, which is not a price a request path should
-    pay. A content hash needs no extra syscall, and it survives the
-    case size+mtime does not — same length, different bytes.
+    This is the ETag :mod:`nova.http.static` uses by default. It costs a
+    pass over the bytes for every request, and it is worth that because
+    it survives the case the cheap validators do not — same length,
+    same mtime second, different bytes.
 
     Not cryptographic: an attacker who can write the file can pick a
     colliding value. That is fine for revalidation, and would not be
     fine for integrity, which is a different job (and a different tool
     — SRI, not an ETag).
 
-    See :func:`weak_size_etag` for the cheap, genuinely weak alternative.
+    See :func:`weak_size_etag` and :func:`weak_etag` for the cheap,
+    genuinely weak alternatives.
     """
     var acc = ContentHash()
     acc.update(body)
@@ -364,14 +363,17 @@ def weak_size_etag(size: Int) -> String:
 def weak_etag(size: Int, mtime_ns: Int) -> String:
     """A weak validator from size + mtime — the classic static ETag.
 
-    Weak **on purpose**: two writes inside the same nanosecond clock
-    tick produce the same value, and a weak ETag is exactly the
-    promise "semantically equivalent, not byte-identical". It also
-    costs one ``stat`` instead of reading and hashing the file.
+    Weak **on purpose**: a weak ETag is exactly the promise "semantically
+    equivalent, not byte-identical". It costs one ``stat`` instead of
+    reading and hashing the file, which is what makes it the right
+    validator for a directory of large assets.
 
-    Kept for callers that have an mtime from somewhere else (a database
-    row, a deployment manifest); nothing in :mod:`nova.http.static` can
-    obtain one natively, which is why it uses :func:`weak_size_etag`.
+    :mod:`nova.http.static` reaches it with a **second-resolution**
+    mtime, because that is what the platform hands out: ``std.os.stat``
+    has no ``st_mtime`` attribute, but it does carry ``st_mtimespec``,
+    whose ``_CTimeSpec`` exposes ``tv_sec``. So two writes inside the
+    same second are indistinguishable here — the same blind spot
+    ``Last-Modified`` has, and the reason ``If-None-Match`` outranks it.
     """
     return 'W/"' + _hex(size) + "-" + _hex(mtime_ns) + '"'
 
@@ -429,6 +431,51 @@ def etag_matches(if_none_match: String, etag: String) -> Bool:
         if String(candidates[i]) == want:
             return True
     return False
+
+
+def unmodified_since(last_modified: Int, if_modified_since: String) -> Bool:
+    """``If-Modified-Since`` — unchanged as far as the client knows.
+
+    Compares in whole seconds, which is all an HTTP-date carries: a
+    representation whose ``Last-Modified`` is at or before the date in
+    the header has not changed since the client last looked.
+
+    A header that is not a date is **ignored**, not read as the epoch —
+    RFC 9110 §13.2.2 requires it, and "epoch" would answer "modified"
+    for every resource on the server. ``last_modified < 0`` means the
+    origin has no date for this representation, so the date axis is
+    silent and the answer is "modified".
+    """
+    if last_modified < 0 or if_modified_since.byte_length() == 0:
+        return False
+    var since = parse_http_date(if_modified_since)
+    if since < 0:
+        return False
+    return last_modified <= since
+
+
+def not_modified(
+    etag: String,
+    if_none_match: String,
+    last_modified: Int = -1,
+    if_modified_since: String = "",
+) -> Bool:
+    """RFC 9110 §13.2.2 — both conditional axes, in their proper order.
+
+    ``If-None-Match`` decides whenever it is present: a client that sends
+    both headers is asking the stronger question first, and a validator
+    that does not match must not be rescued by a date that happens to
+    look fresh. Only when there is no ``If-None-Match`` does
+    ``If-Modified-Since`` get a say.
+
+    Keeping this in one function is the point — the precedence rule is
+    the part that gets re-implemented wrong, usually as "check whichever
+    header is there", which answers 304 to a client whose ETag no longer
+    matches anything.
+    """
+    if if_none_match.byte_length() > 0:
+        return etag_matches(if_none_match, etag)
+    return unmodified_since(last_modified, if_modified_since)
 
 
 # ── Range ───────────────────────────────────────────────────────

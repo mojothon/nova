@@ -115,6 +115,7 @@ struct Pipeline(Movable):
             return self.static.value().serve(
                 self.static_rel,
                 req.header("If-None-Match"),
+                req.header("If-Modified-Since"),
                 req.header("Range"),
                 req.method,
             )
