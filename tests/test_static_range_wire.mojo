@@ -84,17 +84,14 @@ def case_head_answers_with_headers_only() raises:
     check(String(head.header("Accept-Ranges")) == "bytes", "and the same range offer")
     check(len(head.body) == 0, "but carries no payload body")
 
-    # KNOWN LIMITATION, and the reason this assertion reads backwards.
-    # `StaticFiles` re-declares Content-Length *after* dropping the payload —
-    # but the Flare reactor re-frames every reply from the body it is handed,
-    # so what reaches the socket is `Content-Length: 0` where RFC 9110 asks
-    # for the length the GET would have carried (10 here). This pins the
-    # current behaviour so it cannot drift silently; when the reactor learns
-    # to respect a Content-Length the handler already set, this line must
-    # become `== "10"` and nothing else about HEAD changes.
+    # The GET's length, not zero. `StaticFiles` drops the payload and then
+    # re-declares Content-Length, and the write path honours a declared
+    # length when nothing is being sent (flare >= 0.2.0 build 3). A reactor
+    # that re-derived the length from the (empty) body would answer 0 here —
+    # which is exactly what it used to do.
     check(
-        String(head.header("Content-Length")) == "0",
-        "Content-Length is still reactor-derived, not the GET's length",
+        String(head.header("Content-Length")) == "10",
+        "and still advertises the length the GET would have sent",
     )
     client.close()
 
@@ -106,6 +103,10 @@ def case_head_answers_range_headers_without_the_slice() raises:
     check(head.status == 206, "a ranged HEAD is still partial content")
     check(String(head.header("Content-Range")) == "bytes 0-4/10", "and says which slice")
     check(len(head.body) == 0, "while carrying no payload body")
+    check(
+        String(head.header("Content-Length")) == "5",
+        "and the length is the slice's, not the whole file's",
+    )
     client.close()
 
 
