@@ -289,25 +289,76 @@ def best_language_match(header: String, available: List[String]) raises -> Strin
 # ── Conditional requests (ETag) ──────────────────────────────────
 
 
+comptime _FNV_OFFSET = UInt64(0xcbf29ce484222325)
+comptime _FNV_PRIME = UInt64(0x100000001b3)
+
+
+struct ContentHash(Movable):
+    """FNV-1a/64 accumulator — the validator behind :func:`content_etag`.
+
+    It exists apart from the one-shot function so a caller who is already
+    reading a file can fold each chunk in as it arrives, instead of
+    holding the whole representation to hash it at the end. That is what
+    lets :mod:`nova.http.static` answer a range request while still
+    publishing a validator for the *whole* representation: every byte is
+    hashed, only the requested ones are kept.
+    """
+
+    var bits: UInt64
+
+    def __init__(out self):
+        self.bits = _FNV_OFFSET
+
+    def update(mut self, chunk: List[UInt8]):
+        """Fold *chunk* into the running hash."""
+        var bits = self.bits
+        for i in range(len(chunk)):
+            bits = bits ^ UInt64(chunk[i])
+            bits = bits * _FNV_PRIME
+        self.bits = bits
+
+    def etag(self) -> String:
+        """The finished validator, in ETag syntax."""
+        return '"' + _hex64(self.bits) + '"'
+
+
 def content_etag(body: List[UInt8]) -> String:
     """A **strong** validator over the bytes themselves (FNV-1a/64).
 
-    This is the ETag :mod:`nova.http.static` uses, and the reason is a
-    plain platform constraint: Mojo 1.0's ``std.os.path`` exposes size
-    but *no* ``stat``/``mtime``, so the classic ``size-mtime`` weak
-    validator cannot be built without a Python hop on every static
-    request. A content hash needs no extra syscall, and it survives
-    the case size+mtime does not — same length, different bytes.
+    This is the ETag :mod:`nova.http.static` uses by default, and the
+    reason is a plain platform constraint: Mojo 1.0's ``std.os.path``
+    exposes size but no ``getmtime``, and ``std.os.stat`` — which does
+    exist — carries no timestamps at all. The classic ``size-mtime``
+    weak validator is therefore not reachable without a Python hop on
+    every static request, which is not a price a request path should
+    pay. A content hash needs no extra syscall, and it survives the
+    case size+mtime does not — same length, different bytes.
 
     Not cryptographic: an attacker who can write the file can pick a
     colliding value. That is fine for revalidation, and would not be
-    fine for integrity, which is a different job.
+    fine for integrity, which is a different job (and a different tool
+    — SRI, not an ETag).
+
+    See :func:`weak_size_etag` for the cheap, genuinely weak alternative.
     """
-    var bits = UInt64(0xcbf29ce484222325)
-    for i in range(len(body)):
-        bits = bits ^ UInt64(body[i])
-        bits = bits * UInt64(0x100000001b3)
-    return '"' + _hex64(bits) + '"'
+    var acc = ContentHash()
+    acc.update(body)
+    return acc.etag()
+
+
+def weak_size_etag(size: Int) -> String:
+    """A **weak** validator from the size alone: ``W/"<hex(size)>"``.
+
+    One ``stat``, no read, no hash — the validator for a directory whose
+    files are too large to hash per request. The trade is stated plainly
+    because it is the whole design: a rewrite that keeps the byte count
+    (a config edit, a same-length number) is **invisible**, and the next
+    revalidation says "unchanged". Use it where files are replaced by
+    deploy rather than edited in place, or where ``Cache-Control``
+    already bounds the damage; do not use it where a same-length edit
+    must be seen immediately.
+    """
+    return 'W/"' + _hex(size) + '"'
 
 
 def weak_etag(size: Int, mtime_ns: Int) -> String:
@@ -317,6 +368,10 @@ def weak_etag(size: Int, mtime_ns: Int) -> String:
     tick produce the same value, and a weak ETag is exactly the
     promise "semantically equivalent, not byte-identical". It also
     costs one ``stat`` instead of reading and hashing the file.
+
+    Kept for callers that have an mtime from somewhere else (a database
+    row, a deployment manifest); nothing in :mod:`nova.http.static` can
+    obtain one natively, which is why it uses :func:`weak_size_etag`.
     """
     return 'W/"' + _hex(size) + "-" + _hex(mtime_ns) + '"'
 

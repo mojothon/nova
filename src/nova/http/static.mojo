@@ -22,15 +22,27 @@ Features:
 * Single-range requests: ``206 Partial Content`` + ``Content-Range``,
   ``416`` when the range cannot be satisfied.
 
-Two honesty notes about this implementation:
+What a request costs, because the shape of the code follows from it:
 
-* The validator is a **content hash** (:func:`nova.http.negotiation.content_etag`),
-  not the usual size+mtime, because Mojo 1.0's ``std.os.path`` has no
-  ``stat``. It therefore costs one hash pass over bytes already in
-  memory, and a ``304`` still reads the file once.
-* A ``Range`` request reads the whole file and slices it, because there
-  is no portable seek in Mojo 1.0 either. Correct, not memory-optimal —
-  which matches what :meth:`serve` already did for every request.
+* The size comes from one ``getsize``, so a ``416`` — a request for bytes
+  that do not exist — reads nothing at all.
+* ``open``'s handle *does* have ``seek`` (it is ``std.os.path`` that has
+  no ``getmtime``, and ``std.os.stat`` that carries no timestamps), so a
+  range is read at its own offset: a 1 KiB slice of a 1 GiB file is a
+  1 KiB read, not a 1 GiB read that gets thrown away.
+* The validator is the expensive part, and it comes in two kinds
+  (``etag`` argument):
+
+  * ``"content"`` (default) — :func:`~nova.http.negotiation.content_etag`,
+    a **strong** validator over the bytes. A strong validator describes
+    the *whole* representation, so a ranged answer still has to see every
+    byte; what it does not have to do is keep them. Memory is the slice.
+    A ``304`` / a ``HEAD`` is answered from that hash alone: one pass that
+    keeps nothing.
+  * ``"size"`` — :func:`~nova.http.negotiation.weak_size_etag`, one
+    ``stat``. A ``304``, a ``416`` and a ``HEAD`` then cost no read at
+    all, and a range costs only the seek. The price is a genuinely weak
+    validator: a same-length rewrite is invisible.
 """
 
 from std.collections import List
@@ -39,11 +51,13 @@ from std.os import path
 from flare.http import Response
 
 from nova.http.negotiation import (
-    content_etag,
+    ContentHash,
+    RangeResult,
     content_range_value,
     etag_matches,
     parse_range,
     unsatisfied_range_value,
+    weak_size_etag,
 )
 
 
@@ -189,24 +203,92 @@ def _native_path_join(base: String, rel: String) raises -> String:
     return path.join(base, rel)
 
 
-def _native_read_file(p: String) raises -> List[UInt8]:
-    """Read *p* as raw bytes via the builtin ``open`` (no Python hop).
+comptime _READ_CHUNK = 65536
 
-    Reads in 64 KiB chunks until EOF, which keeps memory bounded for
-    large static assets and works for binary files (no UTF-8 decoding).
+
+def _file_size(p: String) raises -> Int:
+    """Size of *p* in bytes — one ``stat``, no open, no read."""
+    return path.getsize(p)
+
+
+def _read_span(p: String, start: Int, count: Int) raises -> List[UInt8]:
+    """Read at most *count* bytes from *start*, without reading the prefix.
+
+    ``open``'s handle has ``seek``, so a range request costs the bytes it
+    asked for instead of the file they sit in. ``count < 0`` reads to EOF;
+    ``count == 0`` opens nothing.
     """
-    var body = List[UInt8]()
+    var out = List[UInt8]()
+    if count == 0:
+        return out^
+    var left = count
     with open(p, "r") as f:
-        while True:
-            var chunk = f.read_bytes(65536)
+        if start > 0:
+            _ = f.seek(start, 0)
+        while left != 0:
+            var want = _READ_CHUNK if (left < 0 or left > _READ_CHUNK) else left
+            var chunk = f.read_bytes(want)
             var n = len(chunk)
             if n == 0:
                 break
-            var start = len(body)
-            body.resize(start + n, UInt8(0))
-            for i in range(n):
-                body[start + i] = chunk[i]
-    return body^
+            out.extend(chunk^)
+            if left > 0:
+                left -= n
+    return out^
+
+
+def _read_span_hashing(
+    p: String,
+    start: Int,
+    count: Int,
+    keep: Bool,
+    mut acc: ContentHash,
+) raises -> List[UInt8]:
+    """One pass: hash every byte, keep only ``[start, start+count)``.
+
+    A strong validator describes the whole representation, so answering a
+    range from a content hash still has to see every byte of it — what it
+    does not have to do is hold them, which is the difference between
+    serving a 1 KiB slice of a 1 GiB file and reading 1 GiB into memory
+    to throw most of it away. ``keep=False`` hashes and keeps nothing.
+    """
+    var out = List[UInt8]()
+    var keep_to = start + count if count >= 0 else -1
+    var offset = 0
+    with open(p, "r") as f:
+        while True:
+            var chunk = f.read_bytes(_READ_CHUNK)
+            var n = len(chunk)
+            if n == 0:
+                break
+            acc.update(chunk)
+            if keep:
+                var lo = start if start > offset else offset
+                var hi = offset + n
+                if keep_to >= 0 and keep_to < hi:
+                    hi = keep_to
+                var i = lo
+                while i < hi:
+                    out.append(chunk[i - offset])
+                    i += 1
+            offset += n
+    return out^
+
+
+def _hash_etag(p: String) raises -> String:
+    """The content validator of *p*, read in chunks and kept nowhere.
+
+    For a ``304`` and for ``HEAD``: both need the validator and neither
+    needs the bytes, so neither should pay to hold them.
+    """
+    var acc = ContentHash()
+    with open(p, "r") as f:
+        while True:
+            var chunk = f.read_bytes(_READ_CHUNK)
+            if len(chunk) == 0:
+                break
+            acc.update(chunk)
+    return acc.etag()
 
 
 # ── StaticFiles ────────────────────────────────────────────────────
@@ -243,21 +325,29 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
             Default ``0`` means ``no-cache``.
         index: Filename served for directory requests (e.g. ``"index.html"``).
             Empty string disables index serving → returns 404 for directories.
+        etag: Which validator to publish. ``"content"`` (default) hashes
+            the bytes — strong, costs one pass over the file. ``"size"``
+            is one ``stat`` — nothing is read for 304 / 416 / HEAD, but
+            the validator is weak and cannot see a same-length rewrite.
+            Anything other than ``"size"`` means ``"content"``.
     """
 
     var base_dir: String
     var cache_seconds: Int
     var index: String
+    var etag: String
 
     def __init__(
         out self,
         var base_dir: String,
         cache_seconds: Int = 0,
         index: String = "index.html",
+        etag: String = "content",
     ):
         self.base_dir = base_dir^
         self.cache_seconds = cache_seconds
         self.index = index
+        self.etag = etag
 
     def serve(
         self,
@@ -303,7 +393,12 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
                 var idx_path = _native_path_join(fs_path, self.index)
                 if _native_file_exists(idx_path):
                     return _head_is_headers_only(
-                        self._serve_file(idx_path^, if_none_match, range_header),
+                        self._serve_file(
+                            idx_path^,
+                            if_none_match,
+                            range_header,
+                            method != "HEAD",
+                        ),
                         method,
                     )
             return Response(status=404, reason="Not Found")
@@ -312,7 +407,10 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
             return Response(status=404, reason="Not Found")
 
         return _head_is_headers_only(
-            self._serve_file(fs_path^, if_none_match, range_header), method
+            self._serve_file(
+                fs_path^, if_none_match, range_header, method != "HEAD"
+            ),
+            method,
         )
 
 
@@ -321,71 +419,193 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
         fs_path: String,
         if_none_match: String = "",
         range_header: String = "",
+        want_body: Bool = True,
     ) raises -> Response:
-        """Read ``fs_path`` from disk and build a Response.
+        """Answer from ``fs_path``, reading as little of it as possible.
+
+        Args:
+            fs_path: The file on disk.
+            if_none_match: Raw ``If-None-Match``, answered with 304.
+            range_header: Raw ``Range``, answered with 206 / 416.
+            want_body: ``False`` for a HEAD — the headers are identical
+                and the payload is never read or built.
 
         Order matters: a range is resolved *before* the validator, so an
         unsatisfiable range answers 416 even when ``If-None-Match`` would
         have matched (RFC 9110 §15.3.7 — the 416 is the more informative
         answer, and the client's cached copy is irrelevant to it).
         """
-        var body = _native_read_file(fs_path)
-        var size = len(body)
-        var etag = content_etag(body)
+        var size = _file_size(fs_path)
         var wanted = parse_range(range_header, size)
-
-        if wanted.present and not wanted.satisfiable:
-            var unsatisfied = Response(status=416, reason="Range Not Satisfiable")
-            unsatisfied.headers.set("Content-Type", "text/plain; charset=utf-8")
-            unsatisfied.headers.set("Accept-Ranges", "bytes")
-            unsatisfied.headers.set("ETag", etag)
-            unsatisfied.headers.set(
-                "Content-Range", unsatisfied_range_value(size)
-            )
-            unsatisfied.headers.set("Content-Length", "0")
-            return unsatisfied^
-
-        # Determine MIME type from extension
-        var ext = _path_ext(fs_path)
-        var mime = _mime_type(ext)
+        var mime = _mime_type(_path_ext(fs_path))
         var cache_control = self._cache_control()
 
-        # Unchanged and no range requested → 304, no body.
+        if wanted.present and not wanted.satisfiable:
+            return self._unsatisfied_range(size)
+
+        if self.etag == "size":
+            return self._serve_by_size(
+                fs_path, size, wanted, if_none_match, mime, cache_control,
+                want_body,
+            )
+        return self._serve_by_content(
+            fs_path, size, wanted, if_none_match, mime, cache_control,
+            want_body,
+        )
+
+
+    def _serve_by_size(
+        self,
+        fs_path: String,
+        size: Int,
+        wanted: RangeResult,
+        if_none_match: String,
+        mime: String,
+        cache_control: String,
+        want_body: Bool,
+    ) raises -> Response:
+        """``etag="size"``: the validator is one ``stat``.
+
+        Nothing is read to answer a 304, a 416 or a HEAD, and a range is a
+        seek — the request pays for the bytes it carries, not the file.
+        """
+        var etag = weak_size_etag(size)
+
         if not wanted.present and etag_matches(if_none_match, etag):
-            var fresh = Response(status=304, reason="Not Modified")
-            fresh.headers.set("Content-Type", mime)
-            fresh.headers.set("Cache-Control", cache_control)
-            fresh.headers.set("Accept-Ranges", "bytes")
-            fresh.headers.set("ETag", etag)
-            return fresh^
+            return self._not_modified(mime, cache_control, etag)
 
         if wanted.present:
-            var sliced = List[UInt8]()
-            sliced.resize(wanted.length(), UInt8(0))
-            for i in range(wanted.length()):
-                sliced[i] = body[wanted.start + i]
-
-            var partial = Response(status=206, reason="Partial Content")
-            partial.headers.set("Content-Type", mime)
-            partial.headers.set("Cache-Control", cache_control)
-            partial.headers.set("Accept-Ranges", "bytes")
-            partial.headers.set("ETag", etag)
-            partial.headers.set(
-                "Content-Range",
-                content_range_value(wanted.start, wanted.end, size),
+            var body = List[UInt8]()
+            if want_body:
+                body = _read_span(fs_path, wanted.start, wanted.length())
+            return self._partial(
+                mime, cache_control, etag, wanted, size, body^
             )
-            partial.headers.set("Content-Length", String(len(sliced)))
-            partial.body = sliced^
-            return partial^
 
+        var body = List[UInt8]()
+        if want_body:
+            body = _read_span(fs_path, 0, size)
+        return self._ok(mime, cache_control, etag, body^, size)
+
+
+    def _serve_by_content(
+        self,
+        fs_path: String,
+        size: Int,
+        wanted: RangeResult,
+        if_none_match: String,
+        mime: String,
+        cache_control: String,
+        want_body: Bool,
+    ) raises -> Response:
+        """``etag="content"`` (default): a strong validator over the bytes.
+
+        Strong means it describes the whole representation, so a range
+        answer hashes every byte — and keeps only the slice. A 304 and a
+        HEAD never materialise a payload at all.
+        """
+        if wanted.present:
+            var acc = ContentHash()
+            var sliced = _read_span_hashing(
+                fs_path, wanted.start, wanted.length(), want_body, acc
+            )
+            return self._partial(
+                mime, cache_control, acc.etag(), wanted, size, sliced^
+            )
+
+        # No range: the whole representation, hashed as it goes.
+        if want_body and if_none_match.byte_length() == 0:
+            var acc = ContentHash()
+            var body = _read_span_hashing(fs_path, 0, -1, True, acc)
+            return self._ok(mime, cache_control, acc.etag(), body^, size)
+
+        # A HEAD, or a client that believes it already has this: hash
+        # without keeping anything. A revalidation *miss* then re-reads the
+        # bytes it would have had anyway — one extra pass, in exchange for
+        # not materialising a body for the hit that usually follows.
+        var etag = _hash_etag(fs_path)
+        if etag_matches(if_none_match, etag):
+            return self._not_modified(mime, cache_control, etag)
+        var body = List[UInt8]()
+        if want_body:
+            body = _read_span(fs_path, 0, size)
+        return self._ok(mime, cache_control, etag, body^, size)
+
+
+    def _ok(
+        self,
+        mime: String,
+        cache_control: String,
+        etag: String,
+        var body: List[UInt8],
+        length: Int,
+    ) raises -> Response:
+        """200 — a HEAD declares the length a GET would have sent, and
+        carries no bytes."""
         var resp = Response(status=200, reason="OK")
         resp.headers.set("Content-Type", mime)
-        resp.headers.set("Content-Length", String(size))
+        resp.headers.set("Content-Length", String(length))
         resp.headers.set("Cache-Control", cache_control)
         resp.headers.set("Accept-Ranges", "bytes")
         resp.headers.set("ETag", etag)
         resp.body = body^
         return resp^
+
+
+    def _partial(
+        self,
+        mime: String,
+        cache_control: String,
+        etag: String,
+        wanted: RangeResult,
+        size: Int,
+        var body: List[UInt8],
+    ) raises -> Response:
+        """206 — the slice, labelled with where it came from."""
+        var partial = Response(status=206, reason="Partial Content")
+        partial.headers.set("Content-Type", mime)
+        partial.headers.set("Cache-Control", cache_control)
+        partial.headers.set("Accept-Ranges", "bytes")
+        partial.headers.set("ETag", etag)
+        partial.headers.set(
+            "Content-Range",
+            content_range_value(wanted.start, wanted.end, size),
+        )
+        partial.headers.set("Content-Length", String(wanted.length()))
+        partial.body = body^
+        return partial^
+
+
+    def _not_modified(
+        self, mime: String, cache_control: String, etag: String
+    ) raises -> Response:
+        """304 — the headers a 200 would have carried, minus the payload."""
+        var fresh = Response(status=304, reason="Not Modified")
+        fresh.headers.set("Content-Type", mime)
+        fresh.headers.set("Cache-Control", cache_control)
+        fresh.headers.set("Accept-Ranges", "bytes")
+        fresh.headers.set("ETag", etag)
+        return fresh^
+
+
+    def _unsatisfied_range(self, size: Int) raises -> Response:
+        """416 — answered from the size, so it carries no validator.
+
+        A request for bytes that do not exist is answered without opening
+        the file: buying an ETag would mean reading the whole thing to
+        hash it, which is exactly the amplification a cheap request should
+        not be able to buy. RFC 9110 §15.5.17 asks for a ``Content-Range``
+        here, not for a validator.
+        """
+        var unsatisfied = Response(status=416, reason="Range Not Satisfiable")
+        unsatisfied.headers.set("Content-Type", "text/plain; charset=utf-8")
+        unsatisfied.headers.set("Accept-Ranges", "bytes")
+        unsatisfied.headers.set(
+            "Content-Range", unsatisfied_range_value(size)
+        )
+        unsatisfied.headers.set("Content-Length", "0")
+        return unsatisfied^
+
 
     def _cache_control(self) -> String:
         """``Cache-Control`` value this mount advertises."""

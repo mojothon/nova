@@ -23,6 +23,7 @@ from nova.http.headers import HeaderMap, HeaderInjectionError
 from nova.http.multipart import MultipartPart, MultipartForm, parse_multipart_form_data
 from nova.http.negotiation import (
     AcceptItem,
+    ContentHash,
     RangeResult,
     best_language_match,
     best_media_match,
@@ -36,6 +37,7 @@ from nova.http.negotiation import (
     select_encoding,
     unsatisfied_range_value,
     weak_etag,
+    weak_size_etag,
 )
 from nova.http.problem import (
     PROBLEM_CONTENT_TYPE,
