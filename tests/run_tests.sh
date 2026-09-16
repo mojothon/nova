@@ -1849,6 +1849,13 @@ echo "--- 92. Reverse routing (url_for) ---"
 unit_run test_url_for.mojo "url_for (named routes, encoding, refusals)" /tmp/nova_url_for.log
 
 # ---------------------------------------------------------------------------
+# 93. Middleware configuration identity (per-instance config, no shared slot)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 93. Middleware config identity (two instances keep their own config) ---"
+unit_run test_middleware_config.mojo "middleware config identity (per-instance config)" /tmp/nova_mwconfig.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

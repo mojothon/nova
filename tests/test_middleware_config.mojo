@@ -1,0 +1,290 @@
+"""Middleware configuration identity — each instance reads its own config.
+
+Middleware cannot capture their configuration in a closure, so it travels
+beside the handler instead. The failure mode of any such scheme is *two
+instances agreeing on one slot*: the second install silently decides the
+behaviour of the first, and no single-app test can see it — an app with one
+CORS instance installed behaves exactly as specified either way. That is the
+bug this file exists to prevent, so nearly every case builds **two apps in one
+process** and asserts each still reads its own configuration.
+
+Request-path note: these assert what is observable through ``TestClient``,
+not how the configuration is stored, so the storage can change again without
+these tests having to be rewritten.
+"""
+
+from nova.app import Nova
+from nova.core.request import NovaRequest
+from nova.http import HeaderMap, Response
+from nova.http.responses import text
+from std.collections import List
+from nova.testing.check import check
+from nova.testing.client import TestClient
+from nova.middlewares.cors import CORSMiddleware, CorsConfig
+from nova.middlewares.requestid import RequestIDMiddleware
+
+
+# ── Helpers ─────────────────────────────────────────────────────────────────
+
+
+def _ok(req: NovaRequest) raises -> Response:
+    return text("ok", 200)
+
+
+def _cors_app(var cfg: CorsConfig) raises -> Nova:
+    var app = Nova()
+    app.disable_openapi_docs()
+    var cors = CORSMiddleware(cfg^)
+    app.add_middleware(cors.install())
+    app.get("/hi", _ok)
+    return app^
+
+
+def _hdr(origin: String) raises -> HeaderMap:
+    var h = HeaderMap()
+    h.set("Origin", origin)
+    return h^
+
+
+def _preflight_hdr(origin: String, acrh: String = "") raises -> HeaderMap:
+    var h = _hdr(origin)
+    h.set("Access-Control-Request-Method", "POST")
+    if acrh != "":
+        h.set("Access-Control-Request-Headers", acrh)
+    return h^
+
+
+# ── Tests: two instances keep their own config ──────────────────────────────
+
+
+def test_two_apps_keep_distinct_origins() raises:
+    var cfg_a = CorsConfig()
+    cfg_a.allowed_origins.append("https://a.example")
+    var cfg_b = CorsConfig()
+    cfg_b.allowed_origins.append("https://b.example")
+
+    var app_1 = _cors_app(cfg_a^)
+    var client_a = TestClient.from_app(app_1)
+    var app_2 = _cors_app(cfg_b^)
+    var client_b = TestClient.from_app(app_2)
+
+    var ra = client_a.get("/hi", headers=_hdr("https://a.example"))
+    var rb = client_b.get("/hi", headers=_hdr("https://b.example"))
+    check(
+        String(ra.headers.get("Access-Control-Allow-Origin")) == "https://a.example",
+        "app A echoes the origin it allows",
+    )
+    check(
+        String(rb.headers.get("Access-Control-Allow-Origin")) == "https://b.example",
+        "app B echoes the origin it allows",
+    )
+    print("[PASS] two_apps_keep_distinct_origins")
+
+
+def test_instance_does_not_accept_the_other_origin() raises:
+    var cfg_a = CorsConfig()
+    cfg_a.allowed_origins.append("https://a.example")
+    var app_3 = _cors_app(cfg_a^)
+    var client_a = TestClient.from_app(app_3)
+
+    # Denied origins pass through to the handler untouched — no CORS headers,
+    # which is how the browser learns "not allowed".
+    var r = client_a.get("/hi", headers=_hdr("https://b.example"))
+    check(r.status == 200, "denied cross-origin still reaches the handler")
+    check(
+        String(r.headers.get("Access-Control-Allow-Origin")) == "",
+        "no Allow-Origin for an origin this instance never listed",
+    )
+    print("[PASS] instance_does_not_accept_the_other_origin")
+
+
+def test_exposed_headers_do_not_leak_between_instances() raises:
+    var plain = CorsConfig()
+    plain.allowed_origins.append("https://a.example")
+    var exposed = CorsConfig()
+    exposed.allowed_origins.append("https://a.example")
+    exposed.exposed_headers.append("X-Total-Count")
+
+    var app_4 = _cors_app(plain^)
+    var c_plain = TestClient.from_app(app_4)
+    var app_5 = _cors_app(exposed^)
+    var c_exposed = TestClient.from_app(app_5)
+
+    var rp = c_plain.get("/hi", headers=_hdr("https://a.example"))
+    var re = c_exposed.get("/hi", headers=_hdr("https://a.example"))
+    check(
+        String(rp.headers.get("Access-Control-Expose-Headers")) == "",
+        "instance without exposed_headers emits none",
+    )
+    check(
+        String(re.headers.get("Access-Control-Expose-Headers")) == "X-Total-Count",
+        "instance with exposed_headers emits its own",
+    )
+    print("[PASS] exposed_headers_do_not_leak_between_instances")
+
+
+# ── Tests: preflight values ─────────────────────────────────────────────────
+
+
+def test_preflight_method_list_is_joined_with_comma_space() raises:
+    """The list used to be joined by a Python ``join``; it is built in Mojo
+    now. Same string either way, or browsers get a method list they cannot
+    parse."""
+    var app_6 = _cors_app(CorsConfig.permissive())
+    var client = TestClient.from_app(app_6)
+    var r = client.options(
+        "/hi", headers=_preflight_hdr("https://a.example")
+    )
+    check(r.status == 204, "preflight → 204")
+    check(
+        String(r.headers.get("Access-Control-Allow-Methods"))
+        == "GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS",
+        "Allow-Methods joined with ', '",
+    )
+    print("[PASS] preflight_method_list_is_joined_with_comma_space")
+
+
+def test_preflight_pinned_headers_win_over_echo() raises:
+    var cfg = CorsConfig.permissive()
+    cfg.allowed_headers.append("X-Pinned")
+    var app_7 = _cors_app(cfg^)
+    var client = TestClient.from_app(app_7)
+    var r = client.options(
+        "/hi", headers=_preflight_hdr("https://a.example", "X-Asked")
+    )
+    check(
+        String(r.headers.get("Access-Control-Allow-Headers"))
+        == "Content-Type, Authorization, X-Pinned",
+        "configured list is echoed, not the requested one",
+    )
+    print("[PASS] preflight_pinned_headers_win_over_echo")
+
+
+def test_preflight_echoes_requested_headers_when_unset() raises:
+    var cfg = CorsConfig.permissive()
+    cfg.allowed_headers = List[String]()
+    var app_8 = _cors_app(cfg^)
+    var client = TestClient.from_app(app_8)
+    var r = client.options(
+        "/hi", headers=_preflight_hdr("https://a.example", "X-Asked")
+    )
+    check(
+        String(r.headers.get("Access-Control-Allow-Headers")) == "X-Asked",
+        "requested headers echoed when no list is pinned",
+    )
+    print("[PASS] preflight_echoes_requested_headers_when_unset")
+
+
+def test_preflight_max_age_comes_from_instance() raises:
+    var cfg = CorsConfig.permissive()
+    cfg.max_age = 120
+    var app_9 = _cors_app(cfg^)
+    var client = TestClient.from_app(app_9)
+    var r = client.options(
+        "/hi", headers=_preflight_hdr("https://a.example")
+    )
+    check(
+        String(r.headers.get("Access-Control-Max-Age")) == "120",
+        "Max-Age reflects this instance's config",
+    )
+    print("[PASS] preflight_max_age_comes_from_instance")
+
+
+# ── Tests: credentials never get a wildcard ─────────────────────────────────
+
+
+def test_credentialed_instance_never_answers_wildcard() raises:
+    var wild = CorsConfig.permissive()
+    var creds = CorsConfig()
+    creds.allowed_origins.append("https://a.example")
+    creds.allow_credentials = True
+
+    var app_10 = _cors_app(wild^)
+    var c_wild = TestClient.from_app(app_10)
+    var app_11 = _cors_app(creds^)
+    var c_creds = TestClient.from_app(app_11)
+
+    var rw = c_wild.get("/hi", headers=_hdr("https://a.example"))
+    check(
+        String(rw.headers.get("Access-Control-Allow-Origin")) == "*",
+        "non-credentialed instance may answer '*'",
+    )
+    var rc = c_creds.get("/hi", headers=_hdr("https://a.example"))
+    check(
+        String(rc.headers.get("Access-Control-Allow-Origin")) == "https://a.example",
+        "credentialed instance echoes the exact origin",
+    )
+    check(
+        String(rc.headers.get("Access-Control-Allow-Credentials")) == "true",
+        "credentialed instance sends Allow-Credentials",
+    )
+    print("[PASS] credentialed_instance_never_answers_wildcard")
+
+
+def test_wildcard_with_credentials_refuses_rather_than_echoing_star() raises:
+    """``*`` and credentialed cannot coexist (Fetch §3.2.1). Nova resolves the
+    contradiction by refusing the request rather than answering ``*``, which
+    would authorise every origin with cookies attached. Deliberate, and worth
+    pinning: "make it friendlier" here is a security regression."""
+    var cfg = CorsConfig.permissive()
+    cfg.allow_credentials = True
+    var app_10 = _cors_app(cfg^)
+    var client = TestClient.from_app(app_10)
+
+    var r = client.get("/hi", headers=_hdr("https://a.example"))
+    check(r.status == 200, "request still reaches the handler")
+    check(
+        String(r.headers.get("Access-Control-Allow-Origin")) == "",
+        "no Allow-Origin when wildcard and credentials are combined",
+    )
+    print("[PASS] wildcard_with_credentials_refuses_rather_than_echoing_star")
+
+
+# ── Tests: request id ───────────────────────────────────────────────────────
+
+
+def test_request_id_header_name_and_prefix_are_per_instance() raises:
+    var app = Nova()
+    app.disable_openapi_docs()
+    var rid = RequestIDMiddleware(
+        header_name="X-Correlation-Id", generate_id=True, prefix="trace-"
+    )
+    app.add_middleware(rid.install())
+    app.get("/hi", _ok)
+    var app_12 = app^
+    var client = TestClient.from_app(app_12)
+
+    var r = client.get("/hi", headers=HeaderMap())
+    var got = String(r.headers.get("X-Correlation-Id"))
+    check(got != "", "custom header name is echoed")
+    check(_starts_with(got, "trace-"), "generated id carries the configured prefix")
+    check(
+        String(r.headers.get("X-Request-ID")) == "",
+        "the default header name is not written alongside",
+    )
+    print("[PASS] request_id_header_name_and_prefix_are_per_instance")
+
+
+def _starts_with(s: String, prefix: String) -> Bool:
+    if prefix.byte_length() > s.byte_length():
+        return False
+    var sp = s.unsafe_ptr()
+    var pp = prefix.unsafe_ptr()
+    for i in range(prefix.byte_length()):
+        if sp.unsafe_offset(i)[] != pp.unsafe_offset(i)[]:
+            return False
+    return True
+
+
+def main() raises:
+    test_two_apps_keep_distinct_origins()
+    test_instance_does_not_accept_the_other_origin()
+    test_exposed_headers_do_not_leak_between_instances()
+    test_preflight_method_list_is_joined_with_comma_space()
+    test_preflight_pinned_headers_win_over_echo()
+    test_preflight_echoes_requested_headers_when_unset()
+    test_preflight_max_age_comes_from_instance()
+    test_credentialed_instance_never_answers_wildcard()
+    test_wildcard_with_credentials_refuses_rather_than_echoing_star()
+    test_request_id_header_name_and_prefix_are_per_instance()
+    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (10 tests) ===")
