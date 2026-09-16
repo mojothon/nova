@@ -15,6 +15,12 @@ produces a 20-byte stream, which turns an honest 204 into a lying one.
 These run through ``TestClient``: the question is what the middleware does to
 a ``Response``, and that is decided before any socket is involved. What the
 wire does with the result belongs to ``test_static_range_wire.mojo``.
+
+One case is about *which* configuration a running middleware reads. Every
+middleware used to stash its config in a single ``sys`` slot named after its
+own type, so a second instance silently retuned the first — last install wins,
+process-wide. ``case_two_apps_keep_their_own_config`` pins that down: two
+apps in one process, two thresholds, each answer its own.
 """
 
 from std.collections import List
@@ -146,6 +152,41 @@ def case_leaves_bodyless_statuses_alone_at_zero_threshold() raises:
     check(len(e.body) == 0, "and carries no payload at all")
 
 
+def case_two_apps_keep_their_own_config() raises:
+    """Two apps in one process: the later install must not retune the earlier.
+
+    The config used to live in a single ``sys`` slot, so this was last-wins —
+    whichever app installed last decided how *both* of them compressed.
+    """
+    var loose = Nova()
+    loose.get("/big", _repeat_route)
+    loose.add_middleware(_install(32, False))
+
+    var strict = Nova()
+    strict.get("/big", _repeat_route)
+    strict.add_middleware(_install(8192, False))
+
+    var a = TestClient.from_app(loose)
+    var b = TestClient.from_app(strict)
+
+    var ra = a.get("/big", _h("Accept-Encoding", "gzip"))
+    check(
+        String(ra.headers.get("Content-Encoding")) == "gzip",
+        "the first app keeps its own threshold",
+    )
+    var rb = b.get("/big", _h("Accept-Encoding", "gzip"))
+    check(
+        String(rb.headers.get("Content-Encoding")) == "",
+        "the second app's higher threshold still applies",
+    )
+    # Ask the first app again — the answer must not depend on request order.
+    var ra2 = a.get("/big", _h("Accept-Encoding", "gzip"))
+    check(
+        String(ra2.headers.get("Content-Encoding")) == "gzip",
+        "and it still holds after the other app served a request",
+    )
+
+
 # ── Routes ───────────────────────────────────────────────────────
 
 
@@ -234,4 +275,5 @@ def main() raises:
     case_leaves_a_206_alone()
     case_leaves_a_206_without_its_header_alone()
     case_leaves_bodyless_statuses_alone_at_zero_threshold()
-    print("=== compression middleware: 6 cases passed ===")
+    case_two_apps_keep_their_own_config()
+    print("=== compression middleware: 7 cases passed ===")

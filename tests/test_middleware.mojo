@@ -105,6 +105,70 @@ def _mw_let_exception_pass(var req: NovaRequest, pipeline: Pipeline) raises -> R
     return pipeline.next(req^)
 
 
+def _mw_outer_keeps_key(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Read my own config key on the way in, stamp it on the way out."""
+    var mine = pipeline.current_config_key()
+    var resp = pipeline.next(req^)
+    resp.headers.set("X-Outer-Key", mine)
+    return resp^
+
+
+def _mw_inner_keeps_key(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Same, one layer in — the two must not answer for each other."""
+    var mine = pipeline.current_config_key()
+    var resp = pipeline.next(req^)
+    resp.headers.set("X-Inner-Key", mine)
+    return resp^
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Test: the pipeline reports *which* middleware is running
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def test_pipeline_reports_each_middleware_key() raises:
+    """Each middleware reads its own config key, not the last one installed.
+
+    Config used to ride in a single per-type ``sys`` slot, so a second
+    instance of the same middleware retuned the first. Keys now travel with
+    the handler and the pipeline says whose body is running.
+    """
+    var mw_list = List[MiddlewareHandler]()
+    mw_list.append(MiddlewareHandler(_mw_outer_keeps_key, "outer_cfg"))
+    mw_list.append(MiddlewareHandler(_mw_inner_keeps_key, "inner_cfg"))
+    var pipeline = Pipeline(mw_list^, _core_ok)
+
+    var flare_req = Request(method="GET", url="/test")
+    var params = Dict[String, String]()
+    var nova_req = NovaRequest(flare_req, params^)
+    var resp = pipeline.next(nova_req^)
+
+    assert_true(
+        String(resp.headers.get("X-Outer-Key")) == "outer_cfg",
+        "outer reads its own key, got '"
+        + String(resp.headers.get("X-Outer-Key")) + "'",
+    )
+    assert_true(
+        String(resp.headers.get("X-Inner-Key")) == "inner_cfg",
+        "inner reads its own key, got '"
+        + String(resp.headers.get("X-Inner-Key")) + "'",
+    )
+
+    # A middleware installed without a key sees an empty one, not a neighbour's.
+    var plain = List[MiddlewareHandler]()
+    plain.append(MiddlewareHandler(_mw_inner_keeps_key))
+    var plain_pipeline = Pipeline(plain^, _core_ok)
+    var flare_req2 = Request(method="GET", url="/test")
+    var params2 = Dict[String, String]()
+    var nova_req2 = NovaRequest(flare_req2, params2^)
+    var resp2 = plain_pipeline.next(nova_req2^)
+
+    assert_true(
+        String(resp2.headers.get("X-Inner-Key")) == "",
+        "a keyless middleware sees an empty key",
+    )
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # Test 1: Noop middleware passes through to core handler
 # ═══════════════════════════════════════════════════════════════════════
@@ -280,6 +344,7 @@ def main() raises:
     tests.append("test_empty_middleware_chain")
     tests.append("test_multi_middleware")
     tests.append("test_abort_skips_inner")
+    tests.append("test_pipeline_reports_each_middleware_key")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -301,6 +366,8 @@ def main() raises:
                 test_multi_middleware()
             elif name == "test_abort_skips_inner":
                 test_abort_skips_inner()
+            elif name == "test_pipeline_reports_each_middleware_key":
+                test_pipeline_reports_each_middleware_key()
             passed += 1
             print("  PASS " + name)
         except e:
