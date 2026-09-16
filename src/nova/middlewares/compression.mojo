@@ -224,12 +224,20 @@ def _compression_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response
     if resp.headers.contains("content-encoding"):
         return resp^
 
-    # A Content-Range names bytes of the *uncompressed* representation. Gzipping
-    # the payload would leave that header pointing at bytes that no longer exist
-    # — and a 304 has no payload to compress in the first place.
+    # A Content-Range names bytes of the *uncompressed* representation: gzip
+    # the payload and that header points at bytes that no longer exist, so a
+    # client following Range semantics decodes compressed bytes as the slice
+    # it asked for. The status is checked as well as the header — a partial
+    # reply that forgot its Content-Range is still a partial reply.
     if resp.headers.contains("Content-Range"):
         return resp^
-    if resp.status == 304:
+    if resp.status == 206:
+        return resp^
+
+    # These are defined to carry no payload at all. With `min_size` set to
+    # zero the size guard above no longer stops them, and gzipping nothing
+    # produces a 20-byte stream that turns a bodyless 204 into a lying one.
+    if resp.status < 200 or resp.status == 204 or resp.status == 304:
         return resp^
 
     try:
