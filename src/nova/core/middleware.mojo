@@ -1,7 +1,8 @@
 """Nova Layer 3.5: Middleware Pipeline (Onion Model)."""
 
 from nova.http import Response
-from std.collections import List
+from nova.http.static import StaticFiles
+from std.collections import List, Optional
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from nova.core.request import NovaRequest
@@ -64,11 +65,20 @@ struct Pipeline(Movable):
     var handler: def(NovaRequest) raises thin -> Response
     var index_ptr: Pointer[Int, MutUntrackedOrigin]
     var config_keys: List[String]
+    var static: Optional[StaticFiles]
+    """When set, the onion core is a mounted static file rather than a
+    route handler: ``serve()`` runs where the handler would have, so
+    middleware still sees — and can still short-circuit before — the
+    file read. Empty for ordinary routes."""
+    var static_rel: String
+    """URL path relative to the mount prefix, paired with ``static``."""
 
     def __init__(
         out self,
         var middlewares: List[MiddlewareHandler],
         handler: def(NovaRequest) raises thin -> Response,
+        var static: Optional[StaticFiles] = Optional[StaticFiles](),
+        var static_rel: String = "",
     ):
         self.middlewares = middlewares^
         self.handler = handler
@@ -77,6 +87,8 @@ struct Pipeline(Movable):
         self.config_keys = List[String]()
         for i in range(len(self.middlewares)):
             self.config_keys.append(self.middlewares[i].config_key)
+        self.static = static^
+        self.static_rel = static_rel^
 
     def current_config_key(self) -> String:
         """The config key of the middleware whose body is running right now.
@@ -97,7 +109,15 @@ struct Pipeline(Movable):
             self.index_ptr[] = idx + 1
             # Access the f field in place — no extra MiddlewareHandler copy
             return self.middlewares[idx].f(req^, self)
-        # Middlewares exhausted — run the final handler
+        # Middlewares exhausted — run the final handler (or serve the
+        # mounted file when this request was answered by a static mount).
+        if self.static:
+            return self.static.value().serve(
+                self.static_rel,
+                req.header("If-None-Match"),
+                req.header("Range"),
+                req.method,
+            )
         return self.handler(req^)
 
     def __deinit__(deinit self):

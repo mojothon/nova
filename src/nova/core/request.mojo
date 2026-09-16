@@ -125,6 +125,9 @@ struct NovaRequest(Movable):
         self._grab_header(req, "Last-Event-ID")
         # HTTP conditional request (cache middleware 304 revalidation)
         self._grab_header(req, "If-None-Match")
+        # Byte-range request — read back by StaticFiles when a static
+        # mount is the core of the middleware onion.
+        self._grab_header(req, "Range")
         # Trusted-proxy resolution (see client_ip()); kept in the header
         # dict so middleware can read it back.
         self._grab_header(req, "X-Forwarded-For")

@@ -45,14 +45,28 @@ struct StaticMount(Copyable, Movable):
     Fields:
         prefix: URL prefix that maps to a static directory.
         handler: The static file server.
+        middleware: Whether responses from this mount travel back out
+            through the middleware chain. ``True`` (default) — the file
+            is the core of the onion, so compression / CORS / security
+            headers apply and a middleware may short-circuit before the
+            file is read. ``False`` restores the old bypass (file
+            served straight to the socket, after-hooks only) for hot
+            mounts where the per-request wrapper cost is not worth it.
     """
 
     var prefix: String
     var handler: StaticFiles
+    var middleware: Bool
 
-    def __init__(out self, var prefix: String, var handler: StaticFiles):
+    def __init__(
+        out self,
+        var prefix: String,
+        var handler: StaticFiles,
+        middleware: Bool = True,
+    ):
         self.prefix = prefix^
         self.handler = handler^
+        self.middleware = middleware
 
 
 # ── Nova application handler ─────────────────────────────────────────
@@ -144,18 +158,49 @@ struct NovaAppHandler(OffloadHandler, Movable):
                 return self._apply_after_hooks(error_resp^, 0)
 
         # 0c. Static file serving (before router match).
+        #
+        # The file is the *core of the onion*, not a short-circuit in
+        # front of it: with middleware installed the response travels
+        # back out through the chain, so compression, CORS, security
+        # headers and user middleware all apply — and a middleware can
+        # still answer (401, 304, preflight) before the file is opened.
+        # Only mounts registered with ``middleware=False`` — and apps
+        # with no middleware at all — take the old direct path.
         if len(self.static_mounts) > 0:
             for i in range(len(self.static_mounts)):
                 var sm = self.static_mounts[i].copy()
                 if url.startswith(sm.prefix):
                     var rel = String(url[byte=sm.prefix.byte_length():url.byte_length()])
+                    if not sm.middleware or len(self.middlewares) == 0:
+                        try:
+                            var sf_resp = sm.handler.serve(
+                                rel,
+                                req.headers.get("If-None-Match"),
+                                req.headers.get("Range"),
+                                method,
+                            )
+                            return self._apply_after_hooks(sf_resp^, 0)
+                        except e:
+                            var sf_msg = String(e)
+                            var sf_parsed = _parse_http_error(sf_msg)
+                            var sf_error = self._dispatch_error(
+                                method, url, sf_parsed.status_code, sf_parsed.detail,
+                            )
+                            return self._apply_after_hooks(sf_error^, 0)
+                    var sf_mw = List[MiddlewareHandler]()
+                    for j in range(len(self.middlewares)):
+                        sf_mw.append(self.middlewares[j].copy())
+                    var sf_pipeline = Pipeline(
+                        sf_mw^,
+                        _not_found_terminal,
+                        static=Optional(sm.handler),
+                        static_rel=rel,
+                    )
+                    var sf_req = NovaRequest(
+                        req, Dict[String, String](), self.trusted_proxies
+                    )
                     try:
-                        var sf_resp = sm.handler.serve(
-                            rel,
-                            req.headers.get("If-None-Match"),
-                            req.headers.get("Range"),
-                            method,
-                        )
+                        var sf_resp = sf_pipeline.next(sf_req^)
                         return self._apply_after_hooks(sf_resp^, 0)
                     except e:
                         var sf_msg = String(e)

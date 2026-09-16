@@ -345,19 +345,33 @@ struct Nova(Movable):
 
     # --- Static file mounting ---
 
-    def mount_static(mut self, prefix: String, sf: StaticFiles):
+    def mount_static(
+        mut self, prefix: String, sf: StaticFiles, middleware: Bool = True,
+    ):
         """Serve static files from a local directory under *prefix*.
 
         Every request whose URL path starts with *prefix* is served
         from :class:`StaticFiles` *before* router matching. The
         prefix is stripped from the URL before the file lookup.
 
+        Args:
+            prefix: URL prefix, e.g. ``"/static"``.
+            sf: The :class:`StaticFiles` instance that owns the directory.
+            middleware: Whether the response travels back out through
+                the middleware chain (default ``True``). The file is the
+                core of the onion rather than a side branch, so
+                compression, CORS, security headers and any custom
+                middleware apply — and one can still answer before the
+                file is read. Pass ``False`` for a hot mount where the
+                per-request wrapper cost buys nothing (the response
+                then bypasses middleware and only sees after-hooks).
+
         Example::
 
             app.mount_static("/static", StaticFiles("public/"))
         """
         var mounts = self.static_mounts.take()
-        mounts.append(StaticMount(prefix, sf))
+        mounts.append(StaticMount(prefix, sf, middleware))
         self.static_mounts = Optional(mounts^)
 
     # --- Route grouping ---
