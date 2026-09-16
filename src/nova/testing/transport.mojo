@@ -425,8 +425,8 @@ struct TransportClient(Movable):
         var wire = req.encode()
         if self.trace:
             print("-- request -->\n" + redact_wire(_clone_bytes(wire)))
-        var raw = self._exchange(wire^)
-        var resp = parse_response(raw^)
+        var raw = self._exchange(wire^, method)
+        var resp = parse_response(raw^, method)
 
         for i in range(len(self.response_hooks)):
             var run = self.response_hooks[i].f
@@ -525,11 +525,13 @@ struct TransportClient(Movable):
         s.set_send_timeout(self.timeout_ms)
         return s^
 
-    def _exchange(mut self, var wire: List[UInt8]) raises -> List[UInt8]:
+    def _exchange(
+        mut self, var wire: List[UInt8], method: String = "GET",
+    ) raises -> List[UInt8]:
         """Write request bytes and read the reply back to completion."""
         var s = self._connect()
         s.write_all(Span[UInt8, _](wire))
-        var out = read_response_bytes(s)
+        var out = read_response_bytes(s, MAX_RESPONSE_BYTES, method)
         s.close()
         return out^
 
@@ -539,13 +541,24 @@ struct TransportClient(Movable):
 # ═══════════════════════════════════════════════════════════════════
 
 
-def parse_response(var raw: List[UInt8]) raises -> WireResponse:
+def parse_response(
+    var raw: List[UInt8], method: String = "GET",
+) raises -> WireResponse:
     """Parse HTTP/1.1 reply bytes into a :class:`WireResponse`.
 
     Handles both framed bodies (``Content-Length``) and chunked ones,
     because Nova streams SSE and NDJSON through the chunked path and a
     client that only understood Content-Length would read those as
     garbage — or hang waiting for EOF.
+
+    Args:
+        raw: Reply bytes, head block plus whatever body followed.
+        method: The method this is a reply to. A reply to ``HEAD``
+            carries the headers the equivalent ``GET`` would have sent
+            — including its ``Content-Length`` — and no payload
+            (:RFC:`9110` §9.3.2), so the advertised length is read as
+            information about the resource, not as a byte count to take
+            from ``raw``.
 
     Raises:
         ``Error`` if the reply never reaches a header terminator, i.e.
@@ -594,12 +607,18 @@ def parse_response(var raw: List[UInt8]) raises -> WireResponse:
         var value = String(String(line[byte=colon + 1:]).strip())
         headers.set(name, value)
 
+    if method == "HEAD":
+        # What it claims is what the GET would have weighed; on the wire
+        # there are no bytes after the header block.
+        return WireResponse(version, status, reason, headers^, List[UInt8]())
     var body = _take_body(headers, rest^)
     return WireResponse(version, status, reason, headers^, body^)
 
 
 def read_response_bytes(
-    mut s: TcpStream, max_bytes: Int = MAX_RESPONSE_BYTES,
+    mut s: TcpStream,
+    max_bytes: Int = MAX_RESPONSE_BYTES,
+    method: String = "GET",
 ) raises -> List[UInt8]:
     """Read one reply off ``s``, stopping the instant it is complete.
 
@@ -607,7 +626,17 @@ def read_response_bytes(
     second condition is the one that makes keep-alive usable, since a
     server holding the connection open would otherwise leave the client
     blocked in ``read`` until something times out.
+
+    Args:
+        s: Open stream to read from.
+        max_bytes: Give up after this many bytes rather than growing
+            without bound on a runaway reply.
+        method: The method this is a reply to. ``HEAD`` answers end with
+            their header block however many bytes they claim
+            (:RFC:`9110` §9.3.2), so waiting for that many would only
+            burn the socket timeout.
     """
+    var no_body = method == "HEAD"
     var out = List[UInt8]()
     var buf = unsafe_alloc[UInt8](READ_CHUNK)
     while len(out) < max_bytes:
@@ -616,7 +645,7 @@ def read_response_bytes(
             break
         for i in range(n):
             out.append(buf.unsafe_offset(i)[])
-        if _reply_complete(out):
+        if _reply_complete(out, no_body):
             break
     buf.unsafe_free()
     return out^
@@ -818,11 +847,20 @@ def _parse_hex(text: String) raises -> Int:
     return value
 
 
-def _reply_complete(buf: List[UInt8]) raises -> Bool:
-    """Is there a whole response in ``buf`` already?"""
+def _reply_complete(buf: List[UInt8], no_body: Bool = False) raises -> Bool:
+    """Is there a whole response in ``buf`` already?
+
+    Args:
+        buf: Bytes read from the socket so far.
+        no_body: The reply is to a ``HEAD``, so it ends with the header
+            block no matter what ``Content-Length`` it advertises — see
+            :func:`parse_response`.
+    """
     var header_end = _find_bytes(buf, _crlfcrlf())
     if header_end < 0:
         return False
+    if no_body:
+        return True
     var transfer = String(_slice_text(buf, 0, header_end)).lower()
     if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:
         return _find_bytes_at(buf, _zero_chunk(), header_end + 4) >= 0
