@@ -1,0 +1,237 @@
+"""Compression middleware — what it compresses, and what it must not touch.
+
+``Content-Range`` names bytes of the *uncompressed* representation. Gzipping
+a 206 leaves that header pointing at bytes that are no longer on the wire, so
+a client that trusts it decodes a gzip stream as the slice it asked for. That
+is the bug this file exists to keep dead: the middleware skips a response that
+carries ``Content-Range``, and skips on the status as well — a partial reply
+that forgot its ``Content-Range`` is still a partial reply.
+
+The bodyless statuses are here for the same reason. ``1xx``/``204``/``304``
+are defined to carry no payload, and with ``min_size_bytes`` set to zero the
+size guard no longer stands between them and the encoder — gzipping nothing
+produces a 20-byte stream, which turns an honest 204 into a lying one.
+
+These run through ``TestClient``: the question is what the middleware does to
+a ``Response``, and that is decided before any socket is involved. What the
+wire does with the result belongs to ``test_static_range_wire.mojo``.
+"""
+
+from std.collections import List
+
+from nova.app import Nova
+from nova.core.middleware import MiddlewareHandler
+from nova.core.request import NovaRequest
+from nova.http import HeaderMap, Response
+from nova.middlewares import CompressionMiddleware
+from nova.testing.check import check
+from nova.testing.client import TestClient
+
+
+comptime BIG_BYTES = 4096
+comptime PART_BYTES = 200
+
+
+# ── Cases ────────────────────────────────────────────────────────
+
+
+def case_compresses_a_plain_body() raises:
+    """A big, unlabelled body is what the middleware is for."""
+    var app = Nova()
+    app.get("/big", _repeat_route)
+    app.add_middleware(_install(32, False))
+    var client = TestClient.from_app(app)
+    var r = client.get("/big", _h("Accept-Encoding", "gzip"))
+    check(r.status == 200, "a plain GET is 200, got " + String(r.status))
+    check(
+        String(r.headers.get("Content-Encoding")) == "gzip",
+        "and is announced as gzip",
+    )
+    check(len(r.body) < BIG_BYTES, "the payload really shrank")
+    check(
+        String(r.headers.get("Content-Length")) == String(len(r.body)),
+        "Content-Length was rewritten to match what is now on the wire",
+    )
+    check(
+        String(r.headers.get("Vary")).find("Accept-Encoding") >= 0,
+        "and caches are told the answer depends on the request",
+    )
+
+
+def case_leaves_small_bodies_alone() raises:
+    """Below the floor, compressing costs more than it saves."""
+    var app = Nova()
+    app.get("/small", _small_route)
+    app.add_middleware(_install(1024, False))
+    var client = TestClient.from_app(app)
+    var r = client.get("/small", _h("Accept-Encoding", "gzip"))
+    check(
+        String(r.headers.get("Content-Encoding")) == "",
+        "a body under the floor is not encoded",
+    )
+    check(len(r.body) == 10, "and arrives byte for byte")
+
+
+def case_leaves_an_already_encoded_body_alone() raises:
+    """A second pass would hand the client a stream it cannot decode."""
+    var app = Nova()
+    app.get("/pre", _precompressed_route)
+    app.add_middleware(_install(32, False))
+    var client = TestClient.from_app(app)
+    var r = client.get("/pre", _h("Accept-Encoding", "gzip"))
+    check(
+        String(r.headers.get("Content-Encoding")) == "gzip",
+        "the declared encoding is left as it was",
+    )
+    check(len(r.body) == BIG_BYTES, "and the body is not compressed twice")
+
+
+def case_leaves_a_206_alone() raises:
+    """``Content-Range`` describes the uncompressed bytes; so must the body."""
+    var app = Nova()
+    app.get("/part", _partial_route)
+    app.add_middleware(_install(32, False))
+    var client = TestClient.from_app(app)
+    var r = client.get("/part", _h("Accept-Encoding", "gzip"))
+    check(r.status == 206, "the route answers 206, got " + String(r.status))
+    check(
+        String(r.headers.get("Content-Encoding")) == "",
+        "but is not encoded: the range names uncompressed bytes",
+    )
+    check(
+        String(r.headers.get("Content-Range")) == "bytes 0-199/" + String(PART_BYTES),
+        "and Content-Range still describes what it did before",
+    )
+    check(len(r.body) == PART_BYTES, "the body is still the representation asked for")
+
+
+def case_leaves_a_206_without_its_header_alone() raises:
+    """A partial reply is a partial reply even when it forgets to say so."""
+    var app = Nova()
+    app.get("/bare", _bare_206_route)
+    app.add_middleware(_install(32, False))
+    var client = TestClient.from_app(app)
+    var r = client.get("/bare", _h("Accept-Encoding", "gzip"))
+    check(r.status == 206, "the route answers 206, got " + String(r.status))
+    check(
+        String(r.headers.get("Content-Encoding")) == "",
+        "the status alone is enough to keep compression off",
+    )
+    check(len(r.body) == PART_BYTES, "nothing was re-encoded")
+
+
+def case_leaves_bodyless_statuses_alone_at_zero_threshold() raises:
+    """304 and 204 carry nothing — not even an empty gzip stream."""
+    var app = Nova()
+    app.get("/revalidated", _not_modified_route)
+    app.get("/empty", _no_content_route)
+    # The floor is zero, so size no longer protects these: only the status does.
+    app.add_middleware(_install(0, False))
+    var client = TestClient.from_app(app)
+
+    var n = client.get("/revalidated", _h("Accept-Encoding", "gzip"))
+    check(n.status == 304, "a revalidation hit is 304, got " + String(n.status))
+    check(
+        String(n.headers.get("Content-Encoding")) == "",
+        "a 304 is not encoded",
+    )
+    check(len(n.body) == 0, "and carries no payload at all")
+
+    var e = client.get("/empty", _h("Accept-Encoding", "gzip"))
+    check(e.status == 204, "an empty answer is 204, got " + String(e.status))
+    check(
+        String(e.headers.get("Content-Encoding")) == "",
+        "a 204 is not encoded",
+    )
+    check(len(e.body) == 0, "and carries no payload at all")
+
+
+# ── Routes ───────────────────────────────────────────────────────
+
+
+def _repeat_route(req: NovaRequest) raises -> Response:
+    """A highly compressible body over the floor."""
+    return _repeat(BIG_BYTES)
+
+
+def _small_route(req: NovaRequest) raises -> Response:
+    """Ten bytes, well under any sane floor."""
+    return _repeat(10)
+
+
+def _precompressed_route(req: NovaRequest) raises -> Response:
+    """A body that already declares an encoding."""
+    var resp = _repeat(BIG_BYTES)
+    resp.headers.set("Content-Encoding", "gzip")
+    return resp^
+
+
+def _partial_route(req: NovaRequest) raises -> Response:
+    """A hand-written 206 whose ``Content-Range`` means what it says."""
+    var resp = _repeat(PART_BYTES)
+    resp.status = 206
+    resp.reason = String("Partial Content")
+    resp.headers.set("Content-Range", "bytes 0-199/" + String(PART_BYTES))
+    return resp^
+
+
+def _bare_206_route(req: NovaRequest) raises -> Response:
+    """A 206 that never got around to labelling its range."""
+    var resp = _repeat(PART_BYTES)
+    resp.status = 206
+    resp.reason = String("Partial Content")
+    return resp^
+
+
+def _not_modified_route(req: NovaRequest) raises -> Response:
+    """A revalidation hit: a status and a validator, nothing else."""
+    var resp = Response(status=304, reason="Not Modified")
+    resp.headers.set("ETag", String("\"abc\""))
+    return resp^
+
+
+def _no_content_route(req: NovaRequest) raises -> Response:
+    """204 — defined to have no payload."""
+    return Response(status=204, reason="No Content")
+
+
+# ── Small helpers ────────────────────────────────────────────────
+
+
+def _repeat(n: Int) raises -> Response:
+    """A repeating ASCII body ``n`` bytes long."""
+    var resp = Response(status=200, reason="OK")
+    var body = List[UInt8]()
+    for i in range(n):
+        body.append(UInt8(97 + (i % 26)))
+    resp.body = body^
+    return resp^
+
+
+def _install(min_size: Int, brotli: Bool) raises -> MiddlewareHandler:
+    """A compression middleware with an unambiguous encoding to pick.
+
+    Brotli is off so that ``Content-Encoding`` can only ever be ``gzip``.
+    """
+    var comp = CompressionMiddleware(min_size, 6, 5, brotli, True)
+    return comp.install()
+
+
+def _h(name: String, value: String) raises -> HeaderMap:
+    """A one-header request map."""
+    var h = HeaderMap()
+    h.set(name, value)
+    return h^
+
+
+# ── Runner ───────────────────────────────────────────────────────
+
+
+def main() raises:
+    case_compresses_a_plain_body()
+    case_leaves_small_bodies_alone()
+    case_leaves_an_already_encoded_body_alone()
+    case_leaves_a_206_alone()
+    case_leaves_a_206_without_its_header_alone()
+    case_leaves_bodyless_statuses_alone_at_zero_threshold()
+    print("=== compression middleware: 6 cases passed ===")

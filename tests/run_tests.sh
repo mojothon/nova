@@ -1828,6 +1828,13 @@ echo "--- 89. Range/HEAD framing on the wire ---"
 unit_run test_static_range_wire.mojo "Static ranges, 304/416 and HEAD as the wire sees them" /tmp/nova_static_range_wire.log
 
 # ---------------------------------------------------------------------------
+# 90. Compression middleware (what it must not touch)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 90. Compression middleware (206/304/204 pass through) ---"
+unit_run test_compression.mojo "Compression middleware leaves partial and bodyless answers alone" /tmp/nova_compression.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
