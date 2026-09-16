@@ -34,7 +34,7 @@ pixi run mojo build -I src src/main.mojo -o nova
 
 ## 测试
 
-全量测试（`tests/run_tests.sh`，57 个 section，含单元 / 集成 / 性能回归）：
+全量测试（`tests/run_tests.sh`，95 个 section，含单元 / 集成 / 性能回归）：
 
 ```bash
 pixi run test
@@ -57,6 +57,10 @@ CI 门禁（`.github/workflows/ci.yml`）：
 新增行为必须先写失败测试（test-driven）：在 `tests/` 增加测试，再实现。依赖外部服务（PostgreSQL/asyncpg、OpenAI/Anthropic mock、PG 实例等）的测试应优雅跳过并退出 0，保证无外部环境时 CI 保持绿色（参考 `tests/test_async_orm.mojo` 的 SKIP 模式）。
 
 生成 JSON 文档 / 手拼 JSON 字符串的模块（OpenAPI、JWT、MCP 帧、LLM payload、错误响应体等）必须用真实 JSON 解析断言结构与取值（`from json import loads` 后校验键、值、嵌套层级），不能只做子串匹配——子串断言无法发现未闭合对象、错层嵌套、缺少转义或 claim 注入（参考 `tests/test_openapi.mojo`、`tests/test_jwt.mojo` 的解析式断言）。
+
+**关于报文（bytes on the wire）的断言必须落在套接字层**，不能落在 `TransportClient` 层。`TransportClient` 只按响应自己声明的长度读车身：`206` 声明 5 却发了 10，它照样读到 5 并判定正确（多余字节此后更没有什么机制能发现——而它们会造成 keep-alive 流水线错位）；`Content-Length: 0` 的响应（`416`、`204`，以及它对 HEAD 的读法）更是让 `len(body) == 0` 变成**构造出来就空**的永远绿的断言——服务端多发几个字节它一样通过。凡是「某响应带了什么 / 没带什么 / 声明长度与实际是否一致」这类判断，要自己上手 `TcpStream` 数字节：**头块 + 声明的 N 个字节，一个不多一个不少**，外加一次短超时复读确认没有后续报文段。参考 `tests/test_static_range_wire.mojo` 的 `_check_reply_is_exactly_its_declared_bytes`（裸 socket 读要把超时折成「对端沉默」再交给断言，否则失败只是一个什么都不说的 `Timeout` 回溯，而不是「实际收到了哪几个字节」）。
+
+补这类防回归断言**必须做变异验证**：先行政坏实现（让它真的多发字节 / 真的丢读），确认新断言变红、且旧断言在同一变异下绿着——否则无从证明新断言不是另一条永远绿的摆设。
 
 ## 编码规范
 
