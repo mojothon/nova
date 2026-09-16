@@ -103,7 +103,11 @@ GET /static/app.js                → 304（请求带 If-None-Match: *）
 `HEAD /static/x` 与 `GET` 给出**相同的响应头**，但**不发送 payload**（RFC 9110 §9.3.2）——`Content-Length` 是 GET 本该声明的那个长度，不是 0。`Range` 与 `If-None-Match` 照常参与判定，所以 `HEAD` 也可能得到 `206`（此时 `Content-Length` 是切片长度）或 `304`，只是都不带 body。
 
 !!! note "为什么 body 一定不发"
-    HEAD 带 payload 会让 keep-alive 连接错帧：多出来的字节会被客户端当成下一个响应的开头。所以 `StaticFiles` 先按 GET 构造完整响应，再丢掉 body 并重新声明 `Content-Length`。后者要生效依赖 flare ≥ 0.2.0 build 3——无载荷的响应采用 handler 声明的长度，而不是按（空）body 重新算成 0。
+    HEAD 带 payload 会让 keep-alive 连接错帧：多出来的字节会被客户端当成下一个响应的开头——HTTP/1.1 没有逐响应分隔符，一旦错位，这条连接上后面每一个响应都跟着错位。
+
+    这不是推理，是实测：`tests/test_static_range_wire.mojo` 在**同一条 socket** 上背靠背发 `HEAD` 与 `GET`，再按字节偏移断言第二份响应的状态行紧贴第一份的头块；另用裸 socket 确认头块之后**一个字节都没有**。把丢 body 的逻辑改回去重跑，断言打印的就是 `0123456789HTTP/1.1 200 OK`——泄漏的十个字节正好趴在下一个状态行前面。（`TransportClient` 看不见这一幕：它对 HEAD 的读法本来就是停在头块，因此「服务端多发字节」与「没多发」在它眼里一模一样。）
+
+    所以 `StaticFiles` 先按 GET 构造完整响应，再丢掉 body 并重新声明 `Content-Length`。后者要生效依赖 flare ≥ 0.2.0 build 3——无载荷的响应采用 handler 声明的长度，而不是按（空）body 重新算成 0。
 
 ## 多目录挂载
 

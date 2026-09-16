@@ -257,16 +257,21 @@ struct TransportClient(Movable):
     Construct with :meth:`from_app` (owns a forked server for you) or
     directly from a host/port pair to drive an already-running one.
 
-    Every exchange is a fresh connection unless ``keep_alive`` is set.
-    ``timeout_ms`` is applied to connect, reads and writes so a broken
-    server can never hang a suite.
+    Every exchange opens its own connection. ``keep_alive`` does not change
+    that: it withholds ``Connection: close`` so the *server* keeps its end
+    open, which is what makes server-side keep-alive framing observable at
+    all. Reading two replies off one socket is a job for a hand-rolled
+    ``TcpStream`` — see ``tests/test_transport_client.mojo`` and
+    ``tests/test_static_range_wire.mojo``.
 
     Fields:
         host: Peer host.
         port: Peer port.
         timeout_ms: Socket budget per operation.
         trace: Print each exchange, redacted, when true.
-        keep_alive: Reuse one connection instead of closing per request.
+        keep_alive: Withhold ``Connection: close``, asking the server to hold
+            the connection open after its reply. The next request still gets
+            a fresh socket.
         server_pid: Child PID when this client owns the server, else 0.
         request_hooks: Pre-flight hooks, in registration order.
         response_hooks: Post-flight hooks, in registration order.
@@ -333,7 +338,9 @@ struct TransportClient(Movable):
             base_port: First port to try; the first free one wins.
             timeout_ms: Socket budget for every client operation.
             trace: Print redacted wire transcripts.
-            keep_alive: Reuse one connection for all requests.
+            keep_alive: Ask the server not to close the connection after each
+                reply (no ``Connection: close`` on the wire). The client's own
+                sockets are per-request either way.
             idle_timeout_ms: Reactor idle timer. Nova's production value
                 by default; pass something small (e.g. 150) to test the
                 timeout path itself.

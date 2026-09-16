@@ -69,7 +69,7 @@
 
 - **`CompressionMiddleware` 会把自带的 `206` 响应压坏**：中间件此前只看「是否已有 `Content-Encoding`」与「body 是否小于 `min_size_bytes`」，既不看状态码也不看 `Content-Range`。实测一条返回 `Content-Range: bytes 0-199/4096` 的 206 路由，在 `Accept-Encoding: gzip` 下被压成 49 字节 gzip 流，而 `Content-Range` 仍描述**未压缩**表示的字节区间——客户端按该区间取到的是压缩字节，不是它要的那一段。现在含 `Content-Range` 的响应与 `304` 一律跳过压缩（`Content-Range` 描述的是未压缩表示，`304` 本来就没有 payload 可压）。跳过条件从「只有 `Content-Range`」再加一层状态码：`206` 无条件跳过（漏了 `Content-Range` 的 206 仍是部分响应），`1xx` / `204` / `304` 同样跳过——把 `min_size_bytes` 设成 `0` 之后大小这道闸就不再拦它们，而压缩空 body 会产出 20 字节的 gzip 流，把一句诚实的 `204` 变成带载荷的谎话。
 
-- **静态挂载的 `HEAD` 会连 body 一起发回**：RFC 9110 §9.3.2 要求 HEAD 与 GET 给出相同的头、但不带 payload；此前 `StaticFiles` 完全不知道请求方法，HEAD 与 GET 返回同一份字节——在 keep-alive 连接上，多出的 payload 会被客户端当成下一个响应的开头，整条连接就此错帧。`serve()` 新增 `method` 参数（默认 `"GET"`，旧调用点不受影响），`NovaAppHandler` 传入真实方法，`HEAD` 时只丢 body、保留 `ETag` / `Accept-Ranges` / `Content-Length` 等头。长度头也随之正确：`StaticFiles` 在丢掉 body 之后重新声明 `Content-Length`，并依赖 flare ≥ 0.2.0 build 3（无载荷的响应采用 handler 声明的长度，不再一律按 body 长度成帧），因此 HEAD 现在回的是 GET 本该声明的长度（此前是 `0`）。
+- **静态挂载的 `HEAD` 会连 body 一起发回**：RFC 9110 §9.3.2 要求 HEAD 与 GET 给出相同的头、但不带 payload；此前 `StaticFiles` 完全不知道请求方法，HEAD 与 GET 返回同一份字节——在 keep-alive 连接上，多出的 payload 会被客户端当成下一个响应的开头，整条连接就此错帧。`serve()` 新增 `method` 参数（默认 `"GET"`，旧调用点不受影响），`NovaAppHandler` 传入真实方法，`HEAD` 时只丢 body、保留 `ETag` / `Accept-Ranges` / `Content-Length` 等头。长度头也随之正确：`StaticFiles` 在丢掉 body 之后重新声明 `Content-Length`，并依赖 flare ≥ 0.2.0 build 3（无载荷的响应采用 handler 声明的长度，不再一律按 body 长度成帧），因此 HEAD 现在回的是 GET 本该声明的长度（此前是 `0`）。「keep-alive 上会错帧」这句当写作时只是推理，现已实测并写成探针（见 Tests 里的 3 例）。
 
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
 
@@ -81,7 +81,13 @@
 
 - **`tests/test_middleware.mojo` 追加 1 例**（共 9 例）：在 pipeline 层直接钉住新机制——外层/内层两个中间件各自把 `pipeline.current_config_key()` 盖到响应头上，断言是 `"outer_cfg"` / `"inner_cfg"` 而非同一个；外加一条「无 key 的中间件读到空串，而不是邻居的」。机制本身不该只靠某个中间件的端到端行为来守。
 
-- **`tests/test_static_range_wire.mojo`（7 例，`pixi run test-static-range-wire`，`tests/run_tests.sh` 第 89 项）**：把范围 / 再验证 / HEAD 的断言从 `TestClient` 下移到**套接字**。`TestClient` 的接缝在 handler 内部，看到的是框架构造出的 `Response`，不是客户端真正收到的字节——报文分帧这类错误它一行都测不到。覆盖：`206` 只带切片且 `Content-Length` 与实际载荷一致、`416` 与 `304` 不带任何 payload、`HEAD` 不发送载荷且长度等于 GET 的（ranged HEAD 则等于切片的）、压缩不得触碰带 `Content-Range` 的响应；并保留一条对照断言（普通 200 仍会被 gzip），防止「不压缩部分响应」退化成「干脆不压缩了」。
+- **`tests/test_static_range_wire.mojo`（10 例，`pixi run test-static-range-wire`，`tests/run_tests.sh` 第 89 项）**：把范围 / 再验证 / HEAD 的断言从 `TestClient` 下移到**套接字**。`TestClient` 的接缝在 handler 内部，看到的是框架构造出的 `Response`，不是客户端真正收到的字节——报文分帧这类错误它一行都测不到。覆盖：`206` 只带切片且 `Content-Length` 与实际载荷一致、`416` 与 `304` 不带任何 payload、`HEAD` 不发送载荷且长度等于 GET 的（ranged HEAD 则等于切片的）、压缩不得触碰带 `Content-Range` 的响应；并保留一条对照断言（普通 200 仍会被 gzip），防止「不压缩部分响应」退化成「干脆不压缩了」。
+
+- **HEAD 不再带 payload 这件事，此前没有任何断言真正验过**（本次追加 3 例，共 10 例）。原有用例断的是 `len(head.body) == 0`，而那个 body 是**构造出来就空**的：`TransportClient` 对 HEAD 的读法就是停在头块，所以「服务端只在头块处收尾」与「服务端多发了十个字节」在它眼里完全一样——一条永远绿的断言。新探针改用裸 `TcpStream`（并把超时折成「对端沉默」，让失败打印出实际收到的字节，而不是抛一个什么都没说的 `Timeout`）：① **同一段**内头块之后一个字节都不许有，② 头块之后 300ms 内**不许再来**任何字节（防payload 落在后续报文段里），③ 在同一条 socket 上背靠背发 `HEAD` + `GET`，按字节偏移断言第二份响应的状态行紧贴第一份头块、且其 body 还是文件自己的。第 ③ 例就是 issue 里说「尚未证实」的那件事。另加一例把 HEAD 放进中间件洋葱（静态挂载进链后，方法要经 `NovaRequest` → `Pipeline.next` 才到达 `StaticFiles`，这一跳丢了方法会静默退回「HEAD 带 body」，而进程内测试同样看不见），并断言中间件盖的头确实出现在那一次回包的原始头块里。
+
+  三例都做过变异验证。把 `_head_is_headers_only` 的调用点改回直接返回 `_serve_file(...)`（即泄漏重现）：例 ① 立即失败，`plain mount: 10 payload byte(s) arrived behind the header block`；单独跑例 ③ 时，失败信息是 `the second reply begins where the first ended; a leaked body would stand in front of it, got: 0123456789HTTP/1.1 200 OK`——泄漏的十个字节正好压在下一个状态行前面，而排在它前面的旧用例（客户端级断言）在同一变异下静默通过。
+
+- **`TransportClient.keep_alive` 的文档描述了一个不存在的功能**：字段文档写「复用一条连接」，类文档写「每请求一条新连接**除非**设了 `keep_alive`」，而 `_exchange()` 无论怎么设都 `connect()` 后 `close()`——这个开关实际只决定要不要发 `Connection: close`（即让**服务端**别关，这正是观察服务端 keep-alive 分帧所必需的）。文档已改成实话，并指明要读同一条 socket 上的两份回复得自己 `TcpStream` 上手（本文件的 HEAD 探针就是这么做的）。没实现连接复用：那需要「对端关了要重连」的补偿路径，而当前没有任何调用方需要它。
 
 ## [1.0.0] - 2026-09-07 — 首个稳定版本：0.x 阶段收口 + API 冻结（Mojo 生态首个成熟服务端 Web 框架稳定版）
 
