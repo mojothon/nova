@@ -69,19 +69,14 @@ struct RequestIDMiddleware(Movable, Copyable):
         var key = "requestid_" + String(_next_id())
         _mw_config_store(key, config)
 
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_requestid_key = PythonObject(key)
-
-        return MiddlewareHandler(_requestid_fn)
+        return MiddlewareHandler(_requestid_fn, key)
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _requestid_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Read/generate request ID and echo it on the response."""
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_requestid_key)
-    )
+    var config = _mw_config_get(pipeline.current_config_key())
     var header_name = String(config["header_name"])
     var generate_id = _py_bool_from_obj(config["generate_id"])
     var prefix = String(config["prefix"])

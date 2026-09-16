@@ -84,10 +84,7 @@ struct CompressionMiddleware(Movable, Copyable):
         var key = "compression_" + String(_next_id())
         _mw_config_store(key, config)
 
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_compression_key = PythonObject(key)
-
-        return MiddlewareHandler(_compression_fn)
+        return MiddlewareHandler(_compression_fn, key)
 
 
 # ── Accept-Encoding negotiation ──────────────────────────────────────────────
@@ -201,10 +198,13 @@ def _parse_q_value(src: Pointer[UInt8, _], start: Int, end: Int) -> Int:
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _compression_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    """Compress the response body based on Accept-Encoding."""
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_compression_key)
-    )
+    """Compress the response body based on Accept-Encoding.
+
+    Reads its config from the key the pipeline reports for the middleware now
+    running, so two ``CompressionMiddleware`` instances in one process each
+    keep their own thresholds.
+    """
+    var config = _mw_config_get(pipeline.current_config_key())
     var min_size = Int(py=Python.int(config["min_size_bytes"]))
     var gzip_level = Int(py=Python.int(config["gzip_level"]))
     var brotli_q = Int(py=Python.int(config["brotli_quality"]))

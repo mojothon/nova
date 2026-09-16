@@ -65,19 +65,14 @@ struct RecoveryMiddleware(Movable, Copyable):
         var key = "recovery_" + String(_next_id())
         _mw_config_store(key, config)
 
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_recovery_key = PythonObject(key)
-
-        return MiddlewareHandler(_recovery_fn)
+        return MiddlewareHandler(_recovery_fn, key)
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _recovery_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Catch exceptions and return 500 JSON."""
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_recovery_key)
-    )
+    var config = _mw_config_get(pipeline.current_config_key())
     var include_detail = _py_bool_from_obj(config["include_detail"])
     var log_to_stderr = _py_bool_from_obj(config["log_to_stderr"])
 

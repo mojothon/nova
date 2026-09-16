@@ -175,9 +175,7 @@ def session_id(req: NovaRequest) raises -> String:
 
 def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Load the signed session cookie, run the pipeline, then write back."""
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_session_key)
-    )
+    var config = _mw_config_get(pipeline.current_config_key())
     var cookie_name = String(config["cookie_name"])
     var secret = String(config["secret"])
     var max_age = Int(py=Python.int(config["max_age"]))
@@ -317,9 +315,7 @@ struct SessionMiddleware(Copyable, Movable):
         _ = _set(config, PythonObject("redis"), PythonObject(self.redis))
         var key = "session_" + String(_next_id())
         _mw_config_store(key, config)
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_session_key = PythonObject(key)
-        return MiddlewareHandler(_session_fn)
+        return MiddlewareHandler(_session_fn, key)
 
 
 def mount_session(

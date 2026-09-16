@@ -133,10 +133,7 @@ struct RateLimitMiddleware(Movable, Copyable):
         var key = "ratelimit_" + String(_next_id())
         _mw_config_store(key, config)
 
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_ratelimit_key = PythonObject(key)
-
-        return MiddlewareHandler(_ratelimit_fn)
+        return MiddlewareHandler(_ratelimit_fn, key)
 
 
 # ── Middleware function ──────────────────────────────────────────────────────
@@ -148,9 +145,7 @@ def _ratelimit_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     ``burst`` and < 1 second has elapsed since the last reset,
     returns 429. Otherwise, resets the counter and allows the request.
     """
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_ratelimit_key)
-    )
+    var config = _mw_config_get(pipeline.current_config_key())
     var burst = Int(py=Python.int(config["burst"]))
     var status_code = Int(py=Python.int(config["status_code"]))
     var message = String(config["message"])

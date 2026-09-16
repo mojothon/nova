@@ -140,8 +140,8 @@ def _config_to_py(config: CorsConfig) raises -> PythonObject:
 # ── Middleware function ──────────────────────────────────────────────────────
 
 def _cors_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    """CORS middleware function — reads config from ``sys._nova_mw_cors_<id>``."""
-    var config = _mw_config_get("cors")
+    """CORS middleware function — reads its own instance's config."""
+    var config = _mw_config_get(pipeline.current_config_key())
 
     var origin = req.header("Origin")
 
@@ -296,5 +296,6 @@ struct CORSMiddleware(Movable, Copyable):
         Must be called once per middleware instance, before the server
         starts accepting requests.
         """
-        _mw_config_store("cors", _config_to_py(self.config))
-        return MiddlewareHandler(_cors_fn)
+        var key = "cors_" + String(_next_id())
+        _mw_config_store(key, _config_to_py(self.config))
+        return MiddlewareHandler(_cors_fn, key)

@@ -8,6 +8,22 @@ reads the config from this dict at request time.
 Each middleware struct generates a unique key (e.g. ``"cors_0"``,
 ``"logger_1"``) via a monotonic counter stored in
 ``sys._nova_mw_counter``.
+
+**The key travels with the handler, never in its own ``sys`` slot.** Store
+it under ``install()`` and hand it to ``MiddlewareHandler``::
+
+    return MiddlewareHandler(_my_fn, key)
+
+then read it back from the pipeline, which knows which middleware is running::
+
+    var config = _mw_config_get(pipeline.current_config_key())
+
+Writing the key into a per-type slot (``sys._nova_mw_my_key = key``) is
+what broke before: a second instance of the same middleware overwrote the
+first, so the last install decided the behaviour of every earlier one —
+process-wide, with no error and no test that could see it from inside one
+app. ``current_config_key()`` must be read on the way *in*, before calling
+``pipeline.next()``; the pipeline tracks a cursor, not a call stack.
 """
 
 from std.python import Python, PythonObject

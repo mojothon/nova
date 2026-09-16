@@ -77,17 +77,12 @@ struct ProblemDetailsMiddleware(Movable, Copyable):
         var key = "problem_" + String(_next_id())
         _mw_config_store(key, config)
 
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_problem_key = PythonObject(key)
-
-        return MiddlewareHandler(_problem_fn)
+        return MiddlewareHandler(_problem_fn, key)
 
 
 def _problem_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Rewrite error responses into problem documents."""
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_problem_key)
-    )
+    var config = _mw_config_get(pipeline.current_config_key())
     var include_instance = _py_bool_from_obj(config["include_instance"])
     var url = req.url
 

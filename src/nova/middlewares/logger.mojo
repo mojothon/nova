@@ -67,11 +67,7 @@ struct LoggerMiddleware(Movable, Copyable):
         var key = "logger_" + String(_next_id())
         _mw_config_store(key, config)
 
-        # Bind key into the function via a second sys attr
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_logger_key = PythonObject(key)
-
-        return MiddlewareHandler(_logger_fn)
+        return MiddlewareHandler(_logger_fn, key)
 
     @staticmethod
     def development() -> LoggerMiddleware:
@@ -83,9 +79,7 @@ struct LoggerMiddleware(Movable, Copyable):
 
 def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Log method, url, status, and latency around the inner handler."""
-    var config = _mw_config_get(
-        String(Python.import_module("sys")._nova_mw_logger_key)
-    )
+    var config = _mw_config_get(pipeline.current_config_key())
     var prefix = String(config["prefix"])
     var log_level = Int(py=Python.int(config["log_level"]))
 

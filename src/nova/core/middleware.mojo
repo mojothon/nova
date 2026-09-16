@@ -22,15 +22,25 @@ from nova.core.request import NovaRequest
 #
 # Must use ``raises thin`` (a concrete function-pointer type); bare
 # ``raises`` (trait) is not allowed.
+#
+# ``config_key`` is the middleware's own handle into ``sys._nova_mw_configs``.
+# A MiddlewareHandler is a bare function pointer with nowhere to hang state,
+# so the key has to travel beside it and the pipeline has to say which handler
+# is currently running — otherwise every instance of a middleware type has to
+# agree on one process-wide slot, and the last install silently retunes the
+# earlier ones. Empty means "this middleware carries no config".
 struct MiddlewareHandler(Movable, Copyable):
     var f: def(var NovaRequest, Pipeline) raises thin -> Response
+    var config_key: String
 
     @always_inline
     def __init__(
         out self,
         f: def(var NovaRequest, Pipeline) raises thin -> Response,
+        config_key: String = "",
     ):
         self.f = f
+        self.config_key = config_key
 
 
 # ── Pipeline ───────────────────────────────────────────────────────────────
@@ -46,11 +56,14 @@ struct Pipeline(Movable):
     ``index_ptr`` is a heap-allocated ``Int``: ``def`` cannot take a
     mutable borrow of a non-``self`` parameter, so the mutable index
     lives behind a ``Pointer`` — dereferencing it lets a read-borrowed
-    ``Pipeline`` advance safely.
+    ``Pipeline`` advance safely. ``config_keys`` mirrors ``middlewares``
+    position by position, which is what lets ``current_config_key()``
+    answer "whose config am I running under?".
     """
     var middlewares: List[MiddlewareHandler]
     var handler: def(NovaRequest) raises thin -> Response
     var index_ptr: Pointer[Int, MutUntrackedOrigin]
+    var config_keys: List[String]
 
     def __init__(
         out self,
@@ -61,6 +74,21 @@ struct Pipeline(Movable):
         self.handler = handler
         self.index_ptr = unsafe_alloc[Int](1)
         self.index_ptr[] = 0
+        self.config_keys = List[String]()
+        for i in range(len(self.middlewares)):
+            self.config_keys.append(self.middlewares[i].config_key)
+
+    def current_config_key(self) -> String:
+        """The config key of the middleware whose body is running right now.
+
+        Read it on the way *in* — before calling ``next()``. The pipeline
+        tracks its cursor, not a call stack, so once an inner middleware has
+        been entered the answer is that inner middleware's key.
+        """
+        var idx = self.index_ptr[] - 1
+        if idx >= 0 and idx < len(self.config_keys):
+            return self.config_keys[idx]
+        return ""
 
     def next(self, var req: NovaRequest) raises -> Response:
         """Run the next middleware, or the final handler once the onion core is reached."""

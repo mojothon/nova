@@ -62,6 +62,7 @@ from nova.http import Response
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
 from nova.observability.sampler import TraceSampler, sampler_decide
 
 from nova.observability.trace.store import (
@@ -148,14 +149,14 @@ struct TraceMiddleware(Movable, Copyable):
         _set_dict(config, "exclude_path", PythonObject(self.exclude_path))
         _set_dict(config, "sampler_kind", PythonObject(self.sampler.kind))
         _set_dict(config, "sampler_ratio", PythonObject(self.sampler.ratio))
-        var sys_mod = Python.import_module("sys")
-        sys_mod._nova_mw_trace_config = config
-        return MiddlewareHandler(_trace_mw_fn)
+        var key = "trace_" + String(_next_id())
+        _mw_config_store(key, config)
+        return MiddlewareHandler(_trace_mw_fn, key)
 
 
 def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Middleware function: sampled root span around ``pipeline`` + propagation."""
-    var config = Python.evaluate("lambda: getattr(__import__('sys'), '_nova_mw_trace_config', {})")()
+    var config = _mw_config_get(pipeline.current_config_key())
     var service_name = String(Python.evaluate("lambda c: c.get('service_name', 'nova')")(config))
     var exclude = String(Python.evaluate("lambda c: c.get('exclude_path', '')")(config))
     var sampler_kind = String(Python.evaluate("lambda c: c.get('sampler_kind', 'always')")(config))
