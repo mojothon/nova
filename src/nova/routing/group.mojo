@@ -14,16 +14,21 @@ struct RouteRecord(Movable, Copyable):
     var method: String
     var path: String
     var handler: def(NovaRequest) raises thin -> Response
+    var name: String
+    """Optional name for ``url_for`` — carried into the router by
+    :meth:`~nova.Nova.include_router`."""
 
     def __init__(
         out self,
         method: String,
         path: String,
         handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
         self.method = method
         self.path = path
         self.handler = handler
+        self.name = name
 
 
 struct RouterGroup(Movable):
@@ -44,31 +49,49 @@ struct RouterGroup(Movable):
         self.routes = List[RouteRecord]()
 
     def get(
-        mut self, path: String, handler: def(NovaRequest) raises thin -> Response,
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
-        self.routes.append(RouteRecord("GET", path, handler))
+        self.routes.append(RouteRecord("GET", path, handler, name=name))
 
     def post(
-        mut self, path: String, handler: def(NovaRequest) raises thin -> Response,
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
-        self.routes.append(RouteRecord("POST", path, handler))
+        self.routes.append(RouteRecord("POST", path, handler, name=name))
 
     def put(
-        mut self, path: String, handler: def(NovaRequest) raises thin -> Response,
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
-        self.routes.append(RouteRecord("PUT", path, handler))
+        self.routes.append(RouteRecord("PUT", path, handler, name=name))
 
     def delete(
-        mut self, path: String, handler: def(NovaRequest) raises thin -> Response,
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
-        self.routes.append(RouteRecord("DELETE", path, handler))
+        self.routes.append(RouteRecord("DELETE", path, handler, name=name))
 
     def patch(
-        mut self, path: String, handler: def(NovaRequest) raises thin -> Response,
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
-        self.routes.append(RouteRecord("PATCH", path, handler))
+        self.routes.append(RouteRecord("PATCH", path, handler, name=name))
 
     def options(
-        mut self, path: String, handler: def(NovaRequest) raises thin -> Response,
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
     ):
-        self.routes.append(RouteRecord("OPTIONS", path, handler))
+        self.routes.append(RouteRecord("OPTIONS", path, handler, name=name))

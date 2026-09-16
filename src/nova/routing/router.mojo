@@ -5,6 +5,7 @@ from std.collections import List, Dict, Optional
 from nova.core.backpressure import ConcurrencyGate
 from nova.core.request import NovaRequest
 from nova.routing.raw import RawRouter
+from nova.routing.url_for import build_path, build_query
 
 
 # ── Route metadata (for introspection / OpenAPI) ─────────────────
@@ -80,6 +81,8 @@ struct Router(Movable, Handler):
     var handlers: List[RouteHandler]
     var limits: Dict[Int, ConcurrencyGate]
     """Per-route admission caps keyed by ``handler_idx`` (backpressure)."""
+    var named: Dict[String, String]
+    """Route name → URI template, for :meth:`url_for`."""
     var raw: RawRouter
     """Raw (pure-Mojo) route lane — see :mod:`nova.routing.raw`."""
 
@@ -87,6 +90,7 @@ struct Router(Movable, Handler):
         self.nodes = List[RouteNode]()
         self.handlers = List[RouteHandler]()
         self.limits = Dict[Int, ConcurrencyGate]()
+        self.named = Dict[String, String]()
         self.raw = RawRouter()
         # Index 0 is always the virtual root node (Root)
         self.nodes.append(RouteNode("ROOT"))
@@ -111,6 +115,7 @@ struct Router(Movable, Handler):
         path: String,
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
+        name: String = "",
     ) raises:
         """Insert a route into the segment trie.
 
@@ -122,7 +127,21 @@ struct Router(Movable, Handler):
                 many requests in flight at once; further requests get a
                 503 instead of queueing.  ``0`` (default) means
                 unlimited, which is the pre-existing behaviour.
+            name: Optional name for :meth:`url_for`. A route without one
+                can still be dispatched; it just cannot be built back
+                into a URL. Names are unique — registering the same name
+                twice is an error rather than a silent overwrite,
+                because the first route would become unreachable by name
+                with nothing pointing that out.
         """
+        if name.byte_length() > 0:
+            if self.named.find(name):
+                raise Error(
+                    "url_for: route name '" + name + "' is already taken by "
+                    + String(self.named[name])
+                )
+            self.named[name] = String(path)
+
         var segments = self._parse_segments(method, String(path))
         var curr_idx = 0
 
@@ -176,6 +195,45 @@ struct Router(Movable, Handler):
             method, path, handler, offload=offload,
             max_concurrent=max_concurrent,
         )
+
+    def url_for(self, name: String) raises -> String:
+        """Build the URL of a route with no path parameters.
+
+        See :meth:`url_for` — this is the ``/about`` case.
+        """
+        var empty = Dict[String, String]()
+        return self.url_for(name, empty)
+
+    def url_for(self, name: String, params: Dict[String, String]) raises -> String:
+        """Build the URL of the route registered under *name*.
+
+        Args:
+            name: The name given at registration.
+            params: Values for the route's ``{param}`` placeholders.
+                Keys that are not path parameters become the query
+                string, sorted by key.
+
+        Returns:
+            The path, with every value percent-encoded per component.
+
+        Raises:
+            Unknown name, or a value missing for one of the route's
+            parameters. Both are bugs in the caller, and both are
+            cheaper to find here than as a 404 in a browser.
+
+        Example::
+
+            app.get("/users/{id}", show_user, name="user")
+            app.url_for("user", {"id": "42"})      # /users/42
+            app.url_for("user", {"id": "42", "tab": "posts"})
+            # /users/42?tab=posts
+        """
+        var template = self.named.find(name)
+        if not template:
+            raise Error("url_for: no route named '" + name + "'")
+        var used = List[String]()
+        var path = build_path(String(template.value()), params, used)
+        return path + build_query(params, used^)
 
     def gate(self, handler_idx: Int) raises -> Optional[ConcurrencyGate]:
         """Return the admission gate for a route, or ``None`` if it has one.

@@ -120,46 +120,165 @@ struct Nova(Movable):
 
     # --- HTTP method shortcuts ---
 
-    def get(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register a GET route."""
+    def get(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a GET route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("GET", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "GET", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
-    def post(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register a POST route."""
+    def post(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a POST route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("POST", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "POST", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
-    def put(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register a PUT route."""
+    def put(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a PUT route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("PUT", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "PUT", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
-    def delete(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register a DELETE route."""
+    def delete(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a DELETE route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("DELETE", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "DELETE", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
-    def patch(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register a PATCH route."""
+    def patch(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a PATCH route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("PATCH", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "PATCH", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
-    def options(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register an OPTIONS route."""
+    def options(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a OPTIONS route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("OPTIONS", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "OPTIONS", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
-    def head(mut self, path: String, handler: def(NovaRequest) raises thin -> Response, max_concurrent: Int = 0) raises:
-        """Register a HEAD route."""
+    def head(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a HEAD route.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for` — the route
+                can then be built back into a URL instead of
+                being spelled out at every call site.
+        """
         var router = self.router.take()
-        router.add_route("HEAD", path, handler, max_concurrent=max_concurrent)
+        router.add_route(
+            "HEAD", path, handler, max_concurrent=max_concurrent, name=name
+        )
         self.router = Optional(router^)
 
     # --- Raw (pure-Mojo) route lane ---
@@ -398,8 +517,45 @@ struct Nova(Movable):
         for i in range(len(group.routes)):
             var rec = group.routes[i].copy()
             var full_path = group.prefix + rec.path
-            router.add_route(rec.method, full_path, rec.handler)
+            router.add_route(
+                rec.method, full_path, rec.handler, name=rec.name
+            )
         self.router = Optional(router^)
+
+    # --- Reverse routing ---
+
+    def url_for(self, name: String) raises -> String:
+        """Build the URL of a named route that has no path parameters."""
+        return self.router.value().url_for(name)
+
+    def url_for(self, name: String, params: Dict[String, String]) raises -> String:
+        """Build the URL of the route registered under *name*.
+
+        The point of a name is that the path lives in exactly one place:
+        rename the route and every link to it follows, instead of every
+        ``"/users/" + id`` in the codebase having to be found again.
+
+        Args:
+            name: The name given at registration (``app.get(..., name=)``,
+                or ``group.get(..., name=)`` before ``include_router``).
+            params: Values for the route's ``{param}`` placeholders;
+                keys that are not path parameters become the query
+                string.
+
+        Returns:
+            The path, percent-encoded per component — a value can never
+            change the shape of the URL it is placed in.
+
+        Raises:
+            Unknown name, or a value missing for one of the parameters.
+
+        Example::
+
+            app.get("/users/{id}/posts/{slug}", show_post, name="post")
+            app.url_for("post", {"id": "42", "slug": "hello"})
+            # -> /users/42/posts/hello
+        """
+        return self.router.value().url_for(name, params)
 
     # --- OpenAPI docs (out-of-the-box /docs) ---
 

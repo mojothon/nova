@@ -7,6 +7,7 @@ from nova.routing import (
     Router, RouterGroup, RouteRecord,
     VersionedGroup, Strategy,
     parse_version_header, extract_query_version,
+    encode_uri_component, build_path, build_query,
 )
 ```
 
@@ -18,6 +19,9 @@ from nova.routing import (
 
 from nova.routing.router import Router
 from nova.routing.group import RouterGroup, RouteRecord
+from nova.routing.url_for import (
+    build_path, build_query, encode_uri_component,
+)
 from nova.routing.versioning import (
     VersionedGroup, Strategy, VersionedRouteRecord,
     parse_version_header, extract_query_version,
