@@ -59,6 +59,8 @@
 
 ### Fixed
 
+- **中间件的配置是进程级单例，后装的那个会改写先装的**：`install()` 把配置 key 写进 `sys._nova_mw_<类型>_key` 这样一个按**类型**命名的槽里，而中间件函数又只能从同一个槽回读——于是同进程里第二个 `CompressionMiddleware`（或 CORS / logger / recovery / requestid / ratelimit / problem / session / trace / metrics 中的任意一个实例）装好之后，第一个的配置就被悄悄覆盖，两个 app 里谁的阈值生效取决于**谁最后安装**，且没有任何报错。修法：让 key 跟着 handler 走——`MiddlewareHandler` 新增 `config_key` 字段（`install()` 传自己的 key），`Pipeline` 镜像一份 `config_keys` 并新增 `current_config_key()`，中间件函数改为 `_mw_config_get(pipeline.current_config_key())`（须在调用 `next()` **之前**读：pipeline 记的是游标，不是调用栈）。十处 `sys.<x>_key` 单例全部迁移，一个不剩。`cors` 顺带修好另一处旧账：它还把配置硬存在固定 key `"cors"` 上，文档注释与实际实现早已对不上。
+
 - **文档里的 `StaticFiles` 与 `negotiate_response` 签名是错的**：`docs/static-files.md` 与 `docs/responses.md` 写的是 `StaticFiles(dir=…, cache_control="max-age=3600")`，实际构造参数是 `(base_dir, cache_seconds=0, index="index.html")`（`cache_seconds` 是 **Int 秒数**，不是 Cache-Control 字符串），照文档抄无法编译；`docs/responses.md` 里 `negotiate_response(html, json, accept)` 的实参顺序也是反的（真实签名是 `(accept_header, json_data, html_data=…, text_data=…, status=200)`）。三处示例已改正，并按新增能力补了「条件请求」「字节范围」与协商语义表。
 
 - **`nova create` 生成的项目此前无法编译**（模板从未被编译过）：① 导入了 nova 并不存在的 `HTTPMethod`；② 路由 handler 是无参闭包，不符合 `Nova.get` 要求的 `def(NovaRequest) raises thin -> Response`；③ `%NAME%` 占位符在 `src/main.mojo` 里从未被替换；④ 生成的 `src/__init__.mojo` 会让 `-I src` 下的兄弟包（`app.*`）**无法解析**。现已全部修好：脚手架产物可编译、可服务（实测 `/` 返回 `{"message": "Welcome to <name>!"}`、绑定 `NOVA_PORT`），模板 docstring 也不再触发大小写告警。测试随之加严：`tests/test_cli_unit.mojo` 除目录树外还断言入口的内容不变量（占位符已替换、无过期导入、handler 签名匹配、读 launcher 下发的 `NOVA_PORT`、include 根无 `__init__.mojo`）。
@@ -71,7 +73,9 @@
 
 ### Tests
 
-- **`tests/test_compression.mojo`（6 例，`pixi run test-compression`，`tests/run_tests.sh` 第 90 项）**：压缩中间件此前**一个快测试都没有**——上面的 206 缺陷只在那个要 fork 进程、编译 5–8 分钟的 wire 测试里被守住，改中间件却跑全量来验是很贵的。本文件在 `TestClient` 层钉住「压什么、不压什么」：普通大 body 被 gzip（且 `Content-Length` 重写、`Vary` 带上）、小于阈值不动、已声明 `Content-Encoding` 不二次压缩、`206`（含忘了写 `Content-Range` 的）不动、零阈值下 `204` / `304` 仍然无载荷。六例都做过变异验证：把三处跳过条件临时改成 `if False`，第一条 206 用例立刻失败——不是一组永远绿的断言。
+- **`tests/test_compression.mojo`（7 例，`pixi run test-compression`，`tests/run_tests.sh` 第 90 项）**：压缩中间件此前**一个快测试都没有**——上面的 206 缺陷只在那个要 fork 进程、编译 5–8 分钟的 wire 测试里被守住，改中间件却跑全量来验是很贵的。本文件在 `TestClient` 层钉住「压什么、不压什么」：普通大 body 被 gzip（且 `Content-Length` 重写、`Vary` 带上）、小于阈值不动、已声明 `Content-Encoding` 不二次压缩、`206`（含忘了写 `Content-Range` 的）不动、零阈值下 `204` / `304` 仍然无载荷。六例都做过变异验证：把三处跳过条件临时改成 `if False`，第一条 206 用例立刻失败——不是一组永远绿的断言。第 7 例 `case_two_apps_keep_their_own_config` 是本次的回归哨兵：同进程两个 app、两个阈值（32 / 8192），各自按自己的配置应答，且**换顺序再问一遍**——在旧实现下它第一条断言就红（后装的 8192 把先装的 32 盖掉了）。
+
+- **`tests/test_middleware.mojo` 追加 1 例**（共 9 例）：在 pipeline 层直接钉住新机制——外层/内层两个中间件各自把 `pipeline.current_config_key()` 盖到响应头上，断言是 `"outer_cfg"` / `"inner_cfg"` 而非同一个；外加一条「无 key 的中间件读到空串，而不是邻居的」。机制本身不该只靠某个中间件的端到端行为来守。
 
 - **`tests/test_static_range_wire.mojo`（7 例，`pixi run test-static-range-wire`，`tests/run_tests.sh` 第 89 项）**：把范围 / 再验证 / HEAD 的断言从 `TestClient` 下移到**套接字**。`TestClient` 的接缝在 handler 内部，看到的是框架构造出的 `Response`，不是客户端真正收到的字节——报文分帧这类错误它一行都测不到。覆盖：`206` 只带切片且 `Content-Length` 与实际载荷一致、`416` 与 `304` 不带任何 payload、`HEAD` 不发送载荷且长度等于 GET 的（ranged HEAD 则等于切片的）、压缩不得触碰带 `Content-Range` 的响应；并保留一条对照断言（普通 200 仍会被 gzip），防止「不压缩部分响应」退化成「干脆不压缩了」。
 

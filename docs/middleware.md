@@ -114,6 +114,25 @@ app.add_middleware(MiddlewareHandler(auth_mw))
 
 中间件函数签名为 `def(var NovaRequest, Pipeline) raises -> Response`，其中 `Pipeline.next(req)` 将请求传递给内层。
 
+### 带配置的中间件
+
+中间件函数是函数指针，闭包捕获不到任何状态，所以带配置的中间件把配置存进 `sys._nova_mw_configs`。但 key 必须**跟着 handler 走**，不能写进一个按类型命名的全局槽——否则同进程里第二个实例会悄悄改写第一个的（09-16 修掉的正是这个：两个 app 各装一个 `CompressionMiddleware`，谁的阈值生效取决于谁最后安装）。
+
+```mojo
+from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
+
+def install(mut self) raises -> MiddlewareHandler:
+    var key = "mymw_" + String(_next_id())   # 每实例唯一
+    _mw_config_store(key, config)
+    return MiddlewareHandler(_my_mw_fn, key) # key 交给 handler
+
+def _my_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    var config = _mw_config_get(pipeline.current_config_key())
+    ...
+```
+
+`pipeline.current_config_key()` 要在调用 `pipeline.next()` **之前**读：pipeline 记的是游标而不是调用栈，一旦进入内层，它报的就是内层的 key。不带配置注册的中间件（`MiddlewareHandler(fn)`）读到空串。
+
 ## 中间件执行顺序
 
 中间件按注册顺序从外到内执行，响应从内到外返回：
