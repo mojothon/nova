@@ -44,7 +44,7 @@ from nova.http import Response
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.middlewares._config import _mw_config_get, _mw_config_store, _next_id
+from nova.middlewares.configs import MetricsConfig, middleware_config_metrics
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -475,21 +475,18 @@ struct MetricsMiddleware(Movable, Copyable):
             "HTTP request latency in seconds",
         )
 
-        # One config dict per instance, keyed by the id the pipeline reports
-        # for the middleware now running — two metrics mounts in one process
-        # no longer fight over a single slot.
-        var key = "metrics_" + String(_next_id())
-        var config = Python.dict()
-        _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-            config, PythonObject("exclude_path"), PythonObject(self.exclude_path)
-        )
-        _mw_config_store(key, config)
+        # The config travels with the handler instead of through ``sys``, so
+        # two metrics mounts in one process cannot fight over one slot.
 
         # Cache the three metric entry dicts so the per-request hot
         # path skips the store lookups in ``_entry()`` entirely.
         _metrics_cache_entries()
 
-        return MiddlewareHandler(_metrics_mw_fn, key)
+        var config = MetricsConfig(self.exclude_path)
+
+        return MiddlewareHandler(
+            _metrics_mw_fn, "", middleware_config_metrics(config^)
+        )
 
 
 def _metrics_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
@@ -499,11 +496,14 @@ def _metrics_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     ``_metrics_cache_entries()`` (invoked from ``install()``), so the
     per-request update path is ~6 Python bridge calls instead of ~68.
     """
-    var config = _mw_config_get(pipeline.current_config_key())
-    var exclude_path = String(config["exclude_path"])
-    # NOTE: 下面的 sys_mod 是「每个中间件实例一份配置」重构的**残留**:埋点入口
-    # 还挂在 sys 上(改成 config 前的形态)。等这一轮重构把埋点也搬过去,这行就
-    # 会消失;先留着是因为删了它就编译不过(下半个函数还在用它)。
+    var config = pipeline.cfg().value()[].metrics.copy()
+    var exclude_path = config.exclude_path
+
+    # NOTE: the *configuration* now comes from Mojo, but the metric entries
+    # below still live on ``sys`` — they are accumulated state shared by the
+    # whole process (the registry must total across every request), not a
+    # per-instance setting. Moving them out means rewriting the registry in
+    # Mojo, which is why this request path is still not Python-free.
     var sys_mod = Python.import_module("sys")
 
     # Skip the metrics endpoint itself.

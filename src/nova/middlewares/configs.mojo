@@ -41,6 +41,8 @@ comptime MW_CSRF = 9
 comptime MW_SESSION = 10
 comptime MW_CACHE = 11
 comptime MW_I18N = 12
+comptime MW_METRICS = 13
+comptime MW_TRACE = 14
 
 
 # ── RequestID ───────────────────────────────────────────────────────────────
@@ -494,6 +496,61 @@ struct I18nConfig(Movable, Copyable):
         self.query_param = query_param
 
 
+# ── Metrics ─────────────────────────────────────────────────────────────────
+
+
+struct MetricsConfig(Movable, Copyable):
+    """Request-path half of ``MetricsMiddleware``.
+
+    Only what the request reads: the path to keep out of self-collection. The
+    metric *entries* are accumulated state shared across the process and stay
+    where they are (see the note in ``metrics.mojo``).
+    """
+
+    var exclude_path: String
+
+    def __init__(out self):
+        self.exclude_path = "/metrics"
+
+    def __init__(out self, exclude_path: String):
+        self.exclude_path = exclude_path
+
+
+# ── Trace ───────────────────────────────────────────────────────────────────
+
+
+struct TraceConfig(Movable, Copyable):
+    """Request-path configuration of ``TraceMiddleware``.
+
+    Carries the sampler **flattened** into its ``kind`` / ``ratio`` rather than
+    a ``TraceSampler``: this file cannot depend on ``nova.observability``, so
+    the middleware rebuilds the sampler on the other side.
+    """
+
+    var service_name: String
+    var exclude_path: String
+    var sampler_kind: String
+    var sampler_ratio: Float64
+
+    def __init__(out self):
+        self.service_name = "nova"
+        self.exclude_path = ""
+        self.sampler_kind = "always"
+        self.sampler_ratio = 1.0
+
+    def __init__(
+        out self,
+        service_name: String,
+        exclude_path: String,
+        sampler_kind: String,
+        sampler_ratio: Float64,
+    ):
+        self.service_name = service_name
+        self.exclude_path = exclude_path
+        self.sampler_kind = sampler_kind
+        self.sampler_ratio = sampler_ratio
+
+
 # ── Carrier ─────────────────────────────────────────────────────────────────
 
 
@@ -523,6 +580,8 @@ struct MiddlewareConfig(Movable, Copyable):
     var session: SessionConfig
     var cache: CacheConfig
     var i18n: I18nConfig
+    var metrics: MetricsConfig
+    var trace: TraceConfig
 
     def __init__(out self):
         self.kind = MW_NONE
@@ -538,6 +597,8 @@ struct MiddlewareConfig(Movable, Copyable):
         self.session = SessionConfig()
         self.cache = CacheConfig()
         self.i18n = I18nConfig()
+        self.metrics = MetricsConfig()
+        self.trace = TraceConfig()
 
 
 def middleware_config_none() -> MiddlewareConfig:
@@ -646,4 +707,20 @@ def middleware_config_i18n(var config: I18nConfig) -> MiddlewareConfig:
     var cfg = MiddlewareConfig()
     cfg.kind = MW_I18N
     cfg.i18n = config^
+    return cfg^
+
+
+def middleware_config_metrics(var config: MetricsConfig) -> MiddlewareConfig:
+    """Wrap a metrics config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_METRICS
+    cfg.metrics = config^
+    return cfg^
+
+
+def middleware_config_trace(var config: TraceConfig) -> MiddlewareConfig:
+    """Wrap a trace config in the shared carrier."""
+    var cfg = MiddlewareConfig()
+    cfg.kind = MW_TRACE
+    cfg.trace = config^
     return cfg^
