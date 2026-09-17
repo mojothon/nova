@@ -66,10 +66,16 @@ def _default() raises -> String:
 
 
 def _supported_list() raises -> List[String]:
+    """Supported locales, read back from the process-wide mount.
+
+    The count is parked next to the locale list at mount time: asking
+    Python for ``len()`` meant compiling a lambda per request.
+    """
     var out = List[String]()
     try:
-        var py = _sys()._nova_i18n_locales
-        var n = Int(py=Python.int(Python.evaluate("len")(py)))
+        var sys_mod = _sys()
+        var py = sys_mod._nova_i18n_locales
+        var n = Int(py=Python.int(sys_mod._nova_i18n_locales_count))
         for i in range(n):
             out.append(String(py[i]))
     except:
@@ -95,17 +101,16 @@ def _find_s(items: List[String], s: String) raises -> Int:
 
 
 def _list_to_python(items: List[String]) raises -> PythonObject:
-    var py = Python.evaluate("lambda: []")()
-    var _append = Python.evaluate("lambda l, x: l.append(x)")
+    """Convert to a Python list (mount time, not per request)."""
+    var py = Python.list()
     for i in range(len(items)):
-        _ = _append(py, PythonObject(items[i]))
+        _ = py.append(PythonObject(items[i]))
     return py
 
 
 def _di_set(di: PythonObject, key: String, value: PythonObject) raises:
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        di, PythonObject(key), value
-    )
+    """``di[key] = value`` — direct call; no per-request lambda compile."""
+    _ = di.__setitem__(PythonObject(key), value=value)
 
 
 # ── middleware ─────────────────────────────────────────────────────────────
@@ -192,6 +197,7 @@ def mount_i18n(
     sys_mod._nova_i18n_catalog = catalog
     sys_mod._nova_i18n_default = PythonObject(default_locale)
     sys_mod._nova_i18n_locales = locales_py
+    sys_mod._nova_i18n_locales_count = Python.int(len(locales))
 
     # The two readings above (cookie name, query param) travel with the
     # handler. The catalog below does not: it is still process-wide state on

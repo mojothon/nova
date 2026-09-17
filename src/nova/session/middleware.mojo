@@ -104,15 +104,19 @@ def _di_has(di: PythonObject, key: String) raises -> Bool:
 
 
 def _di_set(di: PythonObject, key: String, value: PythonObject) raises:
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        di, PythonObject(key), value
-    )
+    """``di[key] = value`` — a direct call, not a freshly compiled lambda.
+
+    ``Python.evaluate`` compiles its source string on every call, and this
+    runs several times per request; ``__setitem__`` is the same operation
+    with the compilation step removed.
+    """
+    _ = di.__setitem__(PythonObject(key), value=value)
 
 
 def _di_bool(di: PythonObject, key: String) raises -> Bool:
     try:
         var v = di[key]
-        return Int(py=Python.int(Python.evaluate("int")(v))) != 0
+        return Int(py=Python.int(v)) != 0
     except:
         return False
 

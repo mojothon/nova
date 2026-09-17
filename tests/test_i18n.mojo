@@ -122,6 +122,33 @@ def _test_parse_accept_language() raises:
 
     var star = parse_accept_language("fr;q=0.1, *;q=0.5")
     _assert(len(star) == 2 and star[0] == "*", "parse: star kept, q sorted")
+
+    var tie = parse_accept_language("en;q=0.8,fr;q=0.8")
+    _assert(
+        len(tie) == 2 and tie[0] == "en" and tie[1] == "fr",
+        "parse: equal q keeps document order (stable sort)",
+    )
+
+    var mixed = parse_accept_language("fr;q=0.5, en , de;q=0.9")
+    _assert(
+        len(mixed) == 3 and mixed[0] == "en" and mixed[1] == "de"
+        and mixed[2] == "fr",
+        "parse: implicit q=1.0 sorts first, surrounding spaces trimmed",
+    )
+
+    var holes = parse_accept_language("en,,fr")
+    _assert(
+        len(holes) == 2 and holes[0] == "en" and holes[1] == "fr",
+        "parse: empty segments dropped",
+    )
+
+    # A weight nobody can parse must not fail the request — it counts as
+    # q=1.0 rather than raising (the old Python float() version raised).
+    var junk_q = parse_accept_language("en;q=abc")
+    _assert(
+        len(junk_q) == 1 and junk_q[0] == "en",
+        "parse: unparsable q degrades to 1.0, not an error",
+    )
     print("[PASS] 1. parse_accept_language")
 
 
@@ -152,6 +179,31 @@ def _test_format_message() raises:
         "Hi {x}", Python.evaluate("lambda: {}")()
     )
     _assert(missing == "Hi {x}", "format: missing key left as-is")
+
+    var two = format_message(
+        "{a}-{b}", Python.evaluate("lambda: {'a': '1', 'b': '2'}")()
+    )
+    _assert(two == "1-2", "format: several placeholders in one message")
+
+    var unterminated = format_message(
+        "a {b", Python.evaluate("lambda: {'b': 'B'}")()
+    )
+    _assert(unterminated == "a {b", "format: unterminated brace left as-is")
+
+    # {{ / }} collapse to a literal brace, as in str.format — so a catalogue
+    # entry can say {{name}} without the substitution firing.
+    var doubled = format_message(
+        "{{ok}}", Python.evaluate("lambda: {'ok': 'x'}")()
+    )
+    _assert(doubled == "{ok}", "format: doubled braces unescape, not substituted")
+
+    var lone = format_message("a } b", Python.evaluate("lambda: {}")())
+    _assert(lone == "a } b", "format: a lone closing brace is text")
+
+    var numeric = format_message(
+        "{n}", Python.evaluate("lambda: {'n': '42'}")()
+    )
+    _assert(numeric == "42", "format: value used verbatim")
     print("[PASS] 3. format_message")
 
 

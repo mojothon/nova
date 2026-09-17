@@ -12,7 +12,86 @@ from std.collections import List
 from std.python import Python, PythonObject
 
 
+# ── Byte-level string helpers ──────────────────────────────────────────────
+
+
+def _slice(s: String, start: Int, end: Int) -> String:
+    """``s[start:end]`` on **bytes** — ``String`` has no index operator and
+    ``len()`` is ambiguous, so every slice here goes through a Span."""
+    return String(
+        unsafe_from_utf8=Span[UInt8](
+            unsafe_ptr=s.unsafe_ptr().unsafe_offset(start), length=end - start
+        )
+    )
+
+
+def _is_space(b: UInt8) -> Bool:
+    return b == 32 or b == 9 or b == 10 or b == 13
+
+
+def _trim(s: String) -> String:
+    """Strip leading/trailing ASCII whitespace."""
+    var n = s.byte_length()
+    var p = s.unsafe_ptr()
+    var start = 0
+    var end = n
+    while start < end and _is_space(p[unsafe_offset=start]):
+        start += 1
+    while end > start and _is_space(p[unsafe_offset=end - 1]):
+        end -= 1
+    return _slice(s, start, end)
+
+
+def _is_name_char(b: UInt8) -> Bool:
+    """``[A-Za-z0-9_]`` — the placeholder names we are willing to substitute."""
+    return (
+        (b >= 48 and b <= 57)
+        or (b >= 65 and b <= 90)
+        or (b >= 97 and b <= 122)
+        or b == 95
+    )
+
+
 # ── Accept-Language parsing (RFC 7231 §5.3.5) ─────────────────────────────
+
+
+def _q_milli(seg: String) -> Int:
+    """q-weight of one header segment as thousandths (``1.0`` → ``1000``).
+
+    Integer comparison only: q-weights are three decimals in practice, and a
+    float here would drag a conversion into every negotiation.  A segment
+    with no (or an unparsable) ``q=`` counts as 1.0 — a malformed weight is
+    no reason to fail the whole request.
+    """
+    var idx = seg.find(";q=")
+    if idx < 0:
+        return 1000
+    var p = seg.unsafe_ptr()
+    var n = seg.byte_length()
+    var i = idx + 3
+    var whole = 0
+    var seen_digit = False
+    while i < n:
+        var b = p[unsafe_offset=i]
+        if b < 48 or b > 57:
+            break
+        whole = whole * 10 + Int(b - 48)
+        seen_digit = True
+        i += 1
+    var frac = 0
+    var scale = 100
+    if i < n and p[unsafe_offset=i] == 46:  # '.'
+        i += 1
+        while i < n and scale > 0:
+            var b = p[unsafe_offset=i]
+            if b < 48 or b > 57:
+                break
+            frac += Int(b - 48) * scale
+            scale = scale // 10
+            i += 1
+    if not seen_digit:
+        return 1000
+    return whole * 1000 + frac
 
 
 def parse_accept_language(header: String) raises -> List[String]:
@@ -22,17 +101,48 @@ def parse_accept_language(header: String) raises -> List[String]:
     ordered by descending quality, ties preserving document order, and
     malformed or empty segments are skipped.  ``*`` is kept as-is for the
     caller to interpret.
+
+    Pure Mojo — this used to be a one-line Python list comprehension, which
+    meant compiling a lambda on every request that carried the header.
     """
-    var py = Python.evaluate(
-        "lambda h: [s.strip().split(';')[0] for s in sorted("
-        "h.split(','), key=lambda s: -float("
-        "s.split(';q=')[1] if ';q=' in s else 1)) if s.strip()]"
-    )(PythonObject(header))
-    var n = Int(py=Python.int(Python.evaluate("len")(py)))
-    var out = List[String]()
-    for i in range(n):
-        out.append(String(py[i]))
-    return out^
+    var tags = List[String]()
+    var qs = List[Int]()
+
+    var p = header.unsafe_ptr()
+    var n = header.byte_length()
+    var seg_start = 0
+    var i = 0
+    while i <= n:
+        if i != n and p[unsafe_offset=i] != 44:  # ','
+            i += 1
+            continue
+        var seg = _trim(_slice(header, seg_start, i))
+        seg_start = i + 1
+        i += 1
+        if seg.byte_length() == 0:
+            continue
+        var semi = seg.find(";")
+        var tag = seg
+        if semi >= 0:
+            tag = String(seg[byte=0:semi])
+        tags.append(tag)
+        qs.append(_q_milli(seg))
+
+    # Stable sort by descending q — insertion sort keeps the documented
+    # "ties preserve document order" without a comparator closure.
+    var j = 1
+    while j < len(tags):
+        var k = j
+        while k > 0 and qs[k - 1] < qs[k]:
+            var swap_q = qs[k - 1]
+            qs[k - 1] = qs[k]
+            qs[k] = swap_q
+            var swap_t = tags[k - 1]
+            tags[k - 1] = tags[k]
+            tags[k] = swap_t
+            k -= 1
+        j += 1
+    return tags^
 
 
 def _find(items: List[String], s: String) raises -> Int:
@@ -84,21 +194,89 @@ def resolve_locale(
 # ── Interpolation ──────────────────────────────────────────────────────────
 
 
+def _param(params: PythonObject, key: String) raises -> Optional[String]:
+    """``params[key]`` as a string, or ``None`` when absent/unreadable."""
+    try:
+        return Optional[String](String(params[key]))
+    except:
+        return None
+
+
+def _placeholder_end(msg: String, from_: Int) -> Int:
+    """Index of the next ``}`` at or after *from_* (``-1`` when there is none)."""
+    var p = msg.unsafe_ptr()
+    var n = msg.byte_length()
+    var i = from_
+    while i < n:
+        if p[unsafe_offset=i] == 125:  # '}'
+            return i
+        i += 1
+    return -1
+
+
 def format_message(msg: String, params: PythonObject) raises -> String:
     """Substitute ``{name}`` placeholders in *msg* with *params*.
 
-    *params* is a Python dict mapping names to values.  Placeholders without
-    a matching key are left untouched (no exception raised).
+    *params* is a Python dict mapping names to values.      Placeholders without
+    a matching key are left untouched (no exception raised), as is anything
+    that is not a plain ``{name}``.  ``{{`` / ``}}`` collapse to a literal
+    brace, matching ``str.format``; a lone ``}`` is passed through rather
+    than treated as an error.
+
+    Pure Mojo: the previous ``str.format_map`` version compiled a (rather
+    elaborate) lambda on every call, i.e. on every translated message.
     """
-    try:
-        var r = Python.evaluate(
-            "lambda m, p: m.format_map("
-            "type('_NovaMissing', (dict,), "
-            "{'__missing__': lambda self, k: '{' + k + '}'})(p))"
-        )(PythonObject(msg), params)
-        return String(r)
-    except:
-        return msg
+    var out = String("")
+    var p = msg.unsafe_ptr()
+    var n = msg.byte_length()
+    var i = 0
+    while i < n:
+        # }} → }
+        if p[unsafe_offset=i] == 125 and i + 1 < n and p[unsafe_offset=i + 1] == 125:
+            out += "}"
+            i += 2
+            continue
+
+        if p[unsafe_offset=i] != 123:  # '{'
+            var j = i
+            while j < n:
+                var c = p[unsafe_offset=j]
+                if c == 123:
+                    break
+                if c == 125 and j + 1 < n and p[unsafe_offset=j + 1] == 125:
+                    break
+                j += 1
+            out += _slice(msg, i, j)
+            i = j
+            continue
+
+        # {{ → {
+        if i + 1 < n and p[unsafe_offset=i + 1] == 123:
+            out += "{"
+            i += 2
+            continue
+
+
+        var close = _placeholder_end(msg, i + 1)
+        var substituted = False
+        if close > i + 1:
+            var named = True
+            var k = i + 1
+            while k < close:
+                if not _is_name_char(p[unsafe_offset=k]):
+                    named = False
+                    break
+                k += 1
+            if named:
+                var value = _param(params, _slice(msg, i + 1, close))
+                if value is not None:
+                    out += value.value()
+                    i = close + 1
+                    substituted = True
+        if not substituted:
+            out += _slice(msg, i, i + 1)
+            i += 1
+    return out^
 
 
 # ── Catalog lookup ─────────────────────────────────────────────────────────

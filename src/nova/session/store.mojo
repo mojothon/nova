@@ -17,6 +17,28 @@ from std.python import Python, PythonObject
 from nova.core.clock import wall_clock_s
 from nova.tasks.redis_client import RedisClient
 
+# --- helpers -------------------------------------------------------------
+
+
+def _to_int(s: String) raises -> Int:
+    """Parse a non-negative decimal integer (a port number, here).
+
+    Digits only: anything else is an error rather than a silent ``0``,
+    which would point the session store at a port nobody listens on.
+    """
+    var n = s.byte_length()
+    if n == 0:
+        raise Error("session: expected a number, got an empty string")
+    var out = 0
+    var p = s.unsafe_ptr()
+    for i in range(n):
+        var b = Int(p[unsafe_offset=i]) - 48
+        if b < 0 or b > 9:
+            raise Error("session: '" + s + "' is not a number")
+        out = out * 10 + b
+    return out
+
+
 # --- memory backend ------------------------------------------------------
 
 
@@ -30,6 +52,14 @@ def _mem_store() raises -> PythonObject:
     return sys_mod._nova_session_mem
 
 
+def _drop(store: PythonObject, sid: String) raises:
+    """Remove ``sid`` from the memory store; absent keys are not an error."""
+    try:
+        _ = store.pop(PythonObject(sid))
+    except:
+        pass
+
+
 def _mem_get(sid: String) raises -> Optional[PythonObject]:
     """Return the data dict for ``sid``, or ``None`` (expired entries dropped)."""
     var store = _mem_store()
@@ -38,32 +68,27 @@ def _mem_get(sid: String) raises -> Optional[PythonObject]:
         entry = store[sid]
     except:
         return None
-    var expires = Int(py=Python.int(Python.evaluate("lambda e: e['e']")(entry)))
+    var expires = Int(py=Python.int(entry["e"]))
     if wall_clock_s() >= expires:
-        _ = Python.evaluate("lambda d, k: d.pop(k, None)")(store, PythonObject(sid))
+        _drop(store, sid)
         return None
-    return Python.evaluate("lambda e: e['d']")(entry)
+    return entry["d"]
 
 
 def _mem_set(sid: String, data: PythonObject, ttl_sec: Int) raises:
     """Store ``data`` for ``sid`` with a ``ttl_sec`` lifetime."""
     var store = _mem_store()
     var entry = Python.dict()
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        entry, PythonObject("d"), data
+    _ = entry.__setitem__(PythonObject("d"), value=data)
+    _ = entry.__setitem__(
+        PythonObject("e"), value=Python.int(wall_clock_s() + ttl_sec)
     )
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        entry, PythonObject("e"), Python.int(wall_clock_s() + ttl_sec)
-    )
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        store, PythonObject(sid), entry
-    )
+    _ = store.__setitem__(PythonObject(sid), value=entry)
 
 
 def _mem_delete(sid: String) raises:
     """Drop ``sid`` from the memory store."""
-    var store = _mem_store()
-    _ = Python.evaluate("lambda d, k: d.pop(k, None)")(store, PythonObject(sid))
+    _drop(_mem_store(), sid)
 
 
 # --- redis backend -------------------------------------------------------
@@ -77,12 +102,7 @@ def _parse_addr(addr: String) raises -> Tuple[String, Int]:
             "session: invalid redis address '" + addr + "' (expected host:port)"
         )
     var host = String(addr[byte=0:colon])
-    var port = Int(
-        py=Python.int(
-            Python.evaluate("lambda s: int(s)")(PythonObject(String(addr[byte=colon + 1:])))
-        )
-    )
-    return Tuple[String, Int](host, port)
+    return Tuple[String, Int](host, _to_int(String(addr[byte=colon + 1:])))
 
 
 def _redis_client(host: String, port: Int) raises -> RedisClient:
@@ -107,9 +127,9 @@ def _store_get(
         var raw = client.get("nova:session:" + sid)
         if raw is None:
             return None
-        var payload = Python.evaluate("lambda s: __import__('json').loads(s)")(
-            PythonObject(raw.value())
-        )
+        # ``import_module`` hits sys.modules (cheap, cached); the lambda it
+        # replaces recompiled a source string on every request.
+        var payload = Python.import_module("json").loads(raw.value())
         return payload["d"]
     return _mem_get(sid)
 
@@ -122,10 +142,8 @@ def _store_set(
         var host, port = _parse_addr(redis_addr)
         var client = _redis_client(host, port)
         var payload = Python.dict()
-        _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-            payload, PythonObject("d"), data
-        )
-        var s = Python.evaluate("lambda o: __import__('json').dumps(o)")(payload)
+        _ = payload.__setitem__(PythonObject("d"), value=data)
+        var s = Python.import_module("json").dumps(payload)
         _ = client.set("nova:session:" + sid, String(s), ttl_sec)
     else:
         _mem_set(sid, data, ttl_sec)
