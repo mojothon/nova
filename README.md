@@ -199,7 +199,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 
 ## 🧪 测试与质量保障 (Testing & Quality)
 
-- **全量测试**：`pixi run test` 整跑通过 —— **108 passed / 0 failed / 0 skipped**（2026-09-17），覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 112 个 Mojo 测试文件。
+- **全量测试**：`pixi run test` 整跑通过 —— **109 passed / 0 failed / 0 skipped**（2026-09-17），覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 112 个 Mojo 测试文件。
 - **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（flare/json 走独立发布的 pixi 依赖）；当前 src + tests 全库 0 警告。
 - **CI**：`.github/workflows/ci.yml` 含构建、零警告门禁、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
 - **转义与 JSON 生成类模块**必须经 `from json import loads` 真实解析断言（禁止纯子串匹配），否则发现不了根未闭合/错层/转义缺失；详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
@@ -212,7 +212,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 
 | 项目 | 状态 | 怎么复现 |
 | --- | --- | --- |
-| 全量测试 | 98 passed / 0 failed / 0 skipped | `pixi run test` |
+| 全量测试 | 109 passed / 0 failed / 0 skipped | `pixi run test` |
 | 零弃用警告 | src + tests 全库 0 警告 | `bash scripts/zero_warning_gate.sh` |
 | 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
 | 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发） | 同上 |
@@ -227,6 +227,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 - **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`），没有长时间、高并发或故障注入测试；生产默认仍是 SQLite。
 - **LLM Provider 只对接过 OpenAI / Anthropic**（公开 API + 本地 mock）。Gemini / Vertex / Ollama 未接入。
 - **HTTP/3 用 flare 原生客户端验证**，未与浏览器或第三方 QUIC 栈做互通测试。
+- **HTTP/2 的互通只跑过 Python `h2` 包**：`tests/test_h2.py` 在同一 TLS 端口上做 ALPN `h2` 端到端（25 项断言），没有与浏览器、nginx / Envoy 等第三方栈做过互通测试——与 HTTP/3 是同一类缺口。
 
 ### 🚧 已知缺口（按影响排序）
 
@@ -235,7 +236,8 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 3. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
 4. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
 5. **LLM Provider 之外的出站调用未统一到重试策略**：`nova.http` 已有统一抽象（`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`），LLM 与 A2A 两侧已接管；MCP 等其余调用点仍是各自 `HttpClient`。
-6. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
+6. **HTTP/2 的两条入口只通了一条半**：TLS 端口用 ALPN 协商 `h2`（`src/nova/http/tls_server.mojo`，握手后按协商结果派发到 `flare.http2.Http2Connection`）；明文端口支持 **h2c prior knowledge**（客户端直接发 24 字节 preface，实测 `GET /` 返回 200）；但 **`Upgrade: h2c` 升级握手不被接受**——服务端按 HTTP/1.1 直接回 `200` 而不是 `101`，只会升级握手的客户端（例如不加 `--http2-prior-knowledge` 的 curl）仍停在 HTTP/1.1（flare 侧 `flare.http.alpn_dispatch.dispatch_h2c_upgrade` 已存在，服务端循环没接）。所以 UDP 443 被屏蔽时的回落链是：H3 →（TLS）ALPN h2 →（明文）h2c prior knowledge → HTTP/1.1；多路复用在这一链上不会丢，除非最后一跳是「TLS 在别处终止 + 客户端只做升级握手」。协议矩阵见 [docs/http3.md](docs/http3.md) 的「协议矩阵与回落」。
+7. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
 
 ### 🚫 不适合的场景
 

@@ -43,6 +43,34 @@ app.run(host="0.0.0.0", port=8443,
 
   `mojo run`/JIT 无法解析外部符号，须 `mojo build`（与 sqlite-ffi 行为一致）。不启用 `http3=True` 的应用不受影响（符号在链接期解析，运行时不执行）。
 
+## 协议矩阵与回落
+
+三条传输各有各的前提，**能不能多路复用取决于最后一跳落在哪一格**：
+
+| 传输 | 前提 | 多路复用 | 现状 |
+|------|------|---------|------|
+| HTTP/3（QUIC） | UDP（默认 443）未被屏蔽 + TLS | ✅ | `http3=True` 启用；QUIC 强制 TLS |
+| HTTP/2 over TLS | TCP + TLS，ALPN 协商 `h2` | ✅ | `ssl_certfile` + `ssl_keyfile` 一给就有；nova 侧 ALPN 通告 `["h2", "http/1.1"]`，握手后按协商结果派发到 `flare.http2.Http2Connection` |
+| HTTP/2 cleartext（h2c） | 明文 TCP + 客户端直接发 preface（RFC 9113 §3.4 prior knowledge） | ✅ | 明文端口的 reactor 会做 preface peek，实测 `GET /` 返回 200 |
+| HTTP/2 cleartext 升级 | 明文 TCP + `Upgrade: h2c`（RFC 7540 §3.2） | ❌ | **不接受**：服务端按 HTTP/1.1 直接回 `200` 而不是 `101`（flare 的 `dispatch_h2c_upgrade` 存在，服务端循环没接） |
+| HTTP/1.1 | 任何情况 | ❌ | 兜底 |
+
+**UDP 443 被屏蔽时**（企业网络常见）客户端退回 TCP，此时：
+
+- TLS 终止在 Nova 上 → ALPN 协商 `h2`，**多路复用不丢**，只是失去 H3 的队头阻塞消除与 0-RTT。
+- TLS 终止在 LB / 网关上 → 最后一跳是明文：LB 必须发 h2c preface（prior knowledge）才有 h2；只做 `Upgrade: h2c` 握手的客户端会停在 HTTP/1.1。
+- 无论哪种，**H3 不可用不会把应用打回 H1**——除非最后一跳本身是明文且只走升级握手。
+
+自己验一遍（两条命令）：
+
+```bash
+# h2 over TLS：ALPN 协商结果 + 响应
+curl -sv --http2 https://127.0.0.1:8443/ 2>&1 | grep -i "ALPN\|HTTP/2"
+
+# h2c prior knowledge（明文端口）
+curl -sv --http2-prior-knowledge http://127.0.0.1:8000/ 2>&1 | grep -i "HTTP/1.1\|HTTP/2"
+```
+
 ## 客户端验证
 
 测试用 flare 原生 H3 客户端 + REQUIRED CA 校验，覆盖 GET / POST / 404 与 TCP handler 共享断言（`tests/test_h3.mojo`，run_tests.sh 节 65）。
