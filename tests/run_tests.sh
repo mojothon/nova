@@ -1966,6 +1966,40 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 100. Wire protocol over a real socket (keep-alive / framing / request side)
+# ---------------------------------------------------------------------------
+if [ "$RUN_API" -eq 1 ]; then
+    echo ""
+    echo "--- 100. Wire protocol over a real socket ---"
+
+    # Stale children from an aborted run would hold ports 9500-9580.
+    pkill -f /tmp/nova_wire_protocol 2>/dev/null || true
+
+    if pixi run mojo build -I src "$SCRIPT_DIR/test_wire_protocol.mojo" \
+        -o /tmp/nova_wire_protocol \
+        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+        # Written to a file, never piped: the suite forks reactor children that
+        # inherit stdout, and a pipe held by one of them would hang `tee`.
+        PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
+        if LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+            timeout -s KILL 300 /tmp/nova_wire_protocol \
+            > /tmp/nova_wire_protocol.log 2>&1; then
+            log_pass "wire protocol (keep-alive / framing / request side, 9 cases)"
+        else
+            log_fail "wire protocol"
+        fi
+        cat /tmp/nova_wire_protocol.log
+        pkill -f /tmp/nova_wire_protocol 2>/dev/null || true
+        rm -f /tmp/nova_wire_protocol
+    else
+        log_fail "wire protocol build"
+        exit 3
+    fi
+else
+    log_skip "wire protocol (--no-api)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

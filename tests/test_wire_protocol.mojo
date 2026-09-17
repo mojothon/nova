@@ -1,0 +1,541 @@
+"""Connection-level behaviour, asserted on bytes that travelled.
+
+``TestClient`` composes a request struct and calls the handler, so it sees
+the ``Response`` the framework built — never the bytes a client receives,
+and never the connection those bytes travelled on. That leaves three whole
+areas with no coverage worth the name:
+
+* **keep-alive** — whether a connection survives its first reply, whether
+  the next request on it is answered, and whether two requests sent before
+  any reply comes back are answered as two replies;
+* **framing** — a reply ending exactly where its headers said it would, so
+  the next reply on the connection starts at a predictable offset, and a
+  streamed reply arriving as chunks rather than as a length;
+* **the request side of the socket** — what the reactor does with a body it
+  was promised and did not get, with a body framed as chunks, and with bytes
+  that are not a request at all.
+
+This file drives a forked server and reads raw bytes off a ``TcpStream``.
+Nothing here is reachable from a handler, and every case below was written
+against observed behaviour rather than against what HTTP says should happen:
+two of them pin facts the codebase does not advertise (chunked request
+bodies are not decoded; a short body is answered with silence, not with a
+4xx), so that a change to either is a decision with a test to update.
+
+Each case forks its own server on its own port so a leftover child cannot
+turn a later case red.
+"""
+
+from std.collections import List
+from std.memory import Pointer
+from std.memory.alloc import unsafe_alloc
+
+from flare.tcp import TcpStream
+
+from nova.app import Nova
+from nova.core.request import NovaRequest
+from nova.http import Response
+from nova.http.responses import text
+from nova.http.streaming import StreamingResponse
+from nova.testing.check import check
+from nova.testing.transport import TransportClient
+
+
+# ── App under test ──────────────────────────────────────────────────────────
+
+
+def _hello(req: NovaRequest) raises -> Response:
+    return text("hello")
+
+
+def _echo(req: NovaRequest) raises -> Response:
+    return text("[" + req.body_text() + "]")
+
+
+def _chunked(req: NovaRequest) raises -> Response:
+    var chunks = List[String]()
+    chunks.append("chunk-1\n")
+    chunks.append("chunk-2\n")
+    chunks.append("chunk-3\n")
+    return StreamingResponse.from_iterable(chunks, content_type="text/plain")
+
+
+def _app() raises -> Nova:
+    var app = Nova()
+    app.get("/", _hello)
+    app.post("/echo", _echo)
+    app.get("/chunk", _chunked)
+    return app^
+
+
+# ── Raw-socket plumbing ─────────────────────────────────────────────────────
+
+
+def _bytes(s: String) raises -> List[UInt8]:
+    var out = List[UInt8]()
+    for b in s.as_bytes():
+        out.append(b)
+    return out^
+
+
+def _text(raw: List[UInt8], lo: Int = 0, hi: Int = -1) -> String:
+    """Bytes ``[lo, hi)`` as text, with CRLF made visible for messages."""
+    var stop = hi if hi >= 0 else len(raw)
+    var out = List[UInt8]()
+    for i in range(lo, stop):
+        var b = raw[i]
+        if b == 13:
+            out.append(92)
+            out.append(114)
+        elif b == 10:
+            out.append(92)
+            out.append(110)
+        elif b >= 32 and b < 127:
+            out.append(b)
+        else:
+            out.append(63)
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
+
+
+def _read_or_zero(mut s: TcpStream, chunk: Pointer[UInt8, MutUntrackedOrigin]) raises -> Int:
+    """One read's worth of bytes; 0 on close *or* on silence.
+
+    Folding the timeout into "nothing arrived" is what makes a missing reply
+    an assertion failure that prints what did arrive, instead of a traceback
+    that says nothing about the server.
+    """
+    try:
+        var n = s.read(chunk, 1024)
+        return n if n > 0 else 0
+    except:
+        return 0
+
+
+def _drain(mut s: TcpStream, mut buf: List[UInt8]) raises -> Int:
+    var chunk = unsafe_alloc[UInt8](1024)
+    var n = _read_or_zero(s, chunk)
+    for i in range(n):
+        buf.append(chunk.unsafe_offset(i)[])
+    chunk.unsafe_free()
+    return n
+
+
+def _block_end(raw: List[UInt8], ordinal: Int) -> Int:
+    """Index just past the ``ordinal``-th header block, or -1."""
+    var seen = 0
+    var i = 0
+    while i + 3 < len(raw):
+        if raw[i] == 13 and raw[i + 1] == 10 and raw[i + 2] == 13 and raw[i + 3] == 10:
+            if seen == ordinal:
+                return i + 4
+            seen += 1
+            i += 4
+        else:
+            i += 1
+    return -1
+
+
+def _blocks(raw: List[UInt8]) -> Int:
+    var count = 0
+    while _block_end(raw, count) > 0:
+        count += 1
+    return count
+
+
+def _vis_str(s: String) -> String:
+    """A already-decoded string with CRLF made visible — for failure messages."""
+    var raw = List[UInt8]()
+    for b in s.as_bytes():
+        raw.append(b)
+    return _text(raw)
+
+
+def _raw_text(raw: List[UInt8], lo: Int = 0, hi: Int = -1) -> String:
+    """Bytes ``[lo, hi)`` exactly as they travelled — for parsing, not printing."""
+    var stop = hi if hi >= 0 else len(raw)
+    var out = List[UInt8]()
+    for i in range(lo, stop):
+        out.append(raw[i])
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
+
+
+def _head(raw: List[UInt8], ordinal: Int = 0) -> String:
+    var end = _block_end(raw, ordinal)
+    if end < 0:
+        return String("")
+    var lo = 0
+    if ordinal > 0:
+        lo = _block_end(raw, ordinal - 1)
+    return _raw_text(raw, lo, end)
+
+
+def _header_value(head: String, name: String) raises -> String:
+    """One header's value, lower-cased, or ``""`` — no parser, no exceptions."""
+    for line in head.split("\r\n"):
+        var text = String(line)
+        var colon = text.find(":")
+        if colon <= 0:
+            continue
+        if String(text[byte=0:colon]).strip().lower() != name.lower():
+            continue
+        return String(text[byte=colon + 1:]).strip().lower()
+    return String("")
+
+
+def _status_of(head: String) raises -> Int:
+    """Status code in a header block's first line, or 0 when unreadable."""
+    var parts = head.split(" ")
+    if len(parts) < 2:
+        return 0
+    var code = String(parts[1])
+    if code.byte_length() == 0:
+        return 0
+    for b in code.as_bytes():
+        if b < 48 or b > 57:
+            return 0
+    return Int(code)
+
+
+def _int_or(s: String, fallback: Int = 0) raises -> Int:
+    """A header value as a number, or *fallback* when it is not all digits."""
+    if s.byte_length() == 0:
+        return fallback
+    for b in s.as_bytes():
+        if b < 48 or b > 57:
+            return fallback
+    return Int(s)
+
+
+def _body_of_first_reply(raw: List[UInt8]) raises -> String:
+    """The first reply's payload — what its own ``Content-Length`` delimits.
+
+    Escaped (CRLF visible) so callers can assert on framing itself. When the
+    reply declares no length — a chunked stream — everything that followed the
+    header block is the payload.
+    """
+    var end = _block_end(raw, 0)
+    if end < 0:
+        return String("")
+    var declared = _int_or(_header_value(_head(raw), "Content-Length"), -1)
+    var stop = len(raw)
+    if declared >= 0:
+        stop = end + declared
+    else:
+        var next_end = _block_end(raw, 1)
+        if next_end > 0:
+            stop = next_end
+    if stop > len(raw):
+        stop = len(raw)
+    return _text(raw, end, stop)
+
+
+def _exchange(
+    port: Int,
+    request: String,
+    want_blocks: Int = 1,
+    quiet_ms: Int = 1200,
+) raises -> List[UInt8]:
+    """Write *request* and read until *want_blocks* replies have gone quiet."""
+    var s = TcpStream.connect("127.0.0.1", UInt16(port))
+    s.set_recv_timeout(quiet_ms)
+    var raw = List[UInt8]()
+    s.write_all(Span[UInt8, _](_bytes(request)))
+    while True:
+        if _blocks(raw) >= want_blocks:
+            if _drain(s, raw) == 0:
+                break
+            continue
+        if _drain(s, raw) == 0:
+            break
+    return raw^
+
+
+def _second_request_after_the_first(port: Int, request: String) raises -> List[UInt8]:
+    """Two requests, one socket, the second written only after the first reply."""
+    var s = TcpStream.connect("127.0.0.1", UInt16(port))
+    s.set_recv_timeout(1200)
+    var raw = List[UInt8]()
+    s.write_all(Span[UInt8, _](_bytes(request)))
+    while _blocks(raw) < 1:
+        if _drain(s, raw) == 0:
+            break
+    try:
+        s.write_all(Span[UInt8, _](_bytes(request)))
+    except:
+        return raw^
+    while _blocks(raw) < 2:
+        if _drain(s, raw) == 0:
+            break
+    return raw^
+
+
+def _req(port: Int, method: String, target: String, headers: String = "") raises -> String:
+    var out = (
+        method
+        + " "
+        + target
+        + " HTTP/1.1\r\nHost: 127.0.0.1:"
+        + String(port)
+        + "\r\n"
+        + headers
+        + "\r\n"
+    )
+    return out^
+
+
+# ── Servers ─────────────────────────────────────────────────────────────────
+
+
+def _server(base_port: Int) raises -> TransportClient:
+    var app = _app()
+    return TransportClient.from_app(app, base_port=base_port)
+
+
+def _impatient_server(base_port: Int) raises -> TransportClient:
+    """A server whose idle timer fires in 400 ms, for the short-body case."""
+    var app = _app()
+    return TransportClient.from_app(
+        app, base_port=base_port, idle_timeout_ms=400
+    )
+
+
+# ── Cases: keep-alive ───────────────────────────────────────────────────────
+
+
+def case_http11_holds_the_connection_open() raises:
+    """A reply to an HTTP/1.1 request offers to keep the connection."""
+    var client = _server(9500)
+    try:
+        var raw = _exchange(client.port, _req(client.port, "GET", "/"))
+        var head = _head(raw)
+        check(_status_of(head) == 200, "the request is answered: " + _vis_str(head))
+        check(
+            _header_value(head, "Connection") == "keep-alive",
+            "an HTTP/1.1 reply offers keep-alive, got: " + _vis_str(head),
+        )
+    finally:
+        client.close()
+
+
+def case_a_second_request_reuses_the_connection() raises:
+    """The offer is honoured: the next request on the socket is answered too.
+
+    ``TestClient`` opens a connection per exchange, so it can only ever see
+    the first half of this.
+    """
+    var client = _server(9510)
+    try:
+        var raw = _second_request_after_the_first(client.port, _req(client.port, "GET", "/"))
+        check(_blocks(raw) == 2, "two replies arrive on one socket, got " + _text(raw))
+        check(
+            _status_of(_head(raw, 1)) == 200,
+            "and the second is its own answer: " + _text(raw),
+        )
+    finally:
+        client.close()
+
+
+def case_http10_closes_after_the_reply() raises:
+    """HTTP/1.0 gets ``Connection: close`` and no second reply.
+
+    The second half is the part that matters: a header is a promise, the
+    socket is the performance.
+    """
+    var client = _server(9520)
+    try:
+        var port = client.port
+        var raw = _second_request_after_the_first(
+            port, "GET / HTTP/1.0\r\nHost: 127.0.0.1:" + String(port) + "\r\n\r\n"
+        )
+        check(
+            _header_value(_head(raw), "Connection") == "close",
+            "an HTTP/1.0 reply says close, got: " + _vis_str(_head(raw)),
+        )
+        check(
+            _blocks(raw) == 1,
+            "and no second reply follows, got " + _text(raw),
+        )
+    finally:
+        client.close()
+
+
+def case_connection_close_is_honoured() raises:
+    """Asking for close gets close, even on HTTP/1.1."""
+    var client = _server(9530)
+    try:
+        var raw = _exchange(
+            client.port,
+            _req(client.port, "GET", "/", "Connection: close\r\n"),
+        )
+        check(
+            _header_value(_head(raw), "Connection") == "close",
+            "a close request is answered with close, got: " + _vis_str(_head(raw)),
+        )
+    finally:
+        client.close()
+
+
+# ── Cases: framing ──────────────────────────────────────────────────────────
+
+
+def case_pipelined_requests_are_answered_in_order() raises:
+    """Two requests in one write get two replies, back to back and aligned.
+
+    The alignment is the claim: the second reply starts at exactly the byte
+    where the first one's ``Content-Length`` said it would end. A reply that
+    wrote a payload it did not declare would push the second reply out of
+    position, and no client that trusts the declared length would notice —
+    which is precisely why this belongs on the socket.
+    """
+    var client = _server(9540)
+    try:
+        var port = client.port
+        var first = _req(port, "GET", "/")
+        var second = _req(port, "GET", "/")
+        var raw = _exchange(port, first + second, want_blocks=2)
+        check(_blocks(raw) == 2, "pipelining yields two replies, got " + _text(raw))
+
+        var first_end = _block_end(raw, 0)
+        var declared = _int_or(_header_value(_head(raw), "Content-Length"))
+        check(declared == 5, "the first reply declares its length, got: " + _vis_str(_head(raw)))
+        var second_at = _text(raw, first_end + declared, first_end + declared + 15)
+        check(
+            second_at.find("HTTP/1.1 200") == 0,
+            "the second reply starts where the first one ended, got: " + second_at,
+        )
+    finally:
+        client.close()
+
+
+def case_a_streamed_reply_arrives_as_chunks() raises:
+    """A stream is framed chunked, and the framing is the whole payload.
+
+    Up at the handler this is "three lines of text"; on the wire it is three
+    length-prefixed chunks and a terminating empty one. A reactor that forgot
+    the terminator, or sized a chunk by characters instead of bytes, would
+    still look correct from inside the process.
+    """
+    var client = _server(9550)
+    try:
+        var raw = _exchange(client.port, _req(client.port, "GET", "/chunk"))
+        var head = _head(raw)
+        check(_status_of(head) == 200, "the stream is answered: " + _vis_str(head))
+        check(
+            _header_value(head, "Transfer-Encoding") == "chunked",
+            "a stream is framed chunked, got: " + _vis_str(head),
+        )
+        var body = _body_of_first_reply(raw)
+        check(
+            body.find("8\\r\\nchunk-1\\n\\r\\n") == 0,
+            "the first chunk is length-prefixed, got: " + body,
+        )
+        check(
+            body.find("0\\r\\n\\r\\n") == body.byte_length() - 9,
+            "and the stream ends with an empty chunk, got: " + body,
+        )
+    finally:
+        client.close()
+
+
+# ── Cases: what the request side of the socket does ─────────────────────────
+
+
+def case_a_chunked_request_body_is_not_decoded() raises:
+    """``Transfer-Encoding: chunked`` is not understood on the way in.
+
+    The handler is called with an empty body, and the bytes that made up the
+    chunked framing are then parsed as a *second* request on the same
+    connection — which they are not, so they are answered 400 and the
+    connection is closed.
+
+    This is a limitation, not a law: nothing in the codebase says so, and a
+    client that uploads with chunked encoding learns about it only from the
+    400 that follows its 200. The case exists so that adding chunked request
+    support is a change someone has to notice here first.
+    """
+    var client = _server(9560)
+    try:
+        var port = client.port
+        var raw = _exchange(
+            port,
+            "POST /echo HTTP/1.1\r\nHost: 127.0.0.1:"
+            + String(port)
+            + "\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+            want_blocks=1,
+        )
+        check(
+            _status_of(_head(raw)) == 200,
+            "the request itself is answered 200: " + _vis_str(_head(raw)),
+        )
+        check(
+            _body_of_first_reply(raw) == "[]",
+            "but the handler saw no body, got: " + _body_of_first_reply(raw),
+        )
+        check(
+            _blocks(raw) >= 2 and _status_of(_head(raw, 1)) == 400,
+            "and the framing it could not read is answered 400: " + _text(raw),
+        )
+    finally:
+        client.close()
+
+
+def case_a_short_body_is_answered_with_silence() raises:
+    """A body that never finishes gets no reply at all — not a 4xx.
+
+    ``Content-Length`` promises five bytes and three arrive, so the reactor
+    waits for the rest until its idle timer fires. Waited on with a 400 ms
+    timer here; production's is far longer, which is what makes this worth
+    knowing: a client that hangs up mid-body leaves a connection held, not
+    rejected.
+    """
+    var client = _impatient_server(9570)
+    try:
+        var port = client.port
+        var raw = _exchange(
+            port,
+            "POST /echo HTTP/1.1\r\nHost: 127.0.0.1:"
+            + String(port)
+            + "\r\nContent-Length: 5\r\n\r\nhel",
+            want_blocks=1,
+            quiet_ms=2000,
+        )
+        check(
+            len(raw) == 0,
+            "an unfinished body is answered with nothing, not with an error, got: "
+            + _text(raw),
+        )
+    finally:
+        client.close()
+
+
+def case_bytes_that_are_not_a_request_are_rejected() raises:
+    """Garbage is a 400 and closes the connection — it is not routed."""
+    var client = _server(9580)
+    try:
+        var raw = _exchange(client.port, "\r\n\r\n", want_blocks=1)
+        check(
+            _status_of(_head(raw)) == 400,
+            "a request that is not one is 400, got: " + _vis_str(_head(raw)),
+        )
+        check(
+            _header_value(_head(raw), "Connection") == "close",
+            "and the connection does not survive it, got: " + _vis_str(_head(raw)),
+        )
+    finally:
+        client.close()
+
+
+def main() raises:
+    case_http11_holds_the_connection_open()
+    case_a_second_request_reuses_the_connection()
+    case_http10_closes_after_the_reply()
+    case_connection_close_is_honoured()
+
+    case_pipelined_requests_are_answered_in_order()
+    case_a_streamed_reply_arrives_as_chunks()
+
+    case_a_chunked_request_body_is_not_decoded()
+    case_a_short_body_is_answered_with_silence()
+    case_bytes_that_are_not_a_request_are_rejected()
+
+    print("[PASS] wire protocol (9 cases)")
