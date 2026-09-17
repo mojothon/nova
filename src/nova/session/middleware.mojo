@@ -4,6 +4,12 @@ Sessions live on the server (memory or Redis) while the browser only holds
 an opaque signed cookie. The cookie value is ``<sid>.<b64url(hmac-sha256)>``,
 so a tampered cookie is rejected before any store lookup happens.
 
+The data itself is Mojo: a flat ``Dict[String, String]`` in ``req.scope``,
+encoded as one JSON object by the store. ``session_get`` / ``session_set``
+still speak ``PythonObject`` for 1.0 compatibility, but they are a bridge
+over that Mojo state — new code should use ``session_get_str`` /
+``session_set_str`` and never touch CPython.
+
 Usage::
 
     from nova.app import Nova
@@ -11,7 +17,7 @@ Usage::
     from nova.http.responses import text
     from nova.core.request import NovaRequest
     from nova.session import (
-        mount_session, session_get, session_set,
+        mount_session, session_get_str, session_set_str,
         session_destroy, session_rotate,
     )
 
@@ -22,19 +28,16 @@ Usage::
     app.get("/me", _me)
 
     def _login(req: NovaRequest) raises -> Response:
-        session_set(req, "user", PythonObject("42"))
+        session_set_str(req, "user", "42")
         return text("logged in")
 
     def _me(req: NovaRequest) raises -> Response:
-        var sess = session_get(req)
-        var user = "guest"
-        try:
-            user = String(sess["user"])
-        except:
-            pass
-        return text("hello " + user)
+        var user = session_get_str(req, "user")
+        if user:
+            return text("hello " + user.value())
+        return text("hello guest")
 """
-from std.collections import List
+from std.collections import Dict, List, Optional
 from std.python import Python, PythonObject
 
 from flare.crypto.hmac import (
@@ -48,9 +51,15 @@ from nova.app import Nova
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
+from nova.core.scope import RequestScope
 from nova.http import Cookie, SameSite, Response, parse_cookie_header, set_cookie
 from nova.middlewares.configs import SessionConfig, middleware_config_session
-from nova.session.store import _store_delete, _store_get, _store_set
+from nova.session.store import (
+    SessionMemory,
+    _store_delete,
+    _store_get,
+    _store_set,
+)
 
 
 def _to_bytes(s: String) -> List[UInt8]:
@@ -92,98 +101,179 @@ def _new_sid() raises -> String:
     return random_hex(16)
 
 
-# --- per-request state helpers (req.di is a shared Python dict) ----------
+# --- per-request state (req.scope, not a Python dict) ---------------------
+#
+# The session used to carry its id, data and flags in ``req.di`` — which
+# meant every request with sessions mounted had to build a Python dict and
+# cross into CPython.  It now lives in ``req.scope``: typed Mojo slots,
+# reserved ``_nova_session.*`` keys, and session data in the string slot
+# under a ``_nova_session.data.`` prefix.
+
+comptime _S_READY = "_nova_session.ready"
+comptime _S_ID = "_nova_session.id"
+comptime _S_OLD_ID = "_nova_session.old_id"
+comptime _S_MODIFIED = "_nova_session.modified"
+comptime _S_DESTROY = "_nova_session.destroy"
+comptime _S_ROTATE = "_nova_session.rotate"
+comptime _S_BRIDGE = "_nova_session.bridge"
+comptime _S_DATA = "_nova_session.data."
 
 
-def _di_has(di: PythonObject, key: String) raises -> Bool:
-    try:
-        var _ = di[key]
-        return True
-    except:
-        return False
+def _session_scope(req: NovaRequest) raises -> RequestScope:
+    """The scope of a request that went through the session middleware.
 
-
-def _di_set(di: PythonObject, key: String, value: PythonObject) raises:
-    """``di[key] = value`` — a direct call, not a freshly compiled lambda.
-
-    ``Python.evaluate`` compiles its source string on every call, and this
-    runs several times per request; ``__setitem__`` is the same operation
-    with the compilation step removed.
+    The middleware sets ``_S_READY`` before the handler runs, so calling
+    any of these on a request that never saw ``mount_session`` is a wiring
+    mistake and gets a named error instead of silently reading an empty
+    session.
     """
-    _ = di.__setitem__(PythonObject(key), value=value)
+    if not req.scope.bool_or(_S_READY, False):
+        raise Error(
+            "session: no session middleware on this request — mount_session()"
+            " must be registered before the handler runs"
+        )
+    return req.scope
 
 
-def _di_bool(di: PythonObject, key: String) raises -> Bool:
-    try:
-        var v = di[key]
-        return Int(py=Python.int(v)) != 0
-    except:
-        return False
+def _data_from_scope(scope: RequestScope) raises -> Dict[String, String]:
+    """Collect the ``_nova_session.data.*`` entries of ``scope``."""
+    var all = scope.strings()
+    var out = Dict[String, String]()
+    var n = _S_DATA.byte_length()
+    for k in all.keys():
+        if k.byte_length() > n and k[byte=0:n] == _S_DATA:
+            out[String(k[byte=n:])] = all[k]
+    return out^
 
 
 # --- handler-side session API ---------------------------------------------
 
 
-def _session_scope(req: NovaRequest) raises -> PythonObject:
-    """The DI scope of a request that went through the session middleware.
+def session_data(req: NovaRequest) raises -> Dict[String, String]:
+    """The whole session as a flat string dict (a copy)."""
+    return _data_from_scope(_session_scope(req))
 
-    The middleware materialises ``req.di`` before the handler runs, so by the
-    time any of these functions is reachable the dict exists.  Calling them
-    on a request that never saw ``mount_session`` is a wiring mistake and
-    gets a named error instead of a ``NoneType`` surprise further out.
+
+def session_get_str(req: NovaRequest, key: String) raises -> Optional[String]:
+    """Read a session value; empty when absent.
+
+    This is the Python-free way to read a session: nothing here crosses
+    into CPython.
     """
-    if not req.di_ready():
-        raise Error(
-            "session: no session middleware on this request — mount_session()"
-            " must be registered before the handler runs"
-        )
-    return req.di
+    return _session_scope(req).get_string(_S_DATA + key)
+
+
+def session_set_str(req: NovaRequest, key: String, value: String) raises:
+    """Write ``value`` under ``key`` and mark the session modified.
+
+    A session is only persisted (and the cookie only set) once something
+    is written through this or :func:`session_touch`.
+    """
+    var scope = _session_scope(req)
+    scope.set_string(_S_DATA + key, value)
+    scope.set_bool(_S_MODIFIED, True)
+    _bridge_write(scope, key, value)
+
+
+def session_del_str(req: NovaRequest, key: String) raises:
+    """Remove ``key`` from the session and mark it modified."""
+    var scope = _session_scope(req)
+    scope.del_string(_S_DATA + key)
+    scope.set_bool(_S_MODIFIED, True)
+    _bridge_delete(scope, key)
 
 
 def session_get(req: NovaRequest) raises -> PythonObject:
-    """Return the request's session data dict (read/write).
+    """Return the request's session data as a Python dict (legacy bridge).
 
-    A session is only persisted (and the cookie only set) once something is
-    written via :func:`session_set` / :func:`session_touch`.
+    Session data is Mojo (:func:`session_data`); this builds a Python dict
+    from it so handlers written against the 1.0 API keep working.  It is a
+    bridge over that state, not a second source of truth:
+
+    * values come back as text — ``"42"``, ``"True"`` — because text is
+      what the store keeps;
+    * writes made through it are folded back when the session is
+      persisted, which — as before — needs :func:`session_touch`;
+    * keys *deleted* through it are not folded back; use
+      :func:`session_del_str`.
+
+    New code should reach for :func:`session_get_str` and stay on the
+    Mojo side entirely.
     """
-    return _session_scope(req)["_nova_session_data"]
+    var scope = _session_scope(req)
+    if not scope.has_object(_S_BRIDGE):
+        var d = Python.dict()
+        var data = _data_from_scope(scope)
+        for k in data.keys():
+            _ = d.__setitem__(PythonObject(k), value=PythonObject(data[k]))
+        scope.set_object(_S_BRIDGE, d)
+    return scope.get_object(_S_BRIDGE).value()
 
 
 def session_set(req: NovaRequest, key: String, value: PythonObject) raises:
-    """Write ``value`` under ``key`` in the session and mark it modified."""
-    var data = session_get(req)
-    _ = data.__setitem__(PythonObject(key), value=value)
-    session_touch(req)
+    """Write ``value`` (stored as text) under ``key`` and mark modified."""
+    session_set_str(req, key, String(value))
+
+
+def _bridge_write(scope: RequestScope, key: String, value: String) raises:
+    """Keep an already-materialised Python bridge in sync (legacy only)."""
+    var bridge = scope.get_object(_S_BRIDGE)
+    if bridge:
+        _ = bridge.value().__setitem__(PythonObject(key), value=PythonObject(value))
+
+
+def _bridge_delete(scope: RequestScope, key: String) raises:
+    """Mirror a deletion into the Python bridge (legacy only)."""
+    var bridge = scope.get_object(_S_BRIDGE)
+    if bridge:
+        try:
+            _ = bridge.value().pop(PythonObject(key))
+        except:
+            pass
+
+
+def _bridge_merge(scope: RequestScope, mut data: Dict[String, String]) raises:
+    """Fold a Python bridge back into the Mojo session data.
+
+    Only reached when the handler used :func:`session_get`; keys added or
+    changed that way are picked up here, deletions are not.
+    """
+    var bridge = scope.get_object(_S_BRIDGE)
+    if not bridge:
+        return
+    var builtins = Python.import_module("builtins")
+    var d = bridge.value()
+    var keys = builtins.list(d.keys())
+    var n = Int(py=Python.int(builtins.len(keys)))
+    for i in range(n):
+        var k = String(keys[i])
+        data[k] = String(d.__getitem__(PythonObject(k)))
 
 
 def session_touch(req: NovaRequest) raises:
     """Mark the session modified so it is persisted on response."""
-    _di_set(_session_scope(req), "_nova_session_modified", PythonObject(True))
+    _session_scope(req).set_bool(_S_MODIFIED, True)
 
 
 def session_destroy(req: NovaRequest) raises:
     """Destroy the session: the store entry is deleted and the cookie expires."""
-    _di_set(_session_scope(req), "_nova_session_destroy", PythonObject(True))
+    _session_scope(req).set_bool(_S_DESTROY, True)
 
 
 def session_rotate(req: NovaRequest) raises:
     """Rotate the session id (defends against session-fixation attacks)."""
-    var di = _session_scope(req)
-    var old = ""
-    if _di_has(di, "_nova_session_id"):
-        old = String(di["_nova_session_id"])
+    var scope = _session_scope(req)
+    var old = scope.string_or(_S_ID, "")
     var new = _new_sid()
-    _di_set(di, "_nova_session_id", PythonObject(new))
+    scope.set_string(_S_ID, new)
     if old != "":
-        _di_set(di, "_nova_session_old_id", PythonObject(old))
-    _di_set(di, "_nova_session_rotate", PythonObject(True))
+        scope.set_string(_S_OLD_ID, old)
+    scope.set_bool(_S_ROTATE, True)
 
 
 def session_id(req: NovaRequest) raises -> String:
     """Current session id (``""`` when the request has no session yet)."""
-    if _di_has(req.di, "_nova_session_id"):
-        return String(req.di["_nova_session_id"])
-    return ""
+    return req.scope.string_or(_S_ID, "")
 
 
 # --- middleware -----------------------------------------------------------
@@ -200,6 +290,7 @@ def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     var same_site = config.same_site
     var backend = config.backend
     var redis = config.redis
+    var mem = config.mem
 
     # 1. read + verify the signed cookie
     var sid = ""
@@ -212,30 +303,34 @@ def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                 break
 
     # 2. load session data (or start empty)
-    var data: PythonObject = Python.dict()
+    var data = Dict[String, String]()
     var has_sid = False
     if sid != "":
-        var loaded = _store_get(backend, sid, redis)
-        if loaded is not None:
-            data = loaded.value()
-            has_sid = True
-        else:
+        has_sid = _store_get(backend, sid, redis, mem, data)
+        if not has_sid:
             sid = ""  # expired / unknown → treat as a brand-new session
-    var di = req.di_ensure()  # shared dict reference (survives the move below)
+
+    # The scope handle is Copyable: this copy survives the move below, so
+    # the response phase still sees what the handler wrote.
+    var scope = req.scope
+    scope.set_bool(_S_READY, True)
     if has_sid:
-        _di_set(di, "_nova_session_id", PythonObject(sid))
-    _di_set(di, "_nova_session_data", data)
+        scope.set_string(_S_ID, sid)
+    for k in data.keys():
+        scope.set_string(_S_DATA + k, data[k])
 
     var resp = pipeline.next(req^)
 
-    # 3. response phase — read flags from the shared dict
-    var cur_sid = sid
-    if _di_has(di, "_nova_session_id"):
-        cur_sid = String(di["_nova_session_id"])
-    var destroy = _di_bool(di, "_nova_session_destroy")
+    # 3. response phase — read flags from the shared scope
+    # Handler writes land in the scope (Mojo API) or in the Python bridge
+    # (legacy API); the bridge is merged on top, so both are persisted.
+    data = _data_from_scope(scope)
+    _bridge_merge(scope, data)
+    var cur_sid = scope.string_or(_S_ID, "")
+    var destroy = scope.bool_or(_S_DESTROY, False)
     if destroy:
         if cur_sid != "":
-            _store_delete(backend, cur_sid, redis)
+            _store_delete(backend, cur_sid, redis, mem)
         set_cookie(
             resp,
             Cookie(
@@ -249,16 +344,16 @@ def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             ),
         )
     else:
-        var rotate = _di_bool(di, "_nova_session_rotate")
-        var modified = _di_bool(di, "_nova_session_modified")
+        var rotate = scope.bool_or(_S_ROTATE, False)
+        var modified = scope.bool_or(_S_MODIFIED, False)
         if rotate or modified:
             if cur_sid == "":
                 cur_sid = _new_sid()
-            _store_set(backend, cur_sid, data, max_age, redis)
-            if rotate and _di_has(di, "_nova_session_old_id"):
-                var old = String(di["_nova_session_old_id"])
+            _store_set(backend, cur_sid, data, max_age, redis, mem)
+            if rotate:
+                var old = scope.string_or(_S_OLD_ID, "")
                 if old != "" and old != cur_sid:
-                    _store_delete(backend, old, redis)
+                    _store_delete(backend, old, redis, mem)
             set_cookie(
                 resp,
                 Cookie(
@@ -327,6 +422,10 @@ struct SessionMiddleware(Copyable, Movable):
             self.backend,
             self.redis,
         )
+        # One store per install: the memory backend used to be a single
+        # ``sys``-slot dict shared by every app in the process.
+        if self.backend == "memory":
+            config.mem = Optional(SessionMemory().raw())
         return MiddlewareHandler(
             _session_fn, middleware_config_session(config^)
         )

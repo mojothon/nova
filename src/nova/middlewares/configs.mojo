@@ -20,7 +20,8 @@ this file, not the reverse. Nothing here imports Nova — keep it that way, or
 the import graph gains a cycle.
 """
 
-from std.collections import List
+from std.collections import List, Optional
+from std.memory import Pointer
 
 
 # ── Kinds ───────────────────────────────────────────────────────────────────
@@ -358,6 +359,16 @@ struct SessionConfig(Movable, Copyable):
     var same_site: String
     var backend: String
     var redis: String
+    var mem: Optional[Pointer[UInt8, MutUntrackedOrigin]]
+    """Opaque handle to *this install's* memory store.
+
+    The store is state, not configuration: ``SessionMiddleware.install``
+    allocates one cell per install and carries the address here so the
+    request path can reach it.  It is typed as raw bytes because this
+    file must not import nova (see the header) —
+    :class:`nova.session.store.SessionMemory` reinterpreted it, and empty
+    means "no store was installed".
+    """
 
     def __init__(out self):
         self.cookie_name = "sid"
@@ -370,6 +381,7 @@ struct SessionConfig(Movable, Copyable):
         self.same_site = "Lax"
         self.backend = "memory"
         self.redis = "127.0.0.1:6379"
+        self.mem = Optional[Pointer[UInt8, MutUntrackedOrigin]]()
 
     def __init__(
         out self,
@@ -390,6 +402,7 @@ struct SessionConfig(Movable, Copyable):
         self.same_site = same_site
         self.backend = backend
         self.redis = redis
+        self.mem = Optional[Pointer[UInt8, MutUntrackedOrigin]]()
 
 
 # ── Response cache ──────────────────────────────────────────────────────────
