@@ -2226,6 +2226,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 101. Sessions over req.scope — Mojo session state + per-install memory store
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 101. Sessions over req.scope (Mojo API, 1.0 bridge, per-install store) ---"
+unit_run test_session_scope.mojo "sessions over req.scope (no CPython on the Mojo path, memory store per install)" /tmp/nova_session_scope.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
