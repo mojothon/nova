@@ -18,6 +18,7 @@
 
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
+from nova.orm.driver import DatabaseDriver
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.model import (
     NovaModel,
@@ -27,35 +28,49 @@ from nova.orm.model import (
 )
 
 
-struct Engine(Copyable, ImplicitlyCopyable):
-    """Database engine backed by the FFI SQLite driver."""
+struct Engine[
+    D: DatabaseDriver & ImplicitlyCopyable & Deinitable = SQLiteFFIDriver
+](Copyable, ImplicitlyCopyable):
+    """Database engine backed by a concrete ``DatabaseDriver``.
 
-    var driver: SQLiteFFIDriver
+    ``D`` defaults to ``SQLiteFFIDriver`` (raw libsqlite3, no Python
+    ``sqlite3`` involved), so programs using the ORM must be linked with
+    ``-Xlinker -lsqlite3``.  Any other conforming driver — the Python
+    ``SQLiteDriver``, ``PostgresDriver`` (psycopg2) or ``MySQLDriver``
+    (mysql.connector) — can be passed to the constructor and is inferred::
+
+        var e = Engine.connect("sqlite:///app.db")        # FFI SQLite
+        var p = Engine(SQLiteDriver.connect("sqlite:///app.db"))
+        var g = Engine(PostgresDriver.connect("postgresql://..."))
+    """
+
+    var driver: Self.D
     var profiler: PythonObject   # profiler sink dict ({"logs": [...], ...}) or None
     var profiling: Bool          # True while an ORM profiler is attached
 
-    def __init__(out self, driver: SQLiteFFIDriver) raises:
+    def __init__(out self, driver: Self.D) raises:
         """Create an Engine with the given driver.
 
-        The driver is copied, and copies share the underlying
-        ``sqlite3*`` handle (it is reference‑counted), so the Engine and
-        the original see one connection and one transaction.
+        The driver is copied, and copies of a driver share the
+        underlying connection handle, so the Engine and the original see
+        one connection and one transaction.
         """
         self.driver = driver.copy()
         self.profiler = Python.evaluate("lambda: None")()
         self.profiling = False
 
     @staticmethod
-    def connect(url: String) raises -> Engine:
+    def connect(url: String) raises -> Engine[Self.D]:
         """Create an Engine by connecting to a database.
 
         ``url`` format: ``sqlite:///path/to/db.sqlite``
 
-        Opens through libsqlite3 (FFI), so programs using the ORM must
-        be linked with ``-Xlinker -lsqlite3``.
+        Opens through the driver behind ``Self.D`` — libsqlite3 (FFI)
+        by default, so programs using the ORM must be linked with
+        ``-Xlinker -lsqlite3``.
         """
-        var d = SQLiteFFIDriver.connect(url)
-        return Engine(d)
+        var d = Self.D.connect(url)
+        return Engine[Self.D](d)
 
     # ── Identifier quoting helpers ────────────────────────────────
 
@@ -94,7 +109,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
     def create_table[T: NovaModel](mut self) raises:
         """Create the table for *T* if it does not already exist."""
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
         var col_defs = comptime_column_defs[T]()
         var sql = (
             "CREATE TABLE IF NOT EXISTS " + qtable
@@ -114,7 +129,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
             engine.create_table_with_fks[Post](fks)
         """
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
         var col_defs = comptime_column_defs[T]()
 
         var sql_parts = Python.list()
@@ -144,7 +159,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
     def drop_table[T: NovaModel](mut self) raises:
         """Drop the table for *T* (use with caution!)."""
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
         var sql = "DROP TABLE IF EXISTS " + qtable
         _ = self._exec(sql, Python.list())
 
@@ -155,7 +170,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
         var py_col_names = T.columns()
         var col_values = model.values()
 
-        var q_col_names = Engine._quote_idents(py_col_names)
+        var q_col_names = Engine[Self.D]._quote_idents(py_col_names)
 
         var n_cols = len(py_col_names)
         var py_placeholders = Python.list()
@@ -166,7 +181,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
         var cols_str_py = sep.join(q_col_names)
         var ph_str_py = sep.join(py_placeholders)
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
 
         var sql_template = PythonObject(
             "INSERT INTO {} ({}) VALUES ({})"
@@ -188,7 +203,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
         """
         var py_col_names = T.columns()
         var n_cols = len(py_col_names)
-        var q_col_names = Engine._quote_idents(py_col_names)
+        var q_col_names = Engine[Self.D]._quote_idents(py_col_names)
 
         # Build placeholder list once: (?, ?, ...)
         var py_placeholders = Python.list()
@@ -199,7 +214,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
         var cols_str_py = sep.join(q_col_names)
         var ph_str_py = sep.join(py_placeholders)
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
 
         var sql_template = PythonObject(
             "INSERT INTO {} ({}) VALUES ({})"
@@ -219,11 +234,11 @@ struct Engine(Copyable, ImplicitlyCopyable):
     def find_all[T: NovaModel](mut self) raises -> PythonObject:
         """Return all rows as a Python list‑of‑tuples."""
         var py_cols = comptime_all_column_names[T]()
-        var q_cols = Engine._quote_idents(py_cols)
+        var q_cols = Engine[Self.D]._quote_idents(py_cols)
         var sep = PythonObject(", ")
         var cols_str_py = sep.join(q_cols)
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
 
         var sql_template = PythonObject("SELECT {} FROM {}")
         var sql_py = sql_template.format(cols_str_py, qtable)
@@ -233,13 +248,13 @@ struct Engine(Copyable, ImplicitlyCopyable):
     def find_by_id[T: NovaModel](mut self, id: Int) raises -> PythonObject:
         """Look up a single row by primary‑key id."""
         var py_cols = comptime_all_column_names[T]()
-        var q_cols = Engine._quote_idents(py_cols)
+        var q_cols = Engine[Self.D]._quote_idents(py_cols)
         var sep = PythonObject(", ")
         var cols_str_py = sep.join(q_cols)
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
         var id_col = T.id_column()
-        var qid_col = Engine._quote_ident(id_col)
+        var qid_col = Engine[Self.D]._quote_ident(id_col)
 
         var sql_template = PythonObject(
             "SELECT {} FROM {} WHERE {} = ?"
@@ -253,9 +268,9 @@ struct Engine(Copyable, ImplicitlyCopyable):
     def delete_by_id[T: NovaModel](mut self, id: Int) raises -> Int:
         """Delete a row by primary‑key id."""
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
         var id_col = T.id_column()
-        var qid_col = Engine._quote_ident(id_col)
+        var qid_col = Engine[Self.D]._quote_ident(id_col)
 
         var sql_template = PythonObject("DELETE FROM {} WHERE {} = ?")
         var sql_py = sql_template.format(qtable, qid_col)
@@ -270,7 +285,7 @@ struct Engine(Copyable, ImplicitlyCopyable):
     def count[T: NovaModel](mut self) raises -> Int:
         """Return the total number of rows in the table."""
         var table = T.table_name()
-        var qtable = Engine._quote_ident(table)
+        var qtable = Engine[Self.D]._quote_ident(table)
         var sql_py = PythonObject("SELECT COUNT(*) FROM {}").format(qtable)
         var row = self._fetch_one(String(sql_py), Python.list())
         return Int(py=row[0])

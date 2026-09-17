@@ -23,18 +23,6 @@
   `next()` 之前读）；详见 `docs/middleware.md`「带配置的中间件」。之所以算破坏而不是顺手删：
   这三个名字曾在公开文档里出现。留它的代价是每次路过都要解释两句为什么不能用。
 
-- **ORM 的 SQLite 默认驱动切到 FFI(`Engine` 只接受 `SQLiteFFIDriver`)**:SQLite
-  路径不再经过 Python `sqlite3` —— `Engine.connect()` / `Query` / `Session` /
-  migration 全部走 `SQLiteFFIDriver`(直接调 libsqlite3,语句缓存 + 一次 GIL 取
-  完行),`Engine(SQLiteDriver(...))` 随之不再编译。迁移是两行:换成
-  `Engine.connect(url)`;确需 Python 驱动就直接用 `SQLiteDriver` 实例,不要塞进
-  `Engine`。两处附带代价:① 构建须链接 libsqlite3(`mojo build -Xlinker -lsqlite3`,
-  `pixi run test` 已全局带上;JIT/`mojo run` 解析不了外部符号);② `ConnectionPool`、
-  `AsyncEngine` 的 sqlite 后端、Agent 持久层仍走 Python `sqlite3` —— 它们各自结构性
-  依赖 Python 连接对象(池化的是连接对象 / 同步驱动跑在 Python 线程池 / 共享连接存在
-  `sys` 槽里),不是漏改。完整迁移步骤见 `docs/migration-guide.md`,驱动双轨说明见
-  `docs/orm.md` 与 `docs/orm-session.md`。
-
 - **DI 的 `db` 通道不再复用 Python 连接**：`di_get_engine()` 原先拿 `di["db"]` 里的
   `sqlite3.Connection` 重建 Engine，现在只用其中的 `db_path` 自己开一条 FFI 连接（元组
   形状不变，第 0 个元素被忽略）。影响面：**文件库**仍能读到同一份数据，但事务不再跨
@@ -51,6 +39,23 @@
   写之前先 `var di = req.di_ensure()`；只读不写的用新增的 `di_ready()` / `di_overrides_ready()`
   问一句。换来的边界写在 Performance 里：**不装 DI、不用 session/i18n 的应用，请求路径上的
   Python 调用为零**。
+
+### Changed
+
+- **ORM 的 SQLite 默认驱动切到 FFI，`Engine` 泛型化（非破坏性）**：`Engine` /
+  `Session` / `Query[T]` / `MigrationManager` 现在都带一个驱动参数 `D: DatabaseDriver`，
+  默认 `SQLiteFFIDriver` —— 直接调 libsqlite3，带语句缓存、一次 GIL 取完行（实测
+  1 万行查询 3.0ms vs Python 驱动的 5.3ms；批量插入仍慢约 2.5 倍）。**兼容性没破**：
+  `Engine(SQLiteDriver(...))` / `Engine(PostgresDriver(...))` / `Engine(MySQLDriver(...))`
+  照样编译并工作，驱动类型由实参推出。顺带修好一件旧事：泛型化之前 `Engine` 的字段写死
+  是 SQLite 驱动，PG / MySQL 驱动其实**从来没编进过 Engine**（`docs/orm.md` 里的 PG
+  示例此前编不过），现在真能用了。两处附带代价：① 构建须链接 libsqlite3
+  （`mojo build -Xlinker -lsqlite3`，`pixi run test` 已全局带上；JIT/`mojo run`
+  解析不了外部符号）；② `ConnectionPool`、`AsyncEngine` 的 sqlite 后端、Agent 持久层
+  仍走 Python `sqlite3` —— 它们各自结构性依赖 Python 连接对象（池化的是连接对象 /
+  同步驱动跑在 Python 线程池 / 共享连接存在 `sys` 槽里），不是漏改。另：未绑定的
+  `Query[T]()` 不再为占位而开一个 `:memory:` 连接（改成 `Optional`），少一次
+  `sqlite3_open`。驱动双轨说明见 `docs/orm.md` 与 `docs/orm-session.md`。
 
 ### Added
 

@@ -45,9 +45,21 @@ var engine = Engine.connect("sqlite:///app.db")
 engine.create_tables(User)
 ```
 
-> **构建须链接 libsqlite3**:`mojo build -Xlinker -lsqlite3 ...`(`pixi run test`
-> 已全局带上;`mojo run`/JIT 解析不了外部符号)。FFI 驱动用 `ArcPointer` 共享
-> `sqlite3*` 句柄,所以拷贝 Engine 仍是同一连接、同一事务 —— 与原先 Python
+`Engine` 是泛型的 —— `Engine[D: DatabaseDriver = SQLiteFFIDriver]`,驱动类型由
+实参推出来,所以任何驱动都能直接进 Engine:
+
+```mojo
+from nova.orm import Engine, SQLiteDriver, PostgresDriver
+
+var py_engine = Engine(SQLiteDriver.connect("sqlite:///app.db"))   # Python sqlite3
+var pg_engine = Engine(PostgresDriver.connect(                     # psycopg2
+    "postgresql://user:pass@localhost:5432/mydb"
+))
+```
+
+> **构建须链接 libsqlite3**:只要用到默认(FFI)驱动,`mojo build -Xlinker -lsqlite3 ...`
+> (`pixi run test` 已全局带上;`mojo run`/JIT 解析不了外部符号)。FFI 驱动用 `ArcPointer`
+> 共享 `sqlite3*` 句柄,所以拷贝 Engine 仍是同一连接、同一事务 —— 与 Python 驱动
 > 引用计数的语义一致。
 
 ### CRUD 操作
@@ -72,7 +84,7 @@ var result = engine.delete(user)
 
 | 数据库 | URL 格式 | 驱动 |
 |--------|----------|------|
-| SQLite | `sqlite:///path/to/db` | SQLiteFFIDriver(libsqlite3 FFI,默认) |
+| SQLite | `sqlite:///path/to/db` | SQLiteFFIDriver(libsqlite3 FFI,默认)/ SQLiteDriver(Python sqlite3) |
 | PostgreSQL | `postgresql://user:pass@host:port/db` | PostgresDriver |
 | MySQL | `mysql://user:pass@host:port/db` | MySQLDriver |
 
@@ -84,10 +96,12 @@ var engine = Engine(driver^)
 ```
 
 > **SQLite 的双轨**:`Engine.connect()` 走 `SQLiteFFIDriver`(直接调 libsqlite3,
-> 建连同样开 WAL 与外键约束);Python `sqlite3` 的 `SQLiteDriver` 仍保留,供三处
-> **结构性依赖 Python 连接对象**的地方使用 —— `ConnectionPool`(池化的是连接对象)、
-> `AsyncEngine` 的 sqlite 后端(同步驱动跑在 Python 线程池)、Agent 持久层(共享连接
-> 存在 `sys` 槽里)。PostgreSQL / MySQL 仍是 Python 驱动(psycopg2 / mysql.connector)。
+> 建连同样开 WAL 与外键约束);Python `sqlite3` 的 `SQLiteDriver` 仍在,既能直接交给
+> `Engine`(见上),也继续供三处**结构性依赖 Python 连接对象**的地方使用 ——
+> `ConnectionPool`(池化的是连接对象)、`AsyncEngine` 的 sqlite 后端(同步驱动跑在
+> Python 线程池)、Agent 持久层(共享连接存在 `sys` 槽里)。PostgreSQL / MySQL 走
+> Python 驱动(psycopg2 / mysql.connector)。泛型化之前 `Engine` 的字段写死为 SQLite
+> 驱动,这两个驱动其实**编不进 Engine**,现在可以了。
 
 ## 连接池
 

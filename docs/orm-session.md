@@ -105,8 +105,10 @@ pool.close()
 - 默认 `SQLiteFFIDriver`：直接调 libsqlite3，不经 Python `sqlite3`
 - 自动启用 WAL 模式和外键约束（与原先 Python 驱动一致）
 - 完全控制事务（autocommit，显式 `BEGIN` / `COMMIT` / `ROLLBACK`）
-- Python `sqlite3` 的 `SQLiteDriver` 仍保留：连接池 / AsyncEngine sqlite
-  后端 / Agent 持久层继续用它（结构性依赖 Python 连接对象）
+- Python `sqlite3` 的 `SQLiteDriver` 仍保留：既能直接交给 `Engine`（`Engine` 是
+  泛型的，驱动类型从实参推出），也继续供连接池 / AsyncEngine sqlite 后端 /
+  Agent 持久层使用（后三者结构性依赖 Python 连接对象）
+- `Session` / `Query[T]` / `MigrationManager` 同样按驱动泛型化，默认 FFI 驱动
 
 ### PostgresDriver
 

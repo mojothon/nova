@@ -27,16 +27,20 @@
 
 from std.python import Python, PythonObject
 from nova.orm.model import NovaModel
+from nova.orm.driver import DatabaseDriver
 from nova.orm.engine import Engine
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.query import Query
 
 
-struct Session:
+struct Session[
+    D: DatabaseDriver & ImplicitlyCopyable & Deinitable = SQLiteFFIDriver
+]:
     """Transaction‑scoped unit wrapping a shared Engine."""
 
-    var engine: Engine
+    var engine: Engine[Self.D]
 
-    def __init__(out self, engine: Engine) raises:
+    def __init__(out self, engine: Engine[Self.D]) raises:
         """Create a Session bound to *engine*.
 
         The engine is copied — both share the same underlying
@@ -84,7 +88,7 @@ struct Session:
 
     # ── Query entry points ─────────────────────────────────────────
 
-    def query[T: NovaModel](self) raises -> Query[T]:
+    def query[T: NovaModel](self) raises -> Query[T, Self.D]:
         """Create a ``Query[T]`` pre‑bound to this session's engine.
 
         Assign to a var before chaining::
@@ -96,7 +100,7 @@ struct Session:
         For standalone (unbound) usage call ``Query[T]()`` directly
         and pass the engine explicitly via ``.all_with(engine)``.
         """
-        var q = Query[T]()
+        var q = Query[T, Self.D]()
         q.bind(self.engine)
         return q
 

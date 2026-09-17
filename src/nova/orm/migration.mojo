@@ -24,7 +24,9 @@
 from std.python import Python, PythonObject
 from std.collections import Optional
 from nova.orm.model import NovaModel, comptime_field_count, comptime_sqlite_type
+from nova.orm.driver import DatabaseDriver
 from nova.orm.engine import Engine
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.migration_scripts import (
     MigrationScript,
     load_migration_dir,
@@ -106,16 +108,18 @@ struct SchemaDiff(Copyable, ImplicitlyCopyable):
 # ── Migration manager ──────────────────────────────────────────────
 
 
-struct MigrationManager(Copyable, ImplicitlyCopyable):
+struct MigrationManager[
+    D: DatabaseDriver & ImplicitlyCopyable & Deinitable = SQLiteFFIDriver
+](Copyable, ImplicitlyCopyable):
     """Manages schema migrations for a Nova database.
 
     Tracks applied migration versions in a ``_nova_migrations`` table
     and provides model‑vs‑database schema comparison.
     """
 
-    var engine: Engine
+    var engine: Engine[Self.D]
 
-    def __init__(out self, engine: Engine) raises:
+    def __init__(out self, engine: Engine[Self.D]) raises:
         self.engine = engine.copy()
 
     # ── Infrastructure ────────────────────────────────────────────

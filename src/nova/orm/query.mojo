@@ -21,6 +21,8 @@
 
 from std.python import Python, PythonObject
 from nova.orm.model import NovaModel, comptime_all_column_names
+from std.collections import Optional
+from nova.orm.driver import DatabaseDriver
 from nova.orm.engine import Engine
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
@@ -41,18 +43,10 @@ def _quote_ident(name: String) raises -> String:
     return '"' + String(escaped) + '"'
 
 
-def _make_dummy_engine() raises -> Engine:
-    """Create a dummy engine used as placeholder when Query is unbound.
-
-    The dummy points at an in‑memory SQLite database — it's never
-    queried when ``_has_engine`` is ``False``, but satisfies Mojo's
-    "all struct fields must be initialised" rule.
-    """
-    var d = SQLiteFFIDriver.connect("sqlite:///:memory:")
-    return Engine(d)
-
-
-struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
+struct Query[
+    T: NovaModel,
+    D: DatabaseDriver & ImplicitlyCopyable & Deinitable = SQLiteFFIDriver,
+](Copyable, ImplicitlyCopyable):
     """Compile‑time‑aware query builder for model *T*.
 
     When bound to an engine (via ``bind()`` or ``Session.query()``),
@@ -85,7 +79,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
     var _having_params: PythonObject # HAVING parameter list
     var _limit_value: Int            # 0 = no limit
     var _offset_value: Int           # 0 = no offset
-    var _engine: Engine              # bound engine (dummy if unbound)
+    var _engine: Optional[Engine[Self.D]]   # bound engine (None if unbound)
     var _has_engine: Bool            # ``True`` when engine is bound
 
     def __init__(out self) raises:
@@ -103,7 +97,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
         self._offset_value = 0
         # Placeholder — MUST call ``bind()`` before using engine‑less
         # execution methods (``all()``, ``first()``, ``count()``).
-        self._engine = _make_dummy_engine()
+        self._engine = Optional[Engine[Self.D]]()
         self._has_engine = False
 
     # ── Table name helper ─────────────────────────────────────────
@@ -264,7 +258,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
 
     # ── Engine binding ───────────────────────────────────────────
 
-    def bind(mut self, engine: Engine):
+    def bind(mut self, engine: Engine[Self.D]):
         """Inject an engine so this query can execute without one.
 
         After binding, ``all()``, ``first()``, and ``count()`` can
@@ -272,7 +266,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
 
             session.query[User]().filter_eq("role", "admin").all()
         """
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         self._has_engine = True
 
     def _check_bound(self) raises:
@@ -292,7 +286,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
         var result = self._build()
         var sql_py = result[0]
         var params = result[1]
-        return self._engine.driver.fetch_all(String(sql_py), params)
+        return self._engine.value().driver.fetch_all(String(sql_py), params)
 
     def _exec_first(mut self) raises -> PythonObject:
         """Core single‑row SELECT — shared by bound and explicit paths."""
@@ -301,7 +295,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
         var result = self._build()
         var sql_py = result[0]
         var params = result[1]
-        return self._engine.driver.fetch_one(String(sql_py), params)
+        return self._engine.value().driver.fetch_one(String(sql_py), params)
 
     def _exec_count(mut self) raises -> Int:
         """Core COUNT(*) — shared by bound and explicit paths."""
@@ -326,7 +320,7 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
         if len(group_sql) > 0:
             sql_py = PythonObject(String(sql_py) + " " + String(group_sql))
 
-        var row = self._engine.driver.fetch_one(String(sql_py), where_params)
+        var row = self._engine.value().driver.fetch_one(String(sql_py), where_params)
         return Int(py=row[0])
 
     def _exec_update(mut self, data: PythonObject) raises -> Int:
@@ -334,16 +328,16 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
         var result = self._build_update(data)
         var sql_py = result[0]
         var params = result[1]
-        _ = self._engine.driver.execute(String(sql_py), params)
-        return self._engine.driver.row_count()
+        _ = self._engine.value().driver.execute(String(sql_py), params)
+        return self._engine.value().driver.row_count()
 
     def _exec_delete(mut self) raises -> Int:
         """Core DELETE — execute DELETE FROM ... [WHERE ...]."""
         var result = self._build_delete()
         var sql_py = result[0]
         var params = result[1]
-        _ = self._engine.driver.execute(String(sql_py), params)
-        return self._engine.driver.row_count()
+        _ = self._engine.value().driver.execute(String(sql_py), params)
+        return self._engine.value().driver.row_count()
 
     # ── Execution: bound (engine‑less) ──────────────────────────
 
@@ -413,53 +407,53 @@ struct Query[T: NovaModel](Copyable, ImplicitlyCopyable):
                 "SELECT EXISTS(SELECT 1 FROM {})"
             ).format(table)
 
-        var row = self._engine.driver.fetch_one(String(sql_py), where_params)
+        var row = self._engine.value().driver.fetch_one(String(sql_py), where_params)
         return Int(py=row[0]) == 1
 
     # ── Execution: explicit engine (standalone) ───────
 
-    def all_with(mut self, mut engine: Engine) raises -> PythonObject:
+    def all_with(mut self, mut engine: Engine[Self.D]) raises -> PythonObject:
         var saved = self._engine.copy()
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_all()
         self._engine = saved
         return result
 
-    def first_with(mut self, mut engine: Engine) raises -> PythonObject:
+    def first_with(mut self, mut engine: Engine[Self.D]) raises -> PythonObject:
         var saved = self._engine.copy()
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_first()
         self._engine = saved
         return result
 
-    def count_with(mut self, mut engine: Engine) raises -> Int:
+    def count_with(mut self, mut engine: Engine[Self.D]) raises -> Int:
         var saved = self._engine.copy()
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_count()
         self._engine = saved
         return result
 
-    def update_with(mut self, mut engine: Engine, data: PythonObject) raises -> Int:
+    def update_with(mut self, mut engine: Engine[Self.D], data: PythonObject) raises -> Int:
         """Bulk UPDATE with an explicit engine."""
         var saved = self._engine.copy()
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_update(data)
         self._engine = saved
         return result
 
-    def delete_with(mut self, mut engine: Engine) raises -> Int:
+    def delete_with(mut self, mut engine: Engine[Self.D]) raises -> Int:
         """Bulk DELETE with an explicit engine."""
         var saved = self._engine.copy()
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_delete()
         self._engine = saved
         return result
 
-    def exists_with(mut self, mut engine: Engine) raises -> Bool:
+    def exists_with(mut self, mut engine: Engine[Self.D]) raises -> Bool:
         """Existence check with an explicit engine."""
         var saved_engine = self._engine.copy()
         var saved_has_engine = self._has_engine
-        self._engine = engine.copy()
+        self._engine = Optional[Engine[Self.D]](engine.copy())
         self._has_engine = True
         var result = self.exists()
         self._engine = saved_engine

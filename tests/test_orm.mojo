@@ -254,6 +254,34 @@ def main() raises:
     found = q_ex.exists()
     print("[OK] Session.exists(Alice):", found)
 
+    # ── 17b. Engine 是泛型的：Python sqlite3 驱动照样能用 ──────────
+    # （默认驱动是 FFI，但 `Engine(SQLiteDriver(...))` 必须继续编译并工作）
+    var py_engine = Engine(SQLiteDriver.connect("sqlite:///:memory:"))
+    py_engine.create_table[User]()
+    var py_user = User()
+    py_user.name = "Grace"
+    py_user.email = "grace@x.com"
+    py_user.role = "admin"
+    var py_id = py_engine.save[User](py_user)
+    print("[OK] Python-driver insert, id =", py_id)
+    check(py_id == 1, "Expected id 1 from the python driver engine")
+
+    var py_row = py_engine.find_by_id[User](py_id)
+    print("[OK] Python-driver find_by_id:", py_row[1])
+    check(String(py_row[1]) == "Grace", "Expected 'Grace' from the python driver engine")
+
+    var py_total = py_engine.count[User]()
+    check(py_total == 1, "Expected 1 row from the python driver engine")
+
+    var py_session = Session(py_engine.copy())
+    var py_q = py_session.query[User]()
+    py_q.filter_eq("role", "admin")
+    var py_rows = py_q.all()
+    print("[OK] Python-driver session query:", len(py_rows), "row(s)")
+    check(len(py_rows) == 1, "Expected 1 admin via the python driver session")
+
+    py_engine.close()
+
     # ── 18. Cleanup ──────────────────────────────────────────────
     engine.close()
     print("[OK] Connection closed")

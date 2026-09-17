@@ -20,7 +20,7 @@ Usage in handlers::
 
 from std.python import Python, PythonObject
 from nova.core.request import NovaRequest
-from nova.orm import Engine
+from nova.orm import Engine, SQLiteFFIDriver
 
 
 def di_cache_hotpath() raises:
@@ -179,7 +179,7 @@ struct DIContainer(Movable):
 # ── Typed helper functions ────────────────────────────────────────
 
 
-def di_get_engine(di: PythonObject) raises -> Engine:
+def di_get_engine(di: PythonObject) raises -> Engine[SQLiteFFIDriver]:
     """Reconstruct an ``Engine`` from ``di["db"]``.
 
     ``di["db"]`` is a Python tuple ``(connection, db_path_str)``.  The
