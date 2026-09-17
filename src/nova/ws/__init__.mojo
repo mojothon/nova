@@ -22,6 +22,12 @@ Nova adds convenience entry points:
   callbacks run on flare threads, where the Python runtime is
   unavailable); cross-thread pushes use the thread-safe ``WsHubRef``.
 
+- ``WsHeartbeat`` — server-side keepalive policy (sane defaults +
+  invariant checks) for the hub: how often to PING each peer, how long
+  silence may last before the hub closes it. Without it a dead peer is
+  only noticed when the kernel finally times the socket out. See
+  ``nova/ws/heartbeat.mojo`` for the semantics.
+
 And re-exports all Flare WS types for single-import convenience.
 
 Example — hub-based room echo (event-driven):
@@ -55,6 +61,15 @@ Example — hub-based room echo (event-driven):
         var handler = ChatHub(WsRoom("lobby"))
         hub.serve_hub(handler^, WsHubConfig())
 
+Example — same room, but dead peers get reaped:
+
+    from nova.ws import WsHeartbeat
+
+    var cfg = WsHeartbeat(
+        interval_ms=15_000, timeout_ms=45_000
+    ).to_hub_config()
+    hub.serve_hub(handler^, cfg^)
+
 Re-exports from ``flare.ws``:
     ``WsConnection``, ``WsFrame``, ``WsOpcode``, ``WsCloseCode``,
     ``WsServer``, ``WsHandler``, ``WsClient``, ``WsMessage``,
@@ -82,6 +97,13 @@ from flare.ws import (
 from .app import (
     run_ws_server,
     run_ws_server_multicore,
+)
+
+from .heartbeat import (
+    DEFAULT_HEARTBEAT_MS,
+    DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    DEFAULT_HEARTBEAT_TICK_MS,
+    WsHeartbeat,
 )
 
 from .room import (
