@@ -83,9 +83,12 @@ app.add_middleware(CompressionMiddleware())  # gzip
 ### 限流中间件
 
 ```mojo
-# 每秒 100 请求
-app.add_middleware(RateLimitMiddleware(limit=100, window_seconds=1))
+# burst 是每秒窗口内的上限（rate 目前不参与判定,见专页）
+var rl = RateLimitMiddleware(rate=100, burst=20)
+app.add_middleware(rl.install())
 ```
+
+超限时返回 429 并带 `Retry-After: 1`。完整的语义、参数真相与多 worker 配额见 [限流专页](rate-limiting.md)。
 
 ### 请求 ID 中间件
 
