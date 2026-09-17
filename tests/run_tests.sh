@@ -2,13 +2,24 @@
 # Nova CI Test Runner — compile and run all tests.
 #
 # Usage:
-#   tests/run_tests.sh          # Run all tests
-#   tests/run_tests.sh --no-api # Skip HTTP API tests (compile-only)
+#   tests/run_tests.sh                          # 全量
+#   tests/run_tests.sh --no-api                 # 跳过需要起来真实服务的段落
+#   tests/run_tests.sh --only <pattern>         # 只跑段落里提到该模式的用例
+#   tests/run_tests.sh --list --only <pattern>  # 只看会被选中哪些段落,不执行
+#   tests/run_tests.sh --jobs 8                 # 编译并行度(默认 4)
+#   tests/run_tests.sh --clean                  # 丢弃全部编译产物后重建
+#
+# 例子 —— 只重跑某一个用例(pixi 的 test-<name> 任务干的就是这个):
+#   tests/run_tests.sh --only static_range_wire
+#
+# 编译产物落在 .cache/nova-tests/(以及脚本里原本指定的 /tmp/nova_* 路径)。
+# 判定规则:测试文件本身或任一 `src/**/*.mojo` 比产物新,就重建;否则直接跑
+# 上次的二进制。改一个测试只重建一个测试,改 src 则全部重建(必然)。
 #
 # Exit codes:
 #   0 — all tests passed
 #   1 — one or more tests failed
-#   2 — server failed to start
+#   2 — server failed to start / 用法错误
 #   3 — compilation failed
 
 set -euo pipefail
@@ -35,11 +46,23 @@ NC='\033[0m'
 PASS=0
 FAIL=0
 SKIP=0
-RUN_API=1
+RUN_API="${NOVA_RUN_API:-1}"
+NOVA_ONLY=""
+NOVA_LIST=0
+NOVA_CLEAN=0
+TEST_JOBS="${NOVA_TEST_JOBS:-4}"
 
-for arg in "$@"; do
-    case "$arg" in
-        --no-api) RUN_API=0 ;;
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-api)      RUN_API=0; shift ;;
+        --only)        NOVA_ONLY="${2:?--only 需要一个模式}"; shift 2 ;;
+        --only=*)      NOVA_ONLY="${1#*=}"; shift ;;
+        --jobs)        TEST_JOBS="${2:?--jobs 需要一个数字}"; shift 2 ;;
+        --jobs=*)      TEST_JOBS="${1#*=}"; shift ;;
+        --list)        NOVA_LIST=1; shift ;;
+        --clean)       NOVA_CLEAN=1; shift ;;
+        -h|--help)     sed -n '2,26p' "$0"; exit 0 ;;
+        *)             echo "未知参数: $1(用 --help 看用法)" >&2; exit 2 ;;
     esac
 done
 
@@ -92,11 +115,233 @@ echo "=========================================="
 echo ""
 
 # ---------------------------------------------------------------------------
+# 编译缓存 / 并行预编译 / 段落筛选(段落编号不得写成 `N. 标题`,那会被 --only
+# 的段落切分当成普通段落 —— helper 必须永远留在前导区)
+# ---------------------------------------------------------------------------
+#
+# 每个用例原先都是 `pixi run mojo run -I src tests/x.mojo`:JIT 每跑一次都要把
+# 它 import 到的 nova 包从源码重过一遍前端,而且 JIT 路径本身会偶发失败(旧
+# unit_run 里那段 "retrying via mojo build" 就是给这条路径兜底)。现在换成:
+#
+#   ① 一律 AOT 编译成可执行文件再执行 —— 不走 JIT,也就没有那类假失败;
+#   ② 产物留在磁盘,比依赖新就跳过 —— 改一个用例只重建那一个;
+#   ③ 编译阶段并行(默认 4 路)—— 冷跑不必逐个串行等待;
+#   ④ --only 筛段落 —— 单次迭代不必等全量。
+#
+# 新鲜度判定:测试文件本身,或任一 src/**/*.mojo 比产物新 → 重建。tests/ 之间
+# 不互相 import(已核实),所以改一个测试不会牵连其它测试的产物。
+MOJO_BIN="$(command -v mojo 2>/dev/null || true)"   # pixi 任务里已是绝对路径
+CACHE_DIR="${NOVA_TEST_CACHE:-$PROJECT_ROOT/.cache/nova-tests}"
+TEST_TIMEOUT="${NOVA_TEST_TIMEOUT:-900}"
+mkdir -p "$CACHE_DIR"
+
+nova_mojo() {
+    if [ -n "$MOJO_BIN" ]; then "$MOJO_BIN" "$@"; else pixi run mojo "$@"; fi
+}
+
+nova_out() { printf '%s/%s' "$CACHE_DIR" "$(basename "$1" .mojo)"; }
+
+# 产物存在,且比所有依赖都新 → 不用重建
+nova_fresh() {                                   # $1=src  $2=out
+    [ -f "$2" ] || return 1
+    [ "$2" -nt "$1" ] || return 1
+    local newer
+    newer=$(find "$PROJECT_ROOT/src" -name '*.mojo' -newer "$2" -print -quit)
+    [ -z "$newer" ]
+}
+
+nova_build() {                                   # $1=src  $2=out  ${@:3}=额外参数
+    local src="$1" out="$2" log
+    shift 2
+    log="$out.buildlog"
+    if nova_fresh "$src" "$out"; then return 0; fi
+    mkdir -p "$(dirname "$out")"
+    if ! nova_mojo build -I src "$@" "$src" -o "$out" \
+            -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" \
+            -Xlinker -lpython3.14 > "$log" 2>&1; then
+        return 1
+    fi
+    rm -f "$log"
+    return 0
+}
+
+# 编译(命中缓存则跳过)后执行;编译失败把编译日志摊出来,便于直接看原因。
+nova_run() {                                     # $1=src
+    local src="$1" out
+    out=$(nova_out "$src")
+    if ! nova_build "$src" "$out"; then
+        echo "编译失败: $src" >&2
+        cat "$out.buildlog" >&2 2>/dev/null || true
+        return 3
+    fi
+    LD_LIBRARY_PATH="$PROJECT_ROOT/.pixi/envs/default/lib:${LD_LIBRARY_PATH:-}" \
+        timeout -s KILL "$TEST_TIMEOUT" "$out"
+}
+
+# 把清单里已知的 `$SCRIPT_DIR/` / `$PROJECT_ROOT/` 前缀展开。还留有 `$` 的
+# (例如 unit_run 里以变量传进来的 `$name`)返回 1 —— 那种调用在 nova_run 现场
+# 按需编译,不进预编译清单。不用 eval 展开:那会连带展开局部变量。
+nova_expand() {                                  # $1=可能含变量的路径
+    local v="$1" name val lit
+    for pair in SCRIPT_DIR PROJECT_ROOT; do
+        eval "val=\"\$$pair\""
+        lit="\$$pair/"
+        if [ "${v#"$lit"}" != "$v" ]; then v="$val/${v#"$lit"}"; fi
+    done
+    case "$v" in
+        *'$'*) return 1 ;;
+    esac
+    printf '%s' "$v"
+}
+
+# 目标清单从脚本自身抽取:调用点就是唯一事实来源,不必另维护一份名单。
+# 跳过 nova_plan / nova_prebuild 自己那几行(它们同样含有调用点的文本)。
+nova_plan() {
+    grep -F 'nova_run "' "$0" | grep -v -e nova_plan -e 'sed -n' -e nv_filter |
+        sed -n 's/.*nova_run "\([^"]*\)".*/\1/p' | sort -u | while IFS= read -r p; do
+        src=$(nova_expand "$p") || continue
+        printf '%s\t%s\n' "$src" "$(nova_out "$src")"
+    done
+    grep -F 'nova_build "' "$0" | grep -v -e nova_plan -e 'sed -n' -e nv_filter |
+        sed -n 's/.*nova_build "\([^"]*\)" "\([^"]*\)".*/\1\t\2/p' | sort -u |
+        while IFS=$'\t' read -r p o; do
+            src=$(nova_expand "$p") || continue
+            out=$(nova_expand "$o") || continue
+            printf '%s\t%s\n' "$src" "$out"
+        done
+}
+
+nova_prebuild() {
+    local plan="$CACHE_DIR/.prebuild_plan" worker="$CACHE_DIR/.prebuild_worker"
+    nova_plan > "$plan"
+    local total pending=0 running=0 missing=0 began ended
+    total=$(wc -l < "$plan")
+    {
+        echo "PROJECT_ROOT=\"$PROJECT_ROOT\""
+        echo "MOJO_BIN=\"$MOJO_BIN\""
+        echo "CACHE_DIR=\"$CACHE_DIR\""
+        echo "LD_LIBRARY_PATH=\"$LD_LIBRARY_PATH\""
+        echo "CONDA_PREFIX=\"$CONDA_PREFIX\""
+        echo 'cd "$PROJECT_ROOT" || exit 1'
+        declare -f nova_mojo nova_fresh nova_build
+        echo 'nova_build "$1" "$2" $3'
+    } > "$worker"
+
+    while IFS=$'\t' read -r _s _o _e; do
+        nova_fresh "$_s" "$_o" || pending=$((pending + 1))
+    done < "$plan"
+
+    began=$(date +%s)
+    if [ "$pending" -gt 0 ]; then
+        echo "预编译:$total 个目标中 $pending 个需要重建(${TEST_JOBS} 路并行)..."
+        while IFS=$'\t' read -r src out extra; do
+            nova_fresh "$src" "$out" && continue
+            bash "$worker" "$src" "$out" $extra &
+            running=$((running + 1))
+            if [ "$running" -ge "$TEST_JOBS" ]; then wait -n || true; running=$((running - 1)); fi
+        done < "$plan"
+        wait || true
+        ended=$(date +%s)
+        echo "预编译完成,用时 $((ended - began))s"
+    else
+        echo "预编译:$total 个目标全部命中缓存,0s"
+    fi
+
+    while IFS=$'\t' read -r src out extra; do
+        if [ ! -f "$out" ]; then
+            echo "" >&2
+            echo "编译失败: $src" >&2
+            cat "$out.buildlog" >&2 2>/dev/null || true
+            missing=$((missing + 1))
+        fi
+    done < "$plan"
+    if [ "$missing" -gt 0 ]; then
+        echo "" >&2
+        echo "$missing 个目标编译失败(exit 3)" >&2
+        exit 3
+    fi
+}
+
+# --only:按段落文本筛。前提是本脚本每段都有 `--- N. 标题 ---` 的起手注释,
+# 与 Summary 之前的固定结构;筛过的副本落在 tests/ 下(同目录 ⇒ $0 推导出的
+# SCRIPT_DIR / PROJECT_ROOT 不变),随后 exec 过去。
+nova_filter() {                                  # $1=pattern
+    awk -v pat="$1" '
+        # 函数定义无论在哪一段都必须留下(helper 定义在文件中段,用法在各段里)
+        /^[a-z_][A-Za-z0-9_]*\(\) \{/ { infn = 1 }
+        {
+            if (infn) {
+                out = out $0 "\n"
+                if ($0 ~ /^\}/) infn = 0
+                next
+            }
+        }
+        # 段落起点:`# ---` 分隔线之后的 `# N. 标题`
+        {
+            if (was_sep && $0 ~ /^# [0-9]/) { if (have) nova_emit(); have = 1; buf = "" }
+            was_sep = ($0 ~ /^# -{5,}$/) ? 1 : 0
+        }
+        /^# Summary/ {
+            if (have) nova_emit()
+            have = 0; always = 1
+        }
+        {
+            if (always || !have) { out = out $0 "\n"; next }
+            buf = buf $0 "\n"
+        }
+        function nova_emit() {
+            total++
+            if (index(buf, pat) > 0) { out = out buf; kept++ }
+        }
+        END {
+            if (have) nova_emit()
+            printf "%s", out
+            printf "FILTER total=%d kept=%d\n", total, kept > "/dev/stderr"
+        }
+    ' "$0"
+}
+
+if [ "$NOVA_LIST" -eq 1 ] && [ -z "$NOVA_ONLY" ]; then
+    sed -n 's/^echo "--- \(.*\) ---"$/  \1/p' "$0"
+    exit 0
+fi
+
+if [ -n "$NOVA_ONLY" ] && [ -z "${NOVA_TEST_FILTERED:-}" ]; then
+    filtered="$SCRIPT_DIR/.run_tests.filtered.sh"
+    rm -f "$filtered"
+    nova_filter "$NOVA_ONLY" > "$filtered"
+    if [ "$NOVA_LIST" -eq 1 ]; then
+        sed -n 's/^echo "--- \(.*\) ---"$/  \1/p' "$filtered"
+        rm -f "$filtered"
+        exit 0
+    fi
+    # 一段都没匹配上时如实失败:拼错文件名的 `pixi run test-<x>` 会因此暴露,
+    # 而不是 "0 passed, 0 failed → ALL TESTS PASSED" 这种假绿。
+    if ! grep -q '^echo "--- ' "$filtered"; then
+        echo "没有任何段落匹配 '$NOVA_ONLY' —— 检查拼写(用 --list 看全部标题)" >&2
+        rm -f "$filtered"
+        exit 3
+    fi
+    echo "只跑匹配 '$NOVA_ONLY' 的段落:"
+    sed -n 's/^echo "--- \(.*\) ---"$/  \1/p' "$filtered"
+    echo ""
+    exec env NOVA_TEST_FILTERED=1 NOVA_TEST_JOBS="$TEST_JOBS" NOVA_RUN_API="$RUN_API" bash "$filtered"
+fi
+
+if [ "$NOVA_CLEAN" -eq 1 ]; then
+    echo "清空编译产物 ($CACHE_DIR + 脚本指定的 /tmp 二进制)"
+    rm -rf "$CACHE_DIR"
+    mkdir -p "$CACHE_DIR"
+fi
+
+nova_prebuild
+
+# ---------------------------------------------------------------------------
 # 1. Mojo Serialization Tests (compile-time)
 # ---------------------------------------------------------------------------
 echo "--- 1. Mojo Serialization Tests ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_serialization.mojo" 2>&1 | tee /tmp/nova_ser_test.log; then
+if nova_run "$SCRIPT_DIR/test_serialization.mojo" 2>&1 | tee /tmp/nova_ser_test.log; then
     log_pass "serialization (compile-time)"
 else
     log_fail "serialization (compile-time)"
@@ -109,7 +354,7 @@ fi
 echo ""
 echo "--- 2. Mojo ORM Tests ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_orm.mojo" 2>&1 | tee /tmp/nova_orm_test.log; then
+if nova_run "$SCRIPT_DIR/test_orm.mojo" 2>&1 | tee /tmp/nova_orm_test.log; then
     log_pass "ORM integration"
 else
     log_fail "ORM integration"
@@ -122,7 +367,7 @@ fi
 echo ""
 echo "--- 3. ORM Relationships & Migrations ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_rel_mig.mojo" 2>&1 | tee /tmp/nova_rel_mig_test.log; then
+if nova_run "$SCRIPT_DIR/test_rel_mig.mojo" 2>&1 | tee /tmp/nova_rel_mig_test.log; then
     log_pass "ORM relationships & migrations"
 else
     log_fail "ORM relationships & migrations"
@@ -135,7 +380,7 @@ fi
 echo ""
 echo "--- 4. DI Container ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_di.mojo" 2>&1 | tee /tmp/nova_di_test.log; then
+if nova_run "$SCRIPT_DIR/test_di.mojo" 2>&1 | tee /tmp/nova_di_test.log; then
     log_pass "DI container"
 else
     log_fail "DI container"
@@ -148,7 +393,7 @@ fi
 echo ""
 echo "--- 5. Router ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_router.mojo" 2>&1 | tee /tmp/nova_router_test.log; then
+if nova_run "$SCRIPT_DIR/test_router.mojo" 2>&1 | tee /tmp/nova_router_test.log; then
     log_pass "router"
 else
     log_fail "router"
@@ -161,7 +406,7 @@ fi
 echo ""
 echo "--- 6. Middleware ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_middleware.mojo" 2>&1 | tee /tmp/nova_mw_test.log; then
+if nova_run "$SCRIPT_DIR/test_middleware.mojo" 2>&1 | tee /tmp/nova_mw_test.log; then
     log_pass "middleware"
 else
     log_fail "middleware"
@@ -174,7 +419,7 @@ fi
 echo ""
 echo "--- 7. JWT ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_jwt.mojo" 2>&1 | tee /tmp/nova_jwt_test.log; then
+if nova_run "$SCRIPT_DIR/test_jwt.mojo" 2>&1 | tee /tmp/nova_jwt_test.log; then
     log_pass "JWT"
 else
     log_fail "JWT"
@@ -187,7 +432,7 @@ fi
 echo ""
 echo "--- 8. OpenAPI ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_openapi.mojo" 2>&1 | tee /tmp/nova_openapi_test.log; then
+if nova_run "$SCRIPT_DIR/test_openapi.mojo" 2>&1 | tee /tmp/nova_openapi_test.log; then
     log_pass "OpenAPI"
 else
     log_fail "OpenAPI"
@@ -200,7 +445,7 @@ fi
 echo ""
 echo "--- 8b. OpenAPI Docs Mount ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_openapi_docs.mojo" 2>&1 | tee /tmp/nova_openapi_docs_test.log; then
+if nova_run "$SCRIPT_DIR/test_openapi_docs.mojo" 2>&1 | tee /tmp/nova_openapi_docs_test.log; then
     log_pass "OpenAPI docs mount"
 else
     log_fail "OpenAPI docs mount"
@@ -213,7 +458,7 @@ fi
 echo ""
 echo "--- 9. SSE ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_sse.mojo" 2>&1 | tee /tmp/nova_sse_test.log; then
+if nova_run "$SCRIPT_DIR/test_sse.mojo" 2>&1 | tee /tmp/nova_sse_test.log; then
     log_pass "SSE"
 else
     log_fail "SSE"
@@ -226,7 +471,7 @@ fi
 echo ""
 echo "--- 10. TestClient ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_testclient.mojo" 2>&1 | tee /tmp/nova_testclient_test.log; then
+if nova_run "$SCRIPT_DIR/test_testclient.mojo" 2>&1 | tee /tmp/nova_testclient_test.log; then
     log_pass "TestClient"
 else
     log_fail "TestClient"
@@ -239,7 +484,7 @@ fi
 echo ""
 echo "--- 11. JSON Response ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_json_response.mojo" 2>&1 | tee /tmp/nova_json_resp_test.log; then
+if nova_run "$SCRIPT_DIR/test_json_response.mojo" 2>&1 | tee /tmp/nova_json_resp_test.log; then
     log_pass "JSON Response"
 else
     log_fail "JSON Response"
@@ -252,7 +497,7 @@ fi
 echo ""
 echo "--- 12. Exception Handler ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_exception.mojo" 2>&1 | tee /tmp/nova_exception_test.log; then
+if nova_run "$SCRIPT_DIR/test_exception.mojo" 2>&1 | tee /tmp/nova_exception_test.log; then
     log_pass "Exception Handler"
 else
     log_fail "Exception Handler"
@@ -265,7 +510,7 @@ fi
 echo ""
 echo "--- 13. Lifecycle Hooks ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_lifecycle.mojo" 2>&1 | tee /tmp/nova_lifecycle_test.log; then
+if nova_run "$SCRIPT_DIR/test_lifecycle.mojo" 2>&1 | tee /tmp/nova_lifecycle_test.log; then
     log_pass "Lifecycle Hooks"
 else
     log_fail "Lifecycle Hooks"
@@ -278,7 +523,7 @@ fi
 echo ""
 echo "--- 14. Middleware Library ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_middlewares.mojo" 2>&1 | tee /tmp/nova_mw_lib_test.log; then
+if nova_run "$SCRIPT_DIR/test_middlewares.mojo" 2>&1 | tee /tmp/nova_mw_lib_test.log; then
     log_pass "middleware library"
 else
     log_fail "middleware library"
@@ -291,7 +536,7 @@ fi
 echo ""
 echo "--- 15. Connection Pool ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_pool.mojo" 2>&1 | tee /tmp/nova_pool_test.log; then
+if nova_run "$SCRIPT_DIR/test_pool.mojo" 2>&1 | tee /tmp/nova_pool_test.log; then
     log_pass "connection pool"
 else
     log_fail "connection pool"
@@ -304,7 +549,7 @@ fi
 echo ""
 echo "--- 16. Body Size Limit ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_body_limit.mojo" 2>&1 | tee /tmp/nova_body_limit_test.log; then
+if nova_run "$SCRIPT_DIR/test_body_limit.mojo" 2>&1 | tee /tmp/nova_body_limit_test.log; then
     log_pass "body size limit"
 else
     log_fail "body size limit"
@@ -317,7 +562,7 @@ fi
 echo ""
 echo "--- 16a. Trusted Proxy (X-Forwarded-For) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_trusted_proxy.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_trusted_proxy.mojo" 2>&1 \
     | tee /tmp/nova_trusted_proxy_test.log; then
     log_pass "trusted proxy (X-Forwarded-For)"
 else
@@ -331,7 +576,7 @@ fi
 echo ""
 echo "--- 16b. JSON Security (nosniff) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_json_security.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_json_security.mojo" 2>&1 \
     | tee /tmp/nova_json_security_test.log; then
     log_pass "json security (X-Content-Type-Options: nosniff)"
 else
@@ -345,7 +590,7 @@ fi
 echo ""
 echo "--- 17. Content Negotiation ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_negotiation.mojo" 2>&1 | tee /tmp/nova_negotiation_test.log; then
+if nova_run "$SCRIPT_DIR/test_negotiation.mojo" 2>&1 | tee /tmp/nova_negotiation_test.log; then
     log_pass "content negotiation"
 else
     log_fail "content negotiation"
@@ -358,7 +603,7 @@ fi
 echo ""
 echo "--- 18. Static Files ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_static.mojo" 2>&1 | tee /tmp/nova_static_test.log; then
+if nova_run "$SCRIPT_DIR/test_static.mojo" 2>&1 | tee /tmp/nova_static_test.log; then
     log_pass "static files"
 else
     log_fail "static files"
@@ -371,7 +616,7 @@ fi
 echo ""
 echo "--- 19. Template Engine ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_template.mojo" 2>&1 | tee /tmp/nova_template_test.log; then
+if nova_run "$SCRIPT_DIR/test_template.mojo" 2>&1 | tee /tmp/nova_template_test.log; then
     log_pass "template engine"
 else
     log_fail "template engine"
@@ -384,7 +629,7 @@ fi
 echo ""
 echo "--- 20. OpenAPI Auto ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_openapi_auto.mojo" 2>&1 | tee /tmp/nova_openapi_auto_test.log; then
+if nova_run "$SCRIPT_DIR/test_openapi_auto.mojo" 2>&1 | tee /tmp/nova_openapi_auto_test.log; then
     log_pass "OpenAPI auto-derivation"
 else
     log_fail "OpenAPI auto-derivation"
@@ -397,7 +642,7 @@ fi
 echo ""
 echo "--- 21. WebSocket Rooms ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_wsroom.mojo" 2>&1 | tee /tmp/nova_wsroom_test.log; then
+if nova_run "$SCRIPT_DIR/test_wsroom.mojo" 2>&1 | tee /tmp/nova_wsroom_test.log; then
     log_pass "WebSocket rooms"
 else
     log_fail "WebSocket rooms"
@@ -410,7 +655,7 @@ fi
 echo ""
 echo "--- 22. MCP Server ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_mcp.mojo" 2>&1 | tee /tmp/nova_mcp_test.log; then
+if nova_run "$SCRIPT_DIR/test_mcp.mojo" 2>&1 | tee /tmp/nova_mcp_test.log; then
     log_pass "MCP server"
 else
     log_fail "MCP server"
@@ -423,7 +668,7 @@ fi
 echo ""
 echo "--- 22b. MCP SSE 长连接 ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_sse.mojo" 2>&1 | tee /tmp/nova_mcp_sse_test.log; then
+if nova_run "$SCRIPT_DIR/test_mcp_sse.mojo" 2>&1 | tee /tmp/nova_mcp_sse_test.log; then
     log_pass "MCP SSE 长连接"
 else
     log_fail "MCP SSE 长连接"
@@ -436,7 +681,7 @@ fi
 echo ""
 echo "--- 23. LLM Provider ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_llm_provider.mojo" 2>&1 | tee /tmp/nova_llm_test.log; then
+if nova_run "$SCRIPT_DIR/test_llm_provider.mojo" 2>&1 | tee /tmp/nova_llm_test.log; then
     log_pass "LLM provider"
 else
     log_fail "LLM provider"
@@ -449,7 +694,7 @@ fi
 echo ""
 echo "--- 24. SSE Streaming ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_sse_streaming.mojo" 2>&1 | tee /tmp/nova_sse_streaming_test.log; then
+if nova_run "$SCRIPT_DIR/test_sse_streaming.mojo" 2>&1 | tee /tmp/nova_sse_streaming_test.log; then
     log_pass "SSE streaming"
 else
     log_fail "SSE streaming"
@@ -462,7 +707,7 @@ fi
 echo ""
 echo "--- 25. SSE Auth & Heartbeat ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_sse_auth_heartbeat.mojo" 2>&1 | tee /tmp/nova_sse_auth_heartbeat_test.log; then
+if nova_run "$SCRIPT_DIR/test_sse_auth_heartbeat.mojo" 2>&1 | tee /tmp/nova_sse_auth_heartbeat_test.log; then
     log_pass "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)"
 else
     log_fail "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)"
@@ -475,7 +720,7 @@ fi
 echo ""
 echo "--- 26. Anthropic LLM Provider ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_llm_anthropic.mojo" 2>&1 | tee /tmp/nova_llm_anthropic_test.log; then
+if nova_run "$SCRIPT_DIR/test_llm_anthropic.mojo" 2>&1 | tee /tmp/nova_llm_anthropic_test.log; then
     log_pass "anthropic-llm (native HTTP provider + mock e2e)"
 else
     log_fail "anthropic-llm (native HTTP provider + mock e2e)"
@@ -488,7 +733,7 @@ fi
 echo ""
 echo "--- 27. OpenAI LLM Provider (native HTTP) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_llm_openai_e2e.mojo" 2>&1 | tee /tmp/nova_llm_openai_e2e_test.log; then
+if nova_run "$SCRIPT_DIR/test_llm_openai_e2e.mojo" 2>&1 | tee /tmp/nova_llm_openai_e2e_test.log; then
     log_pass "openai-llm-e2e (native HTTP provider + mock e2e)"
 else
     log_fail "openai-llm-e2e (native HTTP provider + mock e2e)"
@@ -501,7 +746,7 @@ fi
 echo ""
 echo "--- 28. Streaming Response (background + NDJSON) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_streaming.mojo" 2>&1 | tee /tmp/nova_streaming_test.log; then
+if nova_run "$SCRIPT_DIR/test_streaming.mojo" 2>&1 | tee /tmp/nova_streaming_test.log; then
     log_pass "streaming (background producer + NDJSON + builder)"
 else
     log_fail "streaming (background producer + NDJSON + builder)"
@@ -514,7 +759,7 @@ fi
 echo ""
 echo "--- 29. Distributed Tracing (W3C traceparent + spans) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_tracing.mojo" 2>&1 | tee /tmp/nova_tracing_test.log; then
+if nova_run "$SCRIPT_DIR/test_tracing.mojo" 2>&1 | tee /tmp/nova_tracing_test.log; then
     log_pass "tracing (W3C traceparent + span tree + middleware)"
 else
     log_fail "tracing (W3C traceparent + span tree + middleware)"
@@ -527,7 +772,7 @@ fi
 echo ""
 echo "--- 30. File Log Rotation (size-rotating NDJSON sink) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_logfile.mojo" 2>&1 | tee /tmp/nova_logfile_test.log; then
+if nova_run "$SCRIPT_DIR/test_logfile.mojo" 2>&1 | tee /tmp/nova_logfile_test.log; then
     log_pass "file logging (RotatingFileHandler + backup cap + close/reconfigure)"
 else
     log_fail "file logging (RotatingFileHandler + backup cap + close/reconfigure)"
@@ -540,7 +785,7 @@ fi
 echo ""
 echo "--- 31. W3C tracestate (vendor state propagation) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_tracestate.mojo" 2>&1 | tee /tmp/nova_tracestate_test.log; then
+if nova_run "$SCRIPT_DIR/test_tracestate.mojo" 2>&1 | tee /tmp/nova_tracestate_test.log; then
     log_pass "tracestate (parse/validate/build + upsert/remove + middleware pass-through)"
 else
     log_fail "tracestate (parse/validate/build + upsert/remove + middleware pass-through)"
@@ -553,7 +798,7 @@ fi
 echo ""
 echo "--- 32. Request-body Validation (nova.validation) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_validation.mojo" 2>&1 | tee /tmp/nova_validation_test.log; then
+if nova_run "$SCRIPT_DIR/test_validation.mojo" 2>&1 | tee /tmp/nova_validation_test.log; then
     log_pass "request-body validation (Field/Schema/422 error responses)"
 else
     log_fail "request-body validation (Field/Schema/422 error responses)"
@@ -566,7 +811,7 @@ fi
 echo ""
 echo "--- 33. Package facade (from nova import ... top-level re-exports) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_package_facade.mojo" 2>&1 | tee /tmp/nova_facade_test.log; then
+if nova_run "$SCRIPT_DIR/test_package_facade.mojo" 2>&1 | tee /tmp/nova_facade_test.log; then
     log_pass "package facade (top-level re-exports + Field alias + Nova/TestClient)"
 else
     log_fail "package facade (top-level re-exports + Field alias + Nova/TestClient)"
@@ -579,7 +824,7 @@ fi
 echo ""
 echo "--- 34. Background Tasks ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_background_tasks.mojo" 2>&1 | tee /tmp/nova_bg_tasks_test.log; then
+if nova_run "$SCRIPT_DIR/test_background_tasks.mojo" 2>&1 | tee /tmp/nova_bg_tasks_test.log; then
     log_pass "background tasks"
 else
     log_fail "background tasks"
@@ -592,7 +837,7 @@ fi
 echo ""
 echo "--- 35. Event Bus ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_event_bus.mojo" 2>&1 | tee /tmp/nova_event_bus_test.log; then
+if nova_run "$SCRIPT_DIR/test_event_bus.mojo" 2>&1 | tee /tmp/nova_event_bus_test.log; then
     log_pass "event bus"
 else
     log_fail "event bus"
@@ -605,7 +850,7 @@ fi
 echo ""
 echo "--- 36. Security ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_security.mojo" 2>&1 | tee /tmp/nova_security_test.log; then
+if nova_run "$SCRIPT_DIR/test_security.mojo" 2>&1 | tee /tmp/nova_security_test.log; then
     log_pass "security (CSRF + headers)"
 else
     log_fail "security (CSRF + headers)"
@@ -618,7 +863,7 @@ fi
 echo ""
 echo "--- 37. Response Cache ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_response_cache.mojo" 2>&1 | tee /tmp/nova_cache_test.log; then
+if nova_run "$SCRIPT_DIR/test_response_cache.mojo" 2>&1 | tee /tmp/nova_cache_test.log; then
     log_pass "response cache"
 else
     log_fail "response cache"
@@ -631,7 +876,7 @@ fi
 echo ""
 echo "--- 38. API Versioning ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_api_versioning.mojo" 2>&1 | tee /tmp/nova_api_ver_test.log; then
+if nova_run "$SCRIPT_DIR/test_api_versioning.mojo" 2>&1 | tee /tmp/nova_api_ver_test.log; then
     log_pass "API versioning"
 else
     log_fail "API versioning"
@@ -644,7 +889,7 @@ fi
 echo ""
 echo "--- 39. Hot Reload ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_hot_reload.mojo" 2>&1 | tee /tmp/nova_hot_reload_test.log; then
+if nova_run "$SCRIPT_DIR/test_hot_reload.mojo" 2>&1 | tee /tmp/nova_hot_reload_test.log; then
     log_pass "hot reload"
 else
     log_fail "hot reload"
@@ -657,7 +902,7 @@ fi
 echo ""
 echo "--- 40. Migration V2 ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_migration_v2.mojo" 2>&1 | tee /tmp/nova_mig_v2_test.log; then
+if nova_run "$SCRIPT_DIR/test_migration_v2.mojo" 2>&1 | tee /tmp/nova_mig_v2_test.log; then
     log_pass "migration v2"
 else
     log_fail "migration v2"
@@ -670,7 +915,7 @@ fi
 echo ""
 echo "--- 41. DevTools ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_devtools.mojo" 2>&1 | tee /tmp/nova_devtools_test.log; then
+if nova_run "$SCRIPT_DIR/test_devtools.mojo" 2>&1 | tee /tmp/nova_devtools_test.log; then
     log_pass "devtools"
 else
     log_fail "devtools"
@@ -683,7 +928,7 @@ fi
 echo ""
 echo "--- 42. GraphQL ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_graphql.mojo" 2>&1 | tee /tmp/nova_graphql_test.log; then
+if nova_run "$SCRIPT_DIR/test_graphql.mojo" 2>&1 | tee /tmp/nova_graphql_test.log; then
     log_pass "graphql"
 else
     log_fail "graphql"
@@ -696,7 +941,7 @@ fi
 echo ""
 echo "--- 43. A2A Protocol ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_a2a.mojo" 2>&1 | tee /tmp/nova_a2a_test.log; then
+if nova_run "$SCRIPT_DIR/test_a2a.mojo" 2>&1 | tee /tmp/nova_a2a_test.log; then
     log_pass "A2A protocol"
 else
     log_fail "A2A protocol"
@@ -709,7 +954,7 @@ fi
 echo ""
 echo "--- 44. Observability ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_observability.mojo" 2>&1 | tee /tmp/nova_observability_test.log; then
+if nova_run "$SCRIPT_DIR/test_observability.mojo" 2>&1 | tee /tmp/nova_observability_test.log; then
     log_pass "observability (metrics + health + structured logs)"
 else
     log_fail "observability (metrics + health + structured logs)"
@@ -725,14 +970,19 @@ echo "--- 45. MCP Client ---"
 # timeout 保护: test_call_tool_with_pool(flare with_pool keep-alive)曾挂起。
 # 代理必须清空: flare 不识别 CIDR 形式的 no_proxy,走代理会退化为
 # Connection: close(每 RPC 新连接),池化复用断言(maxPerConn >= 5)无法成立。
-# 陷阱:env 赋值必须跟在 `timeout 120 env` 之后;若直接写 `timeout 120
-# HTTP_PROXY=...`,coreutils 会把首个赋值当命令执行(timeout: failed to run
-# command 'HTTP_PROXY='),该节必然失败——0.13.0 曾以该形态合入且从未在全量
-# 中真实通过(3deae69 修复)。勿把 env 前缀拆掉。
-if timeout 120 env \
-   HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
-   NO_PROXY="" no_proxy="" \
-   pixi run mojo run -I src "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
+# 陷阱二:nova_run 是**函数**。`timeout N nova_run …` 与 `env VAR=… nova_run …`
+# 都不成立——两者都去找同名可执行文件,然后 `env: 'nova_run': No such file or
+# directory`。旧形态 `timeout 120 env … <命令>` 之所以能跑,是因为那时命令是
+# pixi(真实可执行文件),赋值的陷阱也在于此:coreutils 会把紧跟 `timeout` 的
+# 首个赋值当命令名(timeout: failed to run command 'HTTP_PROXY='),该节 0.13.0
+# 曾以这种形态合入且从未在全量中真实通过(3deae69 修了一半)。现在:超时交给
+# nova_run 自己的 TEST_TIMEOUT,清空代理放进子 shell 再 export —— 既不触发
+# coreutils 的解析,也不会把这些空 *_PROXY 泄漏给后续段落。
+if (
+    export HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy=""
+    export NO_PROXY="" no_proxy=""
+    TEST_TIMEOUT=120 nova_run "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log
+); then
     log_pass "MCP client (handshake + tools + resources + SSE)"
 else
     log_fail "MCP client (handshake + tools + resources + SSE)"
@@ -745,35 +995,35 @@ fi
 echo ""
 echo "--- 46. Agent Orchestration Engine ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent.mojo" 2>&1 | tee /tmp/nova_agent_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent.mojo" 2>&1 | tee /tmp/nova_agent_test.log; then
     log_pass "agent (LLM tool-calling loop over MCP tools)"
 else
     log_fail "agent (LLM tool-calling loop over MCP tools)"
     cat /tmp/nova_agent_test.log
 fi
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
     log_fail "agent-http (POST /agent endpoint over TestClient)"
     cat /tmp/nova_agent_http_test.log
 fi
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_as_tool.mojo" 2>&1 | tee /tmp/nova_agent_as_tool_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_as_tool.mojo" 2>&1 | tee /tmp/nova_agent_as_tool_test.log; then
     log_pass "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)"
 else
     log_fail "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)"
     cat /tmp/nova_agent_as_tool_test.log
 fi
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_hitl.mojo" 2>&1 | tee /tmp/nova_agent_hitl_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_hitl.mojo" 2>&1 | tee /tmp/nova_agent_hitl_test.log; then
     log_pass "agent-hitl (approval lifecycle over POST /agent)"
 else
     log_fail "agent-hitl (approval lifecycle over POST /agent)"
     cat /tmp/nova_agent_hitl_test.log
 fi
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_persist.mojo" 2>&1 | tee /tmp/nova_agent_persist_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_persist.mojo" 2>&1 | tee /tmp/nova_agent_persist_test.log; then
     log_pass "agent-persist (SQLite durability: approvals/tasks/SSE history)"
 else
     log_fail "agent-persist (SQLite durability: approvals/tasks/SSE history)"
@@ -792,8 +1042,7 @@ if [ "$RUN_API" -eq 1 ]; then
     # in imported modules (auth.mojo, models.mojo, etc.).
     if [ ! -f "$PROJECT_ROOT/nova" ] || find "$PROJECT_ROOT/src" -name "*.mojo" -newer "$PROJECT_ROOT/nova" 2>/dev/null | grep -q .; then
         echo "Building Nova server (source changes detected)..."
-        if ! pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova" \
-            -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+        if ! nova_build "$PROJECT_ROOT/src/main.mojo" "$PROJECT_ROOT/nova" 2>&1; then
             log_fail "server build"
             exit 3
         fi
@@ -855,7 +1104,7 @@ fi
 echo ""
 echo "--- 48. A2A Client ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_a2a_client.mojo" 2>&1 | tee /tmp/nova_a2a_client_test.log; then
+if nova_run "$SCRIPT_DIR/test_a2a_client.mojo" 2>&1 | tee /tmp/nova_a2a_client_test.log; then
     log_pass "A2A client (card + tasks + messages + artifacts)"
 else
     log_fail "A2A client (card + tasks + messages + artifacts)"
@@ -868,7 +1117,7 @@ fi
 echo ""
 echo "--- 49. Agent Peer Routing ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_peers.mojo" 2>&1 | tee /tmp/nova_agent_peers_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_peers.mojo" 2>&1 | tee /tmp/nova_agent_peers_test.log; then
     log_pass "agent-peers (call_agent tool routes subtasks to peer agents)"
 else
     log_fail "agent-peers (call_agent tool routes subtasks to peer agents)"
@@ -881,7 +1130,7 @@ fi
 echo ""
 echo "--- 50. Agent Pipeline Orchestration ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_pipeline.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_pipeline.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_test.log; then
     log_pass "agent-pipeline (sequential + parallel groups + output recording)"
 else
     log_fail "agent-pipeline (sequential + parallel groups + output recording)"
@@ -894,7 +1143,7 @@ fi
 echo ""
 echo "--- 51. Agent Pipeline HTTP ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_pipeline_http.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_http_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_pipeline_http.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_http_test.log; then
     log_pass "agent-pipeline-http (register_pipeline + background runs + persistence)"
 else
     log_fail "agent-pipeline-http (register_pipeline + background runs + persistence)"
@@ -907,7 +1156,7 @@ fi
 echo ""
 echo "--- 52. Multi-Agent Orchestration ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_agent_multi.mojo" 2>&1 | tee /tmp/nova_agent_multi_test.log; then
+if nova_run "$SCRIPT_DIR/test_agent_multi.mojo" 2>&1 | tee /tmp/nova_agent_multi_test.log; then
     log_pass "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)"
 else
     log_fail "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)"
@@ -930,9 +1179,7 @@ if [ "$RUN_API" -eq 1 ]; then
     fi
 
     # Build the dedicated HTTPS test server (blocks, so run as a binary).
-    if ! pixi run mojo build -I src "$SCRIPT_DIR/https_server.mojo" \
-        -o /tmp/nova_https_test \
-        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+    if ! nova_build "$SCRIPT_DIR/https_server.mojo" /tmp/nova_https_test 2>&1; then
         log_fail "https server build"
         exit 3
     fi
@@ -1005,7 +1252,7 @@ fi
 echo ""
 echo "--- 54. LLM Extra Providers (multi-vendor + cost + fallback) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_llm_extra.mojo" 2>&1 | tee /tmp/nova_llm_extra_test.log; then
+if nova_run "$SCRIPT_DIR/test_llm_extra.mojo" 2>&1 | tee /tmp/nova_llm_extra_test.log; then
     log_pass "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)"
 else
     log_fail "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)"
@@ -1021,8 +1268,7 @@ if [ "$RUN_API" -eq 1 ]; then
 
     # Build if needed
     if [ ! -f "$PROJECT_ROOT/nova" ]; then
-        pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -o "$PROJECT_ROOT/nova" \
-            -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14
+        nova_build "$PROJECT_ROOT/src/main.mojo" "$PROJECT_ROOT/nova"
     fi
 
     # Fail fast before starting the 4-worker master: a stale server on
@@ -1072,7 +1318,7 @@ fi
 echo ""
 echo "--- 56. OTLP Export (zero-SDK OTLP/HTTP exporter) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_otlp.mojo" 2>&1 | tee /tmp/nova_otlp_test.log; then
+if nova_run "$SCRIPT_DIR/test_otlp.mojo" 2>&1 | tee /tmp/nova_otlp_test.log; then
     log_pass "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)"
 else
     log_fail "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)"
@@ -1085,7 +1331,7 @@ fi
 echo ""
 echo "--- 57. AsyncEngine (asyncpg-backed async ORM) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_async_orm.mojo" 2>&1 | tee /tmp/nova_async_orm_test.log; then
+if nova_run "$SCRIPT_DIR/test_async_orm.mojo" 2>&1 | tee /tmp/nova_async_orm_test.log; then
     if grep -q "SKIP:" /tmp/nova_async_orm_test.log; then
         log_skip "async-orm (asyncpg or PostgreSQL unavailable)"
     else
@@ -1102,7 +1348,7 @@ fi
 echo ""
 echo "--- 58. Concurrent (blocking-offload pool) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_concurrent.mojo" 2>&1 | tee /tmp/nova_concurrent_test.log; then
+if nova_run "$SCRIPT_DIR/test_concurrent.mojo" 2>&1 | tee /tmp/nova_concurrent_test.log; then
     log_pass "concurrent (run_blocking pool + cancellation)"
 else
     log_fail "concurrent (run_blocking pool + cancellation)"
@@ -1115,7 +1361,7 @@ fi
 echo ""
 echo "--- 59. Cross-Process Event Bus ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_event_bus_cross_process.mojo" 2>&1 | tee /tmp/nova_xbus_test.log; then
+if nova_run "$SCRIPT_DIR/test_event_bus_cross_process.mojo" 2>&1 | tee /tmp/nova_xbus_test.log; then
     log_pass "cross-process event bus (UDP multicast fan-out)"
 else
     log_fail "cross-process event bus (UDP multicast fan-out)"
@@ -1128,7 +1374,7 @@ fi
 echo ""
 echo "--- 60. Task Scheduler (cron + interval) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_task_scheduler.mojo" 2>&1 | tee /tmp/nova_sched_test.log; then
+if nova_run "$SCRIPT_DIR/test_task_scheduler.mojo" 2>&1 | tee /tmp/nova_sched_test.log; then
     log_pass "task scheduler (cron/interval jobs)"
 else
     log_fail "task scheduler (cron/interval jobs)"
@@ -1141,7 +1387,7 @@ fi
 echo ""
 echo "--- 61. SSE Replay (Last-Event-ID) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_sse_replay.mojo" 2>&1 | tee /tmp/nova_sse_replay_test.log; then
+if nova_run "$SCRIPT_DIR/test_sse_replay.mojo" 2>&1 | tee /tmp/nova_sse_replay_test.log; then
     log_pass "sse-replay (Last-Event-ID resumption + bounded buffer)"
 else
     log_fail "sse-replay (Last-Event-ID resumption + bounded buffer)"
@@ -1154,7 +1400,7 @@ fi
 echo ""
 echo "--- 62. WSGI/ASGI Gateway ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_gateway_wsgi_asgi.mojo" 2>&1 | tee /tmp/nova_gateway_test.log; then
+if nova_run "$SCRIPT_DIR/test_gateway_wsgi_asgi.mojo" 2>&1 | tee /tmp/nova_gateway_test.log; then
     log_pass "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)"
 else
     log_fail "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)"
@@ -1167,9 +1413,7 @@ fi
 echo ""
 echo "--- 63. SQLite FFI Driver (pure-Mojo bind loop) ---"
 
-if pixi run mojo build -I src -I /home/rontom/mojo_project/flare/src \
-    "$SCRIPT_DIR/test_sqlite_ffi.mojo" -o /tmp/nova_sqlite_ffi_test \
-    -Xlinker -lsqlite3 2>&1; then
+if nova_build "$SCRIPT_DIR/test_sqlite_ffi.mojo" /tmp/nova_sqlite_ffi_test -I /home/rontom/mojo_project/flare/src -Xlinker -lsqlite3 2>&1; then
     if /tmp/nova_sqlite_ffi_test 2>&1 | tee /tmp/nova_sqlite_ffi_test.log; then
         log_pass "sqlite-ffi (CRUD/types/executemany fast path/transactions)"
     else
@@ -1186,7 +1430,7 @@ fi
 echo ""
 echo "--- 64. Datastar SSE-driven hypermedia (patch-elements/patch-signals) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_datastar.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_datastar.mojo" 2>&1 \
     | tee /tmp/nova_datastar_test.log; then
     log_pass "datastar (frames/multiline/remove/signals/channel)"
 else
@@ -1228,9 +1472,7 @@ if [ "$RUN_API" -eq 1 ]; then
     # Build the dedicated HTTP/3 test server (blocks, so run as a binary).
     # libpython must be linked so the H3 pthread can take the GIL
     # (PyGILState_Ensure) before touching Python objects.
-    if ! pixi run mojo build -I src "$SCRIPT_DIR/h3_server.mojo" \
-        -o /tmp/nova_h3_test \
-        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+    if ! nova_build "$SCRIPT_DIR/h3_server.mojo" /tmp/nova_h3_test 2>&1; then
         log_fail "http3 server build"
         exit 3
     fi
@@ -1272,7 +1514,7 @@ c.close()
     # -I src required: test imports nova.http (which forwards flare.http).
     if LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
        CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
-       pixi run mojo run -I src "$SCRIPT_DIR/test_h3.mojo" 2>&1 \
+       nova_run "$SCRIPT_DIR/test_h3.mojo" 2>&1 \
        | tee /tmp/nova_h3_test.log; then
         log_pass "http3 end-to-end (QUIC GET/POST/404 + shared TCP handler)"
     else
@@ -1323,8 +1565,7 @@ else
     echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
 fi
 
-if NOVA_REDIS_PORT="$REDIS_PORT" pixi run mojo run -I src \
-    "$SCRIPT_DIR/test_redis_broker.mojo" 2>&1 \
+if NOVA_REDIS_PORT="$REDIS_PORT" nova_run "$SCRIPT_DIR/test_redis_broker.mojo" 2>&1 \
     | tee /tmp/nova_redis_test.log; then
     log_pass "redis broker (ping/setget/enqueue/consume/FIFO/retry/DLQ/flush)"
 else
@@ -1371,8 +1612,7 @@ else
     echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
 fi
 
-if NOVA_REDIS_PORT="$REDIS_PORT" pixi run mojo run -I src \
-    "$SCRIPT_DIR/test_redis_history.mojo" 2>&1 \
+if NOVA_REDIS_PORT="$REDIS_PORT" nova_run "$SCRIPT_DIR/test_redis_history.mojo" 2>&1 \
     | tee /tmp/nova_redis_history_test.log; then
     log_pass "task history (started/succeeded/failed/query/count/pagination/clear/worker hook)"
 else
@@ -1419,8 +1659,7 @@ else
     echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
 fi
 
-if NOVA_REDIS_PORT="$REDIS_PORT" pixi run mojo run -I src \
-    "$SCRIPT_DIR/test_redis_cache.mojo" 2>&1 \
+if NOVA_REDIS_PORT="$REDIS_PORT" nova_run "$SCRIPT_DIR/test_redis_cache.mojo" 2>&1 \
     | tee /tmp/nova_redis_cache_test.log; then
     log_pass "redis response cache (roundtrip/ttl/invalidate/clear/304/shared)"
 else
@@ -1437,7 +1676,7 @@ fi
 echo ""
 echo "--- 68. DevTools (/__nova__/* endpoints + request-log middleware) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_devtools.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_devtools.mojo" 2>&1 \
     | tee /tmp/nova_devtools_test.log; then
     log_pass "devtools (register_routes endpoints + install middleware + stats)"
 else
@@ -1451,7 +1690,7 @@ fi
 echo ""
 echo "--- 69. GraphQL over HTTP ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_graphql_http.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_graphql_http.mojo" 2>&1 \
     | tee /tmp/nova_graphql_http_test.log; then
     log_pass "graphql over http (query/operationName/mutation/400s/introspection)"
 else
@@ -1465,9 +1704,7 @@ fi
 echo ""
 echo "--- 70. Graceful Shutdown (drain in-flight on SIGTERM, exit 0) ---"
 
-if pixi run mojo build -I src "$SCRIPT_DIR/demo_graceful.mojo" \
-    -o /tmp/nova_graceful_test \
-    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+if nova_build "$SCRIPT_DIR/demo_graceful.mojo" /tmp/nova_graceful_test 2>&1; then
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
     CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
@@ -1546,16 +1783,14 @@ echo "--- 71. A2A cross-process e2e (real Nova server on 18090) ---"
 # Kill any stale e2e server from a previous (aborted) run.
 pkill -f /tmp/nova_a2a_e2e_app 2>/dev/null || true
 
-if pixi run mojo build -I src "$SCRIPT_DIR/nova_a2a_app.mojo" \
-    -o /tmp/nova_a2a_e2e_app \
-    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+if nova_build "$SCRIPT_DIR/nova_a2a_app.mojo" /tmp/nova_a2a_e2e_app 2>&1; then
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
     CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default" \
         /tmp/nova_a2a_e2e_app > /tmp/nova_a2a_e2e_server.log 2>&1 &
     SERVER_PID=$!
 
-    if pixi run mojo run -I src "$SCRIPT_DIR/test_a2a_e2e.mojo" 2>&1 \
+    if nova_run "$SCRIPT_DIR/test_a2a_e2e.mojo" 2>&1 \
         | tee /tmp/nova_a2a_e2e_test.log; then
         log_pass "a2a cross-process e2e (card/tasks/message/stream/404)"
     else
@@ -1574,7 +1809,7 @@ fi
 
 echo "--- 72. Server-side sessions (signed cookie + memory/Redis stores) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_session.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_session.mojo" 2>&1 \
     | tee /tmp/nova_session_test.log; then
     log_pass "server-side sessions (signed cookie/persist/destroy/rotate/ttl)"
 else
@@ -1586,7 +1821,7 @@ rm -f /tmp/nova_session_test.log
 
 echo "--- 73. i18n (locale negotiation + catalog + interpolation) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_i18n.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_i18n.mojo" 2>&1 \
     | tee /tmp/nova_i18n_test.log; then
     log_pass "i18n (Accept-Language/query/cookie negotiation + t/translate/context)"
 else
@@ -1598,7 +1833,7 @@ rm -f /tmp/nova_i18n_test.log
 
 echo "--- 74. trace sampling (sampler policy + middleware) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_sampler.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_sampler.mojo" 2>&1 \
     | tee /tmp/nova_sampler_test.log; then
     log_pass "trace sampling (TraceSampler always/never/ratio + parent inheritance + env)"
 else
@@ -1610,7 +1845,7 @@ rm -f /tmp/nova_sampler_test.log
 
 echo "--- 75. migration scripts (autogenerate + versioned dir) ---"
 
-if pixi run mojo run -I src "$SCRIPT_DIR/test_migration_scripts.mojo" 2>&1 \
+if nova_run "$SCRIPT_DIR/test_migration_scripts.mojo" 2>&1 \
     | tee /tmp/nova_mig_scripts_test.log; then
     log_pass "migration scripts (autogenerate + migrate_dir + rollback_dir)"
 else
@@ -1649,7 +1884,7 @@ fi
 rm -f /tmp/nova_worker_lifecycle.log /tmp/nova_worker_lifecycle_master.log
 
 # Worker helper units (env/arg parsing) — pure, no binary needed.
-if NOVA_WORKERS=3 pixi run mojo run -I src "$SCRIPT_DIR/test_worker_units.mojo" 2>&1 \
+if NOVA_WORKERS=3 nova_run "$SCRIPT_DIR/test_worker_units.mojo" 2>&1 \
     | tee /tmp/nova_worker_units.log; then
     log_pass "worker arg/env parsing helpers"
 else
@@ -1683,34 +1918,17 @@ rm -f /tmp/nova_db_smoke.log
 echo ""
 echo "--- 78. graceful + logging + cli unit basics ---"
 
-# Run a self-contained .mojo unit test. `pixi run mojo run` JIT-compiles
-# and executes; on heavy modules the JIT can exceed CI timeouts (300 s), and
-# genuine Mojo compile errors are slow to surface there. When the `mojo run`
-# path fails we therefore retry once via `mojo build` + running the binary —
-# the build output is separate (compile errors are shown on their own) and a
-# binary pass still counts as a test pass (labelled "via build").
-unit_run() {
-    local name="$1" label="$2" logf="$3" logb="${3}.build" bin="/tmp/nova_unit_bin"
-    if pixi run mojo run -I src "$SCRIPT_DIR/$name" > "$logf" 2>&1; then
+# Run a self-contained .mojo unit test. 这里和其余用例一样走 nova_run:
+# 编译产物被缓存,重跑不必再付一次编译。
+unit_run() {                         # $1=文件名 $2=标签 $3=日志路径
+    local name="$1" label="$2" logf="$3"
+    if nova_run "$SCRIPT_DIR/$name" > "$logf" 2>&1; then
         log_pass "$label"
         rm -f "$logf"
-        return 0
-    fi
-    echo -e "${YELLOW}   '$name' failed under mojo run — retrying via mojo build + binary${NC}"
-    if pixi run mojo build -I src -o "$bin" "$SCRIPT_DIR/$name" > "$logb" 2>&1; then
-        if pixi run "$bin" > "$logf" 2>&1; then
-            log_pass "$label (via build)"
-            echo "   note: mojo run path failed, but the compiled binary passed —"
-            echo "         inspect $logf for the transient mojo run failure"
-        else
-            cat "$logf"
-            log_fail "$label (binary also failed)"
-        fi
     else
-        cat "$logb"
-        log_fail "$label (mojo run and mojo build both failed)"
+        cat "$logf"
+        log_fail "$label"
     fi
-    rm -f "$logf" "$logb" "$bin"
 }
 
 unit_run test_graceful_unit.mojo "graceful serve_graceful(timeout_ms=0) raises" /tmp/nova_graceful_unit.log
@@ -1730,9 +1948,7 @@ echo "--- 79. gRPC e2e (nova.grpc window: real h2c loopback, unary+health+status
 # a real GrpcClient over loopback h2c.
 pkill -f /tmp/nova_grpc_e2e_srv 2>/dev/null || true
 
-if pixi run mojo build -I src "$SCRIPT_DIR/grpc_echo_server.mojo" \
-    -o /tmp/nova_grpc_e2e_srv \
-    -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+if nova_build "$SCRIPT_DIR/grpc_echo_server.mojo" /tmp/nova_grpc_e2e_srv 2>&1; then
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
     NOVA_TEST_GRPC_PORT=50053 \
     LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
@@ -1742,8 +1958,7 @@ if pixi run mojo build -I src "$SCRIPT_DIR/grpc_echo_server.mojo" \
 
     # The client suite retries its first connect for up to 20 s, so the
     # server build/JIT skew needs no separate readiness probe here.
-    if NOVA_TEST_GRPC_PORT=50053 pixi run mojo run -I src \
-        "$SCRIPT_DIR/test_grpc.mojo" 2>&1 | tee /tmp/nova_grpc_e2e_test.log; then
+    if NOVA_TEST_GRPC_PORT=50053 nova_run "$SCRIPT_DIR/test_grpc.mojo" 2>&1 | tee /tmp/nova_grpc_e2e_test.log; then
         log_pass "gRPC e2e (nova.grpc unary/health/UNIMPLEMENTED over h2c)"
     else
         log_fail "gRPC e2e (nova.grpc unary/health/UNIMPLEMENTED)"
@@ -1890,9 +2105,7 @@ if [ "$RUN_API" -eq 1 ]; then
     echo ""
     echo "--- 98. HTTP/2 cleartext (h2c prior knowledge + the Upgrade gap) ---"
 
-    if ! pixi run mojo build -I src "$SCRIPT_DIR/h2c_server.mojo" \
-        -o /tmp/nova_h2c_test \
-        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+    if ! nova_build "$SCRIPT_DIR/h2c_server.mojo" /tmp/nova_h2c_test 2>&1; then
         log_fail "h2c server build"
         exit 3
     fi
@@ -1954,7 +2167,7 @@ if [ "$RUN_API" -eq 1 ]; then
     echo ""
     echo "--- 99. Locale fallback policy (not RFC 4647) ---"
 
-    if pixi run mojo run -I src "$SCRIPT_DIR/test_i18n_fallback.mojo" 2>&1 \
+    if nova_run "$SCRIPT_DIR/test_i18n_fallback.mojo" 2>&1 \
         | tee /tmp/nova_i18n_fallback_test.log; then
         log_pass "locale fallback policy (10 cases, incl. the three divergence pairs)"
     else
@@ -1975,9 +2188,7 @@ if [ "$RUN_API" -eq 1 ]; then
     # Stale children from an aborted run would hold ports 9500-9580.
     pkill -f /tmp/nova_wire_protocol 2>/dev/null || true
 
-    if pixi run mojo build -I src "$SCRIPT_DIR/test_wire_protocol.mojo" \
-        -o /tmp/nova_wire_protocol \
-        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+    if nova_build "$SCRIPT_DIR/test_wire_protocol.mojo" /tmp/nova_wire_protocol 2>&1; then
         # Written to a file, never piped: the suite forks reactor children that
         # inherit stdout, and a pipe held by one of them would hang `tee`.
         PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"

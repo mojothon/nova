@@ -43,10 +43,14 @@ pixi run test
 单个模块测试：
 
 ```bash
-pixi run mojo run -I src tests/test_<module>.mojo
+pixi run mojo run -I src tests/test_<module>.mojo     # 裸 JIT
+pixi run test-<module>                                # 走 runner,编译产物带缓存
+bash tests/run_tests.sh --only test_<module>.mojo     # 同上,显式指定文件
 ```
 
 常用入口已注册为 pixi task（`pixi run test-router`、`pixi run test-orm`、`pixi run test-mcp` 等，见 `pixi.toml` 的 `[tasks]`）。
+
+`pixi run test` 会先并行预编译全部用例、再按序执行，产物落在 `.cache/nova-tests/`：第二轮不再付编译钱，改了哪个测试就只重建哪个（改 `src/` 则全部重建）。排查单个失败用例时用 `pixi run test --only <file>.mojo` 而不是全量，详见 [docs/testing.md](docs/testing.md) 的「运行测试」。
 
 CI 门禁（`.github/workflows/ci.yml`）：
 

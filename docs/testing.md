@@ -190,10 +190,44 @@ def assert_true(cond: Bool, msg: String = "") raises:
 
 ## 运行测试
 
-```bash
-# 单个测试文件
-pixi run mojo run -I src tests/test_testclient.mojo
+单个测试文件:
 
-# 完整测试套件
-bash tests/run_tests.sh
+```bash
+pixi run mojo run -I src tests/test_testclient.mojo      # 裸 JIT,最贴近"我自己跑一个文件"
+pixi run test-sse                                        # pixi 任务(key_tasks 里有 53 个,都走 runner)
+bash tests/run_tests.sh --only test_testclient.mojo      # 与上一个等价,直接指定文件名
 ```
+
+完整测试套件:
+
+```bash
+pixi run test
+```
+
+`pixi run test` 就是 `bash tests/run_tests.sh`。它把两件事分开了:**先并行预编译全部
+用例,再按序执行**。编译产物留在 `.cache/nova-tests/`(以及脚本里原本指定的
+`/tmp/nova_*` 路径),下一轮只要依赖没变就直接跑上次的二进制:
+
+| 场景 | 命令 |
+|------|--------|
+| 全量 | `pixi run test` |
+| 只跑提到某个文件的段落 | `pixi run test --only test_sse.mojo` |
+| 只看选中了哪些段落(不执行) | `pixi run test --list --only sse` |
+| 列出全部段落 | `pixi run test --list` |
+| 跳过需要起来真实服务的段落 | `pixi run test --no-api` |
+| 调整编译并行度(默认 4) | `pixi run test --jobs 8` |
+| 丢弃所有编译产物后重建 | `pixi run test --clean` |
+
+新鲜度判定:测试文件本身,或任一 `src/**/*.mojo` 比产物新,就重建。tests/ 之间
+不互相 import,所以**改一个测试只重建那一个**;动到 `src/` 则必然全部重建(并行)。
+同理,第一次跑是全钱,第二次起就只付执行时间。
+
+`--only` 一段都没匹配到时 runner 会如实 **exit 3**,而不是拿「0 passed / ALL TESTS PASSED」
+糊过去 —— 写错文件名的 `pixi run test-<x>` 会当场暴露。
+
+两个调试入口:
+
+- 缓存下来的二进制就在 `.cache/nova-tests/<文件名去掉 .mojo>`,可以自己重跑 ——
+  记得带上 `LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib"`(runner 就是这么跑的)。
+- 编译失败的完整日志在 `<产物>.buildlog`,runner 会把它摊到 stderr 再 exit 3;
+  不必事后用 `--clean` 复现一遍。

@@ -208,6 +208,9 @@ output/*
 tests/nova
 tests/probe_agent_compile.mojo
 
+# run_tests.sh --only 生成的筛后副本
+tests/.run_tests.filtered.sh
+
 # bench.py --baseline 生成的本地基线(机器负载随环境而异,不入库)
 tests/.bench_baseline
 
