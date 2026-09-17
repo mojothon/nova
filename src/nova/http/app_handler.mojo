@@ -101,6 +101,11 @@ struct NovaAppHandler(OffloadHandler, Movable):
     never registered a raw route."""
     var _raw_offload: Bool
     """Cached ``router.raw.has_offload()`` — gates ``wants_offload``."""
+    var _serves_python: Bool
+    """Cached "handling a request may reach CPython" — see
+    :meth:`serves_python`.  Conservative by construction: every
+    registered callback is an *arbitrary* closure, so the only way to
+    stay ``False`` is an app made entirely of raw routes."""
 
     def __init__(
         out self,
@@ -124,6 +129,14 @@ struct NovaAppHandler(OffloadHandler, Movable):
         self._no_gate = ConcurrencyGate(0)
         self._has_raw = self.router.raw.count() > 0
         self._raw_offload = self.router.raw.has_offload()
+        self._serves_python = (
+            len(self.middlewares) > 0
+            or len(self.before_hooks) > 0
+            or len(self.after_hooks) > 0
+            or len(self.static_mounts) > 0
+            or len(self.exception_handlers) > 0
+            or len(self.router.handlers) > 0
+        )
 
     def serve(self, req: Request) raises -> Response:
         # 0. Snapshot method + path for hooks / error reporting
@@ -281,6 +294,52 @@ struct NovaAppHandler(OffloadHandler, Movable):
                 method, url, parsed.status_code, parsed.detail,
             )
             return self._apply_after_hooks(error_resp^, 0)
+
+    def serves_python(self) -> Bool:
+        """Whether handling a request may reach CPython.
+
+        Cached at construction time: middleware, hooks, static mounts,
+        exception handlers and ordinary route handlers are all either
+        arbitrary user closures or features that live in Python (DI
+        holds Python objects, so do session data, i18n catalogs and
+        Jinja2 templates) — any of them makes the answer ``True``.
+
+        ``False`` therefore means exactly one thing: this app has
+        nothing but raw routes, whose handlers already contracted for a
+        Python-free lane in order to be offloadable.
+
+        Used by the HTTP/3 reactor to decide whether it must hold the
+        GIL — see :meth:`python_free`.
+        """
+        return self._serves_python
+
+    def python_free(self, method: String, url: String) -> Bool:
+        """Whether serving *this* request provably touches no Python.
+
+        ``True`` in exactly two situations:
+
+        - The app never bound Python at all (:meth:`serves_python` is
+          ``False``) — then every request is Python-free, the 404 path
+          included, because it falls through to the built-in error
+          response.
+        - This request matches a raw route.  Raw routes bypass
+          ``NovaRequest``, middleware, DI and hooks entirely, so they
+          are Python-free by the same contract the offload lane rides
+          on — whatever else the app registered is irrelevant.
+
+        Anything else answers ``False``.  Deliberately conservative: on
+        a raw pthread a wrong ``True`` is a segfault, not an exception
+        anyone can catch, so doubt resolves to holding the GIL.
+        """
+        if not self._serves_python:
+            return True
+        if self._has_raw:
+            try:
+                if self.router.raw.lookup(method, _path_only(url)):
+                    return True
+            except:
+                return False
+        return False
 
     def wants_offload(self, ref req: Request) -> Bool:
         """Park raw routes that asked for it; keep everything else inline.

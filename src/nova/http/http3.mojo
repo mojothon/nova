@@ -27,6 +27,11 @@ Thread safety:
 - The thread body never raises across the pthread boundary: every
   raising call is wrapped in try/except, matching flare's worker-entry
   contract.
+- The thread has no Python thread state, so requests that may reach
+  CPython are served inside ``PyGILState_Ensure`` /
+  ``PyGILState_Release``.  Requests Nova can prove Python-free (see
+  ``NovaAppHandler.python_free``) are served without touching the GIL
+  at all.
 """
 
 from std.atomic import Atomic, Ordering
@@ -118,13 +123,19 @@ def _free_raw(ptr: _OpaquePtr):
 
 # ── GIL plumbing (linked libpython) ────────────────────────────────────
 #
-# A raw pthread has no Python thread state.  The first ``Python.dict()``
-# inside ``NovaRequest.__init__`` on the H3 thread segfaults in
-# ``PyDict_New`` at CPython 3.14's ``_Py_freelists_GET`` (per-thread
-# freelists read from an uninitialised thread state).  We grab the GIL
-# for the duration of request handling; ``PyGILState_Ensure`` is callable
-# from any native thread and bootstraps the thread state on first use.
-# The binary must link libpython3.14.so, same pattern as
+# A raw pthread has no Python thread state, and touching CPython from
+# one is a *segfault* rather than an exception: historically the first
+# victim was the ``Python.dict()`` in ``NovaRequest.__init__``, which
+# died in ``PyDict_New`` at CPython 3.14's ``_Py_freelists_GET``
+# (per-thread freelists read from an uninitialised thread state).  So
+# request handling must be inside ``PyGILState_Ensure`` — callable from
+# any native thread, and it bootstraps the thread state on first use.
+#
+# What changed since: there is no longer a *mandatory* Python call per
+# request (the DI slots are materialised lazily), so the GIL is now
+# taken only for requests Nova cannot prove Python-free — see
+# ``NovaAppHandler.python_free``.  The symbol is still referenced, so
+# the binary must keep linking libpython, same pattern as
 # ``nova.orm.SQLiteFFIDriver``'s ``-Xlinker -lsqlite3``:
 #
 #     mojo build -Xlinker -L<env>/lib -Xlinker -lpython3.14
@@ -213,13 +224,18 @@ def _h3_entry(arg: _OpaquePtr) -> _OpaquePtr:
                 for j in range(len(ready)):
                     var stream_id = ready[j]
                     var req = listener.take_http3_request(slot, stream_id)
-                    # CPython freelist crash workaround: this raw pthread
-                    # has no Python thread state, so the first Python.dict()
-                    # inside NovaRequest.__init__ segfaults (PyDict_New /
-                    # _Py_freelists_GET on CPython 3.14).  Hold the GIL for
-                    # the duration of request handling; release it afterwards
-                    # so the main thread's Python calls are not starved.
-                    var gil_state = _gil_enter()
+                    # This raw pthread has no Python thread state, so
+                    # anything that reaches CPython must run holding the
+                    # GIL.  Requests Nova can prove pure Mojo (raw routes,
+                    # or an app with nothing but raw routes) skip the
+                    # handshake instead of paying Ensure/Release for
+                    # nothing — and skipping it also keeps a Python-free
+                    # H3 lane off the main thread's GIL entirely.
+                    var gil_state: Optional[c_int] = Optional[c_int]()
+                    if not arc[].python_free(
+                        String(req.method), String(req.url)
+                    ):
+                        gil_state = Optional(_gil_enter())
                     try:
                         var resp = arc[].serve(req^)
                         _ = listener.emit_http3_response(
@@ -227,7 +243,8 @@ def _h3_entry(arg: _OpaquePtr) -> _OpaquePtr:
                         )
                     except:
                         pass
-                    _gil_leave(gil_state)
+                    if gil_state:
+                        _gil_leave(gil_state.value())
         except:
             pass
         try:
