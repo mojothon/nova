@@ -1856,6 +1856,20 @@ echo "--- 93. Middleware config identity (two instances keep their own config) -
 unit_run test_middleware_config.mojo "middleware config identity (per-instance config)" /tmp/nova_mwconfig.log
 
 # ---------------------------------------------------------------------------
+# 94. Server-side WebSocket heartbeat (dead peers are reaped, live ones survive)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 94. WS server heartbeat (PING + silence deadline) ---"
+unit_run test_ws_heartbeat.mojo "WS heartbeat (policy + dead peer reaped, live peer kept)" /tmp/nova_ws_heartbeat.log
+
+# ---------------------------------------------------------------------------
+# 95. SSE event journal (Last-Event-ID replay across a restart)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 95. SSE event journal (durable replay) ---"
+unit_run test_sse_journal.mojo "SSE journal (restart survival, retention, escaping)" /tmp/nova_sse_journal.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
