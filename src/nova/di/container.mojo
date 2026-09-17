@@ -20,7 +20,7 @@ Usage in handlers::
 
 from std.python import Python, PythonObject
 from nova.core.request import NovaRequest
-from nova.orm import Engine, SQLiteDriver
+from nova.orm import Engine
 
 
 def di_cache_hotpath() raises:
@@ -182,13 +182,17 @@ struct DIContainer(Movable):
 def di_get_engine(di: PythonObject) raises -> Engine:
     """Reconstruct an ``Engine`` from ``di["db"]``.
 
-    ``di["db"]`` is a Python tuple ``(sqlite3.Connection, db_path_str)``.
+    ``di["db"]`` is a Python tuple ``(connection, db_path_str)``.  The
+    connection element is no longer used: the ORM now runs on the FFI
+    SQLite driver, so the engine opens its own libsqlite3 connection to
+    *db_path*.  Consequences: the engine no longer shares a transaction
+    with whatever Python connection is in the tuple (each scope gets a
+    fresh connection to the same file), and callers must link
+    ``-lsqlite3``.
     """
     var entry = di["db"]
-    var conn = entry[0]
     var db_path = String(entry[1])
-    var driver = SQLiteDriver(db_path, conn)
-    return Engine(driver)
+    return Engine.connect("sqlite:///" + db_path)
 
 
 def di_get_config(di: PythonObject, key: String) raises -> PythonObject:

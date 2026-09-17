@@ -51,6 +51,21 @@ def _empty_params() raises -> PythonObject:
     return Python.evaluate("lambda: ()")()
 
 
+def _params1(a: PythonObject) raises -> PythonObject:
+    """One-element parameter tuple."""
+    return Python.evaluate("lambda a: (a,)")(a)
+
+
+def _params2(a: PythonObject, b: PythonObject) raises -> PythonObject:
+    """Two-element parameter tuple."""
+    return Python.evaluate("lambda a, b: (a, b)")(a, b)
+
+
+def _is_none(o: PythonObject) raises -> Bool:
+    return Int(py=Python.evaluate("lambda o: int(o is None)")(o)) == 1
+
+
+
 # ── Tests ────────────────────────────────────────────────────────────────
 
 
@@ -96,7 +111,7 @@ def test_basic_crud() raises:
 
 
 def test_parameter_types() raises:
-    """int / float / text / null / blob bindings and type mapping."""
+    """Bind int / float / text / null / blob values and check type mapping."""
     var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
     try:
         _ = db.execute(
@@ -237,11 +252,94 @@ def test_perf_probe() raises:
         db.close()
 
 
+def test_shared_connection() raises:
+    """Copies of a driver share one sqlite3* — one transaction, one close."""
+    var a = SQLiteFFIDriver.connect("sqlite:///:memory:")
+    var b = a.copy()
+    _ = b.execute("CREATE TABLE t(x INTEGER)", _empty_params())
+    _ = a.execute("INSERT INTO t VALUES (?)", _params1(PythonObject(7)))
+    var rows = b.fetch_all("SELECT x FROM t", _empty_params())
+    _assert_true(
+        _py_len(rows) == 1 and _py_int(_py_get(_py_get(rows, 0), 0)) == 7,
+        "copy shares the connection: write via one copy, read via the other",
+    )
+
+    _ = b.execute("BEGIN", _empty_params())
+    _ = a.execute("INSERT INTO t VALUES (?)", _params1(PythonObject(9)))
+    _ = a.execute("ROLLBACK", _empty_params())
+    var after = b.fetch_all("SELECT x FROM t", _empty_params())
+    _assert_true(
+        _py_len(after) == 1,
+        "BEGIN/ROLLBACK through either copy acts on the shared transaction",
+    )
+
+    b.close()
+    var unusable = False
+    try:
+        _ = a.execute("SELECT 1", _empty_params())
+    except:
+        unusable = True
+    _assert_true(
+        unusable, "close() through a copy closes the shared handle (no double use)"
+    )
+
+
+def test_statement_cache_reuse() raises:
+    """A cached statement rebinds cleanly — no stale bindings, no stale rows."""
+    var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
+    try:
+        _ = db.execute("CREATE TABLE t(x INTEGER, y TEXT)", _empty_params())
+        var ins = "INSERT INTO t VALUES (?, ?)"
+        _ = db.execute(ins, _params2(PythonObject(1), PythonObject("a")))
+        _ = db.execute(ins, _params2(PythonObject(2), PythonObject("b")))
+        _ = db.execute(ins, _params2(PythonObject(3), PythonObject("c")))
+
+        var sel = "SELECT x, y FROM t WHERE x = ?"
+        var r1 = db.fetch_one(sel, _params1(PythonObject(1)))
+        var r2 = db.fetch_one(sel, _params1(PythonObject(2)))
+        var r3 = db.fetch_one(sel, _params1(PythonObject(3)))
+        var miss = db.fetch_one(sel, _params1(PythonObject(99)))
+        _assert_true(
+            _py_int(_py_get(r1, 0)) == 1 and _py_str(_py_get(r1, 1)) == "a",
+            "cached statement returns row 1 on reuse",
+        )
+        _assert_true(
+            _py_int(_py_get(r2, 0)) == 2 and _py_str(_py_get(r2, 1)) == "b",
+            "cached statement returns row 2 on reuse",
+        )
+        _assert_true(
+            _py_int(_py_get(r3, 0)) == 3 and _py_str(_py_get(r3, 1)) == "c",
+            "cached statement returns row 3 on reuse",
+        )
+        _assert_true(
+            _is_none(miss), "cached statement returns None when nothing matches"
+        )
+
+        var all_rows = db.fetch_all("SELECT x FROM t ORDER BY x", _empty_params())
+        _assert_true(
+            _py_len(all_rows) == 3, "reused SELECT keeps returning every row"
+        )
+
+        # 超过缓存上限后，最早那条被淘汰，重新 prepare 仍然可用
+        for i in range(70):
+            _ = db.execute("SELECT " + String(i), _empty_params())
+        var oldest = db.fetch_one("SELECT 0", _empty_params())
+        var newest = db.fetch_one("SELECT 69", _empty_params())
+        _assert_true(
+            _py_int(_py_get(oldest, 0)) == 0 and _py_int(_py_get(newest, 0)) == 69,
+            "cache eviction re-prepares correctly (70 distinct statements)",
+        )
+    finally:
+        db.close()
+
+
 def main() raises:
     test_basic_crud()
     test_parameter_types()
     test_executemany()
     test_transactions()
     test_errors()
+    test_shared_connection()
+    test_statement_cache_reuse()
     test_perf_probe()
     print("All sqlite_ffi tests done")

@@ -1,12 +1,14 @@
 # ── Engine ───────────────────────────────────────────────────────────
 # The central database access point in Nova ORM.
 #
-# ``Engine`` wraps a ``SQLiteDriver`` and provides compile‑time DDL
+# ``Engine`` wraps a SQLite driver and provides compile‑time DDL
 # generation, CRUD operations, and schema‑aware query building.
 #
-# NOTE (Mojo 1.0b2): Engine uses copy semantics for the driver —
-# ``PythonObject`` is reference‑counted, so copying shares the
-# same underlying SQLite connection.  No duplicate connections.
+# The default SQLite driver is the FFI one (``SQLiteFFIDriver``, direct
+# libsqlite3 calls — no Python ``sqlite3`` module involved).  Copying an
+# Engine shares the connection: the handle lives behind an
+# ``ArcPointer``, so every copy sees the same transaction, ``rowcount``
+# and ``lastrowid`` — the semantics the ORM was built on.
 #
 # Usage::
 #
@@ -16,7 +18,7 @@
 
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
-from nova.orm.sqlite import SQLiteDriver
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.model import (
     NovaModel,
     comptime_column_defs,
@@ -26,18 +28,18 @@ from nova.orm.model import (
 
 
 struct Engine(Copyable, ImplicitlyCopyable):
-    """Database engine backed by a SQLite driver."""
+    """Database engine backed by the FFI SQLite driver."""
 
-    var driver: SQLiteDriver
+    var driver: SQLiteFFIDriver
     var profiler: PythonObject   # profiler sink dict ({"logs": [...], ...}) or None
     var profiling: Bool          # True while an ORM profiler is attached
 
-    def __init__(out self, driver: SQLiteDriver) raises:
+    def __init__(out self, driver: SQLiteFFIDriver) raises:
         """Create an Engine with the given driver.
 
-        The driver is copied — ``PythonObject`` reference‑counting
-        ensures both Engine and the original share the same
-        underlying sqlite3 connection.
+        The driver is copied, and copies share the underlying
+        ``sqlite3*`` handle (it is reference‑counted), so the Engine and
+        the original see one connection and one transaction.
         """
         self.driver = driver.copy()
         self.profiler = Python.evaluate("lambda: None")()
@@ -48,8 +50,11 @@ struct Engine(Copyable, ImplicitlyCopyable):
         """Create an Engine by connecting to a database.
 
         ``url`` format: ``sqlite:///path/to/db.sqlite``
+
+        Opens through libsqlite3 (FFI), so programs using the ORM must
+        be linked with ``-Xlinker -lsqlite3``.
         """
-        var d = SQLiteDriver.connect(url)
+        var d = SQLiteFFIDriver.connect(url)
         return Engine(d)
 
     # ── Identifier quoting helpers ────────────────────────────────

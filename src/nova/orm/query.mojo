@@ -22,7 +22,7 @@
 from std.python import Python, PythonObject
 from nova.orm.model import NovaModel, comptime_all_column_names
 from nova.orm.engine import Engine
-from nova.orm.sqlite import SQLiteDriver
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
 # ── Identifier quoting helper ────────────────────────────────────────
@@ -48,9 +48,7 @@ def _make_dummy_engine() raises -> Engine:
     queried when ``_has_engine`` is ``False``, but satisfies Mojo's
     "all struct fields must be initialised" rule.
     """
-    var sqlite3 = Python.import_module("sqlite3")
-    var conn = sqlite3.connect(":memory:")
-    var d = SQLiteDriver(":memory:", conn)
+    var d = SQLiteFFIDriver.connect("sqlite:///:memory:")
     return Engine(d)
 
 

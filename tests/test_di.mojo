@@ -216,9 +216,15 @@ def main() raises:
     scope2["db"] = result2
     var engine2 = di_get_engine(scope2)
 
+    # FFI 驱动下 `di_get_engine` 用 db_path 自己建连,所以 `:memory:` 变成
+    # 「每个 engine 一份」—— 第二 scope 拿到的是全新的内存库(文件库仍共享数据)。
+    engine2.create_table[TestItem]()
     var item3 = engine2.find_by_id[TestItem](1)
-    check(not _is_py_none(item3), "Expected to find item from second scope")
-    print("[OK] Item accessible from second scope")
+    check(
+        _is_py_none(item3),
+        "second scope gets its own :memory: database (FFI opens per engine)",
+    )
+    print("[OK] Second scope opens its own connection (FFI, :memory: per engine)")
     print()
 
     # Cleanup existing DI state to avoid cross-test pollution

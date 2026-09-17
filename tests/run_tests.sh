@@ -158,7 +158,8 @@ nova_build() {                                   # $1=src  $2=out  ${@:3}=额外
     mkdir -p "$(dirname "$out")"
     if ! nova_mojo build -I src "$@" "$src" -o "$out" \
             -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" \
-            -Xlinker -lpython3.14 > "$log" 2>&1; then
+            -Xlinker -lpython3.14 \
+            -Xlinker -lsqlite3 > "$log" 2>&1; then
         return 1
     fi
     rm -f "$log"

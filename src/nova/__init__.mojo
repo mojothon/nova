@@ -26,6 +26,7 @@ Notable naming: ``json``/``html``/``text`` here are response helpers from
 from nova.app import Nova
 from nova.http import Request, Response
 from nova.core.request import NovaRequest
+from nova.core.scope import RequestScope
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.exception import ExceptionHandler, HTTPErrorInfo
 from nova.core.lifecycle import (
@@ -137,6 +138,7 @@ from nova.orm import (
     Query,
     Session,
     SQLiteDriver,
+    SQLiteFFIDriver,
     PostgresDriver,
     ConnectionPool,
     PooledSession,

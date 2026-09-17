@@ -23,6 +23,24 @@
   `next()` 之前读）；详见 `docs/middleware.md`「带配置的中间件」。之所以算破坏而不是顺手删：
   这三个名字曾在公开文档里出现。留它的代价是每次路过都要解释两句为什么不能用。
 
+- **ORM 的 SQLite 默认驱动切到 FFI(`Engine` 只接受 `SQLiteFFIDriver`)**:SQLite
+  路径不再经过 Python `sqlite3` —— `Engine.connect()` / `Query` / `Session` /
+  migration 全部走 `SQLiteFFIDriver`(直接调 libsqlite3,语句缓存 + 一次 GIL 取
+  完行),`Engine(SQLiteDriver(...))` 随之不再编译。迁移是两行:换成
+  `Engine.connect(url)`;确需 Python 驱动就直接用 `SQLiteDriver` 实例,不要塞进
+  `Engine`。两处附带代价:① 构建须链接 libsqlite3(`mojo build -Xlinker -lsqlite3`,
+  `pixi run test` 已全局带上;JIT/`mojo run` 解析不了外部符号);② `ConnectionPool`、
+  `AsyncEngine` 的 sqlite 后端、Agent 持久层仍走 Python `sqlite3` —— 它们各自结构性
+  依赖 Python 连接对象(池化的是连接对象 / 同步驱动跑在 Python 线程池 / 共享连接存在
+  `sys` 槽里),不是漏改。完整迁移步骤见 `docs/migration-guide.md`,驱动双轨说明见
+  `docs/orm.md` 与 `docs/orm-session.md`。
+
+- **DI 的 `db` 通道不再复用 Python 连接**：`di_get_engine()` 原先拿 `di["db"]` 里的
+  `sqlite3.Connection` 重建 Engine，现在只用其中的 `db_path` 自己开一条 FFI 连接（元组
+  形状不变，第 0 个元素被忽略）。影响面：**文件库**仍能读到同一份数据，但事务不再跨
+  scope 共享；**`:memory:`** 变成「每个 engine 一份」，第二个 scope 拿到的是全新的空库。
+  依赖「多 scope 共享同一内存库」的代码要改成文件库（临时文件亦可），或改用自己的连接对象。
+
 - **`req.di` / `req.di_overrides` 不再默认是空 dict（延迟物化）**：这两个字段过去在
   `NovaRequest.__init__` 里无条件建成 Python dict——**没装任何 DI 的应用也每请求照付两次 Python
   分配**，而 H3 的 raw 车道还得为这一行专门拿一次 GIL。现在它们初始化为 `None`，由

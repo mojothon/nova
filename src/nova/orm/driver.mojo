@@ -15,9 +15,11 @@ trait DatabaseDriver:
     """Contract that every database backend must fulfil.
 
     Implementations currently expected:
-        - ``SQLiteDriver`` (Python sqlite3 — today)
-        - ``PostgresDriver`` (pure‑Mojo wire‑protocol — future)
-        - ``MySQLDriver`` (FFI to libmysqlclient — future)
+        - ``SQLiteFFIDriver`` (libsqlite3 FFI — the ORM default today)
+        - ``SQLiteDriver`` (Python sqlite3 — kept for the pool, the
+          AsyncEngine sqlite backend and the Agent persistence layer)
+        - ``PostgresDriver`` (Python psycopg2 — today)
+        - ``MySQLDriver`` (Python mysql.connector — today)
     """
 
     # ── Connection lifecycle ──────────────────────────────────────

@@ -5,11 +5,10 @@
 `Session` 封装事务管理，提供 `begin()` / `commit()` / `rollback()` 接口。
 
 ```mojo
-from nova.orm import Engine, SQLiteDriver
+from nova.orm import Engine
 from nova.orm.session import Session
 
-var driver = SQLiteDriver("sqlite:///app.db")
-var engine = Engine(driver^)
+var engine = Engine.connect("sqlite:///app.db")
 var session = Session(engine)
 
 session.begin()
@@ -101,11 +100,13 @@ pool.close()
 | `rollback()` | 回滚事务 |
 | `last_row_id()` | 获取最后插入 ID |
 
-### SQLiteDriver
+### SQLite 驱动
 
-- 基于 Python `sqlite3` interop
-- 自动启用 WAL 模式和外键约束
-- 完全控制事务（`isolation_level=None`）
+- 默认 `SQLiteFFIDriver`：直接调 libsqlite3，不经 Python `sqlite3`
+- 自动启用 WAL 模式和外键约束（与原先 Python 驱动一致）
+- 完全控制事务（autocommit，显式 `BEGIN` / `COMMIT` / `ROLLBACK`）
+- Python `sqlite3` 的 `SQLiteDriver` 仍保留：连接池 / AsyncEngine sqlite
+  后端 / Agent 持久层继续用它（结构性依赖 Python 连接对象）
 
 ### PostgresDriver
 

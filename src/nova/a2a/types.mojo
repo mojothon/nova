@@ -13,6 +13,7 @@ from std.python import Python, PythonObject
 
 from nova.core.rand import random_hex
 from nova.app import Nova
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
 # ── SQLite persistence (A2A task store) ─────────────────────────────
@@ -44,21 +45,23 @@ def _a2a_tasks_select() -> String:
     )
 
 
-def _db_connect(db_path: String) raises -> PythonObject:
-    """Open a sqlite3 connection to *db_path* (creates the file if needed)."""
-    var sqlite = Python.import_module("sqlite3")
-    return Python.evaluate("lambda m,p: m.connect(p)")(sqlite, PythonObject(db_path))
+def _db_connect(db_path: String) raises -> SQLiteFFIDriver:
+    """Open a libsqlite3 connection to *db_path* (creates the file if needed).
+
+    Goes through the FFI driver, so no Python ``sqlite3`` module is
+    involved; the file is created on first write.
+    """
+    return SQLiteFFIDriver.connect("sqlite:///" + db_path)
 
 
-def _db_exec(conn: PythonObject, sql: String, params: PythonObject) raises:
+def _db_exec(mut conn: SQLiteFFIDriver, sql: String, params: PythonObject) raises:
     """Execute a parameterized statement on *conn*."""
-    _ = Python.evaluate("lambda c,s,p: c.execute(s, p)")(conn, PythonObject(sql), params)
+    _ = conn.execute(sql, params)
 
 
-def _db_commit_close(conn: PythonObject) raises:
-    """Commit and close a connection (safe on read-only connections)."""
-    _ = Python.evaluate("lambda c: c.commit()")(conn)
-    _ = Python.evaluate("lambda c: c.close()")(conn)
+def _db_commit_close(mut conn: SQLiteFFIDriver) raises:
+    """Close the connection (the FFI driver commits as it goes)."""
+    conn.close()
 
 
 def _py_dumps(obj: PythonObject) raises -> String:
@@ -527,9 +530,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
             return 0
         var conn = _db_connect(self.db_path)
         _db_exec(conn, _a2a_tasks_ddl(), Python.list())
-        var rows = Python.evaluate(
-            "lambda c, sel: c.execute(sel).fetchall()"
-        )(conn, PythonObject(_a2a_tasks_select()))
+        var rows = conn.fetch_all(_a2a_tasks_select(), Python.list())
         var n = Int(py=Python.evaluate("lambda r: len(r)")(rows))
         var py_json = Python.import_module("json")
         var loads = Python.evaluate("lambda j,s: j.loads(s)")
@@ -556,9 +557,9 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         """Row count in the SQLite store (0 when persistence is disabled)."""
         var conn = _db_connect(self.db_path)
         _db_exec(conn, _a2a_tasks_ddl(), Python.list())
-        var row = Python.evaluate(
-            "lambda c: c.execute('SELECT COUNT(*) FROM a2a_tasks').fetchone()"
-        )(conn)
+        var row = conn.fetch_one(
+            "SELECT COUNT(*) FROM a2a_tasks", Python.list()
+        )
         var n = Int(py=Python.evaluate("lambda r: r[0]")(row))
         _db_commit_close(conn)
         return n
