@@ -12,6 +12,9 @@ Adds:
   in ``nova.http.streaming.background_stream_response``.)
 - ``StreamingResponse`` — struct with builder methods for content-type
   detection and chunked transfer.
+- ``SseJournal`` — file-backed event history, so a client whose
+  ``Last-Event-ID`` predates the current process can still be caught up.
+  ``SseReplayBuffer`` covers reconnects; the journal covers restarts.
 
 Example — bounded SSE stream via synchronous producer:
 
@@ -59,6 +62,7 @@ from std.python import Python, PythonObject
 from nova.core.clock import wall_clock_ms
 from nova.core.rand import constant_time_compare
 from nova.core.request import NovaRequest
+from nova.http.sse_journal import DEFAULT_JOURNAL_EVENTS, SseJournal
 from nova.http.streaming import StreamingResponse as _StreamingResponse
 
 
