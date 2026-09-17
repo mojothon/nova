@@ -109,6 +109,23 @@
 
 ### Changed
 
+- **MCP OAuth 端点的响应不再用 Python dict 当 JSON 容器（`nova/mcp/oauth.mojo`）**：注册、
+  OOB 授权、换 token 三条路径原本先 `Python.dict()` 拼 payload 再 `__import__('json').dumps`
+  序列化；现在请求体用 `loads()` 进 `json.Value`、响应一律 `_new_object()` + `set()` +
+  `dumps()`，注册端点连 `lambda b: ...loads(b or '{}')` 那层 Python 都不再需要。**唯一留着的
+  Python 容器是存储侧**：`_oauth_authorize` 靠 `r in u` 判定 `redirect_uri` 是否在册，所以
+  client 记录里的 `redirect_uris` 必须是一个真 list（新增 `_py_str_list()` 只做这一次转换）。
+  ⚠️ **响应字节变了，解析结果没变**：Python `json.dumps` 的默认分隔符带空格（`{"a": 1}`），
+  Mojo `dumps` 是紧凑格式（`{"a":1}`）；仓库里已迁移的路径（`nova/agent/vendor.mojo`、
+  MCP tool result）早就是这个格式。**按字符串比较响应体的下游要复核**（用 JSON 解析的不受影响）。
+  另外：过去的注册请求体非 dict、或 `redirect_uris` 不是字符串数组时会原样回显，现在按
+  RFC 7591 取严格语义（非数组视作空数组）。顺便补上了这批端点的第一批测试
+  （`tests/test_mcp_oauth.mojo`，8 个用例覆盖注册/授权/换 token 与四个负例 —— 此前一个都没有）。
+  **这条路不比原来快**：探针测得构造同一个 6 键对象 2000 次，`struct + serialize_json` 1ms、
+  Python dict 8ms、`json.Value` 16ms（`Value.set()` 每次都物化整棵树）。换的是「不再 GIL、
+  构造按 JSON 语义而不是对象语义」；这几处在握手机阶段跑一次，真热起来时下一步是把固定形状
+  的 frame 换成 struct。
+
 - **中间件配置不再经 Python（`nova.middlewares.configs`）**：此前中间件把自己的
   Mojo 配置**序列化进 `sys._nova_mw_configs`**，每请求再从 Python 里读回来——一次
   `import_module("sys")`、若干次 dict 读取，而 bool 要 `Python.evaluate("int")(v)`、

@@ -37,6 +37,8 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
 | [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | 🟧 2.0 政策 | CHANGELOG 一条不见 deprecated |
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟦 待判定 | 只装 nova 就能 `pixi add nova` 跑起来 |
+| [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | 🟥 2.0 必做 | task 存在 Mojo 结构里，`get_task()` 不再是 dict |
+| [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | 🟥 2.0 必做 | resolver 的返回类型写进签名与文档 |
 
 状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0。
 
@@ -139,6 +141,26 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **现状**：运行时仍依赖 psycopg2（PG）、mysql.connector（MySQL）、jinja2（模板）、legacy bcrypt —— 也就是说「装 nova」不等于「装完能跑 Mojo 应用」，还得有一个可用的 CPython 环境。清单见 [SBOM / 依赖清单](../../DEPENDENCIES.md)。
 - **待判定的点**：这是 packaging 层的事（做成 extras / optional dependency），还是真的要等 PG / MySQL 有原生 Mojo 驱动？前者 1.x 就能做；后者才会变成 2.0 的形状变更（换了后端实现，弃用旧的参数名）。
 - **动之前先补**：先确定取哪一侧，再决定它是否留在这份清单里。
+
+### V2-13 A2A 的 task 存储不再是 Python dict
+
+🟥 **2.0 必做** —— 但它只锁住「存储」那一半，wire 侧可以更早动手。
+
+- **现状**：`A2AAgent.tasks` 是一个 Python dict，`mount()` 把它**按引用**交给 HTTP 层；`_a2a_complete()` 就地往 task 的 `history` / `artifacts` 里 append，`A2AAgent.get_task()` 又把它当作 dict 往外发。存储与序列化是同一个对象：既是编译时看不出的共享可变状态，也决定了 `get_task()` 的返回形状。
+- **为什么必须等 2.0**：把 task 换成 Mojo 结构只有两条路 —— ① 保留共享引用，那就得先有一个进程级的「盒装表」（正是今天 sys 槽里那个 Python dict 替我们做的事）；② 快照式传递，于是 HTTP 层新建的 task 对 `A2AAgent` 不可见，反过来也一样。**两条路径都改变了调用方看到的东西**，而 `get_task()` 的返回值本身就是公有面的一部分。这是行为变更。
+- **不属于这一条的部分（可以且已经在 1.x 做）**：纯 wire 构造 —— 请求作用域的响应与 SSE frame（`{"type":"task:status",...}` 之类）本来就是从零拼出来的，与存储无关。这部分按 [V2-10](#v2-10-默认路径零-python) 的同款判定处理：换掉容器本身不影响「谁看得到这份数据」。本次已先照这个思路把 `nova/mcp/oauth.mojo` 三条响应的构造从 Python dict 换成了 `json.Value`。
+- **2.0 要做什么**：task 自己收成一个 Mojo struct（`history` / `artifacts` 是它的字段），存储从 sys 槽里的 Python dict 换成进程级的 Mojo 表，`get_task()` 返回这份结构的只读视图（或 `to_value()` 的结果），并把移植点写进 migration guide。
+- **完成判据**：这条流程上不再留着一个「为了兼容旧 getter 而保留」的 Python 容器；`get_task()` 返回形态与 1.x 的差异，在 migration guide 里有一行对照。
+
+### V2-14 graphql resolver 的返回值契约
+
+🟥 **2.0 必做** —— 整份清单里唯一一条「先得改用户的代码」才能动的。
+
+- **现状**：resolver 是用户注册的 Python callable（`register_query(...)` 接 `PythonObject`），返回值可以是任意 Python 对象；`_filter_data()` 按 dict 语义从里面挑字段，`QueryResult.data` 与 `errors[*]` 也随之都是 dict。也就是说，**graphql 里 dict 当 JSON 容器这件事，源头不在 nova 这一侧**。
+- **为什么必须等 2.0**：要让 `data` 变成 `json.Value` 或 struct，得先规定 resolver 能返回什么。任何「现在开始只允许 String / Value / 实现 `Serializable` 的 struct」的说法，都会一次打破现有用户的 resolver —— 而且是编译期不一定报错、运行期才开始不认的那种破法。
+- **这一条里可以提前的部分**：`errors` 数组的元素形状是固定的（`{message, path, extensions}`），它不依赖 resolver；`result` 信封本身也只有 `data` / `errors` 两个键。这两块在 1.x 就能脱离 Python dict（把 envelope 换成 Value 构造即可），留到 2.0 的只有 `data` 那一侧。
+- **2.0 要做什么**：给 resolver 签名一个显式契约（返回 `String` / `Value` / struct 三者之一，不再接受「任意 Python 对象」），`_filter_data()` 按 JSON 语义取字段，`data` 直接进 Value。
+- **完成判据**：resolver 的返回类型写在签名与文档上；默认路径不再需要 resolver 返回一个 dict 才能出正确结果。
 
 ---
 
