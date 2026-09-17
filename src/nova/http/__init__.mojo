@@ -8,10 +8,13 @@ Application and framework code must import from ``nova.http`` — never
 ``flare.http`` directly — so a future Flare swap touches only this
 package.
 """
-from nova.http.auth import Auth, BasicAuth, BearerAuth
+from nova.http.auth import Auth, ApiKeyAuth, BasicAuth, BearerAuth
 from nova.http.body import Body, ChunkSource, InlineBody, ChunkedBody
 from nova.http.cancel import Cancel, CancelCell, CancelReason
-from nova.http.client import HttpClient, HttpDownload, get, post, put, delete, head
+from nova.http.client import (
+    HttpClient, HttpDownload, get, post, put, delete, head,
+    ClientConfig, RetryPolicy, Timeout, request, request_json,
+)
 from nova.http.cookie import (
     Cookie, CookieJar, SameSite, parse_cookie_header, parse_set_cookie_header,
 )

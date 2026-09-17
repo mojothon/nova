@@ -11,7 +11,7 @@ from std.collections import List
 from std.python import Python, PythonObject
 from std.os import getenv
 
-from nova.http.client import HttpClient
+from nova.http.client import ClientConfig, HttpClient, RetryPolicy, Timeout, request
 from nova.http.request import Request, Method
 from nova.http.response import Response
 from nova.http.headers import HeaderMap
@@ -55,11 +55,25 @@ struct OpenAIProvider(Movable):
                   ``https://api.openai.com/v1``).
         default_model: Model used when the request leaves it blank.
         timeout_ms: Client connect + read timeout in milliseconds.
+        retry: Retry policy for the non-streaming call.  The default is
+               *no* retries (what this provider always did); pass
+               ``RetryPolicy.standard()`` for two retries with doubling
+               backoff on 429/5xx.  The same policy object is what
+               ``nova.http.client.request`` drives, so LLM calls and
+               plain HTTP calls retry the same way.
     """
     var _http: HttpClient
     var api_key: String
     var default_model: String
     var base_url: String
+    var retry: RetryPolicy
+    """Retry policy for non-streaming calls (``RetryPolicy()`` = none)."""
+    var _cfg: ClientConfig
+    """Timeout + retry handed to :func:`nova.http.client.request`.
+
+    ``base_url`` stays empty: :meth:`_post` builds absolute URLs, and
+    the streaming paths keep using ``_http`` directly.
+    """
 
     def __init__(
         out self,
@@ -67,6 +81,7 @@ struct OpenAIProvider(Movable):
         base_url: String = "https://api.openai.com/v1",
         default_model: String = "gpt-4o",
         timeout_ms: Int = 60_000,
+        retry: RetryPolicy = RetryPolicy(),
     ):
         var key = api_key
         if key == "":
@@ -74,6 +89,10 @@ struct OpenAIProvider(Movable):
         self.api_key = key
         self.default_model = default_model
         self.base_url = base_url
+        self.retry = retry.copy()
+        self._cfg = ClientConfig()
+        self._cfg.timeout = Timeout.of(timeout_ms)
+        self._cfg.retry = retry.copy()
         self._http = HttpClient(base_url=base_url, timeout_ms=timeout_ms)
 
     # ── payload mapping ──────────────────────────────────────────────────
@@ -146,18 +165,22 @@ struct OpenAIProvider(Movable):
         ``HttpClient.send`` does not resolve relative URLs, so the full
         path is built here.  The ``Authorization: Bearer`` header is only
         sent when a key is configured (fine for local servers).
+
+        Goes through :func:`nova.http.client.request` so the timeout and
+        retry policy in ``self.retry`` apply — including the whole-call
+        budget, which is what keeps a retrying call from outliving the
+        caller's deadline.
         """
         var url = self.base_url
         if url.endswith("/"):
             url = String(url[byte = 0:url.byte_length() - 1]).copy().copy()
         url += "/chat/completions"
-        var req = Request(method=Method.POST, url=url)
-        req.headers.set("Content-Type", "application/json")
-        req.headers.set("Accept", "application/json, text/event-stream")
+        var cfg = self._cfg.copy()
+        cfg.headers.set("Content-Type", "application/json")
+        cfg.headers.set("Accept", "application/json, text/event-stream")
         if self.api_key != "":
-            req.headers.set("Authorization", "Bearer " + self.api_key)
-        req.body = _str_to_bytes(body)
-        return self._http.send(req^)
+            cfg.headers.set("Authorization", "Bearer " + self.api_key)
+        return request(cfg, Method.POST, url, body)
 
     # ── non-streaming chat ───────────────────────────────────────────────
 

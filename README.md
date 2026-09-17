@@ -234,7 +234,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / 响应缓存要跨 worker 一致必须挂 Redis 后端（已支持），限流计数走 shm 令牌桶（已跨进程）；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器仍是每进程一份**，清单与三条出路见 [docs/worker.md](docs/worker.md) 的「跨进程状态边界」。
 3. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
 4. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
-5. **出站 HTTP 客户端没有统一抽象**：`Timeout(connect, total)` / `Retry(backoff_factor, status_forcelist)` / `Auth` trait 尚未抽出，各 provider 自行处理超时与重试。
+5. **LLM Provider 之外的出站调用未统一到重试策略**：`nova.http` 已有统一抽象（`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`），LLM 与 A2A 两侧已接管；MCP 等其余调用点仍是各自 `HttpClient`。
 6. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
 
 ### 🚫 不适合的场景

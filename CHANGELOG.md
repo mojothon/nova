@@ -36,6 +36,8 @@
 
 ### Added
 
+- **出站 HTTP 统一策略（`nova.http`：`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）**：此前每个 provider 自己 `new` 一个 `HttpClient`、自己拼 `Authorization` 头，超时只有一个 `timeout_ms`，重试一处都没有。现在一份 config 同时携带 base URL、**三重超时**（连接 / 读 / 总预算）、重试策略与凭据：凭据经 flare `Auth` trait 在**配置时套用一次**（新增 `ApiKeyAuth` 补上 `x-api-key`、`api-key` 这类 `BearerAuth` 表达不了的形态），`request(cfg, method, url, body)` 按它执行——退避取 `factor × 2ⁿ⁻¹` 并按 `max_backoff_ms` 封顶、默认「全抖动」以免同批 429 齐刷刷重试、认 `Retry-After`（只认 delta-seconds；HTTP-date 与垃圾值一律当 `0`，而不是误读成一个巨长的等待）、默认只重试幂等方法（`RetryPolicy.standard()` 为 LLM 显式放开 POST——429/5xx 意味着一个 token 都没生成）。**总预算按重试次数放大**，所以重试不会把调用拖过调用方的期限。默认 `RetryPolicy()` 是零重试，与接入之前逐字节一致。
+
 - **多 worker 边界写进文档（`docs/worker.md` 新增「跨进程状态边界」）**：`--workers N` 下哪些状态是全局的、哪些只有 1/N 视图，此前只能读代码才知道。现在是一张清单：限流（shm 令牌桶）、Redis 后端的会话 / 缓存 / 任务队列是跨进程的；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器、`max_concurrent` 闸门是每进程一份**；`SseJournal` 是文件（可共享读，但一个文件只配一个写者）。并给出三条出路：有状态端点固定在单进程、交给 Redis/NATS、或用内置 `nova.events.CrossProcessBus`（UDP 组播，**at-most-once**）。`docs/websockets.md`、`docs/production-toolkit.md` 与两个模块的 docstring 同步指回该清单。
 
 - **`NovaAppHandler.serves_python()` / `python_free(method, url)`**：回答「处理这个请求会不会碰到 CPython」。
@@ -94,6 +96,7 @@
 
 - **`nova.http.negotiation.ContentHash`**：把 FNV-1a/64 从 `content_etag` 里拆成可累加的哈希器，读文件时边读边折入，不必为了算校验器把整份表示留在内存里（`content_etag` 行为与取值完全不变）。
 
+- **LLM / A2A 出站调用改走 `nova.http.request()`**：`OpenAIProvider` / `AnthropicProvider` 新增 `retry` 参数，`A2AClient`、`OpenAICompatProvider` 与 `Agent` 新增 `max_retries`——**默认都是 0（不重试）**，`timeout_ms` 的语义也不变（仍是「一次调用的传输期限」），因此不传就是原行为。变化在内部：每次调用现造 `HttpClient`、每个请求手设一遍头的写法消失，重试与总预算由同一份策略驱动。
 
 ### Changed
 

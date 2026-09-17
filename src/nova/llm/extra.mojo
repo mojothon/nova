@@ -33,6 +33,7 @@ from json.schema import validate as schema_validate
 from json.reflection import JsonDeserializable
 
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
+from nova.http.client import RetryPolicy
 from nova.llm.provider import OpenAIProvider
 from nova.llm.structured import (
     JsonSchema,
@@ -98,6 +99,9 @@ struct OpenAICompatProvider(Fallbackable, Copyable, ImplicitlyCopyable):
         base_url: Base URL of the OpenAI-compatible server.
         default_model: Model used when the request leaves it blank.
         timeout_ms: Client connect + read timeout in milliseconds.
+        max_retries: Extra attempts on 429/5xx.  ``0`` is the default
+            (no retries); a chat call that got no tokens back is safe to
+            send again, so retries are allowed on POST here.
         env_var: Environment variable holding the API key when
             ``api_key`` is blank.
     """
@@ -105,6 +109,7 @@ struct OpenAICompatProvider(Fallbackable, Copyable, ImplicitlyCopyable):
     var base_url: String
     var default_model: String
     var timeout_ms: Int
+    var max_retries: Int
     var env_var: String
 
     def __init__(
@@ -113,13 +118,23 @@ struct OpenAICompatProvider(Fallbackable, Copyable, ImplicitlyCopyable):
         base_url: String = "https://api.openai.com/v1",
         default_model: String = "gpt-4o",
         timeout_ms: Int = 60_000,
+        max_retries: Int = 0,
         env_var: String = "OPENAI_API_KEY",
     ):
         self.api_key = api_key
         self.base_url = base_url
         self.default_model = default_model
         self.timeout_ms = timeout_ms
+        self.max_retries = max_retries
         self.env_var = env_var
+
+    def policy(self) -> RetryPolicy:
+        """The retry policy its calls run under (see ``max_retries``)."""
+        if self.max_retries <= 0:
+            return RetryPolicy()
+        var p = RetryPolicy.standard()
+        p.max_retries = self.max_retries
+        return p^
 
     def _resolve_key(self) raises -> String:
         """Return the configured key, or the env var value when blank."""
@@ -134,6 +149,7 @@ struct OpenAICompatProvider(Fallbackable, Copyable, ImplicitlyCopyable):
             base_url=self.base_url,
             default_model=self.default_model,
             timeout_ms=self.timeout_ms,
+            retry=self.policy(),
         )
 
     # ── ChatProvider ──────────────────────────────────────────────────────

@@ -1877,6 +1877,13 @@ echo "--- 96. Python-free request lanes (raw route ⇒ no GIL on the H3 thread) 
 unit_run test_python_free_lane.mojo "python-free lanes (raw-only app, raw hit in a bound app, dispatch agreement)" /tmp/nova_python_free.log
 
 # ---------------------------------------------------------------------------
+# 97. Outbound HTTP policy (Timeout / RetryPolicy / Auth + the retry loop)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 97. Outbound HTTP policy (budgets, backoff, auth, retry loop) ---"
+unit_run test_http_client_policy.mojo "outbound http policy (timeout split, backoff caps, status gate, Retry-After, retry counts)" /tmp/nova_http_client_policy.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

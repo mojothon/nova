@@ -129,6 +129,13 @@ struct Agent(Movable):
     var system_prompt: String
     var max_turns: Int
     var timeout_ms: Int
+    var max_retries: Int
+    """Extra LLM attempts on 429/5xx (``0`` = no retries, the default).
+
+    Threaded into the provider's :class:`RetryPolicy`: a chat call that
+    returned an error produced no tokens, so re-sending it is recovery
+    rather than a duplicate.
+    """
     var backup_llm_url: String
     var backup_api_key: String
     var llm_vendor: String
@@ -158,6 +165,7 @@ struct Agent(Movable):
         ),
         max_turns: Int = 8,
         timeout_ms: Int = 30_000,
+        max_retries: Int = 0,
         backup_llm_url: String = "",
         backup_api_key: String = "",
         llm_vendor: String = "",
@@ -169,6 +177,7 @@ struct Agent(Movable):
         self.system_prompt = system_prompt
         self.max_turns = max_turns
         self.timeout_ms = timeout_ms
+        self.max_retries = max_retries
         self.backup_llm_url = backup_llm_url
         self.backup_api_key = backup_api_key
         self.llm_vendor = llm_vendor

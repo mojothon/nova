@@ -1,4 +1,4 @@
-"""Nova HTTP public surface — the HTTP client.
+"""Nova HTTP public surface — the outbound HTTP client.
 
 Forwarded from ``flare.http``.  ``nova.http`` is the single
 window onto Flare's HTTP stack; application code should never import
@@ -7,8 +7,513 @@ window onto Flare's HTTP stack; application code should never import
 Provides :class:`HttpClient` (keep-alive, redirects, auth) plus the
 ``get``/``post``/``put``/``delete``/``head`` one-shot helpers and
 :class:`HttpDownload` for streamed downloads.
+
+On top of that forwarding layer this module owns the **outbound call
+policy** that every provider shares:
+
+* :class:`Timeout` — connect / read / total budgets.  The transport
+  takes one deadline; nova derives it and enforces the total itself, so
+  a retrying call cannot outlive the caller's patience.
+* :class:`RetryPolicy` — how many retries, on which statuses, with what
+  backoff (``backoff_factor`` × 2ⁿ, capped, jittered, honouring
+  ``Retry-After``).
+* :class:`ClientConfig` — base URL + :class:`Timeout` +
+  :class:`RetryPolicy` + headers, built with any :class:`Auth`
+  (``BearerAuth``, ``BasicAuth`` …) so credentials are applied once at
+  config time instead of being hand-set per request.
+* :func:`request` — one call under that policy.
+
+Providers (``nova.llm``, ``nova.agent``, ``nova.a2a``) route their
+non-streaming calls through :func:`request` and take a ``ClientConfig``
+(or a ``RetryPolicy``) instead of rolling their own timeout handling.
+Streaming calls keep using ``HttpClient`` directly: a retry there means
+reconnecting mid-stream, which is a different decision from retrying a
+request that never produced output.
 """
+
+from std.collections import List
+from std.memory import unsafe_memcpy
+from nova.core.clock import monotonic_ms
+from flare.runtime._libc_time import libc_nanosleep_ms
 
 from flare.http import (
     HttpClient, HttpDownload, get, post, put, delete, head,
 )
+from nova.http.auth import Auth
+from nova.http.headers import HeaderMap
+from nova.http.request import Method, Request
+from nova.http.response import Response
+
+comptime _DIGITS = "0123456789"
+
+
+def _default_forcelist() -> List[Int]:
+    """The transient statuses worth another attempt (a fresh list)."""
+    var out = List[Int]()
+    out.append(408)
+    out.append(429)
+    out.append(500)
+    out.append(502)
+    out.append(503)
+    out.append(504)
+    return out^
+
+
+def _clamp_ms(ms: Int) -> Int:
+    """Normalise a millisecond budget: negatives become ``0`` (no limit)."""
+    if ms > 0:
+        return ms
+    return 0
+
+
+def _is_idempotent_method(method: String) -> Bool:
+    """RFC 9110 §9.2.2 idempotent methods — safe to re-send by default."""
+    var m = method.strip().upper()
+    return (
+        m == Method.GET
+        or m == Method.HEAD
+        or m == Method.OPTIONS
+        or m == Method.TRACE
+        or m == Method.PUT
+        or m == Method.DELETE
+    )
+
+
+def _to_bytes(s: String) -> List[UInt8]:
+    """UTF-8 bytes of ``s`` (request bodies are byte strings)."""
+    var n = s.byte_length()
+    var out = List[UInt8]()
+    if n == 0:
+        return out^
+    out.resize(n, UInt8(0))
+    var src = s.as_bytes()
+    unsafe_memcpy(dest=out.unsafe_ptr(), src=src.unsafe_ptr(), count=n)
+    return out^
+
+
+# ── Timeout ──────────────────────────────────────────────────────────────
+
+
+struct Timeout(Copyable, Movable, ImplicitlyCopyable):
+    """Connect / read / total budgets for one outbound call.
+
+    * ``connect_ms`` — handshake budget.
+    * ``read_ms`` — per-attempt budget for the rest of the exchange.
+    * ``total_ms`` — budget for the **whole** call, retries and backoff
+      included.  ``0`` derives it from the retry count, so a call that
+      never retries is bounded by one round trip and a retrying one by
+      all of them.
+
+    ``0`` means "no limit" for that phase.
+
+    Flare's transport takes a *single* deadline covering connect and
+    read — there is no separate connect knob to pass down — so
+    :meth:`transport_ms` folds the two together and nova enforces
+    ``total_ms`` itself.  The split is still modelled here (rather than
+    as one number) because callers think in those terms, and because
+    ``total_ms`` is the budget that matters once retries exist.
+    """
+
+    var connect_ms: Int
+    var read_ms: Int
+    var total_ms: Int
+
+    def __init__(
+        out self,
+        connect_ms: Int = 10_000,
+        read_ms: Int = 60_000,
+        total_ms: Int = 0,
+    ):
+        self.connect_ms = _clamp_ms(connect_ms)
+        self.read_ms = _clamp_ms(read_ms)
+        self.total_ms = _clamp_ms(total_ms)
+
+    @staticmethod
+    def of(ms: Int) -> Timeout:
+        """One budget for everything — today's ``timeout_ms``, verbatim.
+
+        The whole ``ms`` is the transport deadline (``connect_ms``, with
+        ``read_ms`` left unlimited inside it), so a caller that used to
+        hand ``timeout_ms`` straight to the transport gets the same
+        deadline back.
+        """
+        return Timeout(connect_ms=ms, read_ms=0, total_ms=0)
+
+    def transport_ms(self) -> Int:
+        """The single deadline a one-knob transport can express."""
+        return self.connect_ms + self.read_ms
+
+    def effective_total_ms(self, max_retries: Int) -> Int:
+        """Whole-call budget: explicit, or derived when ``total_ms`` is 0."""
+        if self.total_ms > 0:
+            return self.total_ms
+        var attempts = max_retries + 1
+        if attempts < 1:
+            attempts = 1
+        return self.transport_ms() * attempts
+
+    def per_attempt_ms(self, remaining_ms: Int) -> Int:
+        """Deadline for the next attempt: never more than what is left."""
+        var want = self.transport_ms()
+        if remaining_ms > 0 and remaining_ms < want:
+            want = remaining_ms
+        return want
+
+
+# ── Retry ────────────────────────────────────────────────────────────────
+
+
+struct RetryPolicy(Copyable, Movable):
+    """When to retry an outbound call, and how long to wait.
+
+    * ``max_retries`` — extra attempts after the first.  **``0`` is the
+      default**: no retries, which is what every provider did before
+      this existed, so adopting the policy cannot change behaviour that
+      someone is relying on.
+    * ``backoff_factor`` — seconds; the wait before retry *n* is
+      ``factor × 2ⁿ⁻¹`` (urllib3's schedule), capped at
+      ``max_backoff_ms``.
+    * ``status_forcelist`` — statuses worth another attempt.  Defaults to
+      the transient set: 408, 429, 500, 502, 503, 504.
+    * ``jitter`` — draw the actual wait uniformly from ``[0, cap]``
+      ("full jitter") so a fleet that hit the same 429 does not retry in
+      lockstep.  On by default; turn it off for deterministic waits.
+    * ``respect_retry_after`` — when the response carries
+      ``Retry-After``, wait at least that long (delta-seconds form only;
+      the HTTP-date form is ignored rather than misread).
+    * ``retry_on_error`` — retry when the transport itself failed
+      (connection refused/reset, timeout).  Off by default: a call that
+      reached the server may already have taken effect.
+    * ``retry_non_idempotent`` — by default only idempotent methods are
+      retried.  Turn this on for endpoints where a 429/5xx means
+      *nothing was produced* — most LLM ``chat/completions`` calls,
+      where the request never started generating.
+    """
+
+    var max_retries: Int
+    var backoff_factor: Float64
+    var status_forcelist: List[Int]
+    var max_backoff_ms: Int
+    var jitter: Bool
+    var respect_retry_after: Bool
+    var retry_on_error: Bool
+    var retry_non_idempotent: Bool
+    var rng_state: Int
+    """Jitter source: a per-policy LCG, so two draws in the same
+    millisecond still differ (a clock-seeded draw would not).
+
+    ``0`` means "not seeded yet" — the seed is drawn on first use
+    because ``RetryPolicy()`` doubles as a **default argument value**,
+    which the compiler must evaluate at compile time, where there is
+    no clock to read.
+    """
+
+    def __init__(out self):
+        """No retries — the behaviour every provider had before this."""
+        self.max_retries = 0
+        self.backoff_factor = 0.5
+        self.status_forcelist = _default_forcelist()
+        self.max_backoff_ms = 30_000
+        self.jitter = True
+        self.respect_retry_after = True
+        self.retry_on_error = False
+        self.retry_non_idempotent = False
+        self.rng_state = 0
+
+    def __init__(out self, max_retries: Int, backoff_factor: Float64 = 0.5):
+        """Retry count and backoff; everything else stays at the defaults."""
+        self = RetryPolicy()
+        self.max_retries = _clamp_ms(max_retries)
+        if backoff_factor > 0.0:
+            self.backoff_factor = backoff_factor
+
+    @staticmethod
+    def none() -> RetryPolicy:
+        """Explicitly no retries (the default)."""
+        return RetryPolicy()
+
+    @staticmethod
+    def standard() -> RetryPolicy:
+        """Two retries with 0.5 s doubling backoff, non-idempotent allowed.
+
+        The preset an LLM provider wants: a 429 or a 503 from
+        ``chat/completions`` means no tokens were generated, so sending
+        the request again is the recovery, not a duplicate charge.
+        """
+        var p = RetryPolicy(max_retries=2, backoff_factor=0.5)
+        p.retry_non_idempotent = True
+        return p^
+
+    def set_status_forcelist(mut self, statuses: List[Int]):
+        """Replace the set of retried statuses (whole list, not appended)."""
+        self.status_forcelist = statuses.copy()
+
+    def should_retry(self, status: Int, method: String) -> Bool:
+        """Whether ``status`` on ``method`` earns another attempt."""
+        var listed = False
+        for s in self.status_forcelist:
+            if s == status:
+                listed = True
+                break
+        if not listed:
+            return False
+        if self.retry_non_idempotent:
+            return True
+        return _is_idempotent_method(method)
+
+    def backoff_cap_ms(self, attempt: Int) -> Int:
+        """Un-jittered wait before retry ``attempt`` (1-based)."""
+        var n = attempt
+        if n < 1:
+            n = 1
+        var cap = self.backoff_factor * 1000.0
+        var i = 1
+        while i < n:
+            cap *= 2.0
+            i += 1
+        var ms = Int(cap)
+        if self.max_backoff_ms > 0 and ms > self.max_backoff_ms:
+            ms = self.max_backoff_ms
+        return ms
+
+    def backoff_ms(mut self, attempt: Int) -> Int:
+        """Actual wait before retry ``attempt``: the cap, jittered or not."""
+        var cap = self.backoff_cap_ms(attempt)
+        if cap <= 0:
+            return 0
+        if not self.jitter:
+            return cap
+        if self.rng_state == 0:
+            self.rng_state = Int(monotonic_ms()) & 0x7FFFFFFF
+            if self.rng_state == 0:
+                self.rng_state = 1
+        self.rng_state = (self.rng_state * 1103515245 + 12345) & 0x7FFFFFFF
+        return Int((self.rng_state >> 8) % cap)
+
+    @staticmethod
+    def retry_after_ms(value: String) -> Int:
+        """Milliseconds from a ``Retry-After: <seconds>`` header.
+
+        Only the delta-seconds form is understood; anything else (the
+        HTTP-date form, junk) yields ``0`` so the caller falls back to
+        its own backoff instead of waiting on a misread hint.
+        """
+        if value == "":
+            return 0
+        var acc = 0
+        var seen = False
+        for i in range(value.byte_length()):
+            var ch = String(value[byte=i:i + 1])
+            var d = -1
+            for j in range(10):
+                if ch == String(_DIGITS[byte=j:j + 1]):
+                    d = j
+                    break
+            if d < 0:
+                return 0
+            acc = acc * 10 + d
+            seen = True
+        if not seen:
+            return 0
+        return acc * 1_000
+
+    def sleep_ms(mut self, attempt: Int, retry_after: String) -> Int:
+        """Wait before retry ``attempt``, honouring ``Retry-After``."""
+        var wait = self.backoff_ms(attempt)
+        if self.respect_retry_after:
+            var hint = RetryPolicy.retry_after_ms(retry_after)
+            if hint > wait:
+                wait = hint
+        if self.max_backoff_ms > 0 and wait > self.max_backoff_ms:
+            wait = self.max_backoff_ms
+        return wait
+
+
+# ── ClientConfig ─────────────────────────────────────────────────────────
+
+
+struct ClientConfig(Movable):
+    """One outbound endpoint: base URL, timeouts, retries, credentials.
+
+    Credentials are applied **once**, at config time, through any
+    :class:`Auth` — so a provider holds a config instead of re-setting
+    ``Authorization`` on every request, and an ``ApiKeyAuth``
+    (``x-api-key``) works exactly like ``BearerAuth``.
+
+    ``Movable`` rather than ``Copyable`` because :class:`HeaderMap` is:
+    configuration goes through the in-place setters
+    (:meth:`apply_auth`, :meth:`set_header`, …), and :meth:`copy` is
+    there for the "same endpoint, one extra header" case.
+    """
+
+    var base_url: String
+    var timeout: Timeout
+    var retry: RetryPolicy
+    var headers: HeaderMap
+    var user_agent: String
+    var max_redirects: Int
+
+    def __init__(out self, base_url: String = ""):
+        self.base_url = base_url
+        self.timeout = Timeout()
+        self.retry = RetryPolicy()
+        self.headers = HeaderMap()
+        self.user_agent = "nova/1.0"
+        self.max_redirects = 10
+
+    def copy(self) -> ClientConfig:
+        """Independent copy (same endpoint, different headers, say)."""
+        var out = ClientConfig(self.base_url)
+        out.timeout = self.timeout
+        out.retry = self.retry.copy()
+        out.headers = self.headers.copy()
+        out.user_agent = self.user_agent
+        out.max_redirects = self.max_redirects
+        return out^
+
+    def apply_auth[A: Auth](mut self, auth: A) raises:
+        """Apply ``auth`` to every request this config sends.
+
+        Credentials land in ``headers`` here — once — instead of being
+        re-set per request.
+        """
+        auth.apply(self.headers)
+
+    def set_header(mut self, name: String, value: String) raises:
+        """Add (or replace) one header on every request."""
+        self.headers.set(name, value)
+
+    def set_timeout(mut self, timeout: Timeout):
+        self.timeout = timeout
+
+    def set_retry(mut self, retry: RetryPolicy):
+        self.retry = retry.copy()
+
+    def set_base_url(mut self, base_url: String):
+        self.base_url = base_url
+
+    @staticmethod
+    def of(base_url: String) -> ClientConfig:
+        """A config for ``base_url`` with the default timeouts and no retries."""
+        return ClientConfig(base_url)
+
+
+# ── the call ─────────────────────────────────────────────────────────────
+
+
+def _send_once(
+    cfg: ClientConfig,
+    method: String,
+    url: String,
+    body: String,
+    timeout_ms: Int,
+) raises -> Response:
+    """One exchange, no retries — the unit :func:`request` repeats."""
+    var http = HttpClient(
+        base_url=cfg.base_url,
+        timeout_ms=timeout_ms,
+        user_agent=cfg.user_agent,
+        max_redirects=cfg.max_redirects,
+    )
+    var req = Request(method=method, url=url)
+    req.headers = cfg.headers.copy()
+    if body != "":
+        req.body = _to_bytes(body)
+    return http.send(req^)
+
+
+def request(
+    cfg: ClientConfig,
+    method: String,
+    url: String,
+    body: String = "",
+) raises -> Response:
+    """Send one request under ``cfg``'s timeout, retry and auth policy.
+
+    The loop is the whole point of this module: every attempt gets a
+    deadline derived from what is left of ``cfg.timeout.total_ms``, a
+    failed attempt is retried only when ``cfg.retry`` says so, and a
+    transport error propagates immediately unless ``retry_on_error``
+    is set.  When the total budget runs out mid-retry the last error is
+    raised rather than another attempt started.
+
+    Args:
+        cfg: Endpoint configuration (base URL, timeouts, retries, auth).
+        method: HTTP method — use the :class:`Method` constants.
+        url: Absolute URL, or a path resolved against ``cfg.base_url``.
+        body: Request body; empty means no body.
+
+    Raises:
+        Error: transport failure, or the total budget exhausted.
+    """
+    var policy = cfg.retry.copy()
+    var retries = policy.max_retries
+    if retries < 0:
+        retries = 0
+    var total_ms = cfg.timeout.effective_total_ms(retries)
+    var started = _now_ms()
+    var attempt = 0
+    var wait_ms = 0
+    while True:
+        if attempt > 0:
+            if wait_ms > 0:
+                _ = libc_nanosleep_ms(wait_ms)
+            if total_ms > 0 and _elapsed_ms(started) >= total_ms:
+                raise Error(
+                    "outbound http: total budget of "
+                    + String(total_ms)
+                    + "ms exhausted after "
+                    + String(attempt)
+                    + " attempt(s)"
+                )
+        var remaining_ms = 0
+        if total_ms > 0:
+            remaining_ms = total_ms - _elapsed_ms(started)
+        var resp: Response
+        try:
+            resp = _send_once(
+                cfg, method, url, body, cfg.timeout.per_attempt_ms(remaining_ms)
+            )
+        except e:
+            if attempt >= retries or not policy.retry_on_error:
+                raise e^
+            wait_ms = policy.sleep_ms(attempt + 1, "")
+            attempt += 1
+            continue
+        if attempt >= retries or not policy.should_retry(resp.status, method):
+            return resp^
+        wait_ms = policy.sleep_ms(attempt + 1, resp.headers.get("Retry-After"))
+        attempt += 1
+
+
+def _now_ms() -> Int:
+    """Monotonic milliseconds — the retry loop's clock.
+
+    ``std.time`` is deliberately not used here: its ``sleep`` declares a
+    ``nanosleep`` external that clashes with flare's own, so the sleep
+    comes from flare (``libc_nanosleep_ms``) and the clock from
+    :func:`nova.core.clock.monotonic_ms`.
+    """
+    return Int(monotonic_ms())
+
+
+def _elapsed_ms(started: Int) -> Int:
+    """Milliseconds since ``started`` (an :func:`_now_ms` reading)."""
+    return _now_ms() - started
+
+
+def request_json(
+    cfg: ClientConfig,
+    method: String,
+    url: String,
+    body: String = "",
+) raises -> Response:
+    """:func:`request` with ``Content-Type``/``Accept`` set to JSON.
+
+    Providers post JSON and read JSON; this keeps that pair of headers
+    in one place instead of being re-set per call site.
+    """
+    var json_cfg = cfg.copy()
+    json_cfg.set_header("Content-Type", "application/json")
+    json_cfg.set_header("Accept", "application/json")
+    return request(json_cfg, method, url, body)^

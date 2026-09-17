@@ -34,7 +34,7 @@ from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
-from nova.http.client import HttpClient
+from nova.http.client import ClientConfig, HttpClient, RetryPolicy, Timeout, request
 from nova.http.request import Request, Method
 
 
@@ -122,10 +122,29 @@ struct A2AClient(Movable, Copyable):
 
     var base_url: String
     var timeout_ms: Int
+    var max_retries: Int
+    """Extra attempts for idempotent calls (``fetch_card``, ``discover``).
 
-    def __init__(out self, base_url: String, timeout_ms: Int = 8_000):
+    POSTs (``tasks/send``) are never retried: sending a task twice
+    creates it twice.  The gate lives in :class:`RetryPolicy`, not
+    here — this is only the count.
+    """
+
+    def __init__(
+        out self,
+        base_url: String,
+        timeout_ms: Int = 8_000,
+        max_retries: Int = 0,
+    ):
         self.base_url = base_url
         self.timeout_ms = timeout_ms
+        self.max_retries = max_retries
+
+    def policy(self) -> RetryPolicy:
+        """The retry policy every remote call runs under."""
+        if self.max_retries <= 0:
+            return RetryPolicy()
+        return RetryPolicy(max_retries=self.max_retries, backoff_factor=0.25)
 
     # ── remote calls ─────────────────────────────────────────────────────
 
@@ -221,19 +240,20 @@ struct A2AClient(Movable, Copyable):
     # ── transport ─────────────────────────────────────────────────────────
 
     def _get(mut self, url: String) raises -> String:
-        var req = Request(method=Method.GET, url=url)
-        var http = HttpClient(timeout_ms=self.timeout_ms)
-        var resp = http.send(req^)
+        var cfg = ClientConfig()
+        cfg.set_timeout(Timeout.of(self.timeout_ms))
+        cfg.set_retry(self.policy())
+        var resp = request(cfg, Method.GET, url)
         if not resp.ok():
             raise Error("A2A HTTP " + String(resp.status) + ": " + resp.text())
         return resp.text()
 
     def _post(mut self, url: String, body: String) raises -> String:
-        var req = Request(method=Method.POST, url=url)
-        req.headers.set("Content-Type", "application/json")
-        req.body = _str_to_bytes(body)
-        var http = HttpClient(timeout_ms=self.timeout_ms)
-        var resp = http.send(req^)
+        var cfg = ClientConfig()
+        cfg.set_timeout(Timeout.of(self.timeout_ms))
+        cfg.set_retry(self.policy())
+        cfg.set_header("Content-Type", "application/json")
+        var resp = request(cfg, Method.POST, url, body)
         if not resp.ok():
             raise Error("A2A HTTP " + String(resp.status) + ": " + resp.text())
         return resp.text()

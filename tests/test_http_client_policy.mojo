@@ -1,0 +1,394 @@
+"""The outbound HTTP policy: Timeout, RetryPolicy, Auth, request().
+
+What this pins down, and why each assertion is here:
+
+* **The policy maths is pure.**  Backoff schedule, the status gate and
+  ``Retry-After`` parsing are decided by :class:`RetryPolicy` alone, so
+  they can be checked without a network — including the cases that only
+  show up in production (a cap that has to hold, a junk ``Retry-After``
+  that must be ignored rather than misread).
+* **The retry loop actually runs.**  A flaky mock endpoint
+  (``tests/retry_mock_server.py``) counts how many requests it served:
+  "did it retry?" is answered by that counter, not by the status code
+  the caller happens to see, which would be the same either way.
+* **Adopting the policy changed nothing by default.**  Every provider
+  ships ``RetryPolicy()`` — no retries — so an endpoint that fails once
+  must still produce exactly one request.
+* **A retrying call cannot outlive its total budget.**
+
+Run: pixi run mojo run -I src tests/test_http_client_policy.mojo
+"""
+
+from std.collections import List
+from std.python import Python, PythonObject
+
+from nova.http import (
+    ApiKeyAuth,
+    BasicAuth,
+    BearerAuth,
+    ClientConfig,
+    Method,
+    RetryPolicy,
+    Timeout,
+    request,
+)
+from nova.testing.check import check
+
+comptime _BASE_KEY = "_nova_test_retry_base"
+
+
+# ── mock endpoint plumbing ────────────────────────────────────────
+
+
+def _get_sys(key: String) raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    return Python.evaluate("lambda s, k: getattr(s, k)")(sys, PythonObject(key))
+
+
+def _has_sys(key: String) raises -> Bool:
+    var sys = Python.import_module("sys")
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(
+        sys, PythonObject(key)
+    )
+    return Int(py=has) == 1
+
+
+def _start_server() raises -> String:
+    """Spawn the flaky mock endpoint; return its base URL (cached)."""
+    if _has_sys(_BASE_KEY):
+        return String(_get_sys(_BASE_KEY))
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/retry_mock_server.py"))
+    var proc = sub.Popen(
+        args, stdout=sub.PIPE, universal_newlines=PythonObject(True)
+    )
+    var port = String(proc.stdout.readline()).strip()
+    var base = "http://127.0.0.1:" + port
+    var sys = Python.import_module("sys")
+    Python.evaluate("lambda s, k, v: setattr(s, k, v)")(
+        sys, PythonObject(_BASE_KEY), PythonObject(base)
+    )
+    Python.evaluate("lambda s, k, v: setattr(s, k, v)")(
+        sys, PythonObject(_BASE_KEY + "_proc"), proc
+    )
+    return base
+
+
+def _stop_server() raises:
+    if _has_sys(_BASE_KEY + "_proc"):
+        var proc = _get_sys(_BASE_KEY + "_proc")
+        Python.evaluate("lambda p: p.terminate()")(proc)
+
+
+def _hits(base: String) raises -> Int:
+    """How many counted requests the mock has served so far."""
+    var resp = request(ClientConfig(base), Method.GET, base + "/count")
+    return Int(resp.text().strip())
+
+
+def _reset(base: String) raises:
+    var _ = request(ClientConfig(base), Method.GET, base + "/reset")
+
+
+def _no_jitter(max_retries: Int, factor: Float64 = 0.02) raises -> RetryPolicy:
+    """A fast, deterministic policy — tests should not sleep for real."""
+    var p = RetryPolicy(max_retries, factor)
+    p.jitter = False
+    return p^
+
+
+# ── Timeout ───────────────────────────────────────────────────────
+
+
+def case_timeout_splits_the_budgets() raises:
+    """Connect, read and total are three different numbers, and matter."""
+    var t = Timeout(connect_ms=1_000, read_ms=5_000, total_ms=12_000)
+    check(t.transport_ms() == 6_000, "the transport deadline is connect + read")
+    check(
+        t.effective_total_ms(3) == 12_000,
+        "an explicit total is what the whole call gets",
+    )
+    check(
+        t.per_attempt_ms(2_000) == 2_000,
+        "an attempt never gets more than the call has left",
+    )
+    check(
+        t.per_attempt_ms(60_000) == 6_000,
+        "and never more than one transport deadline",
+    )
+
+
+def case_timeout_derives_the_total() raises:
+    """With no explicit total, the budget scales with the retry count."""
+    var t = Timeout.of(30_000)
+    check(
+        t.transport_ms() == 30_000,
+        "Timeout.of(ms) reproduces the old single timeout_ms exactly",
+    )
+    check(
+        t.effective_total_ms(0) == 30_000,
+        "no retries → one round trip of budget",
+    )
+    check(
+        t.effective_total_ms(2) == 90_000,
+        "two retries → three round trips, not one",
+    )
+    var neg = Timeout(connect_ms=-5, read_ms=-1)
+    check(
+        neg.transport_ms() == 0,
+        "negative budgets normalise to 0 (no limit) instead of waiting"
+        " forever on a negative deadline",
+    )
+
+
+# ── RetryPolicy ───────────────────────────────────────────────────
+
+
+def case_backoff_doubles_and_caps() raises:
+    var p = RetryPolicy(max_retries=5, backoff_factor=0.5)
+    check(p.backoff_cap_ms(1) == 500, "first retry waits backoff_factor")
+    check(p.backoff_cap_ms(2) == 1_000, "then doubles")
+    check(p.backoff_cap_ms(3) == 2_000, "and doubles again")
+    check(p.backoff_cap_ms(0) == 500, "attempt 0 is treated as attempt 1")
+    var capped = RetryPolicy(max_retries=9, backoff_factor=0.5)
+    capped.max_backoff_ms = 1_500
+    check(
+        capped.backoff_cap_ms(4) == 1_500,
+        "the cap holds — a 4 s schedule is clipped to 1.5 s",
+    )
+    var flat = p.copy()
+    flat.jitter = False
+    check(
+        flat.backoff_ms(3) == 2_000,
+        "with jitter off, the wait is exactly the cap",
+    )
+
+
+def case_jitter_stays_within_the_cap() raises:
+    var p = RetryPolicy(max_retries=3, backoff_factor=0.5)
+    var cap = p.backoff_cap_ms(2)
+    var seen_low = False
+    var seen_high = False
+    for _ in range(40):
+        var w = p.backoff_ms(2)
+        check(w >= 0 and w <= cap, "a jittered wait stays inside its cap")
+        if w < cap // 2:
+            seen_low = True
+        if w >= cap // 2:
+            seen_high = True
+    check(
+        seen_low and seen_high,
+        "and is spread across the window rather than pinned to one end",
+    )
+
+
+def case_only_transient_statuses_retry() raises:
+    var p = RetryPolicy()
+    check(
+        not p.should_retry(200, Method.GET),
+        "a success is never retried",
+    )
+    check(
+        p.should_retry(503, Method.GET),
+        "503 is transient",
+    )
+    check(
+        p.should_retry(429, Method.GET),
+        "429 is transient",
+    )
+    check(
+        p.should_retry(408, Method.GET),
+        "408 (request timeout) is transient",
+    )
+    check(
+        not p.should_retry(404, Method.GET),
+        "404 is not transient",
+    )
+    check(
+        not p.should_retry(503, Method.POST),
+        "a POST is not retried by default — it may already have taken effect",
+    )
+    check(
+        p.should_retry(503, Method.PUT),
+        "but an idempotent PUT is",
+    )
+    var llm = RetryPolicy.standard()
+    check(
+        llm.should_retry(429, Method.POST),
+        "standard() opts POSTs in — a 429 means no tokens were produced",
+    )
+    check(
+        not llm.should_retry(200, Method.POST),
+        "and still leaves successes alone",
+    )
+    var custom = p.copy()
+    custom.set_status_forcelist(_only_418())
+    check(
+        custom.should_retry(418, Method.GET)
+        and not custom.should_retry(503, Method.GET),
+        "a custom forcelist replaces the default, it does not add to it",
+    )
+
+
+def _only_418() -> List[Int]:
+    var out = List[Int]()
+    out.append(418)
+    return out^
+
+
+def case_retry_after_is_read_or_ignored() raises:
+    check(
+        RetryPolicy.retry_after_ms("30") == 30_000,
+        "delta-seconds parse to milliseconds",
+    )
+    check(RetryPolicy.retry_after_ms("0") == 0, "zero means zero")
+    check(
+        RetryPolicy.retry_after_ms("Wed, 21 Oct 2015 07:28:00 GMT") == 0,
+        "the HTTP-date form is ignored, not misread as a huge wait",
+    )
+    check(
+        RetryPolicy.retry_after_ms("") == 0 and RetryPolicy.retry_after_ms("soon") == 0,
+        "junk yields 0 so the caller falls back to its own backoff",
+    )
+    var p = _no_jitter(2)
+    check(
+        p.sleep_ms(1, "1") == 1_000,
+        "a Retry-After longer than our backoff wins",
+    )
+    check(
+        p.sleep_ms(1, "0") == p.backoff_cap_ms(1),
+        "and a shorter one does not shorten it",
+    )
+    var capped = _no_jitter(2)
+    capped.max_backoff_ms = 800
+    check(
+        capped.sleep_ms(1, "30") == 800,
+        "even the server's hint is capped — no 30-second stall",
+    )
+
+
+# ── Auth ──────────────────────────────────────────────────────────
+
+
+def case_auth_lands_in_the_config() raises:
+    var cfg = ClientConfig.of("https://api.example")
+    cfg.apply_auth(BearerAuth("tok-123"))
+    check(
+        cfg.headers.get("Authorization") == "Bearer tok-123",
+        "BearerAuth writes the Authorization header",
+    )
+    var basic = ClientConfig.of("https://api.example")
+    basic.apply_auth(BasicAuth("alice", "s3cret"))
+    check(
+        basic.headers.get("Authorization").find("Basic ") == 0,
+        "BasicAuth writes a Basic credential",
+    )
+    var keyed = ClientConfig.of("https://api.anthropic.com")
+    keyed.apply_auth(ApiKeyAuth("x-api-key", "sk-ant"))
+    check(
+        keyed.headers.get("x-api-key") == "sk-ant",
+        "ApiKeyAuth puts the credential where the API wants it —"
+        " the x-api-key case BearerAuth cannot express",
+    )
+    check(
+        keyed.headers.get("Authorization") == "",
+        "and leaves Authorization alone",
+    )
+    var empty = ClientConfig.of("https://local.example")
+    empty.apply_auth(ApiKeyAuth("x-api-key", ""))
+    check(
+        empty.headers.get("x-api-key") == "",
+        "an unset key sends nothing, which is what a local server wants",
+    )
+
+
+# ── request() against a flaky endpoint ────────────────────────────
+
+
+def case_no_retries_by_default() raises:
+    """The default must not change behaviour someone already relies on."""
+    var base = _start_server()
+    _reset(base)
+    var resp = request(ClientConfig(base), Method.GET, base + "/flaky")
+    check(resp.status == 503, "a single failure comes back to the caller")
+    check(
+        _hits(base) == 1,
+        "and was sent exactly once — RetryPolicy() means no retries",
+    )
+
+
+def case_retries_until_it_succeeds() raises:
+    var base = _start_server()
+    _reset(base)
+    var cfg = ClientConfig(base)
+    cfg.set_retry(_no_jitter(3))
+    var resp = request(cfg, Method.GET, base + "/flaky")
+    check(resp.status == 200, "the caller sees the eventual success")
+    check(resp.text() == "ok", "with the body from the successful attempt")
+    check(
+        _hits(base) == 3,
+        "the mock served three requests: two 503s then the 200",
+    )
+
+
+def case_gives_up_after_the_last_retry() raises:
+    var base = _start_server()
+    _reset(base)
+    var cfg = ClientConfig(base)
+    cfg.set_retry(_no_jitter(1))
+    var resp = request(cfg, Method.GET, base + "/always503")
+    check(resp.status == 503, "when the endpoint never recovers, so be it")
+    check(
+        _hits(base) == 2,
+        "but only after max_retries + 1 attempts — not one, not ten",
+    )
+
+
+def case_total_budget_stops_the_loop() raises:
+    """The budget is a ceiling on the whole call, retries included."""
+    var base = _start_server()
+    _reset(base)
+    var cfg = ClientConfig(base)
+    # One round trip is cheap here; what is over budget is the *wait*
+    # before the next one (0.2 s doubling against a 60 ms budget).
+    cfg.set_timeout(Timeout(connect_ms=1_000, read_ms=1_000, total_ms=60))
+    cfg.set_retry(_no_jitter(3, 0.2))
+    var raised = False
+    try:
+        var _ = request(cfg, Method.GET, base + "/flaky")
+    except:
+        raised = True
+    check(
+        raised,
+        "a retry that would blow the budget gives up loudly instead of"
+        " stalling the caller",
+    )
+    check(
+        _hits(base) == 1,
+        "and the second attempt was never sent — the 0.2 s wait alone"
+        " already exceeded the 60 ms budget",
+    )
+
+
+def main() raises:
+    print()
+    print("=== Nova outbound HTTP policy ===")
+    print()
+
+    case_timeout_splits_the_budgets()
+    case_timeout_derives_the_total()
+    case_backoff_doubles_and_caps()
+    case_jitter_stays_within_the_cap()
+    case_only_transient_statuses_retry()
+    case_retry_after_is_read_or_ignored()
+    case_auth_lands_in_the_config()
+    case_no_retries_by_default()
+    case_retries_until_it_succeeds()
+    case_gives_up_after_the_last_retry()
+    case_total_budget_stops_the_loop()
+    _stop_server()
+
+    print()
+    print("all outbound-http policy cases passed")

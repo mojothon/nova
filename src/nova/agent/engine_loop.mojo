@@ -117,6 +117,7 @@ def _llm_chat(
         base_url=eff_url,
         default_model=eff_model,
         timeout_ms=agent.timeout_ms,
+        max_retries=agent.max_retries,
         env_var=eff_env,
     )
     try:
@@ -152,6 +153,7 @@ def _llm_chat(
             base_url=backup_url,
             default_model=eff_model,
             timeout_ms=agent.timeout_ms,
+            max_retries=agent.max_retries,
             env_var=eff_env,
         )
         var backup_t0 = _wall_clock_ms()
