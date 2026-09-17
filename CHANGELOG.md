@@ -36,6 +36,14 @@
 
 ### Added
 
+- **`NovaAppHandler.serves_python()` / `python_free(method, url)`**：回答「处理这个请求会不会碰到 CPython」。
+  前者是应用级的一次性缓存判断：中间件、hook、静态挂载、异常处理器、普通路由 handler 都是**随手写的闭包**
+  （DI / session / i18n / Jinja2 住的就是 Python 对象），任何一个都算「可能碰 Python」，所以只有在**整个应用
+  只剩 raw 路由**时它才是 `False`。后者是按请求一次的回答：应用级为假时恒为真，否则**命中 raw 路由的请求
+  也算纯 Mojo**——raw 车道绕开 `NovaRequest`、中间件链、DI 与 hook，跑的正是卸载车道已经依赖的那份契约。
+  任何怀疑都朝「会碰 Python」这一侧倒：判错一次的代价是段错误，不是一个能 catch 的异常。给 HTTP/3 反应器
+  用（见 Performance），也给任何「我能不能在裸 pthread 上跑」的判断用。
+
 - **SSE 事件日志（`nova.http.sse_journal.SseJournal`，自 `nova.http` 导出）**：`SseReplayBuffer` 只在进程内存活——客户端断线重连能续传，服务重启就全丢。journal 把事件追加到文件（每行一条 `<id>\t<type>\t<retry>\t<data>`，反斜杠 / `\n` / `\r` / `\t` 转义），于是 `Last-Event-ID` 早于本进程的客户端也能被补齐。语义与 `SseReplayBuffer` 逐条对齐：不认识的 id 视为全量补全（宁可重发，不可漏发）、无 id 的事件不入库、超过 `max_events`（默认 1024）丢最旧的。两处刻意的宽容：被截断的尾行与解析不出来的行直接跳过（进程完全可能死在半行上），而不是让一个坏字节毁掉整份历史。它不是 WAL，也不做跨进程加锁——一个文件只配一个写者。
 
 - **WebSocket 服务端心跳（`nova.ws.WsHeartbeat`）**：hub 按 `interval_ms`（默认 30 s）给每个 peer 发 PING，静默超过 `timeout_ms`（默认 90 s）就发 CLOSE、把 peer 从房间摘除并触发 `on_close`——死连接不必再等内核的 TCP 超时（默认两小时量级）。活跃时钟只在 `recv()` 真正解出一帧之后刷新：socket 可读只说明有事件（对端半关时的 POLLHUP 也「可读」），不等于对端还活着。PONG 与数据帧同样算存活，所以一个只收不发的客户端不会被误杀。配置用 `WsHeartbeat(interval_ms=..., timeout_ms=...).to_hub_config()` 交给 `serve_hub`；`WsHeartbeat.off()` 显式关掉。`to_hub_config()` 会把 poll tick 压到 `min(1000, interval_ms)`（flare 的 poll 上限是 1000 ms：心跳比轮询还密就没有意义）。不变量拒绝三类配置——有超时没间隔、期限短于两个间隔（一次抖动就误杀）、负数。行为由 `tests/test_ws_heartbeat.mojo` 钉住，其中包括一个只 `recv()` 从不发送的 peer：它证明 PONG 单独就能续命，而不是「恰好有数据在流动」。
@@ -172,6 +180,14 @@
   `std.sys.stderr` 直写 fd 2。`_nova_stderr` 槽一并删除：全仓只有这两个文件在写、没有任何测试在读。
   两个文件的 `std.python` 导入随之卸载。
 
+- **HTTP/3 反应器不再对每个请求无条件持 GIL**（`nova.http.http3`）：H3 跑在裸 pthread 上，没有 Python
+  线程状态，所以原先**每个请求**都要 `PyGILState_Ensure` / `PyGILState_Release`——代价除了握手本身，还有和
+  TCP 那条路径抢同一把锁。现在先问一句 `NovaAppHandler.python_free(method, url)`：只有 Nova 证明不了纯 Mojo
+  时才持锁，命中 raw 路由（或整个应用只有 raw 路由，它的 404 也算）的请求一次握手都不付。**链接 libpython 的
+  要求不变**——符号仍在二进制里被引用（链接期解析），变的是运行时持不持锁，不是要不要那条 `-lpython3.14`。
+  这套 GIL plumbing 当年是为「`NovaRequest.__init__` 每请求建两个 dict」打的补丁，那个前提随 ① 消失后，它
+  就可以退化成「只有证明不了的时候才用」；详见 `docs/http3.md` 与 `docs/slow-endpoints.md`。
+
 - **redis 缓存后端去 lambda**：`RedisResponseCache` 的 `json.loads` / `json.dumps` 换成
   `import_module` 直调，`time.time()` 换成 `nova.core.clock.wall_clock_s`（值仍是 float 秒，缓存条目
   形状不变），cache miss 的 `None` 用 `PythonObject()` 构造——这是纯 Mojo 侧的 `None` 单例，不必为
@@ -196,6 +212,14 @@
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
 
 ### Tests
+
+- **`tests/test_python_free_lane.mojo`（5 例，`tests/run_tests.sh` 第 96 项）**：从两个方向钉住
+  `python_free`——只有 raw 路由的应用（连 404 也算）是纯的；挂了 hook / 异常处理器 / 普通路由就回到
+  Python-bound，但**命中 raw 路由的请求仍然例外**。最后一例把判定和实际派发绑在一起：`python_free` 说纯的
+  请求，`serve()` 必须真的走 raw 车道（body 来自 raw handler，不是 NovaRequest 那条路径）——判定和派发一旦
+  漂移，这里就是红的。**四次变异**：「恒判 Python-bound」与「丢掉 per-request raw 细化」各自独立变红；查询串
+  那条断言有两道独立防线（`python_free` 里的 `_path_only` 和 `_raw_key` 内部的剥离），**只拆一道仍然全绿**，
+  两道一起拆才红——所以它守的是「行为」，不是某一段实现。
 
 - **P0 请求路径去 Python 化的四组测试改动**：`tests/test_di.mojo` 第 11 节（无 DI 请求必须是
   `unmaterialised`，`di_ensure()` 后必须可读）、`tests/test_i18n.mojo` 补 8 条断言（Accept-Language
