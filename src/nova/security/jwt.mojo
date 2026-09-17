@@ -30,6 +30,7 @@ Usage::
 """
 
 from flare.crypto.hmac import hmac_sha256, base64url_encode, base64url_decode
+from json.prelude import loads, dumps, Value
 from std.python import Python, PythonObject
 
 from nova.core.clock import wall_clock_s
@@ -139,6 +140,10 @@ def jwt_create(
 def jwt_verify(secret: String, token: String) raises -> PythonObject:
     """Verify a HS256 JWT and return the claims dictionary.
 
+    This is the Python-object flavour: the claims come back as a Python
+    ``dict``.  :func:`jwt_verify_json` does the same verification and
+    returns a ``json.Value`` instead — no Python on the request path.
+
     Args:
         secret: Shared secret key.
         token: Compact JWT string.
@@ -157,6 +162,32 @@ def jwt_verify(secret: String, token: String) raises -> PythonObject:
     3. Constant-time compare signature.
     4. Check ``exp`` claim against current time.
     """
+    var claims = _verified_claims(secret, token)
+    # One Python call (the old path was four: import + loads + getitem +
+    # int).  The dict is rebuilt from the already-parsed Value.
+    return Python.import_module("json").loads(dumps(claims))
+
+
+def jwt_verify_json(secret: String, token: String) raises -> Value:
+    """Verify a HS256 JWT and return the claims as a ``json.Value``.
+
+    Same verification as :func:`jwt_verify` — three segments, HMAC-SHA256
+    compared in constant time, ``exp`` checked against the clock — but
+    nothing here touches Python, which matters on a per-request path.
+
+    Read claims with the ``json`` API::
+
+        var claims = jwt_verify_json(secret, token)
+        var user = claims["sub"].string_value()
+
+    Raises:
+        Error: Token expired, signature invalid, or malformed.
+    """
+    return _verified_claims(secret, token)
+
+
+def _verified_claims(secret: String, token: String) raises -> Value:
+    """Verify signature and expiry; return the payload as a ``json.Value``."""
     # ── Split token into 3 segments ──────────────────────────────
     var dot1 = _find(token, ".", 0)
     var dot2 = _find(token, ".", dot1 + 1)
@@ -193,18 +224,65 @@ def jwt_verify(secret: String, token: String) raises -> PythonObject:
     if diff != UInt8(0):
         raise Error("jwt_verify: invalid signature")
 
-    # ── Decode payload JSON ──────────────────────────────────────
+    # ── Decode payload JSON (Mojo json, not Python's) ────────────
     var payload_json = _b64url_to_string(payload_b64)
-    var json_mod = Python.import_module("json")
-    var claims = json_mod.loads(payload_json)
+    var claims = loads(payload_json)
 
     # ── Check expiration ─────────────────────────────────────────
-    var exp_val = Python.int(claims["exp"])
-    var now = _now_unix()
-    if Int(py=exp_val) < now:
+    if _expiry_of(claims) < _now_unix():
         raise Error("jwt_verify: token expired")
 
-    return claims
+    return claims^
+
+
+# ── Claim helpers (native JSON) ─────────────────────────────────────
+
+
+def _has_claim(claims: Value, key: String) -> Bool:
+    """Whether ``key`` is present — indexing a missing key panics, so ask first."""
+    var keys = claims.object_keys()
+    for i in range(len(keys)):
+        if keys[i] == key:
+            return True
+    return False
+
+
+def _epoch_seconds(text: String) raises -> Int:
+    """Parse a signed decimal integer, tolerating ``1700000000.0``."""
+    var p = text.unsafe_ptr()
+    var n = text.byte_length()
+    var i = 0
+    var negative = False
+    if n > 0 and p[unsafe_offset=0] == 45:  # '-'
+        negative = True
+        i = 1
+    var value = 0
+    var seen = False
+    while i < n:
+        var b = p[unsafe_offset=i]
+        if b == 46:  # '.' — a JSON number that kept its fraction
+            break
+        if b < 48 or b > 57:
+            raise Error("jwt_verify: 'exp' is not a number ('" + text + "')")
+        value = value * 10 + Int(b - 48)
+        seen = True
+        i += 1
+    if not seen:
+        raise Error("jwt_verify: 'exp' is not a number ('" + text + "')")
+    return -value if negative else value
+
+
+def _expiry_of(claims: Value) raises -> Int:
+    """The ``exp`` claim in epoch seconds.
+
+    ``jwt_create`` writes it as a string; tokens from elsewhere may carry a
+    JSON number — both are accepted.
+    """
+    if not _has_claim(claims, "exp"):
+        raise Error("jwt_verify: token has no 'exp' claim")
+    var v = claims["exp"]
+    var text = v.string_value() if v.is_string() else dumps(v)
+    return _epoch_seconds(text)
 
 
 # ── String helpers (inline — no allocations for common paths) ────────

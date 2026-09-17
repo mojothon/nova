@@ -6,7 +6,7 @@
 ```mojo
 from nova.security import (
     # Auth
-    jwt_create, jwt_verify,
+    jwt_create, jwt_verify, jwt_verify_json,
     hash_password, verify_password,
     # CSRF
     CsrfMiddleware, CsrfConfig, csrf_set_cookie,
@@ -19,6 +19,8 @@ from nova.security import (
   Create a signed HS256 JWT with email claim for user identity verification.
 * :func:`jwt_verify(secret, token) -> PythonObject` —
   Verify signature and expiration, return claims dict.
+* :func:`jwt_verify_json(secret, token) -> json.Value` —
+  Same verification, claims as a native ``json.Value`` (no Python).
 * :func:`hash_password(plaintext) -> String` —
   Hash via mojo-bcrypt native KDF (``$nova-bcrypt$`` format).
 * :func:`verify_password(plaintext, hashed) -> Bool` —
@@ -34,7 +36,7 @@ from nova.security import (
   (the shape you paste from a transport trace).
 """
 
-from nova.security.jwt import jwt_create, jwt_verify
+from nova.security.jwt import jwt_create, jwt_verify, jwt_verify_json
 from nova.security.hash import hash_password, verify_password
 from nova.security.csrf import (
     CsrfMiddleware, CsrfConfig, csrf_set_cookie,

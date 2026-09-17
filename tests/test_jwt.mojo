@@ -12,7 +12,8 @@ Validates:
 
 from std.python import Python, PythonObject
 from std.collections import List
-from nova.security.jwt import jwt_create, jwt_verify
+from flare.crypto.hmac import hmac_sha256, base64url_encode
+from nova.security.jwt import jwt_create, jwt_verify, jwt_verify_json
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -281,6 +282,96 @@ def test_special_char_claims_roundtrip() raises:
 
 
 # ═══════════════════════════════════════════════════════════════════════
+# Test 12: jwt_verify_json — the same verification, without Python
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def _b64(s: String) raises -> String:
+    var raw = List[UInt8]()
+    var p = s.unsafe_ptr()
+    for i in range(s.byte_length()):
+        raw.append(p[unsafe_offset=i])
+    return base64url_encode(raw)
+
+
+def _forge_token(secret: String, payload_json: String) raises -> String:
+    """Sign an arbitrary payload — for claim shapes jwt_create can't make."""
+    var head = _b64('{"alg":"HS256","typ":"JWT"}')
+    var body = _b64(payload_json)
+    var signing = head + "." + body
+
+    var secret_bytes = List[UInt8]()
+    var sp = secret.unsafe_ptr()
+    for i in range(secret.byte_length()):
+        secret_bytes.append(sp[unsafe_offset=i])
+    var msg_bytes = List[UInt8]()
+    var mp = signing.unsafe_ptr()
+    for i in range(signing.byte_length()):
+        msg_bytes.append(mp[unsafe_offset=i])
+
+    return signing + "." + base64url_encode(hmac_sha256(secret_bytes, msg_bytes))
+
+
+def test_verify_json_native() raises:
+    """``jwt_verify_json`` returns a ``json.Value`` and never touches Python.
+
+    Same verification as ``jwt_verify`` (signature + exp), claims read with
+    the native json API.  Two claim shapes are pinned: ``jwt_create`` writes
+    ``exp`` as a string, tokens from elsewhere may carry a JSON number — and
+    a token with no ``exp`` at all must raise a named error rather than
+    panic on a missing key.
+    """
+    var secret = "native-json-secret-key-32-bytes!!"
+    var token = jwt_create(secret, "42", "admin", "admin@test.com", 3600)
+
+    var claims = jwt_verify_json(secret, token)
+    assert_true(claims["sub"].string_value() == "42", "native: sub claim")
+    assert_true(claims["role"].string_value() == "admin", "native: role claim")
+    assert_true(
+        claims["email"].string_value() == "admin@test.com", "native: email claim"
+    )
+
+    var caught = False
+    try:
+        _ = jwt_verify_json("another-secret-key-32-bytes!!", token)
+    except e:
+        caught = True
+        assert_true(
+            "signature" in String(e), "native: wrong secret mentions signature"
+        )
+    assert_true(caught, "native: wrong secret rejected")
+
+    var stale = jwt_create(secret, "1", "user", "e@t.com", -1)
+    caught = False
+    try:
+        _ = jwt_verify_json(secret, stale)
+    except e:
+        caught = True
+        assert_true("expired" in String(e), "native: stale token mentions expired")
+    assert_true(caught, "native: expired token rejected")
+
+    var numeric = _forge_token(secret, '{"sub":"42","exp":9999999999}')
+    var nclaims = jwt_verify_json(secret, numeric)
+    assert_true(
+        nclaims["sub"].string_value() == "42", "native: numeric exp accepted"
+    )
+
+    caught = False
+    try:
+        _ = jwt_verify_json(secret, _forge_token(secret, '{"sub":"42"}'))
+    except e:
+        caught = True
+        # Name the whole phrase: indexing a missing key on a json.Value
+        # aborts with "Key not found: exp", which is not the same error and
+        # must not satisfy this check.
+        assert_true(
+            "no 'exp' claim" in String(e),
+            "native: missing exp is a named error, not a panic",
+        )
+    assert_true(caught, "native: token without exp rejected")
+
+
+# ═══════════════════════════════════════════════════════════════════════
 # Runner
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -300,6 +391,7 @@ def main() raises:
     tests.append("test_not_expired_token_verifies")
     tests.append("test_different_tokens_differ")
     tests.append("test_special_char_claims_roundtrip")
+    tests.append("test_verify_json_native")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -327,6 +419,8 @@ def main() raises:
                 test_different_tokens_differ()
             elif name == "test_special_char_claims_roundtrip":
                 test_special_char_claims_roundtrip()
+            elif name == "test_verify_json_native":
+                test_verify_json_native()
             passed += 1
             print("  PASS " + name)
         except e:

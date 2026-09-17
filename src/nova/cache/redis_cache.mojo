@@ -30,12 +30,18 @@ from std.collections import List
 from std.ffi import c_int
 from std.python import Python, PythonObject
 
+from nova.core.clock import wall_clock_s
 from nova.tasks.redis_client import RedisClient
 
 
 def _py_none() raises -> PythonObject:
-    """A Python ``None`` singleton (PythonObject cannot be typed None)."""
-    return Python.evaluate("lambda: None")()
+    """A Python ``None`` singleton (PythonObject cannot be typed None).
+
+    ``PythonObject()`` *is* ``None`` — building it costs nothing, whereas
+    ``evaluate("lambda: None")()`` compiled a source string on every cache
+    miss.
+    """
+    return PythonObject()
 
 
 struct RedisResponseCache(Movable):
@@ -96,8 +102,9 @@ struct RedisResponseCache(Movable):
         var raw = self._client.get(self._full_key(key))
         if raw is None:
             return _py_none()
-        var _loads = Python.evaluate("lambda s: __import__('json').loads(s)")
-        return _loads(raw.value())
+        # import_module hits sys.modules — the lambda it replaces recompiled
+        # a source string on every lookup.
+        return Python.import_module("json").loads(raw.value())
 
     def set(
         self,
@@ -120,10 +127,9 @@ struct RedisResponseCache(Movable):
         _ = entry.__setitem__("ttl", value=Python.float(ttl))
         _ = entry.__setitem__(
             "cached_at",
-            value=Python.evaluate("lambda: __import__('time').time()")(),
+            value=Python.float(wall_clock_s()),
         )
-        var _dumps = Python.evaluate("lambda d: __import__('json').dumps(d)")
-        var text = String(_dumps(entry))
+        var text = String(Python.import_module("json").dumps(entry))
         var ttl_int = Int(ttl)
         if Float64(ttl_int) < ttl:
             ttl_int += 1
