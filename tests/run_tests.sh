@@ -1870,6 +1870,13 @@ echo "--- 95. SSE event journal (durable replay) ---"
 unit_run test_sse_journal.mojo "SSE journal (restart survival, retention, escaping)" /tmp/nova_sse_journal.log
 
 # ---------------------------------------------------------------------------
+# 96. Python-free lanes (only what Nova can prove pure Mojo runs GIL-free)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 96. Python-free request lanes (raw route ⇒ no GIL on the H3 thread) ---"
+unit_run test_python_free_lane.mojo "python-free lanes (raw-only app, raw hit in a bound app, dispatch agreement)" /tmp/nova_python_free.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
