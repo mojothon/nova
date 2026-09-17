@@ -43,11 +43,12 @@ def _sec_headers_fn(
     var req: NovaRequest, pipeline: Pipeline,
 ) raises -> Response:
     """Security headers middleware — stamps headers on every response."""
-    var resp = pipeline.next(req^)
-
-    # Read after ``next()`` is fine here for the response, but the config must
-    # be taken on the way in — the pipeline tracks a cursor, not a call stack.
+    # The config must be taken on the way *in*: the pipeline tracks a cursor,
+    # not a call stack, so after ``next()`` ``cfg()`` answers with the *next*
+    # middleware's config (see ``Pipeline.cfg``) — which here means the default
+    # one, i.e. an empty CSP and no headers stamped at all.
     var config = pipeline.cfg().value()[].security_headers.copy()
+    var resp = pipeline.next(req^)
     var csp = config.content_security_policy
     var hsts = config.hsts_max_age
     var xfo = config.x_frame_options

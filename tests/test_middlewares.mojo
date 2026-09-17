@@ -19,6 +19,10 @@ from nova.middlewares.logger import LoggerMiddleware, LOG_LEVEL_INFO
 from nova.middlewares.recovery import RecoveryMiddleware
 from nova.middlewares.ratelimit import RateLimitMiddleware
 from nova.middlewares.requestid import RequestIDMiddleware
+from nova.security.headers import (
+    SecurityHeadersConfig,
+    SecurityHeadersMiddleware,
+)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -398,6 +402,68 @@ def test_composition_basic() raises:
     print("[PASS] composition_basic")
 
 
+def _csp_config(csp: String) raises -> SecurityHeadersConfig:
+    var cfg = SecurityHeadersConfig()
+    cfg.content_security_policy = csp
+    return cfg^
+
+
+def test_sec_headers_stamps_when_not_last() raises:
+    """安全头中间件**后面还挂着别的中间件**时也必须盖章。
+
+    pipeline 是游标不是调用栈(见 ``Pipeline.cfg``):实现若在 ``next()`` 之后才读
+    ``cfg()``,拿到的会是**后一个**中间件的配置 —— 而它的 CSP 默认空,于是整组
+    安全头静默消失。只挂 SecurityHeaders 一个中间件时游标恰好仍指向自己,这种写法
+    会假绿,所以这里故意在它后面再挂一个。
+    """
+    var app = Nova()
+
+    var sh = SecurityHeadersMiddleware(_csp_config("default-src 'none'"))
+    app.add_middleware(sh.install())
+
+    var rid = RequestIDMiddleware()
+    app.add_middleware(rid.install())
+
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/hi")
+    assert_true(resp.status == 200, "sec headers → 200")
+    assert_eq_str(
+        String(resp.headers.get("Content-Security-Policy")),
+        "default-src 'none'",
+        "csp stamped when another middleware follows",
+    )
+    assert_eq_str(
+        String(resp.headers.get("X-Content-Type-Options")),
+        "nosniff",
+        "xcto stamped when another middleware follows",
+    )
+    print("[PASS] sec_headers_stamps_when_not_last")
+
+
+def test_sec_headers_default_csp_is_opt_in() raises:
+    """默认不写 CSP(严格 CSP 是 opt-in),但其余基线头照旧。"""
+    var app = Nova()
+
+    var sh = SecurityHeadersMiddleware()
+    app.add_middleware(sh.install())
+
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/hi")
+    assert_eq_str(
+        String(resp.headers.get("Content-Security-Policy")),
+        "",
+        "default csp off (opt-in)",
+    )
+    assert_eq_str(
+        String(resp.headers.get("X-Frame-Options")), "DENY", "default xfo"
+    )
+    print("[PASS] sec_headers_default_csp_is_opt_in")
+
+
 def test_composition_with_crash() raises:
     var app = Nova()
 
@@ -430,6 +496,10 @@ def main() raises:
     test_cors_custom_origin_allowed()
     test_cors_custom_origin_denied()
     test_cors_preflight_denied_origin()
+
+    # SecurityHeadersMiddleware
+    test_sec_headers_stamps_when_not_last()
+    test_sec_headers_default_csp_is_opt_in()
 
     # LoggerMiddleware
     test_logger_basic()
