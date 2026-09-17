@@ -1948,6 +1948,24 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 99. Locale fallback policy — the RFC 4647 deviations, pinned
+# ---------------------------------------------------------------------------
+if [ "$RUN_API" -eq 1 ]; then
+    echo ""
+    echo "--- 99. Locale fallback policy (not RFC 4647) ---"
+
+    if pixi run mojo run -I src "$SCRIPT_DIR/test_i18n_fallback.mojo" 2>&1 \
+        | tee /tmp/nova_i18n_fallback_test.log; then
+        log_pass "locale fallback policy (10 cases, incl. the three divergence pairs)"
+    else
+        log_fail "locale fallback policy"
+        cat /tmp/nova_i18n_fallback_test.log
+    fi
+else
+    log_skip "locale fallback policy (--no-api)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
