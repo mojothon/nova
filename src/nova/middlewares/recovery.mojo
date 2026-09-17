@@ -15,12 +15,12 @@ Usage::
 """
 
 from nova.http import Response
-from std.python import Python
 
 from nova.core.request import NovaRequest
 from nova.core.json_escape import json_escape
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json, text
+from std.sys import stderr
 from nova.middlewares.configs import RecoveryConfig, middleware_config_recovery
 
 
@@ -113,11 +113,10 @@ def _escape_json(s: String) -> String:
     return json_escape(s)
 
 def _stderr_line(msg: String) raises:
-    """Write to stderr."""
-    var sys_mod = Python.import_module("sys")
-    try:
-        _ = sys_mod._nova_stderr.write(msg + "\n")
-        _ = sys_mod._nova_stderr.flush()
-    except:
-        _ = sys_mod.stderr.write(msg + "\n")
-        _ = sys_mod.stderr.flush()
+    """Write to stderr — native, unbuffered.
+
+    This used to go through ``sys.stderr`` (plus a ``sys._nova_stderr``
+    override slot nothing ever set), which meant an ``import_module`` per
+    logged error.
+    """
+    print(msg, file=stderr)

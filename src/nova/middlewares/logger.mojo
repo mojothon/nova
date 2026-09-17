@@ -19,11 +19,11 @@ not supposed to mean rotating every token in the system afterwards.
 """
 
 from nova.http import Response
-from std.python import Python
 from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
+from std.sys import stderr
 from nova.middlewares.configs import LoggerConfig, middleware_config_logger
 from nova.security.redact import redact_header_summary
 
@@ -116,11 +116,10 @@ def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
 
 def _stderr_line(msg: String) raises:
-    """Write a line to stderr — unbuffered."""
-    var sys_mod = Python.import_module("sys")
-    try:
-        _ = sys_mod._nova_stderr.write(msg + "\n")
-        _ = sys_mod._nova_stderr.flush()
-    except:
-        _ = sys_mod.stderr.write(msg + "\n")
-        _ = sys_mod.stderr.flush()
+    """Write a line to stderr — native, unbuffered.
+
+    This used to go through ``sys.stderr`` (plus a ``sys._nova_stderr``
+    override slot nothing ever set), which meant an ``import_module`` on
+    every log line — i.e. on every request that had the logger mounted.
+    """
+    print(msg, file=stderr)
