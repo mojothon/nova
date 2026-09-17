@@ -59,6 +59,18 @@
 
 ### Added
 
+- **`NovaRequest.scope`：请求级 Mojo 值槽（`nova.core.scope.RequestScope`）**：`string` /
+  `int` / `bool` 三类具名槽 + 一个 `PythonObject` 逃生舱；读不抛错、写能穿过不可变 `req`
+  绑定、拷贝别名同一份状态（中间件能在 `pipeline.next(req^)` 之后读到 handler 写的）。
+  `di` 仍是 Python dict（1.0 兼容），但有 Mojo 形状的值请放 `scope`。
+
+- **会话的 Mojo 那一半**：`session_get_str` / `session_set_str` / `session_del_str` /
+  `session_data` —— 状态存在 `req.scope`，只用这几个函数时**请求全程不物化 `req.di`**
+  （原先会话 id / 数据 / 修改标记都在 Python dict 里，"挂会话" 即等于 "碰 CPython"）。
+  1.0 的 `session_get` / `session_set` 保留为架在同一份状态上的**桥**：读回来是文本
+  （`"42"` / `"True"`，因为存储里存的就是文本）、写入会在持久化时折回（同样需要
+  `session_touch`）、**通过它删的键不折回**（删除请用 `session_del_str`）。
+
 - **2.0 待办清单（`docs/plans/roadmap-v2.md`，README「已知缺口」逐条挂 `V2-xx` 编号）**：1.0 起 API 与行为双兼容之后，凡是「知道该怎么改、但现在不能改」的东西都会变成半截状态——读代码的人看到一处保守行为，分不清它是还没做还是故意这样。这份文档把这类状态一次性收拢：先给冻结面的准确口径（响应体形状 / 状态码 / 默认挂载 / 默认开关这四类即使不动导出也算行为变更），再给三问判定规则（形状会变→2.0；只是加法或更快的内部实现→1.x MINOR；文档承诺了而实现没做到→1.x 缺陷修复），然后逐条落位。**V2-01 默认错误形状统一为 RFC 9457 是唯一的 🟥 必做**：默认错误体是 wire format，`ProblemDetailsMiddleware` 今天只能做成可选件，要让它成为默认值就得要求所有按旧形状解析的客户端同一版本改造，因此只能随 MAJOR。其余 11 条里有 4 条被明确判为**不必等 2.0**（WSGI/ASGI 缺的是路由注册入口、`Upgrade: h2c`、chunked 上行都是加法；内存缓存不过期是文档与实现不符的缺陷），另有 2 条（限流 `rate` 不参与判定、传递 Python 依赖可选化）标记为待判定并写下判定方向。**这条清单的价值在于把「是待办还是设计」留在仓库里**：i18n 的宽容回退（V2-05）被显式定为 ⬜ 设计如此、并写下为什么（`zh-CN` 能落到 `zh` 是更好的结果，改成严格过滤反而会让它掉回默认 locale），而不是让下一个读代码的人重新问一遍；V2-11 则提前订好「1.x 里任何 deprecated 面必须在本文档登记，否则视为未完成」的政策，防止 2.0 变成一次事后补账。README「已知缺口」第 1/3/4/6/7/8/9/10 条与新增的第 12 条（**未知方法打已存在路径回 404 而非 405**，唯一「连现状都没钉住」的一条）现在都指向对应编号。
 
 - **测试 runner 改成「并行 AOT + 产物缓存」（09-18，`tests/run_tests.sh` + `pixi.toml` 里 53 个 `test-*` 任务）**：原先每个用例都 `pixi run mojo run -I src …`——JIT 每跑一次都要把 import 到的 nova 包从源码重新过一遍前端，冷跑半小时量级；而 JIT 路径本身还会偶发失败（旧 `unit_run` 里那段 "retrying via mojo build" 就是给它兜底的）。现在拆成「先并行预编译，再按序执行」：① 一律 AOT 编译成可执行文件再跑，JIT 假失败这条路径直接不存在；② 产物留在 `.cache/nova-tests/`，只要比依赖新就跳过——**改一个测试只重建那一个**，改 `src/` 才全量重建（tests/ 之间不互相 import，已核实）；③ 编译并行，默认 4 路（`--jobs`）；④ `--only <pattern>` 按段落文本筛、`--list` 只列不跑、`--clean` 丢弃产物重来。目标清单从脚本自身的调用点抽取（一份名单都不用另外维护），编译失败的完整日志先摊到 stderr 再 exit 3——不用为了看原因再 `--clean` 复现一遍。实测：同一套 112 段，冷跑 615s（其中预编译 82 个目标占 283s、4 路并行），**缓存全部命中后再跑一遍 155s**——改造前同一套内容是 467s；`--only test_static_range_wire.mojo` 从用户侧的 5–8 分钟降到 **22s**（只剩执行）。`pixi.toml` 里 53 个 `test-<name>` 任务随之改走 runner，因此它们也吃到了同一份缓存；用法表补在 `docs/testing.md`「运行测试」与 `CONTRIBUTING.md`。
@@ -249,6 +261,10 @@
   一个 `None` 编译一句 `lambda: None`。
 
 ### Fixed
+
+- **会话内存存储从进程级改成 install 级**：原先是 `sys._nova_session_mem` 一个 Python dict，
+  同进程里挂两个 app 只要 secret 相同就能互读对方的会话；现在每次 `mount_session` 各持一份
+  （句柄挂在 `SessionConfig.mem` 上，该文件不 import nova 所以类型是不透明字节）。
 
 - **flare WS 客户端丢帧（`WsClient._recv_one`）**：每次调用都用一个局部缓冲，解出首帧后本次 `read()` 的剩余字节被整体丢弃。服务端不开心跳时一次 read 几乎总是一帧，所以一直没暴露；开了服务端心跳后 PING 与数据帧可能同批到达，客户端会丢掉那一帧数据并永久阻塞。现在读缓冲挂在客户端实例上，剩余字节留给下一次解码。（修复在上游 flare，nova 侧随 flare 升级获得。）
 

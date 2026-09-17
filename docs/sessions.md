@@ -14,7 +14,41 @@ var app = Nova()
 mount_session(app, secret="change-me-to-a-long-random-value")
 ```
 
-## 处理器内使用
+## 处理器内使用(Mojo,推荐)
+
+会话状态存在 `req.scope` 里(请求级 Mojo 值槽),下面这几个函数一次 CPython 都不碰:
+
+```python
+from nova.session import (
+    session_get_str, session_set_str, session_del_str, session_data,
+    session_destroy, session_rotate, session_id,
+)
+
+# 写会话(首次写入才创建会话并下发 Cookie —— 惰性创建)
+def login(req: NovaRequest) raises -> Response:
+    session_set_str(req, "user", "42")
+    session_set_str(req, "admin", "true")
+    return text("logged in")
+
+# 读会话:返回 Optional[String],缺键时 `opt` 为假
+def me(req: NovaRequest) raises -> Response:
+    var opt = session_get_str(req, "user")
+    var user = String("guest")
+    if opt:
+        user = opt.value()          # Optional[String].value() 拿到的就是 String
+    return text("hello " + user)
+
+# 删键;整份读用 session_data(req) —— Dict[String, String] 的拷贝
+def drop(req: NovaRequest) raises -> Response:
+    session_del_str(req, "admin")
+    return text("dropped")
+```
+
+## 处理器内使用(1.0 Python 桥)
+
+`session_get` / `session_set` 仍在,但它们是**架在同一份 Mojo 状态上的桥**,不是第二份真相:
+读回来的是文本(`"42"`、`"True"`,因为存储里存的就是文本);通过它写的会在持久化时折回(同样
+需要 `session_touch`);**通过它删的键不会折回** —— 删除请用 `session_del_str`。
 
 ```python
 from nova.session import (
@@ -54,7 +88,11 @@ def elevate(req: NovaRequest) raises -> Response:
 | 函数 | 说明 |
 | --- | --- |
 | `mount_session(app, ...)` | 注册会话中间件,返回 `MiddlewareHandler` |
-| `session_get(req)` | 返回会话数据 dict(惰性创建,读写皆可) |
+| `session_get_str(req, key)` | 读一个值,`Optional[String]`(缺键为空);**不碰 CPython** |
+| `session_set_str(req, key, value)` | 写文本值并标记修改 |
+| `session_del_str(req, key)` | 删除一个键并标记修改 |
+| `session_data(req)` | 整份会话的 `Dict[String, String]` 拷贝 |
+| `session_get(req)` | 返回会话数据 dict(惰性创建,读写皆可;1.0 桥) |
 | `session_set(req, key, value)` | 写入键值并标记修改 |
 | `session_touch(req)` | 仅标记修改(手动改过 dict 后调用) |
 | `session_destroy(req)` | 销毁会话:删存储 + 下发过期 Cookie |
@@ -78,7 +116,9 @@ def elevate(req: NovaRequest) raises -> Response:
 
 ## 后端选型
 
-**memory(默认)**:会话存于进程内 Python dict(`sys._nova_session_mem`),TTL 惰性过期。进程重启即失效,多 worker 之间不共享。适合单进程部署与测试。
+**memory(默认)**:会话存于**本次 `mount_session` 自己那份**内存存储,TTL 惰性过期。它是
+install 级而不是进程级 —— 同进程里挂两个 app(哪怕共用同一个 secret)也读不到对方的会话。
+进程重启即失效,多 worker 之间不共享。适合单进程部署与测试。
 
 **redis**:会话写入 `nova:session:<sid>` 键,TTL 由 Redis 原生管理。连接复用方式与 `RedisResponseCache` 一致(连接 fd 停靠 `sys._nova_session_redis_fd`)。**多 worker / 多节点部署必须使用 Redis 后端**,否则同一用户在不同 worker 上会被视为不同会话。
 
