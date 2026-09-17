@@ -9,6 +9,7 @@ NOTE: assertions use ``check()`` (nova.testing.check) instead of the
 built-in ``assert`` — Mojo 1.0.0 (ed45d567) compiles ``assert`` into a
 no-op, which would silently make every check here vacuous.
 """
+from std.collections import Dict
 from std.python import Python, PythonObject
 
 from nova.app import Nova
@@ -25,7 +26,7 @@ from nova.session import (
     session_id,
 )
 from nova.session.middleware import _cookie_value, _parse_cookie_value
-from nova.session.store import RedisSessionStore
+from nova.session.store import RedisSessionStore, SessionMemory
 from nova.tasks.redis_client import RedisClient
 from nova.testing.client import TestClient, body_text
 from nova.testing.check import check
@@ -188,17 +189,28 @@ def main() raises:
     print("[PASS] 8. rotate issues new id and keeps data")
 
     # 9. lazy TTL expiry in the memory store
-    var r9 = client.get("/set")
-    var cv9 = _extract_cookie_value(r9.headers.get("Set-Cookie"))
-    var sid9 = cv9[byte=0:cv9.find(".")]
-    var mem = Python.import_module("sys")._nova_session_mem
-    _ = Python.evaluate("lambda d, k: d[k].__setitem__('e', 0)")(
-        mem, PythonObject(sid9)
+    #
+    # The store is a Mojo cell owned by the install that created it (it
+    # used to be a dict on ``sys._nova_session_mem``), so the expiry is
+    # exercised on a store instance here rather than by reaching into a
+    # process-global Python object.  ``ttl_sec=0`` is "already expired":
+    # the entry is dropped when it is next read, not by a sweeper.
+    var store = SessionMemory()
+    var d9 = Dict[String, String]()
+    d9["user"] = "42"
+    store.set("sid-9", d9, 60)
+    check(store.has("sid-9"), "a fresh entry is readable")
+    store.set("sid-9-expired", d9, 0)
+    check(
+        not store.has("sid-9-expired"),
+        "an expired entry is dropped on read (lazy TTL, no sweeper)",
     )
-    var r9b = client.get("/get", headers=_cookie_headers(cv9))
-    check(body_text(r9b) == "none", "expired session is dropped")
-    var r9c = client.get("/get", headers=_cookie_headers(cv9))
-    check(body_text(r9c) == "none", "expired entry removed after first probe")
+    check(
+        store.count() == 1,
+        "and it is removed, not merely hidden — the first probe cleans up",
+    )
+    var got9 = store.get("sid-9")
+    check(got9["user"] == "42", "the live entry survives the cleanup")
     print("[PASS] 9. expired session is dropped (lazy TTL)")
 
     print()
