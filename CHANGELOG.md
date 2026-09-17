@@ -38,6 +38,7 @@
 
 - **出站 HTTP 统一策略（`nova.http`：`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）**：此前每个 provider 自己 `new` 一个 `HttpClient`、自己拼 `Authorization` 头，超时只有一个 `timeout_ms`，重试一处都没有。现在一份 config 同时携带 base URL、**三重超时**（连接 / 读 / 总预算）、重试策略与凭据：凭据经 flare `Auth` trait 在**配置时套用一次**（新增 `ApiKeyAuth` 补上 `x-api-key`、`api-key` 这类 `BearerAuth` 表达不了的形态），`request(cfg, method, url, body)` 按它执行——退避取 `factor × 2ⁿ⁻¹` 并按 `max_backoff_ms` 封顶、默认「全抖动」以免同批 429 齐刷刷重试、认 `Retry-After`（只认 delta-seconds；HTTP-date 与垃圾值一律当 `0`，而不是误读成一个巨长的等待）、默认只重试幂等方法（`RetryPolicy.standard()` 为 LLM 显式放开 POST——429/5xx 意味着一个 token 都没生成）。**总预算按重试次数放大**，所以重试不会把调用拖过调用方的期限。默认 `RetryPolicy()` 是零重试，与接入之前逐字节一致。
 
+
 - **多 worker 边界写进文档（`docs/worker.md` 新增「跨进程状态边界」）**：`--workers N` 下哪些状态是全局的、哪些只有 1/N 视图，此前只能读代码才知道。现在是一张清单：限流（shm 令牌桶）、Redis 后端的会话 / 缓存 / 任务队列是跨进程的；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器、`max_concurrent` 闸门是每进程一份**；`SseJournal` 是文件（可共享读，但一个文件只配一个写者）。并给出三条出路：有状态端点固定在单进程、交给 Redis/NATS、或用内置 `nova.events.CrossProcessBus`（UDP 组播，**at-most-once**）。`docs/websockets.md`、`docs/production-toolkit.md` 与两个模块的 docstring 同步指回该清单。
 
 - **`NovaAppHandler.serves_python()` / `python_free(method, url)`**：回答「处理这个请求会不会碰到 CPython」。
@@ -218,6 +219,8 @@
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
 
 ### Tests
+
+- **HTTP/2 cleartext 端到端（`tests/test_h2c.py` + `tests/h2c_server.mojo`，`run_tests.sh` 第 98 项）**：明文那半张协议矩阵此前没有任何门禁。8 项断言覆盖 prior knowledge 的 `GET /` 与 JSON 路由、**同一连接上两个并发流**（多路复用本身，而不只是"能回 200"）、以及 `Upgrade: h2c` 仍停在 HTTP/1.1（这条是**缺口哨兵**：哪天 flare 接上升级握手，它会先变红，提醒同步 `docs/http3.md` 与 README 第 6 条）。`h2` 包缺失时优雅跳过，与 ALPN h2 那一节一致。
 
 - **`tests/test_python_free_lane.mojo`（5 例，`tests/run_tests.sh` 第 96 项）**：从两个方向钉住
   `python_free`——只有 raw 路由的应用（连 404 也算）是纯的；挂了 hook / 异常处理器 / 普通路由就回到

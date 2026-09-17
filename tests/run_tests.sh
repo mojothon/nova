@@ -1884,6 +1884,70 @@ echo "--- 97. Outbound HTTP policy (budgets, backoff, auth, retry loop) ---"
 unit_run test_http_client_policy.mojo "outbound http policy (timeout split, backoff caps, status gate, Retry-After, retry counts)" /tmp/nova_http_client_policy.log
 
 # ---------------------------------------------------------------------------
+# 98. HTTP/2 cleartext (h2c) — the fallback when UDP/443 (QUIC) is blocked
+# ---------------------------------------------------------------------------
+if [ "$RUN_API" -eq 1 ]; then
+    echo ""
+    echo "--- 98. HTTP/2 cleartext (h2c prior knowledge + the Upgrade gap) ---"
+
+    if ! pixi run mojo build -I src "$SCRIPT_DIR/h2c_server.mojo" \
+        -o /tmp/nova_h2c_test \
+        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 2>&1; then
+        log_fail "h2c server build"
+        exit 3
+    fi
+
+    PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
+    LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
+        /tmp/nova_h2c_test > /tmp/nova_h2c_server.log 2>&1 &
+    SERVER_PID=$!
+
+    for i in $(seq 1 20); do
+        if python3 -c "
+import http.client
+c = http.client.HTTPConnection('127.0.0.1', 8099, timeout=2)
+c.request('GET', '/')
+r = c.getresponse()
+assert r.status == 200, r.status
+c.close()
+" 2>/dev/null; then
+            echo "h2c server ready (PID $SERVER_PID)"
+            break
+        fi
+        if [ "$i" -eq 20 ]; then
+            echo "ERROR: h2c server failed to start"
+            cat /tmp/nova_h2c_server.log
+            kill $SERVER_PID 2>/dev/null || true
+            log_fail "h2c server startup"
+            exit 2
+        fi
+        sleep 1
+    done
+
+    # Skipped (not failed) when the pure-Python h2 package is missing, so a
+    # bare checkout still runs green.
+    if HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
+       NO_PROXY="" no_proxy="" \
+       python3 -c "import h2" 2>/dev/null; then
+        if HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" ALL_PROXY="" all_proxy="" \
+           NO_PROXY="" no_proxy="" \
+           python3 "$SCRIPT_DIR/test_h2c.py" 2>&1; then
+            log_pass "HTTP/2 cleartext end-to-end (h2c)"
+        else
+            log_fail "HTTP/2 cleartext end-to-end (h2c)"
+        fi
+    else
+        log_skip "HTTP/2 cleartext end-to-end (python 'h2' package not installed)"
+    fi
+
+    kill $SERVER_PID 2>/dev/null || true
+    wait $SERVER_PID 2>/dev/null || true
+    rm -f /tmp/nova_h2c_test
+else
+    log_skip "HTTP/2 cleartext end-to-end (--no-api)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
