@@ -23,6 +23,17 @@
   `next()` 之前读）；详见 `docs/middleware.md`「带配置的中间件」。之所以算破坏而不是顺手删：
   这三个名字曾在公开文档里出现。留它的代价是每次路过都要解释两句为什么不能用。
 
+- **`req.di` / `req.di_overrides` 不再默认是空 dict（延迟物化）**：这两个字段过去在
+  `NovaRequest.__init__` 里无条件建成 Python dict——**没装任何 DI 的应用也每请求照付两次 Python
+  分配**，而 H3 的 raw 车道还得为这一行专门拿一次 GIL。现在它们初始化为 `None`，由
+  `di_ensure()` / `di_ensure_overrides()`（DI 中间件走 `di_install`）在第一次真正需要时才建。
+  受影响的是**绕过 DI、直接把 `req.di` 当日志/暂存字典用**的 handler：`req.di["k"]` 会撞在 `None`
+  上（框架自带中间件不受影响——DI、session、i18n 都已改走 `di_ensure()`，且没挂 mount_session
+  却调 `session_get()` 这类接线错误现在给的是具名错误而不是 `NoneType` 的事后崩溃）。迁移是一行：
+  写之前先 `var di = req.di_ensure()`；只读不写的用新增的 `di_ready()` / `di_overrides_ready()`
+  问一句。换来的边界写在 Performance 里：**不装 DI、不用 session/i18n 的应用，请求路径上的
+  Python 调用为零**。
+
 ### Added
 
 - **SSE 事件日志（`nova.http.sse_journal.SseJournal`，自 `nova.http` 导出）**：`SseReplayBuffer` 只在进程内存活——客户端断线重连能续传，服务重启就全丢。journal 把事件追加到文件（每行一条 `<id>\t<type>\t<retry>\t<data>`，反斜杠 / `\n` / `\r` / `\t` 转义），于是 `Last-Event-ID` 早于本进程的客户端也能被补齐。语义与 `SseReplayBuffer` 逐条对齐：不认识的 id 视为全量补全（宁可重发，不可漏发）、无 id 的事件不入库、超过 `max_events`（默认 1024）丢最旧的。两处刻意的宽容：被截断的尾行与解析不出来的行直接跳过（进程完全可能死在半行上），而不是让一个坏字节毁掉整份历史。它不是 WAL，也不做跨进程加锁——一个文件只配一个写者。
@@ -119,6 +130,53 @@
 - **`--host` / `--port` 现在真的传给应用**：launcher 通过 `NOVA_HOST` / `NOVA_PORT` 环境变量下发给子进程，`src/main.mojo` 与 `nova create` 生成的入口模板均已读取（此前 `__host`/`--port` 被解析后丢弃，应用仍绑死 `127.0.0.1:8080`）。
 - **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
 
+### Performance
+
+- **`req.di` / `req.di_overrides` 延迟物化**：见 Breaking Changes——这是请求路径上唯一无法回避的
+  Python 分配，现在只在实际用到时才付。`di_ensure()` / `di_ensure_overrides()` 各自挡住重复构造
+  （`_di_ready` / `_di_overrides_ready`），DI 中间件改用 `di_install()` 直接装已建好的作用域。
+  行为由 `tests/test_di.mojo` 第 11 节钉住：无 DI 的普通请求必须是 `unmaterialised`（把构造改回
+  `Python.dict()` 该用例立即变红，已做变异验证），`di_ensure()` 之后必须可读可写。
+
+- **session / i18n 不再现场编译 Python lambda**：`Python.evaluate("lambda d, k, v: ...")` 每次调用
+  都要**把源码字符串编译一遍**（它不是查缓存的），而这些 lambda 恰好都长在每请求都跑的路上。
+  session 中间件的 `_di_set` / `_di_bool`、memory store 的读-改-写、i18n 的 `_di_set` 改为直调对应
+  方法（`di.__setitem__(k, value=v)`、`entry["e"]`、`store.pop(...)`），json 走
+  `Python.import_module("json")`（命中 `sys.modules`）。同一批顺手去 Python 化的还有三处：i18n 的
+  受支持语言数量在 mount 时一起放好（此前每请求 `evaluate("len")` 问一次）、session 里 host:port
+  的解析改用 Mojo 的 `_to_int`（此前 `evaluate("lambda s: int(s)")`）、`_list_to_python` 用
+  `Python.list()` + `append` 而不是 `evaluate("lambda: []")`。
+
+- **`parse_accept_language` 与 `format_message` 改为纯 Mojo**（`nova.i18n.core`）：前者此前是一行
+  Python 列表推导（含 `float()` 与 `sorted(key=...)`），后者是 `str.format_map` 外挂一个**每次调用
+  都重新构造的 `type()` 子类**（只为了让 `__missing__` 不抛异常）。现在前者按 q 的**千分数整数**
+  做插入排序（同 q 保序、`*` 原样保留、空段跳过），后者线性扫描 `{name}`、`{{` / `}}` 折叠为字面
+  花括号。**两处行为变化，都是变宽容**：① 解析不出来的 q（`en;q=abc`）按 `1.0` 处理，不再让整次
+  请求 500——一个坏权重没有任何理由毁掉一个请求；② 孤立的 `}` 原样输出（`str.format` 会抛
+  `ValueError`）。多占位符、缺失键留原文（`{x}`）、未闭合花括号原样输出等既有语义不变。
+  `tests/test_i18n.mojo` 为此补了 8 条断言（同 q 保序、隐式 q=1.0 排前、空段、坏 q 降级、多占位符、
+  未闭合花括号、`{{}}` 折叠、孤立 `}`），三次变异（排序反向 / q 恒 1.0 / 从不替换）均被捕获。
+
+- **`jwt_verify` 每请求的 Python 调用从四次降到一次，并新增零 Python 的 `jwt_verify_json`**：
+  `security/jwt.mojo` 此前要 `import_module("json")` + `loads` + `claims["exp"]` + `int`，而它真正
+  需要的只是 `exp` 一个数字。现在签名校验与过期判断都在 `json.prelude` 里做
+  （`_verified_claims()` 返回 `json.Value`），`jwt_verify` 只在最后把已解析的 `Value` 交给 Python 的
+  `json.loads` 重建 dict——**返回类型与调用点一字未改**；新的 `jwt_verify_json()` 直接返回
+  `json.Value`，请求路径上完全不碰 Python。顺带两处行为变化：① `exp` 兼容字符串与 JSON 数字两种
+  形状（`jwt_create` 写字符串，外来 token 可能是数字）；② **缺 `exp` 的 token 给出具名错误**
+  `jwt_verify: token has no 'exp' claim`（此前是索引缺失键引发的事后崩溃，错误里只有一个裸键名）。
+  `tests/test_jwt.mojo` 新增 `test_verify_json_native`（12/12），并做过两次变异验证。
+
+- **logger / recovery 的 stderr 写入改为原生**：每写一行日志都要 `import_module("sys")`，再走
+  `sys._nova_stderr`（一个从未被设置过的覆盖槽）或 `sys.stderr` 的 `write` + `flush`；现在用
+  `std.sys.stderr` 直写 fd 2。`_nova_stderr` 槽一并删除：全仓只有这两个文件在写、没有任何测试在读。
+  两个文件的 `std.python` 导入随之卸载。
+
+- **redis 缓存后端去 lambda**：`RedisResponseCache` 的 `json.loads` / `json.dumps` 换成
+  `import_module` 直调，`time.time()` 换成 `nova.core.clock.wall_clock_s`（值仍是 float 秒，缓存条目
+  形状不变），cache miss 的 `None` 用 `PythonObject()` 构造——这是纯 Mojo 侧的 `None` 单例，不必为
+  一个 `None` 编译一句 `lambda: None`。
+
 ### Fixed
 
 - **flare WS 客户端丢帧（`WsClient._recv_one`）**：每次调用都用一个局部缓冲，解出首帧后本次 `read()` 的剩余字节被整体丢弃。服务端不开心跳时一次 read 几乎总是一帧，所以一直没暴露；开了服务端心跳后 PING 与数据帧可能同批到达，客户端会丢掉那一帧数据并永久阻塞。现在读缓冲挂在客户端实例上，剩余字节留给下一次解码。（修复在上游 flare，nova 侧随 flare 升级获得。）
@@ -138,6 +196,15 @@
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
 
 ### Tests
+
+- **P0 请求路径去 Python 化的四组测试改动**：`tests/test_di.mojo` 第 11 节（无 DI 请求必须是
+  `unmaterialised`，`di_ensure()` 后必须可读）、`tests/test_i18n.mojo` 补 8 条断言（Accept-Language
+  的 q 排序与降级、`format_message` 的花括号语义）、`tests/test_jwt.mojo` 新增
+  `test_verify_json_native`（12 例：五种 claim 形状与三条错误路径）、`tests/test_redis_cache.mojo`
+  原样复跑（起一次性 redis）。**四处都做过变异验证**——按位置变化或反向排序的断言必须能变红，
+  否则它守不住任何东西。其中一次变异暴露了断言太弱：`jwt_verify_json` 的「缺 exp」用例原本只断言
+  错误信息里含 `exp`，而索引缺失键的错误消息里也含 `exp`，把守卫改成允许缺 exp 之后测试照样全绿；
+  断言收紧为整句 `no 'exp' claim` 后立即变红。
 
 - **`tests/test_compression.mojo`（7 例，`pixi run test-compression`，`tests/run_tests.sh` 第 90 项）**：压缩中间件此前**一个快测试都没有**——上面的 206 缺陷只在那个要 fork 进程、编译 5–8 分钟的 wire 测试里被守住，改中间件却跑全量来验是很贵的。本文件在 `TestClient` 层钉住「压什么、不压什么」：普通大 body 被 gzip（且 `Content-Length` 重写、`Vary` 带上）、小于阈值不动、已声明 `Content-Encoding` 不二次压缩、`206`（含忘了写 `Content-Range` 的）不动、零阈值下 `204` / `304` 仍然无载荷。六例都做过变异验证：把三处跳过条件临时改成 `if False`，第一条 206 用例立刻失败——不是一组永远绿的断言。第 7 例 `case_two_apps_keep_their_own_config` 是本次的回归哨兵：同进程两个 app、两个阈值（32 / 8192），各自按自己的配置应答，且**换顺序再问一遍**——在旧实现下它第一条断言就红（后装的 8192 把先装的 32 盖掉了）。
 
