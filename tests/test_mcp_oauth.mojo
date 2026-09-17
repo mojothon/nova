@@ -1,0 +1,359 @@
+# === Test: MCP OAuth 2.1 PKCE endpoints ===
+# Covers the register -> authorize -> token flow plus four negative paths.
+# This surface had no test at all before; the register/token responses are
+# now built as json.Value, so these assertions also pin down that the payload
+# stays valid JSON with the expected fields and nested arrays.
+from std.memory import unsafe_memcpy
+
+from nova.http import HeaderMap
+from nova.testing.client import TestClient, body_text, body_json
+from nova.app import Nova
+from nova.mcp.oauth import mount_oauth, pkce_pair, mcp_oauth_check_auth
+from nova.mcp.registration import mcp_init_server
+from nova.mcp.server import McpServer
+from nova.mcp.types import McpServerCapabilities, McpServerInfo
+
+comptime OOB = "urn:ietf:wg:oauth:2.0:oob"
+
+
+def assert_true(condition: Bool, msg: String = "") raises:
+    """Helper: fail loudly when *condition* is false."""
+    if not condition:
+        var detail = msg if msg != "" else "assertion failed"
+        raise Error(detail)
+
+
+def _str_to_bytes(s: String) raises -> List[UInt8]:
+    """Helper: convert String to List[UInt8] using memcpy."""
+    var n = s.byte_length()
+    var body_bytes = List[UInt8]()
+    if n == 0:
+        return body_bytes^
+    body_bytes.resize(n, UInt8(0))
+    var src = s.as_bytes()
+    unsafe_memcpy(dest=body_bytes.unsafe_ptr(), src=src.unsafe_ptr(), count=n)
+    return body_bytes^
+
+
+def _init_store() raises:
+    """Ensure ``sys._nova_mcp`` exists — ``mount_oauth`` writes into it."""
+    var caps = McpServerCapabilities(tools=True)
+    var server = McpServer(McpServerInfo("OauthTestServer", "0.1"), caps)
+    mcp_init_server(server^)
+
+
+def test_dynamic_client_registration_shape() raises:
+    """Registration returns client_id/secret and echoes redirect_uris."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var body = _str_to_bytes(
+        '{"redirect_uris":["' + OOB + '","https://example.com/cb"],'
+        '"client_name":"probe-client"}'
+    )
+    var resp = client.post("/oauth/register", body=body^, headers=headers^)
+    assert_true(resp.status == 201, "register returns 201 Created")
+
+    var parsed = body_json(resp)
+    assert_true(
+        parsed["client_id"].string_value().startswith("client-"),
+        "client_id has the client- prefix",
+    )
+    assert_true(
+        parsed["client_secret"].string_value().byte_length() == 48,
+        "client_secret is random_hex(24) = 48 chars",
+    )
+    assert_true(
+        parsed["token_endpoint_auth_method"].string_value() == "none",
+        "public client → token_endpoint_auth_method is none",
+    )
+    var grants = parsed["grant_types"]
+    assert_true(grants.is_array(), "grant_types is a JSON array")
+    assert_true(grants.array_count() == 1, "grant_types has exactly one entry")
+    assert_true(
+        grants[0].string_value() == "authorization_code",
+        "grant_types[0] is 'authorization_code'",
+    )
+    var uris = parsed["redirect_uris"]
+    assert_true(uris.array_count() == 2, "both redirect_uris round-trip")
+    assert_true(
+        uris[0].string_value() == OOB, "redirect_uri order is preserved"
+    )
+    assert_true(
+        uris[1].string_value() == "https://example.com/cb",
+        "second redirect_uri comes back unchanged",
+    )
+
+
+def test_register_defaults_without_body() raises:
+    """An empty body yields the default client_name and no redirect_uris."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var resp = client.post(
+        "/oauth/register", body=_str_to_bytes(""), headers=headers^
+    )
+    assert_true(resp.status == 201, "empty body still registers")
+
+    var parsed = body_json(resp)
+    assert_true(
+        parsed["client_id"].string_value().startswith("client-"),
+        "client_id is issued for an empty registration",
+    )
+    assert_true(
+        parsed["redirect_uris"].array_count() == 0,
+        "missing redirect_uris serializes as an empty array",
+    )
+
+
+def test_authorize_oob_returns_code_and_state() raises:
+    """OOB authorize answers JSON {"code", "state"} for the PKCE flow."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+
+    var pair = pkce_pair()
+    var auth = client.get(
+        "/oauth/authorize?client_id=" + cid
+        + "&redirect_uri=" + OOB
+        + "&code_challenge=" + String(pair["challenge"])
+        + "&code_challenge_method=S256&state=xyz"
+    )
+    assert_true(auth.status == 200, "OOB authorize answers 200")
+    var d = body_json(auth)
+    assert_true(
+        d["code"].string_value().startswith("code-"),
+        "authorization code has the code- prefix",
+    )
+    assert_true(d["state"].string_value() == "xyz", "state is echoed back")
+
+
+def test_full_pkce_exchange_issues_token() raises:
+    """Register -> S256 authorize -> token exchange yields a usable bearer."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pair["challenge"])
+            + "&code_challenge_method=S256"
+        )
+    )["code"].string_value()
+
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var tok = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    assert_true(tok.status == 200, "token exchange answers 200")
+
+    var t = body_json(tok)
+    assert_true(
+        t["access_token"].string_value().startswith("mcp-token-"),
+        "access_token has the mcp-token- prefix",
+    )
+    assert_true(t["token_type"].string_value() == "Bearer", "token_type is Bearer")
+    assert_true(t["expires_in"].int_value() == 3600, "expires_in defaults to 3600")
+    assert_true(
+        mcp_oauth_check_auth("Bearer " + t["access_token"].string_value()),
+        "issued token passes the bearer gate",
+    )
+
+
+def test_token_rejects_bad_verifier() raises:
+    """A wrong code_verifier fails PKCE and issues no access_token."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pkce_pair()["challenge"])
+            + "&code_challenge_method=S256"
+        )
+    )["code"].string_value()
+
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=not-the-verifier"
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var resp = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    assert_true(resp.status == 400, "wrong verifier → 400")
+    var raw = body_text(resp)
+    assert_true(
+        raw.find("PKCE verification failed") != -1,
+        "error payload names PKCE verification failed",
+    )
+    assert_true(raw.find("access_token") == -1, "no access_token on failure")
+
+
+def test_code_is_single_use() raises:
+    """A code may be exchanged once; the replay is an invalid_grant."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pair["challenge"])
+            + "&code_challenge_method=S256"
+        )
+    )["code"].string_value()
+
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var first = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    assert_true(first.status == 200, "first exchange succeeds")
+    var second_headers = HeaderMap()
+    second_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var second = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=second_headers^
+    )
+    assert_true(second.status == 400, "replayed code → 400")
+    assert_true(
+        body_text(second).find("code not found") != -1,
+        "replayed code reports 'code not found'",
+    )
+
+
+def test_authorize_rejects_unregistered_redirect() raises:
+    """A redirect_uri outside the registered list is rejected, no code."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+
+    var resp = client.get(
+        "/oauth/authorize?client_id=" + cid
+        + "&redirect_uri=https://example.com/not-registered"
+        + "&code_challenge=" + String(pkce_pair()["challenge"])
+        + "&code_challenge_method=S256"
+    )
+    assert_true(resp.status == 400, "unregistered redirect_uri → 400")
+    var raw = body_text(resp)
+    assert_true(
+        raw.find("redirect_uri not registered") != -1,
+        "error payload names redirect_uri not registered",
+    )
+    assert_true(raw.find("code-") == -1, "no authorization code leaks")
+
+
+def test_authorize_needs_registered_client() raises:
+    """An unknown client_id is invalid_client, not a free authorization."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get(
+        "/oauth/authorize?client_id=client-does-not-exist"
+        + "&redirect_uri=" + OOB
+        + "&code_challenge=" + String(pkce_pair()["challenge"])
+        + "&code_challenge_method=S256"
+    )
+    assert_true(resp.status == 400, "unknown client_id → 400")
+    assert_true(
+        body_text(resp).find("invalid_client") != -1,
+        "unknown client_id reports invalid_client",
+    )
+
+
+def main() raises:
+    """Run all MCP OAuth tests."""
+    test_dynamic_client_registration_shape()
+    test_register_defaults_without_body()
+    test_authorize_oob_returns_code_and_state()
+    test_full_pkce_exchange_issues_token()
+    test_token_rejects_bad_verifier()
+    test_code_is_single_use()
+    test_authorize_rejects_unregistered_redirect()
+    test_authorize_needs_registered_client()
+    print("All MCP OAuth tests passed")

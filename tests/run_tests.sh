@@ -676,6 +676,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 22c. MCP OAuth 2.1 PKCE 端点 (注册 / 授权 / 换 token + 负例)
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 22c. MCP OAuth PKCE ---"
+
+if nova_run "$SCRIPT_DIR/test_mcp_oauth.mojo" 2>&1 | tee /tmp/nova_mcp_oauth_test.log; then
+    log_pass "MCP OAuth PKCE"
+else
+    log_fail "MCP OAuth PKCE"
+    cat /tmp/nova_mcp_oauth_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # 23. LLM Provider (Phase 1: AI Agent 原生)
 # ---------------------------------------------------------------------------
 echo ""
