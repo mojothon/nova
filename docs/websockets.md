@@ -112,4 +112,6 @@ hub.serve_hub(ChatHub(WsRoom("lobby")), cfg^)
 
 `to_hub_config()` 会把 poll tick 压到 `min(1000, interval_ms)`（flare 的 poll 上限是 1000 ms），心跳比轮询还密没有意义。需要 flare ≥ 0.2.0 build 4。
 
-**Architecture Note**：hub 模型下房间无协作 drain——广播直接投递，与对端是否主动 `recv()` 无关；断连 peer 在 `on_close`（槽位已注销后）退出房间，不再投递。房间状态为进程内（与 hub 一致）。高并发/多进程场景请使用 Redis 或 NATS 等消息中间件做跨进程扇出。
+**Architecture Note**：hub 模型下房间无协作 drain——广播直接投递，与对端是否主动 `recv()` 无关；断连 peer 在 `on_close`（槽位已注销后）退出房间，不再投递。房间状态为**进程内**（与 hub 一致）。
+
+**多进程边界（`run_ws_server_multicore` / `--workers N`）**：每个进程有各自的 hub 与各自的房间成员表，因此 `room.broadcast()` 只能覆盖连到**同一个**进程的连接——聊天室里两个人是「同房间」还是「同房间但不同进程」，决定于内核把连接分给了谁。`member_count()` 同理，是本进程的计数。要跨进程扇出有三条路：内置 `nova.events.CrossProcessBus`（UDP 组播，**at-most-once**，适合丢一次只是少一条推送的场景）、Redis Pub/Sub 或 NATS（语义由中间件保证）、或者把 WS 固定在单进程。完整清单见 [多 Worker 模型](worker.md) 的「跨进程状态边界」。

@@ -36,6 +36,8 @@
 
 ### Added
 
+- **多 worker 边界写进文档（`docs/worker.md` 新增「跨进程状态边界」）**：`--workers N` 下哪些状态是全局的、哪些只有 1/N 视图，此前只能读代码才知道。现在是一张清单：限流（shm 令牌桶）、Redis 后端的会话 / 缓存 / 任务队列是跨进程的；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器、`max_concurrent` 闸门是每进程一份**；`SseJournal` 是文件（可共享读，但一个文件只配一个写者）。并给出三条出路：有状态端点固定在单进程、交给 Redis/NATS、或用内置 `nova.events.CrossProcessBus`（UDP 组播，**at-most-once**）。`docs/websockets.md`、`docs/production-toolkit.md` 与两个模块的 docstring 同步指回该清单。
+
 - **`NovaAppHandler.serves_python()` / `python_free(method, url)`**：回答「处理这个请求会不会碰到 CPython」。
   前者是应用级的一次性缓存判断：中间件、hook、静态挂载、异常处理器、普通路由 handler 都是**随手写的闭包**
   （DI / session / i18n / Jinja2 住的就是 Python 对象），任何一个都算「可能碰 Python」，所以只有在**整个应用
@@ -91,6 +93,7 @@
 - **`StaticFiles(..., etag="size")` + `nova.http.negotiation.weak_size_etag`**：一次 `getsize` 得到 `W/"<十六进制长度>"` 的**弱**校验器——`304` / `416` / `HEAD` 一次读都不做，`Range` 只剩一次 seek。为「文件太大、不值得为每个 304 读一遍」的目录准备的逃逸口。代价写在字面里：内容改了而长度没变（同长改配置、换个同长数字）它认不出来，下一次重新验证会说「没变」；适合「靠部署整体替换文件」或「`Cache-Control` 已把风险圈住」的场景。默认仍是 `etag="content"`。
 
 - **`nova.http.negotiation.ContentHash`**：把 FNV-1a/64 从 `content_etag` 里拆成可累加的哈希器，读文件时边读边折入，不必为了算校验器把整份表示留在内存里（`content_etag` 行为与取值完全不变）。
+
 
 ### Changed
 

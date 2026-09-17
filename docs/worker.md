@@ -61,6 +61,31 @@ pixi run mojo run -I src src/main.mojo --workers 4
 - **优雅关闭**：SIGTERM → 等待 10s → SIGKILL
 - **QPS 提升**：单 Worker 31,182，4 Worker 117,614（扩展比 3.77x，近线性）
 
+## 跨进程状态边界（`--workers N` 必读）
+
+`SO_REUSEPORT` 让内核按连接哈希分发，于是**同一个客户端的两次连接（含断线重连）不保证落在同一个 worker**；master 只做监督与重启，不在 worker 之间转发任何消息。因此凡是「进程内内存」里的状态，在 `--workers N` 下都只有 1/N 的视图。下面这份清单就是边界本身：
+
+| 状态 | 默认作用域 | `--workers N` 下的语义 | 怎么办 |
+|------|-----------|----------------------|--------|
+| 限流（`RateLimitMiddleware`） | 跨进程（shm 令牌桶） | 全局生效 | — |
+| 会话（`nova.session`） | 取决于 `backend` | Redis 后端全局一致；**内存后端每进程一份**（换 worker 就掉登录态） | 多 worker 配 Redis 后端 |
+| 缓存（`nova.cache`） | 取决于 `backend` | Redis 后端全局一致；`memory` 后端每进程一份（命中率随 worker 数下降） | 同上 |
+| 任务队列（`TaskBroker`） | Redis（`LPUSH`/`BRPOP`） | 跨进程 / 跨主机消费 | — |
+| WS 房间（`WsRoom` / `WsHub`） | **进程内** | `broadcast` 只覆盖连到**同一个** worker 的 peer | 见下面三条路 |
+| SSE 重放缓冲（`SseReplayBuffer`） | **进程内** | 重连落到别的 worker 时补发不了 | 用 `SseJournal`（文件），或把 SSE 固定在单进程 |
+| SSE 事件日志（`SseJournal`） | 文件 | 多进程能读同一份，但**一个文件只配一个写者** | 各写各的，或固定单进程 |
+| 事件总线（`nova.events.Bus`） | **进程内** | 只通知本进程的订阅者 | 换 `CrossProcessBus` |
+| 指标计数器（`nova.observability.metrics`） | **每进程一份** | `GET /metrics` 只反映**被轮询到的那个** worker | 抓取侧按实例聚合（Prometheus 多 target / sum） |
+| 并发闸门（路由 `max_concurrent`） | 每进程计数 | 实际并发上限是 `N × 上限` | 要全局限额就按 worker 数折算 |
+
+三条出路，代价从低到高：
+
+1. **把有状态的端点固定在单进程。** WS / SSE 单独起一个单进程服务（另一个端口），无状态 HTTP 走 `--workers N`。唯一不需要额外组件的方案，也是 `SseJournal` 那节推荐的做法。
+2. **交给外部消息中间件。** Redis Pub/Sub 或 NATS 做扇出，持久化与「至少一次」由它保证。
+3. **用内置的 `nova.events.CrossProcessBus`（UDP 组播）。** 它是 **at-most-once**：适合 WS 房间广播、SSE tick、缓存失效信号这类「丢一次只是少一次推送」的信号；不适合「漏一条就错」的场景，也不跨主机。
+
+WS 房间那一侧见 [WebSocket](websockets.md)，SSE 续传那一侧见 [生产工具箱](production-toolkit.md)。
+
 ## 使用方式
 
 ```bash

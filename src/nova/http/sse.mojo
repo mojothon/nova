@@ -16,6 +16,13 @@ Adds:
   ``Last-Event-ID`` predates the current process can still be caught up.
   ``SseReplayBuffer`` covers reconnects; the journal covers restarts.
 
+Process scope, which matters as soon as ``--workers N`` is in play:
+``SseReplayBuffer`` lives in this process's memory, so a reconnect the
+kernel routed to another worker replays from a different (shorter)
+history; ``SseJournal`` is readable across processes but takes **one
+writer per file**. Either keep SSE on one process or give each worker
+its own file — see ``docs/worker.md``.
+
 Example — bounded SSE stream via synchronous producer:
 
     from nova.http.sse import sync_sse_stream

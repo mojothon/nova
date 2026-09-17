@@ -21,6 +21,11 @@ Nova adds convenience entry points:
   prune on ``on_close``. Rooms are callback-bound (pure Mojo — hub
   callbacks run on flare threads, where the Python runtime is
   unavailable); cross-thread pushes use the thread-safe ``WsHubRef``.
+  **Rooms are per-process**: ``broadcast`` reaches only the peers
+  whose connections the kernel handed to this process, so under
+  ``--workers N`` a room is N partial rooms. Fan out with
+  ``nova.events.CrossProcessBus`` (at-most-once), Redis/NATS, or keep
+  WS on a single process — see ``docs/worker.md``.
 
 - ``WsHeartbeat`` — server-side keepalive policy (sane defaults +
   invariant checks) for the hub: how often to PING each peer, how long

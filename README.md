@@ -231,7 +231,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 ### 🚧 已知缺口（按影响排序）
 
 1. **请求路径上的 Python 是「按需」而不是「必然」**：`NovaRequest` 构造时那两次 `Python.dict()` 已经去掉（`req.di` / `req.di_overrides` 延迟物化，真的装了 DI 才建），中间件读配置的那一半也改成配置随 handler 携带（`nova.middlewares.configs`，实测两条中间件链 `14.5k → 41k` QPS）。现在**是否碰 Python 取决于用了哪些能力**：DI / session / i18n / Jinja2 模板 / ORM / metrics 埋点，挂上任何一个就回到受 GIL 约束的那一侧（DI 本就是给 sqlite3 连接这类 Python 对象住的，i18n 目录仍是进程级 `sys` 状态）。所以「默认路径仍受 GIL 约束」这句话只对挂了这些能力的应用成立；要拿满性能仍走 raw 路由（见 [docs/slow-endpoints.md](docs/slow-endpoints.md)）——它是唯一「Nova 能证明纯 Mojo」的通道，因此既能跑在卸载 worker 上，也能让 HTTP/3 反应器跳过 `PyGILState_Ensure`（见 [docs/http3.md](docs/http3.md)）。
-2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / WS 房间 / 限流计数 / 响应缓存要跨 worker 一致，必须挂 Redis 或外部存储（会话与缓存已支持 Redis 后端）。
+2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / 响应缓存要跨 worker 一致必须挂 Redis 后端（已支持），限流计数走 shm 令牌桶（已跨进程）；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器仍是每进程一份**，清单与三条出路见 [docs/worker.md](docs/worker.md) 的「跨进程状态边界」。
 3. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
 4. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
 5. **出站 HTTP 客户端没有统一抽象**：`Timeout(connect, total)` / `Retry(backoff_factor, status_forcelist)` / `Auth` trait 尚未抽出，各 provider 自行处理超时与重试。

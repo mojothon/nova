@@ -95,6 +95,8 @@ journal.push_and_record(sse_event_with_id("evt-43", "world"), channel)
 
 它不是 WAL，也不做跨进程加锁——**一个文件只配一个写者**。多 worker（`--workers N`）下每个进程各有各的文件，或者干脆把 SSE 固定在单进程上。被截断的尾行与解析不出来的行会被跳过（进程完全可能死在半行上），一个坏字节不会毁掉整份历史。
 
+这里的进程边界值得单独说清：续传点（`Last-Event-ID`）是客户端给的，但**补发它的人必须是写这份状态的那个进程**。`SseReplayBuffer` 活在进程内存里，重连被内核分到另一个 worker 就补不出来（不认识的 id 会退化成全量补发，宁可重发不可漏发，但内容未必是同一份）；`SseJournal` 换成文件后可读共享，代价是写者只能有一个。完整清单（含 WS 房间、指标计数器、并发闸门）见 [多 Worker 模型](worker.md) 的「跨进程状态边界」。
+
 ## WSGI/ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）
 
 把现成 Python WSGI/ASGI 应用挂进 Nova 路由，桥回 `flare.Response`：
