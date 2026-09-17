@@ -76,6 +76,25 @@ buf.replay_after(last_id, channel)  # 命中后重放；未知 id 全量补发�
 
 `NovaRequest` 透传白名单已含 `Last-Event-ID` 头。
 
+### 事件落盘（`SseJournal`）：重连能续，重启也能续
+
+`SseReplayBuffer` 活在进程内存里——客户端**断线重连**能补齐，**服务重启**就什么都没了。`SseJournal` 把同一套语义写进文件，于是 `Last-Event-ID` 早于本进程的客户端也能被接上：
+
+```mojo
+from nova.http.sse import SseJournal, sse_event_with_id
+
+var journal = SseJournal("/var/lib/myapp/sse.log")   # 默认保留 1024 条
+journal.append(sse_event_with_id("evt-42", "hello"))
+journal.replay_after(sse_resume_id(req), channel)    # 与 SseReplayBuffer 同签名
+
+# 也可以一步做完：推给在线连接 + 记进日志
+journal.push_and_record(sse_event_with_id("evt-43", "world"), channel)
+```
+
+与 `SseReplayBuffer` 逐条对齐：不认识的 id 视为全量补全（宁可重发，不可漏发）、空 id 不重放、**没有 id 的事件不入库**（它没有续传点可选）。超过 `max_events` 丢最旧的。
+
+它不是 WAL，也不做跨进程加锁——**一个文件只配一个写者**。多 worker（`--workers N`）下每个进程各有各的文件，或者干脆把 SSE 固定在单进程上。被截断的尾行与解析不出来的行会被跳过（进程完全可能死在半行上），一个坏字节不会毁掉整份历史。
+
 ## WSGI/ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）
 
 把现成 Python WSGI/ASGI 应用挂进 Nova 路由，桥回 `flare.Response`：

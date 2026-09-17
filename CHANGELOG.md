@@ -25,6 +25,10 @@
 
 ### Added
 
+- **SSE 事件日志（`nova.http.sse_journal.SseJournal`，自 `nova.http` 导出）**：`SseReplayBuffer` 只在进程内存活——客户端断线重连能续传，服务重启就全丢。journal 把事件追加到文件（每行一条 `<id>\t<type>\t<retry>\t<data>`，反斜杠 / `\n` / `\r` / `\t` 转义），于是 `Last-Event-ID` 早于本进程的客户端也能被补齐。语义与 `SseReplayBuffer` 逐条对齐：不认识的 id 视为全量补全（宁可重发，不可漏发）、无 id 的事件不入库、超过 `max_events`（默认 1024）丢最旧的。两处刻意的宽容：被截断的尾行与解析不出来的行直接跳过（进程完全可能死在半行上），而不是让一个坏字节毁掉整份历史。它不是 WAL，也不做跨进程加锁——一个文件只配一个写者。
+
+- **WebSocket 服务端心跳（`nova.ws.WsHeartbeat`）**：hub 按 `interval_ms`（默认 30 s）给每个 peer 发 PING，静默超过 `timeout_ms`（默认 90 s）就发 CLOSE、把 peer 从房间摘除并触发 `on_close`——死连接不必再等内核的 TCP 超时（默认两小时量级）。活跃时钟只在 `recv()` 真正解出一帧之后刷新：socket 可读只说明有事件（对端半关时的 POLLHUP 也「可读」），不等于对端还活着。PONG 与数据帧同样算存活，所以一个只收不发的客户端不会被误杀。配置用 `WsHeartbeat(interval_ms=..., timeout_ms=...).to_hub_config()` 交给 `serve_hub`；`WsHeartbeat.off()` 显式关掉。`to_hub_config()` 会把 poll tick 压到 `min(1000, interval_ms)`（flare 的 poll 上限是 1000 ms：心跳比轮询还密就没有意义）。不变量拒绝三类配置——有超时没间隔、期限短于两个间隔（一次抖动就误杀）、负数。行为由 `tests/test_ws_heartbeat.mojo` 钉住，其中包括一个只 `recv()` 从不发送的 peer：它证明 PONG 单独就能续命，而不是「恰好有数据在流动」。
+
 - **`url_for` 反向路由（`nova.routing.url_for`）**：给路由起名字（`app.get(path, h, name="post")`，`RouterGroup` 的六个方法同样收 `name=`，`include_router` 透传），之后用 `app.url_for("post", params)` 反查 URL，路径模板只写一遍。值按 RFC 3986 **逐组件百分号编码**（未保留字符之外全部转义，含 `/`、`?`、`#`、`%`），因此值不可能改变所在 URL 的形状：`id` 为 `../admin` 得到 `/users/..%2Fadmin`。多余的值进查询串并**按键排序**（同一调用永远同一 URL，这些字符串会落进缓存与 ETag 之类的地方）。三处「不可构造就报错」而不是拼出半截 URL：名字重复（注册时）、名字不存在、缺少某个路径参数的值。配套 `encode_uri_component` / `build_path` / `build_query`。
 
 - **`nova.http.httpdate` + 静态文件的 `Last-Modified` / `If-Modified-Since`**：`http_date()` 输出 IMF-fixdate，`parse_http_date()` 接受三种法定格式（IMF-fixdate / RFC 850 / asctime），读不出来返回 `-1` 而**不是** `0`——把读不懂的条件头当成 epoch 会对服务器上每一份资源回答「已修改」。`StaticFiles` 每个响应带 `Last-Modified`，`If-Modified-Since` 命中返回 `304`（`<=` 而非 `<`：客户端说「我有这一秒的」就是同一个表示）。日期与大小同出一次 `stat`，不额外花代价。两轴的优先级集中在 `negotiation.not_modified()`：**有 `If-None-Match` 就由 ETag 独裁**，日期不救；非 `GET`/`HEAD` 不看条件头（一个要改东西的请求回 `304` 等于把请求吞掉）。新增第三档校验器 `etag="size-mtime"`（`W/"<size>-<hex(秒)>"`，同长改写只有落在同一秒内才看不见），`etag="size"` 留给 mtime 会撒谎的文件系统（归档恢复、`cp -p`、保留时间戳的构建缓存）。
@@ -116,6 +120,8 @@
 - **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
 
 ### Fixed
+
+- **flare WS 客户端丢帧（`WsClient._recv_one`）**：每次调用都用一个局部缓冲，解出首帧后本次 `read()` 的剩余字节被整体丢弃。服务端不开心跳时一次 read 几乎总是一帧，所以一直没暴露；开了服务端心跳后 PING 与数据帧可能同批到达，客户端会丢掉那一帧数据并永久阻塞。现在读缓冲挂在客户端实例上，剩余字节留给下一次解码。（修复在上游 flare，nova 侧随 flare 升级获得。）
 
 - **静态挂载绕过整条中间件链**：`NovaAppHandler` 的静态分支是第 0c 步，早于第 3 步构造 `Pipeline`，所以静态响应是**直接回给传输层**的——只经过 `after_request` 钩子，`CompressionMiddleware` / `CORSMiddleware` / 安全响应头 / 任何自定义中间件一个都看不到它。对照实验：阈值降到 32 字节时，4096 字节的静态文件仍然没有 `Content-Encoding`，而同样大小的自定义路由被压到 72 字节。修法不是把响应「补送」给中间件，而是**让文件成为洋葱的核心**：`Pipeline` 新增 `static` / `static_rel` 字段，命中的挂载点在 `next()` 走到最内层时才 `serve()`，响应照常一层层穿回外层。这带来第二个能力：中间件可以在文件被打开**之前**就作答（鉴权 401、限流 429、CORS preflight），磁盘根本不会被碰——若改成「先读文件再把 `Response` 交给链」，短路就只能是「读了再丢」。代价是静态请求现在也要付 `NovaRequest` 包装与整条链的开销，因此 `app.mount_static(prefix, sf, middleware=False)` 提供退出开关（响应只走 `after_request`，与修复前完全一致）；没有注册任何中间件的应用自动走这条快路径。
 

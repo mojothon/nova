@@ -235,9 +235,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 3. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。
 4. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。
 5. **出站 HTTP 客户端没有统一抽象**：`Timeout(connect, total)` / `Retry(backoff_factor, status_forcelist)` / `Auth` trait 尚未抽出，各 provider 自行处理超时与重试。
-6. **WebSocket 无服务端心跳**：死连接只能等 TCP 层发现（见 `src/nova/ws/room.mojo` 顶部说明）。
-7. **SSE 无事件日志**：支持 `Last-Event-ID` 续传，但事件不落盘，进程重启后无法重放。
-8. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
+6. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
 
 ### 🚫 不适合的场景
 

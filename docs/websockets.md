@@ -87,4 +87,29 @@ hub.serve_hub(ChatHub(WsRoom("lobby")), WsHubConfig())
 hub.broadcast_text("系统消息:服务即将重启")
 ```
 
-**Architecture Note**：hub 模型下房间无协作 drain——广播直接投递，与对端是否主动 `recv()` 无关；断连 peer 在 `on_close`（槽位已注销后）退出房间，不再投递。房间状态为进程内（与 hub 一致）；无 server 心跳（flare 0.2 v1 限制）：死连接在读写失败时清理并触发 `on_close`。高并发/多进程场景请使用 Redis 或 NATS 等消息中间件做跨进程扇出。
+## 服务端心跳（WsHeartbeat）
+
+默认的 `WsHubConfig()` **不开心跳**：一个不告而别的 peer（断电、NAT 静默丢表、笔记本合盖）不会留下任何痕迹，只能等内核的 TCP 超时把它收走——默认两小时量级。在那之前它仍占着每个房间的名额，广播照给它发一份。生产环境请把策略显式交给 `serve_hub`：
+
+```mojo
+from nova.ws import WsHeartbeat
+
+var cfg = WsHeartbeat(interval_ms=15_000, timeout_ms=45_000).to_hub_config()
+hub.serve_hub(ChatHub(WsRoom("lobby")), cfg^)
+```
+
+| 参数 | 默认 | 含义 |
+|------|------|------|
+| `interval_ms` | 30_000 | 多久给每个 peer 发一次 PING |
+| `timeout_ms` | 90_000 | 静默多久判定死亡（发 CLOSE + 摘出房间 + `on_close`） |
+
+`WsHeartbeat.off()` 显式关掉心跳，等价于旧的 `WsHubConfig()`。三个不变量会直接拒绝配置：有 `timeout_ms` 却没有 `interval_ms`、期限短于两个间隔（一次抖动就误杀）、负数。
+
+两处语义值得记住：
+
+- **PONG 与数据帧同样续命**，所以一个只收不发的客户端不会被误杀。
+- 活跃时钟只在 `recv()` **真正解出一帧**之后刷新。socket 可读只是"有事件"——对端半关时的 POLLHUP 也"可读"，那不是活着的证据；把时钟放在 `recv()` 之前会让死连接变成永远不会死的连接。
+
+`to_hub_config()` 会把 poll tick 压到 `min(1000, interval_ms)`（flare 的 poll 上限是 1000 ms），心跳比轮询还密没有意义。需要 flare ≥ 0.2.0 build 4。
+
+**Architecture Note**：hub 模型下房间无协作 drain——广播直接投递，与对端是否主动 `recv()` 无关；断连 peer 在 `on_close`（槽位已注销后）退出房间，不再投递。房间状态为进程内（与 hub 一致）。高并发/多进程场景请使用 Redis 或 NATS 等消息中间件做跨进程扇出。
