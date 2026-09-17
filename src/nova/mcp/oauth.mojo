@@ -28,10 +28,14 @@ Client flow (PKCE)::
 
 from std.python import Python, PythonObject
 
+from json.prelude import loads, dumps
+from json.value import Value
+
 from nova.app import Nova
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.http.responses import redirect, json as nova_json, Response
+from nova.mcp.types import _new_array, _new_object
 
 # ── Store ───────────────────────────────────────────────────────────────
 
@@ -153,17 +157,42 @@ def mount_oauth(mut app: Nova, path: String = "/oauth") raises:
     app.post(path + "/token", _oauth_token)
 
 
+def _py_str_list(items: Value) raises -> PythonObject:
+    """Materialize a JSON string array as a real Python ``list``.
+
+    The only remaining Python container on the OAuth paths: a client
+    record is *state*, and :func:`_oauth_authorize` membership-tests the
+    caller's ``redirect_uri`` against it (``r in u``).  Responses, by
+    contrast, are built as ``json.Value`` and serialized with
+    ``dumps()`` — no dict doubles as a JSON container any more.
+    """
+    var out = Python.list()
+    for i in range(items.array_count()):
+        _ = out.append(PythonObject(items[i].string_value()))
+    return out
+
+
 def _oauth_register(req: NovaRequest) raises -> Response:
     """RFC 7591 dynamic client registration (returns ``client_id``)."""
-    var data = Python.evaluate(
-        "lambda b: __import__('json').loads(b or '{}')"
-    )(PythonObject(req.body_text()))
-    var redirect_uris = Python.evaluate("lambda d: d.get('redirect_uris', [])")(
-        data
-    )
-    var client_name = String(
-        Python.evaluate("lambda d: d.get('client_name', 'nova-client')")(data)
-    )
+    var raw = req.body_text()
+    if raw.byte_length() == 0:
+        raw = "{}"
+    var data = loads(raw)
+
+    var client_name = "nova-client"
+    try:
+        var named = data["client_name"]
+        if named.is_string():
+            client_name = named.string_value()
+    except:
+        pass
+    var uris = _new_array()
+    try:
+        var asked = data["redirect_uris"]
+        if asked.is_array():
+            uris = asked.copy()
+    except:
+        pass
     var client_id = "client-" + random_hex(8)
     var client_secret = random_hex(24)
     var oauth = _oauth_store()
@@ -171,16 +200,17 @@ def _oauth_register(req: NovaRequest) raises -> Response:
     var entry = Python.dict()
     _ = entry.__setitem__(PythonObject("client_name"), value=PythonObject(client_name))
     _ = entry.__setitem__(PythonObject("client_secret"), value=PythonObject(client_secret))
-    _ = entry.__setitem__(PythonObject("redirect_uris"), value=redirect_uris)
+    _ = entry.__setitem__(PythonObject("redirect_uris"), value=_py_str_list(uris))
     _ = clients.__setitem__(PythonObject(client_id), value=entry)
-    var resp = Python.dict()
-    _ = resp.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
-    _ = resp.__setitem__(PythonObject("client_secret"), value=PythonObject(client_secret))
-    _ = resp.__setitem__(PythonObject("redirect_uris"), value=redirect_uris)
-    _ = resp.__setitem__(PythonObject("grant_types"), value=Python.evaluate("lambda: ['authorization_code']")())
-    _ = resp.__setitem__(PythonObject("token_endpoint_auth_method"), value=PythonObject("none"))
-    var body = Python.evaluate("lambda d: __import__('json').dumps(d)")(resp)
-    return nova_json(String(body), status=201)
+    var grant_types = _new_array()
+    _ = grant_types.append(Value("authorization_code"))
+    var resp = _new_object()
+    resp.set("client_id", Value(client_id))
+    resp.set("client_secret", Value(client_secret))
+    resp.set("redirect_uris", uris)
+    resp.set("grant_types", grant_types)
+    resp.set("token_endpoint_auth_method", Value("none"))
+    return nova_json(dumps(resp), status=201)
 
 
 def _oauth_authorize(req: NovaRequest) raises -> Response:
@@ -239,12 +269,11 @@ def _oauth_authorize(req: NovaRequest) raises -> Response:
     _ = entry.__setitem__(PythonObject("expires_at"), value=PythonObject(now + Float64(ttl)))
     _ = codes.__setitem__(PythonObject(code), value=entry)
     if redirect_uri == "urn:ietf:wg:oauth:2.0:oob":
-        var d = Python.dict()
-        _ = d.__setitem__(PythonObject("code"), value=PythonObject(code))
+        var d = _new_object()
+        d.set("code", Value(code))
         if state != "":
-            _ = d.__setitem__(PythonObject("state"), value=PythonObject(state))
-        var jb = Python.evaluate("lambda dd: __import__('json').dumps(dd)")(d)
-        return nova_json(String(jb))
+            d.set("state", Value(state))
+        return nova_json(dumps(d))
     var sep = "&" if redirect_uri.find("?") != -1 else "?"
     var loc = redirect_uri + sep + "code=" + code
     if state != "":
@@ -320,12 +349,11 @@ def _oauth_token(req: NovaRequest) raises -> Response:
     _ = tentry.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
     _ = tentry.__setitem__(PythonObject("expires_at"), value=PythonObject(now + Float64(ttl)))
     _ = tokens.__setitem__(PythonObject(token), value=tentry)
-    var resp = Python.dict()
-    _ = resp.__setitem__(PythonObject("access_token"), value=PythonObject(token))
-    _ = resp.__setitem__(PythonObject("token_type"), value=PythonObject("Bearer"))
-    _ = resp.__setitem__(PythonObject("expires_in"), value=PythonObject(ttl))
-    var jb = Python.evaluate("lambda d: __import__('json').dumps(d)")(resp)
-    return nova_json(String(jb))
+    var resp = _new_object()
+    resp.set("access_token", Value(token))
+    resp.set("token_type", Value("Bearer"))
+    resp.set("expires_in", Value(ttl))
+    return nova_json(dumps(resp))
 
 
 # ── Client helper ───────────────────────────────────────────────────────
