@@ -14,7 +14,11 @@ Usage::
     s.field("name", name_f)
 
     var role_f = Field.optional("user")
-    role_f.enum_values(List("admin", "user", "viewer"))
+    var roles = List[String]()
+    roles.append("admin")
+    roles.append("user")
+    roles.append("viewer")
+    role_f.enum_values(roles^)
     s.field("role", role_f)
 
     def handler(req: NovaRequest) raises -> Response:

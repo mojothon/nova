@@ -6,31 +6,31 @@ plain ``async def`` apps) behind the Mojo HTTP core.
 
 Both adapters translate a :class:`~nova.core.request.NovaRequest` into
 the respective Python calling convention, run the app, and translate the
-Python response back into a native :class:`~flare.http.Response` — so
-Python apps appear as ordinary Nova handlers and inherit the whole
-pipeline (middleware, tracing, rate limiting, …).
+Python response back into a native :class:`~flare.http.Response`,
+with the intent that Python apps appear as ordinary Nova handlers and
+inherit the whole pipeline (middleware, tracing, rate limiting, …) —
+see the warning below for how much of that is reachable today.
 
-Example — mount a Flask app on ``/legacy``::
+.. warning::
 
-    from nova import Nova, NovaRequest, Response
+   **Not mountable yet.** ``Nova`` exposes only the per-method route
+   helpers (``get`` / ``post`` / ``put`` / ``delete`` / ``patch`` /
+   ``options`` / ``head``) — there is no catch-all registration — and
+   :meth:`handle` takes the request *by value*, while route handlers
+   receive a borrowed ``NovaRequest``.  Calling ``handle`` from inside a
+   route handler therefore does not compile.  Today ``handle`` can only be
+   called by code that owns the request (see
+   ``tests/test_gateway_wsgi_asgi.mojo``); ``docs/gateway.md`` lists the
+   two small pieces still missing.
+
+Example — call the adapter directly::
+
     from nova.gateway import WSGIApp
     from std.python import Python
 
-    def main() raises:
-        var flask = Python.import_module("flask")
-        var flask_app = flask.Flask("legacy")
-
-        var app = Nova()
-        var gw = WSGIApp(flask_app.wsgi_app)
-        app.any("/legacy", gw.handle)
-        app.run("127.0.0.1", 8080)
-
-Example — an ASGI app (FastAPI / Starlette)::
-
-    from nova.gateway import ASGIApp
-    # app = Python import of your ASGI callable
-    var gw = ASGIApp(fastapi_app)
-    app.any("/api", gw.handle)
+    var wsgi_app = Python.import_module("legacy").wsgi_app
+    var gw = WSGIApp(wsgi_app)
+    var resp = gw.handle(req^)      # req is a NovaRequest you own
 """
 
 from std.python import Python, PythonObject
