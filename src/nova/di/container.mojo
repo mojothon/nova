@@ -77,14 +77,14 @@ def di_build_scope(mut req: NovaRequest) raises:
             _ = set_fn(result, k, value)
 
     # 3. Apply request-level overrides (e.g. test mocks)
-    if Int(py=any_fn(req.di_overrides)) == 1:
+    if req.di_overrides_ready() and Int(py=any_fn(req.di_overrides)) == 1:
         var keys_fn = sys_mod._nova_di_keys
         var ov_keys = keys_fn(req.di_overrides)
         for m in range(len(ov_keys)):
             var k = ov_keys[m]
             _ = set_fn(result, k, req.di_overrides[k])
 
-    req.di = result
+    req.di_install(result)
 
 
 struct DIContainer(Movable):
@@ -167,12 +167,13 @@ struct DIContainer(Movable):
             _ = set_fn(result, k, value)
 
         # 3. Apply request-level overrides (e.g. test mocks)
-        var ov_keys = keys_fn(req.di_overrides)
-        for m in range(len(ov_keys)):
-            var k = ov_keys[m]
-            _ = set_fn(result, k, req.di_overrides[k])
+        if req.di_overrides_ready():
+            var ov_keys = keys_fn(req.di_overrides)
+            for m in range(len(ov_keys)):
+                var k = ov_keys[m]
+                _ = set_fn(result, k, req.di_overrides[k])
 
-        req.di = result
+        req.di_install(result)
 
 
 # ── Typed helper functions ────────────────────────────────────────

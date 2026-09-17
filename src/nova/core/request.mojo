@@ -32,14 +32,24 @@ struct NovaRequest(Movable):
     """Request-scoped context bag for middleware-to-handler data flow."""
     var di: PythonObject
     """Dependency injection scope — Python dict ``{key: value}``.
-    Populated by DI middleware before the handler runs.  Use typed
-    helpers like ``di_get_engine()`` to extract values."""
+
+    **Materialised lazily**: an app that never touches DI pays nothing —
+    the field starts as ``None`` and :func:`di_ensure` builds the dict on
+    first use.  Reading it directly before anything was installed yields
+    ``None``, so prefer the typed helpers (``di_get_engine`` …) or call
+    :func:`di_ensure` first.  The DI middleware and the session /
+    i18n middlewares all ensure it before use."""
     var di_overrides: PythonObject
     """Request-level DI overrides — Python dict ``{key: value}``.
-    Populated by user middlewares before ``di_middleware`` runs.
-    Each key-value pair overwrites the corresponding entry in
-    ``req.di`` after scope resolution but before the handler.
-    Use ``req.di_override(key, value)`` to register overrides."""
+
+    Also lazily materialised; ``req.di_override()`` and
+    :func:`di_ensure_overrides` are the intended entry points.  Each
+    key-value pair overwrites the corresponding entry in ``req.di``
+    after scope resolution but before the handler."""
+    var _di_ready: Bool
+    """Whether :func:`di_ensure` has already built the scope dict."""
+    var _di_overrides_ready: Bool
+    """Whether :func:`di_ensure_overrides` has already built the dict."""
     var _cookie_header: String
     """Cached ``Cookie`` request header for lazy cookie parsing."""
     var _peer_ip: String
@@ -63,8 +73,15 @@ struct NovaRequest(Movable):
         self.query_params = Dict[String, String]()
         self.headers = Dict[String, String]()
         self.state = Dict[String, String]()
-        self.di = Python.dict()
-        self.di_overrides = Python.dict()
+        # DI scope / overrides start unmaterialised (``PythonObject()`` is
+        # ``None``).  Building two Python dicts here used to be the only
+        # unconditional Python work in the request path — an app that never
+        # installs DI does not need them, and H3's raw pthread had to take
+        # the GIL purely to survive this line.
+        self.di = PythonObject()
+        self.di_overrides = PythonObject()
+        self._di_ready = False
+        self._di_overrides_ready = False
         self._cookie_header = ""
         self._peer_ip = String(req.peer.ip)
         self._trusted_proxies = trusted_proxies.copy()
@@ -334,6 +351,39 @@ struct NovaRequest(Movable):
             return Optional[String](v)
         return Optional[String]()
 
+    # ── DI scope materialisation ────────────────────────────────────
+
+    def di_ready(self) -> Bool:
+        """Whether the DI scope dict has been built (``req.di`` is not ``None``)."""
+        return self._di_ready
+
+    def di_overrides_ready(self) -> Bool:
+        """Whether the override dict has been built."""
+        return self._di_overrides_ready
+
+    def di_ensure(mut self) raises -> PythonObject:
+        """Return the DI scope dict, building it on first use.
+
+        Every writer funnels through here (DI middleware, session, i18n), so
+        an app that installs none of them never allocates a Python dict.
+        """
+        if not self._di_ready:
+            self.di = Python.dict()
+            self._di_ready = True
+        return self.di
+
+    def di_ensure_overrides(mut self) raises -> PythonObject:
+        """Return the override dict, building it on first use."""
+        if not self._di_overrides_ready:
+            self.di_overrides = Python.dict()
+            self._di_overrides_ready = True
+        return self.di_overrides
+
+    def di_install(mut self, scope: PythonObject) raises:
+        """Install a resolved scope — called by the DI middleware."""
+        self.di = scope
+        self._di_ready = True
+
     # ── DI overrides ────────────────────────────────────────────────
 
     def di_override(mut self, key: String, value: PythonObject) raises:
@@ -359,5 +409,5 @@ struct NovaRequest(Movable):
             # Register BEFORE di_middleware
             app.add_middleware(MiddlewareHandler(test_mw))
         """
-        var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-        _ = _set(self.di_overrides, PythonObject(key), value)
+        var overrides = self.di_ensure_overrides()
+        _ = overrides.__setitem__(PythonObject(key), value=value)

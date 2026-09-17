@@ -78,6 +78,29 @@ def _override_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
 # ── Handler that reads DI config and returns a marker ──────────
 
+def _lazy_scope_handler(req: NovaRequest) raises -> Response:
+    """Report whether this request ever materialised a DI scope."""
+    if req.di_ready():
+        return text("materialised", 200)
+    if req.di_overrides_ready():
+        return text("overrides-materialised", 200)
+    return text("unmaterialised", 200)
+
+
+def _ensure_scope_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Force the scope into existence and write one key into it."""
+    var di = req.di_ensure()
+    _ = di.__setitem__(PythonObject("ensured"), value=PythonObject("yes"))
+    return pipeline.next(req^)
+
+
+def _ensured_scope_handler(req: NovaRequest) raises -> Response:
+    """Read back the key written by :func:`_ensure_scope_mw`."""
+    if not req.di_ready():
+        return text("not-ready", 200)
+    return text(String(req.di["ensured"]), 200)
+
+
 def _config_marker_handler(req: NovaRequest) raises -> Response:
     """Read ``marker`` from DI config and echo it in the response body."""
     var marker = di_get_config(req.di, "marker")
@@ -375,6 +398,36 @@ def main() raises:
     ))
     sys_mod._nova_di_singletons = Python.dict()
     sys_mod._nova_di_scoped = Python.dict()
+    print()
+
+    # ── 11. Lazy scope: a plain request builds no dict ──────
+    print("--- 11. Lazy DI scope: no Python dict until someone asks ---")
+    var app11 = Nova()
+    app11.get("/plain", _lazy_scope_handler)
+
+    var client11 = TestClient.from_app(app11)
+    var resp11 = client11.get("/plain")
+    var body11 = body_text(resp11)
+    print("[OK] Plain request scope:", body11)
+    check(
+        body11 == "unmaterialised",
+        "a request that installs no DI must not build a Python dict (got '"
+        + body11 + "')",
+    )
+
+    var app12 = Nova()
+    app12.add_middleware(MiddlewareHandler(_ensure_scope_mw))
+    app12.get("/ensured", _ensured_scope_handler)
+
+    var client12 = TestClient.from_app(app12)
+    var resp12 = client12.get("/ensured")
+    var body12 = body_text(resp12)
+    print("[OK] di_ensure() materialises on demand:", body12)
+    check(
+        body12 == "yes",
+        "di_ensure() must build the dict and make it readable (got '"
+        + body12 + "')",
+    )
     print()
 
     # ── Final cleanup ──────────────────────────────────────

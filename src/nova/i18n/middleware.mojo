@@ -142,7 +142,7 @@ def _i18n_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     if selected == "":
         selected = _default()
 
-    _di_set(req.di, "_nova_i18n_locale", PythonObject(selected))
+    _di_set(req.di_ensure(), "_nova_i18n_locale", PythonObject(selected))
     return pipeline.next(req^)
 
 

@@ -120,47 +120,59 @@ def _di_bool(di: PythonObject, key: String) raises -> Bool:
 # --- handler-side session API ---------------------------------------------
 
 
+def _session_scope(req: NovaRequest) raises -> PythonObject:
+    """The DI scope of a request that went through the session middleware.
+
+    The middleware materialises ``req.di`` before the handler runs, so by the
+    time any of these functions is reachable the dict exists.  Calling them
+    on a request that never saw ``mount_session`` is a wiring mistake and
+    gets a named error instead of a ``NoneType`` surprise further out.
+    """
+    if not req.di_ready():
+        raise Error(
+            "session: no session middleware on this request — mount_session()"
+            " must be registered before the handler runs"
+        )
+    return req.di
+
+
 def session_get(req: NovaRequest) raises -> PythonObject:
     """Return the request's session data dict (read/write).
 
-    The dict is created lazily on first access; a session is only persisted
-    (and the cookie only set) once something is written via
-    :func:`session_set` / :func:`session_touch`.
+    A session is only persisted (and the cookie only set) once something is
+    written via :func:`session_set` / :func:`session_touch`.
     """
-    if not _di_has(req.di, "_nova_session_id"):
-        _di_set(req.di, "_nova_session_id", PythonObject(""))
-    return req.di["_nova_session_data"]
+    return _session_scope(req)["_nova_session_data"]
 
 
 def session_set(req: NovaRequest, key: String, value: PythonObject) raises:
     """Write ``value`` under ``key`` in the session and mark it modified."""
     var data = session_get(req)
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        data, PythonObject(key), value
-    )
+    _ = data.__setitem__(PythonObject(key), value=value)
     session_touch(req)
 
 
 def session_touch(req: NovaRequest) raises:
     """Mark the session modified so it is persisted on response."""
-    _di_set(req.di, "_nova_session_modified", PythonObject(True))
+    _di_set(_session_scope(req), "_nova_session_modified", PythonObject(True))
 
 
 def session_destroy(req: NovaRequest) raises:
     """Destroy the session: the store entry is deleted and the cookie expires."""
-    _di_set(req.di, "_nova_session_destroy", PythonObject(True))
+    _di_set(_session_scope(req), "_nova_session_destroy", PythonObject(True))
 
 
 def session_rotate(req: NovaRequest) raises:
     """Rotate the session id (defends against session-fixation attacks)."""
+    var di = _session_scope(req)
     var old = ""
-    if _di_has(req.di, "_nova_session_id"):
-        old = String(req.di["_nova_session_id"])
+    if _di_has(di, "_nova_session_id"):
+        old = String(di["_nova_session_id"])
     var new = _new_sid()
-    _di_set(req.di, "_nova_session_id", PythonObject(new))
+    _di_set(di, "_nova_session_id", PythonObject(new))
     if old != "":
-        _di_set(req.di, "_nova_session_old_id", PythonObject(old))
-    _di_set(req.di, "_nova_session_rotate", PythonObject(True))
+        _di_set(di, "_nova_session_old_id", PythonObject(old))
+    _di_set(di, "_nova_session_rotate", PythonObject(True))
 
 
 def session_id(req: NovaRequest) raises -> String:
@@ -205,11 +217,11 @@ def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             has_sid = True
         else:
             sid = ""  # expired / unknown → treat as a brand-new session
+    var di = req.di_ensure()  # shared dict reference (survives the move below)
     if has_sid:
-        _di_set(req.di, "_nova_session_id", PythonObject(sid))
-    _di_set(req.di, "_nova_session_data", data)
+        _di_set(di, "_nova_session_id", PythonObject(sid))
+    _di_set(di, "_nova_session_data", data)
 
-    var di = req.di  # shared Python dict reference (survives the move below)
     var resp = pipeline.next(req^)
 
     # 3. response phase — read flags from the shared dict
