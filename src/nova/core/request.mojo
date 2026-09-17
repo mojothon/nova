@@ -6,6 +6,7 @@ receive a single ``NovaRequest`` with all request data already resolved.
 """
 
 from std.python import Python, PythonObject
+from nova.core.scope import RequestScope
 from nova.http import Request, FormData, parse_form_urlencoded
 from nova.http import MultipartForm, MultipartPart, parse_multipart_form_data
 from nova.http import Cookie, CookieJar, parse_cookie_header
@@ -30,6 +31,17 @@ struct NovaRequest(Movable):
     ``HeaderMap`` (which has no public iteration API)."""
     var state: Dict[String, String]
     """Request-scoped context bag for middleware-to-handler data flow."""
+    var scope: RequestScope
+    """Request-scoped Mojo values — the Python-free counterpart of ``di``.
+
+    Typed slots (string / int / bool, plus a ``PythonObject`` escape
+    hatch) instead of one untyped dict; see :class:`nova.core.scope.
+    RequestScope`.  Reads never raise, writes work through an immutable
+    ``req`` binding, and copies of the scope alias the same state — so a
+    middleware can read after ``pipeline.next(req^)`` what the handler
+    wrote.  **New code should prefer this field**: nothing here touches
+    CPython unless you use the object slot.
+    """
     var di: PythonObject
     """Dependency injection scope — Python dict ``{key: value}``.
 
@@ -38,7 +50,10 @@ struct NovaRequest(Movable):
     first use.  Reading it directly before anything was installed yields
     ``None``, so prefer the typed helpers (``di_get_engine`` …) or call
     :func:`di_ensure` first.  The DI middleware and the session /
-    i18n middlewares all ensure it before use."""
+    i18n middlewares all ensure it before use.
+
+    Kept for 1.0 compatibility; values that have a Mojo shape belong in
+    :attr:`scope` instead."""
     var di_overrides: PythonObject
     """Request-level DI overrides — Python dict ``{key: value}``.
 
@@ -73,6 +88,7 @@ struct NovaRequest(Movable):
         self.query_params = Dict[String, String]()
         self.headers = Dict[String, String]()
         self.state = Dict[String, String]()
+        self.scope = RequestScope()
         # DI scope / overrides start unmaterialised (``PythonObject()`` is
         # ``None``).  Building two Python dicts here used to be the only
         # unconditional Python work in the request path — an app that never
