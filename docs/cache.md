@@ -1,0 +1,68 @@
+# 响应缓存（`nova.cache`）
+
+在中间件层做整份响应的 GET 缓存：命中直接回缓存体，带 `ETag`，客户端二次请求带 `If-None-Match` 时回 **304**。两个后端可选——进程内 Python dict（默认）和跨进程共享的 Redis。
+
+```mojo
+from nova import CacheMiddleware, CacheConfig  # 顶层已导出
+
+def main() raises:
+    var app = Nova()
+    var cache = CacheMiddleware.production(ttl_sec=30)
+    app.add_middleware(cache.install())
+    app.run(port=8080)
+```
+
+## 三个预设
+
+| 构造 | 用途 |
+|------|------|
+| `CacheMiddleware.permissive(ttl_sec=60)` | 默认TTL 60 秒，只缓存 200 |
+| `CacheMiddleware.production(ttl_sec=30, max_entries=5000)` | 更保守的 TTL，200 与 304 都算可缓存 |
+| `CacheMiddleware.redis(host, port, key_prefix, ttl_sec)` | 后端切到 Redis，条目在所有 worker / 主机间共享 |
+
+三者都返回一个 `MiddlewareHandler`（`.install()`），按普通中间件挂上去即可。也可以先手搓配置再构造：
+
+```mojo
+var cfg = CacheConfig.permissive(ttl_sec=120)
+cfg.exclude_paths.append("/admin")      # 子串匹配,见下方边界
+cfg.vary_headers.append("Accept-Language")
+var cache = CacheMiddleware(cfg)
+app.add_middleware(cache.install())
+```
+
+`CacheConfig` 字段（默认值见括号）：`ttl_seconds`(60)、`max_entries`(1000)、`cacheable_methods`(GET)、`cacheable_statuses`(200)、`etag_algorithm`(`sha256`，也可 `md5` / `body_hash`)、`exclude_paths`(空)、`vary_headers`(空)、`backend`(`memory`)、`redis_host`、`redis_port`(6379)、`redis_key_prefix`(`nova:cache:`)。
+
+## 命中时发生了什么
+
+- 命中且请求带 `If-None-Match` 且值等于缓存 ETag → **304**，只有 `ETag` 与 `Cache-Control`，没有响应体。
+- 命中但没有条件头 → 回缓存体，带 `X-Cache: HIT`。
+- 未命中 → 走 handler，若状态码在 `cacheable_statuses` 里则入缓存，响应带 `X-Cache: MISS`。
+
+三种情况都会带上 `Cache-Control: public, max-age=<ttl>`。ETag 由响应体算出来（`generate_etag(body)` 也可单独用），因此**同 URL 不同响应体不会串味**，反过来体变一次 ETag 就变一次。
+
+## 键怎么算
+
+`_build_cache_key` 由请求 URL 加上 `vary_headers` 里指定的那些请求头拼成。`vary_headers` 为空时，同一 URL 的所有请求头差异都不参与键计算——这正是服务端渲染了多语言/A-B 版本却共用一个键的经典事故来源，用了 vary 才拆得开。
+
+## 两个后端，同一套表面
+
+`ResponseCache`（内存）与 `RedisResponseCache`（Redis）的 API 是刻意对齐的，都提供：
+
+```mojo
+var store = ResponseCache()               # 进程内的那一份
+store.set(key, etag, body, ctype, 200, 30.0)
+_ = store.get(key)                        # PythonObject dict 或 None
+store.invalidate_key(key)
+store.invalidate_prefix("GET /api/")      # 前缀失效
+store.clear()
+_ = store.size()
+_ = store.keys()
+```
+
+## 边界（读完再用）
+
+- **进程内后端是每进程一份**：多 worker 模式下同一个 URL 在每个 worker 各缓存一份，失效操作只影响当前进程。要"失效一处、处处生效"请用 Redis 后端，或参考 [worker.md](worker.md) 的跨进程状态清单。
+- **进程内后端目前不过期、也不淘汰**：`CacheEntry` 有 `expired()` 实现，但请求路径没有调用它；`max_entries` 也只存不用。也就是说配置项里的 `ttl_seconds` 在内存后端只反映到 `Cache-Control: max-age`（客户端行为），条目本身一直留到 `invalidate_*` / `clear()`。Redis 后端不同——`set()` 走的是带 EX 的 SET，到期由 Redis 兜住。
+- **`exclude_paths` 是子串匹配**：`req.url.find(pat) != -1` 即跳过，`/api` 会连 `/foo/api-ish` 一起排除。写这里的时候按"子串"而不是"前缀"来想。
+- **只缓存 GET**（默认），且只有命中 `cacheable_statuses` 的响应才入库；带 `Cache-Control: no-store` 的响应不会被特殊照顾——要排除就写进 `exclude_paths`。
+- 缓存键的计算和命中都在 Python dict 上进行，所以这条中间件属于"会碰 Python"的那一侧（GIL），追求极致 QPS 的路径见 [slow-endpoints.md](slow-endpoints.md)。

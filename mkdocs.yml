@@ -52,14 +52,20 @@ nav:
     - 中间件体系: middleware.md
     - 服务端会话: sessions.md
     - 国际化 i18n: i18n.md
+    - 请求体校验: validation.md
+    - 响应缓存: cache.md
+    - 限流: rate-limiting.md
     - 异常处理: exception-handling.md
     - 生命周期钩子: lifecycle.md
   - 高级功能:
     - 静态文件服务: static-files.md
     - 模板引擎: templates.md
     - WebSocket: websockets.md
+    - Server-Sent Events: sse.md
     - OpenAPI 文档: openapi.md
     - 依赖注入: di.md
+    - 事件总线: events.md
+    - WSGI / ASGI 网关: gateway.md
     - 测试客户端: testing.md
     - 安全套件: security.md
     - 生产工具箱: production-toolkit.md
