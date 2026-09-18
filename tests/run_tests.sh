@@ -2233,6 +2233,13 @@ echo "--- 101. Sessions over req.scope (Mojo API, 1.0 bridge, per-install store)
 unit_run test_session_scope.mojo "sessions over req.scope (no CPython on the Mojo path, memory store per install)" /tmp/nova_session_scope.log
 
 # ---------------------------------------------------------------------------
+# 102. Metrics over a Mojo registry — no Python per request, process-wide cell
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 102. Metrics over a Mojo registry (no Python on the request path) ---"
+unit_run test_metrics_registry.mojo "metrics over a Mojo registry (frame count, shared process cell, bucket text)" /tmp/nova_metrics_registry.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
