@@ -42,6 +42,15 @@
 
 ### Changed
 
+- **指标注册表搬进 Mojo（`nova.observability.registry`）**：`metrics_counter` / `metrics_inc` /
+  `metrics_render` 等公共签名一字未改，状态却不再是 `sys._nova_metrics` 那个 Python dict ——
+  现在是一个进程一份的 Mojo 单元，地址挂在 `sys`、由中间件配置随身携带，于是**挂载 metrics
+  不再让请求多碰一次 CPython**（旧路径每请求约 6-68 次桥调用，而且没法跑在拿不到 GIL 的线程上，
+  比如 HTTP/3 反应器那条 lanes）。连带三件事：① 指标仍是**进程级**状态，同进程两个 app 挂
+  metrics 累加到同一份；② `metrics_cache_hotpath()` 降级为空操作（早先它缓存热路径的 Python
+  lambda，留着只为兼容）；③ 桶边界按**文本**保存与回显（注册 `"1e-3"`，`/metrics` 就是
+  `le="1e-3"`），因此注册表自带十进制解析，不向 Python `float()` 伸手。
+
 - **ORM 的 SQLite 默认驱动切到 FFI，`Engine` 泛型化（非破坏性）**：`Engine` /
   `Session` / `Query[T]` / `MigrationManager` 现在都带一个驱动参数 `D: DatabaseDriver`，
   默认 `SQLiteFFIDriver` —— 直接调 libsqlite3，带语句缓存、一次 GIL 取完行（实测
@@ -261,6 +270,9 @@
   一个 `None` 编译一句 `lambda: None`。
 
 ### Fixed
+
+- **未注册的直方图 `metrics_observe` 不再抛异常**：原先会对空 counts 列表取 `-1` 下标（Python
+  `IndexError`），现在没有边界时直接记入 `+Inf` 桶。
 
 - **会话内存存储从进程级改成 install 级**：原先是 `sys._nova_session_mem` 一个 Python dict，
   同进程里挂两个 app 只要 secret 相同就能互读对方的会话；现在每次 `mount_session` 各持一份

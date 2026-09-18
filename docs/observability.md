@@ -38,6 +38,14 @@ metrics_inc("http_requests_total")
 
 `MetricsMiddleware` 由 `app.enable_metrics()` 自动挂载，采集请求级指标。
 
+**指标存在哪里**：一个进程一份 Mojo 注册表（`nova.observability.registry`），它的地址挂在 `sys` 上，
+`install()` 时读一次、之后随中间件自己的配置走 —— 所以**请求路径一次 CPython 都不碰**（挂载 metrics
+不会让请求多进一个 Python 帧，这条由 `tests/test_metrics_registry.mojo` 第 1 节钉住）。
+
+两点由此而来：① 指标是**进程级**状态而不是配置：同进程两个 app 挂 metrics 会累加到同一份；②
+`metrics_cache_hotpath()` 现在是空操作（早先它缓存热路径的 Python lambda），留着只为兼容。桶边界按
+**文本**保存与回显：注册 `"1e-3"`，`/metrics` 里出现的就是 `le="1e-3"`。
+
 ### 默认指标清单
 
 Nova 预置 10 个指标，按层划分：

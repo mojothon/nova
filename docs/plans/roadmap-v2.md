@@ -122,7 +122,9 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 🟧 **2.0 目标**（不是破坏，但需要 2.0 才结算得清）。
 
-- **现状**：`NovaRequest` 构造时那两次 `Python.dict()` 已经去掉（`req.di` / `req.di_overrides` 延迟物化），中间件读配置的那一半也改成配置随 handler 携带（`nova.middlewares.configs`，两条中间件链实测 `14.5k → 41k` QPS）。剩下每请求仍在碰 Python 的是 `observability/metrics`、`http/streaming`、`build_scope_dict` 三处。
+- **现状**：`NovaRequest` 构造时那两次 `Python.dict()` 已经去掉（`req.di` / `req.di_overrides` 延迟物化），中间件读配置的那一半也改成配置随 handler 携带（`nova.middlewares.configs`，两条中间件链实测 `14.5k → 41k` QPS）。剩下每请求仍在碰 Python 的是 `http/streaming`、`build_scope_dict` 两处 —— `observability/metrics`
+已于 1.x 清掉（注册表搬进 Mojo 单元，地址挂在 `sys`、由中间件配置随身携带，请求路径零帧 Python，
+见 `tests/test_metrics_registry.mojo` 第 1 节）。
 - **为什么是目标**：清掉它们是性能优化，通常开发者看不出 API 变化 —— 但它和 [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) 是同一件事的两端：不把 `req.di` 降级，`build_scope_dict` 就永远得存在。所以放在 2.0 一起结算。
 - **完成判据**：默认应用的 `serves_python()` 为 False；要满性能仍走 raw 路由（唯一能证明「纯 Mojo」的通道，也因此能跑在卸载 worker 上、能让 HTTP/3 反应器跳过 `PyGILState_Ensure`，见 [docs/http3.md](../http3.md)）。
 
