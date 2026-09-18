@@ -66,6 +66,19 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   ```
 
   删掉的不只是三个符号，而是**每请求 `import_module("sys")` + 逐项 dict 读取**这条路径：留在那里等于同时维护两套配置传递，并且新的维护者分不清该抄哪一段。读法与旧 `current_config_key()` 一样必须在 `pipeline.next()` **之前**（pipeline 记游标不记调用栈）。完整说明见 `docs/middleware.md`「带配置的中间件」。
+- **A2A 的 `POST /tasks` 回复与 SSE 帧不再由 Python dict 序列化（印刷形态变紧凑）**：这两个纯 wire 产物改用 `json.Value` 构造后，**打印出的字节**从 Python `json.dumps` 的风格变为紧凑风格：分隔符不再带空白，非 ASCII 直出 UTF-8 而非 `\uXXXX`。解析后的**数据一字未变**（转义策略逐字符兼容），所以只有把响应体当字符串处理的代码要动：
+
+  ```mojo
+  # 前：依赖 Python 的分隔符
+  assert_true(body.find('"status": "completed"') >= 0, "...")
+
+  # 后：解析后比较
+  var v = loads(body)
+  assert_true(String(v["status"].string_value()) == "completed", "...")
+  ```
+
+  task 详情与 agent card 本次未动，仍由存储侧的 Python dict 序列化 —— 所以上面的旧写法**对它们依然可用**。这处不一致会随 V2-13 的本体（task 存储离开 Python dict）一并消失。
+
 
 ### 1.0.0（0.x 阶段收口;自此仅 MAJOR 破坏）
 

@@ -157,7 +157,8 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 - **现状**：`A2AAgent.tasks` 是一个 Python dict，`mount()` 把它**按引用**交给 HTTP 层；`_a2a_complete()` 就地往 task 的 `history` / `artifacts` 里 append，`A2AAgent.get_task()` 又把它当作 dict 往外发。存储与序列化是同一个对象：既是编译时看不出的共享可变状态，也决定了 `get_task()` 的返回形状。
 - **为什么必须等 2.0**：把 task 换成 Mojo 结构只有两条路 —— ① 保留共享引用，那就得先有一个进程级的「盒装表」（正是今天 sys 槽里那个 Python dict 替我们做的事）；② 快照式传递，于是 HTTP 层新建的 task 对 `A2AAgent` 不可见，反过来也一样。**两条路径都改变了调用方看到的东西**，而 `get_task()` 的返回值本身就是公有面的一部分。这是行为变更。
-- **不属于这一条的部分（可以且已经在 1.x 做）**：纯 wire 构造 —— 请求作用域的响应与 SSE frame（`{"type":"task:status",...}` 之类）本来就是从零拼出来的，与存储无关。这部分按 [V2-10](#v2-10-默认路径零-python) 的同款判定处理：换掉容器本身不影响「谁看得到这份数据」。本次已先照这个思路把 `nova/mcp/oauth.mojo` 三条响应的构造从 Python dict 换成了 `json.Value`。
+- **不属于这一条的部分（可以且已经在 1.x 做）**：纯 wire 构造 —— 请求作用域的响应与 SSE frame（`{"type":"task:status",...}` 之类）本来就是从零拼出来的，与存储无关。这部分按 [V2-10](#v2-10-默认路径零-python) 的同款判定处理：换掉容器本身不影响「谁看得到这份数据」。已照此换掉两处：`nova/mcp/oauth.mojo` 的三条响应，以及 `nova/a2a/http.mojo` 的 `POST /tasks` 回复与四个 SSE frame —— 均从 Python dict 换成 `json.Value`。
+- **换容器的实测代价（本次量过，2.0 迁移要带着）**：`dumps(Value)` 与 Python `json.dumps` **并非逐字节相同**，但差异只有两处且都属于 JSON 语义等价 —— ① 分隔符去空白；② 非 ASCII 按 UTF-8 直出（Python 默认 `ensure_ascii=True`）。**转义策略本身逐字符一致**（引号、反斜杠、换行、制表、U+0000–U+001F 的 `\u00XX` 均 round-trip 验证通过），因此 JSON 解析器读到的文档不变。真正能观察到差别的是**把响应体当字符串用**的做法 —— 仓库里 `tests/test_a2a_http.mojo` 就有一条这样的断言，已改为解析后比较。⇒ 本次判定：**计为破坏性变更**（HTTP 响应体的字节是客户端可直接观测的面，1.0 起只允许在 MAJOR 上改），已登记进 CHANGELOG 与[迁移指南](../../migration-guide.md)。**若 2.0 想让 wire 字节原地不动，就必须自行复现 Python 的分隔符与 `ensure_ascii`**；本轮的判断是不必 —— 两者是同一份 JSON 文档，而紧凑输出顺带让响应体更小。
 - **2.0 要做什么**：task 自己收成一个 Mojo struct（`history` / `artifacts` 是它的字段），存储从 sys 槽里的 Python dict 换成进程级的 Mojo 表，`get_task()` 返回这份结构的只读视图（或 `to_value()` 的结果），并把移植点写进 migration guide。
 - **完成判据**：这条流程上不再留着一个「为了兼容旧 getter 而保留」的 Python 容器；`get_task()` 返回形态与 1.x 的差异，在 migration guide 里有一行对照。
 

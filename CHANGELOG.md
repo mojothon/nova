@@ -40,6 +40,20 @@
   问一句。换来的边界写在 Performance 里：**不装 DI、不用 session/i18n 的应用，请求路径上的
   Python 调用为零**。
 
+- **A2A 的两个纯 wire 响应改用 `json.Value` 构造，印刷形态随之变紧凑**：`POST {path}/tasks`
+  的回复与 `GET {path}/tasks/{id}/stream` 的四个 SSE 帧，原本是 Python dict 拼好再经
+  `json.dumps` 输出，现在是 `json.Value`。每条请求从零拼出、不承担存储职责，因此按 V2-13 的
+  判定属于「可以早动的一半」。**打印出来的字节变了**：`dumps(Value)` 不带分隔符空白
+  （`{"task_id":"x"}` 而非 `{"task_id": "x"}`），且非 ASCII 按 UTF-8 直出、不再转义成
+  `\uXXXX`（Python `json.dumps` 默认 `ensure_ascii=True`）。两者是**同一份 JSON 文档** ——
+  转义策略经实测逐字符相同（引号、反斜杠、换行、制表、U+0000–U+001F 的 `\u00XX` 全部一致，
+  且均能 round-trip 回来），所以任何 JSON 解析器读到的数据一字未变。受影响的是把响应体当
+  **字符串**处理的代码：`body.find('"status": "completed"')` 这种依赖 Python 分隔符的子串
+  查找会落空。迁移是改为解析后比较（框架自己的测试就是这么改的，见 `tests/test_a2a_http.mojo`）。
+  之所以计为破坏而不是实现细节：HTTP 响应体的字节是客户端可直接观测的面，而 1.0 起的行为
+  承诺只允许在 MAJOR 上改它。task 详情（`GET .../tasks/{id}`）与 agent card 本次未动 ——
+  它们由存储侧的 Python dict 序列化，留到 V2-13 的本体一起切换。
+
 ### Changed
 
 - **指标注册表搬进 Mojo（`nova.observability.registry`）**：`metrics_counter` / `metrics_inc` /
