@@ -13,6 +13,7 @@ through the in-process TestClient:
 from std.python import Python
 
 from json import loads
+from json.value import Value
 
 from nova.app import Nova
 from nova.a2a import A2AAgent
@@ -24,6 +25,52 @@ def assert_true(condition: Bool, msg: String = "") raises:
     if not condition:
         var detail = msg if msg != "" else "assertion failed"
         raise Error(detail)
+
+
+def _has_key(obj: Value, key: String) raises -> Bool:
+    """True if the JSON object *obj* advertises *key*."""
+    if not obj.is_object():
+        return False
+    var keys = obj.object_keys()
+    for i in range(len(keys)):
+        if keys[i] == key:
+            return True
+    return False
+
+
+def _frames_are_single_line_json(stream_body: String) raises -> Int:
+    """Parse every ``data:`` line as its own JSON document.
+
+    Returns how many frames parsed. The SSE frames are built as
+    ``json.Value``, so their printed form is this implementation's
+    responsibility rather than the Python serializer's. Two failures hide
+    from substring assertions: a frame that is not valid JSON at all, and
+    a frame whose printed form spans lines — SSE framing would then split
+    one event into several malformed ones and every consumer breaks.
+    """
+    var spans = stream_body.split("\n")
+    var lines = List[String]()
+    for i in range(len(spans)):
+        lines.append(String(spans[i]))
+    var parsed = 0
+    for j in range(len(lines)):
+        var line = lines[j]
+        if line == "":
+            continue
+        assert_true(
+            line.startswith("data: "),
+            "every non-blank SSE line is a frame: " + line,
+        )
+        var frame = loads(String(line[byte=6:]).copy())
+        assert_true(frame.is_object(), "frame is a JSON object: " + line)
+        assert_true(_has_key(frame, "type"), "frame carries a type: " + line)
+        if String(frame["type"].string_value()) == "task:artifact":
+            assert_true(
+                _has_key(frame, "artifact"),
+                "artifact frame carries its payload: " + line,
+            )
+        parsed += 1
+    return parsed
 
 
 def main() raises:
@@ -69,12 +116,17 @@ def main() raises:
         "/a2a/tasks", body=_str_to_bytes('{"message": "hello"}')
     )
     var create_body = body_text(r_create)
+    # Assert on the parsed document rather than on its printed form: this
+    # reply is built as a json.Value, so it serializes compactly
+    # (``{"task_id":"x"}``) where a Python dict used ``", "`` spacing. Same
+    # JSON, different whitespace — and whitespace was never the contract.
+    var create_v = loads(create_body)
     assert_true(
-        create_body.find('"status": "completed"') >= 0,
+        String(create_v["status"].string_value()) == "completed",
         "create completes synchronously: " + create_body,
     )
-    var create_v = loads(create_body)
     var task_id = String(create_v["task_id"].string_value())
+    assert_true(task_id.find("task-") == 0, "task id prefix: " + task_id)
 
     # 3. get task
     var r_task = client.get("/a2a/tasks/" + task_id)
@@ -117,6 +169,10 @@ def main() raises:
     assert_true(
         stream_body.find("task:completed") >= 0,
         "completed event: " + stream_body,
+    )
+    assert_true(
+        _frames_are_single_line_json(stream_body) >= 4,
+        "each lifecycle frame is its own JSON document: " + stream_body,
     )
 
     # 6. unknown task -> 404
