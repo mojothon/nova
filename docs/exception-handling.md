@@ -96,6 +96,11 @@ app.add_middleware(problems.install())   # 在 CSRF 内侧，看不到它的 403
 这也说明为什么这件事留到 2.0：只要靠 opt-in 中间件，就永远管不到比它更外层的拒绝。
 要让所有路径统一，得改默认值本身，见 `docs/plans/roadmap-v2.md` 的 V2-01。
 
+还有一个更彻底的旁路：`mount_static(..., middleware=False)` 让该挂载的响应绕开整条链
+（见其 docstring 的 hot mount），此时连 problem 也收不到 —— 它的 404 依旧没有 body。
+这条本身是设计如此，但它说明了一件更关键的事：**管道是可以被绕过去的**。
+所以统一错误形状的真解在「生产端」（默认值本身），不在「管道端」（再多一层中间件）。
+
 想自己产出 problem 文档（而不是事后重写）：
 
 ```mojo
