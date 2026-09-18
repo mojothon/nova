@@ -6,6 +6,9 @@ Covers:
     - Pool exhaustion (max_size < demand)
     - Pool close / double-close safety
     - PooledSession as full CRUD interface
+    - Returned connections come back clean
+    - max_size is reachable from min_size
+    - begin() holds the connection it starts the transaction on
 """
 
 from std.python import Python, PythonObject
@@ -14,6 +17,7 @@ from std.collections import List
 from nova.orm.pool import ConnectionPool
 from nova.orm.pool_session import PooledSession
 from nova.orm.model import NovaModel
+from nova.testing.check import check
 
 
 # ── Test model ───────────────────────────────────────────────────────
@@ -242,6 +246,131 @@ def test_pool_unsupported_scheme() raises:
     print("[PASS] pool_unsupported_scheme")
 
 
+def test_pool_release_returns_clean_connection() raises:
+    """A connection returned mid-transaction must not carry it over.
+
+    The transaction belongs to the work that opened it. Riding along
+    into the pool hands the next borrower somebody else's uncommitted
+    writes and their row locks — which is how this shows up once more
+    than one worker is using the pool.
+    """
+    var db = "/tmp/nova_test_pool_dirty.db"
+    var os_mod = Python.import_module("os")
+    try:
+        _ = os_mod.remove(db)
+    except:
+        pass
+
+    var pool = ConnectionPool.connect(
+        "sqlite:///" + db, min_size=1, max_size=2, timeout=1.0,
+    )
+    var in_tx = Python.evaluate("lambda c: 1 if c.in_transaction else 0")
+
+    var c1 = pool.acquire()
+    _ = c1.execute("CREATE TABLE t (x INTEGER)")
+    _ = c1.execute("BEGIN")
+    _ = c1.execute("INSERT INTO t VALUES (1)")
+    check(
+        Int(py=in_tx(c1)) == 1,
+        "control: the connection really is inside an open transaction",
+    )
+    pool.release(c1)
+
+    var c2 = pool.acquire()
+    check(
+        Int(py=in_tx(c2)) == 0,
+        "a connection released mid-transaction comes back with no "
+        "transaction left on it",
+    )
+    var seen = c2.execute("SELECT COUNT(*) FROM t").fetchall()
+    check(
+        Int(py=seen[0][0]) == 0,
+        "…and its uncommitted row does not follow it to the next borrower",
+    )
+    pool.release(c2)
+    pool.close()
+
+    try:
+        _ = os_mod.remove(db)
+    except:
+        pass
+    print("[PASS] pool_release_returns_clean_connection")
+
+
+def test_pool_grows_past_min_size() raises:
+    """The max_size ceiling is one the pool can actually reach.
+
+    Seeding min_size connections and then never calling the factory
+    again made the real concurrency min_size: request number
+    min_size+1 sat on the queue until it timed out, instead of getting
+    a connection of its own.
+    """
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3, timeout=1.0,
+    )
+    var distinct = Python.evaluate("lambda *cs: len({id(x) for x in cs})")
+
+    var a = pool.acquire()
+    var b = pool.acquire()
+    var c = pool.acquire()
+    check(
+        Int(py=distinct(a, b, c)) == 3,
+        "a pool seeded with one connection opens more on demand",
+    )
+
+    var blocked = False
+    try:
+        var d = pool.acquire()
+        _ = d
+    except:
+        blocked = True
+    check(
+        blocked,
+        "…but max_size is still the ceiling, not a number to grow past",
+    )
+
+    pool.release(a)
+    pool.release(b)
+    pool.release(c)
+    pool.close()
+    print("[PASS] pool_grows_past_min_size")
+
+
+def test_pooled_session_transaction_holds_its_connection() raises:
+    """The connection begin() starts on stays held until it is finished.
+
+    Returning it straight away meant commit() could land on a
+    different connection than the one BEGIN ran on, and that the open
+    transaction went back into the pool for the next borrower to find.
+    """
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=1, timeout=1.0,
+    )
+    var sess = PooledSession.from_pool(pool)
+
+    check(not sess.in_transaction(), "control: no transaction before begin")
+    sess.begin()
+    check(sess.in_transaction(), "begin() reports an open transaction")
+
+    var exhausted = False
+    try:
+        var x = pool.acquire()
+        _ = x
+    except:
+        exhausted = True
+    check(
+        exhausted,
+        "…and holds the connection: a pool of one has nothing left to lend",
+    )
+
+    sess.rollback()
+    check(not sess.in_transaction(), "rollback() closes the transaction")
+    var y = pool.acquire()
+    pool.release(y)
+    sess.close()
+    print("[PASS] pooled_session_transaction_holds_its_connection")
+
+
 # ── Runner ───────────────────────────────────────────────────────────
 
 
@@ -254,4 +383,7 @@ def main() raises:
     test_pool_reuse_connections()
     test_pool_sqlite_file_backed()
     test_pool_unsupported_scheme()
+    test_pool_release_returns_clean_connection()
+    test_pool_grows_past_min_size()
+    test_pooled_session_transaction_holds_its_connection()
     print("\n=== Connection Pool: ALL TESTS PASSED ===")
