@@ -44,7 +44,7 @@ var users = Query[User]().with_engine(engine).filter_eq("active", "1").all()
 from nova.orm.pool import ConnectionPool
 from nova.orm.pool_session import PooledSession
 
-var pool = ConnectionPool("sqlite:///app.db", max_size=10)
+var pool = ConnectionPool.connect("sqlite:///app.db", min_size=2, max_size=10)
 var session = PooledSession(pool)
 
 # 每次 find_all 自动获取/释放连接
@@ -56,16 +56,36 @@ var active = session.query[User]() \
     .all()
 ```
 
+## 事务
+
+`begin()` 借到连接后**一直持有**，直到 `commit()` 或 `rollback()`：事务
+和它打开的写入落在同一个连接上。
+
+```mojo
+session.begin()
+# ... 写入 ...
+session.commit()      # 或 session.rollback()
+```
+
+此前 `BEGIN` 之后连接立刻归还，`commit()` 因此可能提交到另一个连接上——
+事务既不成其事务，还把开着的事务丢回池里给下一个借用者。
+
+`in_transaction()` 看当前有没有开着的事务；事务开着时再 `begin()` 会报错，
+而不是把前一个连接丢在池外。`close()` 会把没结束的事务回滚掉再关池。
+
+注意：事务期间的 CRUD 仍然各自借自己的连接，所以跨多条语句的原子性只覆盖
+`begin()` 持有的那一个连接——整块要落在一个连接上时用 `Session` + `Engine`。
+
 ## 连接池
 
 ```mojo
 from nova.orm.pool import ConnectionPool
 
 # SQLite 连接池
-var pool = ConnectionPool("sqlite:///app.db", max_size=5)
+var pool = ConnectionPool.connect("sqlite:///app.db", min_size=2, max_size=5)
 
 # PostgreSQL 连接池
-var pool = ConnectionPool("postgresql://user:pass@localhost:5432/db", max_size=20)
+var pool = ConnectionPool.connect("postgresql://user:pass@localhost:5432/db", min_size=2, max_size=20)
 
 # 获取连接
 var conn = pool.acquire()

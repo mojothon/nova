@@ -108,12 +108,14 @@ var engine = Engine(driver^)
 ```mojo
 from nova.orm.pool import ConnectionPool
 
-# SQLite 连接池
-var pool = ConnectionPool("sqlite:///app.db", max_size=5)
+# SQLite 连接池 —— 先开 min_size 个，忙时按需增长到 max_size
+var pool = ConnectionPool.connect(
+    "sqlite:///app.db", min_size=2, max_size=5,
+)
 
 var conn = pool.acquire()
 # ... 使用连接 ...
-pool.release(conn)
+pool.release(conn)   # 还开着事务的话，先回滚再回到池里
 
 # 通过池化会话
 from nova.orm.pool_session import PooledSession
@@ -122,6 +124,16 @@ var session = PooledSession(pool)
 var users = session.find_all(User)
 # 连接自动获取和释放
 ```
+
+建池走 `ConnectionPool.connect()`——`ConnectionPool(...)` 是内部构造，
+参数是已经建好的池对象，不是 URL。
+
+两条语义值得先知道：
+
+- 池从 `min_size` 个连接起步；都借出去时按需新建，直到 `max_size`。
+  到顶之后 `acquire()` 才开始等，等 `timeout` 秒仍等不到就抛错。
+- 归还前连接会被清理：还开着事务的先回滚。所以借到的连接总是干净的，
+  不会带着上一个借用者没提交的写入和它的行锁。
 
 ## 异步 ORM（AsyncEngine）
 
