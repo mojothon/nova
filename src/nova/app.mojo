@@ -699,11 +699,20 @@ struct Nova(Movable):
         http3: Bool = False,
         http3_port: Int = 0,
         graceful_shutdown_ms: Int = 0,
+        ssl_handshake_timeout_ms: Int = 5_000,
+        ssl_io_timeout_ms: Int = 10_000,
     ) raises:
         """Start the HTTP server and block until shutdown.
 
         Pass ``ssl_certfile`` + ``ssl_keyfile`` (PEM paths) to serve
         HTTPS instead of plain HTTP. Both must be provided together.
+        The HTTPS loop serves one connection at a time, so two deadlines
+        keep a single slow client from stalling everyone else:
+        ``ssl_handshake_timeout_ms`` bounds how long a peer that has
+        completed the TCP handshake may stay silent before it is dropped
+        (it never reaches the TLS handshake), and ``ssl_io_timeout_ms``
+        bounds request reads, response writes and the keep-alive wait.
+        Pass ``0`` for either to disable it.
 
         Set ``http3=True`` to additionally listen for HTTP/3 (QUIC) on
         the same host. QUIC mandates TLS, so ``ssl_certfile`` +
@@ -778,7 +787,13 @@ struct Nova(Movable):
                 )
             _serve_tls(
                 SharedNovaHandler(shared.copy()),
-                host, port, ssl_certfile, ssl_keyfile, reuse_port,
+                host,
+                port,
+                ssl_certfile,
+                ssl_keyfile,
+                reuse_port,
+                ssl_handshake_timeout_ms,
+                ssl_io_timeout_ms,
             )
         elif graceful_shutdown_ms > 0:
             # Serve on the main thread (the proven synchronous path);
@@ -877,9 +892,20 @@ def _serve_tls(
     cert_file: String,
     key_file: String,
     reuse_port: Bool = False,
+    handshake_timeout_ms: Int = 5_000,
+    io_timeout_ms: Int = 10_000,
 ) raises:
     """Free-function bridge: HTTPS serve loop via :func:`serve_tls`."""
-    serve_tls(handler^, host, port, cert_file, key_file, reuse_port)
+    serve_tls(
+        handler^,
+        host,
+        port,
+        cert_file,
+        key_file,
+        reuse_port,
+        handshake_timeout_ms,
+        io_timeout_ms,
+    )
 
 
 # ── OpenAPI docs serving (auto-mount handlers) ────────────────────

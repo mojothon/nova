@@ -29,7 +29,11 @@ Connection lifecycle: HTTP/1.1 keep-alive with ``Connection: close``
 honoured; HTTP/2 exits on EOF, a peer GOAWAY, or a protocol error.
 The *blocking* TLS handshake (``TlsAcceptor.handshake_fd``, monotonic-
 clock deadline) means Flare's reactor-side ``STATE_TLS_HANDSHAKE``
-state machine is not required here.
+state machine is not required here. That deadline is Flare's own and is
+not configurable from Nova, so the loop waits for the peer's first byte
+(``_await_client_hello``) *before* handing the socket to the handshake —
+a connection that never speaks is then dropped on our clock instead of
+Flare's.
 """
 
 from flare.net import SocketAddr
@@ -44,6 +48,8 @@ from flare.http.cancel import Cancel
 from flare.http2 import Http2Connection, Http2Config
 
 from std.collections import List
+from std.ffi import c_int, c_size_t, c_uint, external_call
+from std.memory import Pointer, stack_allocation
 
 from flare.http.wire import HeaderMap
 
@@ -62,6 +68,98 @@ comptime _MAX_HEADER_BYTES: Int = 8 * 1024
 """Header-section cap before ``_parse_http_request_bytes`` enforces
 its own ``max_header_size`` (8192) — we reject early while buffering."""
 
+# ── Socket deadlines ───────────────────────────────────────────────────────
+#
+# ``serve_tls`` is one serial loop: a connection parked in a blocking call
+# starves every other client. A peer that completed the TCP handshake and
+# then sent nothing used to park the loop forever inside ``handshake_fd``,
+# taking the whole HTTPS listener down — verified 2026-09-18, one silent
+# connection was enough to time out every later client.
+#
+# Arming SO_RCVTIMEO/SO_SNDTIMEO on the accepted fd bounds the handshake,
+# the request reads and the response writes in one move. Nothing downstream
+# had to change: the existing except-arms already drop a connection whose
+# handshake or I/O fails.
+
+comptime _SOL_SOCKET: c_int = 1
+comptime _SO_RCVTIMEO: c_int = 20
+comptime _SO_SNDTIMEO: c_int = 21
+comptime _SIZEOF_TIMEVAL: Int = 16
+comptime _SIZEOF_POLLFD: Int = 8
+comptime _POLLIN: Int = 0x001
+comptime _POLL_ERR_HUP_NVAL: Int = 0x008 | 0x010 | 0x020
+
+
+def _arm_fd_deadlines(fd: Int, timeout_ms: Int):
+    """Bound every blocking read/write on *fd* to *timeout_ms*.
+
+    ``timeout_ms <= 0`` leaves the socket blocking forever, which is how
+    the loop behaved before these deadlines existed.
+    """
+    if timeout_ms <= 0:
+        return
+    var sec = Int64(timeout_ms // 1000)
+    var usec = Int64((timeout_ms % 1000) * 1000)
+    # struct timeval { time_t tv_sec; suseconds_t tv_usec; } — 2 × int64, LE.
+    var buf = stack_allocation[_SIZEOF_TIMEVAL, UInt8]()
+    for i in range(8):
+        (buf.unsafe_offset(i)).unsafe_write(
+            copy=UInt8(Int((sec >> Int64(8 * i)) & 0xFF))
+        )
+    for i in range(8):
+        (buf.unsafe_offset(8 + i)).unsafe_write(
+            copy=UInt8(Int((usec >> Int64(8 * i)) & 0xFF))
+        )
+    var raw = buf.unsafe_bitcast[NoneType]()
+    _ = external_call["setsockopt", c_int](
+        c_int(fd), _SOL_SOCKET, _SO_RCVTIMEO, raw, c_uint(_SIZEOF_TIMEVAL)
+    )
+    _ = external_call["setsockopt", c_int](
+        c_int(fd), _SOL_SOCKET, _SO_SNDTIMEO, raw, c_uint(_SIZEOF_TIMEVAL)
+    )
+
+
+def _await_client_hello(fd: Int, timeout_ms: Int) -> Bool:
+    """Block until the peer sends its first byte, or *timeout_ms* elapses.
+
+    A TLS client always speaks first (ClientHello), so a socket with
+    nothing to read is not a TLS client yet. Waiting here rather than
+    inside ``handshake_fd`` is what makes the handshake window ours:
+    Flare's handshake has its own fixed deadline we cannot configure, and
+    a silent peer used to burn all of it before being dropped.
+
+    Returns False when the peer stayed silent (or the socket errored),
+    meaning the caller should drop the connection without handshaking.
+    """
+    if timeout_ms <= 0:
+        return True
+    # struct pollfd { int fd; short events; short revents; } — 8 bytes, LE.
+    var pfd = stack_allocation[_SIZEOF_POLLFD, UInt8]()
+    for i in range(_SIZEOF_POLLFD):
+        (pfd.unsafe_offset(i)).unsafe_write(copy=UInt8(0))
+    for i in range(4):
+        (pfd.unsafe_offset(i)).unsafe_write(
+            copy=UInt8(Int((Int64(fd) >> Int64(8 * i)) & 0xFF))
+        )
+    # events = POLLIN
+    (pfd.unsafe_offset(4)).unsafe_write(copy=UInt8(_POLLIN & 0xFF))
+    (pfd.unsafe_offset(5)).unsafe_write(copy=UInt8((_POLLIN >> 8) & 0xFF))
+
+    var n = external_call["poll", c_int](
+        pfd.unsafe_bitcast[NoneType](), c_size_t(1), c_int(timeout_ms)
+    )
+    if Int(n) <= 0:
+        return False  # timed out (0) or poll failed (-1)
+
+    # revents sits at offset 6. POLLERR/POLLHUP/POLLNVAL mean the peer is
+    # gone or the socket is unusable — never a handshake candidate.
+    var lo = Int((pfd.unsafe_offset(6)).unsafe_load())
+    var hi = Int((pfd.unsafe_offset(7)).unsafe_load())
+    var revents = lo | (hi << 8)
+    if (revents & _POLL_ERR_HUP_NVAL) != 0:
+        return False
+    return (revents & _POLLIN) != 0
+
 
 # ── Serve loop ─────────────────────────────────────────────────────────────
 
@@ -75,6 +173,8 @@ def serve_tls[
     cert_file: String,
     key_file: String,
     reuse_port: Bool = False,
+    handshake_timeout_ms: Int = 5_000,
+    io_timeout_ms: Int = 10_000,
 ) raises:
     """Serve ``handler`` over HTTPS on ``host:port``, blocking.
 
@@ -85,6 +185,27 @@ def serve_tls[
         cert_file: PEM certificate chain path (leaf first).
         key_file: PEM private-key path.
         reuse_port: Set ``SO_REUSEPORT`` for multi-process scaling.
+        handshake_timeout_ms: Deadline for the TLS handshake, enforced as
+            ``SO_RCVTIMEO``/``SO_SNDTIMEO`` on the accepted socket. This is
+            the window a client gets to prove it speaks TLS; a peer that
+            connects and stays silent is dropped when it expires. ``0``
+            disables the deadline (the pre-1.x always-blocking behaviour).
+        io_timeout_ms: Same deadline re-armed once the handshake succeeds,
+            covering request reads, response writes and the keep-alive wait
+            for the next request. ``0`` disables it. The default matches
+            the deadline Flare already applies to its own reads (measured
+            at ~10s on 2026-09-18), so the steady-state path behaves as it
+            did before; lower it to shed slow clients sooner, raise it and
+            one slow client owns the loop for that much longer. Note this
+            value *replaces* Flare's read deadline rather than adding to
+            it — 30s here measurably made slow-client recovery worse.
+
+    Note:
+        The loop is serial by construction — one connection at a time — so
+        these two deadlines are what keep one slow or silent peer from
+        stalling every other client. Tune them together: a handshake window
+        much longer than the I/O window invites exactly the starvation the
+        deadlines exist to prevent.
 
     Raises:
         Error: On cert/key load failure or listener bind failure.
@@ -113,14 +234,29 @@ def serve_tls[
         except:
             continue
         var peer = stream.peer_addr()
+        var fd = stream.raw_fd()
+        # Bound the handshake first: this is the window a peer gets to
+        # prove it speaks TLS. Without it a client that completes the TCP
+        # handshake and then stays silent parks the entire loop here.
+        _arm_fd_deadlines(fd, handshake_timeout_ms)
+        # A TLS client speaks first. Make it prove that before committing
+        # to a handshake: a silent peer is dropped here after
+        # handshake_timeout_ms, instead of burning Flare's own longer —
+        # and unconfigurable — deadline inside handshake_fd.
+        if not _await_client_hello(fd, handshake_timeout_ms):
+            continue
         var ssl_addr: Int
         try:
-            var hk = acceptor.handshake_fd(stream.raw_fd())
+            var hk = acceptor.handshake_fd(fd)
             ssl_addr = hk[0]
         except:
-            # Handshake failure (bad client, timeout): drop the
-            # connection. ``stream`` is closed on drop.
+            # Handshake failure (bad client, no TLS, deadline expired):
+            # drop the connection. ``stream`` is closed on drop.
             continue
+        # Past the handshake, re-arm to the steady-state I/O bound. It is
+        # the same fd TlsStream wraps, so this covers request reads,
+        # response writes and the keep-alive wait in between.
+        _arm_fd_deadlines(fd, io_timeout_ms)
         var tls = TlsStream(
             stream^, acceptor.ctx_addr(), ssl_addr, owns_ctx=False
         )

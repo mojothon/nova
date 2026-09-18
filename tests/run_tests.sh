@@ -2242,6 +2242,9 @@ unit_run test_metrics_registry.mojo "metrics over a Mojo registry (frame count, 
 echo "--- 103. Known gaps pinned (static IMS axis, CSP in production, cookie Secure, JWT nbf, BRPOP) ---"
 unit_run test_known_gaps.mojo "known gaps pinned as executable facts (needs redis-server on 6399)" /tmp/nova_known_gaps.log
 
+echo "--- 104. TLS starvation windows (a silent peer must not stall the HTTPS loop) ---"
+unit_run test_tls_timeouts.mojo "TLS handshake/IO windows: silent peer dropped on our clock, socket deadline lands" /tmp/nova_tls_timeouts.log
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
