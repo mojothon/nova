@@ -33,7 +33,8 @@ def get_user(req: NovaRequest) raises -> Response:
 
 上面这个 `{"status": N, "detail": "..."}` 是 Nova 的默认形状，**1.0 之后不会改变**。想统一成
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) 的 `application/problem+json`，挂一个中间件即可——
-它会把**所有** 4xx/5xx 响应（含 handler 手写的 `{"error": ...}`）在出站前重写：
+它会把**流经自己这一层**的 4xx/5xx 响应（含 handler 手写的 `{"error": ...}`）在出站前重写。
+「流经」不是修辞——装错顺序就有改写不到的响应，见下方小节：
 
 ```mojo
 from nova.middlewares.problem import ProblemDetailsMiddleware
@@ -62,6 +63,38 @@ app.add_middleware(recovery.install())
   `Retry-After` / `WWW-Authenticate` / `Allow` / `Vary` 会被保留——丢了它们，429 就变成了没法行动的 429。
 - 原 body 若是 JSON，其 `detail` / `error` / `message` 会被**按 JSON 原样搬运**（不会二次转义）；
   422 的 `{"detail":[...]}` 会转成 `errors` 数组成员。
+
+### 安装顺序：为什么会改写不到
+
+中间件链按**注册顺序**从外往里执行，先 `add` 的在外层；改写发生在响应回到自己这一层时。
+因此只有在 problem **内侧**产生的错误才轮得到它出手，比它更外层的中间件直接返回的错误会绕过去：
+
+```mojo
+var problems = ProblemDetailsMiddleware()
+app.add_middleware(problems.install())   # ① 先装 => 最外层
+var recovery = RecoveryMiddleware()
+app.add_middleware(recovery.install())   # ② 内侧的 500 会被 ① 改写
+var csrf = CsrfMiddleware()
+app.add_middleware(csrf.install())       # ③ 内侧的 403 也会被 ① 改写
+```
+
+把 ③ 挪到 ① 之前，CSRF 就跑到外层了，它的 403 不再经过 problem：
+
+```mojo
+var csrf = CsrfMiddleware()
+app.add_middleware(csrf.install())       # 先装 => 最外层
+var problems = ProblemDetailsMiddleware()
+app.add_middleware(problems.install())   # 在 CSRF 内侧，看不到它的 403
+# => 403 原样发出：{"error":"CSRF token missing or invalid"}
+```
+
+实测（2026-09-18）：problem 位于最外层时，V2-01 点名的四类错误全部收敛为 problem+json ——
+404（路由不匹配）、422（校验）、500（handler 抛异常）、403（CSRF 拒绝），
+其中 422 的校验数组以 `errors` 扩展成员保留。**路由不匹配的 404 默认 body 是空的**，
+只有挂上中间件才会带上 `detail` / `instance`。
+
+这也说明为什么这件事留到 2.0：只要靠 opt-in 中间件，就永远管不到比它更外层的拒绝。
+要让所有路径统一，得改默认值本身，见 `docs/plans/roadmap-v2.md` 的 V2-01。
 
 想自己产出 problem 文档（而不是事后重写）：
 
