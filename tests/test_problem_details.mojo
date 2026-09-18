@@ -31,8 +31,10 @@ from nova.http.problem import (
 from nova.http.responses import text
 from nova.middlewares.problem import ProblemDetailsMiddleware
 from nova.middlewares.recovery import RecoveryMiddleware
+from nova.security.csrf import CsrfMiddleware
 from nova.testing import TestClient, body_text
 from nova.testing.check import check
+from nova.validation import Field, Schema
 
 
 # ── Document shape ───────────────────────────────────────────────
@@ -306,6 +308,112 @@ def case_instance_can_be_switched_off() raises:
     )
 
 
+def _fail_validation(req: NovaRequest) raises -> Response:
+    """A handler that validates its body the documented way -> 422."""
+    var s = Schema()
+    var name = Field.required()
+    s.field("name", name)
+    var result = s.validate(req.json())
+    if not result.is_ok():
+        return result.error_response()
+    return text("ok")
+
+
+def _json_body(raw: String) -> List[UInt8]:
+    var body = List[UInt8]()
+    for b in raw.as_bytes():
+        body.append(b)
+    return body^
+
+
+def _app_with_validation() raises -> Nova:
+    var app = Nova()
+    app.get("/ok", _ok)
+    app.post("/signup", _fail_validation)
+    var problems = ProblemDetailsMiddleware()
+    app.add_middleware(problems.install())
+    var recovery = RecoveryMiddleware()
+    app.add_middleware(recovery.install())
+    return app^
+
+
+def _app_with_rejection(problem_first: Bool) raises -> Nova:
+    """CSRF is the middleware Nova ships that rejects a request with 403.
+
+    Because the chain runs in registration order, whichever is added first
+    sits outside the other — and only the outside one sees what rushes back
+    in.
+    """
+    var app = Nova()
+    app.post("/form", _ok)
+    var problems = ProblemDetailsMiddleware()
+    var csrf = CsrfMiddleware()
+    if problem_first:
+        app.add_middleware(problems.install())
+        app.add_middleware(csrf.install())
+    else:
+        app.add_middleware(csrf.install())
+        app.add_middleware(problems.install())
+    return app^
+
+
+def case_middleware_rewrites_the_422() raises:
+    """Validation failures are the fourth class V2-01 names."""
+    var app = _app_with_validation()
+    var client = TestClient.from_app(app)
+    var resp = client.post("/signup", _json_body(String("{}")))
+    check(resp.status == 422, "status is preserved")
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "content type is problem+json",
+    )
+    var parsed = loads(body_text(resp))
+    check(
+        parsed["title"].string_value() == "Unprocessable Content",
+        "title comes from the status",
+    )
+    check(
+        parsed["errors"].is_array(),
+        "the validation array survives as an extension member",
+    )
+
+
+def case_rejections_are_rewritten_when_problem_is_outside() raises:
+    """Installed first, the rewriter sees what a rejecting middleware returns."""
+    var app = _app_with_rejection(True)
+    var client = TestClient.from_app(app)
+    var resp = client.post("/form")
+    check(resp.status == 403, "CSRF still rejects the request")
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "the rejection comes back as problem+json",
+    )
+    var parsed = loads(body_text(resp))
+    check(
+        parsed["detail"].string_value() == "CSRF token missing or invalid",
+        "the middleware's own message is carried into detail",
+    )
+
+
+def case_rejections_escape_when_problem_is_inside() raises:
+    """Installed after a rejecting middleware, the rewriter never runs.
+
+    This is why opting in does not close V2-01: a 403 produced by something
+    outside the rewriter cannot be rewritten, so the *default* shape has to
+    change to reach every path. If this starts reporting problem+json,
+    either the onion order changed or CSRF stopped rejecting — find out
+    which before touching the assertion.
+    """
+    var app = _app_with_rejection(False)
+    var client = TestClient.from_app(app)
+    var resp = client.post("/form")
+    check(resp.status == 403, "CSRF still rejects the request")
+    check(
+        body_text(resp) == '{"error":"CSRF token missing or invalid"}',
+        "installed inside, the rewriter never sees the escape",
+    )
+
+
 def case_default_shape_is_unchanged_without_it() raises:
     """The 1.0 promise: no middleware, no behaviour change.
 
@@ -369,6 +477,9 @@ def main() raises:
     case_middleware_is_idempotent()
     case_useful_headers_survive()
     case_instance_can_be_switched_off()
+    case_middleware_rewrites_the_422()
+    case_rejections_are_rewritten_when_problem_is_outside()
+    case_rejections_escape_when_problem_is_inside()
     case_default_shape_is_unchanged_without_it()
     case_control_characters_stay_valid_json()
     print("PASS: problem details")
