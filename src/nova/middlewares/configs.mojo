@@ -515,18 +515,27 @@ struct I18nConfig(Movable, Copyable):
 struct MetricsConfig(Movable, Copyable):
     """Request-path half of ``MetricsMiddleware``.
 
-    Only what the request reads: the path to keep out of self-collection. The
-    metric *entries* are accumulated state shared across the process and stay
-    where they are (see the note in ``metrics.mojo``).
+    ``exclude_path`` is configuration; ``reg`` is how the request reaches the
+    registry without going through Python.  Metrics are accumulated state
+    shared by the whole process, so there is one registry per process — but
+    the *address* of it is what travels here, threaded through the handler
+    instead of through ``sys`` the way the entries used to be.
+
+    Raw bytes because this file must not import nova
+    (see :attr:`SessionConfig.mem`): :mod:`nova.observability.registry`
+    reinterprets it, and empty means "no registry was installed".
     """
 
     var exclude_path: String
+    var reg: Optional[Pointer[UInt8, MutUntrackedOrigin]]
 
     def __init__(out self):
         self.exclude_path = "/metrics"
+        self.reg = Optional[Pointer[UInt8, MutUntrackedOrigin]]()
 
     def __init__(out self, exclude_path: String):
         self.exclude_path = exclude_path
+        self.reg = Optional[Pointer[UInt8, MutUntrackedOrigin]]()
 
 
 # ── Trace ───────────────────────────────────────────────────────────────────
