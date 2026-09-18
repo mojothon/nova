@@ -246,6 +246,8 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 11. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
 12. **未知方法打已存在路径回 404 而不是 405**：路由 trie 命中失败时不区分「路径不存在」与「方法不允许」，两者都落到 `dispatch()` 里那句 `not_found(...)`（`src/nova/routing/router.mojo`）；RFC 9110 要求后者回 `405` 并带 `Allow`。**这条此前连断言都没有**——既没进已知缺口清单，也没钉在测试里，是那份 2.0 清单里唯一「连现状都没钉住」的条目。 🟧 [V2-02](docs/plans/roadmap-v2.md)。
 
+13. **四条安全默认值默认不开**：会话 cookie 的 `Secure`、`Content-Security-Policy`、CSRF token 的常量时间比较、JWT 的 `nbf` 校验 —— **四条都能开，只是默认不开**：`SessionMiddleware(secure=True)`、`SecurityHeadersConfig.production(csp="default-src 'self'")`、`CsrfConfig.constant_time = True`、`jwt_verify(secret, token, verify_nbf=True)`。默认不开不是漏做：`secure=True` 会让纯 HTTP 的开发环境收不到会话 cookie（`localhost` 上表现为登录不上），CSP 会弄坏已经能跑的页面（内联脚本、CDN），另两条改的是「哪些 token 算有效」。四条都是默认值翻转，属冻结的行为面，因此攒到一起在 MAJOR 做，当前只提供开关。 🟧 [V2-15](docs/plans/roadmap-v2.md)。
+
 ### 🚫 不适合的场景
 
 - 需要 WSGI / ASGI 现成中间件生态——Nova 不兼容二者。

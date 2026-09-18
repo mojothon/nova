@@ -39,6 +39,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟦 待判定 | 只装 nova 就能 `pixi add nova` 跑起来 |
 | [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | 🟥 2.0 必做 | task 存在 Mojo 结构里，`get_task()` 不再是 dict |
 | [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | 🟥 2.0 必做 | resolver 的返回类型写进签名与文档 |
+| [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | 🟧 2.0 候选 | 四条默认翻转，缺口钉子变红 |
 
 状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0。
 
@@ -163,6 +164,23 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **这一条里可以提前的部分**：`errors` 数组的元素形状是固定的（`{message, path, extensions}`），它不依赖 resolver；`result` 信封本身也只有 `data` / `errors` 两个键。这两块在 1.x 就能脱离 Python dict（把 envelope 换成 Value 构造即可），留到 2.0 的只有 `data` 那一侧。
 - **2.0 要做什么**：给 resolver 签名一个显式契约（返回 `String` / `Value` / struct 三者之一，不再接受「任意 Python 对象」），`_filter_data()` 按 JSON 语义取字段，`data` 直接进 Value。
 - **完成判据**：resolver 的返回类型写在签名与文档上；默认路径不再需要 resolver 返回一个 dict 才能出正确结果。
+
+### V2-15 安全默认值的翻转
+
+🟧 **2.0 候选**（四个开关都已就位；要翻的是默认值，属行为）。
+
+这一组是同一件事的四份：会话 cookie 的 `Secure`、`Content-Security-Policy`、CSRF token 的常量时间比较、JWT 的 `nbf` 校验。四条今天**都能开**，只是默认不开；默认打开会改掉「什么都不配的应用」的行为，所以攒到一起等 MAJOR。
+
+- **`SessionMiddleware` 的 `secure` 默认 False**：`HttpOnly` 与 `SameSite=Lax` 都默认开，只有 `secure` 是例外（`src/nova/session/middleware.mojo`）。翻转后纯 HTTP 的开发环境不再下发会话 cookie —— 浏览器不回传，`localhost` 上表现为「登录不上」。
+- **安全头的 CSP 默认空**：`SecurityHeadersConfig.production()` 设 HSTS 但不碰 `content_security_policy`（默认 `""`，`src/nova/middlewares/configs.mojo`）。HSTS 能默认开是因为它不会弄坏已经能跑的页面，CSP 会 —— 一条稍微不对的策略就能让内联脚本与 CDN 资源整体失效。
+- **CSRF token 比较非常量时间**：`src/nova/security/csrf.mojo` 用 `cookie_token == header_token`，耗时取决于第一个不同字节的位置，能测响应时间的一方可以逐字节把 token 试出来。JWT 的**签名**比较已经是常量时间（逐字节 XOR 累加），只有这里不是。
+- **`jwt_verify` 不校验 `nbf`**：只校验 `exp`，所以一个「明天才生效」的 token 今天就被接受（`src/nova/security/jwt.mojo`）。
+
+- **为什么不是 1.x 的缺陷修复**：判定规则第 3 条（文档承诺了而实现没做到）不适用 —— 四条都没有承诺过。剩下的类别是「默认开关」，而本清单开头那张表把默认开关明确列为冻在 MAJOR 的行为。分开看每条都像可以直接改对的，合起来是「默认值翻转」这一类，因此一次 MAJOR 说清四条怎么迁，比四条 MINOR 各震一次便宜。
+- **已经做好的部分**：四个开关都是纯加法，旧调用点一句不改，默认值与改动前完全一致 —— `SessionMiddleware(secure=True)`、`SecurityHeadersConfig.production(csp=...)`、`CsrfConfig.constant_time`、`jwt_verify(..., verify_nbf=True)`（同 `jwt_verify_json`）。
+- **2.0 要做什么**：四条默认翻转，并给每条留退出开关 —— 今天这些开关的角色从「开启」变成「关闭」。
+- **完成判据**：默认应用下会话 cookie 带 `Secure`、`production()` 下发 CSP、CSRF 走常量时间比较、`jwt_verify` 拒绝未来的 `nbf`；`tests/test_known_gaps.mojo` 里对应的四条钉子变红（它们写着「修好了就删掉这条」）。
+- **现在怎么规避**：四个开关，见上。
 
 ---
 

@@ -150,6 +150,8 @@
 - **`nova.http.negotiation.ContentHash`**：把 FNV-1a/64 从 `content_etag` 里拆成可累加的哈希器，读文件时边读边折入，不必为了算校验器把整份表示留在内存里（`content_etag` 行为与取值完全不变）。
 
 - **LLM / A2A 出站调用改走 `nova.http.request()`**：`OpenAIProvider` / `AnthropicProvider` 新增 `retry` 参数，`A2AClient`、`OpenAICompatProvider` 与 `Agent` 新增 `max_retries`——**默认都是 0（不重试）**，`timeout_ms` 的语义也不变（仍是「一次调用的传输期限」），因此不传就是原行为。变化在内部：每次调用现造 `HttpClient`、每个请求手设一遍头的写法消失，重试与总预算由同一份策略驱动。
+- **四条安全默认值改为可开启（默认一个没动，判定见 `docs/plans/roadmap-v2.md` 的 V2-15）**：`SessionMiddleware(secure=True)` 是四条里唯一「开关本就存在」的；另外三个开关是新增的纯加法 —— `SecurityHeadersConfig.production(hsts_max_age_sec=…, csp=…)` 现在能一并下发 CSP（此前 `production()` 只设 HSTS，`content_security_policy` 默认为空），`CsrfConfig.constant_time` 让 CSRF 的 cookie/header token 比较走常量时间（此前是 `==`，耗时取决于第一个不同字节在哪个位置；JWT 的**签名**比较早已是常量时间，唯独这里不是），`jwt_verify` / `jwt_verify_json` 新增 `verify_nbf` 形参，只在要求时校验 `nbf`（此前只校验 `exp`，所以「明天才生效」的 token 今天就被接受）。四条默认值与改动前完全一致：它们都是默认值翻转，属冻结的行为面，翻默认要等 MAJOR —— 已在 2.0 清单里判为 🟧 V2-15，README 已知缺口同步列出（第 13 条）。
+
 
 ### Changed
 
@@ -293,6 +295,8 @@
 - **静态挂载的 `HEAD` 会连 body 一起发回**：RFC 9110 §9.3.2 要求 HEAD 与 GET 给出相同的头、但不带 payload；此前 `StaticFiles` 完全不知道请求方法，HEAD 与 GET 返回同一份字节——在 keep-alive 连接上，多出的 payload 会被客户端当成下一个响应的开头，整条连接就此错帧。`serve()` 新增 `method` 参数（默认 `"GET"`，旧调用点不受影响），`NovaAppHandler` 传入真实方法，`HEAD` 时只丢 body、保留 `ETag` / `Accept-Ranges` / `Content-Length` 等头。长度头也随之正确：`StaticFiles` 在丢掉 body 之后重新声明 `Content-Length`，并依赖 flare ≥ 0.2.0 build 3（无载荷的响应采用 handler 声明的长度，不再一律按 body 长度成帧），因此 HEAD 现在回的是 GET 本该声明的长度（此前是 `0`）。「keep-alive 上会错帧」这句当写作时只是推理，现已实测并写成探针（见 Tests 里的 3 例）。
 
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
+
+- **HTTPS 上「连上但什么都不发」的连接能让整个监听器停摆（P0）**：`serve_tls` 是单线程串行循环，而 `TlsAcceptor.handshake_fd` 一旦进入就由 flare 自己按约 10s 的 deadline 收场——实测：一条完成 TCP 握手后不发任何字节的连接，就让后续所有客户端的 TLS 握手全部超时，直到那条连接被关掉；健康检查探针、端口扫描、断网的半开连接都属于这一类。修法不是给握手加超时（加不了）：flare 以非阻塞方式驱动这个 socket，**`SO_RCVTIMEO` 对它无效**——实测 `setsockopt` 返回 0、`getsockopt` 读回 5s，握手仍旧按 flare 自己的约 10s 返回。真正的修法是**不再盲进握手**：新增 `_await_client_hello()`，accept 之后先用 `poll` 等客户端的第一个字节（TLS 客户端总是先开口），沉默的连接在 `handshake_timeout_ms` 内被丢弃，根本到不了 `handshake_fd`。同一处顺带给 fd 装上 `SO_RCVTIMEO` / `SO_SNDTIMEO`（`io_timeout_ms`）——这对握手无效，但对**握手之后**的请求读、响应写、keep-alive 等待有效（实测把 30s 装进去，慢客户端的恢复时间从约 10s 变成 30.3s，说明它覆盖而非叠加 flare 的读 deadline），因此默认值取 10s 与现状持平：**调小才是改善，调大会让一个慢客户端独占循环更久**，文档里已写明。两个窗口在 `serve_tls` 与 `Nova.run` 上都是带默认值的新形参（纯加法，旧调用点一句不改），传 `0` 表示禁用（回到修复前的行为）。之所以没有改成并发 accept：Python interop 从 Mojo pthread 调用在 Python 3.14 下崩溃（见上文 flare WS 条目中的实测），而 handler 路径上仍有 Python，把连接挪到工作线程等于把那条崩溃引进来。测试 `tests/test_tls_timeouts.mojo`（第 104 段）直接钉这两个 helper，不起服务、不依赖网络；实测半开连接的恢复时间从 9.8s 降到 4.7s，正常请求不受影响。
 
 ### Tests
 
