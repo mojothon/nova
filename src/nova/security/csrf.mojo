@@ -39,6 +39,32 @@ def _generate_token(n_bytes: Int) raises -> String:
     return random_hex(n_bytes)
 
 
+def _token_matches(a: String, b: String, constant_time: Bool) -> Bool:
+    """Whether *a* and *b* are the same token.
+
+    With ``constant_time`` every byte is folded into an accumulator and
+    the answer is read once at the end, so the time taken says nothing
+    about where the first difference was. Without it this is ``==``,
+    which can leak the token one byte at a time to anyone able to time
+    the response. The length check stays outside the loop on purpose:
+    length is not a secret, and comparing unequal lengths byte-wise is
+    meaningless.
+
+    The flag comes from ``CsrfConfig.constant_time`` and defaults to off,
+    keeping today's behaviour until 2.0 flips it.
+    """
+    if not constant_time:
+        return a == b
+    if a.byte_length() != b.byte_length():
+        return False
+    var pa = a.unsafe_ptr()
+    var pb = b.unsafe_ptr()
+    var diff = UInt8(0)
+    for i in range(a.byte_length()):
+        diff |= pa[unsafe_offset=i] ^ pb[unsafe_offset=i]
+    return diff == UInt8(0)
+
+
 # ── Helper: config → Python dict ───────────────────────────────────────
 
 
@@ -72,7 +98,9 @@ def _csrf_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     var cookie_token = req.cookie(cookie_name)
     var header_token = req.header(header_name)
 
-    if cookie_token != "" and cookie_token == header_token:
+    if cookie_token != "" and _token_matches(
+        cookie_token, header_token, config.constant_time
+    ):
         return pipeline.next(req^)
 
     # Static JSON body — no need for a serializer round-trip.

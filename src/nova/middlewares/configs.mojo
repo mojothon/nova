@@ -310,10 +310,18 @@ struct SecurityHeadersConfig(Movable, Copyable):
         return c^
 
     @staticmethod
-    def production(hsts_max_age_sec: Int = 31536000) -> Self:
-        """Production-grade config with HSTS."""
+    def production(hsts_max_age_sec: Int = 31536000, csp: String = "") -> Self:
+        """Production-grade config with HSTS, plus a CSP when asked for.
+
+        ``csp`` is empty unless you pass one. HSTS can be turned on for
+        everyone because it cannot break a page that already works over
+        HTTPS; a Content-Security-Policy can, so it stays opt-in here —
+        pass your policy to get the header. Flipping this default is
+        tracked in the 2.0 backlog.
+        """
         var c = Self()
         c.hsts_max_age = hsts_max_age_sec
+        c.content_security_policy = csp
         return c^
 
 
@@ -328,6 +336,14 @@ struct CsrfConfig(Movable, Copyable):
     var token_bytes: Int
     var safe_methods: List[String]
     var exempt_paths: List[String]
+    var constant_time: Bool
+    """Compare the cookie and header tokens in constant time.
+
+    Off by default, which is today's plain ``==``: the time it takes
+    depends on where the first differing byte is, so a caller who can
+    time the response can recover the token a byte at a time. Turning
+    this on closes that; *defaulting* it on is a 2.0 change.
+    """
 
     def __init__(out self):
         self.cookie_name = "csrf_token"
@@ -339,6 +355,7 @@ struct CsrfConfig(Movable, Copyable):
         self.safe_methods.append("OPTIONS")
         self.safe_methods.append("TRACE")
         self.exempt_paths = List[String]()
+        self.constant_time = False
 
 
 # ── Session ─────────────────────────────────────────────────────────────────

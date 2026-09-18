@@ -137,7 +137,9 @@ def jwt_create(
 # ── JWT verification ────────────────────────────────────────────────
 
 
-def jwt_verify(secret: String, token: String) raises -> PythonObject:
+def jwt_verify(
+    secret: String, token: String, verify_nbf: Bool = False
+) raises -> PythonObject:
     """Verify a HS256 JWT and return the claims dictionary.
 
     This is the Python-object flavour: the claims come back as a Python
@@ -147,6 +149,10 @@ def jwt_verify(secret: String, token: String) raises -> PythonObject:
     Args:
         secret: Shared secret key.
         token: Compact JWT string.
+        verify_nbf: Also enforce the ``nbf`` ("not before") claim — a
+            token whose ``nbf`` lies in the future is rejected instead of
+            accepted. Off by default because it changes which tokens are
+            accepted today; defaulting it on is a 2.0 change.
 
     Returns:
         A Python ``dict`` with keys ``sub``, ``role``, ``iat``,
@@ -161,14 +167,18 @@ def jwt_verify(secret: String, token: String) raises -> PythonObject:
     2. Recompute HMAC-SHA256 of ``header.payload``.
     3. Constant-time compare signature.
     4. Check ``exp`` claim against current time.
+    5. Check ``nbf`` claim against current time — only when
+       ``verify_nbf`` is set.
     """
-    var claims = _verified_claims(secret, token)
+    var claims = _verified_claims(secret, token, verify_nbf)
     # One Python call (the old path was four: import + loads + getitem +
     # int).  The dict is rebuilt from the already-parsed Value.
     return Python.import_module("json").loads(dumps(claims))
 
 
-def jwt_verify_json(secret: String, token: String) raises -> Value:
+def jwt_verify_json(
+    secret: String, token: String, verify_nbf: Bool = False
+) raises -> Value:
     """Verify a HS256 JWT and return the claims as a ``json.Value``.
 
     Same verification as :func:`jwt_verify` — three segments, HMAC-SHA256
@@ -180,14 +190,26 @@ def jwt_verify_json(secret: String, token: String) raises -> Value:
         var claims = jwt_verify_json(secret, token)
         var user = claims["sub"].string_value()
 
+    Args:
+        secret: Shared secret key.
+        token: Compact JWT string.
+        verify_nbf: Also enforce the ``nbf`` claim (see
+            :func:`jwt_verify`). Off by default.
+
     Raises:
-        Error: Token expired, signature invalid, or malformed.
+        Error: Token expired, signature invalid, or malformed, or (with
+            ``verify_nbf``) not yet valid.
     """
-    return _verified_claims(secret, token)
+    return _verified_claims(secret, token, verify_nbf)
 
 
-def _verified_claims(secret: String, token: String) raises -> Value:
-    """Verify signature and expiry; return the payload as a ``json.Value``."""
+def _verified_claims(
+    secret: String, token: String, verify_nbf: Bool = False
+) raises -> Value:
+    """Verify signature and expiry; return the payload as a ``json.Value``.
+
+    ``nbf`` is checked only when *verify_nbf* asks for it.
+    """
     # ── Split token into 3 segments ──────────────────────────────
     var dot1 = _find(token, ".", 0)
     var dot2 = _find(token, ".", dot1 + 1)
@@ -232,6 +254,13 @@ def _verified_claims(secret: String, token: String) raises -> Value:
     if _expiry_of(claims) < _now_unix():
         raise Error("jwt_verify: token expired")
 
+    # ── Check not-before (only when asked) ────────────────────────
+    # Absent ``nbf`` means "valid from the beginning", so only a present
+    # and future one is a rejection.
+    if verify_nbf and _has_claim(claims, "nbf"):
+        if _claim_epoch(claims, "nbf") > _now_unix():
+            raise Error("jwt_verify: token not yet valid (nbf in the future)")
+
     return claims^
 
 
@@ -272,17 +301,22 @@ def _epoch_seconds(text: String) raises -> Int:
     return -value if negative else value
 
 
-def _expiry_of(claims: Value) raises -> Int:
-    """The ``exp`` claim in epoch seconds.
+def _claim_epoch(claims: Value, key: String) raises -> Int:
+    """Numeric claim *key* in epoch seconds.
 
-    ``jwt_create`` writes it as a string; tokens from elsewhere may carry a
-    JSON number — both are accepted.
+    ``jwt_create`` writes numeric claims as strings; tokens from elsewhere
+    may carry a JSON number — both are accepted.
     """
-    if not _has_claim(claims, "exp"):
-        raise Error("jwt_verify: token has no 'exp' claim")
-    var v = claims["exp"]
+    var v = claims[key]
     var text = v.string_value() if v.is_string() else dumps(v)
     return _epoch_seconds(text)
+
+
+def _expiry_of(claims: Value) raises -> Int:
+    """The ``exp`` claim in epoch seconds."""
+    if not _has_claim(claims, "exp"):
+        raise Error("jwt_verify: token has no 'exp' claim")
+    return _claim_epoch(claims, "exp")
 
 
 # ── String helpers (inline — no allocations for common paths) ────────

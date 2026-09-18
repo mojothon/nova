@@ -30,7 +30,8 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import HeaderMap, Response
 from nova.http.static import StaticFiles
-from nova.middlewares.configs import SecurityHeadersConfig
+from nova.middlewares.configs import CsrfConfig, SecurityHeadersConfig
+from nova.security.csrf import _token_matches
 from nova.security.jwt import jwt_verify
 from nova.session.middleware import SameSite, SessionMiddleware
 from nova.tasks.broker import TaskBroker
@@ -89,10 +90,10 @@ def _mk_token(secret: String, exp_delta: Int, nbf_delta: Int) raises -> String:
     return String(mk(JWT_HELPER, secret, exp_delta, nbf_delta))
 
 
-def _verify_ok(secret: String, token: String) -> Bool:
+def _verify_ok(secret: String, token: String, verify_nbf: Bool = False) -> Bool:
     """True when ``jwt_verify`` accepts the token."""
     try:
-        var claims = jwt_verify(secret, token)
+        var claims = jwt_verify(secret, token, verify_nbf)
         _ = claims
         return True
     except:
@@ -301,6 +302,87 @@ def _gap_brpop_loses_message() raises:
     broker.close()
 
 
+# ── 6. the opt-in switches (V2-15) ──────────────────────────────────────
+
+
+def _gaps_have_opt_in_switches() raises:
+    """Every gap above is reachable today, through a switch.
+
+    The four defaults are frozen until MAJOR (roadmap V2-15), but none of
+    them is a dead end: each has an opt-in a caller can turn on right
+    now. These pins are what make "just add a switch" an answer instead
+    of a promise — if a switch stops working these go red while the gap
+    pins above stay green, which is exactly the split we want.
+    """
+    # CSP — production() takes one now.
+    var policy = "default-src 'self'; object-src 'none'"
+    var hardened = SecurityHeadersConfig.production(csp=policy)
+    check(
+        hardened.content_security_policy == policy,
+        "opt-in: SecurityHeadersConfig.production(csp=…) ships that CSP — "
+        "the gap is closable without patching nova",
+    )
+    check(
+        SecurityHeadersConfig.production().content_security_policy == "",
+        "control: passing nothing still ships no CSP — the switch did not "
+        "quietly turn itself on",
+    )
+
+    # Session cookie — secure=True is honoured.
+    check(
+        SessionMiddleware(secure=True).secure == True,
+        "opt-in: SessionMiddleware(secure=True) marks the cookie Secure — "
+        "the gap is closable without patching nova",
+    )
+    check(
+        SessionMiddleware().secure == False,
+        "control: the default is still False — the switch did not quietly "
+        "turn itself on",
+    )
+
+    # CSRF — constant-time comparison.
+    check(
+        CsrfConfig().constant_time == False,
+        "control: CsrfConfig.constant_time defaults off (today's `==`)",
+    )
+    check(
+        _token_matches("abc123", "abc123", True),
+        "opt-in: equal tokens still match under constant_time",
+    )
+    check(
+        not _token_matches("abc123", "abc124", True),
+        "opt-in: a differing token is rejected by the constant-time compare",
+    )
+    check(
+        not _token_matches("abc123", "abc1234", True),
+        "opt-in: a longer token is rejected — the length gate still holds "
+        "in constant-time mode",
+    )
+    check(
+        _token_matches("abc123", "abc123", False),
+        "control: with the flag off this is `==` — constant_time did not "
+        "become unconditional",
+    )
+
+    # JWT nbf — verify_nbf enforces it.
+    var not_yet = _mk_token(JWT_SECRET, 3600, 7200)
+    check(
+        not _verify_ok(JWT_SECRET, not_yet, True),
+        "opt-in: jwt_verify(..., verify_nbf=True) rejects a token whose nbf "
+        "is 2h in the future",
+    )
+    check(
+        _verify_ok(JWT_SECRET, not_yet, False),
+        "control: without the flag the same token is still accepted — "
+        "verify_nbf did not quietly turn itself on",
+    )
+    var started = _mk_token(JWT_SECRET, 3600, -7200)
+    check(
+        _verify_ok(JWT_SECRET, started, True),
+        "control: verify_nbf does not reject a token whose nbf has passed",
+    )
+
+
 # ── runner ────────────────────────────────────────────────────────────────
 
 
@@ -310,4 +392,9 @@ def main() raises:
     _gap_session_secure_off()
     _gap_jwt_nbf_unchecked()
     _gap_brpop_loses_message()
-    print("test_known_gaps: all pins hold — the five gaps are still as documented")
+    _gaps_have_opt_in_switches()
+    print(
+        "test_known_gaps: all pins hold — the five gaps are still as "
+        "documented, and each of the four frozen defaults has a switch "
+        "that closes it today"
+    )
