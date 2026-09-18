@@ -30,17 +30,26 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
     2. Delegates the SQL work via Python interop
     3. Releases the connection back to the pool
 
-    Transaction methods (``begin`` / ``commit`` / ``rollback``) are
-    forwarded directly to the acquired connection and must be called
-    while the same connection is held.
+    Transaction methods (``begin`` / ``commit`` / ``rollback``) share
+    one connection: ``begin`` borrows a connection and *keeps* it until
+    ``commit`` or ``rollback`` finishes the transaction, so the rows
+    written in between are the ones that get committed.
+
+    Without that, ``commit`` was free to land on a different connection
+    than the one ``BEGIN`` ran on, and the half-finished transaction went
+    back into the pool for the next borrower to trip over.
     """
 
     var _pool: ConnectionPool
     var _dialect: String
+    var _held: PythonObject  # connection kept open by begin()
+    var _holding: Bool
 
-    def __init__(out self, pool: ConnectionPool):
+    def __init__(out self, pool: ConnectionPool) raises:
         self._pool = pool.copy()
         self._dialect = pool.dialect()
+        self._held = Python.evaluate("None")
+        self._holding = False
 
     @staticmethod
     def from_pool(pool: ConnectionPool) raises -> PooledSession:
@@ -144,25 +153,59 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
     # ── Transaction control ────────────────────────────────────────
 
     def begin(mut self) raises:
-        """Start a new transaction.
+        """Start a new transaction and hold its connection.
 
-        Note: The transaction is tied to the current connection.
-        Subsequent CRUD operations may acquire a *different*
-        connection.  For multi‑operation transactions, consider
-        using a dedicated ``Session`` with ``Engine`` instead.
+        The borrowed connection stays with this session until
+        :meth:`commit` or :meth:`rollback`. Calling ``begin`` twice
+        without finishing the first one raises instead of stranding the
+        earlier connection outside the pool.
+
+        CRUD operations issued between ``begin`` and ``commit`` still
+        borrow their own connection from the pool, so a multi-statement
+        transaction is only atomic as far as this one connection goes —
+        use ``Session`` with ``Engine`` when you need the whole block on
+        one connection.
         """
+        if self._holding:
+            raise Error(
+                "PooledSession.begin: a transaction is already open — "
+                "commit or roll back before starting another"
+            )
         var conn = self._pool.acquire()
         _ = conn.execute("BEGIN")
-        self._pool.release(conn)
+        self._held = conn
+        self._holding = True
 
     def commit(mut self) raises:
-        """Commit the current transaction."""
+        """Commit the transaction opened by :meth:`begin`.
+
+        With no transaction open this commits a freshly borrowed
+        connection, which is what it always did.
+        """
+        if self._holding:
+            var conn = self._held
+            _ = conn.commit()
+            self._pool.release(conn)
+            self._held = Python.evaluate("None")
+            self._holding = False
+            return
         var conn = self._pool.acquire()
         _ = conn.commit()
         self._pool.release(conn)
 
     def rollback(mut self) raises:
-        """Roll back the current transaction."""
+        """Roll back the transaction opened by :meth:`begin`.
+
+        With no transaction open this rolls back a freshly borrowed
+        connection, which is what it always did.
+        """
+        if self._holding:
+            var conn = self._held
+            _ = conn.rollback()
+            self._pool.release(conn)
+            self._held = Python.evaluate("None")
+            self._holding = False
+            return
         var conn = self._pool.acquire()
         _ = conn.rollback()
         self._pool.release(conn)
@@ -178,7 +221,20 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
         (copyable) and delegates to :meth:`ConnectionPool.close` — close
         the pool once after every session is done.
         """
+        if self._holding:
+            try:
+                var conn = self._held
+                _ = conn.rollback()
+                self._pool.release(conn)
+                self._held = Python.evaluate("None")
+            except:
+                pass  # pool already gone; nothing left to hand back
+            self._holding = False
         self._pool.close()
+
+    def in_transaction(self) -> Bool:
+        """True while a transaction opened by :meth:`begin` is open."""
+        return self._holding
 
     def pool(self) -> ConnectionPool:
         """Expose the underlying pool (e.g. to close it explicitly)."""
