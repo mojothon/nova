@@ -19,7 +19,7 @@ from json import loads
 from nova.app import Nova
 from nova.core.exception import http_exception
 from nova.core.request import NovaRequest
-from nova.http import Response
+from nova.http import Response, StaticFiles
 from nova.http.problem import (
     PROBLEM_CONTENT_TYPE,
     ProblemDetail,
@@ -414,6 +414,50 @@ def case_rejections_escape_when_problem_is_inside() raises:
     )
 
 
+def _app_with_bypassing_mount() raises -> Nova:
+    """Two mounts of the same directory, differing only by the chain opt-out.
+
+    ``docs/`` is used as ``base_dir`` because it exists in a checkout and
+    never contains the filename asked for below — the fixture asks for a
+    miss on purpose, so no temp directory has to be created.
+    """
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("docs"))
+    app.mount_static("/hot", StaticFiles("docs"), False)
+    var problems = ProblemDetailsMiddleware()
+    app.add_middleware(problems.install())
+    return app^
+
+
+def case_bypassing_mount_escapes_the_rewriter() raises:
+    """A mount that opts out of the chain also opts out of the rewrite.
+
+    The two mounts are asked for the same missing file so the contrast is
+    live rather than documented: the default one comes back through the
+    chain and gets rewritten, the opted-out one returns straight to the
+    client. This is V2-01's strongest argument against solving the shape
+    problem in the pipeline — an opt-out exists, and the pipeline can be
+    dodged. Making the shape at the *source* cannot. If this pin turns
+    red because 2.0 unified the producing side, delete it.
+    """
+    var app = _app_with_bypassing_mount()
+    var client = TestClient.from_app(app)
+
+    var through = client.get("/static/no-such-asset-here.txt")
+    check(through.status == 404, "the file is still missing")
+    check(
+        String(through.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "a default mount travels back out through the chain",
+    )
+
+    var bypass = client.get("/hot/no-such-asset-here.txt")
+    check(bypass.status == 404, "the opted-out mount answers identically")
+    check(
+        body_text(bypass) == "",
+        "the opted-out mount keeps the empty default 404 body",
+    )
+
+
 def case_default_shape_is_unchanged_without_it() raises:
     """The 1.0 promise: no middleware, no behaviour change.
 
@@ -480,6 +524,7 @@ def main() raises:
     case_middleware_rewrites_the_422()
     case_rejections_are_rewritten_when_problem_is_outside()
     case_rejections_escape_when_problem_is_inside()
+    case_bypassing_mount_escapes_the_rewriter()
     case_default_shape_is_unchanged_without_it()
     case_control_characters_stay_valid_json()
     print("PASS: problem details")
