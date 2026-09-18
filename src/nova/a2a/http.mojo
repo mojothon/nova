@@ -15,7 +15,7 @@
 
 from std.python import Python, PythonObject
 from json.value import Value
-from json.prelude import loads
+from json.prelude import dumps, loads
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -157,10 +157,14 @@ def _a2a_handler_create(req: NovaRequest) raises -> Response:
     var tid = _a2a_new_task(tasks, message)
     var task = tasks[PythonObject(tid)]
     _a2a_complete(task, message)
-    var out = Python.dict()
-    _ = out.__setitem__("task_id", value=PythonObject(tid))
-    _ = out.__setitem__("status", value=PythonObject("completed"))
-    return _json_response(_a2a_dumps(out), 200)
+    # Wire-only: this reply is built from scratch every request and never
+    # doubles as storage, so it is a json.Value rather than a dict. See
+    # V2-13 in docs/plans/roadmap-v2.md — switching the container here
+    # changes no data any caller can see.
+    var out = loads("{}")
+    out.set("task_id", Value(tid))
+    out.set("status", Value("completed"))
+    return _json_response(dumps(out), 200)
 
 
 def _a2a_handler_task(req: NovaRequest) raises -> Response:
@@ -218,30 +222,36 @@ def _a2a_handler_stream(req: NovaRequest) raises -> Response:
     var is_none = Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(task)))
     if is_none != 0:
         return _json_response("{\"error\": \"task not found\"}", 404)
+    # Every frame below is wire-only: built from scratch for this request,
+    # handed to nobody, and read back by no one. They are json.Values, not
+    # dicts — see V2-13 in docs/plans/roadmap-v2.md. The artifact carried
+    # inside one frame is the exception: it lives in Python storage, so it
+    # arrives here by serialization. That boundary is V2-13's own work and
+    # stays until task storage itself stops being a Python dict.
     var buf = ""
-    var ev0 = Python.dict()
-    _ = ev0.__setitem__("type", value=PythonObject("task:created"))
-    _ = ev0.__setitem__("taskId", value=PythonObject(tid))
-    buf += "data: " + _a2a_dumps(ev0) + "\n\n"
+    var ev0 = loads("{}")
+    ev0.set("type", Value("task:created"))
+    ev0.set("taskId", Value(tid))
+    buf += "data: " + dumps(ev0) + "\n\n"
     var hist = task["history"]
     for i in range(Int(py=hist.__len__())):
         var hs = hist[i]
-        var ev2 = Python.dict()
-        _ = ev2.__setitem__("type", value=PythonObject("task:status"))
-        _ = ev2.__setitem__("taskId", value=PythonObject(tid))
-        _ = ev2.__setitem__("status", value=PythonObject(String(hs["status"])))
-        buf += "data: " + _a2a_dumps(ev2) + "\n\n"
+        var ev2 = loads("{}")
+        ev2.set("type", Value("task:status"))
+        ev2.set("taskId", Value(tid))
+        ev2.set("status", Value(String(hs["status"])))
+        buf += "data: " + dumps(ev2) + "\n\n"
     var arts = task["artifacts"]
     for j in range(Int(py=arts.__len__())):
-        var ev3 = Python.dict()
-        _ = ev3.__setitem__("type", value=PythonObject("task:artifact"))
-        _ = ev3.__setitem__("taskId", value=PythonObject(tid))
-        _ = ev3.__setitem__("artifact", value=arts[j])
-        buf += "data: " + _a2a_dumps(ev3) + "\n\n"
-    var ev4 = Python.dict()
-    _ = ev4.__setitem__("type", value=PythonObject("task:completed"))
-    _ = ev4.__setitem__("taskId", value=PythonObject(tid))
-    buf += "data: " + _a2a_dumps(ev4) + "\n\n"
+        var ev3 = loads("{}")
+        ev3.set("type", Value("task:artifact"))
+        ev3.set("taskId", Value(tid))
+        ev3.set("artifact", loads(_a2a_dumps(arts[j])))
+        buf += "data: " + dumps(ev3) + "\n\n"
+    var ev4 = loads("{}")
+    ev4.set("type", Value("task:completed"))
+    ev4.set("taskId", Value(tid))
+    buf += "data: " + dumps(ev4) + "\n\n"
     var resp = _text_response(buf, 200)
     resp.headers.set("Content-Type", "text/event-stream; charset=utf-8")
     return resp^
