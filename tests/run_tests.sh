@@ -2239,6 +2239,9 @@ echo ""
 echo "--- 102. Metrics over a Mojo registry (no Python on the request path) ---"
 unit_run test_metrics_registry.mojo "metrics over a Mojo registry (frame count, shared process cell, bucket text)" /tmp/nova_metrics_registry.log
 
+echo "--- 103. Known gaps pinned (static IMS axis, CSP in production, cookie Secure, JWT nbf, BRPOP) ---"
+unit_run test_known_gaps.mojo "known gaps pinned as executable facts (needs redis-server on 6399)" /tmp/nova_known_gaps.log
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
