@@ -31,6 +31,12 @@
 
 from std.python import Python, PythonObject
 
+# Borrow / return for the SQLite pool, injected once instead of being
+# recompiled from source on every acquire(). The queue alone cannot grow,
+# so this is where max_size is honoured; and a connection still inside a
+# transaction is rolled back here, before it can be handed to somebody else.
+comptime _SQLITE_POOL_HELPERS = "def acquire_fn(d):\n    q = d['queue']\n    t = d['timeout']\n    if q.qsize() > 0:\n        if t and t > 0:\n            return q.get(block=True, timeout=t)\n        return q.get(block=True)\n    if d['created'] < d['max_size']:\n        d['created'] = d['created'] + 1\n        c = d['factory'](d['db_path'])\n        c.execute('PRAGMA journal_mode=WAL')\n        c.execute('PRAGMA foreign_keys=ON')\n        return c\n    if t and t > 0:\n        return q.get(block=True, timeout=t)\n    return q.get(block=True)\n\ndef release_fn(d, c):\n    if c.in_transaction:\n        c.rollback()\n    d['queue'].put(c, block=False)\n"
+
 
 struct ConnectionPool(Copyable, ImplicitlyCopyable):
     """Thread-safe database connection pool via Python interop.
@@ -73,11 +79,13 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
 
         Args:
             url: Database URL (same format as driver ``connect()``).
-            min_size: Minimum idle connections (SQLite: ignored —
-                      connections are created lazily).
-            max_size: Maximum total connections.
+            min_size: Connections opened up front; the SQLite pool
+                      starts with this many.
+            max_size: Maximum total connections. The SQLite pool grows
+                      from *min_size* towards this on demand instead of
+                      stalling once every initial connection is out.
             timeout: Connection acquisition timeout in seconds
-                     (SQLite only — blocks forever if 0).
+                     (SQLite only — 0 or negative blocks forever).
 
         Returns:
             A ready-to-use ``ConnectionPool``.
@@ -152,6 +160,14 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         _ = store(pool_info, "timeout", PythonObject(timeout))
         _ = store(pool_info, "max_size", PythonObject(max_size))
         _ = store(pool_info, "dialect", PythonObject("sqlite"))
+        _ = store(pool_info, "created", PythonObject(min_size))
+
+        var injector = Python.evaluate(
+            "lambda src: (lambda g: (exec(src, g), g)[1])({})"
+        )
+        var helpers = injector(_SQLITE_POOL_HELPERS)
+        _ = store(pool_info, "acquire_fn", helpers["acquire_fn"])
+        _ = store(pool_info, "release_fn", helpers["release_fn"])
 
         return ConnectionPool(pool_info, "sqlite", url)
 
@@ -216,13 +232,14 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         )
 
     def _acquire_sqlite(self) raises -> PythonObject:
-        """Acquire from the SQLite queue‑based pool."""
-        var getter = Python.evaluate(
-            "lambda d: d['queue'].get("
-            "block=True, timeout=d['timeout']"
-            ")"
-        )
-        return getter(self._pool)
+        """Acquire from the SQLite queue‑based pool.
+
+        Hands back an idle connection when there is one; otherwise opens
+        a new one with the factory, up to ``max_size``. Only once that
+        many exist does this block on the queue the way it always did.
+        """
+        var acquire_fn = self._pool["acquire_fn"]
+        return acquire_fn(self._pool)
 
     def _acquire_postgres(self) raises -> PythonObject:
         """Acquire from the psycopg2 pool."""
@@ -253,14 +270,24 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
             )
 
     def _release_sqlite(self, conn: PythonObject) raises:
-        """Return a connection to the SQLite queue."""
-        var putter = Python.evaluate(
-            "lambda d, c: d['queue'].put(c, block=False)"
-        )
-        _ = putter(self._pool, conn)
+        """Return a connection to the SQLite queue.
+
+        A connection still inside a transaction is rolled back first. The
+        transaction belongs to the work that opened it, not to whoever
+        borrows the connection next — returning it open hands the next
+        borrower somebody else's uncommitted writes and their row locks.
+        """
+        var release_fn = self._pool["release_fn"]
+        _ = release_fn(self._pool, conn)
 
     def _release_postgres(self, conn: PythonObject) raises:
-        """Return a connection to the psycopg2 pool."""
+        """Return a connection to the psycopg2 pool.
+
+        ``putconn`` does not roll back, so an abandoned transaction would
+        ride along into the next borrower's work and hold its locks. Same
+        rule as SQLite: the connection goes back clean.
+        """
+        _ = conn.rollback()
         _ = self._pool.putconn(conn, close=False)
 
     # ── Lifecycle ──────────────────────────────────────────────────
