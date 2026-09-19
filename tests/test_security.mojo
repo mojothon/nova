@@ -189,3 +189,10 @@ def main() raises:
         "\nResults: " + String(_py_str(PythonObject(passed))) + "/"
         + String(_py_str(PythonObject(total))) + " passed\n"
     ))
+
+    # Counted failures are worthless unless they reach the runner: every
+    # segment is judged by this process's exit status (run_tests.sh sets
+    # -o pipefail), so reporting "22/23" while exiting 0 keeps a red suite
+    # green. Raise instead of silently returning.
+    if failed > 0:
+        raise Error(String(failed) + "/" + String(total) + " tests failed")
