@@ -3,6 +3,7 @@
 # POST /graphql and answers GraphQL-over-HTTP requests.
 
 from std.python import Python, PythonObject
+from json.prelude import Value, loads
 from nova.graphql import GraphQLSchema, GraphQLHandler
 from nova.app import Nova
 from nova.http import Response
@@ -13,6 +14,42 @@ from nova.testing.client import TestClient, body_text
 def _assert_true(v: Bool, msg: String) raises:
     if not v:
         raise Error("FAIL: " + msg)
+
+
+def _has_key(v: Value, key: String) raises -> Bool:
+    var keys = v.object_keys()
+    for i in range(len(keys)):
+        if keys[i] == key:
+            return True
+    return False
+
+
+def _assert_error_envelope(body: String, expected: String) raises:
+    """The 400 envelope: ``{"errors": [{"message": expected}]}`` and no data.
+
+    Asserted against the parsed document rather than its printed form.
+    This envelope is built as a ``json.Value``, so how it serializes
+    (compact separators) is this side's business — whitespace was never
+    the contract. Its *shape* is the contract, so every level is checked.
+    The absent ``data`` key is what separates the wire-only envelope from
+    the execution result, whose ``data`` still comes from the resolver.
+    """
+    var root = loads(body.copy())
+    _assert_true(root.is_object(), "envelope is a JSON object: " + body)
+    _assert_true(_has_key(root, "errors"), "envelope carries errors: " + body)
+    _assert_true(
+        not _has_key(root, "data"),
+        "wire-only envelope carries no data: " + body,
+    )
+    var errors = root["errors"]
+    _assert_true(errors.is_array(), "errors is an array: " + body)
+    _assert_true(errors.array_count() == 1, "exactly one error: " + body)
+    var items = errors.array_items()
+    var first = items[0].copy()
+    _assert_true(first.is_object(), "error entry is an object: " + body)
+    _assert_true(_has_key(first, "message"), "error entry has a message: " + body)
+    var got = String(first["message"].string_value())
+    _assert_true(got == expected, "error message is " + expected + ": " + got)
 
 
 def _str_to_bytes(s: String) raises -> List[UInt8]:
@@ -148,7 +185,7 @@ def test_empty_body_400() raises:
     var resp = client.post("/graphql")
     _assert_true(resp.status == 400, "empty body returns 400")
     var body = body_text(resp)
-    _assert_true(body.find("Empty request body") != -1, "error message")
+    _assert_error_envelope(body, "Empty request body")
     print("[OK] test_empty_body_400 passed")
 
 
@@ -167,7 +204,7 @@ def test_bad_json_400() raises:
     )
     _assert_true(resp.status == 400, "bad JSON returns 400")
     var body = body_text(resp)
-    _assert_true(body.find("Invalid JSON body") != -1, "error message")
+    _assert_error_envelope(body, "Invalid JSON body")
     print("[OK] test_bad_json_400 passed")
 
 
@@ -186,7 +223,7 @@ def test_missing_query_400() raises:
     )
     _assert_true(resp.status == 400, "missing query returns 400")
     var body = body_text(resp)
-    _assert_true(body.find("Missing 'query' field") != -1, "error message")
+    _assert_error_envelope(body, "Missing 'query' field")
     print("[OK] test_missing_query_400 passed")
 
 
