@@ -10,6 +10,7 @@ Covers:
 
 from std.collections import List
 from std.python import Python, PythonObject
+from json.prelude import loads
 from nova.http import Response
 
 from nova.app import Nova
@@ -307,6 +308,45 @@ def test_health_ready_exception_is_unhealthy() raises:
     print("[PASS] health_ready_exception_is_unhealthy")
 
 
+def test_health_ready_detail_is_valid_json() raises:
+    """The readiness body stays JSON whatever a check reports.
+
+    Two sources of detail text are outside this framework's control: the
+    second element of a check's tuple, and "check raised: <exception
+    message>". Both routinely carry quotes, backslashes and newlines, so
+    the body is both parsed and compared character by character. Reading
+    it with a parser is the point — an unescaped quote used to produce
+    bytes no parser accepts.
+    """
+    var quote = String(Python.evaluate("lambda: chr(34)")())
+    var backslash = String(Python.evaluate("lambda: chr(92)")())
+    var newline = String(Python.evaluate("lambda: chr(10)")())
+
+    health_clear()
+    health_register(
+        "disk",
+        Python.evaluate("lambda: (True, 'q' + chr(34) + chr(92) + chr(10) + 'end')"),
+    )
+    var doc = loads(health_ready_json().copy())
+    var got = String(doc["checks"]["disk"]["detail"].string_value())
+    var want = "q" + quote + backslash + newline + "end"
+    assert_true(got == want, "detail survives the round trip byte for byte")
+
+    # Same through the exception path, where nova composes the text itself
+    # from a message it did not write.
+    health_clear()
+    health_register("db", Python.evaluate("lambda: int('x' + chr(34))"))
+    var raised = loads(health_ready_json().copy())
+    assert_true(
+        String(raised["status"].string_value()) == "unready",
+        "raising check is unready",
+    )
+    var rdetail = String(raised["checks"]["db"]["detail"].string_value())
+    assert_true(rdetail.find(quote) >= 0, "exception message keeps its quote")
+    health_clear()
+    print("[PASS] health_ready_detail_is_valid_json")
+
+
 def test_health_endpoints_via_client() raises:
     health_clear()
     var app = Nova()
@@ -404,6 +444,7 @@ def main() raises:
     test_health_ready_all_pass()
     test_health_ready_tuple_detail()
     test_health_ready_exception_is_unhealthy()
+    test_health_ready_detail_is_valid_json()
     test_health_endpoints_via_client()
     test_health_registry_builder()
     test_log_json_emits()
