@@ -171,6 +171,9 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **这一条里可以提前的部分（实测后重划的界，本次已做了一半）**：原话是「envelope 与 errors 元素能在 1.x 脱离 Python dict」。这个判断只对一半：
   - **`errors` 元素的形状并不固定**，这是原描述里的一处错：schema 路径（未知字段、字段 resolver 抛错、订阅校验）append 进去的是**裸字符串**，只有 http 级的三个 400（`_gql_error`）才是 `{"message": ...}` 对象，SSE 的 error 帧又是对象，三者互不一致。而 `docs/graphql_http.md` 恰恰把**字符串**那一种写进了示例并标注「与 GraphQL 规范一致」，所以这不是「文档承诺而实现没做到」，反过来 —— 想改成规范要求的 `{message}` 对象是 wire 变更（见下面 2.0 要做什么）。
   - **换成 Value 划算的只有不带 resolver data 的信封**。实测（n=3000）：错误信封 Python dict+dumps 35µs → Value+dumps **4µs（快 8.8×）**；但成功信封若保留 Python 侧的 resolver data，就得走「Python dumps → Mojo loads → set → dumps」，48µs → **59µs（慢 23%）**。所以本次只换了 `_gql_error`（三个 http 级 400：`Empty request body` / `Invalid JSON body` / `Missing 'query' field`）；带 `data` 的 `result` 与订阅失败信封留在 Python，等 2.0 —— 届时 data 从一开始就是 Value，没有跨界往返。
+  - **1.x 这一侧已清零**：全仓「纯 wire 却用 Python dict 拼出来」的构造点都改完了 —— 最后一处是
+    `routing/versioning.mojo` 的 406 信封（该 helper 未从 `nova.routing` 导出、目前也无调用方）。
+    凡是夹带 `data` 的都要跨 Python 边界，一律留到 2.0。
 - **2.0 要做什么**：给 resolver 签名一个显式契约（返回 `String` / `Value` / struct 三者之一，不再接受「任意 Python 对象」），`_filter_data()` 按 JSON 语义取字段，`data` 直接进 Value。**顺带一并收拾 errors 元素的形状**：把「schema 路径给裸字符串、http 级给 `{message}` 对象、SSE 的 error 帧又是对象」统一到规范要求的 `{message, path, extensions}`（连同 `docs/graphql_http.md` 那份写了字符串的示例）—— 顺手解释为什么 1.x 先动不了：三种形状各自有人读。
 - **完成判据**：resolver 的返回类型写在签名与文档上；默认路径不再需要 resolver 返回一个 dict 才能出正确结果。
 

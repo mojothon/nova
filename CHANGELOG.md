@@ -89,6 +89,13 @@
   `Query[T]()` 不再为占位而开一个 `:memory:` 连接（改成 `Optional`），少一次
   `sqlite3_open`。驱动双轨说明见 `docs/orm.md` 与 `docs/orm-session.md`。
 
+- **版本协商的 406 响应改用 `json.Value` 构造**：API 版本不符时由 `_version_check_fn` 直接产出
+  `{"error":"API version '…' not supported. Expected '…'"}` —— 冒号后不再带空格，Python 的
+  `json.dumps` 此前打成 `{"error": "…"}`。这是全仓最后一处「纯 wire 却用 Python dict 拼出来」的构造点，
+  这类写法在 `src/` 至此清零（判据、以及沿途逐个排除的对象，记在 `docs/plans/roadmap-v2.md` 的 V2-14）。
+  该 helper 未从 `nova.routing` 导出、目前也没有调用方，所以这一条**没有迁移动作** —— 登记它是为了说明
+  「最后一处已经没了」这件事本身。
+
 ### Added
 
 - **`NovaRequest.scope`：请求级 Mojo 值槽（`nova.core.scope.RequestScope`）**：`string` /
@@ -332,6 +339,13 @@
 
 - **readiness 不再把每个 check 跑两遍**：`readiness_handler` 先跑一次决定状态码，`health_ready_json()` 再跑
   一次生成 body —— 网络／DB 类检查的双倍开销，而且两次之间结果可以不一致。现在一次运行既决定状态码也产出 body。
+
+- **10 个测试段失败时不会让 `pixi run test` 变红**：这些文件自己统计 `failed` 并打印 `Results: 22/23`，
+  但 `main()` 从不因此返回非零；而 `tests/run_tests.sh` 每一段是按**退出码**判定的（`set -o pipefail`），
+  于是「全绿」的报告底下可以藏着好几条 FAIL。实测：给 `test_response_cache` 注入一条必然失败的用例后它报
+  14 条 FAIL 仍然 `exit=0`。现在这些段统计到失败就 `raise`，同一处注入改后为 `exit=1`。
+  涉及 api_versioning / background_tasks / concurrent / datastar / event_bus / event_bus_cross_process /
+  hot_reload / response_cache / security / sse_replay / task_scheduler。
 
 ### Tests
 
