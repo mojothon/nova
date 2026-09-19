@@ -27,6 +27,7 @@ Usage::
 from nova.http import Response
 from std.collections import List, Dict
 from std.python import Python, PythonObject
+from json.prelude import Value, dumps, loads
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 
@@ -275,12 +276,22 @@ def _version_check_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Respon
     if actual == "" or actual == expected:
         return pipeline.next(req^)
 
-    # Version mismatch → 406 Not Acceptable
-    var _json = Python.evaluate(
-        "lambda msg: __import__('json').dumps({'error': msg})"
+    # Version mismatch → 406 Not Acceptable.
+    #
+    # Built as a json.Value rather than handed to Python's json.dumps: this
+    # body is made here, given straight to the response, and read by nothing
+    # else in the framework. It was the last wire-only dict left in src/,
+    # which is why it changes at all (see docs/plans/roadmap-v2.md, V2-14).
+    # What differs on the wire is separator whitespace and nothing else; the
+    # helper is not exported from nova.routing and has no caller yet, so
+    # this is internal rather than breaking.
+    var envelope = loads("{}")
+    envelope.set(
+        "error",
+        Value(
+            "API version '" + actual + "' not supported. Expected '"
+            + expected + "'"
+        ),
     )
-    var py_body = _json(PythonObject(
-        "API version '" + actual + "' not supported. Expected '" + expected + "'"
-    ))
     import nova.http.responses
-    return nova.http.responses.json(String(py_body), status=406)
+    return nova.http.responses.json(dumps(envelope), status=406)
