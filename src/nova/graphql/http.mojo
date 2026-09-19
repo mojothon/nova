@@ -9,6 +9,7 @@
 # while remaining live (Python objects are shared by reference).
 
 from std.python import Python, PythonObject
+from json.prelude import Value, dumps, loads
 from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -39,15 +40,30 @@ def _gql_json(obj: PythonObject) raises -> String:
     return String(s)
 
 
-def _gql_error(message: String) raises -> PythonObject:
-    """Build the standard GraphQL error payload ``{"errors": [...]}``."""
-    var err = Python.dict()
-    _ = err.__setitem__("message", value=PythonObject(message))
-    var errors = Python.list()
-    _ = errors.append(err)
-    var payload = Python.dict()
-    _ = payload.__setitem__("errors", value=errors)
-    return payload
+def _gql_error(message: String) raises -> Value:
+    """Build the GraphQL error envelope ``{"errors": [{"message": ...}]}``.
+
+    Returned as a ``json.Value`` for the caller to ``dumps`` rather than as
+    a dict for ``_gql_json``. This envelope is built from scratch per
+    request, carries nothing the resolver produced, and is handed to
+    nobody else — it is the part of V2-14 that can leave Python dicts in
+    1.x (see ``docs/plans/roadmap-v2.md``). Envelopes that must carry
+    resolver data are NOT built this way yet: that data would have to be
+    serialized by Python and re-parsed here, which measured slower than
+    leaving the whole envelope in Python (59µs vs 48µs per request).
+
+    Serializing a Value prints compact separators (``{"errors":[{"message":``
+    with no spaces) where Python's ``json.dumps`` used ``", "`` / ``": "``;
+    ``_gql_json`` already asked for ``ensure_ascii=False``, so that part is
+    unchanged. Same JSON document, different whitespace.
+    """
+    var err = loads("{}")
+    err.set("message", Value(message))
+    var errors = loads("[]")
+    errors.append(err)
+    var payload = loads("{}")
+    payload.set("errors", errors)
+    return payload^
 
 
 def _gql_http_cfg() raises -> PythonObject:
@@ -149,7 +165,9 @@ def _gql_handler(req: NovaRequest) raises -> Response:
     var st = _gql_state()
     var body = req.body_text()
     if body.byte_length() == 0:
-        return _json_response(_gql_json(_gql_error("Empty request body")), status=400)
+        return _json_response(
+            dumps(_gql_error("Empty request body")), status=400
+        )
 
     var payload: PythonObject = Python.dict()
     try:
@@ -158,14 +176,14 @@ def _gql_handler(req: NovaRequest) raises -> Response:
         )(PythonObject(body))
     except:
         return _json_response(
-            _gql_json(_gql_error("Invalid JSON body")), status=400
+            dumps(_gql_error("Invalid JSON body")), status=400
         )
 
     var get = Python.evaluate("lambda d, k, dv=None: d.get(k, dv)")
     var query = get(payload, PythonObject("query"))
     if query is None:
         return _json_response(
-            _gql_json(_gql_error("Missing 'query' field")), status=400
+            dumps(_gql_error("Missing 'query' field")), status=400
         )
 
     var op_name = get(payload, PythonObject("operationName"), PythonObject(""))
