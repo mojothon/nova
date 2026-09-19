@@ -24,6 +24,7 @@ Usage::
 
 from std.collections import List
 from std.python import Python, PythonObject
+from json.prelude import Value, dumps, loads
 
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json
@@ -108,18 +109,28 @@ def health_has_check(name: String) raises -> Bool:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _run_checks() raises -> PythonObject:
-    """Run all registered checks.
+def _ready_payload() raises -> Value:
+    """Run every registered check and return the readiness payload.
 
     Checks may return ``bool`` or ``(bool, detail_str)``.  A check that
     raises is treated as unhealthy with the exception message surfaced
-    as detail.  Returns ``{overall: bool, results: {name: {ok, detail}}}``.
+    as detail.  Returns ``{"status": ..., "checks": {name: {ok, detail}}}``.
+
+    Built as a ``json.Value`` rather than assembled by string
+    concatenation. The detail used to be interpolated into the body
+    verbatim, so a detail containing a quote produced bytes no JSON
+    parser accepts and a backslash was silently reinterpreted as an
+    escape — and "check raised: <exception message>" is a detail whose
+    text nobody controls. Serializing proper values makes the endpoint's
+    output JSON by construction. The dicts that used to hold these
+    results within this process are gone with it: what goes on the wire
+    is the only structure left.
     """
     var checks = _checks()
     var names = Python.evaluate("lambda d: list(d.keys())")(checks)
     var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(names)))
 
-    var results = Python.dict()
+    var results = loads("{}")
     var overall = True
 
     for i in range(n):
@@ -152,17 +163,15 @@ def _run_checks() raises -> PythonObject:
         if not ok:
             overall = False
 
-        var result = Python.dict()
-        _set_dict(result, "ok", Python.int(ok))
-        _set_dict(result, "detail", PythonObject(detail))
-        _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-            results, PythonObject(name), result
-        )
+        var entry = loads("{}")
+        entry.set("ok", Value(ok))
+        entry.set("detail", Value(detail))
+        results.set(name, entry)
 
-    var wrapper = Python.dict()
-    _set_dict(wrapper, "overall", Python.int(overall))
-    _set_dict(wrapper, "results", results)
-    return wrapper
+    var root = loads("{}")
+    root.set("status", Value("ready" if overall else "unready"))
+    root.set("checks", results)
+    return root^
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -182,31 +191,11 @@ def health_ready_json() raises -> String:
 
         {"status":"ready","checks":{"db":{"ok":true,"detail":""}}}
     """
-    var state = _run_checks()
-    var overall = Int(py=Python.int(Python.evaluate("lambda w: int(w['overall'])")(state)))
-    var results = Python.evaluate("lambda w: w['results']")(state)
-
-    var status_str = "ready" if overall == 1 else "unready"
-
-    var out = String('{"status":"')
-    out += status_str
-    out += '","checks":{'
-
-    var names = Python.evaluate("lambda d: list(d.keys())")(results)
-    var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(names)))
-    for i in range(n):
-        var name = String(Python.evaluate("lambda l, i: l[i]")(names, Python.int(i)))
-        var res = Python.evaluate("lambda d,k: d[k]")(results, PythonObject(name))
-        var ok = Int(py=Python.int(Python.evaluate("lambda r: int(r['ok'])")(res)))
-        var detail = String(Python.evaluate("lambda r: str(r['detail'])")(res))
-        if i > 0:
-            out += ","
-        out += '"' + name + '":{"ok":'
-        out += "true" if ok == 1 else "false"
-        out += ',"detail":"' + detail + '"}'
-
-    out += '}}'
-    return out^
+    # Serializing a Value escapes everything that needs escaping. Each
+    # check's name and detail used to be pasted in as-is, which made this
+    # endpoint's output depend on text nobody here controls — see
+    # _ready_payload().
+    return dumps(_ready_payload())
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -221,11 +210,16 @@ def liveness_handler(req: NovaRequest) raises -> Response:
 
 def readiness_handler(req: NovaRequest) raises -> Response:
     """GET /ready — 200 when all dependencies check out, 503 otherwise."""
-    var state = _run_checks()
-    var overall = Int(py=Python.int(Python.evaluate("lambda w: int(w['overall'])")(state)))
-    if overall == 1:
-        return nova_json(health_ready_json(), 200)
-    return nova_json(health_ready_json(), 503)
+    # One run of the checks decides the status code AND supplies the body.
+    # It used to run them twice — once here, once inside the body builder —
+    # paying twice for checks that hit the network, and giving the two
+    # answers a chance to disagree.
+    var payload = _ready_payload()
+    var ready = String(payload["status"].string_value()) == "ready"
+    var body = dumps(payload)
+    if ready:
+        return nova_json(body, 200)
+    return nova_json(body, 503)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
