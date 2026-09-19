@@ -3,10 +3,14 @@
 from nova.http import Response
 from std.python import Python, PythonObject
 from std.collections import List, Dict
+from json.prelude import Value, loads
 
+from nova.app import Nova
+from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.testing.client import TestClient, body_text
 from nova.routing.versioning import (
     Strategy, VersionedGroup, VersionedRouteRecord,
-    parse_version_header, extract_query_version,
+    parse_version_header, extract_query_version, _version_check_fn,
 )
 from nova.core.request import NovaRequest
 
@@ -185,6 +189,76 @@ def test_group_versions_path() raises:
     assert_equal_str(vs[0], "v1")
 
 
+# ── Version negotiation middleware ────────────────────────────────────
+
+
+def _has_key(v: Value, key: String) raises -> Bool:
+    var keys = v.object_keys()
+    for i in range(len(keys)):
+        if keys[i] == key:
+            return True
+    return False
+
+
+def _mismatch_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Set up a version mismatch ahead of ``_version_check_fn``."""
+    req.state["expected_version"] = "v2"
+    req.state["api_version"] = "v1"
+    return pipeline.next(req^)
+
+
+def _match_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Set up matching versions ahead of ``_version_check_fn``."""
+    req.state["expected_version"] = "v2"
+    req.state["api_version"] = "v2"
+    return pipeline.next(req^)
+
+
+def test_version_check_mismatch_returns_406() raises:
+    """Version mismatch → 406 whose body is an ``{"error": ...}`` envelope.
+
+    The middleware builds this body itself and hands it straight to the
+    response; nothing else in the framework reads it. Asserted against the
+    *parsed* document rather than its printed form, so it survives a change
+    of serializer: the shape is the contract, the whitespace is not. Both
+    versions are pinned — a client reading this can only act on it if it
+    can tell which side refused.
+    """
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(_mismatch_mw))
+    app.add_middleware(MiddlewareHandler(_version_check_fn))
+    app.get("/ping", _ok_handler)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/ping")
+    assert_equal_int(resp.status, 406, "mismatch → 406")
+    var body = body_text(resp)
+    var doc = loads(body.copy())
+    assert_true(doc.is_object(), "body is a JSON object: " + body)
+    assert_true(_has_key(doc, "error"), "body carries an error key: " + body)
+    var msg = String(doc["error"].string_value())
+    assert_true(msg.find("v1") != -1, "names the version offered: " + msg)
+    assert_true(msg.find("v2") != -1, "names the version expected: " + msg)
+
+
+def test_version_check_match_reaches_handler() raises:
+    """Matching version reaches the handler — the 406 is not sticky."""
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(_match_mw))
+    app.add_middleware(MiddlewareHandler(_version_check_fn))
+    app.get("/ping", _ok_handler)
+    var client = TestClient.from_app(app)
+    assert_equal_int(client.get("/ping").status, 200, "match → 200")
+
+
+def test_version_check_unconfigured_passes_through() raises:
+    """No ``expected_version`` → nothing to disagree about → pass through."""
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(_version_check_fn))
+    app.get("/ping", _ok_handler)
+    var client = TestClient.from_app(app)
+    assert_equal_int(client.get("/ping").status, 200, "unconfigured → 200")
+
+
 # ── Test runner ───────────────────────────────────────────────────────
 
 
@@ -210,6 +284,9 @@ def main() raises:
     tests.append("test_extract_query_version_missing")
     tests.append("test_extract_query_version_empty_dict")
     tests.append("test_group_versions_path")
+    tests.append("test_version_check_mismatch_returns_406")
+    tests.append("test_version_check_match_reaches_handler")
+    tests.append("test_version_check_unconfigured_passes_through")
 
     var passed = 0
     var failed = 0
@@ -258,6 +335,12 @@ def main() raises:
                 test_extract_query_version_empty_dict()
             if name == "test_group_versions_path":
                 test_group_versions_path()
+            if name == "test_version_check_mismatch_returns_406":
+                test_version_check_mismatch_returns_406()
+            if name == "test_version_check_match_reaches_handler":
+                test_version_check_match_reaches_handler()
+            if name == "test_version_check_unconfigured_passes_through":
+                test_version_check_unconfigured_passes_through()
             passed += 1
             var _out2 = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
             _ = _out2(PythonObject("  PASS: " + name + "\n"))
@@ -272,3 +355,10 @@ def main() raises:
         "\nResults: " + String(_py_str(PythonObject(passed))) + "/"
         + String(_py_str(PythonObject(total))) + " passed\n"
     ))
+    # Counted failures are worthless unless they reach the runner, which
+    # reads the exit status: nothing above ever propagated one, so a red
+    # file printed "Results: 22/23" and still exited 0.
+    if failed > 0:
+        raise Error(
+            String(failed) + "/" + String(total) + " versioning tests failed"
+        )
