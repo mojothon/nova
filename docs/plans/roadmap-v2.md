@@ -168,8 +168,10 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 - **现状**：resolver 是用户注册的 Python callable（`register_query(...)` 接 `PythonObject`），返回值可以是任意 Python 对象；`_filter_data()` 按 dict 语义从里面挑字段，`QueryResult.data` 与 `errors[*]` 也随之都是 dict。也就是说，**graphql 里 dict 当 JSON 容器这件事，源头不在 nova 这一侧**。
 - **为什么必须等 2.0**：要让 `data` 变成 `json.Value` 或 struct，得先规定 resolver 能返回什么。任何「现在开始只允许 String / Value / 实现 `Serializable` 的 struct」的说法，都会一次打破现有用户的 resolver —— 而且是编译期不一定报错、运行期才开始不认的那种破法。
-- **这一条里可以提前的部分**：`errors` 数组的元素形状是固定的（`{message, path, extensions}`），它不依赖 resolver；`result` 信封本身也只有 `data` / `errors` 两个键。这两块在 1.x 就能脱离 Python dict（把 envelope 换成 Value 构造即可），留到 2.0 的只有 `data` 那一侧。
-- **2.0 要做什么**：给 resolver 签名一个显式契约（返回 `String` / `Value` / struct 三者之一，不再接受「任意 Python 对象」），`_filter_data()` 按 JSON 语义取字段，`data` 直接进 Value。
+- **这一条里可以提前的部分（实测后重划的界，本次已做了一半）**：原话是「envelope 与 errors 元素能在 1.x 脱离 Python dict」。这个判断只对一半：
+  - **`errors` 元素的形状并不固定**，这是原描述里的一处错：schema 路径（未知字段、字段 resolver 抛错、订阅校验）append 进去的是**裸字符串**，只有 http 级的三个 400（`_gql_error`）才是 `{"message": ...}` 对象，SSE 的 error 帧又是对象，三者互不一致。而 `docs/graphql_http.md` 恰恰把**字符串**那一种写进了示例并标注「与 GraphQL 规范一致」，所以这不是「文档承诺而实现没做到」，反过来 —— 想改成规范要求的 `{message}` 对象是 wire 变更（见下面 2.0 要做什么）。
+  - **换成 Value 划算的只有不带 resolver data 的信封**。实测（n=3000）：错误信封 Python dict+dumps 35µs → Value+dumps **4µs（快 8.8×）**；但成功信封若保留 Python 侧的 resolver data，就得走「Python dumps → Mojo loads → set → dumps」，48µs → **59µs（慢 23%）**。所以本次只换了 `_gql_error`（三个 http 级 400：`Empty request body` / `Invalid JSON body` / `Missing 'query' field`）；带 `data` 的 `result` 与订阅失败信封留在 Python，等 2.0 —— 届时 data 从一开始就是 Value，没有跨界往返。
+- **2.0 要做什么**：给 resolver 签名一个显式契约（返回 `String` / `Value` / struct 三者之一，不再接受「任意 Python 对象」），`_filter_data()` 按 JSON 语义取字段，`data` 直接进 Value。**顺带一并收拾 errors 元素的形状**：把「schema 路径给裸字符串、http 级给 `{message}` 对象、SSE 的 error 帧又是对象」统一到规范要求的 `{message, path, extensions}`（连同 `docs/graphql_http.md` 那份写了字符串的示例）—— 顺手解释为什么 1.x 先动不了：三种形状各自有人读。
 - **完成判据**：resolver 的返回类型写在签名与文档上；默认路径不再需要 resolver 返回一个 dict 才能出正确结果。
 
 ### V2-15 安全默认值的翻转

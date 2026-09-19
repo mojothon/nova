@@ -78,6 +78,22 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   ```
 
   task 详情与 agent card 本次未动，仍由存储侧的 Python dict 序列化 —— 所以上面的旧写法**对它们依然可用**。这处不一致会随 V2-13 的本体（task 存储离开 Python dict）一并消失。
+- **graphql 的三个 http 级错误响应不再由 Python dict 序列化（印刷形态变紧凑）**：空 body、`Invalid JSON body`、
+  缺 `query` 字段这三条 400 的响应体改用 `json.Value` 构造，分隔符不再带空白。解析后的**数据一字未变**
+  （这条路本就 `ensure_ascii=False`，转义策略与之前一致），所以只有把响应体当字符串处理的代码要动:
+
+  ```mojo
+  # 前:依赖 Python 的分隔符
+  assert_true(body.find('"errors": [{"message"') >= 0, "...")
+
+  # 后:解析后取值
+  var doc = loads(body)
+  var msg = String(doc["errors"][0]["message"].string_value())
+  ```
+
+  带 `data` 的执行结果信封本次**没有**动 —— 它仍由 Python dict 序列化，上面的旧写法对口它依然有效。这一处
+  不一致会随 V2-14 的本体（给 resolver 一个显式返回契约）一并消失。
+
 
 
 ### 1.0.0（0.x 阶段收口;自此仅 MAJOR 破坏）

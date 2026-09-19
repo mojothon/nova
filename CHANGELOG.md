@@ -53,6 +53,15 @@
   之所以计为破坏而不是实现细节：HTTP 响应体的字节是客户端可直接观测的面，而 1.0 起的行为
   承诺只允许在 MAJOR 上改它。task 详情（`GET .../tasks/{id}`）与 agent card 本次未动 ——
   它们由存储侧的 Python dict 序列化，留到 V2-13 的本体一起切换。
+- **graphql 的三个 http 级错误响应改用 `json.Value` 构造（印刷形态随之变紧凑）**：空 body（`Empty request
+  body`）、body 不是 JSON（`Invalid JSON body`）、缺 query 字段（`Missing 'query' field`）这三条 400 的响应体，
+  原先是 Python dict 经 `json.dumps` 输出，现在是 `json.Value`。这是 V2-14 里能在 1.x 脱离 Python dict 的
+  那一半 —— 信封每请求从零拼出、不含 resolver 数据；含 `data` 的那些信封本次未动，理由是实测会变慢 23%（见
+  `docs/plans/roadmap-v2.md`）。**打印出来的字节只有一处变化**：分隔符不再带空白，
+  `{"errors":[{"message":"..."}]}` 取代了 `{"errors": [{"message": "..."}]}`；这一路的 `_gql_json` 本就带
+  `ensure_ascii=False`，所以非 ASCII 的处理与以前一致。同一份 JSON 文档，一串空白的区别。受影响的是把响应体当
+  **字符串**处理的代码（子串查找依赖了 Python 的分隔符），迁移动作是改为解析后取值 —— 例见
+  `tests/test_graphql_http.mojo` 里的 `_assert_error_envelope`。
 
 ### Changed
 
@@ -165,7 +174,6 @@
 
 - **LLM / A2A 出站调用改走 `nova.http.request()`**：`OpenAIProvider` / `AnthropicProvider` 新增 `retry` 参数，`A2AClient`、`OpenAICompatProvider` 与 `Agent` 新增 `max_retries`——**默认都是 0（不重试）**，`timeout_ms` 的语义也不变（仍是「一次调用的传输期限」），因此不传就是原行为。变化在内部：每次调用现造 `HttpClient`、每个请求手设一遍头的写法消失，重试与总预算由同一份策略驱动。
 - **四条安全默认值改为可开启（默认一个没动，判定见 `docs/plans/roadmap-v2.md` 的 V2-15）**：`SessionMiddleware(secure=True)` 是四条里唯一「开关本就存在」的；另外三个开关是新增的纯加法 —— `SecurityHeadersConfig.production(hsts_max_age_sec=…, csp=…)` 现在能一并下发 CSP（此前 `production()` 只设 HSTS，`content_security_policy` 默认为空），`CsrfConfig.constant_time` 让 CSRF 的 cookie/header token 比较走常量时间（此前是 `==`，耗时取决于第一个不同字节在哪个位置；JWT 的**签名**比较早已是常量时间，唯独这里不是），`jwt_verify` / `jwt_verify_json` 新增 `verify_nbf` 形参，只在要求时校验 `nbf`（此前只校验 `exp`，所以「明天才生效」的 token 今天就被接受）。四条默认值与改动前完全一致：它们都是默认值翻转，属冻结的行为面，翻默认要等 MAJOR —— 已在 2.0 清单里判为 🟧 V2-15，README 已知缺口同步列出（第 13 条）。
-
 
 ### Changed
 
@@ -315,7 +323,15 @@
 - **`docs/orm.md` 与 `docs/orm-session.md` 的连接池示例改成能编译的写法**：两处都写成 `ConnectionPool("sqlite:///app.db", max_size=5)`，而 `ConnectionPool` 的构造参数是已建好的池对象、建池要走 `ConnectionPool.connect(url, min_size, max_size)`。同时补上两条此前没写进文档的语义：池从 `min_size` 按需增长到 `max_size`；归还的连接如果是脏的会被回滚，所以借到的总是干净的。
 
 - **README「已知缺口」从 13 条补齐到 18 条**（清单既然写了「为什么会有这份清单」，就得把有实际后果却没写进去的也列上 —— 否则那份诚实只覆盖到上次盘点为止）。补的五条每条都在源码或测试里有据可查，roadmap 同步建了 V2-16..V2-20：① **任务队列没有 ack**（🟧）：`consume` 是 `BRPOP`，弹出即离开队列、没有处理列表与可见性超时 ⇒ worker 崩溃或 handler 抛错时任务**永久消失**，`pending()` 与 DLQ 都坚持它从不存在，`max_attempts` 无从谈起。② **TLS 服务器是单线程串行 accept**（🟧）：`serve_tls` 串行 accept→握手→处理，一个连接处理期间不接收其他连接（握手前 poll 已装，并发 accept 没做 —— Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩）⇒ 31k / 117k 那两个数字**只覆盖明文**，TLS 并发从未测量。③ **挂载的静态目录拿不到 `If-Modified-Since`**（🟩）：抓取清单里有 `If-None-Match` 与 `Range`（注释写的正是「静态挂载处在洋葱核心时读回」），唯独漏了这一个 ⇒ 日期轴永不触发，每次回全量正文；修法是一行 `_grab_header`。④ **池化会话事务期间的 CRUD 各借各的连接**（🟩）：`begin()` 已持有连接，但期间 CRUD 仍各自 acquire ⇒ 原子性只覆盖 `begin()` 那一条。⑤ **多区间 `Range` 有意不实现**（⬜）：不实现而不是只返回第一段 —— 假装支持是骗客户端。顺带把「已验证」表里过时的 109 passed 改成实测的 117。
+- **`/health/ready` 以前可能返回非法 JSON**：readiness 的响应体是手写字符串拼出来的，每个 check 的 `detail`
+  被原样内插 —— 只要 detail 里含一个双引号，产出的字节任何 JSON 解析器都不认（报 `expected ',' or '}'`）；
+  含反斜杠则被静默当成转义序列改写（`C\tmp` 里的 `\t` 变成制表符）；裸换行同样不合 RFC。而 detail 有两个来源
+  不在框架控制之内：check 自己返回的 tuple 第二项，以及 `"check raised: " + 异常消息` —— 后者经常带引号。现在
+  改为构造 `json.Value` 再 `dumps`，detail 逐字节往返。**干净输入下输出字节与以前完全一致**（原本也是紧凑
+  形式），所以这一条没有迁移动作。
 
+- **readiness 不再把每个 check 跑两遍**：`readiness_handler` 先跑一次决定状态码，`health_ready_json()` 再跑
+  一次生成 body —— 网络／DB 类检查的双倍开销，而且两次之间结果可以不一致。现在一次运行既决定状态码也产出 body。
 
 ### Tests
 
