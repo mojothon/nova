@@ -594,6 +594,53 @@ def _test_if_modified_since_answers_304() raises:
     _assert_eq("ims: a date that is not a date is ignored", junk.status, 200)
 
 
+def _test_date_axis_survives_the_onion() raises:
+    """The date axis holds *with* middleware installed, not only beside it.
+
+    A mount is reached by two different paths, split on whether any
+    middleware is installed: with none, the mount gets the Flare request's
+    own headers; with some, the onion core asks the ``NovaRequest`` header
+    dict instead. So a header missing from that dict works on one path and
+    is silently "" on the other — which is exactly how this axis spent
+    months answering a full-body 200 for every conditional request under a
+    middleware stack. Both directions are pinned, because a mount that
+    answered 304 unconditionally would satisfy only one of them.
+    """
+    _setup_test_dir()
+    _date_index_html(1000000000)
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    app.add_middleware(MiddlewareHandler(_tag_mw))
+    var client = TestClient.from_app(app)
+
+    var same = client.get(
+        "/static/index.html",
+        _h("If-Modified-Since", "Sun, 09 Sep 2001 01:46:40 GMT"),
+    )
+    _assert_eq(
+        "ims_onion: the client's date is not older than the file's",
+        same.status,
+        304,
+    )
+    _assert_str_eq(
+        "ims_onion: the 304 still comes back out through the chain",
+        String(same.headers.get("X-Static-Mw")),
+        "yes",
+    )
+
+    var stale = client.get(
+        "/static/index.html",
+        _h("If-Modified-Since", "Sat, 08 Sep 2001 00:00:00 GMT"),
+    )
+    _assert_eq(
+        "ims_onion: an older date re-serves the body", stale.status, 200
+    )
+    check(
+        len(stale.body) > 0,
+        "ims_onion: the 200 carries the body, not just the status",
+    )
+
+
 def _test_etag_outranks_if_modified_since() raises:
     """RFC 9110 §13.2.2: when a client sends both, the ETag decides.
 
@@ -723,6 +770,7 @@ def main() raises:
     _test_416_carries_no_validator()
     _test_last_modified_names_when_the_file_changed()
     _test_if_modified_since_answers_304()
+    _test_date_axis_survives_the_onion()
     _test_etag_outranks_if_modified_since()
     _test_size_mtime_validator_sees_a_same_length_rewrite()
     _test_static_runs_middleware()

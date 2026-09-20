@@ -1,6 +1,6 @@
 """Known-gap pinning tests (PLAN.md § known gaps — section 103).
 
-Five behaviours that the audit flagged as *probable* defects. The point
+Four behaviours that the audit flagged as *probable* defects. The point
 of this file is to turn each one from "suspected" into "acknowledged":
 every assertion here records **what the code does today**, not what it
 should do. Each gap carries a control assertion that proves the
@@ -9,27 +9,24 @@ never "the test is confused".
 
 **If a gap gets fixed, the matching assertion goes red — that is the
 signal to delete it and move the fact into the docs, not to weaken it.**
+Gap 1 (the static date axis) went that way on 2026-09-20: V2-16 added
+``If-Modified-Since`` to the request grab list, the pin went red and was
+replaced by ``_test_date_axis_survives_the_onion`` in
+:mod:`tests.test_static`, which asserts the behaviour instead of pinning
+its absence.
 
-1. Static ``If-Modified-Since`` never reaches :mod:`nova.http.static`
-   over the middleware onion, although the layer underneath answers it.
-2. ``SecurityHeadersConfig.production()`` still ships no CSP.
-3. ``SessionMiddleware`` defaults ``secure=False``.
-4. ``jwt_verify`` ignores ``nbf`` (but does honour ``exp``).
-5. ``TaskBroker.consume`` is ``BRPOP``: the message leaves the queue
+1. ``SecurityHeadersConfig.production()`` still ships no CSP.
+2. ``SessionMiddleware`` defaults ``secure=False``.
+3. ``jwt_verify`` ignores ``nbf`` (but does honour ``exp``).
+4. ``TaskBroker.consume`` is ``BRPOP``: the message leaves the queue
    before the handler runs, so a worker crash loses it for good.
 
-Requires ``redis-server`` for gap 5 (same throwaway instance on 6399
+Requires ``redis-server`` for gap 4 (same throwaway instance on 6399
 that section 66 starts; override with ``NOVA_REDIS_PORT``).
 """
 
-from std.collections import List
-from std.python import Python, PythonObject
+from std.python import Python
 
-from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.core.request import NovaRequest
-from nova.http import HeaderMap, Response
-from nova.http.static import StaticFiles
 from nova.middlewares.configs import CsrfConfig, SecurityHeadersConfig
 from nova.security.csrf import _token_matches
 from nova.security.jwt import jwt_verify
@@ -40,46 +37,12 @@ from nova.testing.check import check
 from nova.testing.client import TestClient
 
 
-comptime STATIC_DIR = "/tmp/nova_gap_static"
-comptime IMS_FUTURE = "Wed, 21 Oct 2099 07:28:00 GMT"
-comptime IMS_PAST = "Wed, 21 Oct 2001 07:28:00 GMT"
 comptime JWT_SECRET = "gap-probe-secret-key-0123456789!!"
 
 comptime JWT_HELPER = "import hmac, hashlib, base64, json, time\ndef b64(b):\n    return base64.urlsafe_b64encode(b).rstrip(b'=').decode()\ndef make(secret, exp_delta, nbf_delta):\n    now = int(time.time())\n    h = b64(json.dumps({'alg': 'HS256', 'typ': 'JWT'}, separators=(',', ':')).encode())\n    p = b64(json.dumps({'sub': '1', 'role': 'user', 'email': 'a@b.c', 'iat': now, 'exp': now + exp_delta, 'nbf': now + nbf_delta}, separators=(',', ':')).encode())\n    s = b64(hmac.new(secret.encode(), (h + '.' + p).encode(), hashlib.sha256).digest())\n    return h + '.' + p + '.' + s\n"
 
 
 # ── helpers ───────────────────────────────────────────────────────────────
-
-
-def _write_file(path: String, content: String) raises:
-    var w = Python.evaluate("lambda p, s: open(p, 'w').write(s)")
-    _ = w(PythonObject(path), PythonObject(content))
-
-
-def _mkdir(path: String) raises:
-    var m = Python.evaluate(
-        "lambda p: __import__('os').makedirs(p, exist_ok=True)"
-    )
-    _ = m(PythonObject(path))
-
-
-def _h(name: String, value: String) raises -> HeaderMap:
-    var h = HeaderMap()
-    h.set(name, value)
-    return h^
-
-
-def _setup_static() raises:
-    """One file whose mtime is 'now', so a 2099 date is fresher than it."""
-    _mkdir(STATIC_DIR)
-    _write_file(STATIC_DIR + "/gap_ims.txt", "pin the date axis")
-
-
-def _tag_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
-    """Stamps the response — proves the onion really ran."""
-    var resp = pipeline.next(req^)
-    resp.headers.set("X-Gap-Mw", "yes")
-    return resp^
 
 
 def _mk_token(secret: String, exp_delta: Int, nbf_delta: Int) raises -> String:
@@ -107,57 +70,7 @@ def _redis_port() raises -> Int:
     return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
 
 
-# ── 1. static If-Modified-Since ───────────────────────────────────────────
-
-
-def _gap_static_date_axis() raises:
-    """``If-Modified-Since`` works one layer down and dies one layer up.
-
-    ``StaticFiles.serve`` takes ``if_modified_since`` and answers 304 —
-    the docstring claims both conditional axes are honoured. But the value
-    only ever arrives through ``req.header("If-Modified-Since")``, and that
-    header is not in the grab list in :mod:`nova.core.request`, so over the
-    middleware onion the date axis is permanently dead.
-    """
-    _setup_static()
-
-    # Control: the layer underneath does honour the date axis.
-    var sf = StaticFiles(STATIC_DIR)
-    var fresh = sf.serve("/gap_ims.txt", if_modified_since=IMS_FUTURE)
-    check(
-        fresh.status == 304,
-        "control: StaticFiles.serve answers 304 for a future "
-        "If-Modified-Since (got " + String(fresh.status) + ")",
-    )
-    var stale = sf.serve("/gap_ims.txt", if_modified_since=IMS_PAST)
-    check(
-        stale.status == 200,
-        "control: StaticFiles.serve answers 200 for a past "
-        "If-Modified-Since (got " + String(stale.status) + ")",
-    )
-
-    # Gap: over the onion the same header never arrives.
-    var app = Nova()
-    app.add_middleware(MiddlewareHandler(_tag_mw))
-    app.mount_static("/static", StaticFiles(STATIC_DIR))
-    var client = TestClient.from_app(app)
-    var resp = client.get(
-        "/static/gap_ims.txt", headers=_h("If-Modified-Since", IMS_FUTURE)
-    )
-    check(
-        String(resp.headers.get("X-Gap-Mw")) == "yes",
-        "control: the middleware onion really ran for this static mount",
-    )
-    check(
-        resp.status == 200,
-        "KNOWN GAP: If-Modified-Since over the onion still returns "
-        + String(resp.status)
-        + " instead of 304 — the header is not in the request grab list. "
-        "Red here means the date axis is now wired up; delete this pin.",
-    )
-
-
-# ── 2. CSP in production() ────────────────────────────────────────────────
+# ── 1. CSP in production() ────────────────────────────────────────────────
 
 
 def _gap_csp_absent_in_production() raises:
@@ -191,7 +104,7 @@ def _gap_csp_absent_in_production() raises:
     )
 
 
-# ── 3. session cookie Secure ──────────────────────────────────────────────
+# ── 2. session cookie Secure ──────────────────────────────────────────────
 
 
 def _gap_session_secure_off() raises:
@@ -219,7 +132,7 @@ def _gap_session_secure_off() raises:
     )
 
 
-# ── 4. JWT nbf ────────────────────────────────────────────────────────────
+# ── 3. JWT nbf ────────────────────────────────────────────────────────────
 
 
 def _gap_jwt_nbf_unchecked() raises:
@@ -245,7 +158,7 @@ def _gap_jwt_nbf_unchecked() raises:
     )
 
 
-# ── 5. BRPOP loses the message ────────────────────────────────────────────
+# ── 4. BRPOP loses the message ────────────────────────────────────────────
 
 
 def _gap_brpop_loses_message() raises:
@@ -302,7 +215,7 @@ def _gap_brpop_loses_message() raises:
     broker.close()
 
 
-# ── 6. the opt-in switches (V2-15) ──────────────────────────────────────
+# ── 5. the opt-in switches (V2-15) ──────────────────────────────────────
 
 
 def _gaps_have_opt_in_switches() raises:
@@ -387,14 +300,13 @@ def _gaps_have_opt_in_switches() raises:
 
 
 def main() raises:
-    _gap_static_date_axis()
     _gap_csp_absent_in_production()
     _gap_session_secure_off()
     _gap_jwt_nbf_unchecked()
     _gap_brpop_loses_message()
     _gaps_have_opt_in_switches()
     print(
-        "test_known_gaps: all pins hold — the five gaps are still as "
+        "test_known_gaps: all pins hold — the four gaps are still as "
         "documented, and each of the four frozen defaults has a switch "
         "that closes it today"
     )
