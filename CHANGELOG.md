@@ -334,6 +334,11 @@
 
 ### Fixed
 
+- **上行 chunked 请求体（上游 flare `0.2.0-hb0f4dca_5`，nova 侧 `pixi update flare`）**：`Transfer-Encoding: chunked` 的请求
+  不再被当成零体 —— 此前分块字节留在读缓冲里被当作下一个请求解析，客户端拿到的是「空体 + 紧随的 400 + 关连接」。现在按分块帧收尾：解出的
+  正文原样交给 handler（单块 / 多块 / chunk 扩展 / trailer / 二进制），没收完的继续等而不是短分发，畸形分帧回 400、超限回 413。**剩下的那一半没变**：
+  `Content-Length` 承诺的上行没发完时，服务端依旧静默等到空闲计时器收连接（见 README 缺口清单第 8 条）。
+
 - **明文请求体不再是「只认 `Content-Length`」：`Transfer-Encoding: chunked` 的上行会被解码**（09-20）。
   此前 handler 拿到的是**空体**（`len=0`），剩下的分帧字节被当成下一个请求解析 ⇒ 紧随一个 `400` 并
   关闭连接。现在 chunked 请求按 RFC 9112 §7.1 的分块帧收尾：到齐才分派，handler 看到客户端真正发来
