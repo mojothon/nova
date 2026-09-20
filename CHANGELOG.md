@@ -390,9 +390,16 @@
 ### Tests
 
 - **`resolve_locale` 的回退策略单独钉住（`tests/test_i18n_fallback.mojo`，`run_tests.sh` 第 99 项，10 例）**：它和 `nova.http.negotiation.best_language_match` 吃一样的输入、返回一样的东西，差一格就会被"顺手用现成 helper"抹平——而翻译站点正是靠这格差异才能让 `zh-CN` 读者落到 `zh` 目录。三组对照断言直接把「两者**必须**不一致」写成断言（`zh-CN`→`zh` vs RFC 的 `""`、`*`→default vs `zh`、`q=0`→`en` vs `""`），并单列现在的三个边：只截一次到主语言子标签（会跳过 `zh-Hans`）、`*` 不是通配符、`q=0` 仍然接受（RFC 7231 §5.3.1 里 q=0 是"不可接受"）。行为表进了 `docs/i18n.md` 的「回退策略」。13 处变异全部转红。
-- **连接层单测（`tests/test_wire_protocol.mojo`，`run_tests.sh` 第 100 项，9 例）**：`TestClient` 只摸得到 handler 建好的 `Response`，所以 keep-alive 承诺是否兑现、流水线第二份回答是否落在第一名 `Content-Length` 声明的字节处、流式响应是否是带终止块的 chunked 分帧、以及**请求侧**的行为（chunked 上行不解码 → 空体 + 紧随的 `400`；`Content-Length` 没发完 → 不报错而是等到空闲计时器收连接）此前无人看守。每例 fork 自己的服务、端口独立。11 处变异全部转红。
+- **连接层单测（`tests/test_wire_protocol.mojo`，`run_tests.sh` 第 100 项，10 例）**：`TestClient` 只摸得到 handler 建好的 `Response`，所以 keep-alive 承诺是否兑现、流水线第二份回答是否落在第一名 `Content-Length` 声明的字节处、流式响应是否是带终止块的 chunked 分帧、以及**请求侧**的行为（chunked 上行不解码 → 空体 + 紧随的 `400`；`Content-Length` 没发完 → 不报错而是等到空闲计时器收连接）此前无人看守。每例 fork 自己的服务、端口独立。11 处变异全部转红。新增第 10 例：明文端口对
+  `Upgrade: h2c` 必须回 `101`，且紧随其后的是一个 HTTP/2 SETTINGS 帧 —— 升级握手在上游 flare，本仓库没有
+  一行相关代码，这条钉子的作用是「上游哪天把它丢掉，这里会红」。2 处变异各自转红。
 
-- **HTTP/2 cleartext 端到端（`tests/test_h2c.py` + `tests/h2c_server.mojo`，`run_tests.sh` 第 98 项）**：明文那半张协议矩阵此前没有任何门禁。8 项断言覆盖 prior knowledge 的 `GET /` 与 JSON 路由、**同一连接上两个并发流**（多路复用本身，而不只是"能回 200"）、以及 `Upgrade: h2c` 仍停在 HTTP/1.1（这条是**缺口哨兵**：哪天 flare 接上升级握手，它会先变红，提醒同步 `docs/http3.md` 与 README 第 6 条）。`h2` 包缺失时优雅跳过，与 ALPN h2 那一节一致。
+- **HTTP/2 cleartext 端到端（`tests/test_h2c.py` + `tests/h2c_server.mojo`，`run_tests.sh` 第 98 项）**：明文那半张协议矩阵此前没有任何门禁。8 项断言覆盖 prior knowledge 的 `GET /` 与 JSON 路由、**同一连接上两个并发流**（多路复用本身，而不只是"能回 200"）、以及 `Upgrade: h2c` —— 这条**判反过一次并已更正**：原先钉的是「回 HTTP/1.1 200，即不接受升级」，而它自己发
+  的 `HTTP2-Settings` 是**整个 SETTINGS 帧**，RFC 7540 §3.2.1 要的是去掉 9 字节帧头的 payload 再 base64url；
+  「无法履行的升级必须忽略」是对端的义务，那个 200 是**正确的 200**。换合法 payload，同一台服务器立刻回 `101`。
+  现在两侧都钉：合法 → `101` + 紧跟 SETTINGS 帧 + 原请求在 h2 stream 1 上回 `200` 且正文正确；畸形 → 仍是
+  HTTP/1.1 200（忽略，而不是半做）。README 与 `docs/http3.md` 里「不接受 `Upgrade: h2c`」那句随之删除/改正，
+  它们正是从这条用例来的。`h2` 包缺失时优雅跳过，与 ALPN h2 那一节一致。
 
 - **`tests/test_python_free_lane.mojo`（5 例，`tests/run_tests.sh` 第 96 项）**：从两个方向钉住
   `python_free`——只有 raw 路由的应用（连 404 也算）是纯的；挂了 hook / 异常处理器 / 普通路由就回到

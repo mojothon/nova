@@ -2118,7 +2118,7 @@ unit_run test_http_client_policy.mojo "outbound http policy (timeout split, back
 # ---------------------------------------------------------------------------
 if [ "$RUN_API" -eq 1 ]; then
     echo ""
-    echo "--- 98. HTTP/2 cleartext (h2c prior knowledge + the Upgrade gap) ---"
+    echo "--- 98. HTTP/2 cleartext (h2c prior knowledge + Upgrade handshake) ---"
 
     if ! nova_build "$SCRIPT_DIR/h2c_server.mojo" /tmp/nova_h2c_test 2>&1; then
         log_fail "h2c server build"
@@ -2210,7 +2210,7 @@ if [ "$RUN_API" -eq 1 ]; then
         if LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
             timeout -s KILL 300 /tmp/nova_wire_protocol \
             > /tmp/nova_wire_protocol.log 2>&1; then
-            log_pass "wire protocol (keep-alive / framing / request side, 9 cases)"
+            log_pass "wire protocol (keep-alive / framing / request side + h2c upgrade, 10 cases)"
         else
             log_fail "wire protocol"
         fi

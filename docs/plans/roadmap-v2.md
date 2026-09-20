@@ -30,10 +30,10 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | 🟧 2.0 候选 | 默认路径不再为 DI 建 dict |
 | [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | 🟧 2.0 候选 | 默认不再出现这两条路由 |
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
-| [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟧 2.0 候选（09-20 判定） | 2.0 让 `rate` 参与判定；README 第 10 条措辞同步 |
+| [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟧 2.0 候选（09-20 判定） | 2.0 让 `rate` 参与判定；README 第 9 条措辞同步 |
 | [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
 | [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
-| [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | 🟩 1.x 加法 | 补一条入口即可 |
+| [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | 🟩 1.x 加法（09-20 实测） | `Upgrade: h2c` 已通（已钉）；chunked 在上游 flare |
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
 | [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | 🟧 2.0 政策 | CHANGELOG 一条不见 deprecated |
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
@@ -69,7 +69,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **现状**：`src/nova/routing/router.mojo` 的 `dispatch()` 在 trie 没命中时统一 `return not_found("Nova 404: Route not found -> ...")`。路径存在但方法不对、与路径根本不存在，落到同一个 404。
 - **为什么不能直接当 bug 修**：状态码是行为。今天把 404 换成 405，正在按 404 分支处理的应用会立刻走错分支；下面 V2-01 落地后，这条还额外牵连错误体的默认形状。两条一起在 2.0 改，比拆开改两次便宜。
 - **完成判据**：路径存在而方法不在 `Allow` 列表里 → `405` + `Allow` 头；路径不存在仍是 404。为此要先给 router 补一次「路径命中 / 方法不匹配」的区分。
-- **未钉**（2026-09-20 更正）：README 已知缺口第 12 条已经列了这一条，所以「清单没记」这一半**已经不成立**；仍然成立的是后半句 —— **仓库里没有对应断言**（全仓只有 CORS 的 `Access-Control-Allow-*`，没有一条 `405` / `Allow` 的钉子）。它是本清单里唯一「现状只写在文档里、没钉在测试里」的条目，2.0 动手前先补测试。
+- **未钉**（2026-09-20 更正）：README 已知缺口第 11 条已经列了这一条，所以「清单没记」这一半**已经不成立**；仍然成立的是后半句 —— **仓库里没有对应断言**（全仓只有 CORS 的 `Access-Control-Allow-*`，没有一条 `405` / `Allow` 的钉子）。它是本清单里唯一「现状只写在文档里、没钉在测试里」的条目，2.0 动手前先补测试。
 
 ### V2-03 `req.di` 不再是默认物化的 Python dict
 
@@ -100,11 +100,11 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 🟧 **2.0 候选**（2026-09-20 判定）—— 挂 🟦 是因为它一边够得上规则 1、一边够得上规则 3；判定如下。
 
-- **现状**：请求路径只读 `burst`（每窗口上限），窗口固定 1 秒；`RateLimitConfig.rate` 存着但没有人在判定里读它 —— **调它不改变行为**；没有 per-client 分桶（`key_extractor` 只出现在 docstring 里）；多 worker 时每进程一份配额。见 [docs/rate-limiting.md](../rate-limiting.md) 与 README 已知缺口第 10 条。
+- **现状**：请求路径只读 `burst`（每窗口上限），窗口固定 1 秒；`RateLimitConfig.rate` 存着但没有人在判定里读它 —— **调它不改变行为**；没有 per-client 分桶（`key_extractor` 只出现在 docstring 里）；多 worker 时每进程一份配额。见 [docs/rate-limiting.md](../rate-limiting.md) 与 README 已知缺口第 9 条。
 - **规则 3 不成立**：规则 3 的前提是「文档承诺了而实现没做到」。`docs/rate-limiting.md` 用一个 `!!! warning` 块明写「`rate` 目前不参与判定」，并说清 `burst` 才是每秒上限 —— 文档不但没承诺，还警告了。所以它不是缺陷，是**已被如实描述的实现缺口**。
 - **规则 1 成立**：补上 `rate` 只会让**更多**请求被拒（真正的速率限制比「每秒窗口计数」更严），依赖当前放行量的客户端会开始收到 429。这是行为变更，不是新功能 ⇒ 只能随 2.0。per-client 分桶同侧：今天全进程一个桶，按 client 分开之后每个 client 各自有上限，同样是被拒变多。
 - **2.0 要做什么**：`rate` 真正参与判定（窗口长度不再固定为 1 秒）；per-client 分桶做成显式开关，默认仍是全进程一桶。多 worker 每进程一份配额那条是进程模型的后果，出路在 [docs/worker.md](../worker.md)，与 2.0 无关。
-- **完成判据**：调小 `rate`，稳态放行量跟着变小（今天调它什么都不变）；README 已知缺口第 10 条的措辞从「`rate` 不参与判定」变成行为表的一部分。
+- **完成判据**：调小 `rate`，稳态放行量跟着变小（今天调它什么都不变）；README 已知缺口第 9 条的措辞从「`rate` 不参与判定」变成行为表的一部分。
 
 ### V2-07 内存缓存不过期、不淘汰
 
@@ -127,10 +127,13 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-09 chunked 上行 / `Upgrade: h2c`
 
-🟩 **不必等 2.0 —— 同样是加法。**
+🟩 **不必等 2.0 —— 都是加法**。但 2026-09-20 实测之后，两条落在不同地方：一条已经不在缺口里，另一条不在本仓库。
 
-- **现状**：明文请求体只认 `Content-Length`（chunked 上行拿到空体）；`Upgrade: h2c` 升级握手不被接受（服务端直接回 200 而非 101），只有 h2c prior knowledge 能用。
-- **为什么不是 2.0**：两者都是「补一条支持路径」，现有路径的行为不变。chunked 那条注意：真要支持，**先改 `tests/test_wire_protocol.mojo` 里钉住现状的断言**，否则它就成了下一个「文档说 A、实现做 B」的位置 —— 那份测试存在的意义就是让这类松懈变得显式。
+- **`Upgrade: h2c`：已经通了（此前记错）**。起一个真实服务、裸 socket 发 `Connection: Upgrade, HTTP2-Settings` + `Upgrade: h2c` + `HTTP2-Settings`（空 SETTINGS 的 base64url），回的是 **`101 Switching Protocols`**，紧跟一个 HTTP/2 SETTINGS 帧；curl 不加 `--http2-prior-knowledge` 也在明文端口上说满了 HTTP/2（`HTTP/2 200`）。「两条入口只通一条半」这句因此不成立 —— README 那条已删。
+    - **旧结论是怎么来的**（值得记一笔，免得有人照着它再判一次）：它出自 `tests/test_h2c.py` 里一个**格式错的探针**。`HTTP2-Settings` 按 RFC 7540 §3.2.1 必须是 SETTINGS 帧**去掉 9 字节帧头之后**的 payload 再 base64url；那条用例发的是**整个帧**，而「无法履行的升级必须忽略」是对端的义务，于是服务端回 `200`，用例就把 `200` 读成了「不支持」。同一台服务器上把 payload 换成合法的那条，立刻回 `101`。改后的用例两条都钉：合法 → `101` + 紧跟 SETTINGS 帧 + 原请求在 h2 stream 1 上回 `200`；畸形 → 仍是 `HTTP/1.1 200`（忽略而不是半做）。
+    - **能力不在本仓库**：明文服务器是 `src/nova/http/server.mojo` 里对 `flare.http.HttpServer` 的一行转发，升级握手在上游（`flare/http/_unified_reactor_impl.mojo` 里 `101` 刷出之后迁到 h2 连接的那条路径）。钉子：`tests/test_wire_protocol.mojo` 的 `case_an_h2c_upgrade_is_answered_101` 与 `tests/test_h2c.py` 的上面两条 —— 上游哪天把它丢掉，这里会红。
+- **chunked 上行：真缺口，也在上游**。实测两条：① chunked 上传 handler 拿到**空体**（`len=0`），剩下的分帧字节被当成下一个请求解析，紧跟一个 `400` 并关闭连接；② `Content-Length` 承诺的上行没发完时，服务端既不报错也不回 `4xx`，而是一直等到空闲计时器把连接收掉 —— 连接是被占住，不是被拒绝。上游解析器把这一点明写在注释里（`flare/http/_server/parse.mojo`：「The server today does not decode chunked request bodies」，只把 chunked 当成「请求体为零」处理）⇒ 修它在 flare，nova 随 flare 升级获得（与之前 WS 丢帧那条同一条路）。
+- **动之前先补**：真要支持 chunked，**先改 `tests/test_wire_protocol.mojo` 里钉住现状的断言**（`case_a_chunked_request_body_is_not_decoded`），否则它就成了下一个「文档说 A、实现做 B」的位置 —— 那份测试存在的意义就是让这类松懈变得显式。
 
 ### V2-10 默认路径零 Python
 
@@ -263,15 +266,15 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ## README 里有、本清单没登记的（2026-09-20 反向对账）
 
-维护约定只写了单向同步（进了本清单 ⇒ README 那侧要同步）。反向查一遍（本次同步前 README 是 15 条，V2-20 收口后是 14 条），其中有 3 条不在这份清单里，判定如下：
+维护约定只写了单向同步（进了本清单 ⇒ README 那侧要同步）。反向查一遍（对账时 README 是 15 条：V2-20 收口删掉一条，本次又把过期的 HTTP/2 那条删掉，现 13 条），其中有 3 条不在这份清单里，判定如下：
 
 | README 条 | 判定 | 归处 |
 | --- | --- | --- |
 | 第 2 条 多 worker 不共享内存状态 | ⬜ 设计如此 —— 进程模型的直接后果，出路（Redis 后端 / 固定跑单进程）已在 [docs/worker.md](../worker.md) 写清，不是待办 | 不进本清单；其中「限流每进程一桶」那一半归 [V2-06](#v2-06-限流的-rate-与-per-client-桶) |
 | 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 有人动手时再登记一条，现在不占位置 |
-| 第 8 条 HTTP/2 两条入口只通一条半 | 拆两半：不接受的 `Upgrade: h2c` = 🟩（已被 [V2-09](#v2-09-chunked-上行与-upgrade-h2c) 覆盖）；ALPN 协商那条是已实现的 | 已由 V2-09 覆盖，不另开条目 |
+| 第 8 条（对账时的编号）HTTP/2 两条入口只通一条半 | 09-20 实测：**这句已经错了** —— 裸 socket 发合法的 `Upgrade: h2c` 回的是 `101`（紧跟 SETTINGS 帧），curl 不加 `--http2-prior-knowledge` 也在明文端口说满 HTTP/2；能力在上游 flare。旧结论出自 `tests/test_h2c.py` 里一个把 `HTTP2-Settings` 写成整个帧的探针 | 已从 README 删除（不是「待办」，是过期描述）；用例已改成钉住「合法 → 101 / 畸形 → 200」两侧 |
 
-（第 11 条「Mojo 1.0.0 把 `assert` 编译成空操作」是工具链事实，不是框架缺口 —— 两侧都不该把它当待办，写在这里是为了让下次对账的人不必再判一次。）
+（第 10 条「Mojo 1.0.0 把 `assert` 编译成空操作」是工具链事实，不是框架缺口 —— 两侧都不该把它当待办，写在这里是为了让下次对账的人不必再判一次。）
 
 ## 什么时候真的开 2.0
 

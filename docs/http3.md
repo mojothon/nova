@@ -52,14 +52,14 @@ app.run(host="0.0.0.0", port=8443,
 | HTTP/3（QUIC） | UDP（默认 443）未被屏蔽 + TLS | ✅ | `http3=True` 启用；QUIC 强制 TLS |
 | HTTP/2 over TLS | TCP + TLS，ALPN 协商 `h2` | ✅ | `ssl_certfile` + `ssl_keyfile` 一给就有；nova 侧 ALPN 通告 `["h2", "http/1.1"]`，握手后按协商结果派发到 `flare.http2.Http2Connection` |
 | HTTP/2 cleartext（h2c） | 明文 TCP + 客户端直接发 preface（RFC 9113 §3.4 prior knowledge） | ✅ | 明文端口的 reactor 会做 preface peek，实测 `GET /` 返回 200 |
-| HTTP/2 cleartext 升级 | 明文 TCP + `Upgrade: h2c`（RFC 7540 §3.2） | ❌ | **不接受**：服务端按 HTTP/1.1 直接回 `200` 而不是 `101`（flare 的 `dispatch_h2c_upgrade` 存在，服务端循环没接） |
+| HTTP/2 cleartext 升级 | 明文 TCP + `Upgrade: h2c`（RFC 7540 §3.2） | ✅ | **接受**（2026-09-20 实测）：回 `101 Switching Protocols` 并紧跟 SETTINGS 帧，curl 不加 `--http2-prior-knowledge` 也在明文端口说满 HTTP/2。能力在上游 flare（明文服务器是 `nova.http.server` 对 `flare.http.HttpServer` 的一行转发），钉子 `tests/test_wire_protocol.mojo: case_an_h2c_upgrade_is_answered_101` |
 | HTTP/1.1 | 任何情况 | ❌ | 兜底 |
 
 **UDP 443 被屏蔽时**（企业网络常见）客户端退回 TCP，此时：
 
 - TLS 终止在 Nova 上 → ALPN 协商 `h2`，**多路复用不丢**，只是失去 H3 的队头阻塞消除与 0-RTT。
-- TLS 终止在 LB / 网关上 → 最后一跳是明文：LB 必须发 h2c preface（prior knowledge）才有 h2；只做 `Upgrade: h2c` 握手的客户端会停在 HTTP/1.1。
-- 无论哪种，**H3 不可用不会把应用打回 H1**——除非最后一跳本身是明文且只走升级握手。
+- TLS 终止在 LB / 网关上 → 最后一跳是明文：两条 h2c 入口都通（prior knowledge 或 `Upgrade: h2c` 升级握手），多路复用不丢。
+- 无论哪种，**H3 不可用不会把应用打回 H1**——前提是最后一跳还能说 h2（明文端口现在两条入口都能）。
 
 自己验一遍（两条命令）：
 
@@ -69,6 +69,9 @@ curl -sv --http2 https://127.0.0.1:8443/ 2>&1 | grep -i "ALPN\|HTTP/2"
 
 # h2c prior knowledge（明文端口）
 curl -sv --http2-prior-knowledge http://127.0.0.1:8000/ 2>&1 | grep -i "HTTP/1.1\|HTTP/2"
+
+# h2c 升级握手（明文端口，客户端只做 Upgrade）
+curl -sv --http2 http://127.0.0.1:8000/ 2>&1 | grep -i "101\|HTTP/2"
 ```
 
 ## 客户端验证
