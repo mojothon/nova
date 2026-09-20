@@ -19,6 +19,9 @@ app.delete("/users/{id}", delete_user) # DELETE /users/123
 app.patch("/users/{id}", patch_user)  # PATCH /users/123
 app.options("/users", options_users)  # OPTIONS /users
 app.head("/files", head_files)        # HEAD /files
+
+# 任意方法 —— 挂 WSGI / ASGI 这类「什么方法都吃」的应用时用
+app.any("/legacy", legacy_gateway)    # 任何方法都进这个 handler
 ```
 
 ## 路径参数
@@ -133,6 +136,7 @@ for i in range(len(routes)):
 1. 静态路径优先于动态路径（`/users/new` 优先于 `/users/{id}`）
 2. 静态文件挂载点优先于路由（`/static/` 前缀先于路由器匹配）
 3. 先注册的路由优先级更高
+4. **具体方法优先于 `app.any` 的通配**：通配只在「按请求方法精确匹配失败」之后才试，所以同一路径上 `app.get` 会盖住 `app.any`
 
 ## 性能特点
 

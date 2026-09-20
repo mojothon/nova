@@ -32,7 +32,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
 | [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟦 待判定 | 判定结论 + 行为表更新 |
 | [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
-| [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | 🟩 1.x 加法 | 路由能代理任意方法 |
+| [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
 | [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | 🟩 1.x 加法 | 补一条入口即可 |
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
 | [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | 🟧 2.0 政策 | CHANGELOG 一条不见 deprecated |
@@ -116,10 +116,12 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-08 WSGI / ASGI 网关挂不上路由
 
-🟩 **不必等 2.0 —— 缺的是加法，不是许可。**
+✅ **已于 2026-09-20 收口** —— 缺的是加法，不是许可。
 
-- **现状**：`nova.gateway.WSGIApp` / `ASGIApp` 已实现并有适配器级单测，但两件事挡着：`Nova` 没有任意方法的路由注册入口（模块 docstring 里那个 `app.any` 并不存在），且 `handle()` 要 request 所有权，而路由 handler 拿到的是借用引用。
-- **为什么不是 2.0**：补「任意方法注册」或让 `handle()` 接受借用引用，任一都是**新增** API，不改动现有用法。缺的两块清单见 [docs/gateway.md](../gateway.md)。
+- **曾经是什么**：`nova.gateway.WSGIApp` / `ASGIApp` 已实现并有适配器级单测，但 `Nova` 只有七个按方法的注册入口，没有任意方法的 ⇒ 网关注册成 `app.get` 之后，POST / DELETE / 任何没名字的动词一律 404，而「只答 GET 的网关」不算网关。
+- **一处误记也一并更正**：旧文档（含模块 docstring）还写着「`handle()` 要 request 的所有权，路由 handler 只有借用引用，所以编译失败」。实测不成立：编译不过的是 `gw.handle(req^)` 这种转移写法，`gw.handle(req)` 能编译能跑，`def(NovaRequest) raises -> Response` 也能注册。也就是说这一条从来不是缺口 —— 它是把「`^` 不能用于借用参数」误记成了签名问题。
+- **落地**：`Router` 的 trie 里方法槽多了一个通配值 `ANY_METHOD`（`"*"`）：先按请求自己的方法走一遍，miss 了再退回通配，所以具体方法永远压住通配。`Nova.any()` / `RouterGroup.any()` 是入口（后者经 `include_router` 照常带前缀）。通配路由不进 `walk_routes()` ⇒ 不出现在生成的 OpenAPI 里。
+- **钉子**：`tests/test_gateway_wsgi_asgi.mojo` 新增 6 条 —— WSGI 挂 `app.any` 后 GET/POST/DELETE/FROBNICATE 全部进应用（此前除 GET 全是 404）、ASGI 侧连请求体一起、具体方法盖住通配、通配下路径参数照常、`RouterGroup.any` 带前缀、通配不进 introspection。其中「回退前清空参数 dict」这条专门盯住半途写入的参数漏过来。**10 组变异全部转红**。
 
 ### V2-09 chunked 上行 / `Upgrade: h2c`
 

@@ -99,19 +99,22 @@ journal.push_and_record(sse_event_with_id("evt-43", "world"), channel)
 
 ## WSGI/ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）
 
-把现成 Python WSGI/ASGI 应用接到 Nova 请求之上，桥回 `flare.Response`（**挂进路由这一层今天还不能用**，见 [网关专页](gateway.md)）：
+把现成 Python WSGI/ASGI 应用挂到 Nova 路由上，桥回 `flare.Response`（入口是 `app.any`，
+**任意方法**都能进 —— 细节见 [网关专页](gateway.md)）：
 
 ```mojo
 from nova.gateway import WSGIApp, ASGIApp
 
-# 注意:这两个适配器今天还挂不上路由 —— Nova 没有任意方法的注册入口,
-# 且 handle() 需要 request 的所有权,而路由 handler 只有借用引用。
-# 详见 [WSGI / ASGI 网关](gateway.md)。
-var gw = WSGIApp(flask_app)
-var resp = gw.handle(req^)      # req 是归你所有的 NovaRequest
+def legacy(req: NovaRequest) raises -> Response:
+    var gw = WSGIApp(flask_app)
+    return gw.handle(req)
+
+app.any("/legacy", legacy)      # GET 之外的方法也进这个应用
 ```
 
-今天只有自己持有 request 的代码能调用它（`tests/test_gateway_wsgi_asgi.mojo` 就是这种用法）。
+旧版本这里写着「挂不上路由」：一是当时确实没有任意方法的注册入口（2026-09-20 的 `app.any`
+补上了），二是误以为 `handle()` 需要 request 的所有权 —— 事实是 `gw.handle(req)` 一直能编译
+能跑，编译不过的是 `gw.handle(req^)`。两处都已更正。
 
 WSGI 侧按 PEP 3333 构建 environ（`wsgi.input` 为 BytesIO、`HTTP_*` 头映射、`CONTENT_TYPE`/`CONTENT_LENGTH` 特判），收集 start_response status/headers 并拼接 body；ASGI 侧按 ASGI 3.0 构建 scope，`receive()` 返回单 `http.request`，`asyncio.run()` 驱动协程后重组 `http.response.start` + `http.response.body`。两条路径都映射回 `flare.Response`（状态码 + 头 + 字节体）。
 

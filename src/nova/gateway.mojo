@@ -9,28 +9,45 @@ the respective Python calling convention, run the app, and translate the
 Python response back into a native :class:`~flare.http.Response`,
 with the intent that Python apps appear as ordinary Nova handlers and
 inherit the whole pipeline (middleware, tracing, rate limiting, …) —
-see the warning below for how much of that is reachable today.
+see the note below for how to mount one on a route.
 
-.. warning::
+.. note::
 
-   **Not mountable yet.** ``Nova`` exposes only the per-method route
-   helpers (``get`` / ``post`` / ``put`` / ``delete`` / ``patch`` /
-   ``options`` / ``head``) — there is no catch-all registration — and
-   :meth:`handle` takes the request *by value*, while route handlers
-   receive a borrowed ``NovaRequest``.  Calling ``handle`` from inside a
-   route handler therefore does not compile.  Today ``handle`` can only be
-   called by code that owns the request (see
-   ``tests/test_gateway_wsgi_asgi.mojo``); ``docs/gateway.md`` lists the
-   two small pieces still missing.
+   **Mount it with** ``Nova.any(path, handler)`` — the catch-all route
+   registration.  A WSGI / ASGI app answers methods Nova has no helper
+   for, so registering one with ``app.get`` leaves every other method a
+   404.  A concrete-method route on the same path still wins: ``any`` is
+   the fallback, not a takeover.  Catch-all routes are left out of the
+   generated OpenAPI document, which has no way to say "any method".
 
-Example — call the adapter directly::
+   An earlier version of this docstring claimed :meth:`handle` *needs* the
+   request by value and therefore cannot be called from a route handler.
+   Measured wrong in 2026-09-20: ``gw.handle(req)`` compiles and runs
+   inside a ``def(NovaRequest) raises -> Response`` handler — what does
+   not compile is ``gw.handle(req^)``, because ``^`` cannot transfer out
+   of a borrowed parameter.  The missing piece was only ever the catch-all
+   entry point.
+
+Example — mount it on a route::
+
+    from nova.gateway import WSGIApp
+    from std.python import Python
+
+    def legacy(req: NovaRequest) raises -> Response:
+        var wsgi_app = Python.import_module("legacy").wsgi_app
+        var gw = WSGIApp(wsgi_app)
+        return gw.handle(req)
+
+    app.any("/legacy", legacy)      # every method, not just GET
+
+Example — call the adapter directly (you own the request)::
 
     from nova.gateway import WSGIApp
     from std.python import Python
 
     var wsgi_app = Python.import_module("legacy").wsgi_app
     var gw = WSGIApp(wsgi_app)
-    var resp = gw.handle(req^)      # req is a NovaRequest you own
+    var resp = gw.handle(req)       # req is a NovaRequest you own
 """
 
 from std.python import Python, PythonObject

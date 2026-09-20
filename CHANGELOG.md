@@ -182,6 +182,8 @@
 - **LLM / A2A 出站调用改走 `nova.http.request()`**：`OpenAIProvider` / `AnthropicProvider` 新增 `retry` 参数，`A2AClient`、`OpenAICompatProvider` 与 `Agent` 新增 `max_retries`——**默认都是 0（不重试）**，`timeout_ms` 的语义也不变（仍是「一次调用的传输期限」），因此不传就是原行为。变化在内部：每次调用现造 `HttpClient`、每个请求手设一遍头的写法消失，重试与总预算由同一份策略驱动。
 - **四条安全默认值改为可开启（默认一个没动，判定见 `docs/plans/roadmap-v2.md` 的 V2-15）**：`SessionMiddleware(secure=True)` 是四条里唯一「开关本就存在」的；另外三个开关是新增的纯加法 —— `SecurityHeadersConfig.production(hsts_max_age_sec=…, csp=…)` 现在能一并下发 CSP（此前 `production()` 只设 HSTS，`content_security_policy` 默认为空），`CsrfConfig.constant_time` 让 CSRF 的 cookie/header token 比较走常量时间（此前是 `==`，耗时取决于第一个不同字节在哪个位置；JWT 的**签名**比较早已是常量时间，唯独这里不是），`jwt_verify` / `jwt_verify_json` 新增 `verify_nbf` 形参，只在要求时校验 `nbf`（此前只校验 `exp`，所以「明天才生效」的 token 今天就被接受）。四条默认值与改动前完全一致：它们都是默认值翻转，属冻结的行为面，翻默认要等 MAJOR —— 已在 2.0 清单里判为 🟧 V2-15，README 已知缺口同步列出（第 13 条）。
 
+
+- **`Nova.any()` / `RouterGroup.any()`：任意方法的路由注册入口**：此前 `Nova` 只有 `get` / `post` / `put` / `delete` / `patch` / `options` / `head` 七个按方法的入口，于是「什么方法都吃」的应用无处可挂 —— 把 WSGI / ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）注册成 `app.get` 之后，POST、DELETE 以及任何没有快捷方法的动词一律 404，而**只答 GET 的网关不算网关**。现在路由 trie 的方法槽多了一个通配值 `ANY_METHOD`（`"*"`）：先按请求自己的方法走一遍，miss 了才退回通配 ⇒ 同一路径上具体方法永远压住 `app.any`，路径参数照常解析；`RouterGroup.any()` 经 `include_router` 照常带前缀。通配路由**不进** `walk_routes()` ⇒ 不出现在自动生成的 OpenAPI 里（规范里没有「任意方法」这个操作，硬塞一个 `"*"` 只会产出不合法的文档）。纯加法：七个按方法的入口与它们的匹配顺序都没动。
 ### Changed
 
 - **MCP OAuth 端点的响应不再用 Python dict 当 JSON 容器（`nova/mcp/oauth.mojo`）**：注册、
@@ -373,6 +375,8 @@
   早已按「TTL 会过期」写下承诺，属判定规则第 3 条（文档说了、代码没做），改动是修复而不是新形状。端到端那条用例
   把 body 写成「handler 被调用了几次」的计数，所以命中与否肉眼可见 —— 修好之前第三次请求读到的仍是旧 body。
   **7 组变异全部转红**，含把 LRU 退化成 FIFO、以及把这条用例里的 TTL 调大。
+
+- **网关文档那条「挂不上路由」有一半是误记**：`docs/gateway.md` 与 `nova.gateway` 的模块 docstring 都写着「`handle()` 要取得 request 的所有权，而路由 handler 拿到的是借用的 `NovaRequest`，因此编译失败」。实测不成立 —— 编译不过的是 `gw.handle(req^)` 这种**转移写法**（`^` 不能用在借用的参数上），而 `gw.handle(req)` 能编译也能跑；`app.get()` 同样接受 `def(NovaRequest) raises -> Response` 的 handler。真正缺的从头到尾只有「任意方法的注册入口」这一件，已随 `Nova.any()` 补上。两处文档与 `docs/production-toolkit.md` 的示例一并更正。
 
 ### Tests
 

@@ -2,23 +2,30 @@
 
 把现成的 Python Web 应用接进 Nova：Flask / Django 这类 WSGI 应用，以及 FastAPI / Starlette / Quart 这类 ASGI 应用。适配器负责把 `NovaRequest` 翻译成对应的 Python 调用约定，跑完再把 Python 的响应翻回原生 `Response`。
 
-!!! warning "先读这一段：它今天挂不上路由"
-    这两个适配器**已经实现并且有单元测试**，但**还不能用在一个真实路由上**——两个缺口叠加导致的：
+!!! note "挂载入口是 `app.any` —— 任意方法"
+    这两个适配器能挂在真实路由上，入口是 `app.any(path, handler)`：一个**任意方法**的注册点。
+    WSGI / ASGI 应用本来就要吃掉 GET 之外的全部方法（POST、DELETE，以及 Nova 没有快捷方法的
+    那些动词），注册成 `app.get` 的话，其余方法一律 404。
 
-    1. `Nova` 只提供 `get` / `post` / `put` / `delete` / `patch` / `options` / `head`，**没有**任意方法的入口。模块 docstring 里写的 `app.any("/legacy", gw.handle)` 并不存在。
-    2. `WSGIApp.handle(req)` / `ASGIApp.handle(req)` 要求取得 request 的**所有权**，而路由 handler 拿到的是**借用的** `NovaRequest`。于是这样写：
+    ```mojo
+    from nova.gateway import WSGIApp
 
-       ```mojo
-       def legacy(req: NovaRequest) raises -> Response:
-           return gw.handle(req^)   # error: cannot transfer out of immutable reference
-       ```
+    def legacy(req: NovaRequest) raises -> Response:
+        var gw = WSGIApp(flask_app)
+        return gw.handle(req)
 
-       会直接编译失败；把 handler 声明成 `var req` / `mut req` 又不再符合 `app.get()` 要求的
-       `def(NovaRequest) raises thin -> Response`，注册时类型对不上。
+    app.any("/legacy", legacy)      # GET 之外的方法也进这个应用
+    ```
 
-    换句话说：**今天在真实应用里还用不上它**。走到"可用"差两步之一，而且都很小：给 Nova 加一个任意方法的路由注册入口，或者让 `handle` 接受借用的 request——两个都补上才完整，因为网关本来就要吃掉 GET 之外的全部方法。
+    三点记住：① **具体方法优先** —— 同一路径上 `app.get` 会盖住 `app.any`，通配是回退而不是
+    接管；② 路径参数照常解析；③ 通配路由**不进自动生成的 OpenAPI**（规范里没有「任意方法」
+    这个操作，硬塞一个 `"*"` 只会产出不合法的文档）。`RouterGroup.any()` 同理，前缀照常带上。
 
-    在此之前，能调用 `handle()` 的地方只有**你自己拥有那份 `NovaRequest` 的代码**：`tests/test_gateway_wsgi_asgi.mojo` 就是这种用法——构造请求、`gw.handle(req^)`、断言回来的状态码与响应体。它也是目前唯一可运行的参考样例。
+    顺带更正一处旧文档的错误：这里曾写着「`handle()` 需要 request 的所有权，而路由 handler
+    只有借用引用，因此编译失败」—— 实测不成立（2026-09-20）。编译不过的是 `gw.handle(req^)`
+    那种**转移写法**（`^` 不能用在借用的参数上），而 `gw.handle(req)` 一直能编译也能跑；
+    `app.get()` 同样接受 `def(NovaRequest) raises -> Response` 的 handler。真正缺的从头到尾
+    只有「任意方法的注册入口」这一件事。
 
 ## WSGI 侧做了什么
 
@@ -42,5 +49,5 @@
 
 ## 相关
 
-- 生产工具箱里也有一段网关说明：[production-toolkit.md](production-toolkit.md)（那里的 `app.get(..., WSGIApp(...))` 示例同样编译不过，已按本节更正）。
+- 生产工具箱里也有一段网关说明：[production-toolkit.md](production-toolkit.md)（那里的示例已同步改成 `app.any`）。
 - 想要"不进 Python"的高性能路径，看 raw 路由与 [slow-endpoints.md](slow-endpoints.md)。
