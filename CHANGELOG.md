@@ -347,6 +347,22 @@
   涉及 api_versioning / background_tasks / concurrent / datastar / event_bus / event_bus_cross_process /
   hot_reload / response_cache / security / sse_replay / task_scheduler。
 
+- **挂载目录的条件请求终于看得到 `If-Modified-Since`**：`StaticFiles.serve` 的日期轴一直是接好的 ——
+  直接调用时传一个未来的 `If-Modified-Since` 就回 `304`，但同一份请求走 `app.mount_static` 却恒回 `200`。
+  原因不在路由：静态挂载是洋葱的核心，`Pipeline.next` 走到最内层时才 `serve()`，而交给它的三条条件头
+  （`If-None-Match` / `If-Modified-Since` / `Range`）取自 **`NovaRequest` 的 header 字典**而不是 Flare
+  的 request 对象 —— `src/nova/core/request.mojo` 的抓取清单里有另外两条，注释写的正是「静态挂载处在洋葱
+  核心时读回」，唯独漏了这一条 ⇒ `req.header()` 拿到空串。后果是挂载目录下的条件请求只有 ETag 那条轴生效，
+  日期轴形同虚设，每次都回全量正文。修法是一行 `self._grab_header(req, "If-Modified-Since")`，不碰导出面，
+  旧调用点一句不改。不算破坏性变更的理由：多抓一个头只是让原本恒为空的 `req.header()` 取到请求里的真实值，
+  而 `NovaRequest.header()` 的契约本就是回显请求头；且 `docs/static-files.md` 的「条件请求」早已把挂载之后的
+  `GET /static/app.js` 带 `If-Modified-Since` 回 `304` 写成示例 —— 属「文档承诺了而实现没做到」那一类。
+  **为什么静默了这么久**：两条路径各有一份覆盖 —— 直接调用那条一直是绿的，走洋葱这条被钉在
+  `tests/test_known_gaps.mojo` 里当「KNOWN GAP」，两个事实并存到今天才对上。那条断言按本仓库的规矩在转绿后
+  删除，行为搬进 `tests/test_static.mojo` 的 `_test_date_axis_survives_the_onion`（装了中间件也回 `304`，
+  且响应真的穿回中间件链），两个方向都钉 —— 一个无条件回 `304` 的挂载只能满足其中一条。**5 组变异全部转红**，
+  含撤回那一行 `_grab_header`。
+
 ### Tests
 
 - **`resolve_locale` 的回退策略单独钉住（`tests/test_i18n_fallback.mojo`，`run_tests.sh` 第 99 项，10 例）**：它和 `nova.http.negotiation.best_language_match` 吃一样的输入、返回一样的东西，差一格就会被"顺手用现成 helper"抹平——而翻译站点正是靠这格差异才能让 `zh-CN` 读者落到 `zh` 目录。三组对照断言直接把「两者**必须**不一致」写成断言（`zh-CN`→`zh` vs RFC 的 `""`、`*`→default vs `zh`、`q=0`→`en` vs `""`），并单列现在的三个边：只截一次到主语言子标签（会跳过 `zh-Hans`）、`*` 不是通配符、`q=0` 仍然接受（RFC 7231 §5.3.1 里 q=0 是"不可接受"）。行为表进了 `docs/i18n.md` 的「回退策略」。13 处变异全部转红。

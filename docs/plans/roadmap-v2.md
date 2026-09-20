@@ -40,13 +40,13 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | 🟥 2.0 必做 | task 存在 Mojo 结构里，`get_task()` 不再是 dict |
 | [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | 🟥 2.0 必做 | resolver 的返回类型写进签名与文档 |
 | [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | 🟧 2.0 候选 | 四条默认翻转，缺口钉子变红 |
-| [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | 🟩 不必等 2.0 | 挂载目录下带未来 IMS 的 GET 回 304 |
+| [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
 | [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟧 2.0 候选 | 未 ack 的任务可回收，崩溃不丢 |
 | [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 2.0 候选 | TLS 下并发客户端不互相阻塞 |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | 🟩 不必等 2.0 | 事务期内 CRUD 复用事务连接 |
 
-状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0。
+状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0 · ✅ 已在 1.x 收口（条目保留，供后来的人看清它曾经是什么）。
 
 ---
 
@@ -197,13 +197,14 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-16 挂载的静态目录拿不到 `If-Modified-Since`
 
-🟩 **不必等 2.0 —— 判定规则第 3 条：文档承诺了而实现没做到。**
+✅ **已于 2026-09-20 收口** —— 判定规则第 3 条：文档承诺了而实现没做到，属 1.x 缺陷修复。
 
-- **现状**：`StaticFiles.serve` 的形参里就有日期轴，直接调用它、传一个未来的 `If-Modified-Since`，回 `304`；但同一个请求走 `app.mount_static` 时回 `200`。原因不在路由：洋葱核心（`src/nova/core/middleware.mojo`）确实把 `req.header("If-Modified-Since")` 传了下去，只是这个头不在 `src/nova/core/request.mojo` 的抓取清单里 —— 清单里有 `If-None-Match` 与 `Range`，两处注释写的正是「静态挂载处在洋葱核心时读回」，唯独漏了这一个，于是 `req.header()` 拿到空串。
-- **已经做好的部分**：日期轴本身是完整的（`nova.http.negotiation.unmodified_since`，连同三种 ETag 校验器的优先级）；挂载路径上 `If-None-Match` 那条轴是通的。「直接调用回 304、走挂载回 200」这对对照断言钉在 `tests/test_known_gaps.mojo`，其中还有一条钉住中间件确实跑了（`X-Gap-Mw: yes`），所以不是路由没命中。
-- **后果**：挂载目录下的条件请求只有 ETag 生效，日期轴形同虚设 —— 每次都回全量正文。
-- **修法**：抓取清单里加一行 `self._grab_header(req, "If-Modified-Since")`。旧调用点一句不改，不碰任何导出面。
-- **完成判据**：挂载目录下带未来 `If-Modified-Since` 的 GET 回 `304`（那条断言从「KNOWN GAP」红转绿）。
+- **曾经是什么**：`StaticFiles.serve` 的形参里就有日期轴，直接调用它、传一个未来的 `If-Modified-Since`，回 `304`；但同一个请求走 `app.mount_static` 时回 `200`。原因不在路由：洋葱核心（`src/nova/core/middleware.mojo`）确实把 `req.header("If-Modified-Since")` 传了下去，只是这个头不在 `src/nova/core/request.mojo` 的抓取清单里 —— 清单里有 `If-None-Match` 与 `Range`，两处注释写的正是「静态挂载处在洋葱核心时读回」，唯独漏了这一个，于是 `req.header()` 拿到空串。
+- **这一半一直没动**：日期轴本身是完整的（`nova.http.negotiation.unmodified_since`，连同三种 ETag 校验器的优先级）；挂载路径上 `If-None-Match` 那条轴始终是通的。
+- **后果（已消除）**：挂载目录下的条件请求只有 ETag 生效，日期轴形同虚设 —— 每次都回全量正文。而 `docs/static-files.md` 的「条件请求」一节早把挂载之后的 `GET /static/app.js` 带 `If-Modified-Since` 回 `304` 写成了示例：承诺在那儿，实现没跟上 —— 这正是本条适用第 3 条而不是冻结面的原因。
+- **为什么静默了这么久**：两条路径各有一份覆盖。直接调用那条一直是绿的（`_test_if_modified_since_answers_304`）；走洋葱这条则被钉在 `tests/test_known_gaps.mojo` 里当「KNOWN GAP」（含一条 `X-Gap-Mw: yes` 证明中间件确实跑了，所以不是路由没命中）。「一条绿」与「一条承认自己是红的」描述的是同一个挂载、同一份请求，并存到今天才对上。
+- **落地**：`src/nova/core/request.mojo` 的抓取清单加一行 `self._grab_header(req, "If-Modified-Since")`。旧调用点一句不改，不碰任何导出面。**为什么不是 Breaking**：多抓一个头只是让原本恒为空的 `req.header("If-Modified-Since")` 取到请求里的真实值 —— `NovaRequest.header()` 的契约本就是回显请求头，漏掉一个是违背契约而不是遵守它。唯一的观测量是挂载目录下的条件请求从此可能回 `304`，而那正是文档承诺的行为。
+- **钉子搬了家**：`test_known_gaps.mojo` 里那条红转绿的钉子按本文件的规矩删掉，事实搬进 `tests/test_static.mojo` 的 `_test_date_axis_survives_the_onion` —— 装了中间件也回 `304`，且响应真的穿回中间件链；两个方向都钉，因为一个无条件回 `304` 的挂载只能满足其中一条。**5 组变异全部转红**（含撤回那一行 `_grab_header`）。
 
 ---
 
