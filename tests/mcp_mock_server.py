@@ -19,9 +19,12 @@ Implements just enough of the MCP Streamable HTTP transport
 Every JSON response carries a ``MCP-Session-Id: sess-123`` header so the
 client's session-id capture/echo path is covered.
 
-Usage: python3 mcp_mock_server.py [port] [--sleep SECONDS]
+Usage: python3 mcp_mock_server.py [port] [--sleep SECONDS] [--flaky N]
        (prints the bound port to stdout; --sleep adds a per-tools/call
-        delay so the agent's parallel tool executor is measurable)
+        delay so the agent's parallel tool executor is measurable;
+        --flaky N answers the first N POSTs with 503 + Retry-After: 0,
+        which is how the retry-policy tests make a call fail twice and
+        still succeed)
 """
 
 import json
@@ -47,6 +50,12 @@ _MAX_CONCURRENT = 0
 # past 5 to prove McpClient(use_pool=True) reuses one connection instead of
 # dialing per RPC.
 _MAX_PER_CONN = 0
+
+# Retry-policy gauges: how many POSTs were served in total, and how many
+# 503s the server still owes.  ``test/stats`` reports the total, so a test
+# can assert a call was *retried* rather than given up on.
+_TOTAL_REQ = 0
+_FLAKY = 0
 _LOCK = threading.Lock()
 
 
@@ -138,6 +147,19 @@ class _Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length).decode("utf-8")
         self._conn_requests += 1
+        global _TOTAL_REQ, _FLAKY
+        with _LOCK:
+            _TOTAL_REQ += 1
+            owe = _FLAKY
+            if _FLAKY > 0:
+                _FLAKY -= 1
+        if owe > 0:
+            # 503 with a zero Retry-After: retryable, and cheap to retry.
+            self.send_response(503)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         global _MAX_PER_CONN
         if self._conn_requests > _MAX_PER_CONN:
             _MAX_PER_CONN = self._conn_requests
@@ -179,6 +201,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"jsonrpc": "2.0", "id": rid, "result": result})
 
     def _dispatch(self, method, params):
+        global _TOTAL_REQ
         global _MAX_PER_CONN
         if method == "initialize":
             return {"protocolVersion": _PROTO,
@@ -242,9 +265,12 @@ class _Handler(BaseHTTPRequestHandler):
             return {}
         if method == "test/stats":
             return {"maxConcurrent": _MAX_CONCURRENT,
-                    "maxPerConn": _MAX_PER_CONN}
+                    "maxPerConn": _MAX_PER_CONN,
+                    "totalRequests": _TOTAL_REQ}
         if method == "test/reset_stats":
             _MAX_PER_CONN = 0
+            with _LOCK:
+                _TOTAL_REQ = 0
             return {}
         return _ERR
 
@@ -263,6 +289,11 @@ class _Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    if "--flaky" in sys.argv:
+        idx = sys.argv.index("--flaky")
+        if idx + 1 < len(sys.argv):
+            global _FLAKY
+            _FLAKY = int(sys.argv[idx + 1])
     if "--sleep" in sys.argv:
         idx = sys.argv.index("--sleep")
         if idx + 1 < len(sys.argv):

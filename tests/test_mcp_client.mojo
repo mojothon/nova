@@ -10,6 +10,7 @@ Validates:
 - resources/list + resources/read
 - ping
 - keep-alive-pooled transport (``use_pool=True``)
+- outbound retry policy reaching the RPC (``retry=`` — V2-21)
 - raw ``request()`` for vendor methods
 - SSE-framed response extraction
 - JSON-RPC error responses and HTTP/connection failures
@@ -21,6 +22,7 @@ from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
 
+from nova.http import RetryPolicy
 from nova.mcp.client import McpClient
 
 
@@ -77,11 +79,17 @@ def _start_mock_server() raises:
 
 
 def _stop_mock_server() raises:
-    if _has_sys("_nova_test_mcp_proc"):
-        var proc = _get_sys("_nova_test_mcp_proc")
-        Python.evaluate(
-            "lambda p: (p.terminate(), p.wait(timeout=5))"
-        )(proc)
+    var keys = List[String]()
+    keys.append("_nova_test_mcp_proc")
+    keys.append("_nova_test_mcp_flaky_port_proc")
+    keys.append("_nova_test_mcp_flaky_pooled_port_proc")
+    for i in range(len(keys)):
+        var key = keys[i]
+        if _has_sys(key):
+            var proc = _get_sys(key)
+            Python.evaluate(
+                "lambda p: (p.terminate(), p.wait(timeout=5))"
+            )(proc)
 
 
 def _mock_port() raises -> Int:
@@ -92,6 +100,47 @@ def _mock_port() raises -> Int:
 def _new_client() raises -> McpClient:
     var url = "http://127.0.0.1:" + String(_mock_port()) + "/mcp"
     return McpClient(url)
+
+
+def _start_flaky_mock(key: String) raises -> String:
+    """Spawn a mock that answers its first two POSTs with 503 (--flaky 2).
+
+    One process per case: the owed 503s are spent by whoever asks first,
+    so two cases cannot share a server.
+    """
+    if _has_sys(key):
+        return "http://127.0.0.1:" + String(_get_sys(key)) + "/mcp"
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/mcp_mock_server.py"))
+    args.append(PythonObject("0"))
+    args.append(PythonObject("--flaky"))
+    args.append(PythonObject("2"))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
+        universal_newlines=PythonObject(True),
+    )
+    var port = String(proc.stdout.readline()).strip()
+    _set_sys(key, PythonObject(port))
+    _set_sys(key + "_proc", proc)
+    return "http://127.0.0.1:" + port + "/mcp"
+
+
+def _retrying_policy() raises -> RetryPolicy:
+    """Three attempts, no real sleeping — tests should not wait.
+
+    ``retry_non_idempotent`` is on because an MCP RPC **is** a POST: the
+    policy leaves those alone by default (`tools/call` can have side
+    effects), so a caller that wants them retried has to say so.  The
+    client keeps that default — this test opts in on purpose.
+    """
+    var p = RetryPolicy(3)
+    p.jitter = False
+    p.retry_non_idempotent = True
+    return p^
 
 
 def _has_key(obj: Value, key: String) raises -> Bool:
@@ -201,6 +250,35 @@ def test_call_tool_with_pool() raises:
         "pooled client reused one connection across RPCs"
         + " (maxPerConn=" + String(max_per_conn) + ")",
     )
+
+
+def test_mcp_retries_under_the_shared_policy() raises:
+    """An MCP RPC is an outbound call like any other: it gets retried."""
+    var url = _start_flaky_mock("_nova_test_mcp_flaky_port")
+    var client = McpClient(url, retry=_retrying_policy())
+    client.connect()
+    assert_true(
+        client.connected, "initialize came through despite two 503s"
+    )
+    var stats = client.request("test/stats", "{}")
+    var served = stats["totalRequests"].int_value()
+    assert_true(
+        served >= 3,
+        "the handshake was retried, not given up on"
+        + " (totalRequests=" + String(served) + ")",
+    )
+    client.close()
+
+
+def test_mcp_pooled_retries_under_the_shared_policy() raises:
+    """The keep-alive path carries the policy too — reuse is not opt-out."""
+    var url = _start_flaky_mock("_nova_test_mcp_flaky_pooled_port")
+    var client = McpClient(url, use_pool=True, retry=_retrying_policy())
+    client.connect()
+    assert_true(
+        client.connected, "pooled initialize came through the same two 503s"
+    )
+    client.close()
 
 
 def test_ping() raises:
@@ -343,6 +421,8 @@ def main() raises:
     tests.append("test_not_connected_guard")
     tests.append("test_connection_failure")
     tests.append("test_close_resets_state")
+    tests.append("test_mcp_retries_under_the_shared_policy")
+    tests.append("test_mcp_pooled_retries_under_the_shared_policy")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -378,6 +458,12 @@ def main() raises:
                 test_connection_failure()
             elif name == "test_close_resets_state":
                 test_close_resets_state()
+            elif name == "test_mcp_retries_under_the_shared_policy":
+                test_mcp_retries_under_the_shared_policy()
+            elif name == "test_mcp_pooled_retries_under_the_shared_policy":
+                test_mcp_pooled_retries_under_the_shared_policy()
+            else:
+                raise Error("test listed but never dispatched: " + name)
             passed += 1
             print("  PASS " + name)
         except e:

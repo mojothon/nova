@@ -40,8 +40,10 @@ from json.prelude import loads, dumps
 from flare.tcp import TcpStream
 from flare.http import HttpDownload, Response
 
-from nova.http.client import HttpClient
-from nova.http.request import Request, Method
+from nova.http.client import (
+    ClientConfig, HttpClient, RetryPolicy, Timeout, request, request_pooled,
+)
+from nova.http.request import Method
 
 from nova.mcp.types import (
     McpTool,
@@ -100,6 +102,7 @@ struct McpClient(Movable, Copyable):
     var client_version: String
     var timeout_ms: Int
     var use_pool: Bool
+    var retry: RetryPolicy
     var server_name: String
     var server_version: String
     var has_tools: Bool
@@ -119,6 +122,7 @@ struct McpClient(Movable, Copyable):
         client_version: String = "1.0.0",
         timeout_ms: Int = 10_000,
         use_pool: Bool = False,
+        retry: RetryPolicy = RetryPolicy(),
     ):
         """Create a client bound to *base_url* (e.g. ``http://h:p/mcp``).
 
@@ -127,6 +131,13 @@ struct McpClient(Movable, Copyable):
             client_name: Client name sent in ``initialize``.
             client_version: Client version sent in ``initialize``.
             timeout_ms: Per-RPC HTTP timeout in milliseconds.
+            retry: Retry policy for the RPC's HTTP exchange.  Defaults to
+                ``RetryPolicy()`` — no retries, which is what every
+                version before this did.  Note that an RPC **is** a POST,
+                so a policy only retries it with
+                ``retry_non_idempotent = True``: this client does not flip
+                that for you, because ``tools/call`` can have side
+                effects and repeating one is the caller's call.
             use_pool: Use one keep-alive-pooled ``HttpClient`` held for
                 the client's lifetime (RPCs reuse a warm connection)
                 instead of a one-shot connection per RPC.  The pooled
@@ -139,6 +150,7 @@ struct McpClient(Movable, Copyable):
         self.client_version = client_version
         self.timeout_ms = timeout_ms
         self.use_pool = use_pool
+        self.retry = retry.copy()
         self.server_name = ""
         self.server_version = ""
         self.has_tools = False
@@ -167,6 +179,7 @@ struct McpClient(Movable, Copyable):
         self.client_version = copy.client_version
         self.timeout_ms = copy.timeout_ms
         self.use_pool = copy.use_pool
+        self.retry = copy.retry.copy()
         self.server_name = copy.server_name
         self.server_version = copy.server_version
         self.has_tools = copy.has_tools
@@ -576,42 +589,49 @@ struct McpClient(Movable, Copyable):
         body += "}"
         _ = self._post(body)
 
-    def _new_client(mut self) raises -> HttpClient:
-        """Build a one-shot (non-pooled) per-RPC Flare client.
+    def _policy(mut self) raises -> ClientConfig:
+        """The RPC's outbound policy: url, timeout, retries, headers.
 
-        Only used on the ``use_pool=False`` path, which wants a fresh
-        close-delimited connection per call.  The pooled transport lives
-        in ``self._pooled`` and is reused across RPCs.
+        Rebuilt per RPC because two of the headers *are* session state:
+        ``MCP-Session-Id`` is whatever the server last handed back, and
+        ``Authorization`` follows :meth:`set_bearer_token`.
         """
-        return HttpClient(timeout_ms=self.timeout_ms)
-
-    def _send(mut self, req: Request) raises -> Response:
-        """Send *req*, reusing the keep-alive pool when enabled."""
-        if self.use_pool:
-            if not self._pool_ready:
-                self._upgrade_to_pooled()
-            return self._pooled[].send(req)
-        var http = self._new_client()
-        return http.send(req)
+        var cfg = ClientConfig(self.base_url)
+        cfg.set_timeout(Timeout.of(self.timeout_ms))
+        cfg.set_retry(self.retry.copy())
+        cfg.set_header("Content-Type", "application/json")
+        cfg.set_header("Accept", "application/json, text/event-stream")
+        cfg.set_header("MCP-Protocol-Version", MCP_PROTO_VERSION)
+        if self.session_id != "":
+            cfg.set_header("MCP-Session-Id", self.session_id)
+        if self.bearer_token != "":
+            cfg.set_header("Authorization", "Bearer " + self.bearer_token)
+        return cfg^
 
     def _post(mut self, body: String) raises -> String:
         """POST a raw JSON-RPC payload and return the response body.
 
-        Handles the ``MCP-Session-Id`` request/response header pair and
-        raises on non-2xx HTTP statuses.
+        Goes out through nova's shared outbound policy, on the keep-alive
+        pool when ``use_pool`` is set — so an RPC gets the same timeout
+        and retry machinery as every other provider without giving up
+        connection reuse.  Default policy is no retries, which is what
+        every version before this did.
         """
-        var req = Request(method=Method.POST, url=self.base_url)
-        req.headers.set("Content-Type", "application/json")
-        req.headers.set("Accept", "application/json, text/event-stream")
-        req.headers.set("MCP-Protocol-Version", MCP_PROTO_VERSION)
-        if self.session_id != "":
-            req.headers.set("MCP-Session-Id", self.session_id)
-        if self.bearer_token != "":
-            req.headers.set("Authorization", "Bearer " + self.bearer_token)
-        req.body = _str_to_bytes(body)
+        var cfg = self._policy()
+        if self.use_pool:
+            if not self._pool_ready:
+                self._upgrade_to_pooled()
+            return self._finish(
+                request_pooled(
+                    self._pooled, cfg, Method.POST, self.base_url, body
+                )
+            )
+        return self._finish(
+            request(cfg, Method.POST, self.base_url, body)
+        )
 
-        var resp = self._send(req^)
-
+    def _finish(mut self, resp: Response) raises -> String:
+        """Status check and session-id capture, shared by both transports."""
         if not resp.ok():
             raise Error(
                 "MCP HTTP " + String(resp.status) + ": " + resp.text()
