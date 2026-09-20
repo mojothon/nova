@@ -2,8 +2,9 @@
 # Pool‑aware database session for Nova ORM.
 #
 # Provides the same CRUD interface as ``Session`` + ``Engine``, but
-# acquires a connection from a ``ConnectionPool`` before each
-# operation and releases it afterwards.
+# takes a connection from a ``ConnectionPool`` for each operation and
+# gives it back afterwards. With a transaction open, every operation
+# in it runs on the connection ``begin()`` is holding.
 #
 # Usage::
 #
@@ -26,9 +27,9 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
     """Database session that borrows connections from a pool.
 
     Each CRUD operation:
-    1. Acquires a raw Python connection from the pool
+    1. Takes a raw Python connection — the transaction's, if one is open
     2. Delegates the SQL work via Python interop
-    3. Releases the connection back to the pool
+    3. Gives the connection back, unless it belongs to a transaction
 
     Transaction methods (``begin`` / ``commit`` / ``rollback``) share
     one connection: ``begin`` borrows a connection and *keeps* it until
@@ -66,73 +67,102 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
         var pool = ConnectionPool.connect(url, min_size, max_size)
         return PooledSession(pool)
 
+    # ── Connection leasing ─────────────────────────────────────────
+    #
+    # A statement either rides the transaction's held connection or
+    # borrows one of its own. The CRUD helpers below never learn which:
+    # they ask for a connection, run one statement, hand it back — and
+    # handing back the held one is a no-op, because ``begin`` owns it
+    # until ``commit`` / ``rollback``.
+
+    def _borrow(mut self) raises -> PythonObject:
+        """Return the connection the next statement should run on.
+
+        Inside a transaction that is the connection ``begin`` is
+        holding: a statement that lands anywhere else is outside the
+        transaction, which is the same as saying the transaction is not
+        atomic. Outside one it is a fresh borrow from the pool.
+        """
+        if self._holding:
+            return self._held
+        return self._pool.acquire()
+
+    def _hand_back(mut self, conn: PythonObject) raises:
+        """Give *conn* back if this session borrowed it for a statement.
+
+        The transaction's connection is not the statement's to release —
+        it stays out of the pool until ``commit`` / ``rollback``.
+        """
+        if not self._holding:
+            self._pool.release(conn)
+
     # ── CRUD ───────────────────────────────────────────────────────
 
     def save[T: NovaModel](mut self, model: T) raises -> Int:
         """Persist *model* and return the auto‑increment id."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             var id = _py_save[T](conn, model.values(), T.columns(), T.table_name(), T.id_column())
-            self._pool.release(conn)
+            self._hand_back(conn)
             return id
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     def find_all[T: NovaModel](mut self) raises -> PythonObject:
         """Return all rows as a Python list‑of‑tuples."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             var rows = _py_find_all[T](conn, comptime_all_column_names[T](), T.table_name())
-            self._pool.release(conn)
+            self._hand_back(conn)
             return rows
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     def find_by_id[T: NovaModel](mut self, id: Int) raises -> PythonObject:
         """Look up one row by primary‑key id."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             var row = _py_find_by_id[T](
                 conn, comptime_all_column_names[T](), T.table_name(), T.id_column(), id,
             )
-            self._pool.release(conn)
+            self._hand_back(conn)
             return row
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     def delete_by_id[T: NovaModel](mut self, id: Int) raises -> Int:
         """Delete a row by primary‑key id."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             var rows = _py_delete_by_id[T](conn, T.table_name(), T.id_column(), id)
-            self._pool.release(conn)
+            self._hand_back(conn)
             return rows
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     def count[T: NovaModel](mut self) raises -> Int:
         """Return the total number of rows in the table."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             var c = _py_count[T](conn, T.table_name())
-            self._pool.release(conn)
+            self._hand_back(conn)
             return c
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     def create_table[T: NovaModel](mut self) raises:
         """Create the table for *T* if it does not exist."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             _py_create_table[T](conn, comptime_column_defs[T](), T.table_name())
-            self._pool.release(conn)
+            self._hand_back(conn)
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     def create_all[*Ts: NovaModel](mut self) raises:
@@ -142,12 +172,12 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
 
     def drop_table[T: NovaModel](mut self) raises:
         """Drop the table for *T*."""
-        var conn = self._pool.acquire()
+        var conn = self._borrow()
         try:
             _py_drop_table[T](conn, T.table_name())
-            self._pool.release(conn)
+            self._hand_back(conn)
         except e:
-            self._pool.release(conn)
+            self._hand_back(conn)
             raise e^
 
     # ── Transaction control ────────────────────────────────────────
@@ -160,11 +190,11 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
         without finishing the first one raises instead of stranding the
         earlier connection outside the pool.
 
-        CRUD operations issued between ``begin`` and ``commit`` still
-        borrow their own connection from the pool, so a multi-statement
-        transaction is only atomic as far as this one connection goes —
-        use ``Session`` with ``Engine`` when you need the whole block on
-        one connection.
+        CRUD issued between ``begin`` and ``commit`` runs on that same
+        connection, so the block really is one transaction: a row
+        written in it is visible to reads in it, and ``rollback`` takes
+        it back. Statements issued with no transaction open borrow and
+        return a connection each, exactly as they always did.
         """
         if self._holding:
             raise Error(
