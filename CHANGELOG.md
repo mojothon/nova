@@ -363,6 +363,17 @@
   且响应真的穿回中间件链），两个方向都钉 —— 一个无条件回 `304` 的挂载只能满足其中一条。**5 组变异全部转红**，
   含撤回那一行 `_grab_header`。
 
+- **响应缓存的内存后端真的会过期、真的会被 `max_entries` 卡住**：此前这两个配置是死的 —— `CacheEntry.is_expired()`
+  有实现却没有任何调用点，`max_entries` 只在配置里待着没人读 ⇒ 进程内那条路径上的 `ttl_seconds` 只反映到
+  `Cache-Control: max-age`（客户端行为），服务端那份条目一直留到 `invalidate_*` / `clear()`，内存只增不减。
+  现在三件事同时成立：① 取条目时发现已过期就按**未命中**处理并顺手删掉 ⇒ TTL 到点之后的下一次请求是真的重算的；
+  ② 写入后按**最久未用**淘汰到 `max_entries`（读和写都算用过，Python dict 的插入顺序就是这条顺序，因此不是 FIFO）；
+  ③ `size()` / `keys()` 先清过期再报数 ⇒ 它们给的永远是存活条目，与 Redis 后端同一个口径。`ResponseCache` 新增
+  `purge_expired()`，构造器多了带默认值的 `max_entries`（旧调用点一句不改）。**不算破坏性变更**：`docs/cache.md`
+  早已按「TTL 会过期」写下承诺，属判定规则第 3 条（文档说了、代码没做），改动是修复而不是新形状。端到端那条用例
+  把 body 写成「handler 被调用了几次」的计数，所以命中与否肉眼可见 —— 修好之前第三次请求读到的仍是旧 body。
+  **7 组变异全部转红**，含把 LRU 退化成 FIFO、以及把这条用例里的 TTL 调大。
+
 ### Tests
 
 - **`resolve_locale` 的回退策略单独钉住（`tests/test_i18n_fallback.mojo`，`run_tests.sh` 第 99 项，10 例）**：它和 `nova.http.negotiation.best_language_match` 吃一样的输入、返回一样的东西，差一格就会被"顺手用现成 helper"抹平——而翻译站点正是靠这格差异才能让 `zh-CN` 读者落到 `zh` 目录。三组对照断言直接把「两者**必须**不一致」写成断言（`zh-CN`→`zh` vs RFC 的 `""`、`*`→default vs `zh`、`q=0`→`en` vs `""`），并单列现在的三个边：只截一次到主语言子标签（会跳过 `zh-Hans`）、`*` 不是通配符、`q=0` 仍然接受（RFC 7231 §5.3.1 里 q=0 是"不可接受"）。行为表进了 `docs/i18n.md` 的「回退策略」。13 处变异全部转红。

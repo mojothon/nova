@@ -31,7 +31,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | 🟧 2.0 候选 | 默认不再出现这两条路由 |
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
 | [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟦 待判定 | 判定结论 + 行为表更新 |
-| [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | 🟩 1.x 缺陷修复 | TTL 真的生效 |
+| [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
 | [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | 🟩 1.x 加法 | 路由能代理任意方法 |
 | [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | 🟩 1.x 加法 | 补一条入口即可 |
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
@@ -106,10 +106,13 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-07 内存缓存不过期、不淘汰
 
-🟩 **不必等 2.0 —— 这是缺陷修复。**
+✅ **已于 2026-09-20 收口** —— 判定规则第 3 条：文档说了、代码没做，属 1.x 缺陷修复。
 
-- **现状**：`CacheEntry` 有 `expired()` 但请求路径没调用它，`max_entries` 也只存不用。于是单进程下配的 `ttl_seconds` 只反映到 `Cache-Control: max-age`（客户端行为），服务端那份条目会一直留到 `invalidate_*` / `clear()`。Redis 后端不同（`set()` 走带 EX 的 SET）。
-- **为什么不是 2.0**：[docs/cache.md](../cache.md) 承诺的 TTL 在服务侧不成立，属于「文档说了、代码没做」。按规则 3 走 1.x 修复，并补一条「条目真的过期」的断言。留在清单里只是为了防止它被误记为 2.0 债务。
+- **曾经是什么**：`CacheEntry.is_expired()` 有实现但没有任何调用点，`max_entries` 也只存不用 —— 于是单进程下配的 `ttl_seconds` 只反映到 `Cache-Control: max-age`（客户端行为），服务端那份条目一直留到 `invalidate_*` / `clear()`。Redis 后端不受影响（`set()` 走带 EX 的 SET），所以同一份配置在**两个后端上的含义不一样** —— 这才是判定它该修的根据：`CacheConfig` 里那两个字段是写给两个后端共用的，实际却只有一个认账。
+- **为什么不是 2.0**：[docs/cache.md](../cache.md) 早按「TTL 会过期」写下承诺，服务侧不成立是缺陷，不是冻结面。
+- **落地**：三个 Python lambda 收这次的全部改动 —— `get` 判过期并顺手删、读也算「用过」（→ LRU 而不是 FIFO）、`set` 之后淘汰到 `max_entries`；`size()` / `keys()` 先 `purge_expired()` 再报数。新增 `ResponseCache.purge_expired()`，构造器多了带默认值的 `max_entries`（默认与 `CacheConfig` 一致，都是 1000；`0` = 不限制），旧调用点一句不改。
+- **遗留的粒度实话（不是这次引入的）**：store 挂在 `sys` 上是进程级共享的，而上限跟着请求走 ⇒ 两个挂载配不同 `max_entries` 时生效的是最后一个写者的上限。另外 `CacheEntry` 至今没有调用点 —— 真正的条目是 store 里的 Python dict，这条类型名字容易误导，已在 `docs/cache.md` 的「边界」写明。
+- **钉子**：`tests/test_response_cache.mojo` 新增 7 条（5 条直接打 `ResponseCache`，2 条走中间件端到端 —— 后者把 body 写成「handler 被调用了几次」的计数，所以「有没有真的重算」肉眼可见）。**7 组变异全部转红**，含把 LRU 退化成 FIFO（专门区分「最久未用」与「最先写入」）。
 
 ### V2-08 WSGI / ASGI 网关挂不上路由
 
