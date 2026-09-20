@@ -62,16 +62,30 @@ requirements:
     # 1.0.0 收紧到 >= 0.2.0:事件驱动 WS hub(nova.ws WsRoom = hub peer 线程 +
     # WsHubRef 线程安全推送)与 nova.grpc 窗口(flare.grpc re-export)均为 flare 0.2 API。
     - flare >= 0.2.0,<0.3
-    # 内置 nova.security.hash 的「生产」哈希路径:原生 KDF 由独立 mojo-bcrypt
-    # 仓库(dev 链接 ../mojo-bcrypt,不在分发包内)提供,发布环境 hash_password
-    # 走 except 回退 —— 运行时 import 纯 Python bcrypt。缺 bcrypt 时该回退再抛
-    # ModuleNotFoundError → 500(2026-09-04 教程 env SIGILL 的根因链)。
+    # 注:jinja2 / bcrypt 于 2026-09-20 从 run 依赖降为 run_constraints —— 见
+    # 下方同名小节与 V2-12。它们是「用到才 import」的可选能力,缺失时由
+    # nova.core.optional_deps 的闸门给出安装提示,不再是认不出原因的 500。
+
+  run_constraints:
+    # ── 可选 Python 依赖(conda 的 extras 语义:不强装,装了才按区间约束)──
+    # 历史要说清楚:0.13.1 正是为了避免「干净环境 import 失败 → 500」把这两个补成
+    # run 依赖(见 docs/release.md 0.13.1 段)。2026-09-20 按 V2-12 改回可选:
+    #   ① nova 本体是 Mojo 包 —— 装 nova 不该顺带拖两个 CPython 包;
+    #   ② 缺失不再是无信息量的 500 —— nova.core.optional_deps.require_python_module
+    #      会报「缺哪个包 / 它负责什么 / 怎么装」,只有真用到的人才看得到它。
+    # run_constraints 的语义 = 消费者自己装时才参与解算,两侧的版本界都保留。
+    # 回滚办法:把下面两行搬回 run: 即恢复 0.13.1 的形状,不用动任何源码。
+    # legacy $2b$ 校验用的回退:原生 KDF 来自独立 mojo-bcrypt 仓库(dev 链接
+    # ../mojo-bcrypt,不在分发包内),发布环境走纯 Python bcrypt;新哈希(
+    # $nova-bcrypt$)走原生路径,本来就不需要它。
     - bcrypt >= 5.0.0,<6
-    # TemplateResponse.jinja2 / jinja2_string 在调用时 __import__('jinja2')。
+    # TemplateResponse.jinja2 / jinja2_string 在调用时 import jinja2。
     - jinja2 >= 3.1.6,<4
-    # rattler-build 的 Overdepending 警告(对 json/flare 与本条目 python 模块)是
-    # 静态误报:.mojoc 顶层包引用与 Python interop 的 __import__ 字符串均不可被
-    # rattler 静态分析看见,勿据以精简 —— 缺任一上述依赖即加载/调用即失败。
+    # rattler-build 的 Overdepending 警告(对 run 里的 json/flare,以及上面
+    # run_constraints 里那两个 Python 模块)是静态误报:.mojoc 顶层包引用与
+    # Python interop 的 __import__ 字符串均不可被 rattler 静态分析看见,勿据以
+    # 精简 —— 缺任一 Mojo 侧依赖即加载失败;两个 Python 侧模块缺失时由
+    # nova.core.optional_deps 给出安装提示(这是有意的,不是遗漏)。
     # 发布门禁已由全量测试 + 构建后手动 smoke(解压 -I 编译)覆盖,不内嵌
     # rattler tests 段(其测试环境需完整解析 max-nightly 大包,CDN
     # 缓存损坏/限速时反复重试,反而拖垮发布)。
