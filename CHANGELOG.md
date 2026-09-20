@@ -454,6 +454,16 @@
 
 - **`TransportClient.keep_alive` 的文档描述了一个不存在的功能**：字段文档写「复用一条连接」，类文档写「每请求一条新连接**除非**设了 `keep_alive`」，而 `_exchange()` 无论怎么设都 `connect()` 后 `close()`——这个开关实际只决定要不要发 `Connection: close`（即让**服务端**别关，这正是观察服务端 keep-alive 分帧所必需的）。文档已改成实话，并指明要读同一条 socket 上的两份回复得自己 `TcpStream` 上手（本文件的 HEAD 探针就是这么做的）。没实现连接复用：那需要「对端关了要重连」的补偿路径，而当前没有任何调用方需要它。
 
+- **V2-02「未知方法回 404 而不是 405」终于有钉子了（`tests/test_router.mojo`，`run_tests.sh` 第 5 项，14 例；`tests/test_exception.mojo`，第 12 项，16 例）**：这条此前只活在 README 第 11 条与 `docs/plans/roadmap-v2.md`
+  的 V2-02 里 —— 全仓一条 `405` / `Allow` 的断言都没有，是那份清单中唯一「只有文档、没有测试」的条目。
+  现在两侧都钉住了今日的行为：单元侧 `test_method_mismatch_is_404_not_405`（GET-only 路径挨
+  POST/PUT/PATCH/DELETE/OPTIONS 全是 404、响应不带 `Allow`、body 里不出现 `Method Not Allowed`）与
+  `test_missing_path_and_wrong_method_are_the_same_miss`（路径不存在与方法不匹配在 `match()` 眼里同为
+  `None` —— 这也是「为什么不能直接当 bug 修」的代码形状）；洋葱侧 `test_unknown_method_on_known_path_is_404`
+  （`Nova` + `TestClient` 打 POST / OPTIONS，客户端看到的与路径不存在是同一个 404）。钉的是**今天**而不是
+  2.0 的期望 —— 变异验证分两轮：期望改成 `405` 三条一起红，只改 `Allow` 期望三条同样红。2.0 翻行为时这组用例
+  要先跟着改（连同 README 第 11 条与 V2-02 那一节的措辞）。
+
 ## [1.0.0] - 2026-09-07 — 首个稳定版本：0.x 阶段收口 + API 冻结（Mojo 生态首个成熟服务端 Web 框架稳定版）
 
 本版本为 0.x 阶段收口：2026-09-07 拍板的「1.0 前最大项」全部落地——GraphQL DataLoader 两阶段批执行与 subscription（SSE 轮询流）、OpenAPI 生成器补全（servers 可配 / 多 security scheme / 嵌套 struct `$ref` / 自动托管 `/docs`）、DevTools HTML 面板、gRPC 生态边界回吸（`nova.grpc`）、异步 ORM 统一 API 三后端（PG/SQLite/MySQL）、flare 0.2 事件驱动 WS hub 与纯 Mojo 房间（`nova.ws`）。两处计划内破坏性变更随本版收口（见下），此后 API 冻结、仅 MAJOR 破坏。
