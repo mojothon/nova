@@ -61,12 +61,13 @@ requirements:
     # 0.13.0 收紧到 >= 0.1.6(代理池化客户端挂起修复,见 CHANGELOG 0.13.0 Fixed)。
     # 1.0.0 收紧到 >= 0.2.0:事件驱动 WS hub(nova.ws WsRoom = hub peer 线程 +
     # WsHubRef 线程安全推送)与 nova.grpc 窗口(flare.grpc re-export)均为 flare 0.2 API。
-    # 注:上行 chunked 请求体(RFC 9112 §7.1)的正确成帧在 flare 0.2.0 的
-    # build 5(09-20)才落地 —— conda 依赖只能约束**版本号**、约束不到
-    # build,所以这里写不出来;新建环境解析到该版本的最新 build,既有环境
-    # 要 `pixi update flare` 才会换。拿到 build ≤ 4 的话,chunked 上行仍会
-    # 被当成零体(空体 + 紧随 400),现象见 README 缺口清单第 8 条。
-    - flare >= 0.2.0,<0.3
+    # 0.2.1 再收紧到 >= 0.2.1:上行 chunked 请求体(RFC 9112 §7.1)的正确成帧。
+    # 修复本体落在 0.2.0 的 build 5,但 conda 依赖只能约束**版本号**、约束不到
+    # build ⇒ 只写 `>= 0.2.0` 的环境解析到的仍可能是 build ≤ 4(chunked 上行被
+    # 当成零体:空体 + 紧随 400)。故上游把版本抬到 0.2.1(与 0.2.0_5 同一份源码,
+    # 抬 MINOR 只为让这个修复能被依赖钉住),这里随之收紧 —— 现在它是**写得出
+    # 来**的约束,不再靠 `pixi update` 碰运气。现象见 README 缺口清单第 8 条。
+    - flare >= 0.2.1,<0.3
     # 注:jinja2 / bcrypt 于 2026-09-20 从 run 依赖降为 run_constraints —— 见
     # 下方同名小节与 V2-12。它们是「用到才 import」的可选能力,缺失时由
     # nova.core.optional_deps 的闸门给出安装提示,不再是认不出原因的 500。
