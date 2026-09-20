@@ -304,6 +304,19 @@
 
 ### Fixed
 
+- **明文请求体不再是「只认 `Content-Length`」：`Transfer-Encoding: chunked` 的上行会被解码**（09-20）。
+  此前 handler 拿到的是**空体**（`len=0`），剩下的分帧字节被当成下一个请求解析 ⇒ 紧随一个 `400` 并
+  关闭连接。现在 chunked 请求按 RFC 9112 §7.1 的分块帧收尾：到齐才分派，handler 看到客户端真正发来
+  的字节；`Content-Length` 与 chunked 同时出现仍按 §6.3 拒绝（放宽容错开关时以分块帧为准）；帧没收
+  齐 → 等；帧畸形 → `400`；声明尺寸超 `max_body_size` → `413`；trailer 只用于收尾。**改动不在本仓库**：
+  明文服务器是 `src/nova/http/server.mojo` 里对 `flare.http.HttpServer` 的一行转发，分块解码做在上游
+  flare（`_server/parse_util.mojo` 的 `_walk_chunked`，reactor 与 parser 共用同一份走帧实现；`_scan.mojo`
+  的 `scan_transfer_encoding_chunked`；`_reactor/conn_handle.mojo` 的「请求是否到齐」改问这个 walker；
+  `_server/parse.mojo` 两条解析路径都按帧解码）。nova 侧随 flare 编译产物更新获得 —— 依赖旧
+  `flare.mojoc` 的部署仍是旧行为。`Content-Length` 承诺的上行没发完那条**没有变**（静默到空闲计时器），
+  它另在 README 已知缺口第 8 条里。
+
+
 - **`PooledSession` 事务内的 CRUD 不再各借各的连接**：`begin()` 自 09-18 起就持有它借到的连接，
   但期间的 CRUD / DDL 仍然各自 `acquire()` 一条——而池里的连接是 autocommit 的
   （`isolation_level=None`），那些写入因此**当场提交**，`rollback()` 一条都退不回来，跨多条语句的
@@ -393,6 +406,15 @@
 - **连接层单测（`tests/test_wire_protocol.mojo`，`run_tests.sh` 第 100 项，10 例）**：`TestClient` 只摸得到 handler 建好的 `Response`，所以 keep-alive 承诺是否兑现、流水线第二份回答是否落在第一名 `Content-Length` 声明的字节处、流式响应是否是带终止块的 chunked 分帧、以及**请求侧**的行为（chunked 上行不解码 → 空体 + 紧随的 `400`；`Content-Length` 没发完 → 不报错而是等到空闲计时器收连接）此前无人看守。每例 fork 自己的服务、端口独立。11 处变异全部转红。新增第 10 例：明文端口对
   `Upgrade: h2c` 必须回 `101`，且紧随其后的是一个 HTTP/2 SETTINGS 帧 —— 升级握手在上游 flare，本仓库没有
   一行相关代码，这条钉子的作用是「上游哪天把它丢掉，这里会红」。2 处变异各自转红。
+- **第 100 项那条「chunked 请求体不被解码」的断言已翻转**：
+  `case_a_chunked_request_body_is_not_decoded` → `case_a_chunked_request_body_is_decoded`（同一个端口、
+  同一段字节，期望从「空体 + 紧随 `400`」改成「handler 拿到 `[hello]`，且连接上没有第二个请求被
+  分块字节拼出来」）。这条现在是**上游钉子**：本仓库没有一行分块解码代码，flare 哪天把它丢掉、或
+  改回按字节计数收尾，这里会红。变异验证：期望改回空体即红（失败信息当场打印真实字节 `[hello]`）。
+  上游同期新增 `../flare/tests/test_chunked_request.mojo`（25 条：walker 的返回码契约、解码正确性、
+  含 CRLF 的二进制 body、trailer / chunk-ext、严格与宽容两组组合，以及 4 条对真 fork 服务的端到端 ——
+  分块分两次发、分块之后 keep-alive 上的下一个请求、畸形帧回 400、超限回 413）；关掉解析层判定 ⇒
+  单测红，关掉连接层的帧判定 ⇒ 端到端红。
 
 - **HTTP/2 cleartext 端到端（`tests/test_h2c.py` + `tests/h2c_server.mojo`，`run_tests.sh` 第 98 项）**：明文那半张协议矩阵此前没有任何门禁。8 项断言覆盖 prior knowledge 的 `GET /` 与 JSON 路由、**同一连接上两个并发流**（多路复用本身，而不只是"能回 200"）、以及 `Upgrade: h2c` —— 这条**判反过一次并已更正**：原先钉的是「回 HTTP/1.1 200，即不接受升级」，而它自己发
   的 `HTTP2-Settings` 是**整个 SETTINGS 帧**，RFC 7540 §3.2.1 要的是去掉 9 字节帧头的 payload 再 base64url；

@@ -33,7 +33,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟧 2.0 候选（09-20 判定） | 2.0 让 `rate` 参与判定；README 第 9 条措辞同步 |
 | [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
 | [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
-| [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | 🟩 1.x 加法（09-20 实测） | `Upgrade: h2c` 已通（已钉）；chunked 在上游 flare |
+| [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | ✅ 已收口（09-20） | `Upgrade: h2c` 此前记错（已通、已钉）；chunked 同日在上游 flare 修掉 |
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
 | [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | 🟧 2.0 政策 | CHANGELOG 一条不见 deprecated |
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
@@ -132,9 +132,11 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **`Upgrade: h2c`：已经通了（此前记错）**。起一个真实服务、裸 socket 发 `Connection: Upgrade, HTTP2-Settings` + `Upgrade: h2c` + `HTTP2-Settings`（空 SETTINGS 的 base64url），回的是 **`101 Switching Protocols`**，紧跟一个 HTTP/2 SETTINGS 帧；curl 不加 `--http2-prior-knowledge` 也在明文端口上说满了 HTTP/2（`HTTP/2 200`）。「两条入口只通一条半」这句因此不成立 —— README 那条已删。
     - **旧结论是怎么来的**（值得记一笔，免得有人照着它再判一次）：它出自 `tests/test_h2c.py` 里一个**格式错的探针**。`HTTP2-Settings` 按 RFC 7540 §3.2.1 必须是 SETTINGS 帧**去掉 9 字节帧头之后**的 payload 再 base64url；那条用例发的是**整个帧**，而「无法履行的升级必须忽略」是对端的义务，于是服务端回 `200`，用例就把 `200` 读成了「不支持」。同一台服务器上把 payload 换成合法的那条，立刻回 `101`。改后的用例两条都钉：合法 → `101` + 紧跟 SETTINGS 帧 + 原请求在 h2 stream 1 上回 `200`；畸形 → 仍是 `HTTP/1.1 200`（忽略而不是半做）。
     - **能力不在本仓库**：明文服务器是 `src/nova/http/server.mojo` 里对 `flare.http.HttpServer` 的一行转发，升级握手在上游（`flare/http/_unified_reactor_impl.mojo` 里 `101` 刷出之后迁到 h2 连接的那条路径）。钉子：`tests/test_wire_protocol.mojo` 的 `case_an_h2c_upgrade_is_answered_101` 与 `tests/test_h2c.py` 的上面两条 —— 上游哪天把它丢掉，这里会红。
-- **chunked 上行：真缺口，也在上游**。实测两条：① chunked 上传 handler 拿到**空体**（`len=0`），剩下的分帧字节被当成下一个请求解析，紧跟一个 `400` 并关闭连接；② `Content-Length` 承诺的上行没发完时，服务端既不报错也不回 `4xx`，而是一直等到空闲计时器把连接收掉 —— 连接是被占住，不是被拒绝。上游解析器把这一点明写在注释里（`flare/http/_server/parse.mojo`：「The server today does not decode chunked request bodies」，只把 chunked 当成「请求体为零」处理）⇒ 修它在 flare，nova 随 flare 升级获得（与之前 WS 丢帧那条同一条路）。
-- **动之前先补**：真要支持 chunked，**先改 `tests/test_wire_protocol.mojo` 里钉住现状的断言**（`case_a_chunked_request_body_is_not_decoded`），否则它就成了下一个「文档说 A、实现做 B」的位置 —— 那份测试存在的意义就是让这类松懈变得显式。
-
+- **chunked 上行：09-20 已在上游修掉（真缺口 → 已实现）**。此前的实测：chunked 上传 handler 拿到**空体**（`len=0`），剩下的分帧字节被当成下一个请求解析，紧跟一个 `400` 并关闭连接 —— 上游解析器把这一点明写在注释里（`flare/http/_server/parse.mojo`：「The server today does not decode chunked request bodies」，只把 chunked 当成「请求体为零」处理）。
+    - **改在哪（不在本仓库）**：nova 的明文服务器是 `src/nova/http/server.mojo` 里对 `flare.http.HttpServer` 的一行转发，所以这一条只能修在上游 —— `flare/http/_server/parse_util.mojo` 新增 `_walk_chunked`：一个按帧走的分块 walker，**reactor 用它判「请求到齐了吗」、parser 用它取 body，两处共用同一份实现**（分成两份、彼此对「一帧在哪结束」看法不一致，正好是请求走私的原料）；`flare/http/_scan.mojo` 新增 `scan_transfer_encoding_chunked`（SIMD 找 `Transfer-Encoding:`，值侧按 token 匹配，`gzip, chunked` 也算）；`flare/http/_reactor/conn_handle.mojo` 里「请求是否到齐」的判定，对 chunked 请求从「数 `Content-Length` 个字节」改成「问这个 walker」；`_server/parse.mojo` 的两条解析路径（含 `skip_header_decode_for_short_requests` 那条不建 `HeaderMap` 的快路径）都按帧解码。**nova 随 flare 升级获得**（与之前 WS 丢帧那条同一条路：在 `../flare` 里 `mojo precompile src/flare/ -o flare.mojoc`，再把产物换进 nova 的 `.pixi/envs/default/lib/mojo/`）。
+    - **行为边界**（写下来，免得有人照着旧印象再试一次）：`Content-Length` 与 chunked 同时出现仍按 RFC 9112 §6.3 **拒绝**（默认严格；放宽容错开关时以分块帧为准并删掉 CL）；分块帧没收齐 → **等**（收齐才分派，不再把短掉的 body 当好请求体服务）；帧畸形 → `400`；声明的尺寸超 `max_body_size` → `413`；trailer 字段只用来收尾、不暴露给 handler；每块数据之后必须是 CRLF（LF-only 不收，以免两个解析器对「下一个 size 行从哪开始」看法不一）。
+    - **剩下的半条**（同一份实测里的第 ② 条，仍写在 README 第 8 条）：`Content-Length` 承诺的上行没发完时，服务端既不报错也不回 `4xx`，而是一直等到空闲计时器把连接收掉 —— 连接是被占住，不是被拒绝。它和 chunked 是两件事：chunked 现在有了明确的帧约定，这条还没有。
+    - **钉子**：`tests/test_wire_protocol.mojo` 的 `case_a_chunked_request_body_is_decoded`（此前钉的是「不解码」，09-20 翻转）与上游 `../flare/tests/test_chunked_request.mojo`（25 条：解码正确性、内含 CRLF 的二进制 body、trailer、chunk-ext、严格/宽容两组组合、walker 的返回码契约，以及 4 条对着真 fork 服务的端到端 —— 分块分两次发、分块之后 keep-alive 上的下一个请求、畸形帧回 400、超限回 413）。**变异验证**：关掉解析层的判定 ⇒ 单测红；关掉连接层的帧判定 ⇒ 端到端那条红（分两次发的请求被当成零体 + 紧随 400）；nova 侧把期望改回空体 ⇒ 失败信息当场给出真实字节 `[hello]`。
 ### V2-10 默认路径零 Python
 
 🟧 **2.0 目标**（不是破坏，但需要 2.0 才结算得清）。
