@@ -38,6 +38,15 @@ export LD_LIBRARY_PATH="$PROJECT_ROOT/.pixi/envs/default/lib:$PROJECT_ROOT/src/b
 # The pixi env is self-contained: it ships Python + all deps.
 export CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default"
 
+# The env's bin dir must be on PATH: `nova serve --doctor` probes the compiler
+# with `which mojo` and reports a *blocking* failure when it is missing, so
+# tests/test_serve_doctor.mojo only passes when mojo is reachable. Under
+# `pixi run test` pixi puts it there for us; a plain `bash tests/run_tests.sh`
+# runs with the caller's PATH and the doctor segment fails on that alone —
+# an entry-point accident, not a framework fact. Pin it here so both entries
+# see the same suite.
+export PATH="$PROJECT_ROOT/.pixi/envs/default/bin:${PATH:-}"
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
