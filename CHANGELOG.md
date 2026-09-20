@@ -106,6 +106,12 @@
 
 ### Added
 
+- **`nova.http` 的出站 transport 可注入**（`request_on` + `PerCallTransport` / `PooledTransport` / `request_pooled`）：以前「用统一的超时重试策略」
+  和「复用自己的 keep-alive 连接」只能二选一 —— `request()` 每次都新建一只 `HttpClient`。现在循环只有一份，默认 `PerCallTransport` 与今天
+  一字不差，持有池的调用方（MCP 的 `use_pool=True`）可以带着热连接一起接进来。**池化路径有两处真的不同**，别当成完全一致：每次 attempt 的
+  deadline 无法重设（socket 的超时在建 client 时就定了，`Timeout.total_ms` 只在 attempt 之间生效），且 `user_agent` / `max_redirects` 归客户端
+  不归 `ClientConfig`（实测池化路径发出去的是 `flare/0.1.0`，不是配置的 `nova/1.0`）。别的是同一套：重试次数、总预算、鉴权头、`Retry-After`。
+
 - **缺失的可选 Python 依赖终于会说人话了（新增 `src/nova/core/optional_deps.mojo` 的 `require_python_module()`）**：
   jinja2、legacy `bcrypt`、psycopg2、mysql.connector 这四个包一直是**调用时才 import** 的 —— 好处是「装 nova」
   不等于「装完一个 CPython 全家桶」，代价是没装的时候抛上来的是 Python 原生的 `ModuleNotFoundError`，在 HTTP 上

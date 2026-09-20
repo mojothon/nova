@@ -45,7 +45,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 2.0 候选 | TLS 下并发客户端不互相阻塞 |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
-| [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | 🟩 1.x 可做（未开工） | MCP / OTLP 等调用点能被同一套超时重试策略配置，且默认行为（`max_retries=0`）一字不变 |
+| [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | 🟩 1.x 可做（① 已落地，剩 MCP 调用点） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变 |
 
 状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0 · ✅ 已在 1.x 收口（条目保留，供后来的人看清它曾经是什么）。
 
@@ -273,17 +273,16 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-21 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig`
 
-🟩 **1.x 可做（2026-09-20 登记，未开工）** —— 记进清单是因为 README 已经有这条缺口，而本清单不接收「README 里有、这边没编号」的状态。
+🟩 **1.x 可做（2026-09-20 登记；① 已落地，剩 MCP 那个调用点）** —— 记进清单是因为 README 已经有这条缺口，而本清单不接收「README 里有、这边没编号」的状态。
 
-- **现状**：`nova.http` 那套统一抽象（`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）只被 LLM 与 A2A 两侧接管。其余出站调用点各走各的 —— MCP 客户端自己 `HttpClient(timeout_ms=…)`（`src/nova/mcp/client.mojo`，另有 `use_pool=True` 的 keep-alive 池），OTLP 导出走 Python 的 `requests.post`（`src/nova/observability/otlp.mojo`）。
+- **现状**：`nova.http` 那套统一抽象（`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）只被 LLM 与 A2A 两侧接管。其余出站调用点各走各的 —— MCP 客户端自己 `HttpClient(timeout_ms=…)`（`src/nova/mcp/client.mojo`，另有 `use_pool=True` 的 keep-alive 池），OTLP 导出走标准库 `urllib.request`（`src/nova/observability/otlp.mojo`）。
 - **为什么不是 2.0**：接上去是加法。`RetryPolicy` 默认 `max_retries=0`，`Timeout.of(ms)` 就是今天的 `timeout_ms` 原值 —— 采用的那一刻行为必须一字不变，改变的只是「能不能配」。
-- **为什么现在没顺手做掉**（动手前必须知道的两个坑，不然会改坏）：
-  - ① `request()` 是**每次新建 `HttpClient`**（见 `src/nova/http/client.mojo` 的 `_send_once`）。MCP 的 `use_pool=True` 是刻意持有的长连接池，直接换成 `request()` 会把 keep-alive 降成每请求一次握手 —— 那是性能回退，不是收口。**先给 `request()` 一个可注入的 transport，再让 MCP 把池塞进去。**
-  - ② OTLP 的 body 是 protobuf **二进制**，而 `request()` 的 body 形参是 `String` —— Mojo 里 `\xff` 这类字节在字符串里会按 UTF-8 展开成两字节，经它一转 protobuf 就坏了。**先补 bytes（或 `List[UInt8]`）形参，再动这一路。**
-- **完成判据**：MCP 与 OTLP 两个调用点都能被同一份 `ClientConfig` 配到超时与重试；配默认值时行为与今天一致（这一条要能被现有测试确认）；上面 ①②两个前置项各有一次自己的落地记录。
-- **建议顺序**：先把 ①②做掉（各自都是纯加法），最后才是把两个调用点接过来 —— 顺序反了就会写出「为了统一而牺牲连接池 / 弄坏二进制」的补丁。
+- **① 已落地（2026-09-20）**：`request()` 的循环抽成 `request_on[T: OutboundTransport]`，transport 可注入 —— `PerCallTransport`（默认，每次新建，行为不变）与 `PooledTransport` / `request_pooled`（复用调用方持有的池）。钉子两条在 `tests/test_http_client_policy.mojo`：复用（服务端报 `X-Req-On-Conn` ≥ 2，per-call 对照恒为 1）与策略（池化路径照样重试两次），**两条都做了变异验证**。
+- **② 作废 —— 上一轮写的前提是错的，留着比删掉有用**：当时写「OTLP 的 body 是 protobuf 二进制，`request()` 的 body 是 `String`，所以要先补 bytes 形参」。**实测它全错**：OTLP 走的是 OTLP/HTTP **JSON**（protobuf 的 JSON mapping，body 是文本），用标准库 `urllib.request` POST —— 不是 `requests`，更不是二进制。于是这个「前置」**不成立**：没有任何一处需要 bytes 形参，不为一个想象出来的需求造 API。
+- **真正挡住 OTLP 的是另外两件事**（都不是加个 API 能解决的）：① `export_async()` 的 POST 跑在 **Python daemon 线程**里（`threading.Thread`），Mojo 侧的 HTTP 进不去那个线程；② `export()` 吞掉传输错误、返回 `"<status>: <body>"`（连失败也是返回值），换成 `request()` 就得开始抛 —— 那是合同变更，不是收口。加上它自己的设计前提就是「只用标准库、零 SDK」，所以**这一路按「不该接」处理**，本条的范围因此收缩到 MCP 一个调用点。
+- **完成判据**：MCP 的 `use_pool=True` 与 `use_pool=False` 两条路径都能被同一份 `ClientConfig` 配到超时与重试；配默认值时行为与今天一字不变（由 `tests/test_mcp_client.mojo` 确认）；上面 ① 已有落地记录，② 已作废并写明理由。
+- **建议顺序**：先 ①（已做完），再接 MCP 那个调用点，最后才回来看 OTLP —— 顺序反了就会写出「为了统一而牺牲连接池 / 弄坏合同」的补丁。
 
----
 
 ## README 里有、本清单没登记的（2026-09-20 反向对账）
 
