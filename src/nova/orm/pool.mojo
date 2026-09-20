@@ -30,6 +30,7 @@
 #     pg_pool.close()
 
 from std.python import Python, PythonObject
+from nova.core.optional_deps import require_python_module
 
 # Borrow / return for the SQLite pool, injected once instead of being
 # recompiled from source on every acquire(). The queue alone cannot grow,
@@ -188,7 +189,11 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         var conn_str = _url_to_path(url, prefix)
         var full_conn_str = "postgresql://" + String(conn_str)
 
-        var psycopg2_pool = Python.import_module("psycopg2.pool")
+        var psycopg2_pool = require_python_module(
+        "psycopg2.pool",
+        "pooled PostgreSQL connections",
+        "pip install psycopg2-binary (or: pixi add psycopg2-binary)",
+    )
         var py_min = PythonObject(min_size)
         var py_max = PythonObject(max_size)
 

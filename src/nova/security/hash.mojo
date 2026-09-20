@@ -28,6 +28,7 @@ Usage::
 
 from std.python import Python, PythonObject
 
+from nova.core.optional_deps import require_python_module
 from nova.core.rand import constant_time_compare, random_bytes, random_hex
 
 # ── Default KDF rounds (linear, NOT log2) ────────────────────────────
@@ -60,11 +61,21 @@ def _mbc() raises -> PythonObject:
 
 
 def _legacy_bcrypt() raises -> PythonObject:
-    """Return the cached ``bcrypt`` Python module (legacy fallback)."""
+    """Return the cached ``bcrypt`` Python module (legacy fallback).
+
+    Only reached for ``$2b$`` hashes written before the native format — new
+    hashes never touch ``bcrypt`` (see :func:`_mbc`). Missing ``bcrypt``
+    therefore fails on *verify*, with an install hint, instead of being a
+    startup-time requirement nobody asked for.
+    """
     var s = Python.import_module("sys")
     if Python.evaluate("lambda s: hasattr(s, '_nova_bcrypt')")(s):
         return s._nova_bcrypt
-    var bcrypt = Python.import_module("bcrypt")
+    var bcrypt = require_python_module(
+        "bcrypt",
+        "verifying legacy $2b$ password hashes",
+        "pixi add bcrypt (or: pip install bcrypt)",
+    )
     s._nova_bcrypt = bcrypt
     return bcrypt
 

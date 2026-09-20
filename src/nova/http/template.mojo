@@ -36,6 +36,7 @@ from flare.http.template import (
     Template, TemplateContext, TemplateError,
 )
 
+from nova.core.optional_deps import require_python_module
 from nova.http.responses import _string_to_bytes
 
 
@@ -180,8 +181,15 @@ struct TemplateResponse:
     ) raises -> Response:
         """Render a Jinja2 template file via Python interop.
 
-        Requires ``jinja2`` in the Python environment.
+        Requires ``jinja2`` in the Python environment — when it is absent the
+        failure happens here with an install hint (see V2-12) instead of
+        halfway through a render as an opaque 500.
         """
+        _ = require_python_module(
+            "jinja2",
+            "Jinja2 template rendering",
+            "pixi add jinja2 (or: pip install jinja2)",
+        )
         var py_fn = Python.evaluate(
             "lambda path, ctx: __import__('jinja2').Environment("
             "    loader=__import__('jinja2').FileSystemLoader("
@@ -209,7 +217,15 @@ struct TemplateResponse:
             source: Jinja2 template source string.
             context: Python ``dict`` of template variables.
             status: HTTP status code.
+
+        Requires ``jinja2``; missing installs fail here with the instruction
+        rather than inside the Python lambda.
         """
+        _ = require_python_module(
+            "jinja2",
+            "Jinja2 template rendering",
+            "pixi add jinja2 (or: pip install jinja2)",
+        )
         var py_fn = Python.evaluate(
             "lambda src, ctx: __import__('jinja2').Template(src).render(**ctx)"
         )

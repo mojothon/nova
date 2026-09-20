@@ -30,6 +30,7 @@
 #     driver.close()
 
 from std.python import Python, PythonObject
+from nova.core.optional_deps import require_python_module
 from nova.orm.driver import DatabaseDriver
 
 
@@ -75,7 +76,11 @@ struct MySQLDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         # Parse URL components: mysql://user:pass@host:port/db
         var after_scheme = _url_after_prefix(url, prefix)
 
-        var mysql_connector = Python.import_module("mysql.connector")
+        var mysql_connector = require_python_module(
+        "mysql.connector",
+        "the MySQL ORM backend",
+        "pip install mysql-connector-python",
+    )
         var conn_params = _parse_mysql_url(after_scheme)
 
         var conn = mysql_connector.connect(

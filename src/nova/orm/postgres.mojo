@@ -31,6 +31,7 @@
 #     driver.close()
 
 from std.python import Python, PythonObject
+from nova.core.optional_deps import require_python_module
 from nova.orm.driver import DatabaseDriver
 
 
@@ -79,7 +80,11 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         var raw_slice = url[byte=path_start:]
         var conn_str = "postgresql://" + String(raw_slice)
 
-        var psycopg2 = Python.import_module("psycopg2")
+        var psycopg2 = require_python_module(
+        "psycopg2",
+        "the PostgreSQL ORM backend",
+        "pip install psycopg2-binary (or: pixi add psycopg2-binary)",
+    )
         var conn = psycopg2.connect(conn_str)
         # Disable autocommit — transactions are explicit
         conn.autocommit = False
