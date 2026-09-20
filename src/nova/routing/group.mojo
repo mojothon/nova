@@ -3,6 +3,7 @@
 from nova.http import Response
 from std.collections import List
 from nova.core.request import NovaRequest
+from nova.routing.router import ANY_METHOD
 
 struct RouteRecord(Movable, Copyable):
     """Deferred route registration record.
@@ -95,3 +96,18 @@ struct RouterGroup(Movable):
         name: String = "",
     ):
         self.routes.append(RouteRecord("OPTIONS", path, handler, name=name))
+
+    def any(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        name: String = "",
+    ):
+        """Register a catch-all route (every method) under the group prefix.
+
+        The record is forwarded verbatim by ``include_router``, so the
+        prefix is applied exactly as it is for the per-method helpers.
+        """
+        self.routes.append(
+            RouteRecord(String(ANY_METHOD), path, handler, name=name)
+        )

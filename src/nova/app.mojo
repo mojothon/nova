@@ -15,7 +15,7 @@ from flare.tcp import TcpListener
 from std.collections import Optional, List, Dict
 from std.memory import ArcPointer
 
-from nova.routing.router import Router
+from nova.routing.router import Router, ANY_METHOD
 from nova.routing.group import RouterGroup
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
@@ -278,6 +278,40 @@ struct Nova(Movable):
         var router = self.router.take()
         router.add_route(
             "HEAD", path, handler, max_concurrent=max_concurrent, name=name
+        )
+        self.router = Optional(router^)
+
+    def any(
+        mut self,
+        path: String,
+        handler: def(NovaRequest) raises thin -> Response,
+        max_concurrent: Int = 0,
+        name: String = "",
+    ) raises:
+        """Register a catch-all route — **every** method, not just the
+        seven with a helper.
+
+        This is the mount point for a WSGI / ASGI application (see
+        :mod:`nova.gateway`): such an app speaks methods Nova has no
+        shortcut for, and a gateway that only answers ``GET`` is not a
+        gateway.  A route registered with a concrete method on the same
+        path still wins — :meth:`any` is the fallback, not a takeover.
+
+        Args:
+            path: URI template with ``{param}`` placeholders.
+            handler: Route handler.
+            max_concurrent: Admission cap (``0`` = unlimited).
+            name: Optional name for :meth:`url_for`.
+
+        Note:
+            A catch-all cannot be expressed in OpenAPI, so it is left out
+            of the generated document rather than smuggled in as a
+            ``"*"`` operation.
+        """
+        var router = self.router.take()
+        router.add_route(
+            String(ANY_METHOD), path, handler,
+            max_concurrent=max_concurrent, name=name,
         )
         self.router = Optional(router^)
 

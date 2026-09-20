@@ -8,6 +8,16 @@ from nova.routing.raw import RawRouter
 from nova.routing.url_for import build_path, build_query
 
 
+comptime ANY_METHOD = "*"
+"""Method slot value for a catch-all route.
+
+Routes are stored as ``method + path`` segments, so this sentinel sits in
+the method slot and matches **any** method — including ones Nova has no
+helper for (``TRACE``, WebDAV verbs, …).  An exact-method route on the
+same path always wins; see :meth:`Router.add_route`.
+"""
+
+
 # ── Route metadata (for introspection / OpenAPI) ─────────────────
 
 
@@ -120,7 +130,11 @@ struct Router(Movable, Handler):
         """Insert a route into the segment trie.
 
         Args:
-            method: HTTP method in uppercase.
+            method: HTTP method in uppercase, or ``"*"``
+                (:data:`ANY_METHOD`) for a catch-all that matches every
+                method — the escape hatch for mounting a WSGI / ASGI app
+                that speaks methods Nova has no helper for.  A route on
+                the same path with a concrete method takes precedence.
             path: URI template with ``{param}`` placeholders.
             handler: Route handler.
             max_concurrent: Admission cap for this route — at most this
@@ -243,20 +257,19 @@ struct Router(Movable, Handler):
         """
         return self.limits.find(handler_idx)
 
-    def _walk_trie(self, req: Request, mut params: Dict[String, String]) raises -> Optional[Int]:
-        """Walk the trie to match a route and extract path params without
-        invoking the handler.
+    def _walk_from(
+        self,
+        method_seg: String,
+        path: String,
+        mut params: Dict[String, String],
+    ) raises -> Optional[Int]:
+        """Walk the trie for one concrete method segment.
 
-        ``params`` is created by the caller; matched path parameters are
-        filled into it directly.  Returns the matching ``handler_idx``
-        or ``None`` when nothing matches.
+        ``path`` is already stripped of its query string.  On a miss
+        ``params`` may hold partial path values, so callers that retry
+        with a different method start from a fresh dict.
         """
-        var method = req.method
-        var url = req.url
-        var qmark = url.find("?")
-        var path = url if qmark < 0 else String(url[byte=0:qmark])
-
-        var segments = self._parse_segments(method, String(path))
+        var segments = self._parse_segments(method_seg, String(path))
         var curr_idx = 0
 
         for i in range(len(segments)):
@@ -288,6 +301,30 @@ struct Router(Movable, Handler):
             return Optional[Int](self.nodes[curr_idx].handler_idx)
 
         return Optional[Int](None)
+
+    def _walk_trie(self, req: Request, mut params: Dict[String, String]) raises -> Optional[Int]:
+        """Walk the trie to match a route and extract path params without
+        invoking the handler.
+
+        ``params`` is created by the caller; matched path parameters are
+        filled into it directly.  Returns the matching ``handler_idx``
+        or ``None`` when nothing matches.
+
+        Order matters: the request's own method is tried first and the
+        catch-all registered under :data:`ANY_METHOD` is the fallback, so
+        a concrete ``app.get`` on a path beats an ``app.any`` next to it.
+        """
+        var url = req.url
+        var qmark = url.find("?")
+        var path = url if qmark < 0 else String(url[byte=0:qmark])
+
+        var hit = self._walk_from(req.method, path, params)
+        if hit:
+            return hit^
+
+        # 上一次匹配可能半途往 params 里写过东西 —— 重来一次就先清空。
+        params = Dict[String, String]()
+        return self._walk_from(String(ANY_METHOD), path, params)
 
     def match(self, req: Request, mut params: Dict[String, String]) raises -> Optional[Int]:
         """Public API: match a route, fill ``params``, and return the
@@ -434,6 +471,10 @@ def _dfs_walk(
             # Emit route if this node has a handler.
             if nodes[curr_idx].handler_idx >= 0:
                 var method = method_buf[0] if len(method_buf) > 0 else ""
+                # 通配路由不进 introspection：OpenAPI 里没有「任意方法」这个
+                # 操作，硬塞一个 "*" 只会产出一份不合法的文档。
+                if method == String(ANY_METHOD):
+                    continue
                 var path = "/"
                 for i in range(len(path_buf)):
                     if i > 0:
