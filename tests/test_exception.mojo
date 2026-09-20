@@ -179,6 +179,29 @@ def test_route_not_found_404() raises:
     assert_true(_has_substring(body, "Route not found"), "not found message")
 
 
+def test_unknown_method_on_known_path_is_404() raises:
+    """V2-02 在洋葱路径上的钉子：注册过 GET 的路径打 POST → 404，仍无 ``Allow``。
+
+    ``test_route_not_found_404`` 钉的是「路径不存在」那一半；这条钉另一半 ——
+    路径存在而方法没注册时，**客户端看到的也是同一个 404**（形状一致，只是
+    method / url 不同）。翻成 405 时要改的是这里 + README 第 11 条 +
+    ``docs/plans/roadmap-v2.md`` 的 V2-02。
+    """
+    var app = Nova()
+    app.get("/exists", handler_ok)
+    var client = TestClient.from_app(app)
+
+    var resp = client.post("/exists")
+    assert_eq(resp.status, 404, "POST on a GET-only route → 404 today")
+    assert_true(String(resp.headers.get("Allow")) == "",
+                "V2-02: no Allow header on the wire today")
+
+    var resp_options = client.options("/exists")
+    assert_eq(resp_options.status, 404, "OPTIONS on a GET-only route → 404 today")
+    assert_true(String(resp_options.headers.get("Allow")) == "",
+                "V2-02: OPTIONS gets no Allow today")
+
+
 def test_custom_404_handler() raises:
     """Registered exception handler overrides default 404 response."""
     def my_404(method: String, path: String, status: Int, detail: String) raises -> Response:
@@ -332,6 +355,7 @@ def main() raises:
     tests.append("test_handler_422_default_response")
     tests.append("test_handler_plain_error_500")
     tests.append("test_route_not_found_404")
+    tests.append("test_unknown_method_on_known_path_is_404")
     tests.append("test_custom_404_handler")
     tests.append("test_custom_500_handler")
     tests.append("test_multiple_exception_handlers")
@@ -361,6 +385,8 @@ def main() raises:
                 test_handler_plain_error_500()
             elif name == "test_route_not_found_404":
                 test_route_not_found_404()
+            elif name == "test_unknown_method_on_known_path_is_404":
+                test_unknown_method_on_known_path_is_404()
             elif name == "test_custom_404_handler":
                 test_custom_404_handler()
             elif name == "test_custom_500_handler":

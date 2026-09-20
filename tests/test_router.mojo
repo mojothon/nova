@@ -312,6 +312,94 @@ def test_walk_routes_empty() raises:
 
 
 # ═══════════════════════════════════════════════════════════════════════
+# Test 13: V2-02 —— 路径存在但方法没注册：今天是 404，不是 405
+# ═══════════════════════════════════════════════════════════════════════
+
+def test_method_mismatch_is_404_not_405() raises:
+    """今日行为钉子（V2-02）：路径注册过、方法没注册 → 404 且不带 ``Allow``。
+
+    RFC 9110 要求这种请求回 ``405`` 并带 ``Allow``；Nova 今天在 trie 未命中时
+    不区分「路径不存在」与「方法不允许」，两者都掉到同一句 404。钉住它不是为了
+    锁死它 —— 是为了 2.0 真要翻行为时**这里先变红**，逼动手的人同步 README
+    第 11 条与 ``docs/plans/roadmap-v2.md`` 的 V2-02，而不是悄悄换了状态码。
+
+    变红后该做什么：把这里的 404 改成 405 + ``Allow: GET``，并同步那两处文档。
+    """
+    var router = Router()
+    router.add_route("GET", "/orders", _h_echo_ok)
+    router.add_route("GET", "/orders/{id}", _h_echo_id)
+
+    var req_post = Request(method="POST", url="/orders")
+    var resp_post = router.dispatch(req_post)
+    assert_true(resp_post.status == 404,
+                "POST /orders → 404 today, got " + String(resp_post.status))
+    assert_true(String(resp_post.headers.get("Allow")) == "",
+                "V2-02: no Allow header today")
+    assert_true(_body_str(resp_post).find("Method Not Allowed") < 0,
+                "V2-02: 405 reason phrase must not leak in today")
+
+    var req_put = Request(method="PUT", url="/orders")
+    var resp_put = router.dispatch(req_put)
+    assert_true(resp_put.status == 404, "PUT /orders → 404 today")
+
+    var req_patch = Request(method="PATCH", url="/orders")
+    var resp_patch = router.dispatch(req_patch)
+    assert_true(resp_patch.status == 404, "PATCH /orders → 404 today")
+
+    var req_delete = Request(method="DELETE", url="/orders")
+    var resp_delete = router.dispatch(req_delete)
+    assert_true(resp_delete.status == 404, "DELETE /orders → 404 today")
+
+    var req_options = Request(method="OPTIONS", url="/orders")
+    var resp_options = router.dispatch(req_options)
+    assert_true(resp_options.status == 404, "OPTIONS /orders → 404 today")
+    assert_true(String(resp_options.headers.get("Allow")) == "",
+                "V2-02: OPTIONS on a known path gets no Allow today")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Test 14: V2-02 —— 两种未命中在 router 眼里没有任何区别
+# ═══════════════════════════════════════════════════════════════════════
+
+def test_missing_path_and_wrong_method_are_the_same_miss() raises:
+    """V2-02 的另一半：``match()`` 对两种未命中的回答完全一致。
+
+    这就是「为什么不能直接当 bug 修」的代码形状写照 —— 要区分二者，得先给
+    trie 加一次「路径命中 / 方法不匹配」的判定（V2-02 的完成判据），而不是在
+    ``dispatch()`` 里换个状态码就完事。
+    """
+    var router = Router()
+    router.add_route("GET", "/orders", _h_echo_ok)
+
+    # 路径不存在
+    var params_missing = Dict[String, String]()
+    var req_missing = Request(method="GET", url="/nope")
+    var idx_missing = router.match(req_missing, params_missing)
+    assert_true(not idx_missing, "unknown path must not match")
+
+    # 路径存在但方法没注册
+    var params_wrong = Dict[String, String]()
+    var req_wrong = Request(method="DELETE", url="/orders")
+    var idx_wrong = router.match(req_wrong, params_wrong)
+    assert_true(not idx_wrong,
+                "known path + unregistered method does not match today")
+
+    # 两条未命中的响应形状一致 —— 只有 method / url 落在文案里
+    var params_b = Dict[String, String]()
+    var req_b = Request(method="GET", url="/nope")
+    var resp_missing = router.dispatch(req_b)
+    var params_c = Dict[String, String]()
+    var req_c = Request(method="DELETE", url="/orders")
+    var resp_wrong = router.dispatch(req_c)
+    assert_true(resp_missing.status == 404 and resp_wrong.status == 404,
+                "both misses are 404 today")
+    assert_true(
+        String(resp_missing.headers.get("Allow")) == ""
+        and String(resp_wrong.headers.get("Allow")) == "",
+        "V2-02: neither miss carries an Allow header")
+
+
+# ═══════════════════════════════════════════════════════════════════════
 # Runner
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -332,6 +420,8 @@ def main() raises:
     tests.append("test_empty_router")
     tests.append("test_root_path")
     tests.append("test_walk_routes_empty")
+    tests.append("test_method_mismatch_is_404_not_405")
+    tests.append("test_missing_path_and_wrong_method_are_the_same_miss")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -361,6 +451,10 @@ def main() raises:
                 test_root_path()
             elif name == "test_walk_routes_empty":
                 test_walk_routes_empty()
+            elif name == "test_method_mismatch_is_404_not_405":
+                test_method_mismatch_is_404_not_405()
+            elif name == "test_missing_path_and_wrong_method_are_the_same_miss":
+                test_missing_path_and_wrong_method_are_the_same_miss()
             passed += 1
             print("  PASS " + name)
         except e:
