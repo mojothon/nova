@@ -67,6 +67,7 @@
 # The SQLite backend needs nothing beyond the Python standard library.
 # ─────────────────────────────────────────────────────────────────────
 
+from nova.core.optional_deps import require_python_module
 from nova.orm.model import (
     NovaModel,
     comptime_pg_column_defs,
@@ -563,6 +564,15 @@ struct AsyncEngine(Movable):
         var py_max = PythonObject(max_size)
         var py_timeout = Python.float(timeout)
         if url.startswith("postgresql://"):
+            # V2-12：asyncpg 是在后台线程的 Python 源码里 import 的 —— 缺它时
+            # 报错会死在那个线程里（调用方只看到一个来历不明的失败）。先在调用
+            # 线程断定一次，把「缺什么 / 怎么装」说清楚；代价只有一次已经命中缓存
+            # 的 import_module，真正的连接池创建流程一行没动。
+            _ = require_python_module(
+                "asyncpg",
+                "the async PostgreSQL ORM backend",
+                "pip install asyncpg",
+            )
             var st = _py_call(ns, "_new")()
             _ = _py_call(ns, "_make_pool")(
                 st, PythonObject(url), py_min, py_max, py_timeout,
