@@ -83,7 +83,10 @@ tpl.load_dir("templates/")   # 编译所有 .html 文件
 
 ## Jinja2 集成
 
-需要安装 `jinja2` 包：
+需要安装 `jinja2` 包 —— **2026-09-20 起它不再随 nova 的分发包自动安装**，见
+[V2-12](plans/roadmap-v2.md)（之前是 `run` 依赖，现降为 `run_constraints` 的
+可选依赖）。缺它时 `TemplateResponse.jinja2` 会明确告诉你装什么，而不是丢一个
+认不出原因的 500：
 
 ```bash
 pip install jinja2

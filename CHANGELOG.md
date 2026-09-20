@@ -65,6 +65,14 @@
 
 ### Changed
 
+- **分发包不再替你装 `jinja2` 与 `bcrypt`（`src/recipe.yaml`：从 `run` 依赖降为 `run_constraints`）**：这两个一直是「用到才 import」的
+  可选能力 —— 现在包这一侧也一致了：装 nova 只拖它核心的四个依赖（mojo / max / json / flare），这两个 CPython 包**不再自动安装**。
+  要用 Jinja2 模板或 legacy `$2b$` 校验时自己装（`pixi add jinja2` / `pixi add bcrypt`），缺了的话 Nova 会明确报出是
+  哪个包、它负责什么、该怎么装（见 Added 段那道闸门），不再是一个认不出原因的 500。**这是一次下游可感知的变化** ——
+  以前从 nova 顺带传递下来的环境会少两个包，所以把历史一起说清楚：0.13.1 正是为了避免「干净环境 import 失败 → 500」把它
+  们补成 `run` 依赖（见 `docs/release.md` 的 0.13.1 段），现在反方向改回来，唯一的依据是缺包已经有了可读的错误。
+  **回滚办法就写在 recipe 的注释里**：把那两行搬回 `run:` 即恢复 0.13.1 的形状，不用动任何源码。
+
 - **指标注册表搬进 Mojo（`nova.observability.registry`）**：`metrics_counter` / `metrics_inc` /
   `metrics_render` 等公共签名一字未改，状态却不再是 `sys._nova_metrics` 那个 Python dict ——
   现在是一个进程一份的 Mojo 单元，地址挂在 `sys`、由中间件配置随身携带，于是**挂载 metrics
@@ -107,7 +115,7 @@
   `$2b$` 校验、`orm/postgres.mojo` 与 `orm/pool.mojo` 的 `psycopg2(.pool)`、`orm/mysql.mojo` 的 `mysql.connector`。
   这是 V2-12（传递 Python 依赖可选化）缺的那一半 —— 有了它，「optional」才不只是「optional 到 500 为止」；钉子在
   `tests/test_optional_deps.mojo`（`run_tests.sh` 第 105 段，3 例，三轮变异各自致死）。
-  （异步 ORM 的 `asyncpg` 是在 worker 线程里 evaluate 源码串，缺失报错走不到这道闸 —— **未覆盖**，别当已修。）
+  （随后同批把异步 ORM 的 `asyncpg` 也接上了这道闸：起 worker 线程**之前**先在调用线程断定一次。）
 
 - **`NovaRequest.scope`：请求级 Mojo 值槽（`nova.core.scope.RequestScope`）**：`string` /
   `int` / `bool` 三类具名槽 + 一个 `PythonObject` 逃生舱；读不抛错、写能穿过不可变 `req`

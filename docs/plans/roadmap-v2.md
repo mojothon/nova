@@ -158,15 +158,15 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-12 传递 Python 依赖可选化
 
-🟩 **不必等 2.0**（2026-09-20 判定）—— 判完之后它其实该从这个清单里出去，留一行说明为什么。
+✅ **已收口（2026-09-20）** —— 两半（`src/` 侧的缺失提示闸门 + packaging 侧降为可选约束）都已落地，判完之后它确实从「待办」出去了，下面留的是做过了什么、以及历史为什么是反的。
 
 - **2026-09-20 核实：原来那句现状有一半是过期的**。真正被打包配置硬声明的只有两个 —— `jinja2` 与 `bcrypt`（见 `src/recipe.yaml` 的 `run`）；psycopg2 / mysql.connector **从来没有出现在任何依赖声明里**，它们一直是「用到才 import + 文档让你自己 `pip install`」，即早就已是 extras，只是没人把它写出来过 —— PG / MySQL 两个后端的模块 docstring 里各自写着安装命令，却没有一处清单承认它们是可选的。所以本条剩下的 packaging 活儿收敛成一句：**把 `jinja2` / `bcrypt` 从 recipe 的硬依赖里摘出来。**
 - **同一天先落地的一半（`src/` 侧，非 2.0 的加法）**：新增 `src/nova/core/optional_deps.mojo` 的 `require_python_module()` —— 所有延迟 import 的点统一走它，缺失时抛的是「缺什么 / 它负责什么 / 怎么装」三段式，而不是 Python 原生 `ModuleNotFoundError`（后者在 HTTP 上就是一个认不出原因的 500）。已接入五个入口：`template.mojo` 的 jinja2 两条、`hash.mojo` 的 legacy `bcrypt`、`orm/postgres.mojo` 与 `orm/pool.mojo` 的 `psycopg2(.pool)`、`orm/mysql.mojo` 的 `mysql.connector`。**只换错误信息，不换判定** —— 装了的照旧工作，没装的仍旧在调用它的那一行失败。有了它，下面那个打包决策才敢做：**下游少拿两个包时，得到的是一句指令而不是一个 500**。钉子：`tests/test_optional_deps.mojo`（`run_tests.sh` 第 105 段，3 例；三轮变异分别把「少了安装提示」「命中时返回错模块」「不捕获异常」三种改坏各自致死）。
-- **仍待拍板（唯一还剩的形状变更）**：是否把 `jinja2` / `bcrypt` 从 `src/recipe.yaml` 的 `run` 要求里移除。它是本清单自己定义的「形状变更」—— 以前从 nova 顺带传递下来的环境会**少两个包** —— 虽然现在缺了会给出明确的安装指令，那仍然是一次下游可感知的变化。所以它不属于「干活时顺手带走」的东西：**改与不改留给发布决策**（2026-09-20 的会话里已经把它单独提出来等一句话，本条不再替它做主）。
-- **还有一个没覆盖的角**：异步 ORM 是在 worker 线程里 `Python.evaluate` 一段含 `import asyncpg` 的源码串，缺失时的报错死在线程里、抛不到这道闸（Mojo 侧也无法从线程反查），**未处理** —— 记在这里，别当成已修。
+- **packaging 那一半同批也做完了**（2026-09-20）：`src/recipe.yaml` 里的 `jinja2` / `bcrypt` 从 `run` 依赖**降为 `run_constraints`** —— conda 的 extras 语义：**不自动安装**，但消费者自己装了之后，解算器按区间约束（两界都留着：`bcrypt >=5.0.0,<6` / `jinja2 >=3.1.6,<4`）。注意历史是反的：**0.13.1 正是为了避免「干净环境 import 失败 → 500」把它们补成 `run` 依赖**（见 `docs/release.md` 的 0.13.1 段）。现在敢反过来，唯一的理由是上面那道闸门让「缺包」等于一句安装指令，不再是一个认不出原因的 500。**回滚路径就地写在 recipe 的注释里**（把那两行搬回 `run:` 即可，不用动任何源码）—— 将来谁被这条咬到，那就是最省事的撤回办法。
+- **那个没覆盖的角同批也补上了**：异步 ORM 原先是往 worker 线程里 `Python.evaluate` 一段含 `import asyncpg` 的源码串，缺失时的报错死在线程里、调用方看不到。现在在**起线程之前**、于调用线程先 `require_python_module("asyncpg", …)` 断定一次（`src/nova/orm/async_engine.mojo` 的 `postgresql://` 分支），代价只是一次命中缓存的 import。「用到才 import」的点至此全部走同一道闸。**这一处没有新断言**：dev env 自带 asyncpg 0.31.0，缺失情形在本环境里复现不了；它的正确性靠「同一个 helper 已被 `tests/test_optional_deps.mojo` 钉住」加上 sqlite 侧的回归（`test_async_orm_sqlite.mojo` 全绿）兜着。
 - **判定**：取 packaging 那一侧。把 psycopg2 / mysql.connector / jinja2 / bcrypt 变成 extras（optional dependency）**不改变任何一个 API 的形状** —— 装全量的人什么都不用改，只装核心的人得到「装完能跑」。按本清单自己的判定规则，这属于加法，压根不该占 2.0 的位置，所以本条**不进 2.0**，也不作为待办留在这里。
 - **什么时候它会回来**：只有等 PG / MySQL 真有原生 Mojo 驱动、需要换掉后端实现并弃用旧参数名的那天，它才重新是 2.0 的形状变更 —— 届时按 [V2-11](#v2-11-删除-1x-累积的-deprecated-面) 的记账方式新登一条（CHANGELOG Deprecated 区 + 本清单一行「2.0 删除」），而不是复活本条。
-- **现在的状态**：拆出去的活儿在 packaging 侧（`pixi.toml` / 打包配置），不在 `src/` 的形状里。
+- **做完之后什么变了**（给下次翻这条的人）：① 缺失的 Python 包有了可读的错误（`nova.core.optional_deps`）；② `src/recipe.yaml` 里那两行现在在 `run_constraints:` 下（**字段名是复数** —— rattler-build 0.21 报 `invalid field run_constraints`，别凭记忆写）；③ 想回到「替用户装好」只需把那两行搬回 `run:`。`src/` 的形状自始至终没动过 —— 它本来就不在这个本该属于 packaging 的活儿里。
 
 ### V2-13 A2A 的 task 存储不再是 Python dict
 
