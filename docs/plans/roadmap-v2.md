@@ -45,7 +45,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 2.0 候选 | TLS 下并发客户端不互相阻塞 |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
-| [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | 🟩 1.x 可做（① 已落地，剩 MCP 调用点） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变 |
+| [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | ✅ 已收口（1.x，09-20） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变（OTLP / MCP OAuth 刻意不接） |
 
 状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0 · ✅ 已在 1.x 收口（条目保留，供后来的人看清它曾经是什么）。
 
@@ -273,15 +273,17 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-21 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig`
 
-🟩 **1.x 可做（2026-09-20 登记；① 已落地，剩 MCP 那个调用点）** —— 记进清单是因为 README 已经有这条缺口，而本清单不接收「README 里有、这边没编号」的状态。
+✅ **已收口（2026-09-20）** —— 先是 README 里有这条缺口而清单里没编号，于是登记；然后 ① transport 可注入、② 那条前提被证伪作废；最后 MCP 那个调用点接上。剩下的两处（OTLP 导出、MCP OAuth 的 token 请求）是**刻意不接**，结论写在本条末尾。
 
 - **现状**：`nova.http` 那套统一抽象（`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）只被 LLM 与 A2A 两侧接管。其余出站调用点各走各的 —— MCP 客户端自己 `HttpClient(timeout_ms=…)`（`src/nova/mcp/client.mojo`，另有 `use_pool=True` 的 keep-alive 池），OTLP 导出走标准库 `urllib.request`（`src/nova/observability/otlp.mojo`）。
 - **为什么不是 2.0**：接上去是加法。`RetryPolicy` 默认 `max_retries=0`，`Timeout.of(ms)` 就是今天的 `timeout_ms` 原值 —— 采用的那一刻行为必须一字不变，改变的只是「能不能配」。
 - **① 已落地（2026-09-20）**：`request()` 的循环抽成 `request_on[T: OutboundTransport]`，transport 可注入 —— `PerCallTransport`（默认，每次新建，行为不变）与 `PooledTransport` / `request_pooled`（复用调用方持有的池）。钉子两条在 `tests/test_http_client_policy.mojo`：复用（服务端报 `X-Req-On-Conn` ≥ 2，per-call 对照恒为 1）与策略（池化路径照样重试两次），**两条都做了变异验证**。
 - **② 作废 —— 上一轮写的前提是错的，留着比删掉有用**：当时写「OTLP 的 body 是 protobuf 二进制，`request()` 的 body 是 `String`，所以要先补 bytes 形参」。**实测它全错**：OTLP 走的是 OTLP/HTTP **JSON**（protobuf 的 JSON mapping，body 是文本），用标准库 `urllib.request` POST —— 不是 `requests`，更不是二进制。于是这个「前置」**不成立**：没有任何一处需要 bytes 形参，不为一个想象出来的需求造 API。
 - **真正挡住 OTLP 的是另外两件事**（都不是加个 API 能解决的）：① `export_async()` 的 POST 跑在 **Python daemon 线程**里（`threading.Thread`），Mojo 侧的 HTTP 进不去那个线程；② `export()` 吞掉传输错误、返回 `"<status>: <body>"`（连失败也是返回值），换成 `request()` 就得开始抛 —— 那是合同变更，不是收口。加上它自己的设计前提就是「只用标准库、零 SDK」，所以**这一路按「不该接」处理**，本条的范围因此收缩到 MCP 一个调用点。
-- **完成判据**：MCP 的 `use_pool=True` 与 `use_pool=False` 两条路径都能被同一份 `ClientConfig` 配到超时与重试；配默认值时行为与今天一字不变（由 `tests/test_mcp_client.mojo` 确认）；上面 ① 已有落地记录，② 已作废并写明理由。
-- **建议顺序**：先 ①（已做完），再接 MCP 那个调用点，最后才回来看 OTLP —— 顺序反了就会写出「为了统一而牺牲连接池 / 弄坏合同」的补丁。
+- **② 之后，MCP 那个调用点也接上了（同一天）**：`_post()` 先组装 `ClientConfig`（`Timeout.of(timeout_ms)` + `retry` + 三个固定头 + 会话头），再交给 `request()` / `request_pooled()`；`McpClient(..., retry=...)` 新增可配，默认仍是「不重试」。**一个刻意不改的默认**：RPC 是 POST，而 `RetryPolicy` 默认只重试幂等方法 —— `tools/call` 可能有副作用，重不重试是调用方的事，客户端不替他翻 `retry_non_idempotent`。
+- **完成判据（已达）**：MCP 的 `use_pool=True` 与 `use_pool=False` 两条路径都能被同一份 `ClientConfig` 配到超时与重试；配默认值时行为与今天一字不变。钉子两条在 `tests/test_mcp_client.mojo`（mock 新增 `--flaky N`：服务端先回两个 503），**都做了变异验证**（去掉策略注入 → 两条都死；只让池化分支绕过 → 只有池化那条死）。
+- **剩下两处，按「不接」结案**：OTLP 导出（后台线程 + 吞错的返回合同，见 ②）与 MCP OAuth 的 token 请求（`src/nova/mcp/oauth.mojo` 走 Python `urllib`）—— 它们本来就在 Python 侧，接进来要先把它们搬出 Python 线程，那是另一件事。README 第 7 条已改成这句话，不再说「未统一」这么大。
+- **顺序复盘**：① transport → MCP 调用点；② 在动手前被判定为「不存在的需求」。这个顺序真正省下的是一次补丁 —— 若当初直接让 MCP 改用 `request()`，它的 keep-alive 池就没了（而池是真的在复用：裸 socket 实测一条连接跑过 3 个请求）。
 
 
 ## README 里有、本清单没登记的（2026-09-20 反向对账）
@@ -291,7 +293,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | README 条 | 判定 | 归处 |
 | --- | --- | --- |
 | 第 2 条 多 worker 不共享内存状态 | ⬜ 设计如此 —— 进程模型的直接后果，出路（Redis 后端 / 固定跑单进程）已在 [docs/worker.md](../worker.md) 写清，不是待办 | 不进本清单；其中「限流每进程一桶」那一半归 [V2-06](#v2-06-限流的-rate-与-per-client-桶) |
-| 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 已于 2026-09-20 登记为 [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) —— 按本清单自己的规矩：**先有编号与完成判据，再写第一行代码** |
+| 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 已登记为 [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) 并于同日收口（MCP 已接）；仍走 Python `urllib` 的两处按「不接」结案，理由写在条目里 |
 | 第 8 条（对账时的编号）HTTP/2 两条入口只通一条半 | 09-20 实测：**这句已经错了** —— 裸 socket 发合法的 `Upgrade: h2c` 回的是 `101`（紧跟 SETTINGS 帧），curl 不加 `--http2-prior-knowledge` 也在明文端口说满 HTTP/2；能力在上游 flare。旧结论出自 `tests/test_h2c.py` 里一个把 `HTTP2-Settings` 写成整个帧的探针 | 已从 README 删除（不是「待办」，是过期描述）；用例已改成钉住「合法 → 101 / 畸形 → 200」两侧 |
 
 （第 10 条「Mojo 1.0.0 把 `assert` 编译成空操作」是工具链事实，不是框架缺口 —— 两侧都不该把它当待办，写在这里是为了让下次对账的人不必再判一次。）

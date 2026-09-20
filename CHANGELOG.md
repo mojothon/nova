@@ -106,6 +106,11 @@
 
 ### Added
 
+- **MCP 的 RPC 现在能被统一出站策略配置**：`McpClient(..., retry=RetryPolicy(...))` —— 超时沿用 `timeout_ms`，重试沿用 nova 那套 `RetryPolicy`
+  （**默认仍是不重试**，与历任版本一字不差），`use_pool=True` 的 keep-alive 池原样保留。两点必须说清：① RPC 是 POST，而 `RetryPolicy` 默认只重试幂等方法 ——
+  要真的重试 `tools/call` 得自己开 `retry_non_idempotent`（客户端不替你翻，因为它可能有副作用）；② 池化路径的 `user_agent` / `max_redirects` 归那只 `HttpClient`，
+  不归 `ClientConfig`。OTLP 导出与 MCP OAuth 的 token 请求仍在 Python 侧用 `urllib`，不在这一套里（理由见 V2-21）。
+
 - **`nova.http` 的出站 transport 可注入**（`request_on` + `PerCallTransport` / `PooledTransport` / `request_pooled`）：以前「用统一的超时重试策略」
   和「复用自己的 keep-alive 连接」只能二选一 —— `request()` 每次都新建一只 `HttpClient`。现在循环只有一份，默认 `PerCallTransport` 与今天
   一字不差，持有池的调用方（MCP 的 `use_pool=True`）可以带着热连接一起接进来。**池化路径有两处真的不同**，别当成完全一致：每次 attempt 的
