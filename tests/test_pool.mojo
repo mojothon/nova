@@ -9,6 +9,7 @@ Covers:
     - Returned connections come back clean
     - max_size is reachable from min_size
     - begin() holds the connection it starts the transaction on
+    - statements between begin() and commit() run on that connection
 """
 
 from std.python import Python, PythonObject
@@ -246,6 +247,15 @@ def test_pool_unsupported_scheme() raises:
     print("[PASS] pool_unsupported_scheme")
 
 
+def _unlink(path: String) raises:
+    """Delete *path* if it is there (fixture cleanup — never fatal)."""
+    var os_mod = Python.import_module("os")
+    try:
+        _ = os_mod.remove(path)
+    except:
+        pass
+
+
 def test_pool_release_returns_clean_connection() raises:
     """A connection returned mid-transaction must not carry it over.
 
@@ -371,6 +381,112 @@ def test_pooled_session_transaction_holds_its_connection() raises:
     print("[PASS] pooled_session_transaction_holds_its_connection")
 
 
+def test_pooled_session_crud_joins_the_open_transaction() raises:
+    """Statements between begin() and commit() run where BEGIN ran.
+
+    Each one used to borrow a connection of its own, so the
+    transaction was only as atomic as begin()'s single connection.
+    Pool connections are autocommit, so those writes landed
+    immediately and permanently — which is why the check that bites
+    today is the rollback: the write is visible either way, but only a
+    write that rode the transaction's connection can be taken back.
+    """
+    var db = "/tmp/nova_test_pool_txn.db"
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+
+    var pool = ConnectionPool.connect(
+        "sqlite:///" + db, min_size=1, max_size=2, timeout=1.0,
+    )
+    var sess = PooledSession.from_pool(pool)
+    sess.create_table[User]()
+
+    var u = User()
+    u.name = "Txn"
+    u.email = "txn@test.com"
+
+    sess.begin()
+    var id = sess.save(u)
+    check(
+        sess.count[User]() == 1,
+        "the transaction's own read sees the row written since begin()",
+    )
+    var row = sess.find_by_id[User](id)
+    var is_none = Python.evaluate("lambda o: o is None")
+    check(
+        Int(py=Python.int(is_none(row))) == 0,
+        "…and find_by_id finds it, because it looks on the same connection",
+    )
+    sess.rollback()
+    check(
+        sess.count[User]() == 0,
+        "rollback() takes the in-transaction write back with it",
+    )
+
+    sess.begin()
+    _ = sess.save(u)
+    sess.commit()
+    check(
+        sess.count[User]() == 1,
+        "control: commit() keeps the row — the write is not simply hidden",
+    )
+
+    sess.close()
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+    print("[PASS] pooled_session_crud_joins_the_open_transaction")
+
+
+def test_pooled_session_transaction_fits_a_one_connection_pool() raises:
+    """A whole transaction runs on the one connection begin() took.
+
+    With a single connection in the pool there is nothing left to
+    lend, so any statement that still went shopping for its own
+    stalled until the pool timed out. Running the transaction on the
+    held connection is what makes max_size=1 usable at all.
+    """
+    var db = "/tmp/nova_test_pool_txn1.db"
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+
+    var pool = ConnectionPool.connect(
+        "sqlite:///" + db, min_size=1, max_size=1, timeout=1.0,
+    )
+    var sess = PooledSession.from_pool(pool)
+    sess.create_table[User]()
+
+    var u = User()
+    u.name = "Solo"
+    u.email = "solo@test.com"
+
+    # Control: with no transaction open, a statement still borrows a
+    # connection and gives it back — the pool is not left holding it.
+    var loose_id = sess.save(u)
+    check(loose_id > 0, "control: save outside any transaction works")
+    var probe = pool.acquire()
+    pool.release(probe)
+    _ = sess.delete_by_id[User](loose_id)
+
+    sess.begin()
+    var id = sess.save(u)
+    check(id > 0, "save inside the transaction runs on the held connection")
+    check(
+        sess.count[User]() == 1,
+        "count inside the transaction runs on the held connection",
+    )
+    sess.commit()
+    check(sess.count[User]() == 1, "commit() keeps the row")
+
+    sess.close()
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+    print("[PASS] pooled_session_transaction_fits_a_one_connection_pool")
+
+
 # ── Runner ───────────────────────────────────────────────────────────
 
 
@@ -386,4 +502,6 @@ def main() raises:
     test_pool_release_returns_clean_connection()
     test_pool_grows_past_min_size()
     test_pooled_session_transaction_holds_its_connection()
+    test_pooled_session_crud_joins_the_open_transaction()
+    test_pooled_session_transaction_fits_a_one_connection_pool()
     print("\n=== Connection Pool: ALL TESTS PASSED ===")
