@@ -21,7 +21,11 @@ policy** that every provider shares:
   :class:`RetryPolicy` + headers, built with any :class:`Auth`
   (``BearerAuth``, ``BasicAuth`` …) so credentials are applied once at
   config time instead of being hand-set per request.
-* :func:`request` — one call under that policy.
+* :func:`request` — one call under that policy, on a fresh socket.
+* :class:`OutboundTransport` — *where* an attempt goes out.  The default
+  (:class:`PerCallTransport`) opens one socket per attempt; a caller that
+  owns a keep-alive pool hands in a :class:`PooledTransport` and keeps
+  its warm connection while getting the same policy.
 
 Providers (``nova.llm``, ``nova.agent``, ``nova.a2a``) route their
 non-streaming calls through :func:`request` and take a ``ClientConfig``
@@ -32,7 +36,7 @@ request that never produced output.
 """
 
 from std.collections import List
-from std.memory import unsafe_memcpy
+from std.memory import ArcPointer, unsafe_memcpy
 from nova.core.clock import monotonic_ms
 from flare.runtime._libc_time import libc_nanosleep_ms
 
@@ -398,7 +402,108 @@ struct ClientConfig(Movable):
         return ClientConfig(base_url)
 
 
+# ── transports ────────────────────────────────────────────────────────────
+
+
+trait OutboundTransport:
+    """Where one attempt goes out — the seam :func:`request_on` loops over.
+
+    The retry/timeout policy is *one* piece of code; which socket it uses
+    is not.  Splitting the two is what lets a caller that owns a
+    keep-alive pool adopt the policy without giving the pool up: before
+    this existed, "use :func:`request`" and "reuse a warm connection"
+    were mutually exclusive, because the loop built a fresh client per
+    attempt.
+    """
+
+    def send_once(
+        mut self,
+        cfg: ClientConfig,
+        method: String,
+        url: String,
+        body: String,
+        timeout_ms: Int,
+    ) raises -> Response:
+        """Send one attempt — no retries, that is the caller's job."""
+        ...
+
+
+struct PerCallTransport(OutboundTransport, Copyable, Movable):
+    """A fresh ``HttpClient`` per attempt — today's default.
+
+    No connection reuse: every attempt pays for a handshake.  That is the
+    behaviour every provider had before transports existed, so it stays
+    the default and nothing that already works changes shape.
+    """
+
+    def __init__(out self):
+        pass
+
+    def send_once(
+        mut self,
+        cfg: ClientConfig,
+        method: String,
+        url: String,
+        body: String,
+        timeout_ms: Int,
+    ) raises -> Response:
+        return _send_once(cfg, method, url, body, timeout_ms)
+
+
+struct PooledTransport(OutboundTransport, Copyable, Movable):
+    """Send on a caller-owned keep-alive pool instead of a fresh socket.
+
+    Held behind an ``ArcPointer`` because that is what a pooled client
+    is: shared, long-lived, and created once for the caller's lifetime.
+
+    One honest difference from :class:`PerCallTransport`: **the
+    per-attempt deadline cannot be re-applied**, because the pool's
+    socket — and therefore its timeout — was fixed when the client was
+    built.  ``cfg.timeout.total_ms`` is still enforced *between*
+    attempts by the loop, so a retrying call cannot outlive its budget;
+    a single attempt is bounded by the pool's own timeout instead.
+
+    Two more things belong to the client rather than to ``cfg`` once the
+    socket is the caller's: ``user_agent`` and ``max_redirects`` are
+    whatever the pooled client was built with (a bare ``HttpClient``
+    sends ``flare/0.1.0``, not ``cfg.user_agent``), and ``cfg.base_url``
+    only resolves a relative *url* if the client has one of its own.
+    Everything else — retries, the total budget, auth headers,
+    ``Retry-After`` — is the loop's, and behaves identically.
+    """
+
+    var pool: ArcPointer[HttpClient]
+
+    def __init__(out self, pool: ArcPointer[HttpClient]):
+        self.pool = pool
+
+    def send_once(
+        mut self,
+        cfg: ClientConfig,
+        method: String,
+        url: String,
+        body: String,
+        timeout_ms: Int,
+    ) raises -> Response:
+        _ = timeout_ms
+        return self.pool[].send(_build_request(cfg, method, url, body))
+
+
 # ── the call ─────────────────────────────────────────────────────────────
+
+
+def _build_request(
+    cfg: ClientConfig,
+    method: String,
+    url: String,
+    body: String,
+) raises -> Request:
+    """The request one attempt sends: method, url, config headers, body."""
+    var req = Request(method=method, url=url)
+    req.headers = cfg.headers.copy()
+    if body != "":
+        req.body = _to_bytes(body)
+    return req^
 
 
 def _send_once(
@@ -408,21 +513,18 @@ def _send_once(
     body: String,
     timeout_ms: Int,
 ) raises -> Response:
-    """One exchange, no retries — the unit :func:`request` repeats."""
+    """One exchange on a fresh client — the unit the loop repeats."""
     var http = HttpClient(
         base_url=cfg.base_url,
         timeout_ms=timeout_ms,
         user_agent=cfg.user_agent,
         max_redirects=cfg.max_redirects,
     )
-    var req = Request(method=method, url=url)
-    req.headers = cfg.headers.copy()
-    if body != "":
-        req.body = _to_bytes(body)
-    return http.send(req^)
+    return http.send(_build_request(cfg, method, url, body))
 
 
-def request(
+def request_on[T: OutboundTransport](
+    mut transport: T,
     cfg: ClientConfig,
     method: String,
     url: String,
@@ -438,6 +540,9 @@ def request(
     raised rather than another attempt started.
 
     Args:
+        transport: Where each attempt goes out — :class:`PerCallTransport`
+            (fresh socket, the default) or :class:`PooledTransport`
+            (a caller-owned keep-alive pool).
         cfg: Endpoint configuration (base URL, timeouts, retries, auth).
         method: HTTP method — use the :class:`Method` constants.
         url: Absolute URL, or a path resolved against ``cfg.base_url``.
@@ -471,7 +576,7 @@ def request(
             remaining_ms = total_ms - _elapsed_ms(started)
         var resp: Response
         try:
-            resp = _send_once(
+            resp = transport.send_once(
                 cfg, method, url, body, cfg.timeout.per_attempt_ms(remaining_ms)
             )
         except e:
@@ -484,6 +589,50 @@ def request(
             return resp^
         wait_ms = policy.sleep_ms(attempt + 1, resp.headers.get("Retry-After"))
         attempt += 1
+
+
+def request(
+    cfg: ClientConfig,
+    method: String,
+    url: String,
+    body: String = "",
+) raises -> Response:
+    """:func:`request_on` on a fresh socket — the default entry point.
+
+    Same arguments, same behaviour as before transports existed: a
+    caller that does not own a connection gets one per attempt and the
+    policy from :func:`request_on` decides the rest.
+    """
+    var transport = PerCallTransport()
+    return request_on(transport, cfg, method, url, body)
+
+
+def request_pooled(
+    pool: ArcPointer[HttpClient],
+    cfg: ClientConfig,
+    method: String,
+    url: String,
+    body: String = "",
+) raises -> Response:
+    """:func:`request_on` over a keep-alive pool the caller owns.
+
+    Why this exists: adopting the shared retry policy used to mean
+    giving up connection reuse, because the loop built its own client.
+    A caller holding a warm socket (MCP with ``use_pool=True``) can now
+    have both.
+
+    Args:
+        pool: The pooled client — built once, reused across calls.
+        cfg: Endpoint configuration (base URL, timeouts, retries, auth).
+        method: HTTP method — use the :class:`Method` constants.
+        url: Absolute URL, or a path resolved against ``cfg.base_url``.
+        body: Request body; empty means no body.
+
+    Raises:
+        Error: transport failure, or the total budget exhausted.
+    """
+    var transport = PooledTransport(pool)
+    return request_on(transport, cfg, method, url, body)
 
 
 def _now_ms() -> Int:

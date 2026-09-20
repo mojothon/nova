@@ -14,6 +14,8 @@ from nova.http.cancel import Cancel, CancelCell, CancelReason
 from nova.http.client import (
     HttpClient, HttpDownload, get, post, put, delete, head,
     ClientConfig, RetryPolicy, Timeout, request, request_json,
+    OutboundTransport, PerCallTransport, PooledTransport,
+    request_on, request_pooled,
 )
 from nova.http.cookie import (
     Cookie, CookieJar, SameSite, parse_cookie_header, parse_set_cookie_header,

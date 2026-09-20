@@ -7,6 +7,17 @@ Prints the listening port on stdout (first line) and then serves:
 * ``/count``     — how many ``/flaky`` / ``/always503`` requests were served
 * ``/reset``     — zero the counter
 
+Every response also carries two counters, because "was the connection
+reused?" has to be answered by the *server* — a client-side guess cannot
+tell a reused socket from a fresh one that was opened a moment earlier:
+
+* ``X-Req-On-Conn`` — how many requests **this** connection has served so
+  far.  ``2`` means the caller's second request rode the first one's
+  socket; ``1`` means a fresh connection.
+* ``X-Conns`` — how many connections the server has accepted in total.
+  Kept only as a sanity figure: a keep-alive pool also opens idle sockets
+  of its own, so this number moving does **not** mean nothing was reused.
+
 Kept in Python (``http.server``) because the point of the test is the
 *caller's* retry behaviour, not the server's: what matters is that the
 server can be made to fail a known number of times.
@@ -16,6 +27,18 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 COUNTED = {"n": 0}
+CONNS = {"n": 0}
+PER_CONN = {}
+
+
+class CountingServer(ThreadingHTTPServer):
+    """HTTP/1.1 keep-alive server that counts connections and per-conn use."""
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        CONNS["n"] += 1
+        PER_CONN[sock] = 0
+        return sock, addr
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -26,9 +49,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, body="", extra=None):
         payload = body.encode()
+        n = PER_CONN.get(self.connection, 0) + 1
+        PER_CONN[self.connection] = n
         self.send_response(status)
+        self.send_header("X-Req-On-Conn", str(n))
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(payload)))
+        self.send_header("X-Conns", str(CONNS["n"]))
         if extra:
             for name, value in extra.items():
                 self.send_header(name, value)
@@ -47,6 +74,9 @@ class Handler(BaseHTTPRequestHandler):
             COUNTED["n"] = 0
             self._send(200, "reset")
             return
+        if path == "/conns":
+            self._send(200, str(CONNS["n"]))
+            return
         self._counted()
         if path == "/flaky":
             if COUNTED["n"] <= 2:
@@ -63,7 +93,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv = CountingServer(("127.0.0.1", 0), Handler)
     print(srv.server_address[1], flush=True)
     try:
         srv.serve_forever()

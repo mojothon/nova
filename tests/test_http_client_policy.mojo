@@ -15,11 +15,17 @@ What this pins down, and why each assertion is here:
   ships ``RetryPolicy()`` — no retries — so an endpoint that fails once
   must still produce exactly one request.
 * **A retrying call cannot outlive its total budget.**
+* **A pooled transport keeps its warm connection.**  The point of the
+  transport seam: ``request_pooled`` runs the same loop over a socket the
+  caller owns, so "adopt the policy" no longer costs a handshake per
+  call.  The mock reports accepted connections in ``X-Conns``, which is
+  what makes reuse observable without a second round trip.
 
 Run: pixi run mojo run -I src tests/test_http_client_policy.mojo
 """
 
 from std.collections import List
+from std.memory import ArcPointer
 from std.python import Python, PythonObject
 
 from nova.http import (
@@ -27,10 +33,13 @@ from nova.http import (
     BasicAuth,
     BearerAuth,
     ClientConfig,
+    HttpClient,
     Method,
+    Response,
     RetryPolicy,
     Timeout,
     request,
+    request_pooled,
 )
 from nova.testing.check import check
 
@@ -372,6 +381,58 @@ def case_total_budget_stops_the_loop() raises:
     )
 
 
+# ── pooled transport ──────────────────────────────────────────────
+
+
+def _reqs_on_conn(resp: Response) raises -> Int:
+    """How many requests the connection behind *resp* had served by then.
+
+    The server counts this, not the client: a keep-alive pool also opens
+    idle sockets of its own, so "how many connections were accepted" is
+    not an answer to "was this one reused".
+    """
+    return Int(resp.headers.get("X-Req-On-Conn").strip())
+
+
+def case_pooled_transport_reuses_its_connection() raises:
+    """Three calls over one warm socket: the counter must not move."""
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var plain = HttpClient(base_url=base, timeout_ms=5_000)
+    var pool = ArcPointer[HttpClient](plain^.with_pool())
+    var first = request_pooled(pool, cfg, Method.GET, base + "/count")
+    var second = request_pooled(pool, cfg, Method.GET, base + "/count")
+    check(
+        _reqs_on_conn(second) >= 2,
+        "the second pooled call rode the connection the first one opened",
+    )
+    # Control: the default transport opens a socket per request, so its
+    # counter stays at 1.  Without it the assertion above would prove
+    # nothing — a server that reused unconditionally would satisfy it too.
+    var fresh = request(cfg, Method.GET, base + "/count")
+    check(
+        _reqs_on_conn(fresh) == 1,
+        "and a per-call request is always the first on its connection",
+    )
+
+
+def case_pooled_transport_runs_the_same_policy() raises:
+    """A warm socket is not a way to opt out of the retry policy."""
+    var base = _start_server()
+    _reset(base)
+    var cfg = ClientConfig(base)
+    cfg.set_retry(_no_jitter(3))
+    var plain = HttpClient(base_url=base, timeout_ms=5_000)
+    var pool = ArcPointer[HttpClient](plain^.with_pool())
+    var resp = request_pooled(pool, cfg, Method.GET, base + "/flaky")
+    check(resp.status == 200, "the pooled path sees the eventual success")
+    check(
+        _hits(base) == 3,
+        "and retried twice — the loop is shared with request(), not"
+        " bypassed by the transport",
+    )
+
+
 def main() raises:
     print()
     print("=== Nova outbound HTTP policy ===")
@@ -388,6 +449,8 @@ def main() raises:
     case_retries_until_it_succeeds()
     case_gives_up_after_the_last_retry()
     case_total_budget_stops_the_loop()
+    case_pooled_transport_reuses_its_connection()
+    case_pooled_transport_runs_the_same_policy()
     _stop_server()
 
     print()
