@@ -440,18 +440,22 @@ def case_a_streamed_reply_arrives_as_chunks() raises:
 # ── Cases: what the request side of the socket does ─────────────────────────
 
 
-def case_a_chunked_request_body_is_not_decoded() raises:
-    """``Transfer-Encoding: chunked`` is not understood on the way in.
+def case_a_chunked_request_body_is_decoded() raises:
+    """``Transfer-Encoding: chunked`` is understood on the way in.
 
-    The handler is called with an empty body, and the bytes that made up the
-    chunked framing are then parsed as a *second* request on the same
-    connection — which they are not, so they are answered 400 and the
-    connection is closed.
+    Until 2026-09-20 it was not: the handler was called with an empty body,
+    and the bytes that made up the chunked framing were then parsed as a
+    *second* request on the same connection — answered 400, connection
+    closed. Flare's request parser now walks the framing instead, so an
+    upload with no ``Content-Length`` reaches the handler whole and leaves
+    nothing behind on the socket.
 
-    This is a limitation, not a law: nothing in the codebase says so, and a
-    client that uploads with chunked encoding learns about it only from the
-    400 that follows its 200. The case exists so that adding chunked request
-    support is a change someone has to notice here first.
+    None of that lives in nova: ``nova.http.server`` re-exports flare's
+    ``HttpServer``, so this case is an upstream pin — a flare bump that
+    dropped chunked decoding, or one that framed by byte count instead of
+    by the chunks, would otherwise be silent here. The request side has to
+    agree with the connection about where a body ends; disagreement there
+    is what request smuggling is made of.
     """
     var client = _server(9560)
     try:
@@ -465,15 +469,17 @@ def case_a_chunked_request_body_is_not_decoded() raises:
         )
         check(
             _status_of(_head(raw)) == 200,
-            "the request itself is answered 200: " + _vis_str(_head(raw)),
+            "a chunked upload is answered 200: " + _vis_str(_head(raw)),
         )
         check(
-            _body_of_first_reply(raw) == "[]",
-            "but the handler saw no body, got: " + _body_of_first_reply(raw),
+            _body_of_first_reply(raw) == "[hello]",
+            "…and the handler sees the bytes that were sent, got: "
+            + _body_of_first_reply(raw),
         )
         check(
-            _blocks(raw) >= 2 and _status_of(_head(raw, 1)) == 400,
-            "and the framing it could not read is answered 400: " + _text(raw),
+            _blocks(raw) == 1,
+            "…with nothing left over to be read as a second request: "
+            + _text(raw),
         )
     finally:
         client.close()
@@ -583,7 +589,7 @@ def main() raises:
     case_pipelined_requests_are_answered_in_order()
     case_a_streamed_reply_arrives_as_chunks()
 
-    case_a_chunked_request_body_is_not_decoded()
+    case_a_chunked_request_body_is_decoded()
     case_a_short_body_is_answered_with_silence()
     case_an_h2c_upgrade_is_answered_101()
     case_bytes_that_are_not_a_request_are_rejected()
