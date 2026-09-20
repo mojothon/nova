@@ -304,6 +304,15 @@
 
 ### Fixed
 
+- **`PooledSession` 事务内的 CRUD 不再各借各的连接**：`begin()` 自 09-18 起就持有它借到的连接，
+  但期间的 CRUD / DDL 仍然各自 `acquire()` 一条——而池里的连接是 autocommit 的
+  （`isolation_level=None`），那些写入因此**当场提交**，`rollback()` 一条都退不回来，跨多条语句的
+  原子性只覆盖 `begin()` 持有的那一条（空）连接。现在事务开着时所有语句都跑在那条连接上（新增私有
+  `_borrow()` / `_hand_back()`，七个方法的其余代码一字未改）：事务内的读能看到自己刚写的行，
+  `rollback()` 能把它退回来，`max_size=1` 的池也跑得完一个完整事务。没开事务时每条语句依旧借一条、
+  还一条，与改动前一致——所以记在 Fixed 而不是 Breaking：只有显式调了 `begin()` 的代码才看得到差别，
+  而那正是 `begin()` 本来的意图。
+
 - **未注册的直方图 `metrics_observe` 不再抛异常**：原先会对空 counts 列表取 `-1` 下标（Python
   `IndexError`），现在没有边界时直接记入 `+Inf` 桶。
 
