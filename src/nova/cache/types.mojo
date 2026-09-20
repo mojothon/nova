@@ -97,31 +97,58 @@ def _build_cache_key(req: NovaRequest, vary: List[String]) raises -> String:
 
 
 struct ResponseCache(Movable):
-    """Thread-safe in-memory response cache.
+    """In-memory response cache with real TTL expiry and a real entry cap.
 
     Uses Python dict for storage (simplifies thread-safety via Python GIL).
+
+    It used to be a plain dict with nothing ever leaving it: entries sat
+    there until an explicit ``invalidate_*`` / ``clear()``, and
+    ``max_entries`` was read by nobody. Both now mean what they say, so this
+    backend and the Redis one agree on what "cached" means — an expired
+    entry is a miss, and the store never holds more than ``max_entries``
+    live entries.
     """
 
-    var _store: PythonObject  # Python dict: key → (CacheEntry JSON)
+    var _store: PythonObject  # Python dict: key → entry dict
     var _lock: PythonObject   # threading.Lock
+    var _max_entries: Int
+    """Cap on live entries; ``0`` means unbounded. Kept per-instance because
+    the store itself is process-global (see ``_mem_cache``)."""
 
-    def __init__(out self) raises:
+    def __init__(out self, max_entries: Int = 1000) raises:
         self._store = Python.dict()
         self._lock = Python.evaluate(
             "lambda: __import__('threading').Lock()"
         )()
+        self._max_entries = max_entries
 
     def get(self, key: String) raises -> PythonObject:
-        """Get cached entry as Python dict, or None."""
+        """Get a **live** entry as a Python dict, or None.
+
+        Expired entries are dropped rather than served — that is what gives
+        ``ttl_seconds`` a meaning on this backend. A hit also moves the key
+        to the newest end of the store, so ``max_entries`` evicts the least
+        recently *used* entry instead of merely the oldest written one.
+        """
         var _get = Python.evaluate(
-            "lambda store, lock, k: (lock.acquire(), v := store.get(k), lock.release(), v)[-1]"
+            "lambda store, lock, k: (lock.acquire(), v := store.get(k),"
+            " stale := v is not None and (__import__('time').time()"
+            " - v.get('cached_at', 0.0)) > v.get('ttl', float('inf')),"
+            " store.pop(k, None) if stale else None,"
+            " store.__setitem__(k, store.pop(k))"
+            " if (v is not None and not stale) else None,"
+            " lock.release(), None if (v is None or stale) else v)[-1]"
         )
         return _get(self._store, self._lock, PythonObject(key))
 
     def set(self, key: String, etag: String, body: List[UInt8], content_type: String, status: Int, ttl: Float64) raises:
-        """Store entry in cache."""
+        """Store entry in cache, then evict over the cap (least recently used first)."""
         var _set = Python.evaluate(
-            "lambda store, lock, k, e: (lock.acquire(), store.__setitem__(k, e), lock.release(), None)[-1]"
+            "lambda store, lock, k, e, maxn: (lock.acquire(), store.pop(k, None),"
+            " store.__setitem__(k, e),"
+            " [store.pop(next(iter(store)), None)"
+            " for _ in range(max(0, len(store) - maxn))] if maxn > 0 else None,"
+            " lock.release(), None)[-1]"
         )
         # Convert body to Python list
         var py_body = Python.list()
@@ -139,7 +166,10 @@ struct ResponseCache(Movable):
                 "lambda: __import__('time').time()"
             )(),
         )
-        _ = _set(self._store, self._lock, PythonObject(key), entry)
+        _ = _set(
+            self._store, self._lock, PythonObject(key), entry,
+            Python.int(self._max_entries),
+        )
 
     def invalidate_key(self, key: String) raises:
         """Remove a specific key from cache."""
@@ -164,13 +194,27 @@ struct ResponseCache(Movable):
         )
         _ = _clear(self._store, self._lock)
 
+    def purge_expired(self) raises -> Int:
+        """Drop every entry whose TTL has run out; returns how many went."""
+        var _purge = Python.evaluate(
+            "lambda store, lock: (lock.acquire(),"
+            " dead := [kk for kk in list(store.keys())"
+            " if (__import__('time').time() - store[kk].get('cached_at', 0.0))"
+            " > store[kk].get('ttl', float('inf'))],"
+            " [store.pop(kk, None) for kk in dead],"
+            " lock.release(), len(dead))[-1]"
+        )
+        return Int(py=Python.int(_purge(self._store, self._lock)))
+
     def size(self) raises -> Int:
-        """Number of entries in cache."""
+        """Number of **live** entries — expired ones are dropped on the way."""
+        _ = self.purge_expired()
         var _len = Python.evaluate("lambda x: len(x)")
         return Int(py=Python.int(_len(self._store)))
 
     def keys(self) raises -> List[String]:
-        """Return all cache keys."""
+        """Keys of the **live** entries — expired ones are dropped first."""
+        _ = self.purge_expired()
         var _keys = Python.evaluate("lambda d: list(d.keys())")
         var py_keys = _keys(self._store)
         var _len = Python.evaluate("lambda x: len(x)")
@@ -189,9 +233,16 @@ def _cache_none() raises -> PythonObject:
     return Python.evaluate("lambda: None")()
 
 
-def _mem_cache() raises -> ResponseCache:
-    """The process-global in-memory store (parked on ``sys``)."""
-    var cache = ResponseCache()
+def _mem_cache(max_entries: Int = 1000) raises -> ResponseCache:
+    """The process-global in-memory store (parked on ``sys``).
+
+    The store is shared across every instance in the process, but the cap is
+    carried per call: whichever request is being served decides how far the
+    store may grow. Two mounts with different ``max_entries`` therefore share
+    one store bounded by the last writer's limit — same class of wart as the
+    store being per-process in the first place.
+    """
+    var cache = ResponseCache(max_entries)
     var sys_mod = Python.import_module("sys")
     try:
         cache._store = sys_mod._nova_cache_store
@@ -227,6 +278,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """
     var config = pipeline.cfg().value()[].cache.copy()
     var use_redis = config.backend == "redis"
+    var mem_cap = config.max_entries
 
     # Skip non-cacheable methods
     var method = req.method
@@ -249,7 +301,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
         if use_redis:
             cached = _redis_cache(config).get(cache_key)
         else:
-            cached = _mem_cache().get(cache_key)
+            cached = _mem_cache(mem_cap).get(cache_key)
         var is_miss = Python.evaluate("lambda v: v is None")(cached)
         if Int(py=Python.int(is_miss)) == 0:
             # Cache hit — check ETag
@@ -311,7 +363,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                     status, config.ttl_seconds,
                 )
             else:
-                _mem_cache().set(
+                _mem_cache(mem_cap).set(
                     cache_key, etag, resp.body, content_type,
                     status, config.ttl_seconds,
                 )

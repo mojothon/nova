@@ -1,11 +1,62 @@
-"""Tests for nova.cache — CacheConfig, ResponseCache, ETag generation, CacheMiddleware install."""
+"""Tests for nova.cache — CacheConfig, ResponseCache, ETag generation, CacheMiddleware install.
+
+The TTL / ``max_entries`` cases below exist because both used to be dead
+configuration: nothing ever checked whether an entry had outlived its TTL,
+and nothing read ``max_entries``, so the in-process store grew until an
+explicit invalidation. They are the executable answer to gap V2-07.
+"""
 
 from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.cache.types import (
-    CacheConfig, ResponseCache, CacheMiddleware, _gen_etag,
+    CacheConfig, ResponseCache, CacheMiddleware, _gen_etag, _mem_cache,
 )
+
+from nova.app import Nova
+from nova.core.request import NovaRequest
+from nova.http import Response
+from nova.http.responses import text
+from nova.testing.client import TestClient, body_text
+
+
+def _str_int(n: Int) raises -> String:
+    var _py_str = Python.evaluate("lambda v: str(v)")
+    return String(_py_str(Python.int(n)))
+
+
+def _sleep_ms(ms: Int) raises:
+    var nap = Python.evaluate("lambda s: __import__('time').sleep(s)")
+    _ = nap(Python.float(Float64(ms) / 1000.0))
+
+
+def _reset_count() raises:
+    var zero = Python.evaluate(
+        "lambda: setattr(__import__('sys'), '_nova_cache_probe', 0)"
+    )
+    _ = zero()
+
+
+def _next_count() raises -> Int:
+    """A call counter that survives across handlers (no module-level vars in Mojo)."""
+    var bump = Python.evaluate(
+        "lambda: (lambda s: (setattr(s, '_nova_cache_probe',"
+        " getattr(s, '_nova_cache_probe', 0) + 1),"
+        " getattr(s, '_nova_cache_probe'))[-1])(__import__('sys'))"
+    )
+    return Int(py=Python.int(bump()))
+
+
+def h_counted(req: NovaRequest) raises -> Response:
+    """Body is the number of times any handler has run — a hit must not bump it."""
+    return text(_str_int(_next_count()))
+
+
+def _has_key(keys: List[String], want: String) -> Bool:
+    for i in range(len(keys)):
+        if keys[i] == want:
+            return True
+    return False
 
 
 def assert_true(cond: Bool, msg: String = "") raises:
@@ -16,6 +67,10 @@ def assert_true(cond: Bool, msg: String = "") raises:
 def assert_false(cond: Bool, msg: String = "") raises:
     if cond:
         raise Error("ASSERTION FAILED: " + (" — " + msg if msg != "" else ""))
+
+
+def _is_none(v: PythonObject) raises -> Bool:
+    return Int(py=Python.int(Python.evaluate("lambda v: v is None")(v))) != 0
 
 
 def assert_equal(a: Int, b: Int, msg: String = "") raises:
@@ -164,6 +219,116 @@ def test_cache_keys() raises:
     assert_equal(len(keys), 3, "3 keys")
 
 
+# ── Tests: TTL expiry and max_entries (V2-07) ─────────────────────────
+
+
+def _x_body() raises -> List[UInt8]:
+    var body = List[UInt8]()
+    body.resize(1, UInt8(0))
+    body[0] = UInt8(120)
+    return body^
+
+
+def test_expired_entry_is_a_miss() raises:
+    var cache = ResponseCache(0)  # 0 = 不按条数淘汰，只让 TTL 说话
+    cache.set("k", '"e"', _x_body(), "text/plain", 200, -1.0)
+    # ttl 取负：``now - cached_at`` 约为 0，恒大于 -1 ⇒ 不必真的睡一觉
+    assert_true(_is_none(cache.get("k")), "过期条目按未命中处理")
+    assert_equal(cache.size(), 0, "过期条目被顺手清掉")
+
+
+def test_max_entries_evicts() raises:
+    var cache = ResponseCache(2)
+    cache.set("a", '"a"', _x_body(), "text/plain", 200, 60.0)
+    cache.set("b", '"b"', _x_body(), "text/plain", 200, 60.0)
+    cache.set("c", '"c"', _x_body(), "text/plain", 200, 60.0)
+    assert_equal(cache.size(), 2, "max_entries=2 → 只剩 2 条")
+    assert_true(_is_none(cache.get("a")), "最久未用的 a 被淘汰")
+    assert_false(_is_none(cache.get("c")), "最新的 c 还在")
+
+
+def test_read_refreshes_recency() raises:
+    """读也算用 —— 淘汰的是「最久未用」，不是「最先写」."""
+    var cache = ResponseCache(2)
+    cache.set("a", '"a"', _x_body(), "text/plain", 200, 60.0)
+    cache.set("b", '"b"', _x_body(), "text/plain", 200, 60.0)
+    _ = cache.get("a")  # 触碰 a ⇒ a 比 b 新
+    cache.set("c", '"c"', _x_body(), "text/plain", 200, 60.0)
+    assert_false(_is_none(cache.get("a")), "读过一次的 a 留下了")
+    assert_true(_is_none(cache.get("b")), "一直没碰的 b 被淘汰")
+    assert_false(_is_none(cache.get("c")), "刚写的 c 留下了")
+
+
+def test_unbounded_when_zero() raises:
+    var cache = ResponseCache(0)
+    cache.set("a", '"a"', _x_body(), "text/plain", 200, 60.0)
+    cache.set("b", '"b"', _x_body(), "text/plain", 200, 60.0)
+    cache.set("c", '"c"', _x_body(), "text/plain", 200, 60.0)
+    assert_equal(cache.size(), 3, "max_entries=0 → 不淘汰")
+
+
+def test_purge_expired_reports_count() raises:
+    var cache = ResponseCache(0)
+    cache.set("stale", '"s"', _x_body(), "text/plain", 200, -1.0)
+    cache.set("fresh", '"f"', _x_body(), "text/plain", 200, 60.0)
+    assert_equal(cache.purge_expired(), 1, "清掉 1 条过期")
+    assert_equal(cache.size(), 1, "剩下的是没过期的那条")
+    assert_equal(cache.purge_expired(), 0, "再清一次无事发生")
+
+
+def test_middleware_ttl_expires_then_recomputes() raises:
+    """端到端：TTL 之内复用旧答案，TTL 一过就真的重跑 handler。
+
+    body 是「handler 被调用了几次」的计数，所以命中与否直接看得见 ——
+    修好之前，第三步读到的仍是旧 body，计数不会增加。
+    """
+    _reset_count()
+    _mem_cache().clear()  # 进程级 store：不清干净会被上一个用例的残留骗过去
+    var cfg = CacheConfig()
+    cfg.ttl_seconds = 0.05
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+    app.get("/count", h_counted)
+    var client = TestClient.from_app(app)
+
+    var r1 = client.get("/count")
+    assert_true(r1.headers.get("X-Cache") == "MISS", "首次请求未命中")
+    assert_true(body_text(r1) == "1", "首次请求跑了一次 handler")
+
+    var r2 = client.get("/count")
+    assert_true(r2.headers.get("X-Cache") == "HIT", "TTL 内第二次仍是命中")
+    assert_true(body_text(r2) == "1", "命中不重跑 handler")
+
+    _sleep_ms(150)  # > 0.05s 的 TTL
+    var r3 = client.get("/count")
+    assert_true(r3.headers.get("X-Cache") == "MISS", "TTL 过了 → 重新计算")
+    assert_true(body_text(r3) == "2", "过期后 handler 第二次被调用")
+
+
+def test_middleware_cap_bounds_live_entries() raises:
+    """端到端：max_entries 真的限制住了进程内的条目数。"""
+    _reset_count()
+    _mem_cache().clear()
+    var cfg = CacheConfig()
+    cfg.ttl_seconds = 30.0
+    cfg.max_entries = 2
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+    app.get("/c1", h_counted)
+    app.get("/c2", h_counted)
+    app.get("/c3", h_counted)
+    var client = TestClient.from_app(app)
+    _ = client.get("/c1")
+    _ = client.get("/c2")
+    _ = client.get("/c3")
+
+    var keys = _mem_cache().keys()
+    assert_equal(len(keys), 2, "max_entries=2 → 进程内只留 2 条")
+    assert_false(_has_key(keys, "GET:/c1"), "第一条走人了")
+    assert_true(_has_key(keys, "GET:/c2"), "第二条还在")
+    assert_true(_has_key(keys, "GET:/c3"), "第三条还在")
+
+
 # ── Tests: CacheConfig ────────────────────────────────────────────────
 
 
@@ -225,6 +390,13 @@ def main() raises:
     tests.append("test_cache_invalidate")
     tests.append("test_cache_clear")
     tests.append("test_cache_keys")
+    tests.append("test_expired_entry_is_a_miss")
+    tests.append("test_max_entries_evicts")
+    tests.append("test_read_refreshes_recency")
+    tests.append("test_unbounded_when_zero")
+    tests.append("test_purge_expired_reports_count")
+    tests.append("test_middleware_ttl_expires_then_recomputes")
+    tests.append("test_middleware_cap_bounds_live_entries")
     tests.append("test_config_defaults")
     tests.append("test_config_permissive")
     tests.append("test_config_production")
@@ -255,6 +427,20 @@ def main() raises:
                 test_cache_clear()
             if name == "test_cache_keys":
                 test_cache_keys()
+            if name == "test_expired_entry_is_a_miss":
+                test_expired_entry_is_a_miss()
+            if name == "test_max_entries_evicts":
+                test_max_entries_evicts()
+            if name == "test_read_refreshes_recency":
+                test_read_refreshes_recency()
+            if name == "test_unbounded_when_zero":
+                test_unbounded_when_zero()
+            if name == "test_purge_expired_reports_count":
+                test_purge_expired_reports_count()
+            if name == "test_middleware_ttl_expires_then_recomputes":
+                test_middleware_ttl_expires_then_recomputes()
+            if name == "test_middleware_cap_bounds_live_entries":
+                test_middleware_cap_bounds_live_entries()
             if name == "test_config_defaults":
                 test_config_defaults()
             if name == "test_config_permissive":
