@@ -2246,6 +2246,15 @@ echo "--- 104. TLS starvation windows (a silent peer must not stall the HTTPS lo
 unit_run test_tls_timeouts.mojo "TLS handshake/IO windows: silent peer dropped on our clock, socket deadline lands" /tmp/nova_tls_timeouts.log
 
 # ---------------------------------------------------------------------------
+# 105. Optional Python dependencies — missing kinds of Python packages must say
+#      which one, what for, and how to install it (V2-12)
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 105. Optional Python deps (missing → instruction, not traceback) ---"
+unit_run test_optional_deps.mojo "optional dependency gate: names itself + install hint, present module stays usable" /tmp/nova_optional_deps.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
