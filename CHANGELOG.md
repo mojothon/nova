@@ -98,6 +98,17 @@
 
 ### Added
 
+- **缺失的可选 Python 依赖终于会说人话了（新增 `src/nova/core/optional_deps.mojo` 的 `require_python_module()`）**：
+  jinja2、legacy `bcrypt`、psycopg2、mysql.connector 这四个包一直是**调用时才 import** 的 —— 好处是「装 nova」
+  不等于「装完一个 CPython 全家桶」，代价是没装的时候抛上来的是 Python 原生的 `ModuleNotFoundError`，在 HTTP 上
+  就是一个认不出原因的 500。现在这五个延迟 import 的入口统一走同一道闸：缺失时报的是「缺哪个包 / 它负责什么 /
+  怎么装（`pixi add …` 或 `pip install …`）」，原始 Python 错误附在句末。**只换错误信息，不换判定** —— 装了的照旧
+  工作，没装的仍旧在调用它的那一行失败。接入点：`template.mojo` 的 jinja2 两条、`security/hash.mojo` 的 legacy
+  `$2b$` 校验、`orm/postgres.mojo` 与 `orm/pool.mojo` 的 `psycopg2(.pool)`、`orm/mysql.mojo` 的 `mysql.connector`。
+  这是 V2-12（传递 Python 依赖可选化）缺的那一半 —— 有了它，「optional」才不只是「optional 到 500 为止」；钉子在
+  `tests/test_optional_deps.mojo`（`run_tests.sh` 第 105 段，3 例，三轮变异各自致死）。
+  （异步 ORM 的 `asyncpg` 是在 worker 线程里 evaluate 源码串，缺失报错走不到这道闸 —— **未覆盖**，别当已修。）
+
 - **`NovaRequest.scope`：请求级 Mojo 值槽（`nova.core.scope.RequestScope`）**：`string` /
   `int` / `bool` 三类具名槽 + 一个 `PythonObject` 逃生舱；读不抛错、写能穿过不可变 `req`
   绑定、拷贝别名同一份状态（中间件能在 `pipeline.next(req^)` 之后读到 handler 写的）。
