@@ -508,6 +508,55 @@ def case_a_short_body_is_answered_with_silence() raises:
         client.close()
 
 
+def case_an_h2c_upgrade_is_answered_101() raises:
+    """`Upgrade: h2c` is accepted on the plaintext port — both doors work.
+
+    The gap list used to say HTTP/2 had "one and a half" entrances: prior
+    knowledge worked, the upgrade handshake did not, so a client that only
+    knows how to upgrade (curl without ``--http2-prior-knowledge``) stayed
+    on HTTP/1.1 against a plaintext port. It now answers 101 and goes on
+    speaking HTTP/2 on the same socket.
+
+    Pinned because none of this lives here: the plaintext server is flare's
+    ``HttpServer`` re-exported, so a flare bump that dropped the upgrade
+    would be silent in this repo.
+    """
+    var client = _server(9590)
+    try:
+        var port = client.port
+        var raw = _exchange(
+            port,
+            _req(
+                port,
+                "GET",
+                "/",
+                "Connection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\n"
+                + "HTTP2-Settings: AAMAAABkAAQAAP__\r\n",
+            ),
+            want_blocks=1,
+        )
+        var head = _head(raw)
+        check(
+            _status_of(head) == 101,
+            "an Upgrade: h2c request is answered 101, got: " + _vis_str(head),
+        )
+        check(
+            _header_value(head, "Upgrade") == "h2c",
+            "…and the reply names the protocol it switched to, got: "
+            + _vis_str(head),
+        )
+        # What follows the blank line is already HTTP/2: frame type 0x04
+        # (SETTINGS) sits at byte 3 of the 9-byte frame header.
+        var body_start = _block_end(raw, 0)
+        check(
+            len(raw) >= body_start + 4 and raw[body_start + 3] == UInt8(4),
+            "…and the bytes right after it are an HTTP/2 SETTINGS frame, got: "
+            + _text(raw, body_start, body_start + 9),
+        )
+    finally:
+        client.close()
+
+
 def case_bytes_that_are_not_a_request_are_rejected() raises:
     """Garbage is a 400 and closes the connection — it is not routed."""
     var client = _server(9580)
@@ -536,6 +585,7 @@ def main() raises:
 
     case_a_chunked_request_body_is_not_decoded()
     case_a_short_body_is_answered_with_silence()
+    case_an_h2c_upgrade_is_answered_101()
     case_bytes_that_are_not_a_request_are_rejected()
 
-    print("[PASS] wire protocol (9 cases)")
+    print("[PASS] wire protocol (10 cases)")
