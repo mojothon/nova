@@ -45,6 +45,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 2.0 候选 | TLS 下并发客户端不互相阻塞 |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
+| [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | 🟩 1.x 可做（未开工） | MCP / OTLP 等调用点能被同一套超时重试策略配置，且默认行为（`max_retries=0`）一字不变 |
 
 状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0 · ✅ 已在 1.x 收口（条目保留，供后来的人看清它曾经是什么）。
 
@@ -270,6 +271,20 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **遗留**：`in_transaction()` 只反映 `begin()` 是否开着，不反映有多少语句跑在上面；DDL（`create_table` / `drop_table`）在事务里也走同一条连接 —— SQLite 与 PG 的 DDL 是事务性的，MySQL 的 DDL 会隐式提交，那是后端差异，不是本条引入的。
 ---
 
+### V2-21 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig`
+
+🟩 **1.x 可做（2026-09-20 登记，未开工）** —— 记进清单是因为 README 已经有这条缺口，而本清单不接收「README 里有、这边没编号」的状态。
+
+- **现状**：`nova.http` 那套统一抽象（`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）只被 LLM 与 A2A 两侧接管。其余出站调用点各走各的 —— MCP 客户端自己 `HttpClient(timeout_ms=…)`（`src/nova/mcp/client.mojo`，另有 `use_pool=True` 的 keep-alive 池），OTLP 导出走 Python 的 `requests.post`（`src/nova/observability/otlp.mojo`）。
+- **为什么不是 2.0**：接上去是加法。`RetryPolicy` 默认 `max_retries=0`，`Timeout.of(ms)` 就是今天的 `timeout_ms` 原值 —— 采用的那一刻行为必须一字不变，改变的只是「能不能配」。
+- **为什么现在没顺手做掉**（动手前必须知道的两个坑，不然会改坏）：
+  - ① `request()` 是**每次新建 `HttpClient`**（见 `src/nova/http/client.mojo` 的 `_send_once`）。MCP 的 `use_pool=True` 是刻意持有的长连接池，直接换成 `request()` 会把 keep-alive 降成每请求一次握手 —— 那是性能回退，不是收口。**先给 `request()` 一个可注入的 transport，再让 MCP 把池塞进去。**
+  - ② OTLP 的 body 是 protobuf **二进制**，而 `request()` 的 body 形参是 `String` —— Mojo 里 `\xff` 这类字节在字符串里会按 UTF-8 展开成两字节，经它一转 protobuf 就坏了。**先补 bytes（或 `List[UInt8]`）形参，再动这一路。**
+- **完成判据**：MCP 与 OTLP 两个调用点都能被同一份 `ClientConfig` 配到超时与重试；配默认值时行为与今天一致（这一条要能被现有测试确认）；上面 ①②两个前置项各有一次自己的落地记录。
+- **建议顺序**：先把 ①②做掉（各自都是纯加法），最后才是把两个调用点接过来 —— 顺序反了就会写出「为了统一而牺牲连接池 / 弄坏二进制」的补丁。
+
+---
+
 ## README 里有、本清单没登记的（2026-09-20 反向对账）
 
 维护约定只写了单向同步（进了本清单 ⇒ README 那侧要同步）。反向查一遍（对账时 README 是 15 条：V2-20 收口删掉一条，本次又把过期的 HTTP/2 那条删掉，现 13 条），其中有 3 条不在这份清单里，判定如下：
@@ -277,7 +292,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | README 条 | 判定 | 归处 |
 | --- | --- | --- |
 | 第 2 条 多 worker 不共享内存状态 | ⬜ 设计如此 —— 进程模型的直接后果，出路（Redis 后端 / 固定跑单进程）已在 [docs/worker.md](../worker.md) 写清，不是待办 | 不进本清单；其中「限流每进程一桶」那一半归 [V2-06](#v2-06-限流的-rate-与-per-client-桶) |
-| 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 有人动手时再登记一条，现在不占位置 |
+| 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 已于 2026-09-20 登记为 [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) —— 按本清单自己的规矩：**先有编号与完成判据，再写第一行代码** |
 | 第 8 条（对账时的编号）HTTP/2 两条入口只通一条半 | 09-20 实测：**这句已经错了** —— 裸 socket 发合法的 `Upgrade: h2c` 回的是 `101`（紧跟 SETTINGS 帧），curl 不加 `--http2-prior-knowledge` 也在明文端口说满 HTTP/2；能力在上游 flare。旧结论出自 `tests/test_h2c.py` 里一个把 `HTTP2-Settings` 写成整个帧的探针 | 已从 README 删除（不是「待办」，是过期描述）；用例已改成钉住「合法 → 101 / 畸形 → 200」两侧 |
 
 （第 10 条「Mojo 1.0.0 把 `assert` 编译成空操作」是工具链事实，不是框架缺口 —— 两侧都不该把它当待办，写在这里是为了让下次对账的人不必再判一次。）
