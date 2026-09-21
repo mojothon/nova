@@ -168,6 +168,15 @@
 
 ### Added
 
+- **文件日志的轮转不再经过 Python `logging`**：`log_configure_file()` 原来挂的是 `logging.handlers.RotatingFileHandler`，
+  现在换成 nova 自己的 `RotatingFileSink` —— 一个常开的 libc `FILE*` 加上自维护的字节计数，越界时按
+  `rename`/`remove` 把当前文件推成 `<path>.1`（`.1` → `.2` ……），保留 `backup_count` 份。行为对齐 Python：
+  事前判断（不会写出半个记录）、`backup_count=0` 丢弃不备份、最老的备份先滚出、重启进旧日志时按真实大小续写。
+  状态仍然是 Mojo 单元 + `sys` 挂地址（与 metrics registry 同形），所以**只有地址这一个整数过 Python**，
+  `logging` 模块本身不再参与。配套给 `nova.core.fsio` 补了 `file_size` / `file_exists` / `rename_file` /
+  `remove_file` / `open_append` / `write_handle` / `flush_handle` / `close_handle`。
+  钉子见 `tests/test_logfile.mojo`（新增 `rotation_preserves_records`：新记录在、记录不重复、每行仍是完整 JSON）。
+
 - **MCP 的 RPC 现在能被统一出站策略配置**：`McpClient(..., retry=RetryPolicy(...))` —— 超时沿用 `timeout_ms`，重试沿用 nova 那套 `RetryPolicy`
   （**默认仍是不重试**，与历任版本一字不差），`use_pool=True` 的 keep-alive 池原样保留。两点必须说清：① RPC 是 POST，而 `RetryPolicy` 默认只重试幂等方法 ——
   要真的重试 `tools/call` 得自己开 `retry_non_idempotent`（客户端不替你翻，因为它可能有副作用）；② 池化路径的 `user_agent` / `max_redirects` 归那只 `HttpClient`，

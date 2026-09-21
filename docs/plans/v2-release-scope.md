@@ -61,7 +61,7 @@ json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 
 - ⭐ **`sqlite3` → libsqlite3 FFI**：FFI 直连的先例已在 `orm/sqlite_ffi.mojo`，剩余三个调用点（`orm/sqlite.mojo`、`orm/pool.mojo`、`agent/store.mojo`）迁移路径明确；`sqlite_ffi` 内残留的 `ctypes.string_at`（读 C 字符串）一并换成 Mojo 指针读。**全清单性价比最高**，建议随 2.0 落地。
 - ⭐ **PythonObject 当共享可变状态 → Mojo 单元 + sys 挂地址**：metrics registry 先例（09-20 已落地，请求路径零帧 Python）可直接复制到 events / tasks / agent store。根因是 Mojo 无模块级可变变量，计数器/房间表只能挂 `sys`。
 - **`threading` + `concurrent.futures` + `queue`**（scheduler / events / tasks）：Mojo 无 `std.threading`，要 FFI pthread + 自建队列与条件变量、重写调度事件循环。⚠️ 已知「不可从 Mojo pthread 调用 PythonObject（段错误）」⇒ 这块只能全或无，混合比现状更危险。**判：2.0 不动**，作为独立工作项另立项。
-- **`logging.handlers` 轮转文件**（observability/logger.mojo）：自实现 RotatingFileHandler，中等工作量。判：随缘，不进 2.0 必做。
+- ✅ **`logging.handlers` 轮转文件**（observability/logger.mojo，09-21 已落地）：自实现 `RotatingFileSink`——libc `FILE*` 常开追加 + 自维护字节计数 + `rename`/`remove` 的备份链，状态走 Mojo 单元 + `sys` 挂地址（与 metrics registry 同形）。语义对齐 Python：写前判断越界、`backup_count=0` 丢弃不备份、最老备份先滚出。`fsio` 补了 `file_size` / `file_exists` / `rename_file` / `remove_file` / `open_append` / `write_handle` / `flush_handle` / `close_handle`。钉子：`tests/test_logfile.mojo` 6 个用例（新增 `rotation_preserves_records`：新记录在、记录不重复、每行仍是完整 JSON——截断会被它抓住，已做变异验证）。
 - **bcrypt（`mojo_bcrypt` 垫片）**：FFI libbcrypt 或纯 Mojo blowfish。判：V2-11 若决定删 legacy 通道则随删，否则不动。
 - **psycopg2 / mysql.connector / asyncpg**：唯一 Mojo 路径是 FFI libpq / libmysqlclient（类型转换、连接池、SSL，量最大）。判：**保持 Python 驱动 + extras + `require_python_module()` 闸门**——闸门（09-20 落地，105 段钉子）就是为这个存在的设计，这条不追。
 
@@ -77,5 +77,5 @@ json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 
 3. 四条安全默认值翻转后，`tests/test_known_gaps.mojo`（103 段）**全红**——四条钉子就是验收器。
 4. 405 + `Allow`、docs 显式挂载、`rate` 参与判定的行为翻转各有对应测试翻新。
 5. sqlite 三调用点走 FFI，`Python.import_module("sqlite3")` 在 `src/` 清零。
-6. migration guide 覆盖全部形变条目（错误形状 / A2A task / graphql resolver / wire 字节两处差异），`[Unreleased]` 66 条全部归入 2.0.0。
+6. migration guide 覆盖全部形变条目（错误形状 / A2A task / graphql resolver / wire 字节两处差异），`[Unreleased]` 66 条全部归入 2.0.0。`
 7. V2-17 / V2-18 延后决定回写 roadmap-v2.md，并在 README 已知缺口清单同步措辞。
