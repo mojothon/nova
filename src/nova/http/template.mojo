@@ -37,6 +37,7 @@ from flare.http.template import (
 )
 
 from nova.core.optional_deps import require_python_module
+from nova.core.fsio import read_file_text
 from nova.http.responses import _string_to_bytes
 
 
@@ -67,8 +68,7 @@ struct TemplateRegistry(Movable):
 
     def add_file(mut self, name: String, filepath: String) raises:
         """Read ``filepath``, compile, and store under *name*."""
-        var py_read = Python.evaluate("lambda p: open(p).read()")
-        var content = String(py_read(PythonObject(filepath)))
+        var content = read_file_text(filepath)
         var t = Template.compile(content)
         self._templates[name.copy()] = t^
 
@@ -127,7 +127,6 @@ struct TemplateRegistry(Movable):
         var py_join = Python.evaluate(
             "lambda d, f: __import__('os').path.join(d, f)"
         )
-        var py_read = Python.evaluate("lambda p: open(p).read()")
         var py_isfile = Python.evaluate(
             "lambda p: __import__('os').path.isfile(p)"
         )
@@ -141,7 +140,7 @@ struct TemplateRegistry(Movable):
             if Int(py=Python.int(py_isfile(full))) != 1:
                 continue
             var name = String(fname[byte=0:fname.byte_length() - 5])
-            var content = String(py_read(full))
+            var content = read_file_text(String(full))
             var t = Template.compile(content)
             self._templates[name.copy()] = t^
 

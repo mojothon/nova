@@ -25,8 +25,12 @@ Usage in ``main.mojo``::
 """
 
 from std.python import Python, PythonObject
+from std.os import getenv
+from std.collections import List
 
 from flare.runtime._libc_time import libc_nanosleep_ms
+
+from nova.core.fsio import read_file_split_nul
 
 
 # ── Helpers ──────────────────────────────────────────────────
@@ -48,20 +52,13 @@ def _signal() raises -> PythonObject:
     return Python.import_module("signal")
 
 
-def _read_arg_list() raises -> PythonObject:
-    """Return command-line arguments as a Python ``list[str]``.
+def _read_arg_list() raises -> List[String]:
+    """Return command-line arguments.
 
     Reads ``/proc/self/cmdline`` (null-separated) — the only reliable
     way to get CLI args in a compiled Mojo binary.
     """
-    var read_cmdline = Python.evaluate(
-        "lambda: open('/proc/self/cmdline','rb').read().split(b'\\x00')"
-    )
-    var raw_parts = read_cmdline()
-    var decode_filter = Python.evaluate(
-        "lambda parts: [p.decode('utf-8') for p in parts if p]"
-    )
-    return decode_filter(raw_parts)
+    return read_file_split_nul("/proc/self/cmdline")
 
 
 def _inherit_env() raises -> PythonObject:
@@ -76,8 +73,10 @@ def _inherit_env() raises -> PythonObject:
 def is_worker_mode() raises -> Bool:
     """Return ``True`` when ``--worker`` flag is present in CLI args."""
     var argv = _read_arg_list()
-    var check = Python.evaluate("lambda a: '--worker' in a")
-    return Bool(Int(py=Python.int(check(argv))) == 1)
+    for a in argv:
+        if a == "--worker":
+            return True
+    return False
 
 
 def parse_workers_arg() raises -> Int:
@@ -86,15 +85,12 @@ def parse_workers_arg() raises -> Int:
     Returns 0 if neither is present.
     """
     var argv = _read_arg_list()
-    var idx = Python.evaluate("lambda a: a.index('--workers') if '--workers' in a else -1")
-    var pos = Int(py=Python.int(idx(argv)))
-    var arg_len = Int(py=Python.int(Python.evaluate("len")(argv)))
-    if pos >= 0 and pos + 1 < arg_len:
-        var val_str = Python.evaluate("lambda a, i: a[i]")(argv, pos + 1)
-        return Int(py=Python.int(val_str))
+    for i in range(len(argv)):
+        if argv[i] == "--workers" and i + 1 < len(argv):
+            return Int(argv[i + 1])
 
-    var env = _os().environ.get("NOVA_WORKERS", "0")
-    return Int(py=Python.int(env))
+    var env = getenv("NOVA_WORKERS", "0")
+    return Int(env)
 
 
 def _binary_path() raises -> String:
@@ -103,15 +99,14 @@ def _binary_path() raises -> String:
     Falls back to ``NOVA_BINARY`` env var for mojo-run dev mode.
     """
     var argv = _read_arg_list()
-    var get0 = Python.evaluate("lambda a: a[0]")
-    var arg0 = get0(argv)
+    var str0 = String()
+    if len(argv) > 0:
+        str0 = argv[0]
 
-    var s = Python.evaluate("lambda a: str(a)")
-    var str0 = String(s(arg0))
     if str0 != "" and str0 != "mojo" and not str0.endswith(".mojo"):
         return str0
 
-    var env_val = _os().environ.get("NOVA_BINARY", "")
+    var env_val = getenv("NOVA_BINARY", "")
     var str_env = String(s(env_val))
     if str_env != "":
         return str_env

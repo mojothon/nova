@@ -1,10 +1,8 @@
-"""Scaffold commands: ``create`` and ``make:model``.
-
-Uses Python interop for filesystem operations since Mojo 1.0b2
-file-IO is still limited.
-"""
+"""Scaffold commands: ``create`` and ``make:model``."""
 
 from std.python import Python, PythonObject
+
+from nova.core.fsio import write_file_text
 
 
 # ── create myapp ───────────────────────────────────────────────────────
@@ -204,11 +202,8 @@ def _to_snake(name: String) raises -> String:
 
 
 def _py_write(path: String, content: String) raises:
-    """Write a file via Python open()."""
-    var _open = Python.evaluate("lambda p, m: open(p, m)")
-    var f = _open(path, "w")
-    f.write(content)
-    f.close()
+    """Write a file (libc-backed, no CPython round-trip)."""
+    write_file_text(path, content)
 
 
 def _tmpl_replace(template: StringLiteral, name: String) raises -> String:

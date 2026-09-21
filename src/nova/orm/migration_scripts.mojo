@@ -26,6 +26,8 @@
 from std.python import Python, PythonObject
 from std.collections import Optional
 
+from nova.core.fsio import read_file_text, write_file_text
+
 
 # ── MigrationScript — one versioned migration on disk ───────────────
 
@@ -188,20 +190,12 @@ def _join_path(dir_path: String, name: String) raises -> String:
 
 def _fs_write_text(path: String, content: String) raises:
     """Write UTF-8 text to *path*."""
-    var f = Python.evaluate("lambda p: open(p, 'w', encoding='utf-8')")(
-        PythonObject(path)
-    )
-    f.write(PythonObject(content))
-    f.close()
+    write_file_text(path, content)
 
 
 def _fs_read_text(path: String) raises -> String:
     """Read UTF-8 text from *path*."""
-    return String(
-        Python.evaluate("lambda p: open(p, encoding='utf-8').read()")(
-            PythonObject(path)
-        )
-    )
+    return read_file_text(path)
 
 
 def _stmts_to_text(stmts: PythonObject) raises -> String:

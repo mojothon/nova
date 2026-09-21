@@ -65,6 +65,17 @@
 
 ### Changed
 
+- **新增 `nova.core.fsio`（libc FFI 文件 IO），模板/迁移/脚手架/worker 读取脱离 Python `open()`**：
+  `read_file_text` / `read_file_bytes` / `write_file_text` / `read_file_split_nul` 直连 fopen/fread/fwrite，
+  指针走 `nova.orm.sqlite_ffi` 的「地址即 UInt64」约定；读入用 `malloc` 缓冲 + `String(unsafe_from_utf8=…)`
+  整体构造（逐字节 `chr()` 会把多字节 UTF-8 重编码——实测曾把 25 字节读成 33 字节，已钉死）。
+  迁移面：模板 `add_file`/`load_dir`、迁移脚本 `_fs_write_text`/`_fs_read_text`、脚手架 `_py_write`、
+  worker 的 `/proc/self/cmdline` 解析（`_read_arg_list` 改返回 `List[String]`，`is_worker_mode` /
+  `parse_workers_arg` / `_binary_path` 三处消费方同步 Mojo 化，环境变量回退走 `std.os.getenv`）。
+  活体验证：非 ASCII round-trip 字节精确、NUL 段切分（含空段丢弃与中文路径）、scaffold `create` 冒烟；
+  `test_template` / `test_migration_scripts`（8/8）/ `test_worker_units` 全绿。
+
+
 - **`Python.time` 桥接清零（调度时钟与三处 sleep）**：`TaskScheduler.add_every` / `add_cron` 的「下次执行时刻」
   改用 `nova.core.clock.wall_clock_ms()`（epoch 秒、毫秒精度，与调度线程内的 `time.time()` 同基准）；master 的 worker
   监控 / 优雅关停循环、dev 热重载轮询、agent peer 轮询里的 `time.sleep` 全部换成 flare 的 `libc_nanosleep_ms`。
