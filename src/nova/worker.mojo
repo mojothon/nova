@@ -107,9 +107,8 @@ def _binary_path() raises -> String:
         return str0
 
     var env_val = getenv("NOVA_BINARY", "")
-    var str_env = String(s(env_val))
-    if str_env != "":
-        return str_env
+    if env_val != "":
+        return env_val
 
     return str0
 
