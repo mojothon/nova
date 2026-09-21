@@ -27,6 +27,7 @@ from nova.http.cancel import Cancel, CancelCell
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.agent import _str_to_bytes
+from nova.agent.http_state import agent_cell
 from nova.agent.http import (
     AgentEventSource,
     _bytes_to_str,
@@ -143,18 +144,22 @@ def _json_field(text: String, key: String) raises -> String:
     return val[key].string_value()
 
 
-def _agent_store() raises -> PythonObject:
-    """Return the live ``sys._nova_agent`` store dict."""
-    var sys = Python.import_module("sys")
-    return Python.evaluate("lambda s: s._nova_agent")(sys)
-
-
 def _subscribers() raises -> PythonObject:
-    return Python.evaluate("lambda d: d.get('sse_subscribers', [])")(_agent_store())
+    """Live subscriber dicts (a Mojo list on the agent cell now)."""
+    var py = Python.list()
+    var n_subs = len(agent_cell()[].subscribers)
+    for i in range(n_subs):
+        _ = py.append(agent_cell()[].subscribers[i])
+    return py
 
 
 def _history() raises -> PythonObject:
-    return Python.evaluate("lambda d: d.get('sse_events', [])")(_agent_store())
+    """Published frames (Mojo list on the agent cell now)."""
+    var py = Python.list()
+    var hist = agent_cell()[].sse_history_slice()
+    for i in range(len(hist)):
+        _ = py.append(PythonObject(hist[i]))
+    return py
 
 
 def _sub_queue(i: Int) raises -> PythonObject:
@@ -290,11 +295,8 @@ def test_agent_hitl_sse_events() raises:
     _configure(llm_tool)
 
     # Reset the event bus: earlier tests in this process already
-    # published paused events (same in-process sys._nova_agent store).
-    Python.evaluate("lambda d: d.__setitem__('sse_events', list())")(_agent_store())
-    Python.evaluate("lambda d: d.__setitem__('sse_subscribers', list())")(
-        _agent_store()
-    )
+    # published paused events (the store is process-wide).
+    agent_cell()[].sse_clear()
 
     # 1. Subscribe → 200 + SSE content-type.  The in-process client does
     #    not drain the stream (serve() returns the Response untouched), so
@@ -417,7 +419,7 @@ def _drop_source(sub: PythonObject) raises:
     var src = AgentEventSource(sub)
     var m = src.next(Cancel.never())
     _ = m  # keep the source alive; __deinit__ fires at function exit
-    _sse_close(_agent_store(), sub)
+    _sse_close(agent_cell(), sub)
 
 
 def test_sse_subscriber_leak_cleanup() raises:
@@ -430,20 +432,16 @@ def test_sse_subscriber_leak_cleanup() raises:
     destructor, retirement happens only when the last owner of the
     subscriber dict goes away; a dropped source still retires explicitly.
     """
-    # This test runs before register_agent() in main, so the store may not
-    # exist yet — create it (mirrors nova's _agent_store lazy init).
-    Python.evaluate(
-        "lambda s: setattr(s, '_nova_agent', {}) if not hasattr(s, '_nova_agent') else None"
-    )(Python.import_module("sys"))
-    var store = _agent_store()
-    Python.evaluate("lambda d: d.__setitem__('sse_subscribers', list())")(store)
-    Python.evaluate("lambda d: d.__setitem__('sse_events', list())")(store)
+    # The store is a Mojo cell now — it exists on first access, no
+    # lazy-init dance on ``sys`` needed.
+    var cell = agent_cell()
+    cell[].sse_clear()
 
     # 1. A dropped AgentEventSource retires its subscriber by identity.
     var sub = Python.dict()
     Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
     Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
-    _sse_register(store, sub)
+    _sse_register(cell, sub)
     if len(_subscribers()) != 1:
         raise Error("one subscriber registered")
     _drop_source(sub)
@@ -455,11 +453,11 @@ def test_sse_subscriber_leak_cleanup() raises:
     Python.evaluate("lambda s: s.__setitem__('closed', False)")(twin)
     Python.evaluate("lambda s: s.__setitem__('queue', list())")(twin)
     Python.evaluate("lambda s: s.__setitem__('n', 1)")(twin)
-    _sse_register(store, twin)
+    _sse_register(cell, twin)
     var sub2 = Python.evaluate("lambda t: dict(t, n=2)")(twin)  # equal-but-distinct
-    _sse_register(store, sub2)
-    _sse_close(store, sub2)
-    _sse_close(store, sub2)  # idempotent
+    _sse_register(cell, sub2)
+    _sse_close(cell, sub2)
+    _sse_close(cell, sub2)  # idempotent
     if len(_subscribers()) != 1:
         raise Error("close removes only the exact subscriber")
     if Int(py=Python.evaluate("lambda s: s[0]['n']")(_subscribers())) != 1:
@@ -469,7 +467,7 @@ def test_sse_subscriber_leak_cleanup() raises:
     var closed_sub = Python.evaluate(
         "lambda t: dict(t, closed=True, queue=list())"
     )(twin)
-    _sse_register(store, closed_sub)
+    _sse_register(cell, closed_sub)
     _emit_frame("event: approval.paused\ndata: {}\n\n")
     if len(_subscribers()) != 1:
         raise Error("publish purged the closed subscriber")
@@ -477,8 +475,7 @@ def test_sse_subscriber_leak_cleanup() raises:
     if len(q) != 1:
         raise Error("open subscriber received the frame")
 
-    Python.evaluate("lambda d: d.__setitem__('sse_subscribers', list())")(store)
-    Python.evaluate("lambda d: d.__setitem__('sse_events', list())")(store)
+    cell[].sse_clear()
 
 
 def main() raises:

@@ -25,7 +25,8 @@ from json.prelude import loads
 
 from nova.app import Nova
 from nova.agent import AgentPipeline, register_pipeline
-from nova.agent.http import _agent_store
+from nova.agent.http_state import _set, agent_cell
+from nova.agent.state_cell import agent_state_reset
 from nova.agent.agent import _str_to_bytes
 from nova.testing.client import TestClient, body_text
 
@@ -49,10 +50,8 @@ def _set_sys(key: String, value: PythonObject) raises:
 
 
 def _reset_stores() raises:
-    """Simulate a restart: fresh in-process stores (empty dicts)."""
-    var sys = Python.import_module("sys")
-    Python.evaluate("lambda s: setattr(s, '_nova_agent', {})")(sys)
-    Python.evaluate("lambda s: setattr(s, '_nova_agent_approvals', {})")(sys)
+    """Simulate a restart: a fresh in-process store (Mojo cell reset)."""
+    agent_state_reset()
 
 
 def _remove_if_exists(path: String) raises:
@@ -219,10 +218,7 @@ def test_pipeline_http_persist_recovery() raises:
     var app = Nova()
     var pipe = _build_seq_pipeline()
     register_pipeline(app, "seq", pipe)
-    var store = _agent_store()
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        store, PythonObject("db_path"), PythonObject(db)
-    )
+    _set(agent_cell(), "db_path", db)
     var client = TestClient.from_app(app)
 
     var r = client.post(
@@ -237,10 +233,7 @@ def test_pipeline_http_persist_recovery() raises:
     var app2 = Nova()
     var pipe2 = _build_seq_pipeline()
     register_pipeline(app2, "seq", pipe2)
-    var store2 = _agent_store()
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        store2, PythonObject("db_path"), PythonObject(db)
-    )
+    _set(agent_cell(), "db_path", db)
     var client2 = TestClient.from_app(app2)
 
     var r2 = client2.get("/agent/pipeline/seq/runs/" + run_id)

@@ -4,6 +4,7 @@
 # Split out of ``http.mojo`` (architecture debt #4: god-file cleanup).
 
 from std.collections import List, Optional
+from std.memory import Pointer
 from std.python import Python, PythonObject
 from json.prelude import loads, dumps
 
@@ -14,10 +15,10 @@ from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
 from nova.http.sse import sse_bearer_ok, sse_unauthorized
 
+from nova.agent.state_cell import AgentStateCell
 from nova.agent.store import persist_append_event, persist_load_events
 from nova.agent.http_state import (
-    _agent_store,
-    _approval_store,
+    agent_cell,
     _get_str,
     _is_configured,
     _is_none,
@@ -99,8 +100,7 @@ struct AgentEventSource(ChunkSource, Movable):
             # = 2; any additional holder pushes it >= 3.
             if rc > 2:
                 return
-            var store = _agent_store()
-            var discard = _sse_close(store, self._sub)
+            var discard = _sse_close(agent_cell(), self._sub)
             _ = discard
         except:
             pass
@@ -149,28 +149,30 @@ def _build_frame(
 def _emit_frame(frame: String) raises:
     """Append *frame* to the event history and fan it out to subscribers.
 
-    History lives in ``sys._nova_agent['sse_events']`` (replayed to new
-    subscribers); each live subscriber's ``queue`` gets the frame too.
-    Both writes are plain CPython list operations (GIL-atomic), and
-    failures are swallowed so publishing never breaks the caller.
+    The history is a Mojo list on the agent cell now (replayed to new
+    subscribers); each live subscriber's ``queue`` is still a Python list,
+    because the reactor drains it through :class:`AgentEventSource`.
+    Both writes were plain CPython list operations before (GIL-atomic);
+    the lock still serialises the read-modify-write on the fan-out list,
+    and failures are swallowed so publishing never breaks the caller.
     """
-    var store = _agent_store()
-    # Fan-out under _SSE_LOCK (framework SSE-leak fix): a retired subscriber
-    # (client disconnect, stream end) is purged lazily here by identity, so
-    # the subscriber list never grows unbounded.  The lock makes the
-    # read-modify-write on the fan-out list atomic against concurrent
-    # register/close.  All operations are plain dict/list writes (no lock
-    # re-entry, no exceptions), so acquire/release cannot deadlock.
-    var discard = Python.evaluate(
-        "lambda st, lk, txt: (lk.acquire(), "
-        "st.setdefault('sse_events', []).append(txt), "
-        "[q['queue'].append(txt) for q in st.get('sse_subscribers', []) "
-        " if not q.get('closed')], "
-        "st.__setitem__('sse_subscribers', "
-        " [q for q in st.get('sse_subscribers', []) if not q.get('closed')]), "
-        "lk.release())"
-    )(store, _sse_lock(store), PythonObject(frame))
-    _ = discard  # suppress unused-result warning
+    var cell = agent_cell()
+    cell[].sse_append(frame)
+    var lk = _sse_lock()
+    _ = Python.evaluate("lambda l: (l.acquire(), 0)")(lk)
+    var kept = List[PythonObject]()
+    for i in range(len(cell[].subscribers)):
+        var q = cell[].subscribers[i]
+        var closed = Int(
+            py=Python.int(Python.evaluate("lambda s: int(s.get('closed'))")(q))
+        )
+        if closed == 0:
+            _ = Python.evaluate("lambda s, t: s['queue'].append(t)")(
+                q, PythonObject(frame)
+            )
+            kept.append(q)
+    cell[].subscribers = kept^
+    _ = Python.evaluate("lambda l: (l.release(), 0)")(lk)
     # Durability: persist to SQLite so a restart can replay history
     # (best effort — a failed write never breaks the response).
     try:
@@ -223,10 +225,10 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
     """
     if not _is_configured():
         return nova_json('{"error":"agent not configured"}', 503)
-    var store = _agent_store()
+    var cell = agent_cell()
     # SSE auth: when agent_init(sse_token=...) is configured, require the
     # token via Authorization: Bearer or ?token= (EventSource-safe).
-    var sse_token = _get_str(store, "sse_token")
+    var sse_token = _get_str(cell, "sse_token")
     if sse_token != "":
         if not sse_bearer_ok(req, sse_token):
             return sse_unauthorized()
@@ -244,10 +246,12 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
         var evs = persist_load_events(conn)
         Python.evaluate("lambda s, evs: s['queue'].extend(evs)")(sub, evs)
     else:
-        Python.evaluate("lambda s, st: s['queue'].extend(st.get('sse_events', []))")(
-            sub, store
-        )
-    _sse_register(store, sub)
+        var hist = cell[].sse_history_slice()
+        var pyq = Python.list()
+        for i in range(len(hist)):
+            _ = pyq.append(PythonObject(hist[i]))
+        _ = Python.evaluate("lambda s, evs: s['queue'].extend(evs)")(sub, pyq)
+    _sse_register(cell, sub)
     var src = AgentEventSource(sub)
     var resp = stream_response[AgentEventSource](src^)
     resp.headers.set("Content-Type", "text/event-stream")
@@ -255,40 +259,51 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
     return resp^
 
 
-def _sse_lock(store: PythonObject) raises -> PythonObject:
-    """Get-or-create the SSE fan-out lock in *store* (guards subscriber writes).
+def _sse_lock() raises -> PythonObject:
+    """Get-or-create the SSE fan-out lock (guards subscriber writes).
 
-    Framework SSE-leak fix: ``_emit_frame`` (fan-out + lazy purge), ``_sse_close``
-    (destructor) and ``_sse_register`` (handler) all rebuild / iterate the
-    subscriber list; the lock serialises those read-modify-writes.
+    Kept from the framework SSE-leak fix: ``_emit_frame`` (fan-out + lazy
+    purge), ``_sse_close`` (destructor) and ``_sse_register`` (handler)
+    all rebuild / iterate the subscriber list; the lock serialises those
+    read-modify-writes.  It is a Python lock because the subscriber
+    queues themselves are Python.
     """
-    return Python.evaluate(
-        "lambda st: st.setdefault('_sse_lock', __import__('threading').Lock())"
-    )(store)
+    var cell = agent_cell()
+    var lk = cell[].obj_get("_sse_lock")
+    if _is_none(lk):
+        lk = Python.import_module("threading").Lock()
+        cell[].obj_set("_sse_lock", lk)
+    return lk
 
 
-def _sse_register(store: PythonObject, sub: PythonObject) raises:
+def _sse_register(
+    cell: Pointer[AgentStateCell, MutUntrackedOrigin], sub: PythonObject
+) raises:
     """Append *sub* to the fan-out list (locked, atomic against close/purge)."""
-    var lk = _sse_lock(store)
-    _ = Python.evaluate(
-        "lambda st, lk, s: (lk.acquire(), "
-        "st.__setitem__('sse_subscribers', st.get('sse_subscribers', []) + [s]), "
-        "lk.release())"
-    )(store, lk, sub)
+    var lk = _sse_lock()
+    _ = Python.evaluate("lambda l: (l.acquire(), 0)")(lk)
+    cell[].subscribers.append(sub)
+    _ = Python.evaluate("lambda l: (l.release(), 0)")(lk)
 
 
-def _sse_close(store: PythonObject, sub: PythonObject) raises:
+def _sse_close(
+    cell: Pointer[AgentStateCell, MutUntrackedOrigin], sub: PythonObject
+) raises:
     """Retire *sub*: mark it closed and remove it from the fan-out list.
 
     Identity-based (``is not``) so a look-alike twin dict is never removed,
     and idempotent so a destructor may race a publish safely.
     """
-    var lk = _sse_lock(store)
-    _ = Python.evaluate(
-        "lambda st, lk, s: (lk.acquire(), "
-        "s.__setitem__('closed', True), "
-        "st.__setitem__('sse_subscribers', "
-        " [q for q in st.get('sse_subscribers', []) if q is not s]), "
-        "lk.release())"
-    )(store, lk, sub)
-
+    var lk = _sse_lock()
+    _ = Python.evaluate("lambda l: (l.acquire(), 0)")(lk)
+    _ = Python.evaluate("lambda s: s.__setitem__('closed', True)")(sub)
+    var kept = List[PythonObject]()
+    for i in range(len(cell[].subscribers)):
+        var q = cell[].subscribers[i]
+        var same = Int(
+            py=Python.int(Python.evaluate("lambda a, b: int(a is b)")(q, sub))
+        )
+        if same == 0:
+            kept.append(q)
+    cell[].subscribers = kept^
+    _ = Python.evaluate("lambda l: (l.release(), 0)")(lk)

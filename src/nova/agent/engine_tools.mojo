@@ -317,13 +317,17 @@ def _decide_and_invoke(
     (with a wall-clock timestamp, duration and the approval decision)
     so tool usage stays auditable even when a later turn raises.
     """
-    var decision = String(
-        agent.approval(
-            PythonObject(tc.name),
-            PythonObject(tc.arguments),
-            PythonObject(tc.id),
+    var decision: String
+    if agent.approval_gate.gated:
+        decision = agent.approval_gate.decide(tc.name)
+    else:
+        decision = String(
+            agent.approval(
+                PythonObject(tc.name),
+                PythonObject(tc.arguments),
+                PythonObject(tc.id),
+            )
         )
-    )
     var ts = _wall_clock_ms()
     var start = _monotonic_ms()
     if decision == "wait":
@@ -455,11 +459,15 @@ def _invoke_parallel(
     var decisions = List[String]()
     for i in range(len(ids)):
         decisions.append(
-            String(
-                agent.approval(
-                    PythonObject(names[i]),
-                    PythonObject(args[i]),
-                    PythonObject(ids[i]),
+            (
+                agent.approval_gate.decide(names[i])
+                if agent.approval_gate.gated
+                else String(
+                    agent.approval(
+                        PythonObject(names[i]),
+                        PythonObject(args[i]),
+                        PythonObject(ids[i]),
+                    )
                 )
             )
         )

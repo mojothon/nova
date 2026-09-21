@@ -5,6 +5,7 @@
 # Split out of ``http.mojo`` (architecture debt #4: god-file cleanup).
 
 from std.collections import List, Optional
+from std.memory import Pointer
 from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
@@ -16,6 +17,7 @@ from nova.http.responses import json as nova_json, Response
 from nova.agent.agent import Agent, AgentResult, approval_prefix
 from nova.mcp.client import McpClient
 from nova.a2a.client import A2AClient
+from nova.agent.state_cell import AgentStateCell
 from nova.agent.store import (
     AgentPersistence,
     persist_upsert_approval,
@@ -30,18 +32,17 @@ from nova.agent.store import (
     persist_append_event,
     persist_load_events,
 )
+from nova.agent.state_cell import ApprovalEntry, ApprovalGate
 from nova.agent.http_state import (
-    _agent_store,
-    _approval_store,
-    _set,
+    _approval_get,
+    _approval_has,
+    _approval_id_for_message,
+    _approval_set_field,
+    agent_cell,
     _get_int,
     _get_str,
     _is_configured,
     _is_none,
-    _entry_get_str,
-    _entry_set,
-    _entry_status,
-    _entry_id_for_message,
     _persist_conn,
 )
 from nova.agent.http_events import _emit_approval_event
@@ -52,22 +53,24 @@ from nova.agent.http_events import _emit_approval_event
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _build_agent(store: PythonObject) raises -> Agent:
+def _build_agent(
+    cell: Pointer[AgentStateCell, MutUntrackedOrigin]
+) raises -> Agent:
     """Rebuild a fresh ``Agent`` from the persisted config."""
     var agent = Agent(
-        llm_url=_get_str(store, "llm_url"),
-        api_key=_get_str(store, "api_key"),
-        model=_get_str(store, "model"),
-        system_prompt=_get_str(store, "system_prompt"),
-        max_turns=_get_int(store, "max_turns", 8),
-        timeout_ms=_get_int(store, "timeout_ms", 30_000),
+        llm_url=_get_str(cell, "llm_url"),
+        api_key=_get_str(cell, "api_key"),
+        model=_get_str(cell, "model"),
+        system_prompt=_get_str(cell, "system_prompt"),
+        max_turns=_get_int(cell, "max_turns", 8),
+        timeout_ms=_get_int(cell, "timeout_ms", 30_000),
     )
-    var urls = Python.evaluate("lambda d: d.get('mcp_urls', [])")(store)
+    var urls = cell[].obj_get("mcp_urls")
     var n = Int(py=Python.evaluate("lambda u: len(u)")(urls))
     for i in range(n):
         var url = String(Python.evaluate("lambda u, i: u[i]")(urls, PythonObject(i)))
         agent.add_mcp(McpClient(url))
-    var peer_list = Python.evaluate("lambda d: d.get('peers', [])")(store)
+    var peer_list = cell[].obj_get("peers")
     var pn = Int(py=Python.evaluate("lambda u: len(u)")(peer_list))
     for i in range(pn):
         var pname = String(
@@ -90,21 +93,17 @@ def _build_agent(store: PythonObject) raises -> Agent:
     return agent^
 
 
-def _install_approval(mut agent: Agent, store: PythonObject) raises:
+def _install_approval(
+    mut agent: Agent, cell: Pointer[AgentStateCell, MutUntrackedOrigin]
+):
     """Gate tool calls behind recorded human-approval decisions.
 
-    The resolver auto-approves a tool when the approval store holds a
-    ``decided=yes`` + ``status=approved`` entry for that tool name;
-    anything else returns ``"wait"`` so the engine pauses and the
-    handler answers ``202`` awaiting approval.
+    The gate used to be a Python lambda closed over the store dict and
+    called once per tool call — the hottest Python call in the agent
+    loop.  It is a Mojo :class:`ApprovalGate` holding the cell's address
+    now, so the engine decides "approve"/"wait" without CPython.
     """
-    agent.approval = Python.evaluate(
-        "lambda st: (lambda name, args, cid: "
-        "('approve' if any("
-        "v.get('decided') == 'yes' and v.get('status') == 'approved' "
-        "and v.get('tool_name') == name"
-        " for v in st.values()) else 'wait'))"
-    )(store)
+    agent.approval_gate = ApprovalGate(cell, True)
 
 
 def agent_approve_handler(req: NovaRequest) raises -> Response:
@@ -119,44 +118,45 @@ def agent_approve_handler(req: NovaRequest) raises -> Response:
         return nova_json('{"error":"agent not configured"}', 503)
     var approval_id = req.param("approval_id")
     var entry = _approval_get(approval_id)
-    if _is_none(entry):
+    if not _approval_has(approval_id):
         return nova_json('{"error":"unknown approval_id"}', 404)
-    var status = _entry_status(entry)
+    var status = entry.status
     if status != "pending":
         return nova_json('{"error":"approval already decided (' + status + ')"}', 409)
 
     # Record the human decision, then replay the run with it applied.
-    _entry_set(entry, "decided", PythonObject("yes"))
-    _entry_set(entry, "status", PythonObject("approved"))
+    _approval_set_field(approval_id, "decided", "yes")
+    _approval_set_field(approval_id, "status", "approved")
     _emit_approval_event(
         "approval.approved",
         approval_id,
-        tool_name=_entry_get_str(entry, "tool_name"),
-        tool_args=_entry_get_str(entry, "tool_args"),
+        tool_name=entry.field("tool_name"),
+        tool_args=entry.field("tool_args"),
     )
     var persist_conn = _persist_conn()
     if not _is_none(persist_conn):
         persist_update_approval(persist_conn, approval_id, "approved", "yes")
-    var message = _entry_get_str(entry, "message")
-    var agent = _build_agent(_agent_store())
-    _install_approval(agent, _approval_store())
+    var message = entry.field("message")
+    var cell = agent_cell()
+    var agent = _build_agent(cell)
+    _install_approval(agent, cell)
     try:
         var result = agent.run(message)
-        _entry_set(entry, "status", PythonObject("completed"))
+        _approval_set_field(approval_id, "status", "completed")
         if not _is_none(persist_conn):
             persist_update_approval(persist_conn, approval_id, "completed", "yes")
-            var tsk = _entry_get_str(entry, "task_id")
+            var tsk = entry.field("task_id")
             if tsk != "":
                 persist_update_task(persist_conn, tsk, "completed", result.content, "")
         _emit_approval_event("approval.completed", approval_id, content=result.content)
         return nova_json(
-            _completed_json(approval_id, result, _entry_get_str(entry, "task_id")), 200
+            _completed_json(approval_id, result, entry.field("task_id")), 200
         )
     except e:
-        _entry_set(entry, "status", PythonObject("failed"))
+        _approval_set_field(approval_id, "status", "failed")
         if not _is_none(persist_conn):
             persist_update_approval(persist_conn, approval_id, "failed", "yes")
-            var tsk2 = _entry_get_str(entry, "task_id")
+            var tsk2 = entry.field("task_id")
             if tsk2 != "":
                 persist_update_task(persist_conn, tsk2, "failed", "", String(e))
         _emit_approval_event("approval.failed", approval_id, error=String(e))
@@ -173,24 +173,24 @@ def agent_reject_handler(req: NovaRequest) raises -> Response:
         return nova_json('{"error":"agent not configured"}', 503)
     var approval_id = req.param("approval_id")
     var entry = _approval_get(approval_id)
-    if _is_none(entry):
+    if not _approval_has(approval_id):
         return nova_json('{"error":"unknown approval_id"}', 404)
-    var status = _entry_status(entry)
+    var status = entry.status
     if status != "pending":
         return nova_json('{"error":"approval already decided (' + status + ')"}', 409)
 
-    _entry_set(entry, "decided", PythonObject("yes"))
-    _entry_set(entry, "status", PythonObject("rejected"))
+    _approval_set_field(approval_id, "decided", "yes")
+    _approval_set_field(approval_id, "status", "rejected")
     _emit_approval_event(
         "approval.rejected",
         approval_id,
-        tool_name=_entry_get_str(entry, "tool_name"),
-        tool_args=_entry_get_str(entry, "tool_args"),
+        tool_name=entry.field("tool_name"),
+        tool_args=entry.field("tool_args"),
     )
     var persist_conn = _persist_conn()
     if not _is_none(persist_conn):
         persist_update_approval(persist_conn, approval_id, "rejected", "yes")
-        var tsk = _entry_get_str(entry, "task_id")
+        var tsk = entry.field("task_id")
         if tsk != "":
             persist_update_task(persist_conn, tsk, "rejected", "", "")
     return nova_json(_rejected_json(approval_id, entry), 200)
@@ -206,14 +206,14 @@ def agent_status_handler(req: NovaRequest) raises -> Response:
         return nova_json('{"error":"agent not configured"}', 503)
     var approval_id = req.param("approval_id")
     var entry = _approval_get(approval_id)
-    if _is_none(entry):
+    if not _approval_has(approval_id):
         return nova_json('{"error":"unknown approval_id"}', 404)
 
     var obj = loads("{}")
-    obj.set("status", Value(_entry_status(entry)))
+    obj.set("status", Value(entry.status))
     obj.set("approval_id", Value(approval_id))
     var tool = loads("{}")
-    tool.set("name", Value(_entry_get_str(entry, "tool_name")))
+    tool.set("name", Value(entry.field("tool_name")))
     obj.set("tool", tool)
     return nova_json(dumps(obj), 200)
 
@@ -221,33 +221,6 @@ def agent_status_handler(req: NovaRequest) raises -> Response:
 # ══════════════════════════════════════════════════════════════════════════════
 # Approval store helpers
 # ══════════════════════════════════════════════════════════════════════════════
-
-
-def _approval_get(approval_id: String) raises -> PythonObject:
-    """Return the entry dict for *approval_id*, or Python None.
-
-    Misses fall back to SQLite (lazy recovery after a restart) and the
-    recovered row is written back into the in-memory store so the rest
-    of the approval lifecycle (approve/reject/status) sees a normal
-    entry.
-    """
-    var v = Python.evaluate("lambda d, k: d.get(k)")(
-        _approval_store(), PythonObject(approval_id)
-    )
-    var is_none = Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(v)))
-    if is_none != 0:
-        var conn = _persist_conn()
-        if not _is_none(conn):
-            var row = persist_load_approval(conn, approval_id)
-            var row_none = Int(
-                py=Python.int(Python.evaluate("lambda o: int(o is None)")(row))
-            )
-            if row_none == 0:
-                Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-                    _approval_store(), PythonObject(approval_id), row
-                )
-                return row
-    return v
 
 
 def _new_approval_id() raises -> String:
@@ -263,8 +236,8 @@ def _pause_for_approval(message: String, em: String, task_id: String) raises -> 
     approval was for a different tool) — answer ``502`` instead of
     minting a second approval.
     """
-    var store = _approval_store()
-    var existing = _entry_id_for_message(store, message)
+    var cell = agent_cell()
+    var existing = _approval_id_for_message(message)
     if existing != "":
         return nova_json(
             '{"error":"agent diverged during approval replay"}', 502
@@ -273,17 +246,15 @@ def _pause_for_approval(message: String, em: String, task_id: String) raises -> 
     var prefix_len = approval_prefix().byte_length()
     var payload = loads(String(em[byte = prefix_len : em.byte_length()]))
     var approval_id = _new_approval_id()
-    var entry = Python.dict()
-    _entry_set(entry, "message", PythonObject(message))
-    _entry_set(entry, "tool_name", PythonObject(payload["name"].string_value()))
-    _entry_set(entry, "tool_args", PythonObject(payload["arguments"].string_value()))
-    _entry_set(entry, "tool_call_id", PythonObject(payload["id"].string_value()))
-    _entry_set(entry, "task_id", PythonObject(task_id))
-    _entry_set(entry, "status", PythonObject("pending"))
-    _entry_set(entry, "decided", PythonObject("no"))
-    Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        store, PythonObject(approval_id), entry
-    )
+    var entry = ApprovalEntry()
+    entry.message = message
+    entry.tool_name = payload["name"].string_value()
+    entry.tool_args = payload["arguments"].string_value()
+    entry.tool_call_id = payload["id"].string_value()
+    entry.task_id = task_id
+    entry.status = "pending"
+    entry.decided = "no"
+    cell[].approval_put(approval_id, entry)
     # Persist the pending approval + flip the run to awaiting_approval.
     var conn = _persist_conn()
     if not _is_none(conn):
@@ -291,9 +262,9 @@ def _pause_for_approval(message: String, em: String, task_id: String) raises -> 
             conn,
             approval_id,
             message,
-            _entry_get_str(entry, "tool_name"),
-            _entry_get_str(entry, "tool_args"),
-            _entry_get_str(entry, "tool_call_id"),
+            entry.field("tool_name"),
+            entry.field("tool_args"),
+            entry.field("tool_call_id"),
             task_id,
             "pending",
             "no",
@@ -302,14 +273,14 @@ def _pause_for_approval(message: String, em: String, task_id: String) raises -> 
         persist_link_task_approval(conn, task_id, approval_id)
     _notify_on_pause(
         approval_id,
-        _entry_get_str(entry, "tool_name"),
-        _entry_get_str(entry, "tool_args"),
+        entry.field("tool_name"),
+        entry.field("tool_args"),
     )
     _emit_approval_event(
         "approval.paused",
         approval_id,
-        tool_name=_entry_get_str(entry, "tool_name"),
-        tool_args=_entry_get_str(entry, "tool_args"),
+        tool_name=entry.field("tool_name"),
+        tool_args=entry.field("tool_args"),
     )
     return nova_json(_awaiting_json(approval_id, entry, task_id), 202)
 
@@ -323,8 +294,7 @@ def _notify_on_pause(
     Exceptions raised inside the callback are swallowed so the ``202``
     response is never affected.
     """
-    var store = _agent_store()
-    var on_pause = Python.evaluate("lambda d: d.get('on_pause')")(store)
+    var on_pause = agent_cell()[].obj_get("on_pause")
     var is_none = Int(
         py=Python.int(Python.evaluate("lambda o: int(o is None)")(on_pause))
     )
@@ -394,15 +364,15 @@ def _result_to_json(result: AgentResult, task_id: String) raises -> String:
 
 
 def _awaiting_json(
-    approval_id: String, entry: PythonObject, task_id: String
+    approval_id: String, entry: ApprovalEntry, task_id: String
 ) raises -> String:
     var obj = loads("{}")
     obj.set("status", Value("awaiting_approval"))
     obj.set("approval_id", Value(approval_id))
     obj.set("task_id", Value(task_id))
     var tool = loads("{}")
-    tool.set("name", Value(_entry_get_str(entry, "tool_name")))
-    tool.set("arguments", Value(_entry_get_str(entry, "tool_args")))
+    tool.set("name", Value(entry.field("tool_name")))
+    tool.set("arguments", Value(entry.field("tool_args")))
     obj.set("tool", tool)
     return dumps(obj)
 
@@ -433,12 +403,12 @@ def _task_json(row: PythonObject) raises -> String:
     return dumps(obj)
 
 
-def _rejected_json(approval_id: String, entry: PythonObject) raises -> String:
+def _rejected_json(approval_id: String, entry: ApprovalEntry) raises -> String:
     var obj = loads("{}")
     obj.set("status", Value("rejected"))
     obj.set("approval_id", Value(approval_id))
     var tool = loads("{}")
-    tool.set("name", Value(_entry_get_str(entry, "tool_name")))
-    tool.set("arguments", Value(_entry_get_str(entry, "tool_args")))
+    tool.set("name", Value(entry.field("tool_name")))
+    tool.set("arguments", Value(entry.field("tool_args")))
     obj.set("tool", tool)
     return dumps(obj)

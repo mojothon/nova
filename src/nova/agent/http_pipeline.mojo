@@ -20,7 +20,7 @@ from nova.agent.store import (
     persist_list_pipeline_runs,
 )
 from nova.agent.http_state import (
-    _agent_store,
+    agent_cell,
     _get_str,
     _is_none,
     _persist_conn,
@@ -38,36 +38,32 @@ from nova.agent.http_state import (
 # (``{status, output, error, created_at, updated_at}``); ``GET
 # /agent/pipeline/{name}/runs`` lists recent runs of the pipeline.
 #
-# Live run records live in ``sys._nova_agent['pipeline_runs']`` (run_id ->
+# Live run records live in a Python dict held by the agent cell (run_id ->
 # dict); when SQLite persistence is enabled (``agent_init`` ``db_path``),
 # each launch is recorded to ``agent_pipeline_runs`` and the terminal
 # state is persisted from the worker thread, so runs survive restarts.
 
 
 def _pipeline_store() raises -> PythonObject:
-    """Return the name -> steps registry in ``sys._nova_agent``."""
-    var store = _agent_store()
-    var has_it = Python.evaluate(
-        "lambda d: int('pipeline_steps' in d)"
-    )(store)
-    if Int(py=has_it) == 0:
-        _ = Python.evaluate(
-            "lambda d: d.__setitem__('pipeline_steps', {})"
-        )(store)
-    return Python.evaluate("lambda d: d['pipeline_steps']")(store)
+    """Return the name -> steps registry.
+
+    Still a Python dict, and deliberately so: the pipeline worker runs in
+    a ``ThreadPoolExecutor`` and writes run records back through Python,
+    which cannot reach a Mojo cell.  It is *held* by the cell rather than
+    parked on ``sys``.
+    """
+    var cell = agent_cell()
+    if _is_none(cell[].obj_get("pipeline_steps")):
+        cell[].obj_set("pipeline_steps", Python.dict())
+    return cell[].obj_get("pipeline_steps")
 
 
 def _pipeline_runs() raises -> PythonObject:
-    """Return the run_id -> run-record dict in ``sys._nova_agent``."""
-    var store = _agent_store()
-    var has_it = Python.evaluate(
-        "lambda d: int('pipeline_runs' in d)"
-    )(store)
-    if Int(py=has_it) == 0:
-        _ = Python.evaluate(
-            "lambda d: d.__setitem__('pipeline_runs', {})"
-        )(store)
-    return Python.evaluate("lambda d: d['pipeline_runs']")(store)
+    """Return the run_id -> run-record dict (Python — see :func:`_pipeline_store`)."""
+    var cell = agent_cell()
+    if _is_none(cell[].obj_get("pipeline_runs")):
+        cell[].obj_set("pipeline_runs", Python.dict())
+    return cell[].obj_get("pipeline_runs")
 
 
 def _new_pipeline_run_id() raises -> String:
@@ -79,18 +75,19 @@ def _pipeline_worker_fn() raises -> PythonObject:
     """Return the Python worker that executes a pipeline off-thread.
 
     The worker is compiled once (cached under
-    ``sys._nova_agent['pipeline_worker']``).  Signature::
+    the cell's ``pipeline_worker`` slot).  Signature::
 
         worker(steps, input, run_id, created_at, db_path) -> None
 
     It runs the steps (sequential + parallel groups via
     ``ThreadPoolExecutor``), writes the result back to the in-memory run
-    record (``sys._nova_agent['pipeline_runs'][run_id]``), and persists
+    record — the run dict is passed in, because a Python thread cannot
+    reach the Mojo cell — and persists
     the terminal state to SQLite when ``db_path`` is non-empty.  A
     raising handler flips the record to ``failed`` and stores the error.
     """
-    var store = _agent_store()
-    var cached = Python.evaluate("lambda d: d.get('pipeline_worker')")(store)
+    var cell = agent_cell()
+    var cached = cell[].obj_get("pipeline_worker")
     var has_cached = Int(
         py=Python.int(Python.evaluate("lambda o: int(o is not None)")(cached))
     )
@@ -98,9 +95,8 @@ def _pipeline_worker_fn() raises -> PythonObject:
         return cached
     var code = PythonObject(
         "import concurrent.futures as cf, json as j, sqlite3, datetime\n"
-        "def _worker(steps, inp, run_id, created_at, db_path):\n"
-        "    import sys\n"
-        "    rec = sys._nova_agent['pipeline_runs'][run_id]\n"
+        "def _worker(runs, steps, inp, run_id, created_at, db_path):\n"
+        "    rec = runs[run_id]\n"
         "    cur = inp\n"
         "    status = 'completed'\n"
         "    error = ''\n"
@@ -137,9 +133,7 @@ def _pipeline_worker_fn() raises -> PythonObject:
         code, ns
     )
     var worker = ns["_worker"]
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        store, PythonObject("pipeline_worker"), worker
-    )
+    cell[].obj_set("pipeline_worker", worker)
     return worker
 
 
@@ -224,16 +218,16 @@ def pipeline_run_handler(req: NovaRequest) raises -> Response:
         _pipeline_runs(), PythonObject(run_id), rec
     )
 
-    var db_path = _get_str(_agent_store(), "db_path")
+    var db_path = _get_str(agent_cell(), "db_path")
     var conn = _persist_conn()
     if not _is_none(conn):
         persist_save_pipeline_run(conn, run_id, name, input, created_at)
 
     var worker = _pipeline_worker_fn()
     var th = Python.import_module("threading")
-    var args = Python.evaluate("lambda a, b, c, d, e: (a, b, c, d, e)")(
-        steps, PythonObject(input), PythonObject(run_id), PythonObject(created_at),
-        PythonObject(db_path),
+    var args = Python.evaluate("lambda r, a, b, c, d, e: (r, a, b, c, d, e)")(
+        _pipeline_runs(), steps, PythonObject(input), PythonObject(run_id),
+        PythonObject(created_at), PythonObject(db_path),
     )
     _ = Python.evaluate(
         "lambda th, w, a: th.Thread(target=w, args=a, daemon=True).start()"

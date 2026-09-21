@@ -20,6 +20,7 @@ from nova.http.cancel import Cancel
 
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
+from nova.agent.state_cell import agent_state_reset
 from nova.agent.agent import _str_to_bytes
 from nova.http.responses import Response
 from nova.mcp.client import McpClient
@@ -193,9 +194,7 @@ def test_agent_http_stream() raises:
     _start_mcp_server()
     # Reset the shared in-process config store so the "not configured →
     # 503" case holds even when run after test_agent_http (same store).
-    var sys = Python.import_module("sys")
-    Python.evaluate("lambda s: setattr(s, '_nova_agent', {})")(sys)
-    Python.evaluate("lambda s: setattr(s, '_nova_agent_approvals', {})")(sys)
+    agent_state_reset()
     var llm_tool = _start_llm_server("tool")
     var llm_direct = _start_llm_server("direct")
 

@@ -90,9 +90,9 @@ from nova.agent.store import (
 # ══════════════════════════════════════════════════════════════════════════════
 #
 # Approval lifecycle events are published to an in-process event bus
-# (``sys._nova_agent['sse_events']`` for history + per-subscriber
+# (the Mojo agent cell's frame history + per-subscriber
 # ``{"queue": [...], "closed": bool}`` dicts in
-# ``sys._nova_agent['sse_subscribers']``).  ``GET /agent/events`` is a
+# subscriber list).  ``GET /agent/events`` is a
 # live SSE stream: it registers a subscriber (replaying history) and
 # the reactor's writable edges pull frames through ``AgentEventSource``.
 # Publishing is best-effort — a slow/dead subscriber never affects the
@@ -135,22 +135,22 @@ def agent_init(
             endpoint answers ``401``.  Leave empty to keep the event
             stream open (current behaviour).
     """
-    var store = _agent_store()
-    _set(store, "llm_url", PythonObject(agent.llm_url))
-    _set(store, "api_key", PythonObject(agent.api_key))
-    _set(store, "model", PythonObject(agent.model))
-    _set(store, "system_prompt", PythonObject(agent.system_prompt))
-    _set(store, "max_turns", PythonObject(String(agent.max_turns)))
-    _set(store, "timeout_ms", PythonObject(String(agent.timeout_ms)))
-    _set(store, "require_approval", PythonObject("1" if require_approval else "0"))
+    var cell = agent_cell()
+    _set(cell, "llm_url", agent.llm_url)
+    _set(cell, "api_key", agent.api_key)
+    _set(cell, "model", agent.model)
+    _set(cell, "system_prompt", agent.system_prompt)
+    _set(cell, "max_turns", String(agent.max_turns))
+    _set(cell, "timeout_ms", String(agent.timeout_ms))
+    _set(cell, "require_approval", "1" if require_approval else "0")
     if on_pause:
-        _set(store, "on_pause", on_pause.value().copy())
+        _set(cell, "on_pause", on_pause.value().copy())
     else:
-        _set(store, "on_pause", Python.evaluate("lambda: None")())
+        _set(cell, "on_pause", Python.evaluate("lambda: None")())
     var urls = Python.list()
     for i in range(len(agent.clients)):
         urls.append(PythonObject(agent.clients[i].base_url))
-    _set(store, "mcp_urls", urls)
+    _set(cell, "mcp_urls", urls)
     var peers = Python.list()
     for i in range(len(agent.peers)):
         var pd = Python.dict()
@@ -160,9 +160,9 @@ def agent_init(
             "description", value=PythonObject(agent.peers[i].description)
         )
         _ = peers.append(pd)
-    _set(store, "peers", peers)
-    _set(store, "db_path", PythonObject(db_path))
-    _set(store, "sse_token", PythonObject(sse_token))
+    _set(cell, "peers", peers)
+    _set(cell, "db_path", db_path)
+    _set(cell, "sse_token", sse_token)
 
 # Route handlers
 # ══════════════════════════════════════════════════════════════════════════════
@@ -181,7 +181,7 @@ def agent_handler(req: NovaRequest) raises -> Response:
     if not _is_configured():
         return nova_json('{"error":"agent not configured"}', 503)
 
-    var store = _agent_store()
+    var cell = agent_cell()
 
     # Parse the request body.
     var body_text = req.body_text()
@@ -197,10 +197,10 @@ def agent_handler(req: NovaRequest) raises -> Response:
     if message == "":
         return nova_json('{"error":"missing \\"message\\" field"}', 400)
 
-    var agent = _build_agent(store)
-    var require = _get_str(store, "require_approval")
+    var agent = _build_agent(cell)
+    var require = _get_str(cell, "require_approval")
     if require == "1":
-        _install_approval(agent, _approval_store())
+        agent.approval_gate = ApprovalGate(cell, True)
 
     # Record the run as a task (SQLite when persistence is enabled).
     var task_id = _new_task_id()
@@ -246,7 +246,7 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     if not _is_configured():
         return nova_json('{"error":"agent not configured"}', 503)
 
-    var store = _agent_store()
+    var cell = agent_cell()
     var body_text = req.body_text()
     if body_text == "":
         return nova_json('{"error":"empty body"}', 400)
@@ -260,10 +260,10 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     if message == "":
         return nova_json('{"error":"missing \\"message\\" field"}', 400)
 
-    var agent = _build_agent(store)
-    var require = _get_str(store, "require_approval")
+    var agent = _build_agent(cell)
+    var require = _get_str(cell, "require_approval")
     if require == "1":
-        _install_approval(agent, _approval_store())
+        agent.approval_gate = ApprovalGate(cell, True)
 
     var task_id = _new_task_id()
     var persist_conn = _persist_conn()
@@ -384,14 +384,13 @@ def register_agent(mut app: Nova) raises:
 # Architecture debt #4 cleanup: SSE events, the approval gate and the
 # pipeline HTTP surface moved to dedicated modules.  Their symbols are
 # re-exported here so ``from nova.agent.http import ...`` keeps working.
+from nova.agent.state_cell import ApprovalEntry, ApprovalGate
 from nova.agent.http_state import (
-    _agent_store,
-    _approval_store,
+    _approval_has,
+    _approval_id_for_message,
+    _approval_set_field,
+    agent_cell,
     _db_path,
-    _entry_get_str,
-    _entry_id_for_message,
-    _entry_set,
-    _entry_status,
     _get_int,
     _get_str,
     _is_configured,

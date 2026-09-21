@@ -40,6 +40,7 @@ from nova.llm.extra import (
 )
 from nova.mcp.client import McpClient
 from nova.a2a.client import A2AClient
+from nova.agent.state_cell import ApprovalGate, agent_state_global
 from nova.agent.toolkit import ToolPermission
 
 # Architecture debt #4 cleanup: the engine internals moved out of this
@@ -140,6 +141,16 @@ struct Agent(Movable):
     var backup_api_key: String
     var llm_vendor: String
     var approval: PythonObject
+    """Tool-call gate: ``(name, args, call_id) -> 'approve' | 'wait'``.
+
+    Auto-approves by default.  Kept a ``PythonObject`` — it is part of
+    the frozen ``nova.Agent`` surface and callers replace it with their
+    own callable.  HITL installs :attr:`approval_gate` instead, which is
+    the Mojo path the engine takes when armed.
+    """
+
+    var approval_gate: ApprovalGate
+    """Mojo gate used when HITL is armed (``_install_approval``)."""
     var clients: List[McpClient]
     var peers: List[PeerAgent]
     var ledger: CostLedger
@@ -182,6 +193,7 @@ struct Agent(Movable):
         self.backup_api_key = backup_api_key
         self.llm_vendor = llm_vendor
         self.approval = Python.evaluate("lambda name, args, cid: 'approve'")
+        self.approval_gate = ApprovalGate(agent_state_global(), False)
         self.clients = List[McpClient]()
         self.peers = List[PeerAgent]()
         self.ledger = CostLedger()

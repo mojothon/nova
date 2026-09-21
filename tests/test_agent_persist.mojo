@@ -20,6 +20,8 @@ from json.prelude import loads
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.agent import _str_to_bytes
+from nova.agent.http_state import agent_cell
+from nova.agent.state_cell import agent_state_reset
 from nova.mcp.client import McpClient
 from nova.testing.client import TestClient, body_text
 
@@ -111,19 +113,21 @@ def _stop_servers() raises:
 
 
 def _reset_stores() raises:
-    """Simulate a restart: fresh in-process stores (empty dicts)."""
-    var sys = Python.import_module("sys")
-    Python.evaluate("lambda s: setattr(s, '_nova_agent', {})")(sys)
-    Python.evaluate("lambda s: setattr(s, '_nova_agent_approvals', {})")(sys)
+    """Simulate a restart: a fresh in-process store.
 
-
-def _agent_store() raises -> PythonObject:
-    var sys = Python.import_module("sys")
-    return Python.evaluate("lambda s: s._nova_agent")(sys)
+    The store is one Mojo cell per process now, so "restart" is the
+    cell's own reset rather than two ``sys`` dicts being replaced.
+    """
+    agent_state_reset()
 
 
 def _subscribers() raises -> PythonObject:
-    return Python.evaluate("lambda d: d.get('sse_subscribers', [])")(_agent_store())
+    """Live subscriber dicts (a Mojo list on the agent cell now)."""
+    var py = Python.list()
+    var n_subs = len(agent_cell()[].subscribers)
+    for i in range(n_subs):
+        _ = py.append(agent_cell()[].subscribers[i])
+    return py
 
 
 def _remove_if_exists(path: String) raises:
