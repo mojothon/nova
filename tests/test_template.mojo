@@ -174,6 +174,17 @@ def _test_jinja2_string() raises:
     _assert_status("jinja2_string:status", resp.status, 200)
     var ct = String(resp.headers.get("Content-Type"))
     _assert_eq("jinja2_string:ct", ct, "text/html; charset=utf-8")
+    # The context travels as a single ``render(ctx)`` argument rather than
+    # ``render(**ctx)``.  Jinja2 renders an unbound name as an empty
+    # string, so a substituted body is the only thing that pins it —
+    # status and Content-Type stay green with ``Hello, !``.
+    var raw = resp.body.copy()
+    var body = String(
+        unsafe_from_utf8=Span[UInt8](
+            unsafe_ptr=raw.unsafe_ptr(), length=len(raw)
+        )
+    )
+    _assert_eq("jinja2_string:body", body, "Hello, Jinja!")
 
 
 # ── Main ───────────────────────────────────────────────────────────
