@@ -36,6 +36,8 @@ shut the thread down.
 from std.collections import List
 from std.python import Python, PythonObject
 
+from nova.core.clock import wall_clock_ms
+
 
 # ── Python dict helpers ───────────────────────────────────────────────────
 
@@ -169,16 +171,14 @@ struct TaskScheduler(Movable):
         *job_fn* is a zero-argument Python callable.  Returns the job
         id (usable with :meth:`remove`).
         """
-        var time_mod = Python.import_module("time")
-        var _now = Python.evaluate("lambda t: t.time()")
-        var now = _now(time_mod)
+        var now = Float64(wall_clock_ms()) / 1000.0
 
         var job = Python.evaluate("lambda: {}")()
         _py_setitem(job, PythonObject("fn"), job_fn)
         var interval_s = PythonObject(Float64(interval_ms) / 1000.0)
         _py_setitem(job, PythonObject("interval"), interval_s)
         _py_setitem(job, PythonObject("cron"), Python.evaluate("lambda: None")())
-        var next_t = Python.evaluate("lambda n, iv: n + iv")(now, interval_s)
+        var next_t = PythonObject(now + Float64(interval_ms) / 1000.0)
         _py_setitem(job, PythonObject("next"), next_t)
 
         var jid = Int(py=self._next_id)
@@ -192,12 +192,10 @@ struct TaskScheduler(Movable):
         The first run happens at the next matching minute.  Returns the
         job id.
         """
-        var time_mod = Python.import_module("time")
-        var _now = Python.evaluate("lambda t: t.time()")
-        var now = _now(time_mod)
+        var now = Float64(wall_clock_ms()) / 1000.0
         var next_t = Python.evaluate(
             "lambda f, e, n: f(e, n)"
-        )(self._next_cron_fn, PythonObject(expr), now)
+        )(self._next_cron_fn, PythonObject(expr), PythonObject(now))
 
         var job = Python.evaluate("lambda: {}")()
         _py_setitem(job, PythonObject("fn"), job_fn)

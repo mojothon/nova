@@ -7,6 +7,8 @@ from flare.tcp import TcpStream
 from nova.cli.interpreter import link_flags
 from nova.utils.logging import Logger, LOG_LEVEL_INFO
 
+from flare.runtime._libc_time import libc_nanosleep_ms
+
 comptime READY_TIMEOUT_MS: Int = 10_000
 """How long the launcher waits for the app to accept connections."""
 comptime READY_POLL_MS: Int = 100
@@ -232,7 +234,6 @@ struct Runner:
         Dev mode: watch ``src/`` and recompile + restart workers on
         changes.  Requires: pip install watchdog.
         """
-        var time     = Python.import_module("time")
         var sys      = Python.import_module("sys")
 
         # Add src/ to the Python module search path so that
@@ -280,7 +281,7 @@ struct Runner:
         # Main loop: poll the signal every 500ms
         var keep_running = True
         while keep_running:
-            time.sleep(0.5)
+            _ = libc_nanosleep_ms(500)
             if signal_box[0].__bool__():
                 signal_box[0] = False
                 self.logger.info("Reloading...")
@@ -294,7 +295,7 @@ struct Runner:
 
                 # Clear the signal after a reload so the build artifact
                 # cannot trigger a second reload
-                time.sleep(1.5)
+                _ = libc_nanosleep_ms(1500)
                 signal_box[0] = False
 
         observer.stop()

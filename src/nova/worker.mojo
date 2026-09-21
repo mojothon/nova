@@ -26,16 +26,14 @@ Usage in ``main.mojo``::
 
 from std.python import Python, PythonObject
 
+from flare.runtime._libc_time import libc_nanosleep_ms
+
 
 # ── Helpers ──────────────────────────────────────────────────
 
 
 def _os() raises -> PythonObject:
     return Python.import_module("os")
-
-
-def _time() raises -> PythonObject:
-    return Python.import_module("time")
 
 
 def _subprocess() raises -> PythonObject:
@@ -198,7 +196,6 @@ def master_monitor(workers: PythonObject) raises:
     Args:
         workers: Python ``list[Popen]`` from ``spawn_workers()``.
     """
-    var time = _time()
     var subprocess = _subprocess()
     var env = _inherit_env()
     var get_len = Python.evaluate("lambda w: len(w)")
@@ -246,7 +243,7 @@ def master_monitor(workers: PythonObject) raises:
                 workers[i] = new_proc
                 print("[Master] Restarted worker - new PID", new_proc.pid)
 
-            _ = time.sleep(0.5)
+            _ = libc_nanosleep_ms(500)
 
         except e:
             print("\n[Master] Shutting down...")
@@ -256,7 +253,6 @@ def master_monitor(workers: PythonObject) raises:
 
 def _shutdown_workers(workers: PythonObject) raises:
     """Send SIGTERM to all workers and wait up to 10 seconds."""
-    var time = _time()
     var get_len = Python.evaluate("lambda w: len(w)")
     var count = Int(py=Python.int(get_len(workers)))
 
@@ -280,7 +276,7 @@ def _shutdown_workers(workers: PythonObject) raises:
                 pass
         if all_dead:
             break
-        _ = time.sleep(0.5)
+        _ = libc_nanosleep_ms(500)
 
     for i in range(count):
         try:

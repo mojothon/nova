@@ -65,6 +65,12 @@
 
 ### Changed
 
+- **`Python.time` 桥接清零（调度时钟与三处 sleep）**：`TaskScheduler.add_every` / `add_cron` 的「下次执行时刻」
+  改用 `nova.core.clock.wall_clock_ms()`（epoch 秒、毫秒精度，与调度线程内的 `time.time()` 同基准）；master 的 worker
+  监控 / 优雅关停循环、dev 热重载轮询、agent peer 轮询里的 `time.sleep` 全部换成 flare 的 `libc_nanosleep_ms`。
+  行为不变（`test_task_scheduler` 5 例、`test_agent_peers` 4 例钉住），`src/` 里 `import_module("time")` 从此清零。
+
+
 - **分发包不再替你装 `jinja2` 与 `bcrypt`（`src/recipe.yaml`：从 `run` 依赖降为 `run_constraints`）**：这两个一直是「用到才 import」的
   可选能力 —— 现在包这一侧也一致了：装 nova 只拖它核心的四个依赖（mojo / max / json / flare），这两个 CPython 包**不再自动安装**。
   要用 Jinja2 模板或 legacy `$2b$` 校验时自己装（`pixi add jinja2` / `pixi add bcrypt`），缺了的话 Nova 会明确报出是

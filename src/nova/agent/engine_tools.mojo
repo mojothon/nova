@@ -16,6 +16,8 @@ from json.prelude import loads, dumps
 
 from nova.mcp.types import JsonSchema
 from nova.observability.trace import trace_span_start, trace_span_end
+
+from flare.runtime._libc_time import libc_nanosleep_ms
 from nova.observability.metrics import (
     metrics_inc,
     metrics_observe,
@@ -178,7 +180,6 @@ def _invoke_peer(mut agent: Agent, name: String, message: String) raises -> Stri
     text; ``failed``/``cancelled``/``rejected`` raise; a timeout
     raises.
     """
-    var time = Python.import_module("time")
     for i in range(len(agent.peers)):
         if agent.peers[i].name == name:
             var client = agent.peers[i].client.copy()
@@ -197,7 +198,7 @@ def _invoke_peer(mut agent: Agent, name: String, message: String) raises -> Stri
                         "Peer agent '" + name + "' task " + task_id
                         + " ended as " + status
                     )
-                time.sleep(0.05)
+                _ = libc_nanosleep_ms(50)
             raise Error(
                 "Peer agent '" + name + "' task " + task_id + " timed out"
             )
