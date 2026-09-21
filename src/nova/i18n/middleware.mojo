@@ -16,8 +16,12 @@ Usage::
     var app = Nova()
 
     var catalog = Python.dict()
-    catalog["en"] = Python.evaluate("lambda: {'greeting': 'Hello, {name}!'}")()
-    catalog["zh"] = Python.evaluate("lambda: {'greeting': '你好, {name}!'}")()
+    var en = Python.dict()
+    en["greeting"] = PythonObject("Hello, {name}!")
+    catalog["en"] = en
+    var zh = Python.dict()
+    zh["greeting"] = PythonObject("你好, {name}!")
+    catalog["zh"] = zh
 
     var locales = List[String]()
     locales.append("en")
@@ -25,8 +29,9 @@ Usage::
     mount_i18n(app, locales, "en", catalog, query_param="lang")
 
     def _hello(req: NovaRequest) raises -> Response:
-        return text(t(req, "greeting", params=Python.evaluate(
-            "lambda: {'name': 'World'}")()))
+        var params = Python.dict()
+        params["name"] = PythonObject("World")
+        return text(t(req, "greeting", params))
 
 Per-request negotiation order: ``query_param`` > ``cookie`` >
 ``Accept-Language`` > ``default_locale``.  The resolved locale is exposed
@@ -176,17 +181,37 @@ def mount_i18n(
     ignored and fall through to the next source.
     """
     var locales_py = _list_to_python(locales)
-    var valid = Int(
-        py=Python.int(
-            Python.evaluate("int")(
-                Python.evaluate(
-                    "lambda c, ls, d: len(ls) > 0 and d in ls and all("
-                    "l in c and isinstance(c[l], dict) for l in ls)"
-                )(catalog, locales_py, PythonObject(default_locale))
-            )
-        )
-    )
-    if valid == 0:
+
+    # Mount-time validation, done in Mojo: ``len(locales)`` is a Mojo
+    # length and the two Python questions are plain ``builtins`` /
+    # ``operator`` attributes, so mounting compiles no source.
+    var valid = len(locales) > 0
+    if valid:
+        var has_default = False
+        for i in range(len(locales)):
+            if locales[i] == default_locale:
+                has_default = True
+        valid = has_default
+    if valid:
+        var builtins = Python.import_module("builtins")
+        var operator = Python.import_module("operator")
+        var dict_type = builtins.dict
+        var i = 0
+        while valid and i < len(locales):
+            var tag = PythonObject(locales[i])
+            if Int(py=Python.int(operator.contains(catalog, tag))) == 0:
+                valid = False
+            elif (
+                Int(
+                    py=Python.int(
+                        builtins.isinstance(catalog[tag], dict_type)
+                    )
+                )
+                == 0
+            ):
+                valid = False
+            i += 1
+    if not valid:
         raise Error(
             "i18n: invalid mount — 'locales' must be non-empty, "
             + "'default_locale' must be in 'locales', and every locale must "
@@ -243,6 +268,34 @@ def translate(
     return _core_translate(_catalog(), locale_, _default(), key, params)
 
 
+def _context_factory() raises -> PythonObject:
+    """The ``{'t': ...}`` builder — compiled once per process, not per call.
+
+    ``t`` has to be a *Python* callable accepting ``**kwargs``, because
+    Jinja2 renders ``{{ t('greeting', name='World') }}`` and no
+    ``builtins`` attribute has that shape — ``dict`` takes a mapping and
+    ``str.format`` takes a fixed format string.  So this one piece of
+    Python source is unavoidable; what matters is that it is compiled
+    here rather than per request, where a ``Python.evaluate`` costs
+    ~19 µs of pure parsing on every call.
+    """
+    try:
+        return _sys()._nova_i18n_ctx_factory
+    except:
+        pass
+    var builder = Python.evaluate(
+        "lambda cat, defl, loc: {'t': lambda key, **kw: "
+        "(lambda s: s.format_map("
+        "type('_NovaMissing', (dict,), "
+        "{'__missing__': lambda self, k: '{' + k + '}'})(kw)) "
+        "if s else key)("
+        "cat.get(loc, {}).get(key) or cat.get(defl, {}).get(key) or '')}"
+    )
+    var sys_mod = _sys()
+    sys_mod._nova_i18n_ctx_factory = builder
+    return builder
+
+
 def i18n_context(req: NovaRequest) raises -> PythonObject:
     """Python dict with ``t(key, **kw)`` bound to this request's locale.
 
@@ -251,11 +304,4 @@ def i18n_context(req: NovaRequest) raises -> PythonObject:
     as-is; unknown keys return the key itself.
     """
     var loc = locale(req)
-    return Python.evaluate(
-        "lambda cat, defl, loc: {'t': lambda key, **kw: "
-        "(lambda s: s.format_map("
-        "type('_NovaMissing', (dict,), "
-        "{'__missing__': lambda self, k: '{' + k + '}'})(kw)) "
-        "if s else key)("
-        "cat.get(loc, {}).get(key) or cat.get(defl, {}).get(key) or '')}"
-    )(_catalog(), _default(), PythonObject(loc))
+    return _context_factory()(_catalog(), _default(), PythonObject(loc))

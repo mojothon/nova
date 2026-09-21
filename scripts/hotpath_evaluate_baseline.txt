@@ -54,7 +54,7 @@ src/nova/datastar.mojo 0
 src/nova/devtools/__init__.mojo 0
 src/nova/devtools/panel.mojo 0
 src/nova/devtools/types.mojo 15
-src/nova/di/container.mojo 7
+src/nova/di/container.mojo 0
 src/nova/di/__init__.mojo 0
 src/nova/events/bus.mojo 25
 src/nova/events/__init__.mojo 0
@@ -92,12 +92,12 @@ src/nova/http/sse_journal.mojo 0
 src/nova/http/sse.mojo 0
 src/nova/http/static.mojo 0
 src/nova/http/streaming.mojo 0
-src/nova/http/template.mojo 5
+src/nova/http/template.mojo 0
 src/nova/http/tls_server.mojo 0
 src/nova/http/url.mojo 0
 src/nova/i18n/core.mojo 0
 src/nova/i18n/__init__.mojo 0
-src/nova/i18n/middleware.mojo 3
+src/nova/i18n/middleware.mojo 1
 src/nova/__init__.mojo 0
 src/nova/llm/extra.mojo 2
 src/nova/llm/__init__.mojo 0

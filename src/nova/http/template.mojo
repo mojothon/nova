@@ -123,13 +123,10 @@ struct TemplateRegistry(Movable):
         The file stem (without ``.html``) becomes the template name.
         Existing templates with the same name are overwritten.
         """
-        var py_listdir = Python.evaluate("lambda d: __import__('os').listdir(d)")
-        var py_join = Python.evaluate(
-            "lambda d, f: __import__('os').path.join(d, f)"
-        )
-        var py_isfile = Python.evaluate(
-            "lambda p: __import__('os').path.isfile(p)"
-        )
+        var os_mod = Python.import_module("os")
+        var py_listdir = os_mod.listdir
+        var py_join = os_mod.path.join
+        var py_isfile = os_mod.path.isfile
 
         var entries = py_listdir(PythonObject(dir_path))
         for i in range(len(entries)):
@@ -189,14 +186,20 @@ struct TemplateResponse:
             "Jinja2 template rendering",
             "pixi add jinja2 (or: pip install jinja2)",
         )
-        var py_fn = Python.evaluate(
-            "lambda path, ctx: __import__('jinja2').Environment("
-            "    loader=__import__('jinja2').FileSystemLoader("
-            "        __import__('os').path.dirname(path)))"
-            ".get_template(__import__('os').path.basename(path))"
-            ".render(**ctx)"
+        var jinja2 = Python.import_module("jinja2")
+        var os_path = Python.import_module("os").path
+        var env = jinja2.Environment(
+            loader=jinja2.FileSystemLoader(
+                os_path.dirname(PythonObject(template_path))
+            )
         )
-        var html = String(py_fn(PythonObject(template_path), context))
+        var tmpl = env.get_template(
+            os_path.basename(PythonObject(template_path))
+        )
+        # ``render(ctx)`` is documented as equivalent to ``render(**ctx)``
+        # (Jinja2 builds the context with ``dict(*args, **kwargs)``), so the
+        # context dict can travel as a plain argument.
+        var html = String(tmpl.render(context))
         var body = _string_to_bytes(html)
         var resp = Response(status=status, reason="OK")
         resp.headers.set("Content-Type", "text/html; charset=utf-8")
@@ -225,10 +228,9 @@ struct TemplateResponse:
             "Jinja2 template rendering",
             "pixi add jinja2 (or: pip install jinja2)",
         )
-        var py_fn = Python.evaluate(
-            "lambda src, ctx: __import__('jinja2').Template(src).render(**ctx)"
-        )
-        var html = String(py_fn(PythonObject(source), context))
+        var jinja2 = Python.import_module("jinja2")
+        var tmpl = jinja2.Template(PythonObject(source))
+        var html = String(tmpl.render(context))
         var body = _string_to_bytes(html)
         var resp = Response(status=status, reason="OK")
         resp.headers.set("Content-Type", "text/html; charset=utf-8")
