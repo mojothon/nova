@@ -65,6 +65,14 @@
 
 ### Changed
 
+- **PKCE 脱离 Python ``secrets``/``hashlib``/``base64``**：新增 `nova.security.sha256`（纯 Mojo FIPS 180-4
+  实现——不链 libcrypto：conda 环境只有 ``libcrypto.so.3`` 无无版本符号链接，绑它会给每个构建加链接
+  依赖），NIST/RFC 6234 向量（``abc``/空串/448 位/640 字节多块）与 Python ``hashlib`` 逐字节一致；
+  ``pkce_verifier``/``pkce_challenge`` 改走 ``nova.core.rand.random_bytes`` + 手写 base64url（RFC 4648 §5
+  无填充），**RFC 7636 附录 B 官方向量逐字节通过**；``uuid.mojo`` 里临时自带的随机源删除、改 import
+  ``nova.core.rand``（发现已有实现，消重）。``test_mcp_oauth`` 全绿。
+
+
 - **新增 `nova.core.datetime`，任务时间戳脱离 Python `datetime` 模块**：`now_utc_isoformat()`（与
   `datetime.now(timezone.utc).isoformat()` 逐字节同形——微秒 6 位、整秒省略小数、`+00:00` 后缀，
   活体与 CPython 同机对齐）、`now_local_isoformat_naive()`（A2A 用的 naive 本地时间，走 `localtime_r`）、

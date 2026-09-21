@@ -14,49 +14,9 @@ The version nibble is forced to ``4`` and the variant bits to ``10``
 (``y`` ∈ ``8..b``); the remaining 122 bits come from the OS CSPRNG.
 """
 
-from std.ffi import c_int, external_call
-from std.memory import Pointer
 from std.collections import List
 
-
-def _random_bytes(n: Int) raises -> List[UInt8]:
-    """Read *n* bytes from ``/dev/urandom``.
-
-    Deliberately does not reuse ``nova.core.fsio`` — that helper
-    sizes its buffer with ``fseek/ftell``, which is meaningless on a
-    character device.  Here we ``fread`` exactly *n* bytes instead.
-
-    Raises:
-        Error: If the device cannot be opened or short-reads.
-    """
-    var path_ = String("/dev/urandom")
-    var mode_ = String("rb")
-    var f = external_call["fopen", UInt64](
-        path_.as_c_string_slice(), mode_.as_c_string_slice()
-    )
-    if f == 0:
-        raise Error("uuid: cannot open /dev/urandom")
-    var buf = external_call["malloc", UInt64](n)
-    if buf == 0:
-        _ = external_call["fclose", c_int](f)
-        raise Error("uuid: out of memory")
-    var got = Int(
-        external_call["fread", c_int](buf, c_int(1), c_int(n), f)
-    )
-    _ = external_call["fclose", c_int](f)
-    var p = Pointer[UInt8, MutUntrackedOrigin](
-        unsafe_from_address=Int(buf)
-    )
-    var out = List[UInt8]()
-    for i in range(got):
-        out.append((p.unsafe_offset(i)).unsafe_load())
-    _ = external_call["free", NoneType](buf)
-    if got != n:
-        raise Error(
-            "uuid: short read from /dev/urandom (" + String(got)
-            + "/" + String(n) + " bytes)"
-        )
-    return out^
+from nova.core.rand import random_bytes
 
 
 def _hex_digit(v: UInt8) -> String:
@@ -73,7 +33,7 @@ def uuid_v4() raises -> String:
     Raises:
         Error: If the OS CSPRNG cannot be read.
     """
-    var b = _random_bytes(16)
+    var b = random_bytes(16)
     b[6] = (b[6] & 0x0f) | 0x40
     b[8] = (b[8] & 0x3f) | 0x80
     var out = String()
@@ -93,7 +53,7 @@ def uuid_v4_hex() raises -> String:
     Raises:
         Error: If the OS CSPRNG cannot be read.
     """
-    var b = _random_bytes(16)
+    var b = random_bytes(16)
     b[6] = (b[6] & 0x0f) | 0x40
     b[8] = (b[8] & 0x3f) | 0x80
     var out = String()

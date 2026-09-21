@@ -27,15 +27,17 @@ Client flow (PKCE)::
 """
 
 from std.python import Python, PythonObject
+from std.collections import List
 
 from json.prelude import loads, dumps
 from json.value import Value
 
 from nova.app import Nova
-from nova.core.rand import random_hex
+from nova.core.rand import random_bytes, random_hex
 from nova.core.request import NovaRequest
 from nova.http.responses import redirect, json as nova_json, Response
 from nova.mcp.types import _new_array, _new_object
+from nova.security.sha256 import sha256
 
 # ── Store ───────────────────────────────────────────────────────────────
 
@@ -66,20 +68,49 @@ def _oauth_store() raises -> PythonObject:
 
 def pkce_verifier() raises -> String:
     """Generate a 43-char RFC 7636 ``code_verifier`` (CSPRNG)."""
-    var secrets = Python.import_module("secrets")
-    var v = Python.evaluate("lambda s: s.token_urlsafe(32)[:43]")(secrets)
-    return String(v)
+    return _b64url(random_bytes(32))
 
 
 def pkce_challenge(verifier: String) raises -> String:
     """S256 code challenge for a verifier (base64url, no padding)."""
-    var hashlib = Python.import_module("hashlib")
-    var base64 = Python.import_module("base64")
-    var c = Python.evaluate(
-        "lambda h, b, v: b.urlsafe_b64encode(h.sha256(v.encode()).digest())"
-        ".rstrip(b'=').decode('ascii')"
-    )(hashlib, base64, PythonObject(verifier))
-    return String(c)
+    var c = verifier.copy()
+    var v = c.as_bytes()
+    var data = List[UInt8]()
+    for i in range(len(v)):
+        data.append(v[i])
+    return _b64url(sha256(data))
+
+
+def _b64url(data: List[UInt8]) -> String:
+    """Base64url (RFC 4648 §5) of *data*, without ``=`` padding."""
+    var alphabet = String(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    )
+    var out = String()
+    var i = 0
+    var n = len(data)
+    while i + 3 <= n:
+        var v = (
+            UInt32(data[i]) << 16
+            | UInt32(data[i + 1]) << 8
+            | UInt32(data[i + 2])
+        )
+        out += String(alphabet[byte=Int((v >> 18) & 0x3F)])
+        out += String(alphabet[byte=Int((v >> 12) & 0x3F)])
+        out += String(alphabet[byte=Int((v >> 6) & 0x3F)])
+        out += String(alphabet[byte=Int(v & 0x3F)])
+        i += 3
+    var rem = n - i
+    if rem == 1:
+        var v = UInt32(data[i]) << 16
+        out += String(alphabet[byte=Int((v >> 18) & 0x3F)])
+        out += String(alphabet[byte=Int((v >> 12) & 0x3F)])
+    elif rem == 2:
+        var v = UInt32(data[i]) << 16 | UInt32(data[i + 1]) << 8
+        out += String(alphabet[byte=Int((v >> 18) & 0x3F)])
+        out += String(alphabet[byte=Int((v >> 12) & 0x3F)])
+        out += String(alphabet[byte=Int((v >> 6) & 0x3F)])
+    return out
 
 
 def pkce_pair() raises -> PythonObject:
