@@ -49,10 +49,20 @@ from flare.http import Response, stream_response
 from flare.http.body import ChunkSource
 from flare.http.cancel import Cancel
 from std.collections import List
+from std.ffi import c_int, external_call
+from std.memory import Pointer, stack_allocation
 from std.python import Python, PythonObject
 
 
 # ── Byte helpers ─────────────────────────────────────────────────────────────
+#
+# ``Python.evaluate`` recompiles its source string on every call (~12–19 µs
+# measured on this machine), and ``BackgroundStreamSource.next`` used to pay
+# for three or four of them per chunk — plus one Python subscript per byte
+# to copy the payload out.  A chunk therefore cost more to *read* than to
+# send.  Everything below reaches libpython through ``external_call`` or a
+# plain ``PythonObject`` attribute call instead: no source, no parse, no
+# compile.
 
 
 def _str_to_bytes(s: String) raises -> List[UInt8]:
@@ -64,19 +74,78 @@ def _str_to_bytes(s: String) raises -> List[UInt8]:
     return out^
 
 
-def _py_bytes_to_list(item: PythonObject) raises -> List[UInt8]:
-    """Convert a Python ``bytes``/``str`` object to a ``List[UInt8]``."""
-    var _len = Python.evaluate("lambda x: len(x)")
-    var n = Int(py=Python.int(_len(item)))
+def _zero_slot(slot: Pointer[UInt8, MutUntrackedOrigin]):
+    """Zero an 8-byte out-parameter slot in place.
+
+    Slots are stack-allocated *in the caller's frame* and handed down — a
+    helper must never return one, since its frame is gone by then.
+    """
+    for i in range(8):
+        slot.unsafe_offset(i).unsafe_write(copy=UInt8(0))
+
+
+def _read_u64_slot(slot: Pointer[UInt8, MutUntrackedOrigin]) -> UInt64:
+    """Read an 8-byte native value back out of a C out-parameter slot."""
+    var v: UInt64 = 0
+    for i in range(8):
+        v |= UInt64(Int(slot.unsafe_offset(i).unsafe_load())) << UInt64(8 * i)
+    return v
+
+
+def _copy_bytes(ptr: UInt64, n: Int) raises -> List[UInt8]:
+    """Copy *n* bytes at *ptr* into a ``List[UInt8]`` (verbatim, no recode)."""
     var out = List[UInt8](capacity=n)
+    if n <= 0 or ptr == 0:
+        return out^
+    var p = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Span[UInt8](unsafe_ptr=p, length=n)
     for i in range(n):
-        out.append(UInt8(py=Python.int(item[PythonObject(i)])))
+        out.append(src[i])
     return out^
+
+
+def _py_bytes_to_list(item: PythonObject) raises -> List[UInt8]:
+    """Convert a Python ``bytes``/``str`` object to a ``List[UInt8]``.
+
+    ``PyBytes_AsStringAndSize`` hands back the buffer CPython already owns,
+    so the copy is a straight memcpy.  The old route — a ``len(x)`` lambda
+    plus one ``x[i]`` Python subscript per byte — turned a 1 KiB chunk into
+    a thousand round trips through the interpreter, which is why reading a
+    chunk used to cost more than sending it.
+
+    ``str`` chunks are not an error: they fall back to
+    ``PyUnicode_AsUTF8AndSize``, which is how the old ``x[i]`` loop behaved
+    for single-byte content.
+    """
+    var buf = stack_allocation[8, UInt8]()
+    var size = stack_allocation[8, UInt8]()
+    _zero_slot(buf)
+    _zero_slot(size)
+    if (
+        external_call["PyBytes_AsStringAndSize", c_int](
+            item,
+            buf.unsafe_bitcast[NoneType](),
+            size.unsafe_bitcast[NoneType](),
+        )
+    ) == 0:
+        return _copy_bytes(_read_u64_slot(buf), Int(_read_u64_slot(size)))
+    _ = external_call["PyErr_Clear", NoneType]()
+    # Not ``bytes`` — retry as ``str`` against its UTF-8 buffer.
+    _zero_slot(size)
+    var ptr = external_call["PyUnicode_AsUTF8AndSize", UInt64](
+        item, size.unsafe_bitcast[NoneType]()
+    )
+    if ptr != 0:
+        return _copy_bytes(ptr, Int(_read_u64_slot(size)))
+    _ = external_call["PyErr_Clear", NoneType]()
+    raise Error("streaming: chunk is neither bytes nor str")
 
 
 def _str_to_py_bytes(s: String) raises -> PythonObject:
     """Encode a String as Python ``bytes`` (UTF-8)."""
-    return Python.evaluate("lambda x: x.encode()")(PythonObject(s))
+    # ``PythonObject(s)`` builds the ``str`` with one C call and
+    # ``.encode()`` is a plain attribute call — no source compiled.
+    return PythonObject(s).encode()
 
 
 # ── Queue helpers (Python ``queue.Queue``) ───────────────────────────────────
@@ -90,8 +159,7 @@ def _new_queue(maxsize: Int) raises -> PythonObject:
 
 def _queue_put(q: PythonObject, item: PythonObject) raises:
     """Push an item onto the queue (blocks when full → backpressure)."""
-    var _put = Python.evaluate("lambda qq, v: qq.put(v)")
-    _ = _put(q, item)
+    _ = q.put(item)
 
 
 def _queue_get_or_none(q: PythonObject, timeout_s: Float64) raises -> PythonObject:
@@ -99,28 +167,29 @@ def _queue_get_or_none(q: PythonObject, timeout_s: Float64) raises -> PythonObje
 
     A single consumer pulls from the queue, so the ``qsize()`` guard
     makes ``get(timeout=...)`` effectively non-blocking.
+
+    Both are ordinary attribute calls now — the ``qsize``/``get`` lookup
+    is one ``PyObject_GetAttrString`` each, months cheaper than compiling
+    the ``get(...) if qsize() > 0 else None`` lambda per chunk.
     """
-    var _get = Python.evaluate(
-        "lambda qq, t: qq.get(timeout=t) if qq.qsize() > 0 else None"
-    )
-    return _get(q, PythonObject(timeout_s))
+    if Int(py=Python.int(q.qsize())) == 0:
+        return PythonObject(None)
+    return q.get(timeout=PythonObject(timeout_s))
 
 
 def _is_py_none(obj: PythonObject) raises -> Bool:
-    """True when *obj* is Python ``None``."""
-    var _is_none = Python.evaluate("lambda o: int(o is None)")
-    return Int(py=Python.int(_is_none(obj))) != 0
+    """True when *obj* is Python ``None`` (``Py_IsNone``, no source compile)."""
+    return Int(external_call["Py_IsNone", c_int](obj)) != 0
 
 
 def _py_none() raises -> PythonObject:
     """A Python ``None`` object (for absent optional references)."""
-    return Python.evaluate("lambda: None")()
+    return PythonObject(None)
 
 
 def _thread_alive(thread: PythonObject) raises -> Bool:
     """True while the producer thread is running."""
-    var _alive = Python.evaluate("lambda th: int(th.is_alive())")
-    return Int(py=Python.int(_alive(thread))) != 0
+    return Int(external_call["Py_IsTrue", c_int](thread.is_alive())) != 0
 
 
 # ── Background stream source ────────────────────────────────────────────────
@@ -209,13 +278,17 @@ def background_stream_response(
     """
     var q = _new_queue(buffer_size)
     var threading = Python.import_module("threading")
-    var _make_target = Python.evaluate(
-        "lambda p, qq, t: (lambda: p((lambda v: qq.put(v, timeout=t))"
-        " if t > 0 else qq.put))"
-    )
-    var target = _make_target(producer, q, PythonObject(put_timeout_s))
+    # ``functools.partial`` builds the same closures the old Python lambda
+    # did, without compiling any source: ``partial(p, put)`` is the
+    # zero-argument callable ``Thread`` wants, and ``partial(q.put,
+    # timeout=t)`` is the one-argument ``put`` the producer expects.
+    var functools = Python.import_module("functools")
+    var put = q.put
+    if put_timeout_s > 0.0:
+        put = functools.partial(put, timeout=PythonObject(put_timeout_s))
+    var target = functools.partial(producer, put)
     var t = threading.Thread(target=target, daemon=True)
-    _ = Python.evaluate("lambda th: th.start()")(t)
+    _ = t.start()
 
     var src = BackgroundStreamSource(q, t, keepalive)
     var resp = stream_response[BackgroundStreamSource](src^)

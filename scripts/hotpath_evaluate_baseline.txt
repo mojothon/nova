@@ -91,7 +91,7 @@ src/nova/http/server.mojo 0
 src/nova/http/sse_journal.mojo 0
 src/nova/http/sse.mojo 0
 src/nova/http/static.mojo 0
-src/nova/http/streaming.mojo 9
+src/nova/http/streaming.mojo 0
 src/nova/http/template.mojo 5
 src/nova/http/tls_server.mojo 0
 src/nova/http/url.mojo 0
