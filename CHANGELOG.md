@@ -168,6 +168,18 @@
 
 ### Added
 
+- **密码哈希的 KDF 换成纯 Mojo 的 bcrypt_pbkdf**：`hash_password()` 不再经过 `mojo_bcrypt` 垫片、也不再
+  需要 Python `bcrypt`。新增 `nova.security.sha512`（FIPS 180-4）、`nova.security.blowfish_tables`（π 常量
+  冻结，不依赖任何运行期数据）、`nova.security.blowfish`（EksBlowfish：expandstate / expand0state / blf_enc）、
+  `nova.security.bcrypt_pbkdf`（OpenBSD `bcrypt_pbkdf.c` 的移植：64 轮状态展开 + 外层 *rounds* 次异或累积 +
+  stride 散布输出）。哈希格式不变（`$nova-bcrypt$<rounds>$<salt_hex>$<hash_hex>`）。
+  为什么不是 FFI libbcrypt：系统没有这个库，而 mojo-bcrypt 只产出预编译 `.so`、不在 nova 分发包内 ⇒
+  FFI 只在开发机有效，发布环境仍会回退 Python，`bcrypt` 依赖去不掉。
+  **legacy `$2a$/$2b$/$2y$ 仍走 Python `bcrypt`**：那是另一套 KDF，重实现有与库里已存哈希不一致的风险；
+  该分支照旧经 `require_python_module()` 闸门，缺了给安装提示。
+  `verify_password()` 对空密码现在返回 `False`（此前会把 KDF 的拒绝抛给调用方）——校验是谓词，不该抛。
+  钉子见 `tests/test_bcrypt_pbkdf.mojo`（106 段）。
+
 - **文件日志的轮转不再经过 Python `logging`**：`log_configure_file()` 原来挂的是 `logging.handlers.RotatingFileHandler`，
   现在换成 nova 自己的 `RotatingFileSink` —— 一个常开的 libc `FILE*` 加上自维护的字节计数，越界时按
   `rename`/`remove` 把当前文件推成 `<path>.1`（`.1` → `.2` ……），保留 `backup_count` 份。行为对齐 Python：
