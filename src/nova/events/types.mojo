@@ -17,15 +17,41 @@ from std.python import Python, PythonObject
 
 
 def _glob_match(pattern: String, value: String) raises -> Bool:
-    """Simple glob: ``*`` matches via Python ``fnmatch.fnmatch``."""
-    var _fnmatch = Python.evaluate(
-        "lambda pat, val: __import__('fnmatch').fnmatch(val, pat)"
-    )
-    var result = _fnmatch(
-        PythonObject(pattern), PythonObject(value),
-    )
-    var is_true = Int(py=Python.evaluate("lambda r: int(r)")(result))
-    return is_true == 1
+    """Simple glob: ``*`` matches any run, ``?`` matches one byte.
+
+    Previously delegated to Python ``fnmatch.fnmatch``.  Supported
+    metacharacters are ``*`` and ``?`` — the event-subscription use
+    cases only ever use ``*`` (e.g. ``user.*``); ``fnmatch``'s
+    ``[seq]`` character classes are not supported (no known usage —
+    add them here if one appears).  Matching is byte-wise over UTF-8
+    payloads, which for ``*``/``?`` semantics is equivalent to
+    fnmatch's per-character matching for ASCII event names.
+    """
+    var p = pattern.copy().as_bytes()
+    var v = value.copy().as_bytes()
+    var pi = 0
+    var vi = 0
+    var star = -1
+    var mark = 0
+    while vi < len(v):
+        if pi < len(p) and (p[pi] == UInt8(0x3F) or p[pi] == v[vi]):
+            # 0x3F == '?'
+            pi += 1
+            vi += 1
+        elif pi < len(p) and p[pi] == UInt8(0x2A):
+            # 0x2A == '*'
+            star = pi
+            pi += 1
+            mark = vi
+        elif star != -1:
+            pi = star + 1
+            mark += 1
+            vi = mark
+        else:
+            return False
+    while pi < len(p) and p[pi] == UInt8(0x2A):
+        pi += 1
+    return pi == len(p)
 
 
 # ── Python dict helpers (to work around Mojo Dict.get() Optional) ──────

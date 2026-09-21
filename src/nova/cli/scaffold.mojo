@@ -195,10 +195,25 @@ def _generate_model_code(
 
 
 def _to_snake(name: String) raises -> String:
-    """Convert CamelCase to snake_case via Python re.sub (e.g. ``BlogPost`` → ``blog_post``)."""
-    var re = Python.import_module("re")
-    var result = re.sub(r"(?<!^)(?=[A-Z])", "_", name)
-    return String(result.lower())
+    """Convert CamelCase to snake_case (e.g. ``BlogPost`` → ``blog_post``).
+
+    Equivalent to the previous ``re.sub(r"(?<!^)(?=[A-Z])", "_", …)``:
+    an underscore goes before every uppercase ASCII letter that is
+    not the first byte, then the result is lowercased.  Non-ASCII
+    bytes pass through untouched.
+    """
+    var c = name.copy()
+    var b = c.as_bytes()
+    var out = String()
+    for i in range(len(b)):
+        var ch = b[i]
+        if ch >= UInt8(65) and ch <= UInt8(90):
+            if i > 0:
+                out += "_"
+            out += String(chr(Int(ch) + 32))
+        else:
+            out += String(name[byte=i:i+1])
+    return out
 
 
 def _py_write(path: String, content: String) raises:

@@ -65,6 +65,14 @@
 
 ### Changed
 
+- **事件订阅 glob 与脚手架驼峰转换脱离 Python**：``EventBus`` 的 ``_glob_match`` 改为手写贪心回溯
+  glob（``*``/``?``，19 例与 ``fnmatch`` 逐例一致；``fnmatch`` 的 ``[seq]`` 区间无使用场景，不支持并在
+  docstring 标注）；``scaffold`` 的 ``_to_snake`` 改为字节级驼峰转换，与 ``re.sub(r"(?<!^)(?=[A-Z])", …)``
+  逐字符一致（含 ``APIKey``→``a_p_i_key`` 这类忠实转换）。``bus.mojo`` 内嵌 Python 常驻线程源码里的
+  ``fnmatch`` 属 Python 域内部，随 V2 第二层（线程调度重写）再动。Mojo 侧 ``fnmatch``/``re`` import 清零。
+  ``test_event_bus``（10/10）、``test_event_bus_cross_process``（6/6）全绿。
+
+
 - **PKCE 脱离 Python ``secrets``/``hashlib``/``base64``**：新增 `nova.security.sha256`（纯 Mojo FIPS 180-4
   实现——不链 libcrypto：conda 环境只有 ``libcrypto.so.3`` 无无版本符号链接，绑它会给每个构建加链接
   依赖），NIST/RFC 6234 向量（``abc``/空串/448 位/640 字节多块）与 Python ``hashlib`` 逐字节一致；
