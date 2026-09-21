@@ -2275,6 +2275,19 @@ echo "--- 106. Native bcrypt_pbkdf (pure Mojo: SHA-512 + EksBlowfish) ---"
 unit_run test_bcrypt_pbkdf.mojo "bcrypt_pbkdf vs hashlib + frozen mojo_bcrypt goldens, hash/verify round-trip" /tmp/nova_bcrypt_pbkdf.log
 
 # ---------------------------------------------------------------------------
+# 107. NDJSON field rendering through the CPython C API.  log_info used to
+#      compile a Python lambda per field: ~65 us for a field-less record and
+#      ~117 us with one field (measured 2026-09-21) before a byte was written.
+#      Pins the rendered text of every value kind the classifier must
+#      recognise, the bool-before-int ordering, and ensure_ascii=False on both
+#      the scalar path and the nested json.dumps fallback.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 107. Logger field rendering (CPython C API, no per-field compile) ---"
+unit_run test_logger_fields.mojo "every value kind renders as json.dumps would; bool before int; UTF-8 unescaped" /tmp/nova_logger_fields.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
