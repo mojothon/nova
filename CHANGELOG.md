@@ -65,6 +65,7 @@
 
 ### Changed
 
+- **`orm/sqlite_ffi` 内残留的 `ctypes.string_at` 清零**：错误消息改从 C 指针裸读\n  （`String(unsafe_from_utf8=Span(...))`），省掉 `string_at` + `.decode("utf-8")` 两次 Python 往返；\n  与 Python `sqlite3` 的错误文案逐字节一致（含 UTF-8 表名不乱码，活体验证三种错误）。同时删除已被\n  `_read_rows_capi` 取代、无调用点的 `_read_row` 死路径（它是行读取里唯一用 `string_at` 的地方）。\n  `_check_rc` 随之不再需要 `_PyHelpers` 参数。`test_sqlite_ffi` 全绿。\n\n
 - **事件订阅 glob 与脚手架驼峰转换脱离 Python**：``EventBus`` 的 ``_glob_match`` 改为手写贪心回溯
   glob（``*``/``?``，19 例与 ``fnmatch`` 逐例一致；``fnmatch`` 的 ``[seq]`` 区间无使用场景，不支持并在
   docstring 标注）；``scaffold`` 的 ``_to_snake`` 改为字节级驼峰转换，与 ``re.sub(r"(?<!^)(?=[A-Z])", …)``

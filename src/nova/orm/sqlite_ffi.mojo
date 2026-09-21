@@ -104,7 +104,6 @@ struct _PyHelpers(Copyable, ImplicitlyCopyable, Movable):
 
     var cursor_cls: PythonObject   # rowcount/lastrowid carrier class
     var pack_fn: PythonObject      # executemany parameter packer
-    var string_at: PythonObject    # ctypes.string_at(addr, n) -> bytes
     var cast_fn: PythonObject      # ctypes.cast(addr, py_object).value
     var none_addr: Int             # id(None) — 取 None 时复用的地址
     var is_int: PythonObject
@@ -121,7 +120,6 @@ struct _PyHelpers(Copyable, ImplicitlyCopyable, Movable):
     def __init__(out self) raises:
         self.cursor_cls = _make_cursor_class()
         self.pack_fn = _make_pack_fn()
-        self.string_at = Python.import_module("ctypes").string_at
         self.cast_fn = Python.evaluate(
             "lambda a: __import__('ctypes').cast(a, "
             "__import__('ctypes').py_object).value"
@@ -155,27 +153,29 @@ def _read_u64_slot(slot: Pointer[UInt8, MutUntrackedOrigin]) -> UInt64:
     return v
 
 
-def _py_bytes(h: _PyHelpers, ptr: UInt64, n: Int) raises -> PythonObject:
-    """Copy *n* bytes out of a C pointer into a Python ``bytes``."""
-    if ptr == 0 or n == 0:
-        return h.string_at(PythonObject(0), PythonObject(0))
-    return h.string_at(PythonObject(Int(ptr)), PythonObject(n))
+def _db_errmsg(db: UInt64) raises -> String:
+    """``sqlite3_errmsg(db)`` read straight off the C pointer.
 
-
-def _db_errmsg(h: _PyHelpers, db: UInt64) raises -> String:
-    """sqlite3_errmsg(db) as a String."""
+    Used to go through ``ctypes.string_at(...).decode("utf-8")`` — two
+    Python round trips on the error path, including the one place where
+    the GIL is least likely to be held.  The message is UTF-8 by
+    contract, so a raw byte read is exact.
+    """
     var ptr = external_call["sqlite3_errmsg", UInt64](db)
     if ptr == 0:
         return String("unknown error")
     var n = Int(external_call["strlen", c_int](ptr))
-    return String(h.string_at(PythonObject(Int(ptr)), PythonObject(n)).decode("utf-8"))
+    if n == 0:
+        return String("")
+    var p = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    return String(unsafe_from_utf8=Span[UInt8](unsafe_ptr=p, length=n))
 
 
-def _check_rc(rc: c_int, h: _PyHelpers, db: UInt64, ctx: String) raises:
+def _check_rc(rc: c_int, db: UInt64, ctx: String) raises:
     if Int(rc) != Int(_OK):
         raise Error(
             "sqlite_ffi: " + ctx + " failed (rc=" + String(Int(rc)) + "): "
-            + _db_errmsg(h, db)
+            + _db_errmsg(db)
         )
 
 
@@ -289,28 +289,28 @@ def _bind_params(h: _PyHelpers, stmt: UInt64, db: UInt64, params: PythonObject) 
         if kind == 1:
             var iv = Int64(Int(py=pv))
             var rc = external_call["sqlite3_bind_int64", c_int](stmt, idx, iv)
-            _check_rc(rc, h, db, "bind int64")
+            _check_rc(rc, db, "bind int64")
         elif kind == 2:
             var fv = Float64(py=pv)
             var rc = external_call["sqlite3_bind_double", c_int](stmt, idx, fv)
-            _check_rc(rc, h, db, "bind double")
+            _check_rc(rc, db, "bind double")
         elif kind == 3:
             var sv = String(pv)
             var rc = external_call["sqlite3_bind_text", c_int](
                 stmt, idx, sv.as_c_string_slice(), c_int(sv.byte_length()),
                 Int64(-1),
             )
-            _check_rc(rc, h, db, "bind text")
+            _check_rc(rc, db, "bind text")
         elif kind == 4:
             var buf = _py_bytes_to_list(h, pv)
             var rc = external_call["sqlite3_bind_blob", c_int](
                 stmt, idx, buf.unsafe_ptr().unsafe_bitcast[NoneType](),
                 c_int(len(buf)), Int64(-1),
             )
-            _check_rc(rc, h, db, "bind blob")
+            _check_rc(rc, db, "bind blob")
         else:
             var rc = external_call["sqlite3_bind_null", c_int](stmt, idx)
-            _check_rc(rc, h, db, "bind null")
+            _check_rc(rc, db, "bind null")
 
 
 def _cell_value(h: _PyHelpers, stmt: UInt64, ci: c_int) raises -> UInt64:
@@ -392,32 +392,6 @@ def _read_rows_capi(h: _PyHelpers, stmt: UInt64) raises -> PythonObject:
     return h.cast_fn(PythonObject(Int(lst)))
 
 
-def _read_row(h: _PyHelpers, stmt: UInt64) raises -> PythonObject:
-    """Convert the current row of *stmt* into a Python tuple."""
-    var ncol = Int(external_call["sqlite3_column_count", c_int](stmt))
-    var row = Python.list()
-    for c in range(ncol):
-        var ci = c_int(c)
-        var ctype = Int(external_call["sqlite3_column_type", c_int](stmt, ci))
-        if ctype == Int(_C_INTEGER):
-            var iv = Int64(external_call["sqlite3_column_int64", Int64](stmt, ci))
-            _ = row.append(PythonObject(Int(iv)))
-        elif ctype == Int(_C_FLOAT):
-            var fv = Float64(external_call["sqlite3_column_double", Float64](stmt, ci))
-            _ = row.append(PythonObject(fv))
-        elif ctype == Int(_C_TEXT):
-            var ptr = external_call["sqlite3_column_text", UInt64](stmt, ci)
-            var nb = Int(external_call["sqlite3_column_bytes", c_int](stmt, ci))
-            _ = row.append(_py_bytes(h, ptr, nb).decode("utf-8"))
-        elif ctype == Int(_C_BLOB):
-            var ptr = external_call["sqlite3_column_blob", UInt64](stmt, ci)
-            var nb = Int(external_call["sqlite3_column_bytes", c_int](stmt, ci))
-            _ = row.append(_py_bytes(h, ptr, nb))
-        else:
-            _ = row.append(h.none)
-    return h.to_tuple(row)
-
-
 # ── Driver ───────────────────────────────────────────────────────────────
 
 
@@ -462,7 +436,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
         if db == 0:
             raise Error("sqlite_ffi: open returned a null handle: " + path)
         var helpers = _PyHelpers()
-        _check_rc(rc, helpers, db, "open")
+        _check_rc(rc, db, "open")
         var drv = SQLiteFFIDriver(ArcPointer[_SqliteConn](_SqliteConn(db)), helpers)
         _ = drv._exec_raw("PRAGMA journal_mode=WAL")
         _ = drv._exec_raw("PRAGMA foreign_keys=ON")
@@ -508,7 +482,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             db, sql_str.as_c_string_slice(),
             UInt64(0), UInt64(0), UInt64(0),
         )
-        _check_rc(rc, self._helpers, db, sql)
+        _check_rc(rc, db, sql)
         return rc
 
     def _prepare(mut self, sql: String) raises -> UInt64:
@@ -523,7 +497,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             stmt_slot.unsafe_bitcast[NoneType](), UInt64(0),
         )
         if Int(rc) != Int(_OK):
-            raise Error("sqlite_ffi: prepare failed: " + _db_errmsg(self._helpers, db))
+            raise Error("sqlite_ffi: prepare failed: " + _db_errmsg(db))
         var stmt = _read_u64_slot(stmt_slot)
         if stmt == 0:
             raise Error("sqlite_ffi: prepare returned a null statement")
@@ -599,7 +573,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
                 elif rc == Int(_ROW):
                     continue  # drain rows (PEP-249 execute semantics)
                 else:
-                    _check_rc(c_int(rc), self._helpers, db, "step")
+                    _check_rc(c_int(rc), db, "step")
             self._sync_meta(db)
         finally:
             self._release_stmt(stmt)
@@ -669,14 +643,14 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
                         var rc = external_call["sqlite3_bind_int64", c_int](
                             stmt, cidx, iv
                         )
-                        _check_rc(rc, self._helpers, db, "bind int64")
+                        _check_rc(rc, db, "bind int64")
                     elif k == 2:
                         var fv = floats_ptr.unsafe_offset(f_pos).unsafe_load()
                         f_pos += 1
                         var rc = external_call["sqlite3_bind_double", c_int](
                             stmt, cidx, fv
                         )
-                        _check_rc(rc, self._helpers, db, "bind double")
+                        _check_rc(rc, db, "bind double")
                     elif k == 3 or k == 4:
                         var off = off_ptr.unsafe_offset(o_pos * 2).unsafe_load()
                         var ln = off_ptr.unsafe_offset(o_pos * 2 + 1).unsafe_load()
@@ -687,18 +661,18 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
                                 "sqlite3_bind_text", c_int
                             ](stmt, cidx, data.unsafe_bitcast[NoneType](),
                               c_int(Int(ln)), Int64(-1))
-                            _check_rc(rc, self._helpers, db, "bind text")
+                            _check_rc(rc, db, "bind text")
                         else:
                             var rc = external_call[
                                 "sqlite3_bind_blob", c_int
                             ](stmt, cidx, data.unsafe_bitcast[NoneType](),
                               c_int(Int(ln)), Int64(-1))
-                            _check_rc(rc, self._helpers, db, "bind blob")
+                            _check_rc(rc, db, "bind blob")
                     else:
                         var rc = external_call["sqlite3_bind_null", c_int](
                             stmt, cidx
                         )
-                        _check_rc(rc, self._helpers, db, "bind null")
+                        _check_rc(rc, db, "bind null")
                 while True:
                     var rc = Int(external_call["sqlite3_step", c_int](stmt))
                     if rc == Int(_DONE):
@@ -706,7 +680,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
                     elif rc == Int(_ROW):
                         continue
                     else:
-                        _check_rc(c_int(rc), self._helpers, db, "step-many")
+                        _check_rc(c_int(rc), db, "step-many")
                 # sqlite3_changes only reports the *last* statement, so
                 # accumulate the per-row count ourselves.
                 total += Int(external_call["sqlite3_changes", c_int](db))
@@ -739,7 +713,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             _bind_params(self._helpers, stmt, db, params)
             var rc = Int(external_call["sqlite3_step", c_int](stmt))
             if rc != Int(_ROW) and rc != Int(_DONE):
-                _check_rc(c_int(rc), self._helpers, db, "fetch one")
+                _check_rc(c_int(rc), db, "fetch one")
             if rc != Int(_ROW):
                 return self._helpers.none
             var gil = external_call["PyGILState_Ensure", c_int]()
