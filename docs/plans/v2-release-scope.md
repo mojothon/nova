@@ -1,0 +1,79 @@
+# 2.0 发布范围提案
+
+> **这份文档是什么。** [roadmap-v2.md](roadmap-v2.md) 是债务账（每条写清现状与判定理由）；本文是**范围提案**——回答「2.0.0 这一版到底装什么、不装什么、为什么」，供拍板。静态盘点日期 2026-09-21（grep + 读码，未跑活体；性能数字引用的是此前 09-14/09-20 的实测记录，出处随条注明）。拍板后本文的「建议」列改写为「决定」，并回写 roadmap-v2.md 对应条目。
+
+## 一、发布 2.0 的触发条件核对
+
+开启口径（历史约定）：`[Unreleased]` 攒够能讲一次迁移、或下游出现真实互操作压力。当前状态：
+
+- `[Unreleased]` 已积 **66 条**：Fixed 22 / Tests 12 / Added 11 / Changed 9 / Performance 7 / **Breaking 5** —— Breaking 5 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
+- 下游互操作压力：暂无外部用户报告；但 flare 0.2.1 的经验（conda 依赖约束不到 build ⇒ 修复必须抬版本才能被钉住）说明依赖面已经开始需要版本语义。
+- 迁移叙事：三条 🟥 必做（V2-01/13/14）恰好都是「API 形状变化」，可以合并讲成一次「错误形状 + A2A task + graphql resolver」的迁移。
+
+**结论：够格发，但范围必须先收口——见下表。**
+
+## 二、范围建议总表（21 条逐一判去留）
+
+| 条目 | 主题 | roadmap 状态 | 本提案判定 | 理由 |
+|------|------|------|------|------|
+| V2-01 | 默认错误形状 → RFC 9457 | 🟥 必做 | **进 2.0** | `ProblemDetailsMiddleware` 已存在，翻默认值即可；这是 2.0 对外最可见的承诺 |
+| V2-13 | A2A task 存储脱 dict | 🟥 必做 | **进 2.0** | task 收成 Mojo struct，`get_task()` 返回只读视图；wire 字节差异已实测只有两处且语义等价 |
+| V2-14 | graphql resolver 返回值契约 | 🟥 必做 | **进 2.0** | 清单里唯一要用户改代码的条目；`_gql_error` 已换 Value（实测错误信封 35µs → 4µs），带 `data` 的等 2.0 一次换清，避免跨界往返（实测混合路径反而慢 23%） |
+| V2-03 | `req.di` 不再默认物化 | 🟧 候选 | **进 2.0** | 与 V2-10 是同一件事的两端，分开结算会做两遍 |
+| V2-10 | 默认路径零 Python | 🟧 目标 | **进 2.0** | 判据 `serves_python()` 默认 False；剩余两处：`http/streaming`、`build_scope_dict` |
+| V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | 🟧 候选 | **进 2.0** | 四条翻转钉子已备（103 段 `test_known_gaps.mojo`，任一变红即该缺口已修）；MAJOR 是唯一合法时点，错过再等一版 |
+| V2-02 | 未知方法回 405 | 🟧 候选 | **进 2.0（顺手）** | 行为翻转 + `Allow` 头，几行；今日 404 已钉，翻完改钉子 |
+| V2-04 | docs/openapi 显式挂载 | 🟧 候选 | **进 2.0（顺手）** | 默认值翻转，`disable_openapi_docs()` 的反向 |
+| V2-06 | 限流 `rate` 参与判定 + per-client 桶 | 🟧 候选 | **进 2.0（顺手）** | 判定已写清（09-20）；per-client 默认仍全进程一桶，只是让 `rate` 不再是死配置 |
+| V2-11 | 删除 deprecated 面 | 🟧 政策 | **进 2.0（空转）** | 1.x 至今零 deprecated 项；政策照抄执行即可。jinja2 legacy 通道（template.mojo 主引擎已是 flare 原生 `Template`）届时一并评估删除 |
+| V2-17 | 任务队列 ack | 🟧 候选 | **延后 2.x** | 是功能缺口不是形状变化，放 2.1 不违约；与「BRPOP 丢任务」钉子同侧 |
+| V2-18 | TLS 并发 accept | 🟧 候选 | **延后 2.x** | 同上，性能项；`serve_tls` 单线程串行是当前文档如实描述的边界 |
+| V2-05 | Accept-Language 宽容回退 | ⬜ 设计如此 | 不进 | 若收紧则做成开关，另行立项 |
+| V2-19 | 多区间 Range | ⬜ 设计如此 | 不进 | 维持忽略并回 200 |
+| V2-07/08/09/12/16/20/21 | —— | ✅ 已收口 | —— | 不欠账 |
+
+**进 2.0 合计：10 条**（3 必做 + 2 Python 面 + 1 安全 + 3 顺手 + 1 政策空转）。
+
+## 三、Python / PythonObject 替换面（2.0 与「永不」之间的三层）
+
+静态盘点：**95 个文件含 `PythonObject`，`Python.evaluate` 全仓 883 处**。`import_module` 按模块频次：sys 37 / json 17 / threading 6 / builtins 6 / time 5 / os 5 / concurrent.futures 4 / sqlite3 3 / uuid·urllib·subprocess·queue·pathlib·logging·datetime 各 2 / watchdog、urllib.request、struct、socket、signal、secrets、re、psutil、nova_reload_handler、mojo_bcrypt、logging.handlers、hashlib、ctypes、base64 各 1。
+
+> 边界口径与 V2-10 一致：目标**不是消灭 PythonObject**，而是「默认请求路径零 Python + 深依赖保持可选」。推到更远就变了味——WSGI 桥、dev 工具链换成 Mojo 没有收益。
+
+### 第一层：可以换，纯体力，不必等 2.0（1.x MINOR 即可做）
+
+| 现用 Python | Mojo 替代 | 调用点 |
+|---|---|---|
+| `json` 模块 | `json.prelude` 的 `Value/loads/dumps` | a2a/types、tasks/broker 等 17 处 import |
+| `time` | `nova.core.clock.monotonic_ms` / flare `_libc_time`（已存在） | scheduler 等 5 处 |
+| `uuid` | 读 `/dev/urandom` 自实现 RFC 4122 v4，约几十行 | tasks/broker、a2a/http |
+| `datetime` | libc `strftime`/`gmtime` 封装 | tasks/history、tasks/broker |
+| `base64` + `secrets` + `hashlib` | base64 手写；secrets 换 urandom；sha256 走 FFI libcrypto 或纯 Mojo 实现 | mcp/oauth（PKCE） |
+| `open(p).read()` | Mojo 文件 IO | http/template.add_file 等 |
+| `fnmatch` / `re` | 手写 glob / 简化匹配（各仅 1 处） | events/bus、cli/scaffold |
+
+json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 35µs → `Value` 4µs（8.8×）；但**数据源头仍在 Python 时跨界往返慢 23%** ⇒ 换 json 必须连源头一起换，散点替换不划算——这也是 V2-13/14 必须在 2.0 一起做的原因。
+
+### 第二层：换得掉，但等于重写子系统（2.0 范围内只做标注 ⭐ 的两项）
+
+- ⭐ **`sqlite3` → libsqlite3 FFI**：FFI 直连的先例已在 `orm/sqlite_ffi.mojo`，剩余三个调用点（`orm/sqlite.mojo`、`orm/pool.mojo`、`agent/store.mojo`）迁移路径明确；`sqlite_ffi` 内残留的 `ctypes.string_at`（读 C 字符串）一并换成 Mojo 指针读。**全清单性价比最高**，建议随 2.0 落地。
+- ⭐ **PythonObject 当共享可变状态 → Mojo 单元 + sys 挂地址**：metrics registry 先例（09-20 已落地，请求路径零帧 Python）可直接复制到 events / tasks / agent store。根因是 Mojo 无模块级可变变量，计数器/房间表只能挂 `sys`。
+- **`threading` + `concurrent.futures` + `queue`**（scheduler / events / tasks）：Mojo 无 `std.threading`，要 FFI pthread + 自建队列与条件变量、重写调度事件循环。⚠️ 已知「不可从 Mojo pthread 调用 PythonObject（段错误）」⇒ 这块只能全或无，混合比现状更危险。**判：2.0 不动**，作为独立工作项另立项。
+- **`logging.handlers` 轮转文件**（observability/logger.mojo）：自实现 RotatingFileHandler，中等工作量。判：随缘，不进 2.0 必做。
+- **bcrypt（`mojo_bcrypt` 垫片）**：FFI libbcrypt 或纯 Mojo blowfish。判：V2-11 若决定删 legacy 通道则随删，否则不动。
+- **psycopg2 / mysql.connector / asyncpg**：唯一 Mojo 路径是 FFI libpq / libmysqlclient（类型转换、连接池、SSL，量最大）。判：**保持 Python 驱动 + extras + `require_python_module()` 闸门**——闸门（09-20 落地，105 段钉子）就是为这个存在的设计，这条不追。
+
+### 第三层：不应该换（桥就是目的）
+
+- `gateway.mojo` 的 `legacy.wsgi_app`：WSGI/ASGI 是 Python 生态协议，没有 Mojo 对应物——nova 的价值恰恰是能挂它们。
+- dev 工具链（`watchdog`、`psutil`、`subprocess`、`signal`、`nova_reload_handler`）：全在请求路径外，换掉零收益。
+
+## 四、验收判据（2.0 完成时逐一核）
+
+1. 三条 🟥：不挂中间件也满足 `problem+json`；A2A task 在 Mojo 结构里、`get_task()` 不再是 dict；resolver 返回类型写进签名与文档。
+2. `serves_python()` 默认 False；默认应用请求路径零帧 Python（`http/streaming`、`build_scope_dict` 清零）。
+3. 四条安全默认值翻转后，`tests/test_known_gaps.mojo`（103 段）**全红**——四条钉子就是验收器。
+4. 405 + `Allow`、docs 显式挂载、`rate` 参与判定的行为翻转各有对应测试翻新。
+5. sqlite 三调用点走 FFI，`Python.import_module("sqlite3")` 在 `src/` 清零。
+6. migration guide 覆盖全部形变条目（错误形状 / A2A task / graphql resolver / wire 字节两处差异），`[Unreleased]` 66 条全部归入 2.0.0。
+7. V2-17 / V2-18 延后决定回写 roadmap-v2.md，并在 README 已知缺口清单同步措辞。
