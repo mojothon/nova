@@ -109,52 +109,90 @@ def read_file_split_nul(path: String) raises -> List[String]:
     ``/proc/self/cmdline`` (``argv0\\0argv1\\0…\\0``).  Segments are
     sliced as raw UTF-8 spans, so non-ASCII paths survive untouched.
 
+    Deliberately does **not** size the payload with ``fseek``/``ftell``
+    (unlike ``read_file_text``): those report 0 on procfs pseudo-files,
+    which is exactly the primary consumer here.  Instead it reads in
+    chunks until ``fread`` short-reads, so any file (procfs, pipes,
+    regular) works.
+
     Raises:
-        Error: If the file cannot be opened or read.
+        Error: If the file cannot be opened.
     """
     var f = _fopen(path, "rb")
     if f == 0:
         raise Error("fsio: cannot open '" + path + "'")
-    _ = external_call["fseek", c_int](f, c_int(0), c_int(2))
-    var size = Int(external_call["ftell", c_int](f))
-    _ = external_call["rewind", NoneType](f)
     var out = List[String]()
-    if size > 0:
-        var buf = external_call["malloc", UInt64](size)
-        if buf == 0:
-            _ = external_call["fclose", c_int](f)
-            raise Error("fsio: out of memory reading '" + path + "'")
+    comptime chunk = 4096
+    var buf = external_call["malloc", UInt64](chunk)
+    if buf == 0:
+        _ = external_call["fclose", c_int](f)
+        raise Error("fsio: out of memory reading '" + path + "'")
+    var p = Pointer[UInt8, MutUntrackedOrigin](
+        unsafe_from_address=Int(buf)
+    )
+    # 段缓冲:cmdline 单参数上限 128KB,按需翻倍扩容
+    var seg_cap = chunk
+    var seg = external_call["malloc", UInt64](seg_cap)
+    if seg == 0:
+        _ = external_call["free", NoneType](buf)
+        _ = external_call["fclose", c_int](f)
+        raise Error("fsio: out of memory reading '" + path + "'")
+    var sp = Pointer[UInt8, MutUntrackedOrigin](
+        unsafe_from_address=Int(seg)
+    )
+    var seg_len = 0
+    while True:
         var n = Int(
             external_call["fread", c_int](
-                buf, c_int(1), c_int(size), f
+                buf, c_int(1), c_int(chunk), f
             )
         )
-        var p = Pointer[UInt8, MutUntrackedOrigin](
-            unsafe_from_address=Int(buf)
-        )
-        var start = 0
+        if n <= 0:
+            break
         for i in range(n):
-            if (p.unsafe_offset(i)).unsafe_load() == 0:
-                if i > start:
+            var b = (p.unsafe_offset(i)).unsafe_load()
+            if b == 0:
+                if seg_len > 0:
                     out.append(
                         String(
                             unsafe_from_utf8=Span[UInt8](
-                                unsafe_ptr=p.unsafe_offset(start),
-                                length=i - start,
+                                unsafe_ptr=sp, length=seg_len,
                             )
                         )
                     )
-                start = i + 1
-        if n > start:
-            out.append(
-                String(
-                    unsafe_from_utf8=Span[UInt8](
-                        unsafe_ptr=p.unsafe_offset(start),
-                        length=n - start,
+                    seg_len = 0
+            else:
+                if seg_len == seg_cap:
+                    var new_cap = seg_cap * 2
+                    var nseg = external_call["realloc", UInt64](
+                        seg, new_cap
                     )
+                    if nseg == 0:
+                        _ = external_call["free", NoneType](seg)
+                        _ = external_call["free", NoneType](buf)
+                        _ = external_call["fclose", c_int](f)
+                        raise Error(
+                            "fsio: out of memory reading '" + path + "'"
+                        )
+                    seg = nseg
+                    sp = Pointer[UInt8, MutUntrackedOrigin](
+                        unsafe_from_address=Int(seg)
+                    )
+                    seg_cap = new_cap
+                (sp.unsafe_offset(seg_len)).unsafe_write(copy=b)
+                seg_len += 1
+        if n < chunk:
+            break
+    if seg_len > 0:
+        out.append(
+            String(
+                unsafe_from_utf8=Span[UInt8](
+                    unsafe_ptr=sp, length=seg_len,
                 )
             )
-        _ = external_call["free", NoneType](buf)
+        )
+    _ = external_call["free", NoneType](seg)
+    _ = external_call["free", NoneType](buf)
     _ = external_call["fclose", c_int](f)
     return out^
 
