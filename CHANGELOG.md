@@ -65,6 +65,15 @@
 
 ### Changed
 
+- **新增 `nova.core.uuid`（RFC 4122 v4），任务/A2A 标识脱离 Python `uuid` 模块**：`uuid_v4()`（36 字符
+  带连字符小写，形状与 `str(uuid.uuid4())` 一致）与 `uuid_v4_hex()`（32 位 hex，对应 `uuid4().hex`），
+  随机源直读 `/dev/urandom`（不走 fsio 的 fseek/ftell 定尺寸——对字符设备无意义），version/variant 位按
+  RFC 4122 §4.4 强制。迁移面：`TaskBroker` 摘除 `_uuid` 字段、`a2a/http` 的 `task-` id 改走 hex 前 12 位。
+  活体验证：1000 次生成全唯一、version=4、variant∈8..b、连字符位置正确；`test_redis_broker` /
+  `test_a2a_http` 全绿。Mojo 侧 `import_module("uuid")` 清零（`llm/max_engine` 内嵌 Python 源码里的
+  `import uuid` 属 Python 域内部，不涉及桥接，保留）。
+
+
 - **新增 `nova.core.fsio`（libc FFI 文件 IO），模板/迁移/脚手架/worker 读取脱离 Python `open()`**：
   `read_file_text` / `read_file_bytes` / `write_file_text` / `read_file_split_nul` 直连 fopen/fread/fwrite，
   指针走 `nova.orm.sqlite_ffi` 的「地址即 UInt64」约定；读入用 `malloc` 缓冲 + `String(unsafe_from_utf8=…)`
