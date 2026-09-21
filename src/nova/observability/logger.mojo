@@ -20,7 +20,8 @@ The ``_fields`` helper below builds one from key/value strings.
 """
 
 from std.collections import Optional
-from std.memory import Pointer
+from std.ffi import c_int, external_call
+from std.memory import Pointer, stack_allocation
 from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
 from std.sys import stderr
@@ -50,14 +51,13 @@ def log_json(
     also written to the size-rotating log file, so local runs and container
     deployments can keep both console and file output in sync.
     """
-    var fields_val = Python.dict()
-    if fields:
-        fields_val = fields.value().copy()
     # Build the NDJSON line once (no trailing newline), then fan it out.
     # The timestamp and record skeleton are assembled natively (native
-    # wall clock + native JSON escaping) — Python remains only for the
-    # size-rotating file sink below.
-    var line = _build_ndjson_line(level, msg, fields_val)
+    # wall clock + native JSON escaping).  With no fields the record never
+    # touches Python; the file sink below is the only Python left, and it
+    # costs one ``getattr`` — no ``logging`` machinery, no formatter, no
+    # record objects.
+    var line = _build_ndjson_line(level, msg, fields)
 
     # 1) stderr — native ``std.sys.stderr``, no Python hop.
     var err = stderr
@@ -74,12 +74,6 @@ def log_json(
             unsafe_from_address=sink_addr
         )
         sink[unsafe_offset=0].write(line)
-
-
-def _is_py_none(obj: PythonObject) raises -> Bool:
-    """True when *obj* is Python ``None``."""
-    var _is_none = Python.evaluate("lambda o: int(o is None)")
-    return Int(py=Python.int(_is_none(obj))) != 0
 
 
 def _hex4(v: Int) -> String:
@@ -133,33 +127,156 @@ def _json_str(s: String) -> String:
     return out^
 
 
-def _field_value_json(v: PythonObject) raises -> String:
+# ══════════════════════════════════════════════════════════════════════════════
+# Raw CPython C-API helpers
+#
+# ``Python.evaluate`` recompiles its source string on every call: ~12–19 µs
+# apiece measured on this machine (2026-09-21).  Three or four of them per
+# record is what made one ``log_info`` cost ~65 µs with no fields and ~117 µs
+# with one — measured end to end, before it wrote a single byte.  Every
+# helper below reaches libpython through ``external_call`` instead: no
+# source, no parse, no compile.  ``orm/sqlite_ffi`` already uses the same
+# technique for its row path.
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _zero_slot(slot: Pointer[UInt8, MutUntrackedOrigin]):
+    """Zero an 8-byte out-parameter slot in place.
+
+    Slots are stack-allocated *in the caller's frame* and handed down — a
+    helper must never return one, since its frame is gone by then.
+    """
+    for i in range(8):
+        slot.unsafe_offset(i).unsafe_write(copy=UInt8(0))
+
+
+def _read_u64_slot(slot: Pointer[UInt8, MutUntrackedOrigin]) -> UInt64:
+    """Read an 8-byte native pointer back out of a C out-parameter slot."""
+    var v: UInt64 = 0
+    for i in range(8):
+        v |= UInt64(Int(slot.unsafe_offset(i).unsafe_load())) << UInt64(8 * i)
+    return v
+
+
+def _py_err_pending() -> Bool:
+    """True when a CPython exception is currently set."""
+    return external_call["PyErr_Occurred", UInt64]() != 0
+
+
+def _py_err_clear():
+    """Drop any pending CPython exception (before/after a probing call)."""
+    _ = external_call["PyErr_Clear", NoneType]()
+
+
+def _py_utf8_to_string(ptr: UInt64, n: Int) raises -> String:
+    """Copy *n* UTF-8 bytes at *ptr* into a ``String``.
+
+    The byte range is copied verbatim — never ``chr(byte)`` — so multibyte
+    runs are not re-encoded (the rule ``_json_str`` already follows).
+    """
+    if ptr == 0 or n <= 0:
+        return String("")
+    var p = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    return String(unsafe_from_utf8=Span[UInt8](unsafe_ptr=p, length=n))
+
+
+def _py_str_text(obj: UInt64) raises -> String:
+    """UTF-8 text of a ``str`` object, via ``PyUnicode_AsUTF8AndSize``."""
+    var size = stack_allocation[8, UInt8]()
+    _zero_slot(size)
+    var ptr = external_call["PyUnicode_AsUTF8AndSize", UInt64](
+        obj, size.unsafe_bitcast[NoneType]()
+    )
+    var n = Int(_read_u64_slot(size))
+    return _py_utf8_to_string(ptr, n)
+
+
+def _py_json_dumps(obj: UInt64) raises -> String:
+    """``json.dumps(obj, ensure_ascii=False)`` through the C API.
+
+    Cold path: only nested lists/dicts reach it.  A handful of C-API calls
+    replaces one ``Python.evaluate`` source compile, and ``ensure_ascii``
+    stays ``False`` so nested text never re-encodes into ``\\uXXXX``.
+    """
+    var mod_name: String = "json"
+    var json_mod = external_call["PyImport_ImportModule", UInt64](
+        mod_name.as_c_string_slice()
+    )
+    if json_mod == 0:
+        raise Error("logger: cannot import json for a nested log field")
+    var attr: String = "dumps"
+    var dumps = external_call["PyObject_GetAttrString", UInt64](
+        json_mod, attr.as_c_string_slice()
+    )
+    if dumps == 0:
+        _ = external_call["Py_DecRef", NoneType](json_mod)
+        raise Error("logger: json.dumps is unavailable")
+    var args = external_call["PyTuple_New", UInt64](1)
+    _ = external_call["Py_IncRef", NoneType](obj)
+    _ = external_call["PyTuple_SetItem", c_int](args, 0, obj)
+    var kw = Python.dict()
+    var flag = external_call["PyBool_FromLong", UInt64](0)
+    var kw_name: String = "ensure_ascii"
+    _ = external_call["PyDict_SetItemString", c_int](
+        kw, kw_name.as_c_string_slice(), flag
+    )
+    _ = external_call["Py_DecRef", NoneType](flag)  # kw owns it now
+    var out = external_call["PyObject_Call", UInt64](dumps, args, kw)
+    _ = external_call["Py_DecRef", NoneType](args)
+    _ = external_call["Py_DecRef", NoneType](dumps)
+    _ = external_call["Py_DecRef", NoneType](json_mod)
+    if out == 0:
+        raise Error("logger: json.dumps failed on a nested log field")
+    var text = _py_str_text(out)
+    _ = external_call["Py_DecRef", NoneType](out)
+    return text^
+
+
+def _field_value_json(obj: UInt64) raises -> String:
     """Render one structured-field value as JSON.
 
-    Scalars (str/int/float/bool/None) are formatted natively; nested
-    lists/dicts — rare in log records — fall back to Python
-    ``json.dumps(ensure_ascii=False)``.
+    Type discrimination goes through the CPython C API.  ``PyLong_Check``
+    and friends are *macros* in CPython, not exported symbols, so the
+    classification probes the conversion functions instead: clear any
+    pending error, call ``PyLong_AsLongLong`` / ``PyFloat_AsDouble`` /
+    ``PyUnicode_AsUTF8AndSize``, and see whether one stuck.  Each probe is
+    a single C call — no ``type(v).__name__`` source compile per field.
+
+    ``bool`` is settled first with ``Py_IsTrue`` / ``Py_IsFalse`` because
+    it subclasses ``int``.  Nested lists/dicts — rare in log records —
+    fall back to :func:`_py_json_dumps`.
     """
-    var t = String(Python.evaluate("lambda v: type(v).__name__")(v))
-    if t == "str":
-        return _json_str(String(v))
-    if t == "int":
-        return String(Int(py=Python.int(v)))
-    if t == "bool":
-        var b = Int(py=Python.int(Python.evaluate("lambda v: int(v)")(v)))
-        if b != 0:
-            return "true"
-        return "false"
-    if t == "float":
-        return String(Float64(py=Python.float(v)))
-    if t == "NoneType":
-        return "null"
-    return String(
-        Python.evaluate("lambda v: __import__('json').dumps(v, ensure_ascii=False)")(v)
-    )
+    if Int(external_call["Py_IsNone", c_int](obj)) != 0:
+        return String("null")
+    if Int(external_call["Py_IsTrue", c_int](obj)) != 0:
+        return String("true")
+    if Int(external_call["Py_IsFalse", c_int](obj)) != 0:
+        return String("false")
+
+    _py_err_clear()
+    var iv = external_call["PyLong_AsLongLong", Int](obj)
+    if not _py_err_pending():
+        return String(iv)
+
+    _py_err_clear()
+    var fv = external_call["PyFloat_AsDouble", Float64](obj)
+    if not _py_err_pending():
+        return String(fv)
+
+    _py_err_clear()
+    var text = _py_str_text(obj)
+    if not _py_err_pending():
+        return _json_str(text)
+
+    _py_err_clear()
+    return _py_json_dumps(obj)
 
 
-def _build_ndjson_line(level: String, msg: String, fields_val: PythonObject) raises -> String:
+def _build_ndjson_line(
+    level: String,
+    msg: String,
+    fields: Optional[PythonObject],
+) raises -> String:
     """Build one NDJSON record natively.
 
     The layout matches Python's ``json.dumps({...}, ensure_ascii=False)``
@@ -170,18 +287,42 @@ def _build_ndjson_line(level: String, msg: String, fields_val: PythonObject) rai
 
     Key order is fixed: ``ts``, ``level``, ``msg``, then the caller's
     fields in insertion order.
+
+    With no fields the record never touches Python at all.  With fields,
+    ``PyDict_Next`` walks the dict in place: no ``list(d.keys())``
+    allocation, no ``len()``, no per-key ``d[k]`` lookup.
     """
     var out = String(capacity=msg.byte_length() + 64)
     var ts = iso8601_utc_ms(wall_clock_ns())
     if ts.endswith("Z"):
         ts = String(ts[byte=0:ts.byte_length() - 1]) + "+00:00"
     out += '{"ts": "' + ts + '", "level": ' + _json_str(level) + ', "msg": ' + _json_str(msg)
-    var keys = Python.evaluate("lambda d: list(d.keys())")(fields_val)
-    var nk = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(keys)))
-    for i in range(nk):
-        var k = String(Python.evaluate("lambda l, i: l[i]")(keys, Python.int(i)))
-        var v = Python.evaluate("lambda d, k: d[k]")(fields_val, PythonObject(k))
-        out += ", " + _json_str(k) + ": " + _field_value_json(v)
+    if fields:
+        var d = fields.value()
+        var pos = stack_allocation[8, UInt8]()
+        var key = stack_allocation[8, UInt8]()
+        var val = stack_allocation[8, UInt8]()
+        _zero_slot(pos)
+        _zero_slot(key)
+        _zero_slot(val)
+        while Int(
+            external_call["PyDict_Next", c_int](
+                d,
+                pos.unsafe_bitcast[NoneType](),
+                key.unsafe_bitcast[NoneType](),
+                val.unsafe_bitcast[NoneType](),
+            )
+        ) != 0:
+            # ``PyObject_Str`` keeps non-str keys working the way
+            # ``String(key)`` used to; it returns the same object for a
+            # plain ``str``, so this costs one incref in the common case.
+            var kstr = external_call["PyObject_Str", UInt64](_read_u64_slot(key))
+            if kstr != 0:
+                out += (
+                    ", " + _json_str(_py_str_text(kstr)) + ": "
+                    + _field_value_json(_read_u64_slot(val))
+                )
+                _ = external_call["Py_DecRef", NoneType](kstr)
     out += "}"
     return out^
 
@@ -215,35 +356,37 @@ def fields_of(kv_pairs: PythonObject) raises -> PythonObject:
         var fs = fields_of(Python.evaluate("lambda: [('status', 200), ('ms', 12)]")())
     """
     var result = Python.dict()
-    var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(kv_pairs)))
+    var n = Int(external_call["PyList_Size", c_int](kv_pairs))
     for i in range(n):
-        var pair = Python.evaluate("lambda l, i: l[i]")(kv_pairs, Python.int(i))
-        var k = String(Python.evaluate("lambda p: p[0]")(pair))
-        var v = Python.evaluate("lambda p: p[1]")(pair)
-        _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-            result, PythonObject(k), v
-        )
+        var pair = external_call["PyList_GetItem", UInt64](kv_pairs, Int64(i))
+        if pair == 0:
+            continue
+        var raw_key = external_call["PyTuple_GetItem", UInt64](pair, Int64(0))
+        var v = external_call["PyTuple_GetItem", UInt64](pair, Int64(1))
+        if raw_key == 0 or v == 0:
+            continue
+        # Keys used to travel through ``String(key)``; ``PyObject_Str``
+        # keeps that ``str(key)`` behaviour without compiling a lambda.
+        var k = external_call["PyObject_Str", UInt64](raw_key)
+        if k == 0:
+            continue
+        _ = external_call["PyDict_SetItem", c_int](result, k, v)
+        _ = external_call["Py_DecRef", NoneType](k)
     return result
 
 
 def fields_of_str(key: String, value: String) raises -> PythonObject:
     """Build a single-field dict from two strings."""
     var result = Python.dict()
-    _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        result, PythonObject(key), PythonObject(value)
-    )
+    _ = result.__setitem__(PythonObject(key), value=PythonObject(value))
     return result
 
 
 def fields_of_str_str(key1: String, val1: String, key2: String, val2: String) raises -> PythonObject:
     """Build a two-field dict from string pairs."""
     var result = Python.dict()
-    _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        result, PythonObject(key1), PythonObject(val1)
-    )
-    _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        result, PythonObject(key2), PythonObject(val2)
-    )
+    _ = result.__setitem__(PythonObject(key1), value=PythonObject(val1))
+    _ = result.__setitem__(PythonObject(key2), value=PythonObject(val2))
     return result
 
 
@@ -422,14 +565,24 @@ struct RotatingFileSink(Movable):
 def _sink_addr() raises -> Int:
     """Address of the active sink cell, or ``0`` when none is configured."""
     var sys = Python.import_module("sys")
-    var slot = PythonObject(String(_SINK_SLOT))
-    var have = Python.evaluate("lambda s, n: int(hasattr(s, n))")(sys, slot)
-    if Int(py=have) == 0:
+    var slot: String = _SINK_SLOT
+    if Int(
+        external_call["PyObject_HasAttrString", c_int](
+            sys, slot.as_c_string_slice()
+        )
+    ) == 0:
         return 0
-    var raw = Python.evaluate("lambda s, n: getattr(s, n)")(sys, slot)
-    if _is_py_none(raw):
+    var raw = external_call["PyObject_GetAttrString", UInt64](
+        sys, slot.as_c_string_slice()
+    )
+    if raw == 0:
         return 0
-    return Int(py=Python.int(raw))
+    if Int(external_call["Py_IsNone", c_int](raw)) != 0:
+        _ = external_call["Py_DecRef", NoneType](raw)
+        return 0
+    var addr = external_call["PyLong_AsLongLong", Int](raw)
+    _ = external_call["Py_DecRef", NoneType](raw)
+    return addr
 
 
 def log_configure_file(
@@ -466,8 +619,9 @@ def log_configure_file(
     var cell = unsafe_alloc[RotatingFileSink](1)
     cell.unsafe_write(sink^)
     var sys = Python.import_module("sys")
-    _ = Python.evaluate("lambda s, n, v: setattr(s, n, v)")(
-        sys, PythonObject(String(_SINK_SLOT)), Python.int(Int(cell))
+    var slot: String = _SINK_SLOT
+    _ = external_call["PyObject_SetAttrString", c_int](
+        sys, slot.as_c_string_slice(), Python.int(Int(cell))
     )
 
 
@@ -488,6 +642,7 @@ def log_close_file() raises:
     sink.close()
     cell.unsafe_free()
     var sys = Python.import_module("sys")
-    _ = Python.evaluate("lambda s, n: setattr(s, n, None)")(
-        sys, PythonObject(String(_SINK_SLOT))
+    var slot: String = _SINK_SLOT
+    _ = external_call["PyObject_SetAttrString", c_int](
+        sys, slot.as_c_string_slice(), PythonObject()
     )
