@@ -22,9 +22,10 @@ from nova.security import (
 * :func:`jwt_verify_json(secret, token) -> json.Value` —
   Same verification, claims as a native ``json.Value`` (no Python).
 * :func:`hash_password(plaintext) -> String` —
-  Hash via mojo-bcrypt native KDF (``$nova-bcrypt$`` format).
+  Hash with the native pure-Mojo bcrypt_pbkdf (``$nova-bcrypt$`` format).
 * :func:`verify_password(plaintext, hashed) -> Bool` —
-  Verifies native and legacy ``$2b$`` formats.
+  Verifies native (pure Mojo) and legacy ``$2b$`` formats; the legacy
+  branch is the only path that still reaches for Python ``bcrypt``.
 * ``CsrfMiddleware`` — Double-submit cookie CSRF protection.
 * ``SecurityHeadersMiddleware`` — Helmet-style security response headers.
 

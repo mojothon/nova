@@ -1,9 +1,12 @@
 """
-Password hashing powered by the mojo-bcrypt native KDF.
+Password hashing powered by Nova's own bcrypt_pbkdf.
 
-Delegates the heavy bcrypt_pbkdf computation to ``mojo_bcrypt.kdf()``
-which runs the SHA-512 + EksBlowfish loop entirely in compiled Mojo
-(no Python ``bcrypt`` package needed for new hashes).
+The heavy KDF — SHA-512 plus the EksBlowfish loop — runs in pure Mojo
+(:mod:`nova.security.bcrypt_pbkdf`), so new hashes need neither the
+``mojo_bcrypt`` shim nor the Python ``bcrypt`` package.  Legacy
+``$2b$`` hashes are still verified through Python ``bcrypt``: that
+format carries its own KDF, and reimplementing it would risk
+disagreeing with the hashes already stored in users' databases.
 
 **Hash format**::
 
@@ -26,10 +29,12 @@ Usage::
     assert not verify_password("wrong", hashed)
 """
 
+from std.collections import List
 from std.python import Python, PythonObject
 
 from nova.core.optional_deps import require_python_module
-from nova.core.rand import constant_time_compare, random_bytes, random_hex
+from nova.core.rand import constant_time_compare, random_bytes
+from nova.security.bcrypt_pbkdf import bcrypt_pbkdf
 
 # ── Default KDF rounds (linear, NOT log2) ────────────────────────────
 # 50 rounds means every bcrypt_pbkdf block runs through the full
@@ -42,31 +47,109 @@ comptime KEY_BYTES = 32       # 256‑bit derived key
 comptime SALT_BYTES = 16      # 128‑bit random salt
 
 
-# ── Module caches ────────────────────────────────────────────────────
+# ── Byte / hex helpers (native) ──────────────────────────────────────
 
-def _mbc() raises -> PythonObject:
-    """Return the cached ``mojo_bcrypt`` Python module.
 
-    The module lives in the standalone ``mojo-bcrypt`` repository
-    (dev-linked as ``../mojo-bcrypt``) and must be on ``sys.path``
-    (set via ``PYTHONPATH`` in pixi activation or at runtime by
-    ``main.mojo``).
+def _bytes_of(s: String) -> List[UInt8]:
+    """UTF‑8 bytes of *s*.
+
+    Nova hashes the password as it was supplied; no normalisation is
+    applied, because normalising here would silently change what
+    existing hashes verify against.
     """
-    var s = Python.import_module("sys")
-    if Python.evaluate("lambda s: hasattr(s, '_nova_mbc')")(s):
-        return s._nova_mbc
-    var mbc = Python.import_module("mojo_bcrypt")
-    s._nova_mbc = mbc
-    return mbc
+    var out = List[UInt8]()
+    var p = s.unsafe_ptr()
+    for i in range(s.byte_length()):
+        out.append(p.unsafe_offset(i)[])
+    return out^
+
+
+def _to_hex(data: List[UInt8]) -> String:
+    """Lowercase hex of *data* (two chars per byte)."""
+    var out = String()
+    var hex = String("0123456789abcdef")
+    for b in data:
+        out += String(hex[byte=Int(b >> 4)])
+        out += String(hex[byte=Int(b & 0x0F)])
+    return out
+
+
+def _hex_nibble(c: UInt8) raises -> Int:
+    """Value of one hex digit.
+
+    Raises:
+        Error: If *c* is not a hex digit.
+    """
+    if c >= 48 and c <= 57:
+        return Int(c - 48)
+    if c >= 97 and c <= 102:
+        return Int(c - 87)
+    if c >= 65 and c <= 70:
+        return Int(c - 55)
+    raise Error("nova.security.hash: not a hex digit")
+
+
+def _from_hex(s: String) raises -> List[UInt8]:
+    """Decode a hex string into bytes.
+
+    Raises:
+        Error: If *s* has odd length or contains a non‑hex digit.
+    """
+    var n = s.byte_length()
+    if n % 2 != 0:
+        raise Error("nova.security.hash: hex string has odd length")
+    var out = List[UInt8]()
+    var p = s.unsafe_ptr()
+    var i = 0
+    while i < n:
+        var hi = _hex_nibble(p.unsafe_offset(i)[])
+        var lo = _hex_nibble(p.unsafe_offset(i + 1)[])
+        out.append(UInt8(hi * 16 + lo))
+        i += 2
+    return out^
+
+
+def _split_dollar(s: String) -> List[String]:
+    """Split *s* on ``$`` — the hash format's field separator.
+
+    Returns every field including the empty ones, so
+    ``$nova-bcrypt$50$<salt>$<hash>`` yields
+    ``["", "nova-bcrypt", "50", "<salt>", "<hash>"]``.
+    """
+    var out = List[String]()
+    var p = s.unsafe_ptr()
+    var start = 0
+    var i = 0
+    while i <= s.byte_length():
+        if i == s.byte_length() or p.unsafe_offset(i)[] == 36:
+            out.append(String(s[byte=start:i]))
+            start = i + 1
+        i += 1
+    return out^
+
+
+def _parse_int(s: String) -> Int:
+    """Parse a decimal integer string, returning 0 unless every byte is a digit."""
+    var v = 0
+    var p = s.unsafe_ptr()
+    for i in range(s.byte_length()):
+        var c = p.unsafe_offset(i)[]
+        if c < 48 or c > 57:
+            return 0
+        v = v * 10 + Int(c - 48)
+    return v
+
+
+# ── Legacy bcrypt (Python) ───────────────────────────────────────────
 
 
 def _legacy_bcrypt() raises -> PythonObject:
     """Return the cached ``bcrypt`` Python module (legacy fallback).
 
     Only reached for ``$2b$`` hashes written before the native format — new
-    hashes never touch ``bcrypt`` (see :func:`_mbc`). Missing ``bcrypt``
-    therefore fails on *verify*, with an install hint, instead of being a
-    startup-time requirement nobody asked for.
+    hashes never touch ``bcrypt``.  Missing ``bcrypt`` therefore fails on
+    *verify*, with an install hint, instead of being a startup-time
+    requirement nobody asked for.
     """
     var s = Python.import_module("sys")
     if Python.evaluate("lambda s: hasattr(s, '_nova_bcrypt')")(s):
@@ -78,18 +161,6 @@ def _legacy_bcrypt() raises -> PythonObject:
     )
     s._nova_bcrypt = bcrypt
     return bcrypt
-
-
-def _urandom(n: Int) raises -> PythonObject:
-    """Return ``n`` OS-CSPRNG bytes as a Python ``bytes`` object.
-
-    The bytes themselves are drawn natively from ``/dev/urandom``
-    (:func:`nova.core.rand.random_bytes`); the Python ``bytes`` wrapper
-    exists only because ``mojo_bcrypt.kdf`` is reached through Python
-    interop and consumes ``bytes``.  No entropy passes through Python.
-    """
-    var hex_str = random_hex(n)
-    return Python.evaluate("lambda h: bytes.fromhex(h)")(PythonObject(hex_str))
 
 
 def _compare_digest(a: String, b: String) -> Bool:
@@ -106,45 +177,34 @@ def _compare_digest(a: String, b: String) -> Bool:
 
 
 def hash_password(plaintext: String) raises -> String:
-    """Hash a plaintext password with mojo-bcrypt's native KDF.
+    """Hash a plaintext password with Nova's native bcrypt_pbkdf.
 
     Steps:
     1. Generate 16 random salt bytes via the native OS CSPRNG
        (``/dev/urandom``).
-    2. Derive a 32‑byte key via ``mojo_bcrypt.kdf(password, salt, 32, 50)``.
+    2. Derive a 32‑byte key with :func:`bcrypt_pbkdf` at
+       ``DEFAULT_ROUNDS``.
     3. Encode salt and key as hex; assemble the hash string.
-
-    Falls back to Python ``bcrypt.hashpw`` when mojo-bcrypt is not on
-    ``sys.path``, producing a legacy ``$2b$12$...`` hash.
 
     Args:
         plaintext: The user's password as a plain string.
 
     Returns:
-        The nova‑bcrypt hash string (or legacy bcrypt on fallback).
+        The ``$nova-bcrypt$...`` hash string.
+
+    Raises:
+        Error: If the OS CSPRNG cannot be read.
     """
-    try:
-        var py_pw = PythonObject(plaintext).encode("utf-8")
-        var salt = _urandom(SALT_BYTES)
-        var key = _mbc().kdf(py_pw, salt, KEY_BYTES, DEFAULT_ROUNDS, True)
-
-        var salt_hex = String(salt.hex())
-        var hash_hex = String(key.hex())
-
-        return (
-            "$nova-bcrypt$"
-            + String(DEFAULT_ROUNDS)
-            + "$"
-            + salt_hex
-            + "$"
-            + hash_hex
-        )
-    except:
-        # mojo-bcrypt not available — fall back to Python bcrypt
-        var bcrypt = _legacy_bcrypt()
-        var py_bytes = PythonObject(plaintext).encode("utf-8")
-        var hashed = bcrypt.hashpw(py_bytes, bcrypt.gensalt(rounds=12))
-        return String(hashed.decode("utf-8"))
+    var salt = random_bytes(SALT_BYTES)
+    var key = bcrypt_pbkdf(_bytes_of(plaintext), salt, KEY_BYTES, DEFAULT_ROUNDS)
+    return (
+        "$nova-bcrypt$"
+        + String(DEFAULT_ROUNDS)
+        + "$"
+        + _to_hex(salt)
+        + "$"
+        + _to_hex(key)
+    )
 
 
 def verify_password(plaintext: String, hashed: String) raises -> Bool:
@@ -152,7 +212,7 @@ def verify_password(plaintext: String, hashed: String) raises -> Bool:
 
     Auto‑detects the hash format:
 
-    * ``$nova-bcrypt$...`` — verified via mojo-bcrypt's native KDF.
+    * ``$nova-bcrypt$...`` — verified with the native KDF.
     * ``$2a$...`` / ``$2b$...`` / ``$2y$...`` — legacy fallback via
       Python ``bcrypt.checkpw``.
     * Anything else — returns ``False`` immediately.
@@ -184,35 +244,39 @@ def verify_password(plaintext: String, hashed: String) raises -> Bool:
 def _verify_nova_bcrypt(plaintext: String, hashed: String) raises -> Bool:
     """Parse ``$nova-bcrypt$<rounds>$<salt_hex>$<hash_hex>`` and re‑derive.
 
-    Uses Python ``str.split`` to avoid Mojo ``List[StringSlice]`` type
-    issues (``String.split`` returns a Mojo list, not ``PythonObject``).
+    A malformed field (odd hex, missing separator, nonsense round count)
+    makes the stored hash unverifiable rather than raising — the caller
+    asked "does this password match", not "is this record well formed".
     """
-    var parts = Python.evaluate(
-        "lambda s: s.split('$')"
-    )(hashed)
-    # parts: ["", "nova-bcrypt", "<rounds>", "<salt_hex>", "<hash_hex>"]
-
-    var n = Int(py=Python.int(Python.evaluate("len")(parts)))
-    if n < 5:
+    # The KDF rejects an empty password outright; here that answer is
+    # simply "no".  No stored hash can match it either, because
+    # hash_password would have refused to produce one.
+    if plaintext.byte_length() == 0:
         return False
 
-    var rounds_str = String(parts[2])
-    var salt_hex = String(parts[3])
-    var stored_hash_hex = String(parts[4])
-
-    var py_pw = PythonObject(plaintext).encode("utf-8")
-
-    # Re‑derive
-    var salt = Python.evaluate(
-        "lambda h: bytes.fromhex(h)"
-    )(salt_hex)
+    var parts = _split_dollar(hashed)
+    if len(parts) < 5:
+        return False
+    var rounds_str = parts[2]
+    var salt_hex = parts[3]
+    var stored_hash_hex = parts[4]
+    # Fixed field widths: a different length means a different format.
+    if salt_hex.byte_length() != SALT_BYTES * 2:
+        return False
+    if stored_hash_hex.byte_length() != KEY_BYTES * 2:
+        return False
     var rounds = _parse_int(rounds_str)
     if rounds <= 0:
         return False
 
-    var key = _mbc().kdf(py_pw, salt, KEY_BYTES, rounds, True)
-    var computed_hash_hex = String(key.hex())
-    return _compare_digest(stored_hash_hex, computed_hash_hex)
+    var salt: List[UInt8]
+    try:
+        salt = _from_hex(salt_hex)
+    except e:
+        return False
+
+    var key = bcrypt_pbkdf(_bytes_of(plaintext), salt, KEY_BYTES, rounds)
+    return _compare_digest(stored_hash_hex, _to_hex(key))
 
 
 def _verify_legacy_bcrypt(plaintext: String, hashed: String) raises -> Bool:
@@ -222,11 +286,3 @@ def _verify_legacy_bcrypt(plaintext: String, hashed: String) raises -> Bool:
     var py_hash = PythonObject(hashed).encode("utf-8")
     var ok = bcrypt.checkpw(py_pw, py_hash)
     return Int(py=Python.int(ok)) == 1
-
-
-def _parse_int(s: String) raises -> Int:
-    """Parse a decimal integer string, returning 0 on failure."""
-    try:
-        return Int(py=Python.int(PythonObject(s)))
-    except:
-        return 0

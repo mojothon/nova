@@ -81,9 +81,10 @@ requirements:
     #      会报「缺哪个包 / 它负责什么 / 怎么装」,只有真用到的人才看得到它。
     # run_constraints 的语义 = 消费者自己装时才参与解算,两侧的版本界都保留。
     # 回滚办法:把下面两行搬回 run: 即恢复 0.13.1 的形状,不用动任何源码。
-    # legacy $2b$ 校验用的回退:原生 KDF 来自独立 mojo-bcrypt 仓库(dev 链接
-    # ../mojo-bcrypt,不在分发包内),发布环境走纯 Python bcrypt;新哈希(
-    # $nova-bcrypt$)走原生路径,本来就不需要它。
+    # 只为 legacy $2a$/$2b$/$2y$ 校验保留:那是另一套 KDF,重实现会与库里
+    # 已存的哈希不一致,所以继续委托 Python bcrypt(经 optional_deps 闸门,
+    # 缺了会给出安装提示)。新哈希($nova-bcrypt$)走 src/nova/security/ 下
+    # 的纯 Mojo bcrypt_pbkdf,分发包内自带,与 mojo-bcrypt 仓库无关。
     - bcrypt >= 5.0.0,<6
     # TemplateResponse.jinja2 / jinja2_string 在调用时 import jinja2。
     - jinja2 >= 3.1.6,<4

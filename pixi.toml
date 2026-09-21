@@ -77,9 +77,10 @@ build = "rattler-build build -r src -c https://conda.modular.com/max/ -c https:/
 publish = { cmd = "bash scripts/publish.sh", env = { PREFIX_API_KEY = "$PREFIX_API_KEY" } }
 
 [activation.env]
-# mojo-bcrypt 已迁出为独立仓库(../mojo-bcrypt),此处为本地 dev 链接。
-# 生产/发布环境:mojo-bcrypt 不在分发包内,nova.security.hash 自动回退
-# 到纯 Python bcrypt(pixi.toml dependencies 已含 bcrypt)。
+# mojo-bcrypt 已迁出为独立仓库(../mojo-bcrypt),此处为本地 dev 链接:
+# 仅用于 tests/test_bcrypt_pbkdf.mojo 的活体对照用例(导入不到就自跳过)。
+# nova.security.hash 的新哈希走 src/nova/security/ 下的纯 Mojo bcrypt_pbkdf,
+# 不依赖这个仓库;bcrypt 只为 legacy $2a$/$2b$/$2y$ 校验保留。
 PYTHONPATH = "../mojo-bcrypt"
 
 [dependencies]
