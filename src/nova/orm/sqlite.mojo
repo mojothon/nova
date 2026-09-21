@@ -1,29 +1,29 @@
 # ── SQLiteDriver ────────────────────────────────────────────────────
-# Concrete ``DatabaseDriver`` implementation backed by Python \'s
-# ``sqlite3`` module.
+# Concrete ``DatabaseDriver`` implementation: SQLite over libsqlite3.
 #
-# This can be swapped out for a pure‑Mojo FFI driver (e.g.
-# ``ehsanmok/sqlite``) later — the ``DatabaseDriver`` trait
-# contract ensures zero changes to the rest of the ORM.
+# Delegates to ``SQLiteFFIDriver`` — the same raw-FFI driver the ORM
+# uses by default — so this path no longer opens a Python ``sqlite3``
+# connection. The struct name and the ``connect(url)`` surface are
+# unchanged: it is exported from ``nova.orm`` and pinned by the test
+# suite, so callers keep compiling and working.
 #
 # Connection URL format: ``sqlite:///path/to/db.sqlite``
 
-from std.python import Python, PythonObject
+from std.python import PythonObject
 from nova.orm.driver import DatabaseDriver
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
 struct SQLiteDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
-    """SQLite driver using Python sqlite3 interop."""
+    """SQLite driver — a thin delegation to the libsqlite3 FFI driver."""
 
     var _db_path: String
-    var _conn: PythonObject  # Python sqlite3.Connection
-    var _last_cursor: PythonObject  # cursor from last execute()
+    var _inner: SQLiteFFIDriver
 
-    def __init__(out self, db_path: String, conn: PythonObject):
+    def __init__(out self, db_path: String, inner: SQLiteFFIDriver):
         """Internal constructor — use ``connect()`` instead."""
         self._db_path = db_path
-        self._conn = conn
-        self._last_cursor = PythonObject()
+        self._inner = inner
 
     # ── Connection lifecycle ──────────────────────────────────────
     @staticmethod
@@ -35,115 +35,98 @@ struct SQLiteDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
             sqlite:///abs/path.db    -> /abs/path.db
             sqlite:///rel/path.db    -> ./rel/path.db  (relative)
             sqlite:///:memory:       -> :memory:
+
+        WAL mode and foreign keys are enabled by ``SQLiteFFIDriver``,
+        and there is no implicit transaction management (the driver
+        owns BEGIN/COMMIT/ROLLBACK), matching the old ``isolation_level
+        = None`` behaviour.
         """
-        var db_path = url
-        var prefix = "sqlite:///"
-        if url.startswith(prefix):
-            var path_start = prefix.byte_length()
-            # Build path byte‑by‑byte from StringSlice
-            # (Mojo 1.0b2: direct slicing returns StringSlice, not String)
-            var raw_slice = url[byte=path_start:]
-            db_path = String(raw_slice)
-
-        # Normalise relative paths
-        if not db_path.startswith("/") and db_path != ":memory:":
-            db_path = "./" + db_path
-
-        var sqlite3 = Python.import_module("sqlite3")
-        # isolation_level=None disables Python's implicit transaction
-        # management so the driver has full control over BEGIN/COMMIT/ROLLBACK.
-        var conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
-        # Enable WAL mode for better concurrent read/write
-        _ = conn.execute("PRAGMA journal_mode=WAL")
-        _ = conn.execute("PRAGMA foreign_keys=ON")
-
-        return SQLiteDriver(db_path, conn)
+        var db_path = _db_path_from_url(url)
+        return SQLiteDriver(db_path, SQLiteFFIDriver.connect(url))
 
     def close(mut self):
         """Close the SQLite connection.
 
-        Covenant: idempotent (Python ``sqlite3`` tolerates repeated
-        ``close()``) and never raises.  Ownership: *borrowed/shared* —
-        all copies share the same Python ``sqlite3`` connection.
+        Covenant: idempotent and never raises.  Ownership: *shared* —
+        every copy sees the closed connection, same as before.
         """
-        try:
-            _ = self._conn.close()
-        except:
-            pass
+        self._inner.close()
 
     # ── Execution ─────────────────────────────────────────────────
     def execute(
         mut self, sql: String, params: PythonObject
     ) raises -> PythonObject:
-        """Execute SQL and return the cursor."""
-        var cursor = self._conn.cursor()
+        """Execute SQL and return the cursor.
+
+        A failed statement rolls the connection back before the error
+        propagates, so the caller never gets a dirty connection back —
+        the FFI driver raises without rolling back, so this wrap is
+        what preserves the old behaviour.
+        """
         try:
-            _ = cursor.execute(sql, params)
-            self._last_cursor = cursor
-            return cursor
+            return self._inner.execute(sql, params)
         except e:
-            # Critical fix: roll back immediately on failure to avoid a dirty connection
             try:
-                _ = self._conn.rollback()
+                self._inner.rollback()
             except:
-                pass  # ignore rollback failure silently
-            raise e^   # re-raise so the caller sees the original error
+                pass  # nothing open to roll back
+            raise e^
 
     def executemany(
         mut self, sql: String, seq_of_params: PythonObject
     ) raises -> PythonObject:
         """Execute the same SQL with many parameter sequences.
 
-        Uses ``cursor.executemany()`` — SQL is parsed once,
-        parameters are bound in a tight C loop.
+        SQL is prepared once; the bind/step loop runs in Mojo.
         """
-        var cursor = self._conn.cursor()
-        _ = cursor.executemany(sql, seq_of_params)
-        self._last_cursor = cursor
-        return cursor
+        return self._inner.executemany(sql, seq_of_params)
 
     def fetch_all(
         mut self, sql: String, params: PythonObject
     ) raises -> PythonObject:
         """Execute *sql* and return all rows."""
-        var cursor = self._conn.cursor()
-        _ = cursor.execute(sql, params)
-        return cursor.fetchall()
+        return self._inner.fetch_all(sql, params)
 
     def fetch_one(
         mut self, sql: String, params: PythonObject
     ) raises -> PythonObject:
         """Execute *sql* and return one row (or ``None``)."""
-        var cursor = self._conn.cursor()
-        _ = cursor.execute(sql, params)
-        return cursor.fetchone()
+        return self._inner.fetch_one(sql, params)
 
     # ── Transaction control ───────────────────────────────────────
     def begin(mut self) raises:
         """Explicit BEGIN TRANSACTION."""
-        _ = self._conn.execute("BEGIN")
+        self._inner.begin()
 
     def commit(mut self) raises:
         """Commit the current transaction."""
-        _ = self._conn.commit()
+        self._inner.commit()
 
     def rollback(mut self) raises:
         """Roll back the current transaction."""
-        _ = self._conn.rollback()
+        self._inner.rollback()
 
     # ── Introspection ─────────────────────────────────────────────
     def last_row_id(mut self) raises -> Int:
         """Return the rowid of the last ``INSERT``."""
-        var cursor = self._conn.cursor()
-        _ = cursor.execute("SELECT last_insert_rowid()")
-        var row = cursor.fetchone()
-        return Int(py=row[0])
+        return self._inner.last_row_id()
 
     def row_count(mut self) raises -> Int:
         """Return the number of rows changed by the last operation."""
-        return Int(py=self._last_cursor.rowcount)
+        return self._inner.row_count()
 
     # ── Internal helpers ──────────────────────────────────────────
     def _db_path_ref(self) -> String:
         """Expose the database path for introspection."""
         return self._db_path
+
+
+def _db_path_from_url(url: String) -> String:
+    """``sqlite:///path`` → path, with relative paths normalised."""
+    var db_path = url
+    var prefix = "sqlite:///"
+    if url.startswith(prefix):
+        db_path = String(url[byte=prefix.byte_length():])
+    if not db_path.startswith("/") and db_path != ":memory:":
+        db_path = "./" + db_path
+    return db_path

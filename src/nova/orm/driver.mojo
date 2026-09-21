@@ -16,8 +16,9 @@ trait DatabaseDriver:
 
     Implementations currently expected:
         - ``SQLiteFFIDriver`` (libsqlite3 FFI — the ORM default today)
-        - ``SQLiteDriver`` (Python sqlite3 — kept for the pool, the
-          AsyncEngine sqlite backend and the Agent persistence layer)
+        - ``SQLiteDriver`` (delegates to the FFI driver; kept as a
+          public name — the pool, the AsyncEngine sqlite backend and
+          the Agent persistence layer open their own connections)
         - ``PostgresDriver`` (Python psycopg2 — today)
         - ``MySQLDriver`` (Python mysql.connector — today)
     """
