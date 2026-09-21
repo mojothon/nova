@@ -217,3 +217,109 @@ def write_file_text(path: String, content: String) raises:
             "fsio: short write to '" + path + "' ("
             + String(Int(written)) + "/" + String(n) + " bytes)"
         )
+
+
+# ── Metadata ─────────────────────────────────────────────────────────────────
+
+
+def file_size(path: String) raises -> Int:
+    """Size of *path* in bytes, or ``-1`` when it does not exist.
+
+    Existence is probed by opening for reading, which is also the only
+    thing a rotation decision needs — no ``stat`` FFI surface, and the
+    answer cannot go stale between the check and the rename.
+    """
+    var f = _fopen(path, "rb")
+    if f == 0:
+        return -1
+    _ = external_call["fseek", c_int](f, c_int(0), c_int(2))
+    var size = Int(external_call["ftell", c_int](f))
+    _ = external_call["fclose", c_int](f)
+    return size
+
+
+def file_exists(path: String) raises -> Bool:
+    """True when *path* is a readable file."""
+    return file_size(path) >= 0
+
+
+def rename_file(old_path: String, new_path: String) raises:
+    """``rename(2)`` *old_path* → *new_path* (overwrites the target).
+
+    Raises:
+        Error: If libc reports failure (missing source, cross-device,
+            or a permission problem).
+    """
+    var o = old_path.copy()
+    var n = new_path.copy()
+    var rc = Int(
+        external_call["rename", c_int](
+            o.as_c_string_slice(), n.as_c_string_slice()
+        )
+    )
+    if rc != 0:
+        raise Error(
+            "fsio: cannot rename '" + old_path + "' to '" + new_path + "'"
+        )
+
+
+def remove_file(path: String) raises:
+    """Delete *path*; a missing file is not an error.
+
+    Silent-by-design: callers use this to drop a rotated-away backup
+    whose existence depends on rotation history, and a log sink must
+    never fail a write because a cleanup target was already gone.
+    """
+    var p = path.copy()
+    _ = external_call["remove", c_int](p.as_c_string_slice())
+
+
+# ── Handle-based appending ───────────────────────────────────────────────────
+
+
+def open_append(path: String) raises -> UInt64:
+    """Open *path* for appending (``"ab"``), creating it when absent.
+
+    Returns the ``FILE*`` address; the caller owns it until
+    :func:`close_handle`.
+
+    Raises:
+        Error: If the file cannot be opened.
+    """
+    var f = _fopen(path, "ab")
+    if f == 0:
+        raise Error("fsio: cannot open '" + path + "' for appending")
+    return f
+
+
+def write_handle(fp: UInt64, text: String) raises -> Int:
+    """Append *text* to an open handle; returns the bytes written.
+
+    Raises:
+        Error: On a short write (disk full, ``EPIPE`` …).
+    """
+    var t = text.copy()
+    var n = t.byte_length()
+    if n == 0:
+        return 0
+    var written = Int(
+        external_call["fwrite", c_int](
+            t.as_c_string_slice(), c_int(1), c_int(n), fp
+        )
+    )
+    if written != n:
+        raise Error(
+            "fsio: short write (" + String(written) + "/" + String(n)
+            + " bytes)"
+        )
+    return written
+
+
+def flush_handle(fp: UInt64):
+    """Flush a handle's user-space buffer to the kernel."""
+    _ = external_call["fflush", c_int](fp)
+
+
+def close_handle(fp: UInt64):
+    """Flush and close a handle obtained from :func:`open_append`."""
+    _ = external_call["fclose", c_int](fp)
