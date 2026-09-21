@@ -200,6 +200,42 @@ def test_source_cancel() raises:
     assert_true(not f, "cancelled stream should end")
 
 
+def test_source_str_chunk_utf8() raises:
+    """A ``str`` chunk is read as UTF-8 rather than rejected.
+
+    ``_py_bytes_to_list`` asks for the ``bytes`` buffer first and falls
+    back to ``PyUnicode_AsUTF8AndSize``.  The fallback is what lets
+    non-ASCII text through byte-exact — the old per-byte ``x[i]`` loop
+    could only ever yield single-byte content.
+    """
+    var q = _new_queue(-1)
+    _ = q.put(PythonObject("中文 abc"))
+    var no_thread = Python.evaluate("lambda: None")()
+    var src = BackgroundStreamSource(q, no_thread, "\n")
+    var f = src.next(Cancel.never())
+    if not f:
+        raise Error("a str chunk should still be yielded")
+    var raw = f.value().copy()
+    assert_true(len(raw) == 10, "中文 abc is 10 UTF-8 bytes, not 6 characters")
+    # 中 文 <space> a b c — the exact UTF-8 encoding, byte for byte.
+    var want = List[UInt8](capacity=10)
+    want.append(0xE4)
+    want.append(0xB8)
+    want.append(0xAD)
+    want.append(0xE6)
+    want.append(0x96)
+    want.append(0x87)
+    want.append(0x20)
+    want.append(0x61)
+    want.append(0x62)
+    want.append(0x63)
+    var same = True
+    for i in range(len(want)):
+        if raw[i] != want[i]:
+            same = False
+    assert_true(same, "multibyte text survives as raw UTF-8, not recoded")
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # background_stream_response — response-level
 # ══════════════════════════════════════════════════════════════════════════════
@@ -248,6 +284,69 @@ def test_background_stream_bounded_queue() raises:
         count += 1
         guard += 1
     assert_true(count >= 50, "all 50 frames must drain through a tiny queue")
+
+
+def _put_two_producer(log: PythonObject, th: PythonObject) raises -> PythonObject:
+    """A producer that records how far it got: ``['one', 'two']``.
+
+    It also hands back its own thread, which is what separates the two
+    failure modes on a saturated queue.  A producer that *gave up* is
+    dead; one that is still *blocking* on ``put`` is alive.  Counting
+    markers alone cannot tell them apart — both stop at ``'one'`` — so
+    without the thread this pin would pass even if ``put_timeout_s``
+    were ignored entirely.
+    """
+    return Python.evaluate(
+        "lambda log, th: (lambda put: ("
+        "th.append(__import__('threading').current_thread()),"
+        " put(b'a'), log.append('one'),"
+        " put(b'b'), log.append('two')))"
+    )(log, th)
+
+
+def test_background_stream_put_timeout_completes() raises:
+    """``put_timeout_s`` does not disturb the happy path.
+
+    The producer's ``put`` is a ``functools.partial`` now instead of a
+    compiled Python lambda — this pins that the bound timeout still
+    delivers everything when the queue has room.
+    """
+    var log = Python.evaluate("lambda: []")()
+    var th = Python.evaluate("lambda: []")()
+    var resp = background_stream_response(
+        _put_two_producer(log, th), buffer_size=4, put_timeout_s=0.5,
+    )
+    assert_true(resp.status == 200, "should be 200")
+    _sleep(0.4)
+    var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(log)))
+    assert_true(n == 2, "roomy queue with a timeout: both puts land")
+
+
+def test_background_stream_put_timeout_bounds_block() raises:
+    """A saturated queue raises ``Full`` instead of blocking forever.
+
+    The point of ``put_timeout_s``: a long-lived producer gets to notice
+    a consumer that stopped reading and exit, rather than wedging a
+    thread on ``put`` for the life of the process.
+    """
+    var log = Python.evaluate("lambda: []")()
+    var th = Python.evaluate("lambda: []")()
+    _ = background_stream_response(
+        _put_two_producer(log, th), buffer_size=1, put_timeout_s=0.05,
+    )
+    _sleep(0.6)
+    var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(log)))
+    assert_true(
+        n == 1,
+        "saturated queue with a timeout: the second put raises Full, so "
+        "'two' is never logged",
+    )
+    var alive = Python.evaluate("lambda l: int(l[0].is_alive())")(th)
+    assert_true(
+        Int(py=Python.int(alive)) == 0,
+        "and the producer thread is gone — it gave up instead of blocking "
+        "forever on a consumer that stopped reading",
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -304,9 +403,12 @@ def main() raises:
     tests.append("test_source_keepalive_while_producer_busy")
     tests.append("test_source_eos_no_thread")
     tests.append("test_source_cancel")
+    tests.append("test_source_str_chunk_utf8")
     tests.append("test_background_stream_headers")
     tests.append("test_background_stream_ndjson_type")
     tests.append("test_background_stream_bounded_queue")
+    tests.append("test_background_stream_put_timeout_completes")
+    tests.append("test_background_stream_put_timeout_bounds_block")
     tests.append("test_streaming_from_ndjson")
     tests.append("test_streaming_from_iterable_headers")
     tests.append("test_streaming_from_background_headers")
@@ -329,12 +431,18 @@ def main() raises:
                 test_source_eos_no_thread()
             if name == "test_source_cancel":
                 test_source_cancel()
+            if name == "test_source_str_chunk_utf8":
+                test_source_str_chunk_utf8()
             if name == "test_background_stream_headers":
                 test_background_stream_headers()
             if name == "test_background_stream_ndjson_type":
                 test_background_stream_ndjson_type()
             if name == "test_background_stream_bounded_queue":
                 test_background_stream_bounded_queue()
+            if name == "test_background_stream_put_timeout_completes":
+                test_background_stream_put_timeout_completes()
+            if name == "test_background_stream_put_timeout_bounds_block":
+                test_background_stream_put_timeout_bounds_block()
             if name == "test_streaming_from_ndjson":
                 test_streaming_from_ndjson()
             if name == "test_streaming_from_iterable_headers":
