@@ -45,6 +45,7 @@ from std.python import Python, PythonObject
 
 from nova.tasks.types import TaskMessage
 from nova.tasks.redis_client import RedisClient
+from nova.core.datetime import now_utc_isoformat, iso_diff_ms
 
 
 # ── Status constants ───────────────────────────────────────────────────────
@@ -122,17 +123,14 @@ struct TaskHistory(Movable):
 
     var _client: RedisClient
     var _json: PythonObject
-    var _datetime: PythonObject
 
     def __init__(out self) raises:
         self._client = RedisClient()
         self._json = Python.evaluate("lambda: None")()
-        self._datetime = Python.evaluate("lambda: None")()
 
     def __init__(out self, *, deinit move: Self):
         self._client = move._client^
         self._json = move._json
-        self._datetime = move._datetime
 
     @staticmethod
     def connect(host: String = "127.0.0.1", port: Int = 6379) raises -> Self:
@@ -140,7 +138,6 @@ struct TaskHistory(Movable):
         var h = Self()
         h._client = RedisClient.connect(host, port)
         h._json = Python.import_module("json")
-        h._datetime = Python.import_module("datetime")
         return h^
 
     def close(mut self):
@@ -169,8 +166,7 @@ struct TaskHistory(Movable):
     # ── serialization ───────────────────────────────────────────────────
 
     def _now_iso(self) raises -> String:
-        var now = self._datetime.datetime.now(self._datetime.timezone.utc)
-        return String(now.isoformat())
+        return now_utc_isoformat()
 
     def _build_record(
         self,
@@ -223,15 +219,7 @@ struct TaskHistory(Movable):
         )
 
     def _compute_duration(self, started_at: String, finished_at: String) raises -> Int:
-        var started = self._datetime.datetime.fromisoformat(
-            PythonObject(started_at)
-        )
-        var finished = self._datetime.datetime.fromisoformat(
-            PythonObject(finished_at)
-        )
-        var delta = finished - started
-        var ms = delta.total_seconds() * 1000.0
-        return Int(py=ms)
+        return iso_diff_ms(started_at, finished_at)
 
     # ── write ───────────────────────────────────────────────────────────
 

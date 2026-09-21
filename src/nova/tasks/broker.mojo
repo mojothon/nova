@@ -33,6 +33,7 @@ from nova.tasks.types import TaskMessage
 from nova.tasks.redis_client import RedisClient
 from nova.tasks.history import TaskHistory
 from nova.core.uuid import uuid_v4
+from nova.core.datetime import now_utc_isoformat
 
 
 # ── Broker ────────────────────────────────────────────────────────────────
@@ -47,17 +48,14 @@ struct TaskBroker(Movable):
 
     var _client: RedisClient
     var _json: PythonObject
-    var _datetime: PythonObject
 
     def __init__(out self) raises:
         self._client = RedisClient()
         self._json = Python.evaluate("lambda: None")()
-        self._datetime = Python.evaluate("lambda: None")()
 
     def __init__(out self, *, deinit move: Self):
         self._client = move._client^
         self._json = move._json
-        self._datetime = move._datetime
 
     @staticmethod
     def connect(host: String = "127.0.0.1", port: Int = 6379) raises -> Self:
@@ -65,7 +63,6 @@ struct TaskBroker(Movable):
         var b = Self()
         b._client = RedisClient.connect(host, port)
         b._json = Python.import_module("json")
-        b._datetime = Python.import_module("datetime")
         return b^
 
     def close(mut self):
@@ -89,8 +86,7 @@ struct TaskBroker(Movable):
         return queue + ":dlq"
 
     def _now_iso(self) raises -> String:
-        var now = self._datetime.datetime.now(self._datetime.timezone.utc)
-        return String(now.isoformat())
+        return now_utc_isoformat()
 
     def _envelope_to_text(self, env: PythonObject) raises -> String:
         return String(self._json.dumps(env))

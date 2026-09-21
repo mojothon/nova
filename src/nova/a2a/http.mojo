@@ -20,6 +20,7 @@ from json.prelude import dumps, loads
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.core.uuid import uuid_v4_hex
+from nova.core.datetime import now_local_isoformat_naive
 from nova.http.responses import Response
 from nova.http.responses import json as _json_response
 from nova.http.responses import text as _text_response
@@ -55,10 +56,8 @@ def _a2a_dumps(obj: PythonObject) raises -> String:
 
 
 def _a2a_now() raises -> PythonObject:
-    """Current UTC-aware ISO timestamp as a Python str."""
-    return Python.evaluate(
-        "lambda: __import__('datetime').datetime.now().isoformat()"
-    )()
+    """Current naive local ISO timestamp as a Python str."""
+    return PythonObject(now_local_isoformat_naive())
 
 
 def _a2a_has_key(obj: Value, key: String) raises -> Bool:

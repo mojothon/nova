@@ -65,6 +65,15 @@
 
 ### Changed
 
+- **新增 `nova.core.datetime`，任务时间戳脱离 Python `datetime` 模块**：`now_utc_isoformat()`（与
+  `datetime.now(timezone.utc).isoformat()` 逐字节同形——微秒 6 位、整秒省略小数、`+00:00` 后缀，
+  活体与 CPython 同机对齐）、`now_local_isoformat_naive()`（A2A 用的 naive 本地时间，走 `localtime_r`）、
+  `iso_diff_ms()`（替代 `fromisoformat` 相减，civil↔days 用 Howard Hinnant 恒等式，与
+  `nova.core.clock`/flare 共用同一日历实现）。迁移面：`TaskBroker`/`TaskHistory` 摘除 `_datetime` 字段，
+  `_compute_duration` 纯 Mojo 化；A2A `_a2a_now` 同形替换。Mojo 侧 `import_module("datetime")` 清零。
+  `test_redis_broker` / `test_redis_history` / `test_a2a_http` 全绿。
+
+
 - **新增 `nova.core.uuid`（RFC 4122 v4），任务/A2A 标识脱离 Python `uuid` 模块**：`uuid_v4()`（36 字符
   带连字符小写，形状与 `str(uuid.uuid4())` 一致）与 `uuid_v4_hex()`（32 位 hex，对应 `uuid4().hex`），
   随机源直读 `/dev/urandom`（不走 fsio 的 fseek/ftell 定尺寸——对字符设备无意义），version/variant 位按
