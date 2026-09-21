@@ -64,7 +64,7 @@ struct TaskScheduler(Movable):
     var _running: PythonObject   # threading.Event
     var _executor: PythonObject  # concurrent.futures.ThreadPoolExecutor
     var _thread: PythonObject    # scheduler loop thread (None until start)
-    var _next_id: PythonObject   # Python int job-id counter
+    var _next_id: Int            # Mojo job-id counter (was a Python int)
     var _loop_fn: PythonObject   # injected scheduler-loop callable
     var _next_cron_fn: PythonObject  # injected cron next-time callable
     var _tick: Float64           # scheduler loop period (seconds)
@@ -158,7 +158,7 @@ struct TaskScheduler(Movable):
         self._jobs = Python.evaluate("lambda: {}")()
         self._lock = _threading.Lock()
         self._running = _threading.Event()
-        self._next_id = Python.evaluate("lambda: 0")()
+        self._next_id = 0
         self._executor = _cf.ThreadPoolExecutor(max_workers=max_workers)
         self._thread = Python.evaluate("lambda: None")()
         self._tick = Float64(tick_ms) / 1000.0
@@ -181,8 +181,8 @@ struct TaskScheduler(Movable):
         var next_t = PythonObject(now + Float64(interval_ms) / 1000.0)
         _py_setitem(job, PythonObject("next"), next_t)
 
-        var jid = Int(py=self._next_id)
-        self._next_id = Python.evaluate("lambda i: i + 1")(self._next_id)
+        var jid = self._next_id
+        self._next_id = jid + 1
         _py_setitem(self._jobs, PythonObject(jid), job)
         return jid
 
@@ -203,8 +203,8 @@ struct TaskScheduler(Movable):
         _py_setitem(job, PythonObject("cron"), PythonObject(expr))
         _py_setitem(job, PythonObject("next"), next_t)
 
-        var jid = Int(py=self._next_id)
-        self._next_id = Python.evaluate("lambda i: i + 1")(self._next_id)
+        var jid = self._next_id
+        self._next_id = jid + 1
         _py_setitem(self._jobs, PythonObject(jid), job)
         return jid
 
