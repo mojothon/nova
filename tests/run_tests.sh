@@ -2264,6 +2264,17 @@ echo "--- 105. Optional Python deps (missing → instruction, not traceback) ---
 unit_run test_optional_deps.mojo "optional dependency gate: names itself + install hint, present module stays usable" /tmp/nova_optional_deps.log
 
 # ---------------------------------------------------------------------------
+# 106. Native bcrypt_pbkdf — SHA-512 + EksBlowfish in pure Mojo, replacing the
+#      mojo_bcrypt shim (and with it the Python bcrypt dependency) for new
+#      hashes.  Goldens are frozen outputs of the shim; the live comparison
+#      against it self-skips when the standalone repo is not on sys.path.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 106. Native bcrypt_pbkdf (pure Mojo: SHA-512 + EksBlowfish) ---"
+unit_run test_bcrypt_pbkdf.mojo "bcrypt_pbkdf vs hashlib + frozen mojo_bcrypt goldens, hash/verify round-trip" /tmp/nova_bcrypt_pbkdf.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
