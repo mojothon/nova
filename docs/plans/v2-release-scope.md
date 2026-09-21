@@ -45,6 +45,8 @@
 | 现用 Python | Mojo 替代 | 调用点 |
 |---|---|---|
 | `json` 模块 | `json.prelude` 的 `Value/loads/dumps` | a2a/types、tasks/broker 等 17 处 import |
+
+> **json 行的甄别结论（2026-09-21 落实当日复核）**：17 处 `import_module("json")` 逐一核对后，**1.x 侧无可换点**——全部满足以下两类之一：①数据源头是 Python dict（broker envelope、A2A task、agent 消息、cache entry、trace spans、MCP result），散点换 dumps 会引入跨界往返（实测慢 23%），须等 V2-13/14 连根换；②1.0 兼容物化（`jwt_verify` 返回 Python dict 是冻结面，内部已是 `Value`，最后一步 `loads(dumps(claims))` 纯为形状承诺服务）。第一层其余六项（time/文件IO/uuid/datetime/PKCE/fnmatch+re）当日已完成并逐项提交。
 | `time` | `nova.core.clock.monotonic_ms` / flare `_libc_time`（已存在） | scheduler 等 5 处 |
 | `uuid` | 读 `/dev/urandom` 自实现 RFC 4122 v4，约几十行 | tasks/broker、a2a/http |
 | `datetime` | libc `strftime`/`gmtime` 封装 | tasks/history、tasks/broker |
