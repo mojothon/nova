@@ -87,6 +87,49 @@ def redirect(url: String, status: Int = 302) raises -> Response:
     return resp^
 
 
+def allow_header(methods: List[String]) raises -> String:
+    """Join *methods* into the value of an ``Allow`` header.
+
+    ``["GET", "POST"]`` ⇒ ``"GET, POST"``.  RFC 9110 asks for a comma
+    separated list; the whitespace after the comma is conventional and
+    what every client prints back verbatim, so it is included here rather
+    than left to each caller.
+    """
+    var out = String("")
+    for i in range(len(methods)):
+        if i > 0:
+            out += ", "
+        out += String(methods[i])
+    return out^
+
+
+def method_not_allowed(allow: String, detail: String = "") raises -> Response:
+    """Build a 405 response carrying the mandatory ``Allow`` header.
+
+    RFC 9110 §15.5.6 requires ``Allow`` on every 405: a client that only
+    learns "not allowed" has to guess its way out, whereas the header
+    tells it exactly which methods would have been accepted.  *allow* is
+    the already-joined value (see :func:`allow_header`).
+
+    Args:
+        allow: ``Allow`` header value, e.g. ``"GET, POST"``.
+        detail: Optional one-line human detail appended to the body.
+
+    Returns:
+        A ``Response`` with status 405 and both headers set.
+    """
+    var msg = String("Method Not Allowed")
+    if detail != "":
+        msg += ": " + detail
+    var resp = Response(status=405, reason="Method Not Allowed")
+    resp.body = _string_to_bytes(msg)
+    resp.headers.set("Content-Type", "text/plain; charset=utf-8")
+    resp.headers.set("Content-Length", String(msg.byte_length()))
+    resp.headers.set("Server", "Nova/0.1 (Mojo)")
+    resp.headers.set("Allow", allow)
+    return resp^
+
+
 def set_cookie(mut resp: Response, cookie: Cookie) raises:
     """Set a ``Set-Cookie`` header on the response.
 

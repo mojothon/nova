@@ -8,7 +8,7 @@ facade (:mod:`nova.app`) can share it without a circular import.
 """
 
 from flare.http import Request, Response, Handler
-from nova.http import OffloadHandler
+from nova.http import OffloadHandler, allow_header
 
 from std.collections import Optional, List, Dict
 from std.memory import ArcPointer
@@ -26,6 +26,21 @@ from nova.http.static import StaticFiles
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
+
+
+comptime MISS_ALLOW_STATE_KEY = "nova.method-not-allowed"
+"""Request-state slot carrying the ``Allow`` value for a mis-routed request.
+
+Written by ``NovaAppHandler.serve`` when a request matched no route but the
+path itself *is* registered under other verbs, and read back by
+:func:`_not_found_terminal`. It travels in ``NovaRequest.state`` rather
+than as an argument because a pipeline core is stored as a plain
+``def(NovaRequest) -> Response`` and cannot carry anything else.
+
+Given the name it will be *seen* by middleware — deliberately, since that
+is the point of a state bag — and never leaves the process: nothing here
+copies the bag into a response.
+"""
 
 
 def _path_only(url: String) -> String:
@@ -230,6 +245,16 @@ struct NovaAppHandler(OffloadHandler, Movable):
         var params = Dict[String, String]()
         var handler_idx_opt = self.router.match(req, params)
 
+        # 1b. On a miss: is the *path* known under some other verb?  Settled
+        #     here — before the middlewares run, since it depends only on the
+        #     routing table, and only ever paid by requests that matched
+        #     nothing. Empty ⇒ genuinely unknown path ⇒ 404 as before.
+        var miss_allow = String("")
+        if not handler_idx_opt:
+            var allowed = self.router.allowed_methods(req)
+            if len(allowed) > 0:
+                miss_allow = allow_header(allowed^)
+
         # 2. Clone middleware list for request-local state.
         var mw_clone = List[MiddlewareHandler]()
         for i in range(len(self.middlewares)):
@@ -271,19 +296,28 @@ struct NovaAppHandler(OffloadHandler, Movable):
 
         # No route matched — still run through middlewares (e.g. CORS).
         if len(mw_clone) == 0:
-            # No middlewares — return 404 directly.
+            # No middlewares — answer directly. 405 rather than 404 when the
+            # path exists under other verbs; it goes through the same error
+            # dispatch as every other status, so a registered 405 handler
+            # sees it, and Allow is added to whatever that produced.
+            if miss_allow != "":
+                var denied = self._dispatch_error(
+                    method, url, 405, method + " " + url
+                    + " -> allowed: " + miss_allow,
+                )
+                denied.headers.set("Allow", miss_allow)
+                return self._apply_after_hooks(denied^, 0)
             var error_resp = self._dispatch_error(
                 method, url, 404, "Route not found",
             )
             return self._apply_after_hooks(error_resp^, 0)
 
-        # With middlewares: build pipeline with 404 terminal handler.
-        # Use a thin wrapper that constructs Response without calling
-        # any ``raises`` functions (Response.__init__ is ``raises``
-        # but only due to its defaults; the actual path we take does
-        # not throw).
+        # With middlewares: build pipeline with the miss terminal, which
+        # decides 404 vs 405 from what we left in the request state above.
         var pipeline = Pipeline(mw_clone^, _not_found_terminal)
         var nova_req = NovaRequest(req, params^, self.trusted_proxies)
+        if miss_allow != "":
+            nova_req.state[String(MISS_ALLOW_STATE_KEY)] = miss_allow
         try:
             var resp = pipeline.next(nova_req^)
             return self._apply_after_hooks(resp^, 0)
@@ -417,8 +451,24 @@ struct NovaAppHandler(OffloadHandler, Movable):
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _not_found_terminal(req: NovaRequest) raises -> Response:
-    """Return a bare 404 — middlewares (CORS etc.) may have already
-    side-effected the pipeline before we hit the terminal handler."""
+    """Terminal for a request that matched no route: bare 404, or 405 + Allow.
+
+    Middlewares (CORS etc.) may have already side-effected the pipeline by
+    the time we are called, so whatever we return still belongs to the
+    response chain — that is also why the decision cannot be made behind
+    their backs by returning early in ``serve``.
+
+    Which status applies is settled before the chain runs and handed over
+    in ``req.state`` under :data:`MISS_ALLOW_STATE_KEY`: a pipeline core
+    is a plain function of the request and takes no arguments of its own,
+    and the request's state bag is precisely the channel for this kind of
+    dispatcher-to-core handoff. No key ⇒ the path itself is unknown ⇒ 404.
+    """
+    var allow_opt = req.state.find(String(MISS_ALLOW_STATE_KEY))
+    if allow_opt:
+        var denied = Response(status=405, reason="Method Not Allowed")
+        denied.headers.set("Allow", String(allow_opt.value()))
+        return denied^
     var r = Response(status=404, reason="Not Found")
     return r^
 

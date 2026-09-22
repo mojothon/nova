@@ -70,6 +70,8 @@ from nova.http.responses import (
     html,
     text,
     redirect,
+    allow_header,
+    method_not_allowed,
     set_cookie,
     json_response,
     json_response_list,

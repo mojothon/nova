@@ -21,7 +21,7 @@ therefore must stay on the normal pipeline).  Everything not registered
 as raw is served exactly as before.
 """
 
-from std.collections import Dict, Optional
+from std.collections import Dict, List, Optional
 
 from nova.core.backpressure import ConcurrencyGate
 from nova.http import Request, Response
@@ -117,6 +117,36 @@ struct RawRouter(Movable):
     ) raises -> Optional[RawRouteHandler]:
         """Return the handler registered for ``METHOD /path``, if any."""
         return self.routes.find(_raw_key(method, path))
+
+    def methods_for(self, path: String) raises -> List[String]:
+        """Every method registered on *path*, regardless of Dict order.
+
+        The inverse of ``lookup``: instead of one probe keyed by method +
+        path, we scan the keys once and keep the ones whose path half
+        matches. That costs a scan where ``lookup`` costs a probe, which
+        is accepted because this only runs while answering a request that
+        already matched no route — never on a served request's way in.
+
+        Returns an empty list when *path* is unknown to this lane. The order
+        follows the Dict rather than registration order, so anything printed
+        into an ``Allow`` header sorts it first (the router does).
+        """
+        var target = path
+        var q = target.find("?")
+        if q >= 0:
+            # 先落到临时量再赋回去：切片借用 target，同表达式里又给 target 赋值
+            # 会让编译器怀疑两者叠名。
+            var stripped = String(target[byte=0:q])
+            target = stripped
+        var out = List[String]()
+        for key in self.routes.keys():
+            var k = String(key)
+            var sp = k.find(" ")
+            if sp < 0:
+                continue
+            if String(k[byte=sp + 1:k.byte_length()]) == target:
+                out.append(String(k[byte=0:sp]))
+        return out^
 
     def has_offload(self) -> Bool:
         """``True`` when at least one raw route wants the worker pool."""
