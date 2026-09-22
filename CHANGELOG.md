@@ -73,9 +73,35 @@
   `test_background_tasks` 10/10。
 
 
-- **Agent 共享状态:``sys`` 上的两个 Python dict → Mojo 单元**（新增 `nova/agent/state_cell.mojo`,\n  照 `nova.observability.registry` 的 metrics 先例:`unsafe_alloc` 堆单元 + 地址挂 `sys._nova_agent_cell`,\n  单元永不释放,``_agent_store()``/``_approval_store()`` 统一为 `agent_cell()` 返回指针,\n  ``_get_str/_get_int/_set`` 调用形态不变)。搬进 Mojo:配置读写、审批表(`ApprovalEntry`)、SSE 帧历史与\n  订阅者列表。**审批门也脱了 Python**:engine 每工具调用一次的那个捕获 store 的 lambda 换成\n  `ApprovalGate`(持单元指针 + 一次 Mojo 扫描)。`Agent.approval` 的 `PythonObject` 字段**保留未动**\n  (它是 nova 顶层导出的冻结面,用户可赋自己的闭包)——HITL 安装时改启用新增的 `approval_gate`,\n  未启用时 engine 仍走原 Python 回调。`test_agent` 20/20 保留了「自定义闭包」用例。\n- **仍留在 Python 的两处(刻意)**:pipeline 的 `steps`/`runs`/`worker` —— worker 跑在\n  ``ThreadPoolExecutor`` 里、够不到 Mojo 单元(它改为接收 runs 的引用,不再读 `sys._nova_agent`);\n  SSE 订阅者的 `queue` —— 由 reactor 消费。两者现在由单元**持有**,不再是 `sys` 上的散装 dict。\n  测试探针随实现更新(`test_agent_hitl`/`test_agent_persist`/`test_agent_http`/`test_agent_pipeline_http`);\n  `test_agent_persist` 的重启恢复仍走 SQLite 惰性恢复(先 get 触发回退再判存在)。全量 118/0。\n\n
-- **``SQLiteDriver``（nova.orm 公共导出）改为委托 libsqlite3 FFI 驱动**：名字与 ``connect(url)``\n  调用面不变（测试面已钉 ``Engine(SQLiteDriver.connect(...))``），内部不再开 Python ``sqlite3`` 连接，\n  WAL/外键与「无隐式事务管理」语义由 FFI 驱动提供。保住了旧实现那条刻意的修复——语句失败时先\n  rollback 再抛错（FFI 驱动本身失败不回滚），避免把脏连接交回调用方。``test_orm``/``test_di``/\n  ``test_devtools``/``test_migration_v2``/``test_rel_mig``/``test_package_facade`` 全绿。\n\n
-- **`orm/sqlite_ffi` 内残留的 `ctypes.string_at` 清零**：错误消息改从 C 指针裸读\n  （`String(unsafe_from_utf8=Span(...))`），省掉 `string_at` + `.decode("utf-8")` 两次 Python 往返；\n  与 Python `sqlite3` 的错误文案逐字节一致（含 UTF-8 表名不乱码，活体验证三种错误）。同时删除已被\n  `_read_rows_capi` 取代、无调用点的 `_read_row` 死路径（它是行读取里唯一用 `string_at` 的地方）。\n  `_check_rc` 随之不再需要 `_PyHelpers` 参数。`test_sqlite_ffi` 全绿。\n\n
+- **Agent 共享状态:``sys`` 上的两个 Python dict → Mojo 单元**（新增 `nova/agent/state_cell.mojo`,
+  照 `nova.observability.registry` 的 metrics 先例:`unsafe_alloc` 堆单元 + 地址挂 `sys._nova_agent_cell`,
+  单元永不释放,``_agent_store()``/``_approval_store()`` 统一为 `agent_cell()` 返回指针,
+  ``_get_str/_get_int/_set`` 调用形态不变)。搬进 Mojo:配置读写、审批表(`ApprovalEntry`)、SSE 帧历史与
+  订阅者列表。**审批门也脱了 Python**:engine 每工具调用一次的那个捕获 store 的 lambda 换成
+  `ApprovalGate`(持单元指针 + 一次 Mojo 扫描)。`Agent.approval` 的 `PythonObject` 字段**保留未动**
+  (它是 nova 顶层导出的冻结面,用户可赋自己的闭包)——HITL 安装时改启用新增的 `approval_gate`,
+  未启用时 engine 仍走原 Python 回调。`test_agent` 20/20 保留了「自定义闭包」用例。
+- **仍留在 Python 的两处(刻意)**:pipeline 的 `steps`/`runs`/`worker` —— worker 跑在
+  ``ThreadPoolExecutor`` 里、够不到 Mojo 单元(它改为接收 runs 的引用,不再读 `sys._nova_agent`);
+  SSE 订阅者的 `queue` —— 由 reactor 消费。两者现在由单元**持有**,不再是 `sys` 上的散装 dict。
+  测试探针随实现更新(`test_agent_hitl`/`test_agent_persist`/`test_agent_http`/`test_agent_pipeline_http`);
+  `test_agent_persist` 的重启恢复仍走 SQLite 惰性恢复(先 get 触发回退再判存在)。全量 118/0。
+
+
+- **``SQLiteDriver``（nova.orm 公共导出）改为委托 libsqlite3 FFI 驱动**：名字与 ``connect(url)``
+  调用面不变（测试面已钉 ``Engine(SQLiteDriver.connect(...))``），内部不再开 Python ``sqlite3`` 连接，
+  WAL/外键与「无隐式事务管理」语义由 FFI 驱动提供。保住了旧实现那条刻意的修复——语句失败时先
+  rollback 再抛错（FFI 驱动本身失败不回滚），避免把脏连接交回调用方。``test_orm``/``test_di``/
+  ``test_devtools``/``test_migration_v2``/``test_rel_mig``/``test_package_facade`` 全绿。
+
+
+- **`orm/sqlite_ffi` 内残留的 `ctypes.string_at` 清零**：错误消息改从 C 指针裸读
+  （`String(unsafe_from_utf8=Span(...))`），省掉 `string_at` + `.decode("utf-8")` 两次 Python 往返；
+  与 Python `sqlite3` 的错误文案逐字节一致（含 UTF-8 表名不乱码，活体验证三种错误）。同时删除已被
+  `_read_rows_capi` 取代、无调用点的 `_read_row` 死路径（它是行读取里唯一用 `string_at` 的地方）。
+  `_check_rc` 随之不再需要 `_PyHelpers` 参数。`test_sqlite_ffi` 全绿。
+
+
 - **事件订阅 glob 与脚手架驼峰转换脱离 Python**：``EventBus`` 的 ``_glob_match`` 改为手写贪心回溯
   glob（``*``/``?``，19 例与 ``fnmatch`` 逐例一致；``fnmatch`` 的 ``[seq]`` 区间无使用场景，不支持并在
   docstring 标注）；``scaffold`` 的 ``_to_snake`` 改为字节级驼峰转换，与 ``re.sub(r"(?<!^)(?=[A-Z])", …)``
