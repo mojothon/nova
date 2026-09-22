@@ -136,6 +136,11 @@ struct Router(Movable, Handler):
     """Per-route admission caps keyed by ``handler_idx`` (backpressure)."""
     var named: Dict[String, String]
     """Route name → URI template, for :meth:`url_for`."""
+    var pure: Dict[Int, Bool]
+    """Handler indices that promised a Python-free lane — see
+    :meth:`add_route`.  The key is the ``handler_idx``, so the promise
+    follows the route through the trie instead of a second copy of the
+    path."""
     var raw: RawRouter
     """Raw (pure-Mojo) route lane — see :mod:`nova.routing.raw`."""
 
@@ -144,6 +149,7 @@ struct Router(Movable, Handler):
         self.handlers = List[RouteHandler]()
         self.limits = Dict[Int, ConcurrencyGate]()
         self.named = Dict[String, String]()
+        self.pure = Dict[Int, Bool]()
         self.raw = RawRouter()
         # Index 0 is always the virtual root node (Root)
         self.nodes.append(RouteNode("ROOT"))
@@ -174,6 +180,7 @@ struct Router(Movable, Handler):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Insert a route into the segment trie.
 
@@ -195,6 +202,12 @@ struct Router(Movable, Handler):
                 twice is an error rather than a silent overwrite,
                 because the first route would become unreachable by name
                 with nothing pointing that out.
+            python_free: The author's promise that this route — its
+                handler, and every hook/middleware the request crosses
+                on the way to it — never reaches CPython. Nova cannot
+                prove that about an arbitrary closure, so it has to be
+                declared; see
+                :meth:`~nova.http.app_handler.NovaAppHandler.python_free`.
         """
         if name.byte_length() > 0:
             if self.named.find(name):
@@ -239,6 +252,36 @@ struct Router(Movable, Handler):
         self.nodes[curr_idx].handler_idx = h_idx
         if max_concurrent > 0:
             self.limits[h_idx] = ConcurrencyGate(max_concurrent)
+        if python_free:
+            self.pure[h_idx] = True
+
+    def undeclared_routes(self) -> Int:
+        """How many ordinary routes made no Python-free promise.
+
+        Zero means every ordinary route in this app declared itself
+        pure — which is what lets
+        :meth:`~nova.http.app_handler.NovaAppHandler.serves_python`
+        answer ``False`` for an app that is not made of raw routes.
+        """
+        return len(self.handlers) - len(self.pure)
+
+    def declares_pure(self, method: String, path: String) raises -> Bool:
+        """Whether the route that *method* + *path* matches promised a
+        Python-free lane.
+
+        ``path`` must already be stripped of its query string.  The
+        catch-all (``*``) is the fallback, exactly as in
+        :meth:`match`: a concrete method beats it when both are
+        registered.
+        """
+        var params = Dict[String, String]()
+        var hit = self._walk_from(method, path, params)
+        if not hit:
+            params = Dict[String, String]()
+            hit = self._walk_from(String(ANY_METHOD), path, params)
+        if not hit:
+            return False
+        return self.pure.find(hit.value()) is not None
 
     def add_raw(
         mut self,

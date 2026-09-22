@@ -162,6 +162,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a GET route.
 
@@ -172,10 +173,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "GET", path, handler, max_concurrent=max_concurrent, name=name
+            "GET",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -185,6 +196,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a POST route.
 
@@ -195,10 +207,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "POST", path, handler, max_concurrent=max_concurrent, name=name
+            "POST",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -208,6 +230,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a PUT route.
 
@@ -218,10 +241,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "PUT", path, handler, max_concurrent=max_concurrent, name=name
+            "PUT",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -231,6 +264,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a DELETE route.
 
@@ -241,10 +275,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "DELETE", path, handler, max_concurrent=max_concurrent, name=name
+            "DELETE",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -254,6 +298,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a PATCH route.
 
@@ -264,10 +309,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "PATCH", path, handler, max_concurrent=max_concurrent, name=name
+            "PATCH",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -277,6 +332,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a OPTIONS route.
 
@@ -287,10 +343,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "OPTIONS", path, handler, max_concurrent=max_concurrent, name=name
+            "OPTIONS",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -300,6 +366,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a HEAD route.
 
@@ -310,10 +377,20 @@ struct Nova(Movable):
             name: Optional name for :meth:`url_for` — the route
                 can then be built back into a URL instead of
                 being spelled out at every call site.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`). Nova cannot prove that
+                about an arbitrary handler, so it has to be declared;
+                the payoff is that the request can be served without
+                holding the GIL.
         """
         var router = self.router.take()
         router.add_route(
-            "HEAD", path, handler, max_concurrent=max_concurrent, name=name
+            "HEAD",
+            path,
+            handler,
+            max_concurrent=max_concurrent,
+            name=name,
+            python_free=python_free,
         )
         self.router = Optional(router^)
 
@@ -323,6 +400,7 @@ struct Nova(Movable):
         handler: def(NovaRequest) raises thin -> Response,
         max_concurrent: Int = 0,
         name: String = "",
+        python_free: Bool = False,
     ) raises:
         """Register a catch-all route — **every** method, not just the
         seven with a helper.

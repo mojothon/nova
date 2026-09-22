@@ -11,7 +11,11 @@ down both directions of that caution:
 - an app made only of raw routes is Python-free, its 404 path included;
 - anything else rolls back to "Python-bound" — except the requests that
   land on a raw route, which bypass ``NovaRequest``, middleware, DI and
-  hooks entirely and so are pure whatever else the app registered.
+  hooks entirely and so are pure whatever else the app registered;
+- and except an ordinary route that *declared* itself pure
+  (``app.get(..., python_free=True)``): Nova cannot prove anything about
+  an arbitrary closure, so the promise has to come from the author, and
+  it is void the moment a hook or middleware stands in the way.
 
 The last case is the tripwire tying the predicate back to reality: what
 ``python_free`` calls pure must be exactly what ``serve`` dispatches to
@@ -235,6 +239,84 @@ def case_asking_for_the_docs_costs_python_again() raises:
     )
 
 
+def case_a_declared_route_is_python_free() raises:
+    """Purity can be declared: ``app.get(..., python_free=True)``.
+
+    Nova cannot look inside a closure, so an ordinary route counts as
+    Python-bound by default — the only way to know what it does is to
+    ask whoever wrote it. Declaring it is that answer, and it is the
+    same kind of contract a raw route already rides on.
+    """
+    var app = Nova()
+    app.get("/ping", _nova, python_free=True)
+    var handler = app.build_handler()
+
+    check(
+        not handler.serves_python(),
+        "every ordinary route declared itself pure, so the app is not "
+        "Python-bound",
+    )
+    check(
+        handler.python_free("GET", "/ping"),
+        "and that route is served without holding the GIL",
+    )
+    check(
+        handler.python_free("GET", "/missing"),
+        "its 404 included — nothing in the app bound Python",
+    )
+    check(
+        _body_string(handler.serve(Request("GET", "/ping", List[UInt8]())))
+        == "nova",
+        "and the answer still points at the lane that served it",
+    )
+
+
+def case_one_undeclared_route_keeps_the_app_bound() raises:
+    """The promise is per route: one silent route is enough to lose it.
+
+    ``serves_python()`` is the app-level answer, so a single route that
+    made no promise puts the app back on the Python-bound side — while
+    the route that did promise keeps its own answer.
+    """
+    var app = Nova()
+    app.get("/ping", _nova, python_free=True)
+    app.get("/hi", _nova)
+    var handler = app.build_handler()
+
+    check(handler.serves_python(), "one route made no promise")
+    check(
+        handler.python_free("GET", "/ping"),
+        "the declared route is still free — the promise is per route",
+    )
+    check(
+        not handler.python_free("GET", "/hi"),
+        "the undeclared one is not: nobody promised anything about it",
+    )
+    check(
+        not handler.python_free("GET", "/missing"),
+        "and a miss falls back to Python-bound, as it must",
+    )
+
+
+def case_a_promise_cannot_cover_the_hooks() raises:
+    """Whatever runs *before* the handler is outside the promise.
+
+    Hooks, middleware, static mounts and exception handlers run on
+    every request regardless of which route matched, so a route's
+    promise cannot speak for them.
+    """
+    var app = Nova()
+    app.get("/ping", _nova, python_free=True)
+    app.before_request(_allow)
+    var handler = app.build_handler()
+
+    check(handler.serves_python(), "a hook is an arbitrary closure too")
+    check(
+        not handler.python_free("GET", "/ping"),
+        "so the route's promise is void: this request crosses the hook",
+    )
+
+
 def main() raises:
     case_raw_only_app_is_python_free()
     case_an_ordinary_route_binds_python()
@@ -243,3 +325,6 @@ def main() raises:
     case_the_predicate_matches_what_serve_actually_runs()
     case_the_default_served_app_stays_python_free()
     case_asking_for_the_docs_costs_python_again()
+    case_a_declared_route_is_python_free()
+    case_one_undeclared_route_keeps_the_app_bound()
+    case_a_promise_cannot_cover_the_hooks()

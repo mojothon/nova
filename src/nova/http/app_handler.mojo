@@ -122,11 +122,17 @@ struct NovaAppHandler(OffloadHandler, Movable):
     never registered a raw route."""
     var _raw_offload: Bool
     """Cached ``router.raw.has_offload()`` — gates ``wants_offload``."""
+    var _python_features: Bool
+    """Cached "something that runs on *every* request may reach CPython":
+    middleware, before/after hooks, static mounts and exception
+    handlers.  None of them can be inspected, and none of them is
+    per-route, so their presence rules out a per-route promise — see
+    :meth:`python_free`."""
     var _serves_python: Bool
     """Cached "handling a request may reach CPython" — see
-    :meth:`serves_python`.  Conservative by construction: every
-    registered callback is an *arbitrary* closure, so the only way to
-    stay ``False`` is an app made entirely of raw routes."""
+    :meth:`serves_python`.  ``False`` used to require an app made
+    entirely of raw routes; since 2.1 it also holds for an app whose
+    ordinary routes all declared themselves Python-free (V2-10)."""
 
     def __init__(
         out self,
@@ -152,13 +158,18 @@ struct NovaAppHandler(OffloadHandler, Movable):
         self._no_gate = ConcurrencyGate(0)
         self._has_raw = self.router.raw.count() > 0
         self._raw_offload = self.router.raw.has_offload()
-        self._serves_python = (
+        self._python_features = (
             len(self.middlewares) > 0
             or len(self.before_hooks) > 0
             or len(self.after_hooks) > 0
             or len(self.static_mounts) > 0
             or len(self.exception_handlers) > 0
-            or len(self.router.handlers) > 0
+        )
+        # An ordinary route handler is an arbitrary closure, so a route
+        # counts as Python-bound until its author says otherwise —
+        # ``app.get(..., python_free=True)``.
+        self._serves_python = (
+            self._python_features or self.router.undeclared_routes() > 0
         )
 
     def serve(self, req: Request) raises -> Response:
@@ -344,15 +355,22 @@ struct NovaAppHandler(OffloadHandler, Movable):
     def serves_python(self) -> Bool:
         """Whether handling a request may reach CPython.
 
-        Cached at construction time: middleware, hooks, static mounts,
-        exception handlers and ordinary route handlers are all either
-        arbitrary user closures or features that live in Python (DI
-        holds Python objects, so do session data, i18n catalogs and
-        Jinja2 templates) — any of them makes the answer ``True``.
+        Cached at construction time.  Two things make the answer
+        ``True``:
 
-        ``False`` therefore means exactly one thing: this app has
-        nothing but raw routes, whose handlers already contracted for a
-        Python-free lane in order to be offloadable.
+        - A feature that runs on *every* request and cannot be
+          inspected: middleware, before/after hooks, static mounts and
+          exception handlers (DI, session data, i18n catalogs and
+          Jinja2 templates all arrive as middleware).
+        - An ordinary route that made no promise.  Its handler is an
+          arbitrary closure — Nova cannot look inside it, so a route
+          counts as Python-bound until the author declares otherwise
+          with ``app.get(..., python_free=True)``.
+
+        ``False`` therefore means: this app installs none of those
+        features, and every ordinary route it has declared itself
+        Python-free (an app made only of raw routes qualifies trivially
+        — it has no ordinary routes at all).
 
         Used by the HTTP/3 reactor to decide whether it must hold the
         GIL — see :meth:`python_free`.
@@ -362,7 +380,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
     def python_free(self, method: String, url: String) -> Bool:
         """Whether serving *this* request provably touches no Python.
 
-        ``True`` in exactly two situations:
+        ``True`` in exactly three situations:
 
         - The app never bound Python at all (:meth:`serves_python` is
           ``False``) — then every request is Python-free, the 404 path
@@ -372,16 +390,32 @@ struct NovaAppHandler(OffloadHandler, Movable):
           ``NovaRequest``, middleware, DI and hooks entirely, so they
           are Python-free by the same contract the offload lane rides
           on — whatever else the app registered is irrelevant.
+        - This request matches an ordinary route that declared
+          ``python_free=True`` *and* the app installs no middleware,
+          hook, static mount or exception handler.  The promise has to
+          cover the whole path the request takes, and those four run
+          before the handler no matter which route matched.
 
         Anything else answers ``False``.  Deliberately conservative: on
         a raw pthread a wrong ``True`` is a segfault, not an exception
-        anyone can catch, so doubt resolves to holding the GIL.
+        anyone can catch, so doubt resolves to holding the GIL.  That
+        is also why purity is *declared* rather than inferred — the only
+        way to know what an arbitrary closure does is to ask whoever
+        wrote it.
         """
         if not self._serves_python:
             return True
         if self._has_raw:
             try:
                 if self.router.raw.lookup(method, _path_only(url)):
+                    return True
+            except:
+                return False
+        if self._python_features:
+            return False
+        if len(self.router.pure) > 0:
+            try:
+                if self.router.declares_pure(method, _path_only(url)):
                     return True
             except:
                 return False
