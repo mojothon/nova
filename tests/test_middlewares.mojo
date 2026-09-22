@@ -17,7 +17,17 @@ from nova.testing.client import TestClient, body_text
 from nova.middlewares.cors import CORSMiddleware, CorsConfig
 from nova.middlewares.logger import LoggerMiddleware, LOG_LEVEL_INFO
 from nova.middlewares.recovery import RecoveryMiddleware
-from nova.middlewares.ratelimit import RateLimitMiddleware
+from nova.middlewares.ratelimit import (
+    STRIPES,
+    CELL_STRIDE,
+    SLOT_LAST,
+    SLOT_TOKENS,
+    RateLimitMiddleware,
+    _alloc_cell,
+    _bucket_slot,
+    _cell_store_i64,
+    _take_token,
+)
 from nova.middlewares.requestid import RequestIDMiddleware
 from nova.security.headers import (
     SecurityHeadersConfig,
@@ -30,6 +40,13 @@ from nova.security.headers import (
 def assert_true(cond: Bool, msg: String) raises:
     if not cond:
         raise Error("FAIL: " + msg)
+
+
+def _from(forwarded_for: String) raises -> HeaderMap:
+    """A request header set claiming one forwarded client address."""
+    var h = HeaderMap()
+    h.set("X-Forwarded-For", forwarded_for)
+    return h^
 
 
 def assert_eq_str(a: String, b: String, msg: String) raises:
@@ -309,7 +326,9 @@ def test_ratelimit_allows() raises:
 
 
 def test_ratelimit_tight_burst() raises:
-    var rl = RateLimitMiddleware(rate=100000, burst=2)
+    # rate=1 on purpose: the burst cap is what is under test, and a
+    # large rate would spend its refill covering it up.
+    var rl = RateLimitMiddleware(rate=1, burst=2)
     var app = Nova()
     app.add_middleware(rl.install())
     app.get("/hi", _ok)
@@ -327,6 +346,83 @@ def test_ratelimit_tight_burst() raises:
     assert_true(blocked > 0, "tight burst blocks: " + String(blocked))
     assert_true(passed >= 1, "tight burst passes: " + String(passed))
     print("[PASS] ratelimit_tight_burst (" + String(passed) + "/" + String(blocked) + ")")
+
+
+def test_ratelimit_rate_sets_the_refill_speed() raises:
+    """`rate` decides how fast tokens come back — it used to be inert.
+
+    Driven through `_take_token` with a hand-made clock instead of a
+    `sleep`: one second apart, rate=1 gives back one token and rate=10
+    gives back the whole burst.  That difference *is* the completion
+    criterion: before this change, changing `rate` changed nothing at all.
+    """
+    var slow_cell = _alloc_cell(STRIPES * CELL_STRIDE)
+    _cell_store_i64(slow_cell, _bucket_slot(0, SLOT_TOKENS), Int64(0))
+    _cell_store_i64(slow_cell, _bucket_slot(0, SLOT_LAST), Int64(1_000_000_000))
+    var slow = 0
+    for _ in range(5):
+        if _take_token(slow_cell, 0, Int64(2_000_000_000), 1, 3):
+            slow += 1
+
+    var fast_cell = _alloc_cell(STRIPES * CELL_STRIDE)
+    _cell_store_i64(fast_cell, _bucket_slot(0, SLOT_TOKENS), Int64(0))
+    _cell_store_i64(fast_cell, _bucket_slot(0, SLOT_LAST), Int64(1_000_000_000))
+    var fast = 0
+    for _ in range(5):
+        if _take_token(fast_cell, 0, Int64(2_000_000_000), 10, 3):
+            fast += 1
+
+    assert_true(slow == 1, "one second at rate=1 gives back one token: " + String(slow))
+    assert_true(fast == 3, "rate=10 refills the whole burst in the same second: " + String(fast))
+    print("[PASS] ratelimit_rate_sets_the_refill_speed")
+
+
+def test_ratelimit_default_is_one_bucket_for_everyone() raises:
+    """The default still spends one bucket — per-client is the opt-in."""
+    var rl = RateLimitMiddleware(rate=1, burst=1)
+    var app = Nova()
+    var proxies = List[String]()
+    proxies.append("127.0.0.1")
+    app.set_trusted_proxies(proxies^)
+    app.add_middleware(rl.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    assert_true(
+        client.get("/hi", headers=_from("1.1.1.1")).status == 200,
+        "first request spends the token",
+    )
+    assert_true(
+        client.get("/hi", headers=_from("2.2.2.2")).status == 429,
+        "any other client finds it empty",
+    )
+    print("[PASS] ratelimit_default_is_one_bucket_for_everyone")
+
+
+def test_ratelimit_per_client_buckets() raises:
+    """With ``per_client=True``, the client address picks whose bucket is spent."""
+    var rl = RateLimitMiddleware(rate=1, burst=1, per_client=True)
+    var app = Nova()
+    var proxies = List[String]()
+    proxies.append("127.0.0.1")
+    app.set_trusted_proxies(proxies^)
+    app.add_middleware(rl.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    assert_true(
+        client.get("/hi", headers=_from("1.1.1.1")).status == 200,
+        "1.1.1.1's bucket starts full",
+    )
+    assert_true(
+        client.get("/hi", headers=_from("1.1.1.1")).status == 429,
+        "1.1.1.1 has spent its token",
+    )
+    assert_true(
+        client.get("/hi", headers=_from("2.2.2.2")).status == 200,
+        "2.2.2.2 has a bucket of its own",
+    )
+    print("[PASS] ratelimit_per_client_buckets")
 
 
 # ── Test: RequestIDMiddleware ────────────────────────────────────────────
@@ -515,6 +611,9 @@ def main() raises:
     # RateLimitMiddleware
     test_ratelimit_allows()
     test_ratelimit_tight_burst()
+    test_ratelimit_rate_sets_the_refill_speed()
+    test_ratelimit_default_is_one_bucket_for_everyone()
+    test_ratelimit_per_client_buckets()
 
     # RequestIDMiddleware
     test_requestid_echo()
