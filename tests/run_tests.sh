@@ -450,7 +450,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 8b. Nova Auto-Hosted /docs + /openapi.json
+# 8b. Nova explicitly hosted /docs + /openapi.json (opt-in since V2-04)
 # ---------------------------------------------------------------------------
 echo ""
 echo "--- 8b. OpenAPI Docs Mount ---"

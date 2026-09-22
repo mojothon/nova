@@ -18,10 +18,12 @@ The last case is the tripwire tying the predicate back to reality: what
 the raw lane.  If someone later makes routing smarter (or dumber)
 without touching the predicate, these two drift apart here, on purpose.
 
-Fidelity note: ``Nova.run()`` auto-mounts ``/openapi.json`` + ``/docs``,
-and those are ordinary routes — a served app is Python-bound unless it
-calls ``disable_openapi_docs()``.  ``build_handler()`` does not mount
-them, which is what lets case 1 exist.
+Fidelity note: hosting ``/openapi.json`` + ``/docs`` costs Python — two
+ordinary routes, and a document snapshot kept in a dict — which is why
+``run()`` no longer mounts them on its own (V2-04).  Case 1 exists
+because ``build_handler()`` never did either; the two cases at the end
+bracket the change: the default served app stays pure, asking for the
+docs puts it back on the Python-bound side.
 
 Run: pixi run mojo run -I src tests/test_python_free_lane.mojo
 """
@@ -195,9 +197,49 @@ def case_the_predicate_matches_what_serve_actually_runs() raises:
     )
 
 
+def case_the_default_served_app_stays_python_free() raises:
+    """Nothing is mounted unless asked: run()'s pre-flight stays pure.
+
+    ``run()`` used to add two ordinary routes of its own accord, and one
+    ordinary route is enough to lose the whole guarantee — so every
+    served app was Python-bound whether it wanted the docs or not.
+    """
+    var app = Nova()
+    app.raw_get("/heavy", _raw)
+    var handler = app._prepare_for_run()
+
+    check(
+        not handler.serves_python(),
+        "run() adds no route this app did not register",
+    )
+    check(
+        handler.python_free("GET", "/heavy"),
+        "so the raw lane survives the path run() actually serves on",
+    )
+
+
+def case_asking_for_the_docs_costs_python_again() raises:
+    """The opt-in is honest about its price: two ordinary routes."""
+    var app = Nova()
+    app.raw_get("/heavy", _raw)
+    app.enable_openapi_docs()
+    var handler = app._prepare_for_run()
+
+    check(
+        handler.serves_python(),
+        "docs handlers are ordinary resources — purity is gone again",
+    )
+    check(
+        handler.serve(Request("GET", "/docs", List[UInt8]())).status == 200,
+        "and the page is really there: you get what you opted into",
+    )
+
+
 def main() raises:
     case_raw_only_app_is_python_free()
     case_an_ordinary_route_binds_python()
     case_a_raw_route_stays_free_inside_a_bound_app()
     case_hooks_and_handlers_rollback_the_app_flag()
     case_the_predicate_matches_what_serve_actually_runs()
+    case_the_default_served_app_stays_python_free()
+    case_asking_for_the_docs_costs_python_again()

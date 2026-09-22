@@ -1,10 +1,13 @@
-"""E2E: Nova facade auto-mounts /openapi.json + /docs.
+"""E2E: Nova hosts /openapi.json + /docs only when asked to.
 
-Validates (档4 — out-of-the-box docs hosting):
-- Auto-mount produces a live OpenAPI document (route walk) + Swagger UI
+The mount used to be a side effect of ``run()`` — two routes nobody
+registered appearing in everybody's app.  Validates what replaced it:
+
+- Explicit mount produces a live OpenAPI document (route walk) + Swagger UI
 - Existing user-registered /openapi.json / /docs are never overwritten
 - Idempotent re-mount (safe double call)
-- disable_openapi_docs() opt-out
+- Nothing is mounted by default; the switch has two directions
+- run()'s own pre-flight honours that switch
 - set_openapi_docs() metadata (title/version/description/server URL)
 """
 
@@ -36,10 +39,10 @@ def hello(req: NovaRequest) raises -> Response:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Test 1: auto-mount — live /openapi.json + Swagger UI /docs
+# Test 1: explicit mount — live /openapi.json + Swagger UI /docs
 # ═══════════════════════════════════════════════════════════════════
 
-def test_auto_mount() raises:
+def test_explicit_mount() raises:
     var app = Nova()
     app.get("/hello", hello)
     app.mount_openapi_docs()
@@ -99,19 +102,68 @@ def test_idempotent_mount() raises:
 # ═══════════════════════════════════════════════════════════════════
 # Test 4: docs routes exist only after an explicit mount.
 #
-# disable_openapi_docs() flips the run()-time auto-mount switch; it is
-# not observable through TestClient (which does not execute run()).
-# mount_openapi_docs() stays explicit and independent of that switch.
+# A stock Nova declines the switch, and TestClient sees the routes a
+# mount would add — so "nothing was mounted" is observable down here.
 # ═══════════════════════════════════════════════════════════════════
 
 def test_no_docs_without_mount() raises:
     var app = Nova()
     app.get("/hello", hello)
-    app.disable_openapi_docs()  # API stays callable; no routes are added
+    assert_false(app.auto_docs_enabled, "a stock app declines the mount")
 
     var client = TestClient.from_app(app)
     assert_status(client.get("/openapi.json"), 404, "no spec before mount")
     assert_status(client.get("/docs"), 404, "no docs before mount")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 5: the switch defaults off and flips in both directions.
+# ═══════════════════════════════════════════════════════════════════
+
+def test_switch_defaults_off_and_flips_both_ways() raises:
+    var app = Nova()
+    assert_false(app.auto_docs_enabled, "nothing is hosted unless asked")
+
+    app.enable_openapi_docs()
+    assert_true(app.auto_docs_enabled, "enable_openapi_docs() opts in")
+
+    app.disable_openapi_docs()
+    assert_false(app.auto_docs_enabled, "disable_openapi_docs() opts back out")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Test 6: run()'s own pre-flight mounts only when enabled.
+#
+# _prepare_for_run() is what run() does before it binds a listener —
+# same startup handlers, same switch, same handler.  Driving it here
+# means this is run()'s answer rather than a paraphrase of its body.
+# ═══════════════════════════════════════════════════════════════════
+
+def test_run_preflight_mounts_only_when_enabled() raises:
+    var off_app = Nova()
+    off_app.get("/hello", hello)
+    var off_client = TestClient(off_app._prepare_for_run())
+    assert_status(
+        off_client.get("/openapi.json"), 404, "run() adds no spec by itself"
+    )
+    assert_status(
+        off_client.get("/docs"), 404, "run() adds no docs by itself"
+    )
+
+    var on_app = Nova()
+    on_app.get("/hello", hello)
+    on_app.enable_openapi_docs()
+    var on_client = TestClient(on_app._prepare_for_run())
+    assert_status(
+        on_client.get("/openapi.json"), 200, "enabled: run() hosts the spec"
+    )
+    assert_status(
+        on_client.get("/docs"), 200, "enabled: run() hosts the Swagger page"
+    )
+    assert_true(
+        "/hello" in body_text(on_client.get("/openapi.json")),
+        "the snapshot run() took still lists every route",
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -143,24 +195,30 @@ def main() raises:
     var total = 0
     var passed = 0
     var tests = List[String]()
-    tests.append("test_auto_mount")
+    tests.append("test_explicit_mount")
     tests.append("test_user_registered_kept")
     tests.append("test_idempotent_mount")
     tests.append("test_no_docs_without_mount")
+    tests.append("test_switch_defaults_off_and_flips_both_ways")
+    tests.append("test_run_preflight_mounts_only_when_enabled")
     tests.append("test_custom_metadata")
 
     for i in range(len(tests)):
         var name = tests[i]
         total += 1
         try:
-            if name == "test_auto_mount":
-                test_auto_mount()
+            if name == "test_explicit_mount":
+                test_explicit_mount()
             elif name == "test_user_registered_kept":
                 test_user_registered_kept()
             elif name == "test_idempotent_mount":
                 test_idempotent_mount()
             elif name == "test_no_docs_without_mount":
                 test_no_docs_without_mount()
+            elif name == "test_switch_defaults_off_and_flips_both_ways":
+                test_switch_defaults_off_and_flips_both_ways()
+            elif name == "test_run_preflight_mounts_only_when_enabled":
+                test_run_preflight_mounts_only_when_enabled()
             elif name == "test_custom_metadata":
                 test_custom_metadata()
             passed += 1
