@@ -8,10 +8,10 @@
 
 开启口径（历史约定）：`[Unreleased]` 攒够能讲一次迁移、或下游出现真实互操作压力。当前状态：
 
-- `[Unreleased]` 已积 **117 条**（09-22 复核，原记 66 条已过期）：Fixed 24 / Tests 13 / Added 41 / Changed 24 / Performance 7 / **Breaking 8** —— 其中 Breaking 由 09-22 当天的三条行为翻转（V2-02 的 405 + `Allow`、V2-04 的 docs 显式挂载、V2-06 的 `rate` 参与判定）补进来，8 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
+- `[Unreleased]` 已积 **120 条**（09-22 当天再复核，原记 117 条已过期）：Fixed 24 / Tests 13 / Added 44 / Changed 24 / Performance 7 / **Breaking 11** —— 其中 Breaking 由 09-22 当天的六条补进来：三条行为翻转（V2-02 的 405 + `Allow`、V2-04 的 docs 显式挂载、V2-06 的 `rate` 参与判定）与三条 🟥 必做（V2-01 的错误形状、V2-13 的 A2A task、V2-14 的 graphql resolver 契约，均于当日落地）。11 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
 - 下游互操作压力：暂无外部用户报告；但 flare 0.2.1 的经验（conda 依赖约束不到 build ⇒ 修复必须抬版本才能被钉住）说明依赖面已经开始需要版本语义。
 - 迁移叙事：三条 🟥 必做（V2-01/13/14）恰好都是「API 形状变化」，可以合并讲成一次「错误形状 + A2A task + graphql resolver」的迁移。
-- **十条候选项的落地进度（09-22 第三次复核）：4.5 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）、**V2-02 / V2-04 / V2-06 同日落地**（未知方法回 405 + `Allow`；docs 与 openapi 改为显式挂载；限流的 `rate` 真正参与判定 —— 三条都由全生命周期实测钉住）；三条 🟥（V2-01/13/14）**一条未动**，其余 🟧 顺手项仍在原状（四条安全默认值仍钉在 `tests/test_known_gaps.mojo` 里）。
+- **十条候选项的落地进度（09-22 第四次复核）：7.5 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）、**V2-02 / V2-04 / V2-06 同日落地**（未知方法回 405 + `Allow`；docs 与 openapi 改为显式挂载；限流的 `rate` 真正参与判定 —— 三条都由全生命周期实测钉住）；**三条 🟥（V2-01/13/14）当天全部落地**（错误体默认 problem+json + 回退开关；A2A task 进 `TaskTable`、`get_task()` 返回 `Task`；graphql resolver 有显式返回契约、errors 元素统一成对象）。其余 🟧 顺手项仍在原状（四条安全默认值仍钉在 `tests/test_known_gaps.mojo` 里）。
 
 **结论：触发条件成立、这版非发不可；但「够格发」说的是触发条件，不是现在就能切版本——范围先收口、十条逐一落地后才切。**
 
@@ -19,9 +19,9 @@
 
 | 条目 | 主题 | roadmap 状态 | 本提案判定 | 理由 |
 |------|------|------|------|------|
-| V2-01 | 默认错误形状 → RFC 9457 | 🟥 必做 | **进 2.0** | `ProblemDetailsMiddleware` 已存在，翻默认值即可；这是 2.0 对外最可见的承诺 |
-| V2-13 | A2A task 存储脱 dict | 🟥 必做 | **进 2.0** | task 收成 Mojo struct，`get_task()` 返回只读视图；wire 字节差异已实测只有两处且语义等价 |
-| V2-14 | graphql resolver 返回值契约 | 🟥 必做 | **进 2.0** | 清单里唯一要用户改代码的条目；`_gql_error` 已换 Value（实测错误信封 35µs → 4µs），带 `data` 的等 2.0 一次换清，避免跨界往返（实测混合路径反而慢 23%） |
+| V2-01 | 默认错误形状 → RFC 9457 | ✅ 2026-09-22 落地 | 已做 | 生产端各自产出 problem+json，形状与安装顺序无关；`Nova.use_legacy_error_bodies()` 是回退 |
+| V2-13 | A2A task 存储脱 dict | ✅ 2026-09-22 落地 | 已做 | task 收成 Mojo struct（`TaskTable` 堆单元），`get_task()` 返回 `Task` **副本**；mount 交出单元地址，共享语义不变 |
+| V2-14 | graphql resolver 返回值契约 | ✅ 2026-09-22 落地 | 已做 | resolver 返回 JSON 文档的字符串（Python 对象仍可用）；errors 元素统一成 `{"message": ...}`；带 `data` 的路径已无跨界往返 |
 | V2-03 | `req.di` 不再默认物化 | 🟧 候选 | **进 2.0** | 与 V2-10 是同一件事的两端，分开结算会做两遍 |
 | V2-10 | 默认路径零 Python | 🟧 目标 | **进 2.0** | 判据 `serves_python()` 默认 False；剩余两处：`http/streaming`、`build_scope_dict` |
 | V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | 🟧 候选 | **进 2.0** | 四条翻转钉子已备（103 段 `test_known_gaps.mojo`，任一变红即该缺口已修）；MAJOR 是唯一合法时点，错过再等一版 |

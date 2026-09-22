@@ -91,6 +91,55 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   ```
 
   task 详情与 agent card 本次未动，仍由存储侧的 Python dict 序列化 —— 所以上面的旧写法**对它们依然可用**。这处不一致会随 V2-13 的本体（task 存储离开 Python dict）一并消失。
+- **A2A 的 task 存储离开 Python dict（V2-13）**：`A2AAgent.tasks` 过去是挂在 `sys` 上的一个 Python dict，
+  `mount()` 把它**按引用**交给 HTTP 层，`get_task()` 又把它原样往外发 —— 于是「存储」与「序列化」是同一个
+  对象，调用方拿到的 dict 就是存着的那份。现在存储是 Mojo 的 `TaskTable`，`get_task()` 返回 `Task`：
+
+  | 你想要 | 改前 | 改后 |
+  | --- | --- | --- |
+  | 读一个字段 | `task_py["history"]` | `task.history`（`List[Value]`） |
+  | 取字符串 | `String(h["status"])` | `String(h["status"].string_value())` |
+  | 枚举任务 | `list_tasks()` → Python 的 dict 列表 | `List[Task]` |
+  | 改状态 / 加产物 | 就地改 dict（共享，改的是存着的那份） | `update_task_status()` / `add_artifact()` / `record_message()` |
+  | 任务条数 | `len(agent.tasks)` | `agent.tasks.len()` |
+
+  ```mojo
+  # 前
+  var task_py = agent.get_task(tid)
+  var artifacts = task_py["artifacts"]
+  var name = String(artifacts[0]["name"])
+
+  # 后
+  var task = agent.get_task(tid)
+  var artifacts = task.artifacts.copy()
+  var name = String(artifacts[0]["name"].string_value())
+  ```
+
+  三处要知道的边界：① **共享语义仍在** —— `mount()` 交出去的是单元的地址，HTTP 层建的任务对
+  `list_tasks()` 依然可见，与改前一致；② **`get_task()` 给的是副本**，改它不再动到存着的那份（改前给的是
+  存储里那个 dict）。技能 handler 仍可以在自己拿到的那份 dict 上改 `status`，`execute_skill` 会把它读回，
+  `input-required` 这类自设状态照旧不被 `completed` 覆盖；③ **task 文档多了一个 `messages` 成员**（对话
+  轮次）。此前只有 HTTP 层建的 task 带它，现在一律带上；并且 task 详情也改由 `json.Value` 渲染，于是上面
+  那条「紧凑印刷形态」现在同样适用于 `GET /tasks/{id}` 与 SSE 帧 —— 按字符串匹配响应体的代码要改成解析后比较。
+- **GraphQL：resolver 有显性返回契约，错误元素统一成对象（V2-14）**：两件独立的事，一起发。
+
+  | 你想要 | 改前 | 改后 |
+  | --- | --- | --- |
+  | resolver 返回数据 | 任意 Python 对象（dict / list / 标量） | **JSON 文档的字符串**（旧写法仍然支持，慢一点） |
+  | 读一条错误 | `String(errors[0])` | `errors[0]["message"]`（字段级失败另有 `path`） |
+  | 匹配响应体 | `body.find('"name": "World"')` | 解析后比较（分隔符现在是紧凑的） |
+
+  ```mojo
+  # resolver：前
+  schema.query("users", "[User]", Python.evaluate("lambda a, c: [{'name': 'Ada'}]"))
+  # 后（快路径：执行器 loads 一次，无 Python 序列化器）
+  schema.query("users", "[User]", Python.evaluate('lambda a, c: \'[{"name": "Ada"}]\''))
+  ```
+
+  三处要知道的边界：① **旧写法仍然可用** —— 返回 dict / list 会经 Python `json.dumps` 转换，结果一致；不是 JSON
+  文档的字符串（如 `return "Ada Lovelace"`）就是它自身的字符串值；② **嵌套的类型级 resolver 拿到的
+  `source_value` 仍是 Python 对象**（resolver 是 Python 写的，这一处必然跨界，与改前一致）；③ **错误元素从裸
+  字符串变成对象**，而校验失败这类文档级错误不带 `path`。想走快路径就改 resolver，不改也能跑。
 - **graphql 的三个 http 级错误响应不再由 Python dict 序列化（印刷形态变紧凑）**：空 body、`Invalid JSON body`、
   缺 `query` 字段这三条 400 的响应体改用 `json.Value` 构造，分隔符不再带空白。解析后的**数据一字未变**
   （这条路本就 `ensure_ascii=False`，转义策略与之前一致），所以只有把响应体当字符串处理的代码要动:

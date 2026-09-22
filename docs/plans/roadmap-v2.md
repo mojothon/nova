@@ -37,8 +37,8 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
 | [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | ✅ 2026-09-22 结算（零 pending） | 账本为空；三处记账已由 `pixi run gate-deprecation` 盯住 |
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
-| [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | 🟥 2.0 必做 | task 存在 Mojo 结构里，`get_task()` 不再是 dict |
-| [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | 🟥 2.0 必做 | resolver 的返回类型写进签名与文档 |
+| [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | ✅ 2026-09-22 落地 | task 存在 Mojo 结构里（`TaskTable`），`get_task()` 返回 `Task` 副本而非 dict |
+| [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | ✅ 2026-09-22 落地 | resolver 返回 JSON 文档的字符串（Python 对象仍可用），`data` 直接进 Value |
 | [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | 🟧 2.0 候选 | 四条默认翻转，缺口钉子变红 |
 | [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
 | [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟧 2.0 候选 | 未 ack 的任务可回收，崩溃不丢 |
@@ -211,18 +211,31 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-13 A2A 的 task 存储不再是 Python dict
 
-🟥 **2.0 必做** —— 但它只锁住「存储」那一半，wire 侧可以更早动手。
+✅ **2026-09-22 落地**（🟥 2.0 必做，随 MAJOR 出）。
 
 - **现状**：`A2AAgent.tasks` 是一个 Python dict，`mount()` 把它**按引用**交给 HTTP 层；`_a2a_complete()` 就地往 task 的 `history` / `artifacts` 里 append，`A2AAgent.get_task()` 又把它当作 dict 往外发。存储与序列化是同一个对象：既是编译时看不出的共享可变状态，也决定了 `get_task()` 的返回形状。
 - **为什么必须等 2.0**：把 task 换成 Mojo 结构只有两条路 —— ① 保留共享引用，那就得先有一个进程级的「盒装表」（正是今天 sys 槽里那个 Python dict 替我们做的事）；② 快照式传递，于是 HTTP 层新建的 task 对 `A2AAgent` 不可见，反过来也一样。**两条路径都改变了调用方看到的东西**，而 `get_task()` 的返回值本身就是公有面的一部分。这是行为变更。
 - **不属于这一条的部分（可以且已经在 1.x 做）**：纯 wire 构造 —— 请求作用域的响应与 SSE frame（`{"type":"task:status",...}` 之类）本来就是从零拼出来的，与存储无关。这部分按 [V2-10](#v2-10-默认路径零-python) 的同款判定处理：换掉容器本身不影响「谁看得到这份数据」。已照此换掉两处：`nova/mcp/oauth.mojo` 的三条响应，以及 `nova/a2a/http.mojo` 的 `POST /tasks` 回复与四个 SSE frame —— 均从 Python dict 换成 `json.Value`。
 - **换容器的实测代价（本次量过，2.0 迁移要带着）**：`dumps(Value)` 与 Python `json.dumps` **并非逐字节相同**，但差异只有两处且都属于 JSON 语义等价 —— ① 分隔符去空白；② 非 ASCII 按 UTF-8 直出（Python 默认 `ensure_ascii=True`）。**转义策略本身逐字符一致**（引号、反斜杠、换行、制表、U+0000–U+001F 的 `\u00XX` 均 round-trip 验证通过），因此 JSON 解析器读到的文档不变。真正能观察到差别的是**把响应体当字符串用**的做法 —— 仓库里 `tests/test_a2a_http.mojo` 就有一条这样的断言，已改为解析后比较。⇒ 本次判定：**计为破坏性变更**（HTTP 响应体的字节是客户端可直接观测的面，1.0 起只允许在 MAJOR 上改），已登记进 CHANGELOG 与[迁移指南](../../migration-guide.md)。**若 2.0 想让 wire 字节原地不动，就必须自行复现 Python 的分隔符与 `ensure_ascii`**；本轮的判断是不必 —— 两者是同一份 JSON 文档，而紧凑输出顺带让响应体更小。
-- **2.0 要做什么**：task 自己收成一个 Mojo struct（`history` / `artifacts` 是它的字段），存储从 sys 槽里的 Python dict 换成进程级的 Mojo 表，`get_task()` 返回这份结构的只读视图（或 `to_value()` 的结果），并把移植点写进 migration guide。
-- **完成判据**：这条流程上不再留着一个「为了兼容旧 getter 而保留」的 Python 容器；`get_task()` 返回形态与 1.x 的差异，在 migration guide 里有一行对照。
+- **已落地（2026-09-22）**：task 收成了 Mojo struct —— `history` / `messages` / `artifacts` 是它的 `List[Value]` 字段；存储从 sys 槽里的 Python dict 换成 `TaskTable`（`unsafe_alloc` 的堆单元，拷贝共享同一个单元，进程期内不释放 —— 照 `nova.agent.state_cell` / metrics 注册表 的先例）；`get_task()` 返回 `Task`，`list_tasks()` 返回 `List[Task]`。
+  - **返回的是副本，而不是当初设想的只读视图**：一个任务带着三个 `List[Value]`，做成视图等于又造一份「看起来像值、其实是共享状态」的东西 —— 正是本条要拆掉的那件事。所以 `Task` 是 `Copyable` 而**不是** `ImplicitlyCopyable`：要第二份就得写 `.copy()`，`get_task()` 交出来的这份改了不影响存着的那份。
+  - **共享引用语义保住了**：当初判定的两条路（共享 / 快照）走的是共享那条 —— `mount()` 交给 HTTP 层的是单元的地址（一个 Python int），HTTP 层按地址重建表，于是请求建的 task 对 `list_tasks()` 依然可见。代价就是这一个句柄：`nova.a2a.http` 现在 import `nova.a2a.types`（函数级 import 仍在 types 一侧，无模块级环）。
+  - **技能 handler 那一处**：它拿到的 task dict 现在也是渲染出来的副本，而契约允许它挑的那个 `status` 由 `execute_skill` 读回（`input-required` 之类自设状态照旧不被 `completed` 覆盖）。此前它是「就地改存储里那个 dict」，行为一致，来源不同。
+- **wire 侧跟着一起换了**：task 详情（`GET /tasks/{id}`）与 SSE 帧改由同一个渲染器 `Task.to_value()` 产出 —— 新增的 `messages` 成员（对话轮次）现在**一律带上**，此前只有 HTTP 层建的 task 有它。上面「换容器的实测代价」那节的两处字节差异，因此从 `POST /tasks` 的回复扩展到 task 详情与 SSE 帧；判定不变（语义等价，计为破坏性）。`to_py()` / `to_status_py()` 也改走 JSON 渲染，监听器看到的 dict 与服务的文档不可能漂移。
+- **完成判据核对**：这条流程上不再有「为了兼容旧 getter 而保留」的 Python 容器 —— `A2AAgent.tasks` 是 Mojo 表，`get_task()` 返回 `Task`；迁移对照在[迁移指南](../../migration-guide.md) 里有一整条（字段对照表 + 三处边界）。Python `json.dumps` 在这条路上只剩 card 一处。
+- **测试**：`tests/test_a2a.mojo` 21/21（新增 `test_task_store_is_mojo`：agent 的拷贝共享一张表 / `get_task()` 是副本 / 监听器看到的 dict 与服务的文档同源），`tests/test_a2a_http.mojo` 补「请求建的 task 出现在 agent 的存储里」。变异两处（mount 发一张新表 / 不读回 handler 写的 status）各自精准转红。
 
 ### V2-14 graphql resolver 的返回值契约
 
-🟥 **2.0 必做** —— 整份清单里唯一一条「先得改用户的代码」才能动的。
+✅ **2026-09-22 落地**（🟥 2.0 必做 —— 整份清单里唯一一条「先得改用户的代码」才能动的）。
+
+- **已落地（2026-09-22）**：resolver 的返回契约写进了签名与文档 —— **返回该字段的数据，形式是 JSON 文档的字符串**（`'{"name": "ada"}'` / `'[1, 2]'` / `'42'` / `None` 表示 null）。执行器 `loads` 一次把它变成值，于是 `data` 从一开始就是 `json.Value`，过滤（`_filter_value` / `_filter_item` / `_resolve_layer_batch` 都改成 Value 版）与组包（`execute_document()` 返回信封的 Value）全程不碰 Python 序列化器 —— 当初实测「成功信封慢 23%」的那次跨界往返没有了，因为**跨界的那一半（resolver data）已经不在 Python 侧**。
+  - **旧写法仍然支持**：返回 dict / list / 标量会经 Python `json.dumps` 转换，结果一致但慢；一个不是 JSON 文档的字符串就是它自身的字符串值（`return "Ada Lovelace"` —— 1.x 里 scalar resolver 就是这个写法）。所以「先得改用户的代码」是**可选**的：想走快路径才改。
+  - **唯一必然的跨界往返**：嵌套的类型级 resolver 与批量装载器是 Python callable，`source_value` 与 loader 的 key 仍以 Python 对象的形式交给它们。这一处改不掉（除非 resolver 本身换成 Mojo），文档里写明了。
+- **errors 元素的形状一并统一了**：现在每个元素都是 `{"message": ...}` 对象，字段级失败另带 `path`（`{"message": "Resolver error for field: boom", "path": ["boom"]}`）；此前 schema 路径给裸字符串、http 级 400 给对象、SSE error 帧又是对象，而 `docs/graphql_http.md` 把字符串那一种写成了示例 —— 三种形状各自有人读，所以这条是 wire 变更，随 MAJOR 出。文档示例已改成对象。
+- **顺带**：响应体现由 `dumps(Value)` 渲染（紧凑分隔符）；`execute()` / `execute_operation()` 变成 `execute_document()` 上面的 Python dict 适配器。
+- **完成判据核对**：resolver 的返回类型写在 `query()` / `mutation()` / `resolver()` 的签名文档与 `docs/graphql_http.md` 上；默认路径不再需要 resolver 返回一个 dict —— 返回 JSON 字符串就能出正确结果（`tests/test_graphql.mojo` 的 `test_resolver_returns_json_string` 钉的就是它）。
+- **测试**：`tests/test_graphql.mojo` 40 → 43（String 契约 / 错误对象 / `execute_document`），`tests/test_graphql_http.mojo` 的字节级断言改成解析后比较。变异两处（不接受 String 返回值 / 错误回到裸字符串）各自精准转红。
 
 - **现状**：resolver 是用户注册的 Python callable（`register_query(...)` 接 `PythonObject`），返回值可以是任意 Python 对象；`_filter_data()` 按 dict 语义从里面挑字段，`QueryResult.data` 与 `errors[*]` 也随之都是 dict。也就是说，**graphql 里 dict 当 JSON 容器这件事，源头不在 nova 这一侧**。
 - **为什么必须等 2.0**：要让 `data` 变成 `json.Value` 或 struct，得先规定 resolver 能返回什么。任何「现在开始只允许 String / Value / 实现 `Serializable` 的 struct」的说法，都会一次打破现有用户的 resolver —— 而且是编译期不一定报错、运行期才开始不认的那种破法。
