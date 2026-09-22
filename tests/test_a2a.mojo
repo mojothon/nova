@@ -240,6 +240,49 @@ def test_sse_events() raises:
 # ── Tests: Context store ────────────────────────────────────────────
 
 
+def test_execute_skill_handler() raises:
+    """``execute_skill`` dispatches to the handler registered for a skill.
+
+    The handler lookup read an unbound global name, so which callable a
+    skill resolved to depended on what Python happened to have bound
+    last — and nothing covered the path, so it never showed up.
+    """
+    var agent = A2AAgent("nova", "http://localhost/a2a")
+    agent.add_skill(
+        "echo", "Echo", Python.evaluate("lambda p, t: p.get('q', '')"),
+        description="Echo the query",
+    )
+
+    var params = Python.dict()
+    params[PythonObject("q")] = PythonObject("ping")
+
+    var tid = agent.create_task()
+    var result = agent.execute_skill(tid, "echo", params)
+    _assert_equal_str(String(result), "ping", "handler result round-trips")
+    _assert_equal_str(agent.get_task_status(tid), "working",
+                      "a running skill keeps the task working")
+
+    var boom_tid = agent.create_task()
+    agent.add_skill("boom", "Boom", Python.evaluate("lambda p, t: 1/0"))
+    var raised = False
+    try:
+        _ = agent.execute_skill(boom_tid, "boom", params)
+    except:
+        raised = True
+    _assert_true(raised, "a raising handler surfaces an error")
+    _assert_equal_str(agent.get_task_status(boom_tid), "failed",
+                      "a raising handler marks the task failed")
+
+    var unknown = False
+    try:
+        _ = agent.execute_skill(tid, "nope", params)
+    except:
+        unknown = True
+    _assert_true(unknown, "an unregistered skill id is rejected")
+
+    print("[OK] test_execute_skill_handler passed")
+
+
 def test_context_store() raises:
     var agent = A2AAgent(name="nova", url="http://localhost/a2a")
 
@@ -353,10 +396,11 @@ def main() raises:
     test_cancel_task()
     test_add_artifact()
     test_sse_events()
+    test_execute_skill_handler()
     test_context_store()
     test_persistence_reload()
     test_persistence_delete()
     test_persistence_clear()
     print()
     print("-" * 60)
-    print("ALL A2A TESTS PASSED (18/18)")
+    print("ALL A2A TESTS PASSED (19/19)")
