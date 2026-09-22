@@ -1,16 +1,19 @@
 # 2.0 发布范围提案
 
 > **这份文档是什么。** [roadmap-v2.md](roadmap-v2.md) 是债务账（每条写清现状与判定理由）；本文是**范围提案**——回答「2.0.0 这一版到底装什么、不装什么、为什么」，供拍板。静态盘点日期 2026-09-21（grep + 读码，未跑活体；性能数字引用的是此前 09-14/09-20 的实测记录，出处随条注明）。拍板后本文的「建议」列改写为「决定」，并回写 roadmap-v2.md 对应条目。
+>
+> **2026-09-22 复核**：条目数与落地进度按当日重新统计（`[Unreleased]` 66 → **113** 条；全量测试 120 passed / 0 failed；热路径门禁 PASS 513 处）。原盘点里的过期数字已就地更正，不另开新文件。
 
 ## 一、发布 2.0 的触发条件核对
 
 开启口径（历史约定）：`[Unreleased]` 攒够能讲一次迁移、或下游出现真实互操作压力。当前状态：
 
-- `[Unreleased]` 已积 **66 条**：Fixed 22 / Tests 12 / Added 11 / Changed 9 / Performance 7 / **Breaking 5** —— Breaking 5 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
+- `[Unreleased]` 已积 **113 条**（09-22 复核，原记 66 条已过期）：Fixed 24 / Tests 13 / Added 41 / Changed 23 / Performance 7 / **Breaking 5** —— Breaking 5 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
 - 下游互操作压力：暂无外部用户报告；但 flare 0.2.1 的经验（conda 依赖约束不到 build ⇒ 修复必须抬版本才能被钉住）说明依赖面已经开始需要版本语义。
 - 迁移叙事：三条 🟥 必做（V2-01/13/14）恰好都是「API 形状变化」，可以合并讲成一次「错误形状 + A2A task + graphql resolver」的迁移。
+- **十条候选项的落地进度（09-22 复核）：1.5 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）；三条 🟥（V2-01/13/14）**一条未动**，六条 🟧 顺手项也都在原状（405 仍是 404、`auto_docs_enabled` 仍是 True、`rate` 仍不参与判定、四条安全默认值仍钉在 `tests/test_known_gaps.mojo` 里）。
 
-**结论：够格发，但范围必须先收口——见下表。**
+**结论：触发条件成立、这版非发不可；但「够格发」说的是触发条件，不是现在就能切版本——范围先收口、十条逐一落地后才切。**
 
 ## 二、范围建议总表（21 条逐一判去留）
 
@@ -36,7 +39,7 @@
 
 ## 三、Python / PythonObject 替换面（2.0 与「永不」之间的三层）
 
-静态盘点：**95 个文件含 `PythonObject`，`Python.evaluate` 全仓 883 处**。`import_module` 按模块频次：sys 37 / json 17 / threading 6 / builtins 6 / time 5 / os 5 / concurrent.futures 4 / sqlite3 3 / uuid·urllib·subprocess·queue·pathlib·logging·datetime 各 2 / watchdog、urllib.request、struct、socket、signal、secrets、re、psutil、nova_reload_handler、mojo_bcrypt、logging.handlers、hashlib、ctypes、base64 各 1。
+静态盘点（09-22 重数）：**95 个文件含 `PythonObject`**（与 09-21 一致）；`src/nova` 内 `Python.evaluate` **530 处** + `import_module` **137 处**（合计 667，tests/ 另有 754 处）。`import_module` 按模块频次：sys 37 / json 17 / threading 6 / builtins 6 / time 5 / os 5 / concurrent.futures 4 / sqlite3 3 / uuid·urllib·subprocess·queue·pathlib·logging·datetime 各 2 / watchdog、urllib.request、struct、socket、signal、secrets、re、psutil、nova_reload_handler、mojo_bcrypt、logging.handlers、hashlib、ctypes、base64 各 1。
 
 > 边界口径与 V2-10 一致：目标**不是消灭 PythonObject**，而是「默认请求路径零 Python + 深依赖保持可选」。推到更远就变了味——WSGI 桥、dev 工具链换成 Mojo 没有收益。
 
@@ -58,7 +61,7 @@ json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 
 
 ### 第二层：换得掉，但等于重写子系统（2.0 范围内只做标注 ⭐ 的两项）
 
-- ⭐ **`sqlite3` → libsqlite3 FFI**：FFI 直连的先例已在 `orm/sqlite_ffi.mojo`，剩余三个调用点（`orm/sqlite.mojo`、`orm/pool.mojo`、`agent/store.mojo`）迁移路径明确；`sqlite_ffi` 内残留的 `ctypes.string_at`（读 C 字符串）一并换成 Mojo 指针读。**全清单性价比最高**，建议随 2.0 落地。
+- ⭐ **`sqlite3` → libsqlite3 FFI**：FFI 直连的先例已在 `orm/sqlite_ffi.mojo`；`sqlite_ffi` 内残留的 `ctypes.string_at`（读 C 字符串）已换成 Mojo 指针读。**全清单性价比最高**，建议随 2.0 落地。剩余调用点的现状见下方盘点块（09-22 已逐处核对，按「结构性阻塞 / Python 域」分类，不再按文件罗列）。
   > **现状盘点（09-21）**：清单的三件事里两件已做 —— `string_at` → 裸指针读（`b0c50a8`）、`orm/sqlite.mojo` 的 `SQLiteDriver` 委托 FFI（`3883c3a`，公共 API 不变）。`orm/pool.mojo` / `agent/store.mojo` 未动，且**清单漏了 3 处**：`orm/async_engine.mojo`、`mcp/resources.mojo`、`agent/http_pipeline.mojo`（后两处是 `exec` 出来的 Python 源码字符串，`http_pipeline` 那条连 `import sqlite3` 都搜不到，写作 `json as j, sqlite3, datetime`）。
   > 剩下的按性质分两类：**结构性阻塞 2 处**（pool / agent store —— 连接以 PEP-249 `PythonObject` 在签名里流动，而 `SQLiteFFIDriver.connect(url) -> Self` 是 Mojo struct，换 import 解决不了）；**Python 域 3 处**（内嵌源码 / 用户脚本，按「设计如此」归档）。详见 `docs/plans/` 的 sqlite FFI 迁移条目。
 - ⭐ **PythonObject 当共享可变状态 → Mojo 单元 + sys 挂地址**：metrics registry 先例（09-20 已落地，请求路径零帧 Python）可直接复制到 events / tasks / agent store。根因是 Mojo 无模块级可变变量，计数器/房间表只能挂 `sys`。
@@ -78,6 +81,6 @@ json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 
 2. `serves_python()` 默认 False；默认应用请求路径零帧 Python（`http/streaming`、`build_scope_dict` 清零）。
 3. 四条安全默认值翻转后，`tests/test_known_gaps.mojo`（103 段）**全红**——四条钉子就是验收器。
 4. 405 + `Allow`、docs 显式挂载、`rate` 参与判定的行为翻转各有对应测试翻新。
-5. sqlite 三调用点走 FFI，`Python.import_module("sqlite3")` 在 `src/` 清零。
-6. migration guide 覆盖全部形变条目（错误形状 / A2A task / graphql resolver / wire 字节两处差异），`[Unreleased]` 66 条全部归入 2.0.0。`
+5. sqlite 面按 09-22 盘点结算：结构性阻塞 2 处（连接以 PEP-249 `PythonObject` 在签名里流动 / 共享连接存在 `sys` 槽）与 Python 域 3 处（内嵌源码、用户脚本）各有归档结论。⚠️ 验收口径**不再**用「`import_module("sqlite3")` 在 `src/` 清零」——后三处里有两处连 `import sqlite3` 这个字面都不出现（写作 `json as j, sqlite3, datetime` 与 `import sqlite3, json` 的内嵌源码），grep 数不出来，拿它当判据会得到假绿。
+6. migration guide 覆盖全部形变条目。**当前进度：已入库的 5 条 Breaking 已全部登记**（ORM FFI 非破坏 / DI 的 `db` 通道 / 中间件配置键 / `req.di` 延迟物化 / A2A 与 graphql 的 wire 字节），V2-01/13/14 三条在落地时补。`[Unreleased]` 的 113 条全部归入 2.0.0。
 7. V2-17 / V2-18 延后决定回写 roadmap-v2.md，并在 README 已知缺口清单同步措辞。
