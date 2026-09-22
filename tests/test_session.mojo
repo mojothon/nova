@@ -215,8 +215,44 @@ def main() raises:
 
     print()
 
-    # 10. Redis-backed store (skipped when no Redis is reachable)
-    print("--- 10. Redis store backend ---")
+    # 10. the session cookie is Secure by default (V2-15)
+    #
+    # HttpOnly and SameSite=Lax were already on; `Secure` was the one
+    # attribute left off, i.e. the session id was offered over plaintext
+    # HTTP too. Flipping it is the cheap half of "don't leak the session
+    # id on an unencrypted hop" and the expensive half is the honest
+    # cost: over plain HTTP the browser refuses to store or return the
+    # cookie, which on localhost reads as "cannot log in". `secure=False`
+    # is the way back.
+    var app_sec = Nova()
+    _ = mount_session(app_sec, secret=secret)
+    app_sec.get("/set", _set_h)
+    var client_sec = TestClient.from_app(app_sec)
+    var sc_sec = client_sec.get("/set").headers.get("Set-Cookie")
+    check(
+        sc_sec != "" and sc_sec.find("Secure") >= 0,
+        "session cookie is Secure by default: " + sc_sec,
+    )
+    check(
+        sc_sec.find("HttpOnly") >= 0,
+        "control: HttpOnly is still there — the cookie did not become bare",
+    )
+
+    var app_plain = Nova()
+    _ = mount_session(app_plain, secret=secret, secure=False)
+    app_plain.get("/set", _set_h)
+    var client_plain = TestClient.from_app(app_plain)
+    var sc_plain = client_plain.get("/set").headers.get("Set-Cookie")
+    check(
+        sc_plain != "" and sc_plain.find("Secure") < 0,
+        "secure=False takes it back off: " + sc_plain,
+    )
+    print("[PASS] 10. session cookie is Secure by default (opt-out: secure=False)")
+
+    print()
+
+    # 11. Redis-backed store (skipped when no Redis is reachable)
+    print("--- 11. Redis store backend ---")
     var redis_ok = _probe_redis()
     if redis_ok:
         var rs = RedisSessionStore()
@@ -231,9 +267,9 @@ def main() raises:
         var gone = rs.get("t1")
         check(gone is None, "redis delete removes key")
         rs.close()
-        print("[PASS] 10. Redis store roundtrip")
+        print("[PASS] 11. Redis store roundtrip")
     else:
-        print("[SKIP] 10. Redis store (no Redis on 127.0.0.1:6379)")
+        print("[SKIP] 11. Redis store (no Redis on 127.0.0.1:6379)")
 
     print()
     print("ALL SESSION TESTS PASSED")

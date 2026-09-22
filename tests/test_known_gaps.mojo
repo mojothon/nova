@@ -1,27 +1,30 @@
 """Known-gap pinning tests (PLAN.md § known gaps — section 103).
 
-Four behaviours that the audit flagged as *probable* defects. The point
-of this file is to turn each one from "suspected" into "acknowledged":
-every assertion here records **what the code does today**, not what it
-should do. Each gap carries a control assertion that proves the
-surrounding machinery works, so a failure here means "the gap changed",
-never "the test is confused".
+One behaviour that the audit flagged as a *probable* defect. The point of
+this file is to turn it from "suspected" into "acknowledged": every
+assertion here records **what the code does today**, not what it should
+do. Each gap carries a control assertion that proves the surrounding
+machinery works, so a failure here means "the gap changed", never "the
+test is confused".
 
 **If a gap gets fixed, the matching assertion goes red — that is the
 signal to delete it and move the fact into the docs, not to weaken it.**
-Gap 1 (the static date axis) went that way on 2026-09-20: V2-16 added
-``If-Modified-Since`` to the request grab list, the pin went red and was
-replaced by ``_test_date_axis_survives_the_onion`` in
-:mod:`tests.test_static`, which asserts the behaviour instead of pinning
-its absence.
 
-1. ``SecurityHeadersConfig.production()`` still ships no CSP.
-2. ``SessionMiddleware`` defaults ``secure=False``.
-3. ``jwt_verify`` ignores ``nbf`` (but does honour ``exp``).
-4. ``TaskBroker.consume`` is ``BRPOP``: the message leaves the queue
+1. ``TaskBroker.consume`` is ``BRPOP``: the message leaves the queue
    before the handler runs, so a worker crash loses it for good.
+   (Roadmap V2-17 — deferred past 2.0: the fix changes ``consume``'s
+   semantics, so it rides the next MAJOR.)
 
-Requires ``redis-server`` for gap 4 (same throwaway instance on 6399
+Three gaps used to live here and left on 2026-09-23, when V2-15 flipped
+the four security defaults: ``production()`` now ships a CSP, the session
+cookie carries ``Secure``, CSRF compares tokens in constant time and
+``jwt_verify`` enforces ``nbf``. Their facts moved into the tests of the
+modules that own them — :mod:`tests.test_security`,
+:mod:`tests.test_session`, :mod:`tests.test_jwt` — which assert the
+behaviour instead of pinning its absence. The switches stayed behind as
+opt-outs; see :func:`_flipped_defaults_have_opt_outs`.
+
+Requires ``redis-server`` for gap 1 (same throwaway instance on 6399
 that section 66 starts; override with ``NOVA_REDIS_PORT``).
 """
 
@@ -30,7 +33,7 @@ from std.python import Python
 from nova.middlewares.configs import CsrfConfig, SecurityHeadersConfig
 from nova.security.csrf import _token_matches
 from nova.security.jwt import jwt_verify
-from nova.session.middleware import SameSite, SessionMiddleware
+from nova.session.middleware import SessionMiddleware
 from nova.tasks.broker import TaskBroker
 from nova.tasks.redis_client import RedisClient
 from nova.testing.check import check
@@ -70,95 +73,7 @@ def _redis_port() raises -> Int:
     return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
 
 
-# ── 1. CSP in production() ────────────────────────────────────────────────
-
-
-def _gap_csp_absent_in_production() raises:
-    """``production()`` tightens HSTS but still ships an empty CSP.
-
-    An empty default is a defensible opt-in (the constructor comment says
-    so). A preset literally named ``production`` that hardens HSTS and
-    leaves CSP blank is not — CSP is the one header that blunts XSS.
-    """
-    var d = SecurityHeadersConfig()
-    check(
-        d.content_security_policy == "",
-        "control: the default CSP is empty by design (opt-in)",
-    )
-    check(
-        d.x_frame_options == "DENY",
-        "control: the default does harden other headers (X-Frame-Options)",
-    )
-
-    var p = SecurityHeadersConfig.production()
-    check(
-        p.hsts_max_age != 0,
-        "control: production() does tighten HSTS — so the preset is "
-        "supposed to raise the bar",
-    )
-    check(
-        p.content_security_policy == "",
-        "KNOWN GAP: SecurityHeadersConfig.production() still ships an "
-        "empty Content-Security-Policy. Red here means production() now "
-        "sets a CSP; delete this pin.",
-    )
-
-
-# ── 2. session cookie Secure ──────────────────────────────────────────────
-
-
-def _gap_session_secure_off() raises:
-    """The session cookie defaults to ``secure=False``.
-
-    HttpOnly and SameSite=Lax are both on by default, so this is not "the
-    cookie is wide open" — it is one attribute left off, the one that keeps
-    the session id off a plaintext connection.
-    """
-    var mw = SessionMiddleware()
-    check(
-        mw.secure == False,
-        "KNOWN GAP: SessionMiddleware defaults secure=False, so the "
-        "session cookie is offered over plaintext HTTP too. Red here means "
-        "the default flipped; delete this pin.",
-    )
-    check(
-        mw.http_only == True,
-        "control: HttpOnly is on by default — the defaults are not simply "
-        "all-permissive",
-    )
-    check(
-        mw.same_site == SameSite.LAX,
-        "control: SameSite defaults to Lax — secure=False is the outlier",
-    )
-
-
-# ── 3. JWT nbf ────────────────────────────────────────────────────────────
-
-
-def _gap_jwt_nbf_unchecked() raises:
-    """``nbf`` is never looked at; ``exp`` is.
-
-    A token that is not yet valid verifies cleanly. Paired with an expired
-    token that is rejected, which proves the module does read time claims —
-    it just does not read this one.
-    """
-    var not_yet = _mk_token(JWT_SECRET, 3600, 7200)
-    check(
-        _verify_ok(JWT_SECRET, not_yet),
-        "KNOWN GAP: a token whose nbf is 2h in the future is accepted — "
-        "jwt_verify never reads nbf. Red here means nbf is now enforced; "
-        "delete this pin.",
-    )
-
-    var expired = _mk_token(JWT_SECRET, -3600, -7200)
-    check(
-        not _verify_ok(JWT_SECRET, expired),
-        "control: an expired token is rejected — time claims are honoured, "
-        "only nbf is skipped",
-    )
-
-
-# ── 4. BRPOP loses the message ────────────────────────────────────────────
+# ── 1. BRPOP loses the message ────────────────────────────────────────────
 
 
 def _gap_brpop_loses_message() raises:
@@ -215,84 +130,81 @@ def _gap_brpop_loses_message() raises:
     broker.close()
 
 
-# ── 5. the opt-in switches (V2-15) ──────────────────────────────────────
+# ── 2. the opt-out switches (V2-15) ──────────────────────────────────────
 
 
-def _gaps_have_opt_in_switches() raises:
-    """Every gap above is reachable today, through a switch.
+def _flipped_defaults_have_opt_outs() raises:
+    """Every flipped default can be taken back off.
 
-    The four defaults are frozen until MAJOR (roadmap V2-15), but none of
-    them is a dead end: each has an opt-in a caller can turn on right
-    now. These pins are what make "just add a switch" an answer instead
-    of a promise — if a switch stops working these go red while the gap
-    pins above stay green, which is exactly the split we want.
+    The four defaults flipped together at MAJOR (roadmap V2-15), and each
+    switch that used to be an opt-in is now an opt-out. These pins are
+    what keep "flip the default" from being a one-way door: if an opt-out
+    stops working these go red while the default itself stays put, which
+    is exactly the split we want.
     """
-    # CSP — production() takes one now.
-    var policy = "default-src 'self'; object-src 'none'"
-    var hardened = SecurityHeadersConfig.production(csp=policy)
+    # CSP — production() ships one now; csp="" is the way back to none.
+    var policy = "default-src \'self\'; object-src \'none\'"
     check(
-        hardened.content_security_policy == policy,
-        "opt-in: SecurityHeadersConfig.production(csp=…) ships that CSP — "
-        "the gap is closable without patching nova",
+        SecurityHeadersConfig.production().content_security_policy != "",
+        "default: production() ships a CSP",
     )
     check(
-        SecurityHeadersConfig.production().content_security_policy == "",
-        "control: passing nothing still ships no CSP — the switch did not "
-        "quietly turn itself on",
-    )
-
-    # Session cookie — secure=True is honoured.
-    check(
-        SessionMiddleware(secure=True).secure == True,
-        "opt-in: SessionMiddleware(secure=True) marks the cookie Secure — "
-        "the gap is closable without patching nova",
+        SecurityHeadersConfig.production(csp="").content_security_policy == "",
+        "opt-out: production(csp=\"\") sends none",
     )
     check(
-        SessionMiddleware().secure == False,
-        "control: the default is still False — the switch did not quietly "
-        "turn itself on",
+        SecurityHeadersConfig.production(csp=policy).content_security_policy
+        == policy,
+        "opt-out: a passed policy still replaces the default",
     )
 
-    # CSRF — constant-time comparison.
+    # Session cookie — Secure by default, and removable.
     check(
-        CsrfConfig().constant_time == False,
-        "control: CsrfConfig.constant_time defaults off (today's `==`)",
+        SessionMiddleware().secure == True,
+        "default: the session cookie is Secure",
+    )
+    check(
+        SessionMiddleware(secure=False).secure == False,
+        "opt-out: SessionMiddleware(secure=False) takes it back off",
+    )
+
+    # CSRF — constant-time by default, and switchable.
+    check(
+        CsrfConfig().constant_time == True,
+        "default: tokens are compared in constant time",
     )
     check(
         _token_matches("abc123", "abc123", True),
-        "opt-in: equal tokens still match under constant_time",
+        "control: equal tokens still match under constant_time",
     )
     check(
         not _token_matches("abc123", "abc124", True),
-        "opt-in: a differing token is rejected by the constant-time compare",
+        "control: a differing token is rejected by the constant-time compare",
     )
     check(
         not _token_matches("abc123", "abc1234", True),
-        "opt-in: a longer token is rejected — the length gate still holds "
-        "in constant-time mode",
+        "control: a longer token is rejected — the length gate still holds",
     )
     check(
         _token_matches("abc123", "abc123", False),
-        "control: with the flag off this is `==` — constant_time did not "
+        "opt-out: with the flag off this is `==` — constant_time did not "
         "become unconditional",
     )
 
-    # JWT nbf — verify_nbf enforces it.
+    # JWT nbf — enforced by default, and skippable.
     var not_yet = _mk_token(JWT_SECRET, 3600, 7200)
     check(
         not _verify_ok(JWT_SECRET, not_yet, True),
-        "opt-in: jwt_verify(..., verify_nbf=True) rejects a token whose nbf "
-        "is 2h in the future",
+        "default: a token whose nbf is 2h in the future is rejected",
     )
     check(
         _verify_ok(JWT_SECRET, not_yet, False),
-        "control: without the flag the same token is still accepted — "
-        "verify_nbf did not quietly turn itself on",
+        "opt-out: jwt_verify(..., verify_nbf=False) accepts the same token",
     )
     var started = _mk_token(JWT_SECRET, 3600, -7200)
     check(
         _verify_ok(JWT_SECRET, started, True),
-        "control: verify_nbf does not reject a token whose nbf has passed",
+        "control: a token whose nbf has passed still verifies",
     )
 
 
@@ -300,13 +212,10 @@ def _gaps_have_opt_in_switches() raises:
 
 
 def main() raises:
-    _gap_csp_absent_in_production()
-    _gap_session_secure_off()
-    _gap_jwt_nbf_unchecked()
     _gap_brpop_loses_message()
-    _gaps_have_opt_in_switches()
+    _flipped_defaults_have_opt_outs()
     print(
-        "test_known_gaps: all pins hold — the four gaps are still as "
-        "documented, and each of the four frozen defaults has a switch "
-        "that closes it today"
+        "test_known_gaps: all pins hold — the BRPOP gap is still as "
+        "documented, and each default V2-15 flipped has a switch that "
+        "takes it back off"
     )

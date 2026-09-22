@@ -312,6 +312,69 @@ def _forge_token(secret: String, payload_json: String) raises -> String:
     return signing + "." + base64url_encode(hmac_sha256(secret_bytes, msg_bytes))
 
 
+comptime NBF_HELPER = "import hmac, hashlib, base64, json, time\ndef b64(b):\n    return base64.urlsafe_b64encode(b).rstrip(b'=').decode()\ndef make(secret, exp_delta, nbf_delta):\n    now = int(time.time())\n    h = b64(json.dumps({'alg': 'HS256', 'typ': 'JWT'}, separators=(',', ':')).encode())\n    p = b64(json.dumps({'sub': '1', 'role': 'user', 'email': 'a@b.c', 'iat': now, 'exp': now + exp_delta, 'nbf': now + nbf_delta}, separators=(',', ':')).encode())\n    s = b64(hmac.new(secret.encode(), (h + '.' + p).encode(), hashlib.sha256).digest())\n    return h + '.' + p + '.' + s\n"
+
+
+def _token_with_nbf(secret: String, exp_delta: Int, nbf_delta: Int) raises -> String:
+    """A real HS256 token signed in Python — nova must not care who signed."""
+    var mk = Python.evaluate(
+        "lambda src, sec, e, n: (lambda g: (exec(src, g), g['make'](sec, e, n))[1])({})"
+    )
+    return String(mk(NBF_HELPER, secret, exp_delta, nbf_delta))
+
+
+def _accepted(secret: String, token: String, verify_nbf: Bool) -> Bool:
+    var rejected = True
+    try:
+        var claims = jwt_verify(secret, token, verify_nbf)
+        _ = claims
+        rejected = False
+    except:
+        pass
+    return not rejected
+
+
+def test_nbf_is_enforced_by_default() raises:
+    """``nbf`` is part of verification since 2.0, not an opt-in extra.
+
+    A token that says "valid from tomorrow" used to be accepted today —
+    ``exp`` was read, ``nbf`` was not. Both time claims are checked now;
+    ``verify_nbf=False`` is the way back to the old behaviour.
+    """
+    var secret = "nbf-default-secret-key-32-bytes!!"
+
+    var not_yet = _token_with_nbf(secret, 3600, 7200)
+    assert_false(
+        _accepted(secret, not_yet, True),
+        "a token whose nbf is 2h in the future is rejected by default",
+    )
+    assert_true(
+        _accepted(secret, not_yet, False),
+        "verify_nbf=False is the way back to accepting it",
+    )
+
+    var started = _token_with_nbf(secret, 3600, -7200)
+    assert_true(
+        _accepted(secret, started, True),
+        "control: a token whose nbf has passed still verifies",
+    )
+
+    var expired = _token_with_nbf(secret, -3600, -7200)
+    assert_false(
+        _accepted(secret, expired, True),
+        "control: exp is still enforced — nbf did not replace it",
+    )
+
+    # The native flavour checks the same claim.
+    var native_rejected = True
+    try:
+        _ = jwt_verify_json(secret, not_yet)
+        native_rejected = False
+    except:
+        pass
+    assert_true(native_rejected, "jwt_verify_json enforces nbf too")
+
+
 def test_verify_json_native() raises:
     """``jwt_verify_json`` returns a ``json.Value`` and never touches Python.
 
@@ -392,6 +455,7 @@ def main() raises:
     tests.append("test_different_tokens_differ")
     tests.append("test_special_char_claims_roundtrip")
     tests.append("test_verify_json_native")
+    tests.append("test_nbf_is_enforced_by_default")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -421,6 +485,8 @@ def main() raises:
                 test_special_char_claims_roundtrip()
             elif name == "test_verify_json_native":
                 test_verify_json_native()
+            elif name == "test_nbf_is_enforced_by_default":
+                test_nbf_is_enforced_by_default()
             passed += 1
             print("  PASS " + name)
         except e:
