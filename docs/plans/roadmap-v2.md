@@ -26,7 +26,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | 编号 | 主题 | 状态 | 完成判据（可见的地方） |
 |------|------|------|------------------------|
 | [V2-01](#v2-01-默认错误形状统一为-rfc-9457) | 默认错误形状统一为 RFC 9457 | 🟥 2.0 必做 | 不挂中间件也满足 `problem+json` |
-| [V2-02](#v2-02-未知方法打已存在路径回-405) | 未知方法打已存在路径回 405 | 🟧 2.0 候选 | 方法不匹配 → `405` + `Allow`；**今日的 404 已钉**（见该节「已钉」） |
+| [V2-02](#v2-02-未知方法打已存在路径回-405) | 未知方法打已存在路径回 405 | ✅ 2026-09-22 落地 | 方法不匹配 → `405` + 必带 `Allow`；两种未命中已分家（含 raw 车道、顺序规范化） |
 | [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | 🟧 2.0 候选 | 默认路径不再为 DI 建 dict |
 | [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | 🟧 2.0 候选 | 默认不再出现这两条路由 |
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
@@ -65,9 +65,14 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-02 未知方法打已存在路径回 405
 
-🟧 **2.0 候选**（RFC 9110 要求 405 + `Allow`；今天回 404）。
+✅ **已落地（2026-09-22）** —— **行为变更，不是 bug 修**（下面「为什么」那段仍然成立，这条攒到 2.0 才动是对的）。
 
-- **现状**：`src/nova/routing/router.mojo` 的 `dispatch()` 在 trie 没命中时统一 `return not_found("Nova 404: Route not found -> ...")`。路径存在但方法不对、与路径根本不存在，落到同一个 404。
+- **改法**：trie 未命中后不再直接 `not_found(...)`，而是问一句「这条路径在别的动词下有没有 handler」（新增 `Router.allowed_methods`）—— 空 ⇒ 路径不存在 ⇒ `404`；非空 ⇒ `405` + `Allow`。这一问与请求级的那条 walk 共用同一个「静态优先、参数其次」的实现（抽出 `_match_path_from`，`_walk_from` 与 `allowed_methods` 都调它）：两个答案若各写一份，迟早会在某次 trie 改动后漂移 —— 而漂移的表现是「路由表说没有」与「客户端被 405 拦下」互相矛盾。
+- **`Allow` 的三条口径**：① **两条车道都算** —— `app.raw_get` 注册的路径在 trie 里根本不存在，但对客户端是存在的，不问就漏（`RawRouter.methods_for` 反向扫键，只在 404 路径上跑）；② 同一动词只列一次；③ **顺序规范化**（`GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE`，其余按注册顺序接在后面）—— 顺序跟着注册走的话，有人把 `app.post` 挪到 `app.get` 上面就能改变线上每个 405 的一个头部，服务端毫无理由的变化。
+- **洋葱路径（客户端真正走的那条）**：不能在 `serve()` 里提前 `return` 405 —— 中间件得先看一眼请求，CORS 预检就是靠这个。所以允许列表由分发层放进 `NovaRequest.state` 的 `nova.method-not-allowed` 槽，由管道收尾的 `_not_found_terminal` 取出来装到响应上（`Pipeline` 的核心是一个「只收请求」的函数，带不了参数，而请求自己的 state 袋正是为这种交接准备的）。无中间件时改的做法不同：405 照常走一次错误分发，于是 `add_exception_handler(405, ...)` 能接管它，problem 中间件也照样把它收成 problem+json。
+- **完成判据已达成**：路径存在而方法不在 ⇒ `405` + `Allow`；路径不存在仍是 404 且**不带** `Allow`。README 已知缺口第 11 条从「误会」改写为行为表；`tests/test_router.mojo` 那两条 TDD 钉子与 `test_exception.mojo` 的洋葱层那条如期翻转 —— 它们在完成判据里本来就是「待改」而不是「待修」。变异验证：漏掉 raw 车道、去掉规范化排序、洋葱路径忘了交接 state，三处分别让对应的新用例转红。
+- **一处顺带发现、本次未动**：Nova 没有隐式的 `HEAD → GET` 映射（`app.head` 是一次独立注册，与本次无关）。于是 GET-only 的路径挨 `HEAD` 现在是 `405` + `Allow: GET`（改之前是 404）—— 两次都「不满足」，但 RFC 9110 §9.3.2 期待二者同源。已在 CHANGELOG 与迁移指南写明；要不要做，是另一次的活。
+- **原「现状」**（改之前）：`src/nova/routing/router.mojo` 的 `dispatch()` 在 trie 没命中时统一 `return not_found("Nova 404: Route not found -> ...")`。路径存在但方法不对、与路径根本不存在，落到同一个 404。
 - **为什么不能直接当 bug 修**：状态码是行为。今天把 404 换成 405，正在按 404 分支处理的应用会立刻走错分支；下面 V2-01 落地后，这条还额外牵连错误体的默认形状。两条一起在 2.0 改，比拆开改两次便宜。
 - **完成判据**：路径存在而方法不在 `Allow` 列表里 → `405` + `Allow` 头；路径不存在仍是 404。为此要先给 router 补一次「路径命中 / 方法不匹配」的区分。
 - **已钉**（2026-09-20 落地，取代下面那条「未钉」）：仓库终于有对应断言了 —— `tests/test_router.mojo` 的两条（`test_method_mismatch_is_404_not_405`：五种方法打 GET-only 路径全 404、无 `Allow`、body 里不出现 `Method Not Allowed`；`test_missing_path_and_wrong_method_are_the_same_miss`：两种未命中在 `match()` 里同为 `None`）与 `tests/test_exception.mojo` 的 `test_unknown_method_on_known_path_is_404`（洋葱路径上的客户端视角）。钉的是**今日的 404**，不是期望的 405：变异验证把期望改成 `405` + `Allow` 后三条一起转红。**2.0 翻行为时要把这组用例连同 README 第 11 条一起改**，改它们是本条完成判据的一部分。

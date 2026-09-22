@@ -90,7 +90,7 @@ After 钩子以尾递归方式按注册顺序执行，保证每个钩子都能�
 
 ## 404 错误的钩子处理
 
-即使路由未匹配返回 404，after 钩子仍然会执行：
+即使路由未匹配返回 404，after 钩子仍然会执行（路径存在而动词没注册时是 **405 + `Allow`**，钩子一样跑）：
 
 ```mojo
 def mark_404(var resp: Response) raises -> Response:

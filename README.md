@@ -246,7 +246,15 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 8. **明文请求体没发完时得不到明确答复（socket 层事实，进程内测试看不到）**：`Content-Length` 承诺的上行没有发完时，服务端既不报错也不回 `4xx`，而是一直等到空闲计时器把连接收掉 —— 连接是被占住，不是被拒绝。（`Transfer-Encoding: chunked` 的上行已不属于这一条：09-20 起上游 flare 的请求解析器按分块帧收尾，handler 拿到完整请求体；此前是空体 + 紧随 `400` + 关连接。已随 flare `0.2.1` 发布（0.2.1 与 0.2.0 build 5 同一份源码，抬 MINOR 只为让该修复能被依赖钉住 —— conda 约束不到 build），nova 依赖已收紧到 `>= 0.2.1,<0.3`。）两条都由 `tests/test_wire_protocol.mojo` 钉住（TCP keep-alive、流水线字节对齐、chunked 请求与响应分帧也在这份里）。 🟩 [V2-09](docs/plans/roadmap-v2.md)「chunked 那一半已由上游修掉」。
 9. **限流是全进程一个桶，`rate` 不参与判定**：请求路径只读 `burst`（每窗口上限），窗口固定 1 秒；`rate` 存在 `RateLimitConfig` 里但没人读——调它不改变行为。也没有 per-client 分桶（`key_extractor` 只出现在 docstring 里）。多 worker 时每进程一份配额。见 [docs/rate-limiting.md](docs/rate-limiting.md)。 🟧 [V2-06](docs/plans/roadmap-v2.md)——2026-09-20 判定：补上 `rate` 只会让**更多**请求被拒（属行为变更，随 2.0），而文档侧本来就用一个 warning 明写它不参与判定，所以不是「文档承诺了而实现没做到」的缺陷。
 10. **编译器坑（重要）**：随 Mojo 1.0.0 发布的编译器会把 `assert` / `debug_assert` 编译成空操作——`assert False` 通过并 exit 0。因此 Nova 全部测试用 `nova.testing.check`（失败打印 + `abort()`，exit 132）。**下游若用 `assert` 写测试，结果是假绿。**
-11. **未知方法打已存在路径回 404 而不是 405**：路由 trie 命中失败时不区分「路径不存在」与「方法不允许」，两者都落到 `dispatch()` 里那句 `not_found(...)`（`src/nova/routing/router.mojo`）；RFC 9110 要求后者回 `405` 并带 `Allow`。**今日行为已钉住**（此前它长期是那份 2.0 清单里唯一「只有文档、没有断言」的条目）：`tests/test_router.mojo` 的 `test_method_mismatch_is_404_not_405` / `test_missing_path_and_wrong_method_are_the_same_miss` 钉单元层——GET-only 的路径挨 POST/PUT/PATCH/DELETE/OPTIONS 全是 404 且不带 `Allow`；`tests/test_exception.mojo` 的 `test_unknown_method_on_known_path_is_404` 钉洋葱层——这类请求在客户端看来与路径不存在是同一个 404。用例名里的「today」是给 2.0 留的开关：真翻成 405 时这组断言先红，改它们是 V2-02 落地的一部分。 🟧 [V2-02](docs/plans/roadmap-v2.md)。
+11. **两种「未命中」现在是两种响应**（原第 11 条「未知方法打已存在路径回 404」，已随 ✅ [V2-02](docs/plans/roadmap-v2.md) 落地，这里留下的是行为表）：过去 trie 命中失败时不区分二者，两类请求都掉进 `dispatch()` 里同一句 `not_found(...)`；现在按「这条**路径**注册过哪些方法」分开回答，`Allow` 是 405 的必带头部（RFC 9110 §15.5.6）——只说「不许」不说「哪些许」，客户端只能挨个动词试。
+
+    | 请求 | 响应 | 判据 |
+    | --- | --- | --- |
+    | `GET /nope` | `404`，**不带** `Allow` | 路径本身没注册 |
+    | `POST /orders`（这条路只有 `GET` / `PUT`） | `405` + `Allow: GET, PUT` | 路径在，动词不在 |
+    | `PUT /any`（这条路注册了 `app.any`） | 正常命中 | `*` 覆盖一切动词，轮不到 405 |
+
+    三条口径写在实现里：`Allow` 同时问 trie 与 raw 两条车道（`app.raw_get` 注册的路径也算存在）、每个动词只出现一次（两条车道都注册同一个 GET 不会列出两个）、顺序是**规范化**的（`GET, POST, DELETE`）而不是注册顺序 —— 同一张路由表必须给出逐字节相同的头部，否则把 `app.post` 挪到 `app.get` 上面就能改变线上响应。洋葱路径上，`Allow` 由管道收尾装上：中间件先看到请求（CORS 预检就靠这个），所以 405 也会被压缩 / 安全头那些部件处理到。断言见 `tests/test_router.mojo`（单元层）与 `tests/test_exception.mojo`（洋葱层，含「有中间件时仍是 405」）。
 12. **四条安全默认值默认不开**：会话 cookie 的 `Secure`、`Content-Security-Policy`、CSRF token 的常量时间比较、JWT 的 `nbf` 校验 —— **四条都能开，只是默认不开**：`SessionMiddleware(secure=True)`、`SecurityHeadersConfig.production(csp="default-src 'self'")`、`CsrfConfig.constant_time = True`、`jwt_verify(secret, token, verify_nbf=True)`。默认不开不是漏做：`secure=True` 会让纯 HTTP 的开发环境收不到会话 cookie（`localhost` 上表现为登录不上），CSP 会弄坏已经能跑的页面（内联脚本、CDN），另两条改的是「哪些 token 算有效」。四条都是默认值翻转，属冻结的行为面，因此攒到一起在 MAJOR 做，当前只提供开关。 🟧 [V2-15](docs/plans/roadmap-v2.md)。
 13. **多区间 `Range` 被忽略，回 200 全文**：`Range: bytes=0-9,20-29` 与非字节单位（`items=`）都不实现，客户端拿到完整正文而不是 `multipart/byteranges`。这是**有意如此** —— 只返回第一段等于骗客户端说支持了（见 [docs/static-files.md](docs/static-files.md) 的「字节范围」）。单区间的三种写法与越界时的 `416` 都是完整的。 ⬜ [V2-19](docs/plans/roadmap-v2.md)。
 

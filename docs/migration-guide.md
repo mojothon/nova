@@ -107,6 +107,33 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   带 `data` 的执行结果信封本次**没有**动 —— 它仍由 Python dict 序列化，上面的旧写法对口它依然有效。这一处
   不一致会随 V2-14 的本体（给 resolver 一个显式返回契约）一并消失。
 
+- **路径存在而方法没注册：404 → 405 + `Allow`**（V2-02）：改之前，写错动词和写错路径在客户端看来是
+  同一个 404 —— `POST /orders`（这条路只注册了 GET）和 `GET /nope` 拿到一模一样的响应。现在两者分开：
+
+  | 请求 | 改前 | 改后 |
+  | --- | --- | --- |
+  | `GET /nope`（没这条路） | `404` | `404`，**不带** `Allow` |
+  | `POST /orders`（这条路只有 `GET`） | `404` | `405` + `Allow: GET` |
+
+  **服务端通常不用改**：路由注册一行不动。要改的是**把 404 当成「动词写错了」来判断的那一侧**——客户端、
+  集成测试、以及任何 `if status == 404: 换个动词重试` 的代码。反过来只想问「有没有这条路」时，现在有
+  了直接答案：看 `Allow` 是不是空，而不是从状态码猜。
+
+  ```mojo
+  # 前:两种未命中长得一样,只能靠文案区分
+  assert_eq(resp.status, 404, "wrong verb")            # 路径写错时也会绿 —— 这是一条假阳性的断言
+
+  # 后:两种未命中各有各的答案
+  assert_eq(resp.status, 405, "POST on a GET-only route")
+  assert_eq(String(resp.headers.get("Allow")), "GET", "the header names what would work")
+  ```
+
+  三点口径写在实现里,迁移动作之外也值得知道:`Allow` 把 **raw 车道也算进去**(`app.raw_get` 注册的路径
+  同样算「存在」);同一个动词只列一次;顺序是规范化的(`GET, POST, DELETE`)而不是注册顺序,所以
+  同一份路由表给出的头部逐字节不变。`app.any` 注册的路径不受影响 —— 通配命中一切动词,轮不到 405。
+  **HEAD 是唯一的例外**：Nova 没有隐式的 `HEAD → GET` 映射（`app.head` 是单独注册，与本次无关），因此
+  GET-only 的路径挨 `HEAD` 拿到 `405` + `Allow: GET`；要让 HEAD 可用，显式注册 `app.head(path, handler)`。
+
 
 
 ### 1.0.0（0.x 阶段收口;自此仅 MAJOR 破坏）

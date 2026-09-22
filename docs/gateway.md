@@ -5,7 +5,9 @@
 !!! note "挂载入口是 `app.any` —— 任意方法"
     这两个适配器能挂在真实路由上，入口是 `app.any(path, handler)`：一个**任意方法**的注册点。
     WSGI / ASGI 应用本来就要吃掉 GET 之外的全部方法（POST、DELETE，以及 Nova 没有快捷方法的
-    那些动词），注册成 `app.get` 的话，其余方法一律 404。
+    那些动词）。注册成 `app.get` 的话，其余方法**会被这条 GET 路由挡住**：请求进不到适配的应用，
+    路由器按「路径存在、动词没注册」回 `405`，并在 `Allow` 里写 `GET`（详见 README「已知缺口」
+    第 11 条的行为表）。
 
     ```mojo
     from nova.gateway import WSGIApp

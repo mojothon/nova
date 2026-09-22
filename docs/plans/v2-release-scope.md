@@ -25,10 +25,10 @@
 | V2-03 | `req.di` 不再默认物化 | 🟧 候选 | **进 2.0** | 与 V2-10 是同一件事的两端，分开结算会做两遍 |
 | V2-10 | 默认路径零 Python | 🟧 目标 | **进 2.0** | 判据 `serves_python()` 默认 False；剩余两处：`http/streaming`、`build_scope_dict` |
 | V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | 🟧 候选 | **进 2.0** | 四条翻转钉子已备（103 段 `test_known_gaps.mojo`，任一变红即该缺口已修）；MAJOR 是唯一合法时点，错过再等一版 |
-| V2-02 | 未知方法回 405 | 🟧 候选 | **进 2.0（顺手）** | 行为翻转 + `Allow` 头，几行；今日 404 已钉，翻完改钉子 |
+| V2-02 | 未知方法回 405 | ✅ 2026-09-22 落地 | 已做 | 行为翻转 + `Allow` 头；今日 404 的钉子已随之翻转，`Allow` 含 raw 车道、顺序规范化、洋葱路径走管道收尾 |
 | V2-04 | docs/openapi 显式挂载 | 🟧 候选 | **进 2.0（顺手）** | 默认值翻转，`disable_openapi_docs()` 的反向 |
 | V2-06 | 限流 `rate` 参与判定 + per-client 桶 | 🟧 候选 | **进 2.0（顺手）** | 判定已写清（09-20）；per-client 默认仍全进程一桶，只是让 `rate` 不再是死配置 |
-| V2-11 | 删除 deprecated 面 | 🟧 政策 | **进 2.0（空转）** | 1.x 至今零 deprecated 项；政策照抄执行即可。jinja2 legacy 通道（template.mojo 主引擎已是 flare 原生 `Template`）届时一并评估删除 |
+| V2-11 | 删除 deprecated 面 | ✅ 2026-09-22 结算 | 已做 | 1.x 至今零 deprecated 项；jinja2 通道经复核**不是** legacy（见 roadmap 该节），不删。结算的产出是账本 + `pixi run gate-deprecation` |
 | V2-17 | 任务队列 ack | 🟧 候选 | **延后 2.x** | 是功能缺口不是形状变化，放 2.1 不违约；与「BRPOP 丢任务」钉子同侧 |
 | V2-18 | TLS 并发 accept | 🟧 候选 | **延后 2.x** | 同上，性能项；`serve_tls` 单线程串行是当前文档如实描述的边界 |
 | V2-05 | Accept-Language 宽容回退 | ⬜ 设计如此 | 不进 | 若收紧则做成开关，另行立项 |

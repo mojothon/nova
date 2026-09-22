@@ -93,6 +93,10 @@ app.add_middleware(problems.install())   # 在 CSRF 内侧，看不到它的 403
 其中 422 的校验数组以 `errors` 扩展成员保留。**路由不匹配的 404 默认 body 是空的**，
 只有挂上中间件才会带上 `detail` / `instance`。
 
+「路由不匹配」现在是两种响应（V2-02 起）：**路径不存在** → `404`；**路径存在而动词没注册**
+→ `405` 且必带 `Allow`。两者都走这里的错误分发，所以 `add_exception_handler(405, ...)` 能接管
+后者，problem 中间件也照样把它收成 problem+json —— 与 404 一样，挂着中间件才带 `detail`。
+
 这也说明为什么这件事留到 2.0：只要靠 opt-in 中间件，就永远管不到比它更外层的拒绝。
 要让所有路径统一，得改默认值本身，见 `docs/plans/roadmap-v2.md` 的 V2-01。
 
