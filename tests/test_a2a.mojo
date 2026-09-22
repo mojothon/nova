@@ -3,6 +3,8 @@
 # and context store.
 
 from std.python import Python, PythonObject
+from json.prelude import dumps, loads
+
 from nova.a2a import (
     A2AAgent,
     AgentCard,
@@ -31,6 +33,11 @@ def _is_none(obj: PythonObject) raises -> Bool:
     return Int(py=Python.int(
         Python.evaluate("lambda o: int(o is None)")(obj)
     )) != 0
+
+
+def _py_dumps(obj: PythonObject) raises -> String:
+    """Serialize a Python object with Python's own json (spacing differs)."""
+    return String(Python.import_module("json").dumps(obj))
 
 
 # ── Tests: TaskStatus ───────────────────────────────────────────────
@@ -79,6 +86,7 @@ def test_task_create() raises:
     _assert_equal_str(task.id, "task-001", "task id")
     _assert_equal_str(task.status, "submitted", "initial status")
     _assert_equal_int(len(task.history), 0, "empty history")
+    _assert_equal_int(len(task.messages), 0, "empty messages")
     _assert_equal_int(len(task.artifacts), 0, "empty artifacts")
     _assert_true(task.created_at.byte_length() > 0, "has created_at")
     print("[OK] test_task_create passed")
@@ -110,7 +118,7 @@ def test_agent_create() raises:
     )
     _assert_equal_str(agent.card.name, "nova", "agent name")
     _assert_equal_str(agent.card.description, "Nova A2A agent", "agent desc")
-    _assert_equal_int(len(agent.tasks), 0, "no tasks yet")
+    _assert_equal_int(agent.tasks.len(), 0, "no tasks yet")
     print("[OK] test_agent_create passed")
 
 
@@ -161,10 +169,9 @@ def test_task_lifecycle() raises:
     _assert_equal_str(status, "completed", "now completed")
 
     # Verify task data
-    var task_py = agent.get_task(tid)
-    _assert_true(not _is_none(task_py), "task exists")
-    var history = task_py["history"]
-    _assert_true(len(history) >= 2, "has history entries")
+    var task = agent.get_task(tid)
+    _assert_equal_str(task.id, tid, "task carries its id")
+    _assert_true(len(task.history) >= 2, "has history entries")
 
     print("[OK] test_task_lifecycle passed")
 
@@ -178,6 +185,38 @@ def test_list_tasks() raises:
     var tasks = agent.list_tasks()
     _assert_equal_int(len(tasks), 3, "3 tasks")
     print("[OK] test_list_tasks passed")
+
+
+def test_task_store_is_mojo() raises:
+    """The store is a Mojo cell now, not a Python dict on ``sys`` (V2-13).
+
+    Two things the dict gave are still true — a copy of the agent
+    shares one store, and one renderer produces both the document and
+    the dict a listener sees.  One thing is no longer true:
+    ``get_task`` hands back a copy, so writing to what you got cannot
+    move the stored task.  Until 2.0 it returned the stored dict
+    itself, which meant every caller was mutating shared state.
+    """
+    var agent = A2AAgent(name="nova", url="http://localhost/a2a")
+    var tid = agent.create_task()
+
+    var twin = agent
+    _assert_equal_int(twin.tasks.len(), 1, "a copy shares one store")
+    _ = twin.create_task()
+    _assert_equal_int(agent.tasks.len(), 2, "a task created by the copy is visible")
+
+    var detached = agent.get_task(tid)
+    detached.status = "failed"
+    _assert_equal_str(
+        agent.get_task_status(tid), "submitted", "the stored task is untouched",
+    )
+
+    var rendered = agent.get_task(tid)
+    _assert_equal_str(
+        dumps(loads(_py_dumps(rendered.to_py()))), rendered.to_json(),
+        "one renderer: the dict a listener sees is the served document",
+    )
+    print("[OK] test_task_store_is_mojo passed")
 
 
 def test_cancel_task() raises:
@@ -201,14 +240,15 @@ def test_add_artifact() raises:
     _ = data.__setitem__("content", value=PythonObject("Hello World"))
     agent.add_artifact(tid, "result.txt", data)
 
-    var task_py = agent.get_task(tid)
-    var artifacts = task_py["artifacts"]
+    var with_artifact = agent.get_task(tid)
+    var artifacts = with_artifact.artifacts.copy()
     _assert_equal_int(len(artifacts), 1, "1 artifact")
     _assert_equal_str(
-        String(artifacts[0]["name"]), "result.txt", "artifact name",
+        String(artifacts[0]["name"].string_value()), "result.txt",
+        "artifact name",
     )
     _assert_equal_str(
-        String(artifacts[0]["data"]["content"]), "Hello World",
+        String(artifacts[0]["data"]["content"].string_value()), "Hello World",
         "artifact data",
     )
     print("[OK] test_add_artifact passed")
@@ -294,8 +334,10 @@ def test_execute_skill_terminal_status() raises:
     """
     var agent = A2AAgent("nova", "http://localhost/a2a")
     agent.add_skill("echo", "Echo", Python.evaluate("lambda p, t: p.get('q', '')"))
-    # The handler receives the live task dict, which is how it moves the
-    # task somewhere other than completed.
+    # The handler writes a status onto the task dict it is handed, and
+    # that choice is carried back — which is how it moves the task
+    # somewhere other than completed.  (Until 2.0 it got the stored dict
+    # itself, so its writes landed in our state directly.)
     agent.add_skill(
         "ask",
         "Ask",
@@ -311,9 +353,10 @@ def test_execute_skill_terminal_status() raises:
     _ = agent.execute_skill(done, "echo", params)
     _assert_equal_str(agent.get_task_status(done), "completed",
                       "a returning skill completes the task")
-    var hist = agent.get_task(done)[PythonObject("history")]
+    var finished = agent.get_task(done)
+    var hist = finished.history.copy()
     _assert_equal_str(
-        String(hist[len(hist) - 1][PythonObject("status")]),
+        String(hist[len(hist) - 1]["status"].string_value()),
         "completed",
         "completed is the last history entry",
     )
@@ -369,17 +412,18 @@ def test_persistence_reload() raises:
 
     # Simulate a restart: fresh agent on the same db file
     var agent2 = A2AAgent(name="nova", url="http://localhost/a2a", db_path=db)
-    _assert_equal_int(len(agent2.tasks), 1, "task restored")
+    _assert_equal_int(agent2.tasks.len(), 1, "task restored")
     _assert_equal_str(agent2.get_task_status(tid), "completed", "status restored")
-    var task_py = agent2.get_task(tid)
-    _assert_equal_int(len(task_py["history"]), 2, "history restored")
-    _assert_equal_int(len(task_py["artifacts"]), 1, "artifact restored")
+    var restored = agent2.get_task(tid)
+    _assert_equal_int(len(restored.history), 2, "history restored")
+    _assert_equal_int(len(restored.artifacts), 1, "artifact restored")
     _assert_equal_str(
-        String(task_py["artifacts"][0]["name"]), "out.txt", "artifact name",
+        String(restored.artifacts[0]["name"].string_value()), "out.txt",
+        "artifact name",
     )
     _assert_equal_str(
-        String(task_py["artifacts"][0]["data"]["content"]), "result text",
-        "artifact data",
+        String(restored.artifacts[0]["data"]["content"].string_value()),
+        "result text", "artifact data",
     )
 
     _rm_db(db)
@@ -396,7 +440,7 @@ def test_persistence_delete() raises:
     _assert_equal_int(agent.persisted_count(), 1, "1 row persisted")
 
     agent.delete_task(tid)
-    _assert_equal_int(len(agent.tasks), 0, "memory empty after delete")
+    _assert_equal_int(agent.tasks.len(), 0, "memory empty after delete")
     _assert_equal_int(agent.persisted_count(), 0, "store empty after delete")
 
     _rm_db(db)
@@ -415,7 +459,7 @@ def test_persistence_clear() raises:
 
     var n = agent.clear_tasks()
     _assert_equal_int(n, 2, "removed 2 tasks")
-    _assert_equal_int(len(agent.tasks), 0, "memory empty after clear")
+    _assert_equal_int(agent.tasks.len(), 0, "memory empty after clear")
     _assert_equal_int(agent.persisted_count(), 0, "store empty after clear")
 
     _rm_db(db)
@@ -436,6 +480,7 @@ def main() raises:
     test_agent_card_json()
     test_task_lifecycle()
     test_list_tasks()
+    test_task_store_is_mojo()
     test_cancel_task()
     test_add_artifact()
     test_sse_events()
@@ -447,4 +492,4 @@ def main() raises:
     test_persistence_clear()
     print()
     print("-" * 60)
-    print("ALL A2A TESTS PASSED (20/20)")
+    print("ALL A2A TESTS PASSED (21/21)")

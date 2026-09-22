@@ -8,19 +8,20 @@
 #     GET  {path}/tasks/{id}/stream  -> SSE event stream (data: lines)
 #
 # Route handlers are module-level ``raises thin`` functions that read the
-# mounted agent's state snapshot from a module-global Python dict; no Mojo
-# object crosses the request boundary, so the surface is single-threaded
-# safe and cheap to reason about.  A2AAgent.mount() in types.mojo takes the
-# snapshot and calls a2a_mount() below.
+# mounted agent's card and db_path from a module-global Python dict; the
+# task store is reached through the address of the agent's own cell, so
+# handlers share it instead of copying it.  A2AAgent.mount() in types.mojo
+# publishes those and calls a2a_mount() below.
 
+from std.memory import Pointer
 from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import dumps, loads
 
+from nova.a2a.types import Task, TaskTable
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.core.uuid import uuid_v4_hex
-from nova.core.datetime import now_local_isoformat_naive
 from nova.http.responses import Response
 from nova.http.responses import json as _json_response
 from nova.http.responses import text as _text_response
@@ -55,9 +56,24 @@ def _a2a_dumps(obj: PythonObject) raises -> String:
     return String(Python.evaluate("lambda j,o: j.dumps(o)")(py_json, obj))
 
 
-def _a2a_now() raises -> PythonObject:
-    """Current naive local ISO timestamp as a Python str."""
-    return PythonObject(now_local_isoformat_naive())
+def _a2a_table() raises -> TaskTable:
+    """The mounted agent's task store.
+
+    ``A2AAgent.mount`` published the address of the cell it owns, so a
+    task created here is a task ``list_tasks()`` returns.  With no agent
+    mounted there is no address yet and a fresh empty table stands in,
+    which is what the ``{}`` snapshot used to be.
+    """
+    var inst = _a2a_inst()
+    var address = Int(
+        py=Python.evaluate("lambda i: i.get('tasks_ptr', 0)")(inst)
+    )
+    if address == 0:
+        var fresh = TaskTable()
+        return fresh^
+    return TaskTable(
+        Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=address)
+    )
 
 
 def _a2a_has_key(obj: Value, key: String) raises -> Bool:
@@ -78,59 +94,40 @@ def _a2a_message_from_body(body: Value, fallback: String) raises -> String:
     return fallback
 
 
-# ── Task lifecycle helpers (pure Python dict operations) ────────────
+# ── Task lifecycle helpers ──────────────────────────────────────────
+#
+# Every part of a task below is a ``json.Value``: the store is Mojo
+# (see :class:`nova.a2a.types.TaskTable`), so a lifecycle step appends
+# to a list rather than crossing into CPython.
 
 
-def _a2a_new_task(tasks: PythonObject, message: String) raises -> String:
-    """Create a working task in *tasks*; return its id."""
+def _a2a_new_task(mut table: TaskTable, message: String) raises -> String:
+    """Create a working task carrying the user's first turn; its id."""
     var tid = "task-" + uuid_v4_hex()[byte=0:12]
-    var task = Python.dict()
-    _ = task.__setitem__("id", value=PythonObject(tid))
-    _ = task.__setitem__("status", value=PythonObject("working"))
-    _ = task.__setitem__("contextId", value=PythonObject(""))
-    var ts = _a2a_now()
-    _ = task.__setitem__("createdAt", value=ts)
-    var hist = Python.list()
-    var h1 = Python.dict()
-    _ = h1.__setitem__("status", value=PythonObject("submitted"))
-    _ = h1.__setitem__("timestamp", value=ts)
-    _ = hist.append(h1)
-    var h2 = Python.dict()
-    _ = h2.__setitem__("status", value=PythonObject("working"))
-    _ = h2.__setitem__("timestamp", value=ts)
-    _ = hist.append(h2)
-    _ = task.__setitem__("history", value=hist)
-    var msgs = Python.list()
-    var m1 = Python.dict()
-    _ = m1.__setitem__("role", value=PythonObject("user"))
-    _ = m1.__setitem__("content", value=PythonObject(message))
-    _ = msgs.append(m1)
-    _ = task.__setitem__("messages", value=msgs)
-    _ = task.__setitem__("artifacts", value=Python.list())
-    _ = tasks.__setitem__(PythonObject(tid), value=task)
+    var task = Task(task_id=tid)
+    task.status = "working"
+    task.record_history("submitted")
+    task.record_history("working")
+    task.record_message("user", message)
+    table.put(task^)
     return tid
 
 
-def _a2a_complete(task: PythonObject, message: String) raises:
-    """Mark *task* completed and attach a text artifact + agent reply."""
-    var ts = _a2a_now()
-    _ = task.__setitem__("status", value=PythonObject("completed"))
-    var h = Python.dict()
-    _ = h.__setitem__("status", value=PythonObject("completed"))
-    _ = h.__setitem__("timestamp", value=ts)
-    _ = task["history"].append(h)
-    var art = Python.dict()
-    _ = art.__setitem__("name", value=PythonObject("result"))
-    var parts = Python.list()
-    var p = Python.dict()
-    _ = p.__setitem__("text", value=PythonObject("Result for: " + message))
-    _ = parts.append(p)
-    _ = art.__setitem__("parts", value=parts)
-    _ = task["artifacts"].append(art)
-    var rep = Python.dict()
-    _ = rep.__setitem__("role", value=PythonObject("agent"))
-    _ = rep.__setitem__("content", value=PythonObject("Done: " + message))
-    _ = task["messages"].append(rep)
+def _a2a_complete(mut table: TaskTable, task_id: String, message: String) raises:
+    """Mark *task_id* completed and attach a text artifact + agent reply."""
+    var task = table.get(task_id)
+    task.status = "completed"
+    task.record_history("completed")
+    var artifact = loads("{}")
+    artifact.set("name", Value("result"))
+    var parts = loads("[]")
+    var part = loads("{}")
+    part.set("text", Value("Result for: " + message))
+    parts.append(part^)
+    artifact.set("parts", parts)
+    task.artifacts.append(artifact^)
+    task.record_message("agent", "Done: " + message)
+    table.put(task^)
 
 
 # ── Route handlers ──────────────────────────────────────────────────
@@ -145,17 +142,15 @@ def _a2a_handler_card(req: NovaRequest) raises -> Response:
 
 def _a2a_handler_create(req: NovaRequest) raises -> Response:
     """POST {path}/tasks with {"message": ...} -> {"task_id", "status"}."""
-    var inst = _a2a_inst()
-    var tasks = Python.evaluate("lambda i: i.get('tasks', {})")(inst)
+    var table = _a2a_table()
     var message = "default"
     try:
         var body = loads(req.body_text())
         message = _a2a_message_from_body(body, "default")
     except:
         pass
-    var tid = _a2a_new_task(tasks, message)
-    var task = tasks[PythonObject(tid)]
-    _a2a_complete(task, message)
+    var tid = _a2a_new_task(table, message)
+    _a2a_complete(table, tid, message)
     # Wire-only: this reply is built from scratch every request and never
     # doubles as storage, so it is a json.Value rather than a dict. See
     # V2-13 in docs/plans/roadmap-v2.md — switching the container here
@@ -168,24 +163,18 @@ def _a2a_handler_create(req: NovaRequest) raises -> Response:
 
 def _a2a_handler_task(req: NovaRequest) raises -> Response:
     """GET {path}/tasks/{id} -> full task JSON."""
-    var inst = _a2a_inst()
+    var table = _a2a_table()
     var tid = req.param("id")
-    var tasks = Python.evaluate("lambda i: i.get('tasks', {})")(inst)
-    var task = Python.evaluate("lambda d,k: d.get(k, None)")(tasks, PythonObject(tid))
-    var is_none = Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(task)))
-    if is_none != 0:
+    if not table.has(tid):
         return _json_response("{\"error\": \"task not found\"}", 404)
-    return _json_response(_a2a_dumps(task), 200)
+    return _json_response(table.get(tid).to_json(), 200)
 
 
 def _a2a_handler_message(req: NovaRequest) raises -> Response:
     """POST {path}/tasks/{id}/message -> echo the updated task JSON."""
-    var inst = _a2a_inst()
+    var table = _a2a_table()
     var tid = req.param("id")
-    var tasks = Python.evaluate("lambda i: i.get('tasks', {})")(inst)
-    var task = Python.evaluate("lambda d,k: d.get(k, None)")(tasks, PythonObject(tid))
-    var is_none = Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(task)))
-    if is_none != 0:
+    if not table.has(tid):
         return _json_response("{\"error\": \"task not found\"}", 404)
     var text_msg = "ping"
     try:
@@ -193,17 +182,12 @@ def _a2a_handler_message(req: NovaRequest) raises -> Response:
         text_msg = _a2a_message_from_body(body, "ping")
     except:
         pass
-    var ts = _a2a_now()
-    var h = Python.dict()
-    _ = h.__setitem__("status", value=PythonObject("working"))
-    _ = h.__setitem__("timestamp", value=ts)
-    _ = task["history"].append(h)
-    var m = Python.dict()
-    _ = m.__setitem__("role", value=PythonObject("user"))
-    _ = m.__setitem__("content", value=PythonObject(text_msg))
-    _ = task["messages"].append(m)
-    _a2a_complete(task, text_msg)
-    return _json_response(_a2a_dumps(task), 200)
+    var task = table.get(tid)
+    task.record_history("working")
+    task.record_message("user", text_msg)
+    table.put(task^)
+    _a2a_complete(table, tid, text_msg)
+    return _json_response(table.get(tid).to_json(), 200)
 
 
 def _a2a_handler_stream(req: NovaRequest) raises -> Response:
@@ -214,38 +198,35 @@ def _a2a_handler_stream(req: NovaRequest) raises -> Response:
     task:completed) and closes — a single request yields the whole
     sequence, which is what A2AClient.stream_task() consumes.
     """
-    var inst = _a2a_inst()
+    var table = _a2a_table()
     var tid = req.param("id")
-    var tasks = Python.evaluate("lambda i: i.get('tasks', {})")(inst)
-    var task = Python.evaluate("lambda d,k: d.get(k, None)")(tasks, PythonObject(tid))
-    var is_none = Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(task)))
-    if is_none != 0:
+    if not table.has(tid):
         return _json_response("{\"error\": \"task not found\"}", 404)
+    var task = table.get(tid)
     # Every frame below is wire-only: built from scratch for this request,
-    # handed to nobody, and read back by no one. They are json.Values, not
-    # dicts — see V2-13 in docs/plans/roadmap-v2.md. The artifact carried
-    # inside one frame is the exception: it lives in Python storage, so it
-    # arrives here by serialization. That boundary is V2-13's own work and
-    # stays until task storage itself stops being a Python dict.
+    # handed to nobody, and read back by no one. They are json.Values, and
+    # so is what they are built from now — see V2-13 in
+    # docs/plans/roadmap-v2.md. The artifact frame used to be the one that
+    # came out of Python storage by serialization; the store is Mojo, so
+    # it rides along as the value it already is.
     var buf = ""
     var ev0 = loads("{}")
     ev0.set("type", Value("task:created"))
     ev0.set("taskId", Value(tid))
     buf += "data: " + dumps(ev0) + "\n\n"
-    var hist = task["history"]
-    for i in range(Int(py=hist.__len__())):
-        var hs = hist[i]
+    for i in range(len(task.history)):
         var ev2 = loads("{}")
         ev2.set("type", Value("task:status"))
         ev2.set("taskId", Value(tid))
-        ev2.set("status", Value(String(hs["status"])))
+        ev2.set(
+            "status", Value(String(task.history[i]["status"].string_value()))
+        )
         buf += "data: " + dumps(ev2) + "\n\n"
-    var arts = task["artifacts"]
-    for j in range(Int(py=arts.__len__())):
+    for j in range(len(task.artifacts)):
         var ev3 = loads("{}")
         ev3.set("type", Value("task:artifact"))
         ev3.set("taskId", Value(tid))
-        ev3.set("artifact", loads(_a2a_dumps(arts[j])))
+        ev3.set("artifact", task.artifacts[j])
         buf += "data: " + dumps(ev3) + "\n\n"
     var ev4 = loads("{}")
     ev4.set("type", Value("task:completed"))
@@ -263,9 +244,10 @@ def a2a_mount(agent_py: PythonObject, mut app: Nova, path: String) raises:
     """Register the A2A HTTP surface on *app* under *path*.
 
     *agent_py* is the state snapshot produced by ``A2AAgent.mount()``
-    (card/tasks/db_path keys).  Handlers operate on that snapshot, so
-    later in-process mutations to the A2AAgent's task dict are visible
-    to requests (same Python object).
+    (card/tasks_ptr/db_path keys).  Handlers operate on that snapshot.
+    ``tasks_ptr`` is the address of the agent's :class:`TaskTable` cell,
+    so the tasks requests see are the agent's own — what sharing the
+    task dict used to do, without the dict.
     """
     var store = _a2a_store()
     _ = store.__setitem__("instance", value=agent_py)

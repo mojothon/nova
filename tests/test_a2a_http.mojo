@@ -137,6 +137,28 @@ def main() raises:
     assert_true(
         task_body.find("hello") >= 0, "task carries the user message: " + task_body
     )
+    assert_true(
+        task_body.find('"messages"') >= 0,
+        "task carries the exchange: " + task_body,
+    )
+
+    # 3b. one store, two doors: the task the request created is the one
+    # the agent holds.  mount() used to share it by handing the HTTP
+    # layer the Python dict itself; since V2-13 it shares the address of
+    # the agent's Mojo cell (see nova.a2a.types.TaskTable).
+    assert_true(
+        agent.tasks.len() == 1,
+        "the request created one task in the agent's store: "
+        + String(agent.tasks.len()),
+    )
+    assert_true(
+        agent.get_task_status(task_id) == "completed",
+        "the agent sees the status the request set: "
+        + agent.get_task_status(task_id),
+    )
+    var created = agent.get_task(task_id)
+    var turns = created.messages.copy()
+    assert_true(len(turns) == 2, "both turns are kept: " + String(len(turns)))
 
     # 4. append a message
     var r_msg = client.post(

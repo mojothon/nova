@@ -9,11 +9,15 @@
 #     agent.add_skill("summarize", summarize_handler)
 #     # Mount on router: agent.mount(router, "/a2a")
 
+from std.collections import Dict, List, Optional
 from std.ffi import external_call
+from std.memory import Pointer
+from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
 
 from nova.core.rand import random_hex
 from nova.app import Nova
+from json.prelude import Value, dumps, loads
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
@@ -229,40 +233,232 @@ struct AgentCard(Copyable, ImplicitlyCopyable):
 # ── Task ────────────────────────────────────────────────────────────
 
 
-struct Task(Copyable, ImplicitlyCopyable):
-    """An A2A task with lifecycle tracking."""
+def _value_to_py(value: Value) raises -> PythonObject:
+    """A JSON value as Python objects (for callbacks written in Python).
+
+    Round-trips through JSON on purpose: there is exactly one renderer
+    for a task, so the dict a listener receives cannot drift from the
+    document the HTTP layer serves.
+    """
+    var py_json = Python.import_module("json")
+    return py_json.loads(dumps(value))
+
+
+def _py_to_value(obj: PythonObject) raises -> Value:
+    """A JSON-able Python object as a ``Value`` (the inverse of the above)."""
+    return loads(String(_py_dumps(obj)))
+
+
+def _values_json(items: List[Value]) raises -> String:
+    """Render a list of values as a single JSON array document."""
+    var arr = loads("[]")
+    for i in range(len(items)):
+        arr.append(items[i].copy())
+    return dumps(arr)
+
+
+struct Task(Copyable, Movable):
+    """An A2A task with lifecycle tracking.
+
+    ``history``, ``messages`` and ``artifacts`` were Python lists until
+    V2-13: every append crossed the CPython bridge, and a task you could
+    copy was still two handles into someone else's dict.  They are
+    ``List[Value]`` now — the entries keep the JSON shape they always
+    had, because that shape is the wire.
+
+    A task is copyable but not *implicitly* copyable: it owns three
+    lists of JSON values, so handing one around copies real data.
+    Callers say ``.copy()`` — which is what makes ``get_task`` a
+    hand-back of a task rather than a view into the store.
+    """
     var id: String
     var status: String
-    var history: PythonObject  # Python list of status/event dicts
-    var artifacts: PythonObject  # Python list of artifact dicts
+    var history: List[Value]
+    """Status events: ``{"status": ..., "timestamp": ...}``."""
+    var messages: List[Value]
+    """Exchange turns: ``{"role": ..., "content": ...}``."""
+    var artifacts: List[Value]
+    """Results: ``{"name": ..., "data": ...}``."""
     var context_id: String
     var created_at: String
 
     def __init__(out self, task_id: String = "") raises:
         self.id = task_id
         self.status = "submitted"
-        self.history = Python.list()
-        self.artifacts = Python.list()
+        self.history = List[Value]()
+        self.messages = List[Value]()
+        self.artifacts = List[Value]()
         self.context_id = ""
         self.created_at = _py_now_iso()
 
+    def to_value(self) raises -> Value:
+        """Full task representation as a JSON value."""
+        var root = loads("{}")
+        root.set("id", Value(self.id))
+        root.set("status", Value(self.status))
+        root.set("contextId", Value(self.context_id))
+        root.set("createdAt", Value(self.created_at))
+        var hist = loads("[]")
+        for i in range(len(self.history)):
+            hist.append(self.history[i].copy())
+        root.set("history", hist)
+        var msgs = loads("[]")
+        for i in range(len(self.messages)):
+            msgs.append(self.messages[i].copy())
+        root.set("messages", msgs)
+        var arts = loads("[]")
+        for i in range(len(self.artifacts)):
+            arts.append(self.artifacts[i].copy())
+        root.set("artifacts", arts)
+        return root^
+
+    def to_status_value(self) raises -> Value:
+        """Minimal task representation (for status events)."""
+        var root = loads("{}")
+        root.set("id", Value(self.id))
+        root.set("status", Value(self.status))
+        return root^
+
+    def to_json(self) raises -> String:
+        """Full task as a compact JSON document."""
+        return dumps(self.to_value())
+
+    def record_history(mut self, status: String) raises:
+        """Append a status event carrying *status* and the current time."""
+        var entry = loads("{}")
+        entry.set("status", Value(status))
+        entry.set("timestamp", Value(_py_now_iso()))
+        self.history.append(entry^)
+
+    def record_message(mut self, role: String, content: String) raises:
+        """Append a conversation turn from *role* carrying *content*."""
+        var entry = loads("{}")
+        entry.set("role", Value(role))
+        entry.set("content", Value(content))
+        self.messages.append(entry^)
+
     def to_py(self) raises -> PythonObject:
-        """Full task representation as Python dict."""
-        var d = Python.dict()
-        _ = d.__setitem__("id", value=PythonObject(self.id))
-        _ = d.__setitem__("status", value=PythonObject(self.status))
-        _ = d.__setitem__("contextId", value=PythonObject(self.context_id))
-        _ = d.__setitem__("createdAt", value=PythonObject(self.created_at))
-        _ = d.__setitem__("history", value=self.history)
-        _ = d.__setitem__("artifacts", value=self.artifacts)
-        return d
+        """Full task representation as Python dict (for Python listeners).
+
+        Rendered through JSON rather than built key by key: one
+        ``json.loads`` replaces a dozen ``__setitem__`` calls, and the
+        two representations cannot drift because there is one renderer.
+        """
+        var py_json = Python.import_module("json")
+        return py_json.loads(dumps(self.to_value()))
 
     def to_status_py(self) raises -> PythonObject:
         """Minimal task representation (for status events)."""
-        var d = Python.dict()
-        _ = d.__setitem__("id", value=PythonObject(self.id))
-        _ = d.__setitem__("status", value=PythonObject(self.status))
-        return d
+        var py_json = Python.import_module("json")
+        return py_json.loads(dumps(self.to_status_value()))
+
+
+# ── Task storage (task_id → Task) ────────────────────────────────────
+
+
+struct TaskSlots(Movable):
+    """Entries plus insertion order.
+
+    ``order`` exists because the store this replaces was a Python dict,
+    which preserved insertion order and never held the same id twice.
+    """
+    var entries: Dict[String, Task]
+    var order: List[String]
+
+    def __init__(out self):
+        self.entries = Dict[String, Task]()
+        self.order = List[String]()
+
+
+struct TaskTable(Copyable, ImplicitlyCopyable, Movable):
+    """A2A task storage: a heap cell that copies share (V2-13).
+
+    This was a Python dict that :meth:`A2AAgent.mount` handed to the
+    HTTP layer **by reference**, so requests and the agent mutated the
+    same object and neither could say who owned what.  It was also one
+    dict per process, shared by every app running in it and reachable —
+    and resettable — by anything that could ``import sys``.
+
+    It belongs to the agent that allocated it now: the cell is created
+    once and every copy of the agent carries the same handle, so
+    copying an ``A2AAgent`` still shares one table (what the shared dict
+    did), but reading it no longer touches CPython.  Like the store it
+    replaces, the cell is never freed — it lives as long as the process.
+    """
+    var _slots: Pointer[TaskSlots, MutUntrackedOrigin]
+
+    def __init__(out self):
+        self._slots = unsafe_alloc[TaskSlots](1)
+        self._slots.unsafe_write(TaskSlots())
+
+    def __init__(out self, slots: Pointer[TaskSlots, MutUntrackedOrigin]):
+        self._slots = slots
+
+    def raw(self) -> Pointer[UInt8, MutUntrackedOrigin]:
+        """Opaque handle, for modules that cannot import this one."""
+        return self._slots.unsafe_bitcast[UInt8]()
+
+    def __init__(out self, handle: Pointer[UInt8, MutUntrackedOrigin]):
+        """Rebuild a table from a :meth:`raw` handle."""
+        self._slots = handle.unsafe_bitcast[TaskSlots]()
+
+    def has(self, task_id: String) -> Bool:
+        """Whether *task_id* is stored right now."""
+        try:
+            _ = self._slots[].entries[task_id]
+            return True
+        except:
+            return False
+
+    def get(self, task_id: String) raises -> Task:
+        """The stored task; raises for an id that is not there."""
+        try:
+            return self._slots[].entries[task_id].copy()
+        except:
+            raise Error("Task not found: " + task_id)
+
+    def put(mut self, var task: Task):
+        """Insert or replace *task*, remembering insertion order."""
+        if not self.has(task.id):
+            self._slots[].order.append(task.id)
+        self._slots[].entries[task.id] = task^
+
+    def remove(mut self, task_id: String) raises -> Bool:
+        """Drop *task_id*; whether it was there."""
+        if not self.has(task_id):
+            return False
+        _ = self._slots[].entries.pop(task_id)
+        var kept = List[String]()
+        for i in range(len(self._slots[].order)):
+            if self._slots[].order[i] != task_id:
+                kept.append(self._slots[].order[i])
+        self._slots[].order = kept^
+        return True
+
+    def task_ids(self) -> List[String]:
+        """Every stored id, in insertion order."""
+        var out = List[String]()
+        for i in range(len(self._slots[].order)):
+            out.append(self._slots[].order[i])
+        return out^
+
+    def all(self) raises -> List[Task]:
+        """Every stored task, in insertion order."""
+        var out = List[Task]()
+        for i in range(len(self._slots[].order)):
+            out.append(self.get(self._slots[].order[i]))
+        return out^
+
+    def len(self) -> Int:
+        """How many tasks are stored."""
+        return len(self._slots[].order)
+
+    def clear(mut self) -> Int:
+        """Drop every task; how many there were."""
+        var n = self.len()
+        self._slots[].entries = Dict[String, Task]()
+        self._slots[].order = List[String]()
+        return n
 
 
 # ── A2A Agent ────────────────────────────────────────────────────────
@@ -276,7 +472,8 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
     """
 
     var card: AgentCard
-    var tasks: PythonObject  # Python dict: task_id → Task
+    var tasks: TaskTable
+    """Tasks by id — a Mojo store since 2.0, see :class:`TaskTable`."""
     var _event_listeners: PythonObject  # Python list of SSE event callbacks
     var _store: PythonObject  # Python dict-based store (mock for MemoryStore)
     var db_path: String  # non-empty ⇒ tasks are persisted to SQLite
@@ -291,7 +488,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         var ac = AgentCard(name=name, url=url)
         ac.description = description
         self.card = ac
-        self.tasks = Python.dict()
+        self.tasks = TaskTable()
         self._event_listeners = Python.list()
         self._store = Python.dict()
         self.db_path = db_path
@@ -335,48 +532,43 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         var task = Task(task_id=task_id)
         task.context_id = context_id
         task.status = "submitted"
-        _ = self.tasks.__setitem__(PythonObject(task_id), value=task.to_py())
-        self._persist_task(task.to_py())
-        self._emit_event("task:created", task.to_status_py())
+        var created = task.to_status_py()
+        self.tasks.put(task^)
+        self._persist_task(self.tasks.get(task_id))
+        self._emit_event("task:created", created)
         return task_id
 
     def update_task_status(mut self, task_id: String, status: String) raises:
-        """Update the status of an existing task."""
-        var task_py = self.tasks.get(PythonObject(task_id))
-        if _py_is_none(task_py) != 0:
-            raise Error("Task not found: " + task_id)
+        """Update the status of an existing task, appending a history entry."""
+        var task = self.get_task(task_id)
+        task.status = status
+        task.record_history(status)
+        self.tasks.put(task^)
+        self._persist_task(self.tasks.get(task_id))
 
-        # Update status in the stored dict
-        _ = task_py.__setitem__("status", value=PythonObject(status))
-        _ = self.tasks.__setitem__(PythonObject(task_id), value=task_py)
+        var ev = loads("{}")
+        ev.set("id", Value(task_id))
+        ev.set("status", Value(status))
+        self._emit_event("task:status", _value_to_py(ev))
 
-        # Add history entry
-        var hist_entry = Python.dict()
-        _ = hist_entry.__setitem__("status", value=PythonObject(status))
-        _ = hist_entry.__setitem__("timestamp", value=PythonObject(_py_now_iso()))
-        _ = task_py["history"].append(hist_entry)
+    def get_task(mut self, task_id: String) raises -> Task:
+        """The task itself; raises when *task_id* is not stored.
 
-        self._persist_task(task_py)
-        self._emit_event("task:status", Python.dict().copy())
-        var ev = Python.dict()
-        _ = ev.__setitem__("id", value=PythonObject(task_id))
-        _ = ev.__setitem__("status", value=PythonObject(status))
-        self._emit_event("task:status", ev)
-
-    def get_task(mut self, task_id: String) raises -> PythonObject:
-        """Get full task data as Python dict, or None."""
-        return self.tasks.get(PythonObject(task_id))
+        Since 2.0 this is a :class:`Task` — until then it was the
+        Python dict the store happened to keep, which meant callers were
+        mutating shared CPython state whether they meant to or not.
+        """
+        return self.tasks.get(task_id)
 
     def get_task_status(mut self, task_id: String) raises -> String:
-        """Get task status string."""
-        var task_py = self.get_task(task_id)
-        if _py_is_none(task_py) != 0:
+        """Task status string, or ``''`` when there is no such task."""
+        if not self.tasks.has(task_id):
             return ""
-        return String(task_py["status"])
+        return self.tasks.get(task_id).status
 
-    def list_tasks(mut self) raises -> PythonObject:
-        """List all tasks as a Python list of task dicts."""
-        return Python.import_module("builtins").list(self.tasks.values())
+    def list_tasks(mut self) raises -> List[Task]:
+        """Every task, in the order they were created."""
+        return self.tasks.all()
 
     def cancel_task(mut self, task_id: String) raises:
         """Cancel a task."""
@@ -389,16 +581,15 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def add_artifact(mut self, task_id: String, name: String, data: PythonObject) raises:
         """Attach an artifact to a task."""
-        var task_py = self.get_task(task_id)
-        if _py_is_none(task_py) != 0:
-            raise Error("Task not found: " + task_id)
-
-        var artifact = Python.dict()
-        _ = artifact.__setitem__("name", value=PythonObject(name))
-        _ = artifact.__setitem__("data", value=data)
-        _ = task_py["artifacts"].append(artifact)
-        self._persist_task(task_py)
-        self._emit_event("task:artifact", artifact)
+        var task = self.get_task(task_id)
+        var artifact = loads("{}")
+        artifact.set("name", Value(name))
+        artifact.set("data", _py_to_value(data))
+        var emitted = _value_to_py(artifact)
+        task.artifacts.append(artifact^)
+        self.tasks.put(task^)
+        self._persist_task(self.tasks.get(task_id))
+        self._emit_event("task:artifact", emitted)
 
     # ── Event system ────────────────────────────────────────────────
 
@@ -429,6 +620,27 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         if self.get_task_status(task_id) == "working":
             self.update_task_status(task_id, "completed")
 
+    def _adopt_handler_status(
+        mut self, task_id: String, task_py: PythonObject,
+    ) raises:
+        """Take the status the handler wrote onto the task it was given.
+
+        Until 2.0 a handler received the stored Python dict, so whatever
+        it wrote landed in our state immediately — ``input-required`` to
+        ask for another round-trip, for instance.  It gets a rendered
+        copy now, and this reads back the one field the contract lets it
+        choose, writing it with no history entry, the way an in-place
+        write behaved.
+        """
+        if _py_contains(task_py, "status") == 0:
+            return
+        var written = String(task_py["status"])
+        if written == self.get_task_status(task_id):
+            return
+        var task = self.get_task(task_id)
+        task.status = written
+        self.tasks.put(task^)
+
     def execute_skill(
         mut self, task_id: String, skill_id: String, params: PythonObject,
     ) raises -> PythonObject:
@@ -440,8 +652,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         # at module load — resolved only when an agent-backed skill runs.
         from nova.agent.tool import run_agent_tool
 
-        var task_py = self.get_task(task_id)
-        if _py_is_none(task_py) != 0:
+        if not self.tasks.has(task_id):
             raise Error("Task not found: " + task_id)
 
         # Find skill
@@ -482,8 +693,15 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
             raise Error("Skill handler not found: " + skill_id)
 
         self.update_task_status(task_id, "working")
+        # The handler sees the task as a rendered dict, not the store: it
+        # used to get the live Python dict, and anything it wrote landed
+        # in our state whether or not that was meant.  ``status`` is the
+        # one field the agreement covers (see ``_finish_skill``), so it is
+        # read back below; anything else the handler writes is its own.
+        var task_py = self.get_task(task_id).to_py()
         try:
             var result = handler(params, task_py)
+            self._adopt_handler_status(task_id, task_py)
             self._finish_skill(task_id)
             return result
         except:
@@ -512,23 +730,19 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
     # status change / artifact).  ``db_path == ""`` disables persistence
     # entirely (pure in-memory mode, the default).
 
-    def _persist_task(mut self, task_py: PythonObject) raises:
-        """Upsert one task dict into the SQLite store (no-op if disabled)."""
+    def _persist_task(mut self, task: Task) raises:
+        """Upsert one task into the SQLite store (no-op if disabled)."""
         if self.db_path == "":
             return
         var conn = _db_connect(self.db_path)
         _db_exec(conn, _a2a_tasks_ddl(), Python.list())
         var row_items = Python.list()
-        _ = row_items.append(task_py["id"])
-        _ = row_items.append(task_py["status"])
-        _ = row_items.append(PythonObject(_py_dumps(task_py["history"])))
-        _ = row_items.append(PythonObject(_py_dumps(task_py["artifacts"])))
-        _ = row_items.append(
-            task_py.get(PythonObject("contextId"), PythonObject(""))
-        )
-        _ = row_items.append(
-            task_py.get(PythonObject("createdAt"), PythonObject(""))
-        )
+        _ = row_items.append(PythonObject(task.id))
+        _ = row_items.append(PythonObject(task.status))
+        _ = row_items.append(PythonObject(_values_json(task.history)))
+        _ = row_items.append(PythonObject(_values_json(task.artifacts)))
+        _ = row_items.append(PythonObject(task.context_id))
+        _ = row_items.append(PythonObject(task.created_at))
         var row = _py_tuple(row_items)
         _db_exec(conn, _a2a_tasks_upsert(), row)
         _db_commit_close(conn)
@@ -545,23 +759,23 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         _db_exec(conn, _a2a_tasks_ddl(), Python.list())
         var rows = conn.fetch_all(_a2a_tasks_select(), Python.list())
         var n = _py_len(rows)
-        var py_json = Python.import_module("json")
         for i in range(n):
             var row = rows[PythonObject(i)]
             var tid = String(row[0])
             var status = String(row[1])
-            var history = py_json.loads(row[2])
-            var artifacts = py_json.loads(row[3])
             var ctx = String(row[4])
             var created = String(row[5])
-            var task = Python.dict()
-            _ = task.__setitem__("id", value=PythonObject(tid))
-            _ = task.__setitem__("status", value=PythonObject(status))
-            _ = task.__setitem__("history", value=history)
-            _ = task.__setitem__("artifacts", value=artifacts)
-            _ = task.__setitem__("contextId", value=PythonObject(ctx))
-            _ = task.__setitem__("createdAt", value=PythonObject(created))
-            _ = self.tasks.__setitem__(PythonObject(tid), value=task)
+            var task = Task(task_id=tid)
+            task.status = status
+            task.context_id = ctx
+            task.created_at = created
+            var history = loads(String(row[2]))
+            for h in range(history.array_count()):
+                task.history.append(history[h].copy())
+            var artifacts = loads(String(row[3]))
+            for a in range(artifacts.array_count()):
+                task.artifacts.append(artifacts[a].copy())
+            self.tasks.put(task^)
         _db_commit_close(conn)
         return n
 
@@ -578,10 +792,9 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def delete_task(mut self, task_id: String) raises:
         """Delete a task from memory and (if enabled) the SQLite store."""
-        var existing = self.tasks.get(PythonObject(task_id))
-        if _py_is_none(existing) != 0:
+        if not self.tasks.has(task_id):
             raise Error("Task not found: " + task_id)
-        _ = self.tasks.__delitem__(PythonObject(task_id))
+        _ = self.tasks.remove(task_id)
         if self.db_path != "":
             var conn = _db_connect(self.db_path)
             var del_items = Python.list()
@@ -595,10 +808,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
         Returns the number of tasks removed.
         """
-        var n = _py_len(self.tasks)
-        var keys = Python.import_module("builtins").list(self.tasks.keys())
-        for i in range(n):
-            _ = self.tasks.__delitem__(keys[i])
+        var n = self.tasks.clear()
         if self.db_path != "":
             var conn = _db_connect(self.db_path)
             _db_exec(conn, "DELETE FROM a2a_tasks", Python.list())
@@ -617,15 +827,18 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         - POST {path}/tasks/{id}/message  -> append a message, echo task JSON
         - GET  {path}/tasks/{id}/stream   -> SSE event stream (data: lines)
 
-        The agent's mutable state (card, task dict, db_path) is snapshotted
-        into the module-global HTTP store (see ``nova.a2a.http``); handlers
-        are module-level functions operating on that snapshot in pure
-        Python, so no Mojo object is shared across requests and the surface
-        is safe to mount on the shared router.
+        Card and db_path are snapshotted into the module-global HTTP store
+        (see ``nova.a2a.http``).  The task store goes there as the *address*
+        of the same cell this agent owns: handlers rebuild a
+        :class:`TaskTable` from it, so a task they create is a task
+        ``list_tasks()`` returns — sharing by address is what sharing the
+        dict used to do, with nothing copied per request.
         """
         var agent_py = Python.dict()
         _ = agent_py.__setitem__("card", value=self.get_agent_card_json())
-        _ = agent_py.__setitem__("tasks", value=self.tasks)
+        _ = agent_py.__setitem__(
+            "tasks_ptr", value=Python.int(Int(self.tasks.raw()))
+        )
         _ = agent_py.__setitem__("db_path", value=PythonObject(self.db_path))
         from nova.a2a.http import a2a_mount
         a2a_mount(agent_py, app, path)
