@@ -148,7 +148,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
         self.max_body_size = max_body_size^
         self.static_mounts = static_mounts^
         self.trusted_proxies = trusted_proxies^
-        self.legacy_error_bodies = legacy_error_bodies^
+        self.legacy_error_bodies = legacy_error_bodies
         self._no_gate = ConcurrencyGate(0)
         self._has_raw = self.router.raw.count() > 0
         self._raw_offload = self.router.raw.has_offload()
