@@ -51,6 +51,19 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   共享;`:memory:` 变成「每个 engine 一份」,第二个 scope 是空库 —— 依赖共享内存库的
   代码请改用文件库(临时文件亦可)。
 
+- **`req.di` / `req.di_overrides` 不再默认是空 dict（延迟物化）**：这两个字段过去在 `NovaRequest.__init__` 里无条件建成 Python dict —— **连没装任何 DI 的应用也每请求照付两次 Python 分配**（H3 的 raw 车道还得为这一行专门拿一次 GIL）。现在它们初始化为 `None`，由 `req.di_ensure()` / `req.di_ensure_overrides()`（DI 中间件改走 `req.di_install()`）在第一次真正需要时才建。把 `req.di` 当暂存字典用的 handler 会撞在 `None` 上，迁移是一行：
+
+  ```mojo
+  # 前
+  req.di["k"] = v
+
+  # 后
+  var di = req.di_ensure()
+  di["k"] = v
+  ```
+
+  只读不写的先用 `req.di_ready()` / `req.di_overrides_ready()` 问一句。**装了 DI / session / i18n 的应用行为不变** —— 框架自带中间件已全部改走 `di_ensure()`，首次取值即建 dict，拿到的仍是同一个 dict。附带一处变好：没挂 `mount_session` 却调 `session_get()` 这类接线错误，现在给的是**具名错误**，而不是 `NoneType` 上的事后崩溃。换来的收益写在 CHANGELOG 的 Performance 段：不装 DI、不用 session/i18n 的应用，请求路径上的 Python 调用为零。
+
 - **中间件「配置键」通道移除（`MiddlewareHandler` 的 `config_key` 形参 / `Pipeline.current_config_key()` / `nova.middlewares._config`）**：这三个名字曾在 `docs/middleware.md` 里写进「带配置的中间件」小节，所以按 1.0 的承诺计为破坏性变更。框架自带中间件的调用方式（`CompressionMiddleware()` 之类）一字未改，只有自己写过的第三方中间件要动，两行：
 
   ```mojo
