@@ -35,7 +35,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
 | [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | ✅ 已收口（09-20） | `Upgrade: h2c` 此前记错（已通、已钉）；chunked 同日在上游 flare 修掉 |
 | [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
-| [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | 🟧 2.0 政策 | CHANGELOG 一条不见 deprecated |
+| [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | ✅ 2026-09-22 结算（零 pending） | 账本为空；三处记账已由 `pixi run gate-deprecation` 盯住 |
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
 | [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | 🟥 2.0 必做 | task 存在 Mojo 结构里，`get_task()` 不再是 dict |
 | [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | 🟥 2.0 必做 | resolver 的返回类型写进签名与文档 |
@@ -151,11 +151,23 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-11 删除 1.x 累积的 deprecated 面
 
-🟧 **2.0 政策条目**（现在还没东西可删，写在这里是为了让第一条 deprecation 出现时就有归处）。
+✅ **已于 2026-09-22 结算** —— 盘点结果是「零」。这一条的产出不是「删了什么」，而是**账本与门禁**：在此之前，「记账」只是一条靠人记得执行的约定。
 
-- **约定**：凡在 1.x 里被标记 deprecated 的导出、形参、默认值、行为警钟，**2.0 一律删除**，不留双跑实现。
-- **记账方式**：每处 deprecation 都要同时满足两点 —— ① CHANGELOG 的 Deprecated 区可见；② 本文档登记一行「2.0 删除」。只满足 ①不满足 ②的 deprecation 视为**未完成**（这正是本清单要防止的「没人知道它是待办还是设计」）。
-- **现状**：1.x 至今尚无 deprecated 项 —— 这是好事，但从第一天就把规则写好，比事后补账便宜。
+- **约定（不变）**：凡在某个版本里被标记 deprecated 的导出、形参、默认值、行为警钟，**下一个 MAJOR 一律删除**，不留双跑实现。
+- **记账方式（09-22 补硬）**：过去要求「同时满足 CHANGELOG 的 Deprecated 区可见 + 本清单一行」，这两点都对，但**机器一眼都看不出来** —— 源码侧没有可 grep 的形态，于是漏写任一边时没有任何东西会红，「漏电」只能靠下一个读到这里的人发现。现在三者合成一条链，每处 deprecation 必须同时满足：
+  1. 源码 docstring 一行 `@deprecated <符号>: <理由>`（① 的可 grep 形态）；
+  2. CHANGELOG 的 `### Deprecated` 区有一条（让按 1.x 版本号搜索的人搜得到）；
+  3. 本节末尾的账本表有一行，写明**哪个 MAJOR 删除**。
+
+  三者缺一 ⇒ `pixi run gate-deprecation`（`scripts/deprecation_ledger_gate.sh`）红。反向也查：账本里记着的符号若源码里已无标记（删掉了、或标记被摘了）同样红 —— 账本只装**还活着**的待删清单，不是历史摘要。
+- **盘点结果（09-22）**：`src/` 全目录（含非 `.mojo` 文件）大小写不敏感搜 `deprecat` **0 处**；CHANGELOG 至今没有 Deprecated 区。于是本节从今天起带着一张**空账本**运行 —— 空是可以接受的，糊涂不是。
+- **一处被怀疑的对象已排除**：`TemplateResponse.jinja2()` / `jinja2_string()` 曾被当作「jinja2 legacy 通道」留待 2.0 评估删除（见 `docs/plans/v2-release-scope.md` 的 V2-11 行）。实测不是：它们是模块 docstring 里明写的**第二门可选模板引擎**（要就装 `jinja2`，没装时给带安装指令的具名错误），与 flare 原生 `Template` 是**并存**关系而不是取代 —— 它不替任何人兜底，删它等于删掉一门用户可能正在用的方言。**判定：不属于 deprecated 面**，手上也没有第二条待评估对象。
+- **第一条入账**：预计由 [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) 产生 —— 默认值翻转后 `Nova.disable_openapi_docs()` 失去含义，届时按上面的三处一起记（`3.0` 删除，因为它是在 2.0 这一轮被标记的，用户应当先拿到一整个周期的标记）。
+
+<!-- deprecation-ledger:start -->
+| 符号 | 标注日期 | 删除版本 | 理由 | 源码标记 |
+| --- | --- | --- | --- | --- |
+<!-- deprecation-ledger:end -->
 
 ### V2-12 传递 Python 依赖可选化
 
