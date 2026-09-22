@@ -58,8 +58,8 @@ print(task.id, status)
 | `add_skill(skill)` | 注册技能 |
 | `create_task(input)` | 创建任务（状态 submitted） |
 | `update_task_status(task_id, status, status_msg="")` | 更新任务状态 |
-| `get_task(task_id)` / `get_task_status(task_id)` | 查询任务 / 状态 |
-| `list_tasks()` / `delete_task(task_id)` / `clear_tasks()` | 枚举 / 删除任务 |
+| `get_task(task_id)` / `get_task_status(task_id)` | 查询任务（返回 `Task`，是副本）/ 状态 |
+| `list_tasks()` / `delete_task(task_id)` / `clear_tasks()` | 枚举（返回 `List[Task]`）/ 删除任务 |
 | `cancel_task(task_id)` | 取消任务 |
 | `add_artifact(task_id, artifact)` | 向任务追加产物 |
 | `on_event(kind, handler)` | 订阅事件（task / skill），handler 为 Python 函数 |
@@ -72,9 +72,11 @@ print(task.id, status)
 
 ## 任务生命周期
 
-`TaskStatus` 状态机：`submitted → working → completed | failed | cancelled | rejected | input_required | auth_required`。`input_required` 表示需要对端补充输入，客户端可再 `send_message` 继续推进。`Task` 携带 `id` / `status` / `history`（消息列表）/ `artifacts`（产物）。
+`TaskStatus` 状态机：`submitted → working → completed | failed | cancelled | rejected | input_required | auth_required`。`input_required` 表示需要对端补充输入，客户端可再 `send_message` 继续推进。`Task` 携带 `id` / `status` / `history`（状态事件）/ `messages`（对话轮次）/ `artifacts`（产物），三者都是 `List[json.Value]`——即 wire 上的那份 JSON 形状。
 
-`execute_skill` 自己推着任务走：开始时置 `working`，Python handler（或 agent）正常返回后置 `completed`，抛异常置 `failed`。handler 返回前自己改过状态（`input-required` 之类重新向对端要输入）则保留它的值，不被 `completed` 覆盖。
+任务存在 Mojo 的 `TaskTable` 里（2.0 起不再是 Python dict）：`mount()` 交出去的是这张表的地址，所以 HTTP 层与 Agent 共用同一批任务——请求创建的 task，`list_tasks()` 看得到。`get_task()` 返回的是任务副本，改它不会动到存着的那份（2.0 前返回的是存储里的 dict，调用方等于在改共享状态）。
+
+`execute_skill` 自己推着任务走：开始时置 `working`，Python handler（或 agent）正常返回后置 `completed`，抛异常置 `failed`。handler 返回前自己改过状态（`input-required` 之类重新向对端要输入）则保留它的值，不被 `completed` 覆盖——handler 拿到的是渲染出来的 task dict，其中的 `status` 会被读回存着的那份。
 
 ## 底层挂载
 
