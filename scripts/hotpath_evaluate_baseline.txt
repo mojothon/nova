@@ -1,7 +1,7 @@
 src/nova/a2a/client.mojo 1
 src/nova/a2a/http.mojo 16
 src/nova/a2a/__init__.mojo 0
-src/nova/a2a/types.mojo 35
+src/nova/a2a/types.mojo 0
 src/nova/agent/agent.mojo 1
 src/nova/agent/engine_loop.mojo 0
 src/nova/agent/engine_tools.mojo 6

@@ -9,6 +9,7 @@
 #     agent.add_skill("summarize", summarize_handler)
 #     # Mount on router: agent.mount(router, "/a2a")
 
+from std.ffi import external_call
 from std.python import Python, PythonObject
 
 from nova.core.rand import random_hex
@@ -64,10 +65,43 @@ def _db_commit_close(mut conn: SQLiteFFIDriver) raises:
     conn.close()
 
 
+# ── Python helpers ──────────────────────────────────────────────────────
+#
+# This module's task bookkeeping used to compile a lambda per call — 35
+# of them, spread over task reads, skill dispatch and the SQLite round
+# trip.  Attribute calls (``j.dumps``, ``d.get``, ``list(d.keys())``)
+# compile nothing, and the three predicates below are single C calls.
+
+
+def _py_is_none(o: PythonObject) raises -> Int32:
+    """``o is None`` — one C call, no source compile."""
+    return external_call["Py_IsNone", Int32](o)
+
+
+def _py_len(o: PythonObject) raises -> Int:
+    """``len(o)`` straight through the C sequence protocol."""
+    return Int(external_call["PyObject_Size", Int](o))
+
+
+def _py_contains(d: PythonObject, key: String) raises -> Int32:
+    """``key in d`` — one C call.  Missing keys set no exception."""
+    return external_call["PyDict_Contains", Int32](d, PythonObject(key))
+
+
+def _py_tuple(items: PythonObject) raises -> PythonObject:
+    """``tuple(items)`` — the SQLite drivers bind parameters positionally."""
+    return Python.import_module("builtins").tuple(items)
+
+
+def _py_now_iso() raises -> String:
+    """``datetime.now().isoformat()`` through bound attributes."""
+    return String(Python.import_module("datetime").datetime.now().isoformat())
+
+
 def _py_dumps(obj: PythonObject) raises -> String:
     """Serialize a Python object to a JSON string."""
     var py_json = Python.import_module("json")
-    return String(Python.evaluate("lambda j,o: j.dumps(o)")(py_json, obj))
+    return String(py_json.dumps(obj))
 
 
 # ── Task status enum ────────────────────────────────────────────────
@@ -143,7 +177,7 @@ struct Skill(Copyable, ImplicitlyCopyable):
         self.id = ""
         self.name = ""
         self.description = ""
-        self.handler = Python.evaluate("lambda: None")()
+        self.handler = PythonObject(None)
 
     def to_py(self) raises -> PythonObject:
         var d = Python.dict()
@@ -210,9 +244,7 @@ struct Task(Copyable, ImplicitlyCopyable):
         self.history = Python.list()
         self.artifacts = Python.list()
         self.context_id = ""
-        self.created_at = String(Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )())
+        self.created_at = _py_now_iso()
 
     def to_py(self) raises -> PythonObject:
         """Full task representation as Python dict."""
@@ -284,13 +316,10 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         _ = self.card.skills.append(skill.to_py())
         # Keep the handler alongside the card dict (to_py() drops it) so
         # execute_skill can dispatch it.
-        var has_handlers = Int(py=Python.int(
-            Python.evaluate("lambda s: int('skill_handlers' in s)")(self._store)
-        ))
-        if has_handlers == 0:
-            _ = self._store.__setitem__(PythonObject("skill_handlers"), value=Python.dict())
-        var h2 = Python.evaluate("lambda s: s['skill_handlers']")(self._store)
-        _ = h2.__setitem__(PythonObject(skill_id), value=handler)
+        if _py_contains(self._store, "skill_handlers") == 0:
+            self._store[PythonObject("skill_handlers")] = Python.dict()
+        var handlers = self._store[PythonObject("skill_handlers")]
+        handlers[PythonObject(skill_id)] = handler
 
     # ── Agent Card ──────────────────────────────────────────────────
 
@@ -313,12 +342,8 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def update_task_status(mut self, task_id: String, status: String) raises:
         """Update the status of an existing task."""
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var task_py = get(self.tasks, PythonObject(task_id))
-        var is_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(task_py)
-        ))
-        if is_none != 0:
+        var task_py = self.tasks.get(PythonObject(task_id))
+        if _py_is_none(task_py) != 0:
             raise Error("Task not found: " + task_id)
 
         # Update status in the stored dict
@@ -328,9 +353,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         # Add history entry
         var hist_entry = Python.dict()
         _ = hist_entry.__setitem__("status", value=PythonObject(status))
-        _ = hist_entry.__setitem__("timestamp", value=Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )())
+        _ = hist_entry.__setitem__("timestamp", value=PythonObject(_py_now_iso()))
         _ = task_py["history"].append(hist_entry)
 
         self._persist_task(task_py)
@@ -342,23 +365,18 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def get_task(mut self, task_id: String) raises -> PythonObject:
         """Get full task data as Python dict, or None."""
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        return get(self.tasks, PythonObject(task_id))
+        return self.tasks.get(PythonObject(task_id))
 
     def get_task_status(mut self, task_id: String) raises -> String:
         """Get task status string."""
         var task_py = self.get_task(task_id)
-        var is_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(task_py)
-        ))
-        if is_none != 0:
+        if _py_is_none(task_py) != 0:
             return ""
         return String(task_py["status"])
 
     def list_tasks(mut self) raises -> PythonObject:
         """List all tasks as a Python list of task dicts."""
-        var keys = Python.evaluate("lambda d: list(d.values())")(self.tasks)
-        return keys
+        return Python.import_module("builtins").list(self.tasks.values())
 
     def cancel_task(mut self, task_id: String) raises:
         """Cancel a task."""
@@ -372,10 +390,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
     def add_artifact(mut self, task_id: String, name: String, data: PythonObject) raises:
         """Attach an artifact to a task."""
         var task_py = self.get_task(task_id)
-        var is_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(task_py)
-        ))
-        if is_none != 0:
+        if _py_is_none(task_py) != 0:
             raise Error("Task not found: " + task_id)
 
         var artifact = Python.dict()
@@ -415,39 +430,28 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         from nova.agent.tool import run_agent_tool
 
         var task_py = self.get_task(task_id)
-        var is_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(task_py)
-        ))
-        if is_none != 0:
+        if _py_is_none(task_py) != 0:
             raise Error("Task not found: " + task_id)
 
         # Find skill
-        var found_skill: PythonObject = Python.evaluate("lambda: None")()
+        var found_skill: PythonObject = PythonObject(None)
         for i in range(len(self.card.skills)):
             var sk = self.card.skills[i]
             if String(sk["id"]) == skill_id:
                 found_skill = sk
                 break
 
-        var sk_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(found_skill)
-        ))
-        if sk_none != 0:
+        if _py_is_none(found_skill) != 0:
             raise Error("Skill not found: " + skill_id)
 
         # Agent-backed skill (Agent-as-A2A-tool)?  Run the wrapped agent
         # in-process from its config snapshot (see nova.agent.tool).
-        var agent_conf = Python.evaluate("lambda s, k: s.get('agent_skills', {}).get(k)")(
-            self._store, PythonObject(skill_id)
-        ) if Int(py=Python.int(
-            Python.evaluate(
-                "lambda s: int('agent_skills' in s)"
-            )(self._store)
-        )) != 0 else Python.evaluate("lambda: None")()
-        var is_agent = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is not None)")(agent_conf)
-        ))
-        if is_agent != 0:
+        var agent_conf: PythonObject = PythonObject(None)
+        if _py_contains(self._store, "agent_skills") != 0:
+            agent_conf = self._store[PythonObject("agent_skills")].get(
+                PythonObject(skill_id)
+            )
+        if _py_is_none(agent_conf) == 0:
             self.update_task_status(task_id, "working")
             try:
                 var reply = run_agent_tool(agent_conf, params)
@@ -458,13 +462,12 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
                 raise Error("Agent skill execution failed: " + skill_id)
 
         # Regular skill — handler lives in the store (to_py() drops it)
-        var handler = Python.evaluate(
-            "lambda s: s.get('skill_handlers', {}).get(k)"
-        )(self._store, PythonObject(skill_id))
-        var handler_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(handler)
-        ))
-        if handler_none != 0:
+        var handler: PythonObject = PythonObject(None)
+        if _py_contains(self._store, "skill_handlers") != 0:
+            handler = self._store[PythonObject("skill_handlers")].get(
+                PythonObject(skill_id)
+            )
+        if _py_is_none(handler) != 0:
             raise Error("Skill handler not found: " + skill_id)
 
         self.update_task_status(task_id, "working")
@@ -479,8 +482,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def get_context(mut self, context_id: String) raises -> PythonObject:
         """Get context data from the in-memory store."""
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        return get(self._store, PythonObject(context_id))
+        return self._store.get(PythonObject(context_id))
 
     def set_context(mut self, context_id: String, data: PythonObject) raises:
         """Set context data in the in-memory store."""
@@ -488,12 +490,8 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     def clear_context(mut self, context_id: String) raises:
         """Remove context data."""
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var existing = get(self._store, PythonObject(context_id))
-        var is_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(existing)
-        ))
-        if is_none == 0:
+        var existing = self._store.get(PythonObject(context_id))
+        if _py_is_none(existing) == 0:
             _ = self._store.__delitem__(PythonObject(context_id))
 
     # ── SQLite task persistence ─────────────────────────────────────
@@ -508,15 +506,18 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
             return
         var conn = _db_connect(self.db_path)
         _db_exec(conn, _a2a_tasks_ddl(), Python.list())
-        var get = Python.evaluate("lambda d,k,dflt: d.get(k, dflt)")
-        var row = Python.evaluate("lambda i,s,h,a,c,t: (i,s,h,a,c,t)")(
-            task_py["id"],
-            task_py["status"],
-            PythonObject(_py_dumps(task_py["history"])),
-            PythonObject(_py_dumps(task_py["artifacts"])),
-            get(task_py, PythonObject("contextId"), PythonObject("")),
-            get(task_py, PythonObject("createdAt"), PythonObject("")),
+        var row_items = Python.list()
+        _ = row_items.append(task_py["id"])
+        _ = row_items.append(task_py["status"])
+        _ = row_items.append(PythonObject(_py_dumps(task_py["history"])))
+        _ = row_items.append(PythonObject(_py_dumps(task_py["artifacts"])))
+        _ = row_items.append(
+            task_py.get(PythonObject("contextId"), PythonObject(""))
         )
+        _ = row_items.append(
+            task_py.get(PythonObject("createdAt"), PythonObject(""))
+        )
+        var row = _py_tuple(row_items)
         _db_exec(conn, _a2a_tasks_upsert(), row)
         _db_commit_close(conn)
 
@@ -531,15 +532,14 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         var conn = _db_connect(self.db_path)
         _db_exec(conn, _a2a_tasks_ddl(), Python.list())
         var rows = conn.fetch_all(_a2a_tasks_select(), Python.list())
-        var n = Int(py=Python.evaluate("lambda r: len(r)")(rows))
+        var n = _py_len(rows)
         var py_json = Python.import_module("json")
-        var loads = Python.evaluate("lambda j,s: j.loads(s)")
         for i in range(n):
-            var row = Python.evaluate("lambda r,i: r[i]")(rows, PythonObject(i))
+            var row = rows[PythonObject(i)]
             var tid = String(row[0])
             var status = String(row[1])
-            var history = loads(py_json, row[2])
-            var artifacts = loads(py_json, row[3])
+            var history = py_json.loads(row[2])
+            var artifacts = py_json.loads(row[3])
             var ctx = String(row[4])
             var created = String(row[5])
             var task = Python.dict()
@@ -560,23 +560,21 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         var row = conn.fetch_one(
             "SELECT COUNT(*) FROM a2a_tasks", Python.list()
         )
-        var n = Int(py=Python.evaluate("lambda r: r[0]")(row))
+        var n = Int(py=row[PythonObject(0)])
         _db_commit_close(conn)
         return n
 
     def delete_task(mut self, task_id: String) raises:
         """Delete a task from memory and (if enabled) the SQLite store."""
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var existing = get(self.tasks, PythonObject(task_id))
-        var is_none = Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(existing)
-        ))
-        if is_none != 0:
+        var existing = self.tasks.get(PythonObject(task_id))
+        if _py_is_none(existing) != 0:
             raise Error("Task not found: " + task_id)
         _ = self.tasks.__delitem__(PythonObject(task_id))
         if self.db_path != "":
             var conn = _db_connect(self.db_path)
-            var row = Python.evaluate("lambda t: (t,)")(PythonObject(task_id))
+            var del_items = Python.list()
+            _ = del_items.append(PythonObject(task_id))
+            var row = _py_tuple(del_items)
             _db_exec(conn, "DELETE FROM a2a_tasks WHERE id=?", row)
             _db_commit_close(conn)
 
@@ -585,8 +583,8 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
         Returns the number of tasks removed.
         """
-        var n = Int(py=Python.evaluate("lambda d: len(d)")(self.tasks))
-        var keys = Python.evaluate("lambda d: list(d.keys())")(self.tasks)
+        var n = _py_len(self.tasks)
+        var keys = Python.import_module("builtins").list(self.tasks.keys())
         for i in range(n):
             _ = self.tasks.__delitem__(keys[i])
         if self.db_path != "":
