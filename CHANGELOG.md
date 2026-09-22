@@ -53,6 +53,7 @@
   之所以计为破坏而不是实现细节：HTTP 响应体的字节是客户端可直接观测的面，而 1.0 起的行为
   承诺只允许在 MAJOR 上改它。task 详情（`GET .../tasks/{id}`）与 agent card 本次未动 ——
   它们由存储侧的 Python dict 序列化，留到 V2-13 的本体一起切换。
+
 - **graphql 的三个 http 级错误响应改用 `json.Value` 构造（印刷形态随之变紧凑）**：空 body（`Empty request
   body`）、body 不是 JSON（`Invalid JSON body`）、缺 query 字段（`Missing 'query' field`）这三条 400 的响应体，
   原先是 Python dict 经 `json.dumps` 输出，现在是 `json.Value`。这是 V2-14 里能在 1.x 脱离 Python dict 的
@@ -72,7 +73,6 @@
   读取、且回调本身就是 Python 可调用 ⇒ 同样留在 Python。`test_task_scheduler` 5/5、
   `test_background_tasks` 10/10。
 
-
 - **Agent 共享状态:``sys`` 上的两个 Python dict → Mojo 单元**（新增 `nova/agent/state_cell.mojo`,
   照 `nova.observability.registry` 的 metrics 先例:`unsafe_alloc` 堆单元 + 地址挂 `sys._nova_agent_cell`,
   单元永不释放,``_agent_store()``/``_approval_store()`` 统一为 `agent_cell()` 返回指针,
@@ -81,12 +81,12 @@
   `ApprovalGate`(持单元指针 + 一次 Mojo 扫描)。`Agent.approval` 的 `PythonObject` 字段**保留未动**
   (它是 nova 顶层导出的冻结面,用户可赋自己的闭包)——HITL 安装时改启用新增的 `approval_gate`,
   未启用时 engine 仍走原 Python 回调。`test_agent` 20/20 保留了「自定义闭包」用例。
+
 - **仍留在 Python 的两处(刻意)**:pipeline 的 `steps`/`runs`/`worker` —— worker 跑在
   ``ThreadPoolExecutor`` 里、够不到 Mojo 单元(它改为接收 runs 的引用,不再读 `sys._nova_agent`);
   SSE 订阅者的 `queue` —— 由 reactor 消费。两者现在由单元**持有**,不再是 `sys` 上的散装 dict。
   测试探针随实现更新(`test_agent_hitl`/`test_agent_persist`/`test_agent_http`/`test_agent_pipeline_http`);
   `test_agent_persist` 的重启恢复仍走 SQLite 惰性恢复(先 get 触发回退再判存在)。全量 118/0。
-
 
 - **``SQLiteDriver``（nova.orm 公共导出）改为委托 libsqlite3 FFI 驱动**：名字与 ``connect(url)``
   调用面不变（测试面已钉 ``Engine(SQLiteDriver.connect(...))``），内部不再开 Python ``sqlite3`` 连接，
@@ -94,13 +94,11 @@
   rollback 再抛错（FFI 驱动本身失败不回滚），避免把脏连接交回调用方。``test_orm``/``test_di``/
   ``test_devtools``/``test_migration_v2``/``test_rel_mig``/``test_package_facade`` 全绿。
 
-
 - **`orm/sqlite_ffi` 内残留的 `ctypes.string_at` 清零**：错误消息改从 C 指针裸读
   （`String(unsafe_from_utf8=Span(...))`），省掉 `string_at` + `.decode("utf-8")` 两次 Python 往返；
   与 Python `sqlite3` 的错误文案逐字节一致（含 UTF-8 表名不乱码，活体验证三种错误）。同时删除已被
   `_read_rows_capi` 取代、无调用点的 `_read_row` 死路径（它是行读取里唯一用 `string_at` 的地方）。
   `_check_rc` 随之不再需要 `_PyHelpers` 参数。`test_sqlite_ffi` 全绿。
-
 
 - **事件订阅 glob 与脚手架驼峰转换脱离 Python**：``EventBus`` 的 ``_glob_match`` 改为手写贪心回溯
   glob（``*``/``?``，19 例与 ``fnmatch`` 逐例一致；``fnmatch`` 的 ``[seq]`` 区间无使用场景，不支持并在
@@ -109,14 +107,12 @@
   ``fnmatch`` 属 Python 域内部，随 V2 第二层（线程调度重写）再动。Mojo 侧 ``fnmatch``/``re`` import 清零。
   ``test_event_bus``（10/10）、``test_event_bus_cross_process``（6/6）全绿。
 
-
 - **PKCE 脱离 Python ``secrets``/``hashlib``/``base64``**：新增 `nova.security.sha256`（纯 Mojo FIPS 180-4
   实现——不链 libcrypto：conda 环境只有 ``libcrypto.so.3`` 无无版本符号链接，绑它会给每个构建加链接
   依赖），NIST/RFC 6234 向量（``abc``/空串/448 位/640 字节多块）与 Python ``hashlib`` 逐字节一致；
   ``pkce_verifier``/``pkce_challenge`` 改走 ``nova.core.rand.random_bytes`` + 手写 base64url（RFC 4648 §5
   无填充），**RFC 7636 附录 B 官方向量逐字节通过**；``uuid.mojo`` 里临时自带的随机源删除、改 import
   ``nova.core.rand``（发现已有实现，消重）。``test_mcp_oauth`` 全绿。
-
 
 - **新增 `nova.core.datetime`，任务时间戳脱离 Python `datetime` 模块**：`now_utc_isoformat()`（与
   `datetime.now(timezone.utc).isoformat()` 逐字节同形——微秒 6 位、整秒省略小数、`+00:00` 后缀，
@@ -126,7 +122,6 @@
   `_compute_duration` 纯 Mojo 化；A2A `_a2a_now` 同形替换。Mojo 侧 `import_module("datetime")` 清零。
   `test_redis_broker` / `test_redis_history` / `test_a2a_http` 全绿。
 
-
 - **新增 `nova.core.uuid`（RFC 4122 v4），任务/A2A 标识脱离 Python `uuid` 模块**：`uuid_v4()`（36 字符
   带连字符小写，形状与 `str(uuid.uuid4())` 一致）与 `uuid_v4_hex()`（32 位 hex，对应 `uuid4().hex`），
   随机源直读 `/dev/urandom`（不走 fsio 的 fseek/ftell 定尺寸——对字符设备无意义），version/variant 位按
@@ -134,7 +129,6 @@
   活体验证：1000 次生成全唯一、version=4、variant∈8..b、连字符位置正确；`test_redis_broker` /
   `test_a2a_http` 全绿。Mojo 侧 `import_module("uuid")` 清零（`llm/max_engine` 内嵌 Python 源码里的
   `import uuid` 属 Python 域内部，不涉及桥接，保留）。
-
 
 - **新增 `nova.core.fsio`（libc FFI 文件 IO），模板/迁移/脚手架/worker 读取脱离 Python `open()`**：
   `read_file_text` / `read_file_bytes` / `write_file_text` / `read_file_split_nul` 直连 fopen/fread/fwrite，
@@ -146,12 +140,10 @@
   活体验证：非 ASCII round-trip 字节精确、NUL 段切分（含空段丢弃与中文路径）、scaffold `create` 冒烟；
   `test_template` / `test_migration_scripts`（8/8）/ `test_worker_units` 全绿。
 
-
 - **`Python.time` 桥接清零（调度时钟与三处 sleep）**：`TaskScheduler.add_every` / `add_cron` 的「下次执行时刻」
   改用 `nova.core.clock.wall_clock_ms()`（epoch 秒、毫秒精度，与调度线程内的 `time.time()` 同基准）；master 的 worker
   监控 / 优雅关停循环、dev 热重载轮询、agent peer 轮询里的 `time.sleep` 全部换成 flare 的 `libc_nanosleep_ms`。
   行为不变（`test_task_scheduler` 5 例、`test_agent_peers` 4 例钉住），`src/` 里 `import_module("time")` 从此清零。
-
 
 - **分发包不再替你装 `jinja2` 与 `bcrypt`（`src/recipe.yaml`：从 `run` 依赖降为 `run_constraints`）**：这两个一直是「用到才 import」的
   可选能力 —— 现在包这一侧也一致了：装 nova 只拖它核心的四个依赖（mojo / max / json / flare），这两个 CPython 包**不再自动安装**。
@@ -191,6 +183,70 @@
   这类写法在 `src/` 至此清零（判据、以及沿途逐个排除的对象，记在 `docs/plans/roadmap-v2.md` 的 V2-14）。
   该 helper 未从 `nova.routing` 导出、目前也没有调用方，所以这一条**没有迁移动作** —— 登记它是为了说明
   「最后一处已经没了」这件事本身。
+
+- **MCP OAuth 端点的响应不再用 Python dict 当 JSON 容器（`nova/mcp/oauth.mojo`）**：注册、
+  OOB 授权、换 token 三条路径原本先 `Python.dict()` 拼 payload 再 `__import__('json').dumps`
+  序列化；现在请求体用 `loads()` 进 `json.Value`、响应一律 `_new_object()` + `set()` +
+  `dumps()`，注册端点连 `lambda b: ...loads(b or '{}')` 那层 Python 都不再需要。**唯一留着的
+  Python 容器是存储侧**：`_oauth_authorize` 靠 `r in u` 判定 `redirect_uri` 是否在册，所以
+  client 记录里的 `redirect_uris` 必须是一个真 list（新增 `_py_str_list()` 只做这一次转换）。
+  ⚠️ **响应字节变了，解析结果没变**：Python `json.dumps` 的默认分隔符带空格（`{"a": 1}`），
+  Mojo `dumps` 是紧凑格式（`{"a":1}`）；仓库里已迁移的路径（`nova/agent/vendor.mojo`、
+  MCP tool result）早就是这个格式。**按字符串比较响应体的下游要复核**（用 JSON 解析的不受影响）。
+  另外：过去的注册请求体非 dict、或 `redirect_uris` 不是字符串数组时会原样回显，现在按
+  RFC 7591 取严格语义（非数组视作空数组）。顺便补上了这批端点的第一批测试
+  （`tests/test_mcp_oauth.mojo`，8 个用例覆盖注册/授权/换 token 与四个负例 —— 此前一个都没有）。
+  **这条路不比原来快**：探针测得构造同一个 6 键对象 2000 次，`struct + serialize_json` 1ms、
+  Python dict 8ms、`json.Value` 16ms（`Value.set()` 每次都物化整棵树）。换的是「不再 GIL、
+  构造按 JSON 语义而不是对象语义」；这几处在握手机阶段跑一次，真热起来时下一步是把固定形状
+  的 frame 换成 struct。
+
+- **中间件配置不再经 Python（`nova.middlewares.configs`）**：此前中间件把自己的
+  Mojo 配置**序列化进 `sys._nova_mw_configs`**，每请求再从 Python 里读回来——一次
+  `import_module("sys")`、若干次 dict 读取，而 bool 要 `Python.evaluate("int")(v)`、
+  `eval len(p)` 取长度、`eval lambda d: s.join(p)` 做拼接，**每个跨域请求要执行四五段
+  Python 源码字符串**。现在配置随 handler 走：`MiddlewareHandler` 持一份
+  `ArcPointer[MiddlewareConfig]`，请求时 `pipeline.cfg()` 直接给出 struct 字段，
+  每请求只剩一次引用计数增减。首轮迁移 CORS 与 RequestID，两者已完全不碰 Python。
+
+  实测（`scripts/bench_middleware.sh`：默认路径 + 两条中间件 + 带 `Origin` 的请求，
+  wrk 2 线程 / 8 连接 / 10 秒，各跑两次）：**约 14.5k → 41k QPS（2.9×），平均延迟
+  594µs → 240µs**。同一份 bench 用 `git stash` 对改动前后各编译一次取得，
+  不是推算。前提是：这不是「中间件变快了」，而是把每请求那一段 Python 移除的结果——所以收益取决于原来每请求要跑多少 Python，中间件越多、读的字段越多差得越多，单点微调测不出这个量级。
+
+  两个设计取向：① 配置 struct 集中在 `nova/middlewares/configs.mojo` 且**不 import
+  任何 nova 模块**，因为 `core.middleware` 要引用它们、而中间件要引用 `core.middleware`，
+  分开才不成环；② 载体是 `ArcPointer` 而非每请求拷贝——一份含 `List[String]` 的配置
+  每请求复制一遍就是纯垃圾。
+
+  **四批迁完**（含 CORS/RequestID 共 15 个中间件），旧通道 `src/nova/middlewares/_config.mojo`
+  已删除，配置项与其他 Python 读取方式不再存在于任何中间件的请求路径上。
+
+  迁移过程中翻出**三处旧的常量 key 单例**（`"cache"` / `"sec_headers"` / `"csrf"`），
+  是当年那份「后装覆盖先装、无报错、单 app 测不出」清单里漏下的：进程里任一处再装一次，
+  第一个实例的 HSTS、方法白名单、缓存 TTL 就变成后来者的配置 —— security headers 与 CSRF
+  尤其要紧。现已各自带着自己的配置，并补了守护用例（**做过变异验证**：改回忽略实例配置，
+  用例确实变红）。
+
+  **剩下的边界（不是一时懒）**：① `metrics` 的**埋点**仍在 `sys` 上 —— 指标是全进程累积
+  状态（registry 要跨请求汇总），搬进来等于先用 Mojo 重写 registry，所以这条请求路径还不是
+  零 Python；② `i18n` 的**翻译目录**同理仍在 `sys`，一个进程装两份不同目录仍是最后写 wins；
+  ③ `NovaRequest` 的 DI 容器是 `Python.dict()`，DI 里存的本就是 sqlite3 连接这类 Python 对象，
+  只要有 DI 就必然有 Python，只能延迟首次写入、根除不了。三者都不是「配置传递」这一步能带走的。
+
+- **`std.os.stat` 前提更正**：此前记录「`std.os.stat` 一个时间字段都没有」，据此认定 `size-mtime` 校验器不可达——**这句是错的**。`stat_result` 有 `st_mtimespec`（类型 `_CTimeSpec`，可访问 `tv_sec`，纳秒字段取不到），所以一次 `stat` 同时给出 size 与**秒级** mtime，本版据此实现了 `Last-Modified` 与 `etag="size-mtime"`。没有 `getmtime` 的只是 `std.os.path`。
+
+- **静态文件按请求真正需要的量读**：此前 `Range` 是「读完整个文件再切片」、304 是「读进来再哈希」，大文件的内存与时间都是全文量级。现在——`open` 的句柄**有** `seek`（没有 `getmtime` 的只是 `std.os.path`；`std.os.stat` **有** `st_mtimespec.tv_sec`，见下条更正），所以 `206` 只在那一段上读；`304` 与 `HEAD` 只算校验器、不构造 payload（命中 304 的那一趟不再把文件读进内存）；`416` 由一次 `getsize` 回答。默认的 `etag="content"` 仍然要让每个字节过一遍哈希——强校验器按定义描述整份表示——但**只保留**要发回去的那一段：内存是切片，不是整份文件。
+
+- **`416` 不再带 `ETag`**：它由一次 `getsize` 回答，而买一个内容校验器意味着为「什么都要不到」的请求把整份文件哈希一遍——一个廉价请求换一次全量读，正是该堵住的放大。RFC 9110 §15.5.17 在这里要的是 `Content-Range: bytes */size`（照旧给出）。这是本条里唯一的可观察行为变化，已写进 `docs/static-files.md` 与 `tests/test_static.mojo:: _test_416_carries_no_validator`。
+
+- **ready 日志行改到应用 import 成功之后打印**。`nova serve` 现在会探端口直到应用真的 accept（默认 10s 超时），期间 worker 若已退出则报 `Startup FAILED: … never accepted a connection (worker exit code: N)` 并不打印 "Nova is running"；`--reload` 模式同规则。在此之前这句正文会在应用尚未绑定时就谎报在线。
+
+- **`nova serve` 退出码透传**：构建失败返回 `1`；正常运行期间 worker 的非零退出码原样返回，不再一律 `0`。
+
+- **`--host` / `--port` 现在真的传给应用**：launcher 通过 `NOVA_HOST` / `NOVA_PORT` 环境变量下发给子进程，`src/main.mojo` 与 `nova create` 生成的入口模板均已读取（此前 `__host`/`--port` 被解析后丢弃，应用仍绑死 `127.0.0.1:8080`）。
+
+- **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
 
 ### Added
 
@@ -254,6 +310,7 @@
 - **测试 runner 改成「并行 AOT + 产物缓存」（09-18，`tests/run_tests.sh` + `pixi.toml` 里 53 个 `test-*` 任务）**：原先每个用例都 `pixi run mojo run -I src …`——JIT 每跑一次都要把 import 到的 nova 包从源码重新过一遍前端，冷跑半小时量级；而 JIT 路径本身还会偶发失败（旧 `unit_run` 里那段 "retrying via mojo build" 就是给它兜底的）。现在拆成「先并行预编译，再按序执行」：① 一律 AOT 编译成可执行文件再跑，JIT 假失败这条路径直接不存在；② 产物留在 `.cache/nova-tests/`，只要比依赖新就跳过——**改一个测试只重建那一个**，改 `src/` 才全量重建（tests/ 之间不互相 import，已核实）；③ 编译并行，默认 4 路（`--jobs`）；④ `--only <pattern>` 按段落文本筛、`--list` 只列不跑、`--clean` 丢弃产物重来。目标清单从脚本自身的调用点抽取（一份名单都不用另外维护），编译失败的完整日志先摊到 stderr 再 exit 3——不用为了看原因再 `--clean` 复现一遍。实测：同一套 112 段，冷跑 615s（其中预编译 82 个目标占 283s、4 路并行），**缓存全部命中后再跑一遍 155s**——改造前同一套内容是 467s；`--only test_static_range_wire.mojo` 从用户侧的 5–8 分钟降到 **22s**（只剩执行）。`pixi.toml` 里 53 个 `test-<name>` 任务随之改走 runner，因此它们也吃到了同一份缓存；用法表补在 `docs/testing.md`「运行测试」与 `CONTRIBUTING.md`。
 
 - **文档补齐能力页 + 能力索引（09-18，`docs/cache.md` / `docs/validation.md` / `docs/sse.md` / `docs/events.md` / `docs/gateway.md` / `docs/rate-limiting.md` + `docs/index.md`「能力索引」）**：capability 比文档长得快，结果是"有这个能力但找不到"。这六处此前全没有独立页——缓存只在 `production-toolkit.md` 占一段，SSE 散在 `datastar.md` / `production-toolkit.md` 的片段里，`nova.validation` 的 `Field` / `Schema` 根本没有页面，`nova.events` 只在 `migration-guide.md` 的增量清单里被提过一行，限流则同时沉淀在 `middleware.md` 与 `index.md` 里且互相不一致。现在每份都写清"怎么装/怎么调/边界在哪"，并进 mkdocs 导航；`docs/index.md` 新增一张「能力 → 参考页」表（含尚无专页的能力指向的有效落点），`middleware.md` 里原本写错形参的限流示例（`limit=` / `window_seconds=`，都不存在）改成真实签名。`worker.md` 的跨进程表同步更正：限流**不是** shm 令牌桶（每进程一份）。
+
 - **写这六页时逐条编译核对示例，查出三处"文档写了、代码没有"（README 已知缺口新增第 8/9/10 条）**：页面里的每段示例都用 `mojo build` 探针验过是否可以编译（校验页的 `enum_values(List(...))` 与 production-toolkit 的网关挂载就是这样被抓出来的，两者都照实现改正）。顺带发现三处"文档与实现不一致"：① `WSGIApp` / `ASGIApp` 今天**挂不上路由**——`Nova` 没有任意方法的注册入口（`app.any` 只存在于模块 docstring），且 `handle()` 要 request 所有权而路由 handler 只有借用引用，二者叠加导致文档里的用法不可编译（adapter 本身有单测，今天可用的是 `tests/test_gateway_wsgi_asgi.mojo` 那种自己持有 request 的调用方式）；② `nova.cache` 的内存后端**不过期也不淘汰**——`CacheEntry.expired()` 无人调用、`max_entries` 只存不用，Redis 后端靠 SETEX 兜住才正常；③ 限流是**全进程一个桶**且 `rate` 不参与判定（`burst` 才是每秒上限，`key_extractor` 只活在 docstring 里）。三条都先改正文档（含 gateway.mojo 的模块 docstring 与 `production-toolkit.md` 的示例），再在 README 缺口里留下口径，避免下一个读代码的人再"顺手照文档用"。
 
 - **出站 HTTP 统一策略（`nova.http`：`Timeout` / `RetryPolicy` / `ClientConfig` / `request()` / `ApiKeyAuth`）**：此前每个 provider 自己 `new` 一个 `HttpClient`、自己拼 `Authorization` 头，超时只有一个 `timeout_ms`，重试一处都没有。现在一份 config 同时携带 base URL、**三重超时**（连接 / 读 / 总预算）、重试策略与凭据：凭据经 flare `Auth` trait 在**配置时套用一次**（新增 `ApiKeyAuth` 补上 `x-api-key`、`api-key` 这类 `BearerAuth` 表达不了的形态），`request(cfg, method, url, body)` 按它执行——退避取 `factor × 2ⁿ⁻¹` 并按 `max_backoff_ms` 封顶、默认「全抖动」以免同批 429 齐刷刷重试、认 `Retry-After`（只认 delta-seconds；HTTP-date 与垃圾值一律当 `0`，而不是误读成一个巨长的等待）、默认只重试幂等方法（`RetryPolicy.standard()` 为 LLM 显式放开 POST——429/5xx 意味着一个 token 都没生成）。**总预算按重试次数放大**，所以重试不会把调用拖过调用方的期限。默认 `RetryPolicy()` 是零重试，与接入之前逐字节一致。
@@ -302,8 +359,6 @@
 
 - **`negotiate()` 去 Python 化**：`nova.http.responses.negotiate` 原先每请求用三次 `Python.evaluate` 构造 lambda 来拆 `Accept`（`py_strip`/`py_split_media`/`py_parse_q` 三个闭包 + `float` 比较），现改为调用 `nova.http.negotiation.parse_accept_list`，只保留「哪个 media 对应三种内建表示」的策略部分。**行为不变**：空头 / `*/*` → `application/json`，q 值决定胜负，同 q 时按客户端书写顺序取第一个（`tests/test_negotiation.mojo` 原样通过）；新增的正确性：`q=0` 视为否决，三种全被否决时退回默认 `application/json` 而非返回第一个被拒的类型。
 
-### Added
-
 - **慢端点隔离之并发闸门（背压，`nova.core.backpressure.ConcurrencyGate`）**：`Nova.get/post/put/delete/patch/options/head` 与 `Router.add_route` 新增可选 `max_concurrent` 参数（默认 0 = 不限制，行为与之前完全一致）。在飞请求达到上限时后续请求直接返回 `503` + `Retry-After: 1`，不再排队——一个 60 ms 的端点最多占用 N 个槽位而不是占满整个 reactor。闸门在 handler 抛异常时同样释放槽位（不会出现「一个 500 把路由永久降到 limit-1」）。注意：单线程 reactor 上请求本就不重叠，因此闸门只在 handler 真并行的场景（卸载车道）触发；多 Worker 下每进程独立计数。
 
 - **慢端点隔离之卸载车道（raw route，`app.raw_get` / `app.raw_post` / `app.raw_route`）**：注册为 raw 的路由按 `METHOD /path` 精确匹配，不构造 `NovaRequest`、不跑中间件/hooks/DI，整条路径纯 Mojo，因此可安全地在 worker pthread 上执行（`NovaAppHandler.wants_offload` 只对显式注册且 `offload=True` 的 raw 路由返回 True，其余一切照旧）。配套 `Nova.set_offload(threads, capacity)`；依赖 flare ≥ 0.2.0 build 2 的 `OffloadHandler` / `HttpServer.serve_offload`（已在 `nova.http` 再导出，勿直接 import `flare.http`）。实测单进程下快路径 p99 从 **360.51 ms 降到 5.50 ms**（约 65×，方法与数据见 `docs/benchmarks.md`）。约束与用法见新增 `docs/slow-endpoints.md`。
@@ -319,72 +374,10 @@
 - **`nova.http.negotiation.ContentHash`**：把 FNV-1a/64 从 `content_etag` 里拆成可累加的哈希器，读文件时边读边折入，不必为了算校验器把整份表示留在内存里（`content_etag` 行为与取值完全不变）。
 
 - **LLM / A2A 出站调用改走 `nova.http.request()`**：`OpenAIProvider` / `AnthropicProvider` 新增 `retry` 参数，`A2AClient`、`OpenAICompatProvider` 与 `Agent` 新增 `max_retries`——**默认都是 0（不重试）**，`timeout_ms` 的语义也不变（仍是「一次调用的传输期限」），因此不传就是原行为。变化在内部：每次调用现造 `HttpClient`、每个请求手设一遍头的写法消失，重试与总预算由同一份策略驱动。
+
 - **四条安全默认值改为可开启（默认一个没动，判定见 `docs/plans/roadmap-v2.md` 的 V2-15）**：`SessionMiddleware(secure=True)` 是四条里唯一「开关本就存在」的；另外三个开关是新增的纯加法 —— `SecurityHeadersConfig.production(hsts_max_age_sec=…, csp=…)` 现在能一并下发 CSP（此前 `production()` 只设 HSTS，`content_security_policy` 默认为空），`CsrfConfig.constant_time` 让 CSRF 的 cookie/header token 比较走常量时间（此前是 `==`，耗时取决于第一个不同字节在哪个位置；JWT 的**签名**比较早已是常量时间，唯独这里不是），`jwt_verify` / `jwt_verify_json` 新增 `verify_nbf` 形参，只在要求时校验 `nbf`（此前只校验 `exp`，所以「明天才生效」的 token 今天就被接受）。四条默认值与改动前完全一致：它们都是默认值翻转，属冻结的行为面，翻默认要等 MAJOR —— 已在 2.0 清单里判为 🟧 V2-15，README 已知缺口同步列出（第 13 条）。
 
-
 - **`Nova.any()` / `RouterGroup.any()`：任意方法的路由注册入口**：此前 `Nova` 只有 `get` / `post` / `put` / `delete` / `patch` / `options` / `head` 七个按方法的入口，于是「什么方法都吃」的应用无处可挂 —— 把 WSGI / ASGI 网关（`nova.gateway.WSGIApp` / `ASGIApp`）注册成 `app.get` 之后，POST、DELETE 以及任何没有快捷方法的动词一律 404，而**只答 GET 的网关不算网关**。现在路由 trie 的方法槽多了一个通配值 `ANY_METHOD`（`"*"`）：先按请求自己的方法走一遍，miss 了才退回通配 ⇒ 同一路径上具体方法永远压住 `app.any`，路径参数照常解析；`RouterGroup.any()` 经 `include_router` 照常带前缀。通配路由**不进** `walk_routes()` ⇒ 不出现在自动生成的 OpenAPI 里（规范里没有「任意方法」这个操作，硬塞一个 `"*"` 只会产出不合法的文档）。纯加法：七个按方法的入口与它们的匹配顺序都没动。
-### Changed
-
-- **MCP OAuth 端点的响应不再用 Python dict 当 JSON 容器（`nova/mcp/oauth.mojo`）**：注册、
-  OOB 授权、换 token 三条路径原本先 `Python.dict()` 拼 payload 再 `__import__('json').dumps`
-  序列化；现在请求体用 `loads()` 进 `json.Value`、响应一律 `_new_object()` + `set()` +
-  `dumps()`，注册端点连 `lambda b: ...loads(b or '{}')` 那层 Python 都不再需要。**唯一留着的
-  Python 容器是存储侧**：`_oauth_authorize` 靠 `r in u` 判定 `redirect_uri` 是否在册，所以
-  client 记录里的 `redirect_uris` 必须是一个真 list（新增 `_py_str_list()` 只做这一次转换）。
-  ⚠️ **响应字节变了，解析结果没变**：Python `json.dumps` 的默认分隔符带空格（`{"a": 1}`），
-  Mojo `dumps` 是紧凑格式（`{"a":1}`）；仓库里已迁移的路径（`nova/agent/vendor.mojo`、
-  MCP tool result）早就是这个格式。**按字符串比较响应体的下游要复核**（用 JSON 解析的不受影响）。
-  另外：过去的注册请求体非 dict、或 `redirect_uris` 不是字符串数组时会原样回显，现在按
-  RFC 7591 取严格语义（非数组视作空数组）。顺便补上了这批端点的第一批测试
-  （`tests/test_mcp_oauth.mojo`，8 个用例覆盖注册/授权/换 token 与四个负例 —— 此前一个都没有）。
-  **这条路不比原来快**：探针测得构造同一个 6 键对象 2000 次，`struct + serialize_json` 1ms、
-  Python dict 8ms、`json.Value` 16ms（`Value.set()` 每次都物化整棵树）。换的是「不再 GIL、
-  构造按 JSON 语义而不是对象语义」；这几处在握手机阶段跑一次，真热起来时下一步是把固定形状
-  的 frame 换成 struct。
-
-- **中间件配置不再经 Python（`nova.middlewares.configs`）**：此前中间件把自己的
-  Mojo 配置**序列化进 `sys._nova_mw_configs`**，每请求再从 Python 里读回来——一次
-  `import_module("sys")`、若干次 dict 读取，而 bool 要 `Python.evaluate("int")(v)`、
-  `eval len(p)` 取长度、`eval lambda d: s.join(p)` 做拼接，**每个跨域请求要执行四五段
-  Python 源码字符串**。现在配置随 handler 走：`MiddlewareHandler` 持一份
-  `ArcPointer[MiddlewareConfig]`，请求时 `pipeline.cfg()` 直接给出 struct 字段，
-  每请求只剩一次引用计数增减。首轮迁移 CORS 与 RequestID，两者已完全不碰 Python。
-
-  实测（`scripts/bench_middleware.sh`：默认路径 + 两条中间件 + 带 `Origin` 的请求，
-  wrk 2 线程 / 8 连接 / 10 秒，各跑两次）：**约 14.5k → 41k QPS（2.9×），平均延迟
-  594µs → 240µs**。同一份 bench 用 `git stash` 对改动前后各编译一次取得，
-  不是推算。前提是：这不是「中间件变快了」，而是把每请求那一段 Python 移除的结果——所以收益取决于原来每请求要跑多少 Python，中间件越多、读的字段越多差得越多，单点微调测不出这个量级。
-
-  两个设计取向：① 配置 struct 集中在 `nova/middlewares/configs.mojo` 且**不 import
-  任何 nova 模块**，因为 `core.middleware` 要引用它们、而中间件要引用 `core.middleware`，
-  分开才不成环；② 载体是 `ArcPointer` 而非每请求拷贝——一份含 `List[String]` 的配置
-  每请求复制一遍就是纯垃圾。
-
-  **四批迁完**（含 CORS/RequestID 共 15 个中间件），旧通道 `src/nova/middlewares/_config.mojo`
-  已删除，配置项与其他 Python 读取方式不再存在于任何中间件的请求路径上。
-
-  迁移过程中翻出**三处旧的常量 key 单例**（`"cache"` / `"sec_headers"` / `"csrf"`），
-  是当年那份「后装覆盖先装、无报错、单 app 测不出」清单里漏下的：进程里任一处再装一次，
-  第一个实例的 HSTS、方法白名单、缓存 TTL 就变成后来者的配置 —— security headers 与 CSRF
-  尤其要紧。现已各自带着自己的配置，并补了守护用例（**做过变异验证**：改回忽略实例配置，
-  用例确实变红）。
-
-  **剩下的边界（不是一时懒）**：① `metrics` 的**埋点**仍在 `sys` 上 —— 指标是全进程累积
-  状态（registry 要跨请求汇总），搬进来等于先用 Mojo 重写 registry，所以这条请求路径还不是
-  零 Python；② `i18n` 的**翻译目录**同理仍在 `sys`，一个进程装两份不同目录仍是最后写 wins；
-  ③ `NovaRequest` 的 DI 容器是 `Python.dict()`，DI 里存的本就是 sqlite3 连接这类 Python 对象，
-  只要有 DI 就必然有 Python，只能延迟首次写入、根除不了。三者都不是「配置传递」这一步能带走的。
-
-- **`std.os.stat` 前提更正**：此前记录「`std.os.stat` 一个时间字段都没有」，据此认定 `size-mtime` 校验器不可达——**这句是错的**。`stat_result` 有 `st_mtimespec`（类型 `_CTimeSpec`，可访问 `tv_sec`，纳秒字段取不到），所以一次 `stat` 同时给出 size 与**秒级** mtime，本版据此实现了 `Last-Modified` 与 `etag="size-mtime"`。没有 `getmtime` 的只是 `std.os.path`。
-
-- **静态文件按请求真正需要的量读**：此前 `Range` 是「读完整个文件再切片」、304 是「读进来再哈希」，大文件的内存与时间都是全文量级。现在——`open` 的句柄**有** `seek`（没有 `getmtime` 的只是 `std.os.path`；`std.os.stat` **有** `st_mtimespec.tv_sec`，见下条更正），所以 `206` 只在那一段上读；`304` 与 `HEAD` 只算校验器、不构造 payload（命中 304 的那一趟不再把文件读进内存）；`416` 由一次 `getsize` 回答。默认的 `etag="content"` 仍然要让每个字节过一遍哈希——强校验器按定义描述整份表示——但**只保留**要发回去的那一段：内存是切片，不是整份文件。
-
-- **`416` 不再带 `ETag`**：它由一次 `getsize` 回答，而买一个内容校验器意味着为「什么都要不到」的请求把整份文件哈希一遍——一个廉价请求换一次全量读，正是该堵住的放大。RFC 9110 §15.5.17 在这里要的是 `Content-Range: bytes */size`（照旧给出）。这是本条里唯一的可观察行为变化，已写进 `docs/static-files.md` 与 `tests/test_static.mojo:: _test_416_carries_no_validator`。
-
-- **ready 日志行改到应用 import 成功之后打印**。`nova serve` 现在会探端口直到应用真的 accept（默认 10s 超时），期间 worker 若已退出则报 `Startup FAILED: … never accepted a connection (worker exit code: N)` 并不打印 "Nova is running"；`--reload` 模式同规则。在此之前这句正文会在应用尚未绑定时就谎报在线。
-- **`nova serve` 退出码透传**：构建失败返回 `1`；正常运行期间 worker 的非零退出码原样返回，不再一律 `0`。
-- **`--host` / `--port` 现在真的传给应用**：launcher 通过 `NOVA_HOST` / `NOVA_PORT` 环境变量下发给子进程，`src/main.mojo` 与 `nova create` 生成的入口模板均已读取（此前 `__host`/`--port` 被解析后丢弃，应用仍绑死 `127.0.0.1:8080`）。
-- **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
 
 ### Performance
 
@@ -468,7 +461,6 @@
   `flare.mojoc` 的部署仍是旧行为。`Content-Length` 承诺的上行没发完那条**没有变**（静默到空闲计时器），
   它另在 README 已知缺口第 8 条里。
 
-
 - **`PooledSession` 事务内的 CRUD 不再各借各的连接**：`begin()` 自 09-18 起就持有它借到的连接，
   但期间的 CRUD / DDL 仍然各自 `acquire()` 一条——而池里的连接是 autocommit 的
   （`isolation_level=None`），那些写入因此**当场提交**，`rollback()` 一条都退不回来，跨多条语句的
@@ -502,10 +494,13 @@
 - **`TransportClient` 按 `Content-Length` 去收 `HEAD` 的 body**：`read_response_bytes()` 与 `parse_response()` 新增 `method` 参数（默认 `"GET"`，旧调用点不变），`HEAD` 的回包结束于头块——它通告的 `Content-Length` 是「等价的 GET 会发多少字节」，不是本次该收多少（RFC 9110 §9.3.2）。此前客户端照字节数去读，每次 HEAD 都要耗到套接字超时；服务端一旦真的按标准声明长度，则直接抛 `truncated body: Content-Length=10 but only 0 bytes arrived`——这正是 flare 修好之后暴露在 nova 侧的那一层。
 
 - **HTTPS 上「连上但什么都不发」的连接能让整个监听器停摆（P0）**：`serve_tls` 是单线程串行循环，而 `TlsAcceptor.handshake_fd` 一旦进入就由 flare 自己按约 10s 的 deadline 收场——实测：一条完成 TCP 握手后不发任何字节的连接，就让后续所有客户端的 TLS 握手全部超时，直到那条连接被关掉；健康检查探针、端口扫描、断网的半开连接都属于这一类。修法不是给握手加超时（加不了）：flare 以非阻塞方式驱动这个 socket，**`SO_RCVTIMEO` 对它无效**——实测 `setsockopt` 返回 0、`getsockopt` 读回 5s，握手仍旧按 flare 自己的约 10s 返回。真正的修法是**不再盲进握手**：新增 `_await_client_hello()`，accept 之后先用 `poll` 等客户端的第一个字节（TLS 客户端总是先开口），沉默的连接在 `handshake_timeout_ms` 内被丢弃，根本到不了 `handshake_fd`。同一处顺带给 fd 装上 `SO_RCVTIMEO` / `SO_SNDTIMEO`（`io_timeout_ms`）——这对握手无效，但对**握手之后**的请求读、响应写、keep-alive 等待有效（实测把 30s 装进去，慢客户端的恢复时间从约 10s 变成 30.3s，说明它覆盖而非叠加 flare 的读 deadline），因此默认值取 10s 与现状持平：**调小才是改善，调大会让一个慢客户端独占循环更久**，文档里已写明。两个窗口在 `serve_tls` 与 `Nova.run` 上都是带默认值的新形参（纯加法，旧调用点一句不改），传 `0` 表示禁用（回到修复前的行为）。之所以没有改成并发 accept：Python interop 从 Mojo pthread 调用在 Python 3.14 下崩溃（见上文 flare WS 条目中的实测），而 handler 路径上仍有 Python，把连接挪到工作线程等于把那条崩溃引进来。测试 `tests/test_tls_timeouts.mojo`（第 104 段）直接钉这两个 helper，不起服务、不依赖网络；实测半开连接的恢复时间从 9.8s 降到 4.7s，正常请求不受影响。
+
 - **ORM 连接池的三处：归还的连接不再带着别人的事务、`max_size` 真的能到、`begin`/`commit`/`rollback` 落在同一个连接上**（三者都是加法，旧调用点一句不改）：① `ConnectionPool.release()` 归还前先把连接清理干净 —— 还开着事务的先回滚（SQLite 看 `in_transaction`，PostgreSQL 无条件 `rollback` —— psycopg2 的 `putconn` 自己不回滚）。此前 `BEGIN` 之后归还的连接会把未提交的写入和它的行锁一起带给下一个借用者，多 worker 下表现为随机的 `database is locked`、以及读到别人还没提交的数据。② SQLite 池此前只在建池时用 `factory` 预置 `min_size` 个连接、之后永不调用它 ⇒ 实际并发上限就是 `min_size`，第 `min_size+1` 个请求在队列上干等到超时；现在队列空且未到 `max_size` 时按需新建（新建的连接同样执行 WAL 与外键 PRAGMA），`max_size` 仍然是天花板 —— 实测 `min_size=1, max_size=3` 能取到 3 个不同连接、第 4 个照旧阻塞。③ `PooledSession.begin()` 现在**持有**借到的连接直到 `commit()` / `rollback()`；新增 `in_transaction()` 查看状态，事务开着时再 `begin()` 会报错而不是把连接丢在池外，`close()` 会把没结束的事务回滚掉再关池。顺带：借还逻辑改成建池时一次性注入 Python，不再每次 `acquire()` 现编译源码串（`Python.evaluate` 每次约 30µs）。
+
 - **`docs/orm.md` 与 `docs/orm-session.md` 的连接池示例改成能编译的写法**：两处都写成 `ConnectionPool("sqlite:///app.db", max_size=5)`，而 `ConnectionPool` 的构造参数是已建好的池对象、建池要走 `ConnectionPool.connect(url, min_size, max_size)`。同时补上两条此前没写进文档的语义：池从 `min_size` 按需增长到 `max_size`；归还的连接如果是脏的会被回滚，所以借到的总是干净的。
 
 - **README「已知缺口」从 13 条补齐到 18 条**（清单既然写了「为什么会有这份清单」，就得把有实际后果却没写进去的也列上 —— 否则那份诚实只覆盖到上次盘点为止）。补的五条每条都在源码或测试里有据可查，roadmap 同步建了 V2-16..V2-20：① **任务队列没有 ack**（🟧）：`consume` 是 `BRPOP`，弹出即离开队列、没有处理列表与可见性超时 ⇒ worker 崩溃或 handler 抛错时任务**永久消失**，`pending()` 与 DLQ 都坚持它从不存在，`max_attempts` 无从谈起。② **TLS 服务器是单线程串行 accept**（🟧）：`serve_tls` 串行 accept→握手→处理，一个连接处理期间不接收其他连接（握手前 poll 已装，并发 accept 没做 —— Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩）⇒ 31k / 117k 那两个数字**只覆盖明文**，TLS 并发从未测量。③ **挂载的静态目录拿不到 `If-Modified-Since`**（🟩）：抓取清单里有 `If-None-Match` 与 `Range`（注释写的正是「静态挂载处在洋葱核心时读回」），唯独漏了这一个 ⇒ 日期轴永不触发，每次回全量正文；修法是一行 `_grab_header`。④ **池化会话事务期间的 CRUD 各借各的连接**（🟩）：`begin()` 已持有连接，但期间 CRUD 仍各自 acquire ⇒ 原子性只覆盖 `begin()` 那一条。⑤ **多区间 `Range` 有意不实现**（⬜）：不实现而不是只返回第一段 —— 假装支持是骗客户端。顺带把「已验证」表里过时的 109 passed 改成实测的 117。
+
 - **`/health/ready` 以前可能返回非法 JSON**：readiness 的响应体是手写字符串拼出来的，每个 check 的 `detail`
   被原样内插 —— 只要 detail 里含一个双引号，产出的字节任何 JSON 解析器都不认（报 `expected ',' or '}'`）；
   含反斜杠则被静默当成转义序列改写（`C\tmp` 里的 `\t` 变成制表符）；裸换行同样不合 RFC。而 detail 有两个来源
@@ -555,9 +550,11 @@
 ### Tests
 
 - **`resolve_locale` 的回退策略单独钉住（`tests/test_i18n_fallback.mojo`，`run_tests.sh` 第 99 项，10 例）**：它和 `nova.http.negotiation.best_language_match` 吃一样的输入、返回一样的东西，差一格就会被"顺手用现成 helper"抹平——而翻译站点正是靠这格差异才能让 `zh-CN` 读者落到 `zh` 目录。三组对照断言直接把「两者**必须**不一致」写成断言（`zh-CN`→`zh` vs RFC 的 `""`、`*`→default vs `zh`、`q=0`→`en` vs `""`），并单列现在的三个边：只截一次到主语言子标签（会跳过 `zh-Hans`）、`*` 不是通配符、`q=0` 仍然接受（RFC 7231 §5.3.1 里 q=0 是"不可接受"）。行为表进了 `docs/i18n.md` 的「回退策略」。13 处变异全部转红。
+
 - **连接层单测（`tests/test_wire_protocol.mojo`，`run_tests.sh` 第 100 项，10 例）**：`TestClient` 只摸得到 handler 建好的 `Response`，所以 keep-alive 承诺是否兑现、流水线第二份回答是否落在第一名 `Content-Length` 声明的字节处、流式响应是否是带终止块的 chunked 分帧、以及**请求侧**的行为（chunked 上行不解码 → 空体 + 紧随的 `400`；`Content-Length` 没发完 → 不报错而是等到空闲计时器收连接）此前无人看守。每例 fork 自己的服务、端口独立。11 处变异全部转红。新增第 10 例：明文端口对
   `Upgrade: h2c` 必须回 `101`，且紧随其后的是一个 HTTP/2 SETTINGS 帧 —— 升级握手在上游 flare，本仓库没有
   一行相关代码，这条钉子的作用是「上游哪天把它丢掉，这里会红」。2 处变异各自转红。
+
 - **第 100 项那条「chunked 请求体不被解码」的断言已翻转**：
   `case_a_chunked_request_body_is_not_decoded` → `case_a_chunked_request_body_is_decoded`（同一个端口、
   同一段字节，期望从「空体 + 紧随 `400`」改成「handler 拿到 `[hello]`，且连接上没有第二个请求被
