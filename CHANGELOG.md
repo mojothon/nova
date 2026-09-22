@@ -417,6 +417,14 @@
 
 ### Fixed
 
+- **A2A 普通 skill 跑完任务停在 `working`**（09-22）：`A2AAgent.execute_skill` 只在 **agent-backed** 那条
+  分支把任务收尾，普通 Python handler 分支漏了这一步 —— handler 正常返回后任务永久停在 `working`，
+  客户端分不清「跑完了」和「卡住了」，唯一的出路是 `cancel_task`（且在协议上一份成功的产物配着一个
+  非终态）。现在两条分支走同一处收尾：正常返回置 `completed`，抛异常置 `failed`；**handler 返回前
+  自己改过的状态（`input-required` 之类要让对端再补一轮输入）保留，不被 `completed` 覆盖**。
+  行为面变化：此前依赖「执行完仍是 `working`」的下游会读到 `completed`，约定写在
+  `docs/a2a.md`「任务生命周期」。
+
 - **上行 chunked 请求体（上游 flare `0.2.1`，nova 依赖收紧到 `>= 0.2.1,<0.3`）**：`Transfer-Encoding: chunked` 的请求
   不再被当成零体 —— 此前分块字节留在读缓冲里被当作下一个请求解析，客户端拿到的是「空体 + 紧随的 400 + 关连接」。现在按分块帧收尾：解出的
   正文原样交给 handler（单块 / 多块 / chunk 扩展 / trailer / 二进制），没收完的继续等而不是短分发，畸形分帧回 400、超限回 413。**剩下的那一半没变**：

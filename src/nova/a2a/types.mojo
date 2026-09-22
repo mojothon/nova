@@ -418,6 +418,17 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
     # ── Skill execution ─────────────────────────────────────────────
 
+    def _finish_skill(mut self, task_id: String) raises:
+        """Close a skill that returned: ``working`` → ``completed``.
+
+        A skill may pick its own status before returning — ``input-required``
+        to ask the client for another round-trip, say.  Those stand; only a
+        task the skill left running is promoted, so the handler keeps the
+        last word.
+        """
+        if self.get_task_status(task_id) == "working":
+            self.update_task_status(task_id, "completed")
+
     def execute_skill(
         mut self, task_id: String, skill_id: String, params: PythonObject,
     ) raises -> PythonObject:
@@ -455,7 +466,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
             self.update_task_status(task_id, "working")
             try:
                 var reply = run_agent_tool(agent_conf, params)
-                self.update_task_status(task_id, "completed")
+                self._finish_skill(task_id)
                 return PythonObject(reply)
             except:
                 self.update_task_status(task_id, "failed")
@@ -473,6 +484,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         self.update_task_status(task_id, "working")
         try:
             var result = handler(params, task_py)
+            self._finish_skill(task_id)
             return result
         except:
             self.update_task_status(task_id, "failed")

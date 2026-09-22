@@ -74,6 +74,8 @@ print(task.id, status)
 
 `TaskStatus` 状态机：`submitted → working → completed | failed | cancelled | rejected | input_required | auth_required`。`input_required` 表示需要对端补充输入，客户端可再 `send_message` 继续推进。`Task` 携带 `id` / `status` / `history`（消息列表）/ `artifacts`（产物）。
 
+`execute_skill` 自己推着任务走：开始时置 `working`，Python handler（或 agent）正常返回后置 `completed`，抛异常置 `failed`。handler 返回前自己改过状态（`input-required` 之类重新向对端要输入）则保留它的值，不被 `completed` 覆盖。
+
 ## 底层挂载
 
 `nova.a2a.http` 的 `a2a_mount(agent_py, mut app, path)` 提供底层挂载入口；`AgentCard(name, url)` 可独立构造。`A2A_PROTOCOL_VERSION` 常量标识协议版本。
