@@ -10,7 +10,10 @@
 
 **1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
 
-## [Unreleased]
+## [2.0.0] - 2026-09-22 — 三条 🟥 必做收口：默认错误形状 → RFC 9457（V2-01）、A2A task 存储脱 dict（V2-13）、graphql resolver 返回值契约（V2-14）
+
+自 1.0.0（2026-09-07）冻结 API 以来的第一个 MAJOR。三条 🟥 都是「默认形状与返回值契约」，可以合并讲成一次迁移：
+**错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型**。迁移逐条见[迁移指南](docs/migration-guide.md)与 roadmap 的 [V2 清单](docs/plans/roadmap-v2.md)。
 
 ### Breaking Changes
 
@@ -122,6 +125,31 @@
   从来没有单一形状，回退给的是统一形状 `{"status":N,"detail":...}`，逐字节复刻得自己接管那个状态码。
   测试：`tests/test_problem_details.mojo` 新增 3 例（裸应用四类错误同形 / 两种安装顺序逐字节相同 /
   回退后回到旧形状），并删除 `case_rejections_escape_when_problem_is_inside` —— 它钉的正是这次拆掉的顺序依赖。
+
+- **A2A 的 task 存储不再是 Python dict（V2-13）**：`A2AAgent.tasks` 从「挂在 `sys` 上的一个 Python dict」
+  换成 Mojo 的 `TaskTable`（`nova.a2a.types`：`unsafe_alloc` 出来的堆单元，拷贝共享同一个单元，进程期内不释放）；
+  `Task` 的 `history` / `artifacts` 由 Python list 换成 `List[json.Value]`，并新增 `messages`（对话轮次 ——
+  此前只有 HTTP 层建的 task 带这个键，现在 task 文档一律带上）。`get_task()` 返回 `Task`
+  （**副本**：改它不会动到存着的那份；1.x 返回的是存储里那个 dict，调用方等于在改共享状态），
+  `list_tasks()` 返回 `List[Task]`。**共享引用语义保留了**：`mount()` 交给 HTTP 层的不再是 dict，而是单元的
+  地址（一个 Python int），请求创建的 task 照旧出现在 `list_tasks()` 里。技能 handler 拿到的 task dict 也
+  是渲染出来的副本，而契约里允许它挑的那个 `status` 由 `execute_skill` 读回 —— `input-required` 这类自设
+  状态照旧不被 `completed` 覆盖。**迁移**：`task["history"]` → `task.history`（`List[Value]`，取字符串要
+  `.string_value()`）；拿 `Task` 当 dict 用、或靠就地改 dict 推状态的代码，改调 `update_task_status()` /
+  `add_artifact()` / `record_message()`。SSE 帧与 HTTP 响应现在出自同一个渲染器（`Task.to_value()`），
+  Python 的 `json.dumps` 在这条路上只剩 card 一处。测试：`tests/test_a2a.mojo` 21/21（新增
+  `test_task_store_is_mojo`：agent 的拷贝共享一张表 / `get_task` 是副本 / 监听器看到的 dict 与服务的文档同源），
+  `tests/test_a2a_http.mojo` 补「请求建的 task 出现在 agent 的存储里」；两处变异（mount 发一张新表、
+  不读回 handler 写的 status）各自精准转红。
+
+- **GraphQL 的 resolver 返回值契约 + 错误元素形状统一（V2-14）**：
+  ① **契约**：resolver 现在**返回该字段的数据，形式是 JSON 文档的字符串**（`'{"name": "ada"}'` / `'[1, 2]'` / `'42'` / `None` 表示 null）。执行器 `loads` 一次把它变成要带出去的值，**这条路径上不再有 Python 序列化器** —— 数据以 `json.Value` 走完过滤与组包，响应体由 `dumps` 产出。返回 Python dict / list 的旧写法仍然支持（1.x 形状，经 `json.dumps` 转换，结果相同但慢）；一个不是 JSON 文档的字符串就是它自身的字符串值（`return "Ada Lovelace"` 照旧可用）。嵌套的类型级 resolver 拿到的 `source_value` 仍是 Python 对象 —— 那是这条路上唯一一处必然的跨界往返。**迁移**：想走快路径就把 resolver 改成返回 JSON 字符串，不改也能跑。
+  ② **错误元素**：引擎此前在 schema 路径上拼**裸字符串**，而 HTTP 层的 400 与 SSE 的 error 帧用的是 `{"message": ...}` **对象** —— 一种概念三种形状，而文档写的是裸字符串那个。现在统一为规范要的对象，字段级失败另带 `path`（`{"message": "Resolver error for field: boom", "path": ["boom"]}`）。**迁移**：`errors[0]` 从字符串变成对象，读消息要取 `errors[0]["message"]`。
+  ③ 响应体现由 `json.Value` 渲染，分隔符紧凑（`"name":"World"` 而非 `"name": "World"`）；语义等价，但按字节匹配 `: ` 的代码要改成解析后比较。新增 `GraphQLSchema.execute_document()`（返回 `Value`，执行主体所在），`execute()` / `execute_operation()` 变成它上面的 Python dict 适配器。测试：`tests/test_graphql.mojo` 40 → 43（新增 String 契约 / 错误对象 / `execute_document`），`tests/test_graphql_http.mojo` 的字节级断言改成解析后比较；两处变异（不接受 String 返回值 / 错误回到裸字符串）各自精准转红。
+
+## [1.1.0] - 2026-09-22 — 非破坏性批次（112 条：Changed 24 / Added 44 / Performance 7 / Fixed 24 / Tests 13）
+
+2.0 的同批非破坏性部分先行：MINOR 严格向后兼容，不含上面那 11 条 Breaking。
 
 ### Changed
 
@@ -308,6 +336,17 @@
 - **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
 
 ### Added
+
+- **`GraphQLSchema.execute_document()`**：V2-14 落下来的执行入口，返回响应信封的 `json.Value`；`execute()` /
+  `execute_operation()` 现在是它上面的 Python dict 适配器。resolver 按新契约返回 JSON 字符串时，数据从这里到
+  wire 全程不碰 Python 序列化器 —— 也不需要 resolver 返回一个 dict 才能拿到正确结果。
+
+- **A2A `Task` 的 Mojo 形状与 `TaskTable`**：V2-13 落下来的两个新东西。`TaskTable` 是一张「拷贝共享」的
+  堆单元表（`has` / `get` / `put` / `remove` / `task_ids` / `all` / `len` / `clear`，按插入顺序列举 —— 与它
+  替换掉的 Python dict 一样），`raw()` 给出地址句柄，供不能 import 本模块的 HTTP 层照原样重建。
+  `Task` 一侧新增 `to_value()` / `to_json()` / `record_history()` / `record_message()`；`to_py()` /
+  `to_status_py()` 现在**经 JSON 渲染**（此前是十几次逐键 `__setitem__`），所以监听器看到的 dict 与
+  HTTP 服务的文档不可能漂移。
 
 - **`LegacyErrorBodiesMiddleware`（配合 `Nova.use_legacy_error_bodies()`）**：V2-01 把默认错误形状改成
   RFC 9457 problem+json，这一件是它的出口 —— 装上后错误回到 `{"status": N, "detail": ...}`，
