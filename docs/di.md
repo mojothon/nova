@@ -2,6 +2,30 @@
 
 Nova 内置轻量级依赖注入容器，支持 Singleton、Scoped 和请求级覆盖。
 
+## 请求作用域：先选 `req.scope`
+
+请求级状态有两个袋子，**默认选 `req.scope`** —— `req.di` 留给「值本身就是 Python 对象」的那几种：
+
+| | `req.scope`（首选） | `req.di` |
+| --- | --- | --- |
+| 是什么 | 请求级 Mojo 值槽（`nova.core.scope.RequestScope`），按类型分槽：`String` / `Int` / `Bool`，外加一个 `objs` 逃生槽 | DI 容器解析出来的 Python 对象 |
+| 碰不碰 CPython | 不碰 —— 除非你自己往 `objs` 槽里放 Python 对象 | 每次读写都跨界：要 GIL，而在 raw pthread（HTTP/3 反应器、卸载 lane）上碰它是**段错误而不是异常** |
+| 什么时候建 | 请求构造时就是一个空壳（一次分配，随请求一起走） | **延迟物化**：第一次取值才建（2.0 起 —— 不装 DI、不用 session / i18n 的应用，请求路径上零 Python 分配） |
+| 典型用途 | 中间件与 handler 之间传字符串 / 整数 / 布尔：租户 slug、请求 id、功能开关；框架自己的 session id 与 i18n locale 也走这里 | DI 容器交出来的东西**本身**是 Python 对象（如 `sqlite3.Connection`）、Python 侧的服务实例 |
+
+```mojo
+# 写：按类型进各自的槽
+req.scope.set_string("tenant.slug", "acme")
+req.scope.set_int("tenant.plan", 2)
+
+# 读：每类返回 Optional
+var slug = req.scope.get_string("tenant.slug")
+if slug is not None:
+    var s = slug.value()
+```
+
+只有**值本身就是 Python 对象**时才用 `req.di`。往 `scope` 的 `objs` 槽写 Python 对象，代价与 `req.di` 完全相同 —— 它是逃生口，不是第二个默认选择。
+
 ## 基础用法
 
 ```mojo
@@ -88,5 +112,6 @@ def list_users(req: NovaRequest) raises -> Response:
 
 - 基于 Python dict 的运行时注册，而非 Mojo 编译时泛型
 - Singleton 懒加载，首次 resolve 时创建
-- Scoped 在每个请求的 `NovaRequest.__init__` 中重新解析
-- 请求级覆盖通过 `req.di_overrides` Python dict 实现，在 `build_scope_dict()` 最后应用
+- Scoped 在每个请求的作用域中重新解析（`build_scope_dict()` —— **只有装了 DI 的请求才会跑到它**，没装 DI 的应用不付这份代价）
+- 请求级覆盖通过 `req.di_overrides` Python dict 实现，在 `build_scope_dict()` 最后应用；这个 dict 与 `req.di` 一样是**延迟物化**的（2.0 起第一次取值才建）
+- 请求级状态的首选是 `req.scope`（见开头那一节）：`req.di` 是「值本身就是 Python 对象」时才走的那半边

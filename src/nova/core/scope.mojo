@@ -42,6 +42,11 @@ This is additive
 behaviour (1.0 froze it); ``req.scope`` is a new field.  Which one a
 feature uses is a per-feature decision — new code should prefer ``scope``
 and only reach for ``di`` when the value really is a Python object.
+
+Since 2.0 that preference is written down rather than implied: the docs
+lead with ``req.scope`` (see ``docs/di.md``), and ``req.di`` is
+materialized lazily, so an application that installs no DI and uses
+neither sessions nor i18n never pays for either dict.
 """
 
 from std.collections import Dict, Optional
