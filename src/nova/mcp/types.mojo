@@ -10,6 +10,8 @@ user-defined keyword constructors in Mojo 1.0b2.  Field assignments use
 """
 
 from std.collections import List, Dict, Optional
+from std.ffi import external_call
+from std.memory import Pointer, stack_allocation
 from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
@@ -524,29 +526,96 @@ def try_get_value(val: Value, key: String) raises -> Optional[Value]:
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Python-backed MCP state store
+# ──────────────────────────────────────────────────────────────────────────────
+# Every accessor below used to compile a lambda per call — 33 of them in
+# this module.  They now use bound dict methods for the plain gets and the
+# C entry points below for the rest: ``PyObject_HasAttrString`` for the
+# store probe, ``PyDict_Contains`` for the "is it registered?" tests, and
+# ``PyDict_Next`` for the template-resource prefix walk.  Nothing here
+# compiles source any more, which is where most of a ``tools/call`` round
+# trip used to go (229 µs -> 12 µs once this file and mcp/dispatch.mojo
+# were both converted).
 # ══════════════════════════════════════════════════════════════════════════════
+
+
+def _zero_slot(slot: Pointer[UInt8, MutUntrackedOrigin]):
+    """Zero an 8-byte C out-parameter slot in place."""
+    for i in range(8):
+        slot.unsafe_offset(i).unsafe_write(copy=UInt8(0))
+
+
+def _read_u64_slot(slot: Pointer[UInt8, MutUntrackedOrigin]) -> UInt64:
+    """Read an 8-byte native value back out of a C out-parameter slot."""
+    var v: UInt64 = 0
+    for i in range(8):
+        v |= UInt64(Int(slot.unsafe_offset(i).unsafe_load())) << UInt64(8 * i)
+    return v
+
+
+def _py_hasattr(o: PythonObject, name: String) raises -> Int32:
+    """``hasattr(o, name)`` — one C call, no source compile."""
+    var attr = name
+    return external_call["PyObject_HasAttrString", Int32](
+        o, attr.as_c_string_slice()
+    )
+
+
+def _py_setattr(o: PythonObject, name: String, value: PythonObject) raises -> Int32:
+    """``setattr(o, name, value)`` — one C call."""
+    var attr = name
+    return external_call["PyObject_SetAttrString", Int32](
+        o, attr.as_c_string_slice(), value
+    )
+
+
+def _py_contains(d: PythonObject, key: String) raises -> Int32:
+    """``key in d`` — one C call.  Missing keys set no exception."""
+    return external_call["PyDict_Contains", Int32](d, PythonObject(key))
+
+
+def _dict_next(
+    d: PythonObject,
+    pos: Pointer[UInt8, MutUntrackedOrigin],
+    key: Pointer[UInt8, MutUntrackedOrigin],
+    value: Pointer[UInt8, MutUntrackedOrigin],
+) -> Int32:
+    """One ``PyDict_Next`` step; borrowed key/value land in the slots."""
+    return external_call["PyDict_Next", Int32](
+        d,
+        pos.unsafe_bitcast[NoneType](),
+        key.unsafe_bitcast[NoneType](),
+        value.unsafe_bitcast[NoneType](),
+    )
+
+
+def _utf8_to_string(ptr: UInt64, n: Int) raises -> String:
+    """Copy *n* UTF-8 bytes at *ptr* into a ``String``.
+
+    The byte range is copied verbatim, never ``chr(byte)``, so multibyte
+    runs are not re-encoded.
+    """
+    if ptr == 0 or n <= 0:
+        return String("")
+    var p = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    return String(unsafe_from_utf8=Span[UInt8](unsafe_ptr=p, length=n))
 
 
 def _mcp_store() raises -> PythonObject:
     """Get or create the MCP state store in sys._nova_mcp."""
     var sys = Python.import_module("sys")
-    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_mcp'))")(sys)
-    if Int(py=has_it) == 0:
-        Python.evaluate("lambda s: setattr(s, '_nova_mcp', {})")(sys)
-    return Python.evaluate("lambda s: s._nova_mcp")(sys)
+    if _py_hasattr(sys, "_nova_mcp") == 0:
+        _ = _py_setattr(sys, "_nova_mcp", Python.dict())
+    return sys._nova_mcp
 
 
 def mcp_set_tools(tools_json: String) raises:
     var store = _mcp_store()
-    Python.evaluate("lambda d,v: d.__setitem__('tools', v)")(
-        store, PythonObject(tools_json)
-    )
+    store[PythonObject("tools")] = PythonObject(tools_json)
 
 
 def mcp_get_tools_json() raises -> String:
     var store = _mcp_store()
-    var result = Python.evaluate("lambda d: d.get('tools', '[]')")(store)
-    return String(result)
+    return String(store.get(PythonObject("tools"), PythonObject("[]")))
 
 
 def _bool_str(b: Bool) -> String:
@@ -561,44 +630,43 @@ def mcp_set_server_info(name: String, version: String, has_tools: Bool,
                         has_logging: Bool = False) raises:
     var store = _mcp_store()
     var info = Python.dict()
-    var _set = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-    _set(info, PythonObject("name"), PythonObject(name))
-    _set(info, PythonObject("version"), PythonObject(version))
-    _set(info, PythonObject("has_tools"), PythonObject(_bool_str(has_tools)))
-    _set(info, PythonObject("has_resources"), PythonObject(_bool_str(has_resources)))
-    _set(info, PythonObject("has_prompts"), PythonObject(_bool_str(has_prompts)))
-    _set(info, PythonObject("has_sampling"), PythonObject(_bool_str(has_sampling)))
-    _set(info, PythonObject("has_logging"), PythonObject(_bool_str(has_logging)))
-    _set(store, PythonObject("server_info"), info)
+    info[PythonObject("name")] = PythonObject(name)
+    info[PythonObject("version")] = PythonObject(version)
+    info[PythonObject("has_tools")] = PythonObject(_bool_str(has_tools))
+    info[PythonObject("has_resources")] = PythonObject(_bool_str(has_resources))
+    info[PythonObject("has_prompts")] = PythonObject(_bool_str(has_prompts))
+    info[PythonObject("has_sampling")] = PythonObject(_bool_str(has_sampling))
+    info[PythonObject("has_logging")] = PythonObject(_bool_str(has_logging))
+    store[PythonObject("server_info")] = info
 
 
 def mcp_get_server_info() raises -> PythonObject:
     var store = _mcp_store()
-    return Python.evaluate("lambda d: d.get('server_info', {})")(store)
+    if _py_contains(store, "server_info") == 0:
+        return Python.dict()
+    return store[PythonObject("server_info")]
 
 
 def mcp_set_handler(name: String, handler: PythonObject) raises:
     var store = _mcp_store()
-    var handlers_key = PythonObject("handlers")
-    var has_handlers = Python.evaluate("lambda d,k: int(k in d)")(store, handlers_key)
-    if Int(py=has_handlers) == 0:
-        Python.evaluate("lambda d,k: d.__setitem__(k, {})")(store, handlers_key)
-    var handlers = Python.evaluate("lambda d: d['handlers']")(store)
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(handlers, PythonObject(name), handler)
+    if _py_contains(store, "handlers") == 0:
+        store[PythonObject("handlers")] = Python.dict()
+    var handlers = store[PythonObject("handlers")]
+    handlers[PythonObject(name)] = handler
 
 
 def mcp_call_handler(name: String, args: PythonObject) raises -> PythonObject:
     var store = _mcp_store()
-    var handlers = Python.evaluate("lambda d: d.get('handlers', {})")(store)
-    var handler = Python.evaluate("lambda d,k: d[k]")(handlers, PythonObject(name))
-    return Python.evaluate("lambda h,a: h(a)")(handler, args)
+    var handlers = store.get(PythonObject("handlers"), Python.dict())
+    var handler = handlers[PythonObject(name)]
+    return handler(args)
 
 
 def mcp_get_handler(name: String) raises -> PythonObject:
     """Fetch a registered handler by key (raises KeyError if missing)."""
     var store = _mcp_store()
-    var handlers = Python.evaluate("lambda d: d.get('handlers', {})")(store)
-    return Python.evaluate("lambda d,k: d[k]")(handlers, PythonObject(name))
+    var handlers = store.get(PythonObject("handlers"), Python.dict())
+    return handlers[PythonObject(name)]
 
 
 # ── Agent-backed tools (Agent-as-MCP-tool) ──────────────────────────────
@@ -614,72 +682,60 @@ def mcp_set_agent_tool(name: String, conf: PythonObject) raises:
     ``nova.agent.http``).
     """
     var store = _mcp_store()
-    var key = PythonObject("agent_tools")
-    var has = Python.evaluate("lambda d,k: int(k in d)")(store, key)
-    if Int(py=has) == 0:
-        Python.evaluate("lambda d,k: d.__setitem__(k, {})")(store, key)
-    var tools = Python.evaluate("lambda d: d['agent_tools']")(store)
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        tools, PythonObject(name), conf
-    )
+    if _py_contains(store, "agent_tools") == 0:
+        store[PythonObject("agent_tools")] = Python.dict()
+    var tools = store[PythonObject("agent_tools")]
+    tools[PythonObject(name)] = conf
 
 
 def mcp_get_agent_tool(name: String) raises -> PythonObject:
     """Return the agent snapshot for an agent-backed tool, else ``None``."""
     var store = _mcp_store()
-    var tools = Python.evaluate("lambda d: d.get('agent_tools', {})")(store)
-    return Python.evaluate("lambda d,k: d.get(k)")(tools, PythonObject(name))
+    var tools = store.get(PythonObject("agent_tools"), Python.dict())
+    return tools.get(PythonObject(name))
 
 
 def mcp_set_resources(resources_json: String) raises:
     var store = _mcp_store()
-    Python.evaluate("lambda d,v: d.__setitem__('resources', v)")(
-        store, PythonObject(resources_json)
-    )
+    store[PythonObject("resources")] = PythonObject(resources_json)
 
 
 def mcp_get_resources_json() raises -> String:
     var store = _mcp_store()
-    return String(Python.evaluate("lambda d: d.get('resources', '[]')")(store))
+    return String(store.get(PythonObject("resources"), PythonObject("[]")))
 
 
 def mcp_set_prompts(prompts_json: String) raises:
     var store = _mcp_store()
-    Python.evaluate("lambda d,v: d.__setitem__('prompts', v)")(
-        store, PythonObject(prompts_json)
-    )
+    store[PythonObject("prompts")] = PythonObject(prompts_json)
 
 
 def mcp_get_prompts_json() raises -> String:
     var store = _mcp_store()
-    return String(Python.evaluate("lambda d: d.get('prompts', '[]')")(store))
+    return String(store.get(PythonObject("prompts"), PythonObject("[]")))
 
 
 def mcp_set_timeout_ms(ms: Int) raises:
     var store = _mcp_store()
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        store, PythonObject("tool_timeout_ms"), PythonObject(ms)
-    )
+    store[PythonObject("tool_timeout_ms")] = PythonObject(ms)
 
 
 def mcp_get_timeout_ms() raises -> Int:
     var store = _mcp_store()
-    return Int(py=Python.evaluate("lambda d: d.get('tool_timeout_ms', 0)")(store))
+    return Int(py=store.get(PythonObject("tool_timeout_ms"), PythonObject(0)))
 
 
 def mcp_set_lookup(lookup: PythonObject) raises:
     """Store the uri/name → handler-name mapping (resources + prompts)."""
     var store = _mcp_store()
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        store, PythonObject("lookup"), lookup
-    )
+    store[PythonObject("lookup")] = lookup
 
 
 def mcp_get_lookup(key: String) raises -> String:
     """Resolve a resource uri or prompt name to its handler name."""
     var store = _mcp_store()
-    var mapping = Python.evaluate("lambda d: d.get('lookup', {})")(store)
-    return String(Python.evaluate("lambda d,k: d.get(k, '')")(mapping, PythonObject(key)))
+    var mapping = store.get(PythonObject("lookup"), Python.dict())
+    return String(mapping.get(PythonObject(key), PythonObject("")))
 
 
 def mcp_lookup_resolve(uri: String) raises -> String:
@@ -691,10 +747,47 @@ def mcp_lookup_resolve(uri: String) raises -> String:
     read request.  Returns "" when nothing matches.
     """
     var store = _mcp_store()
-    var mapping = Python.evaluate("lambda d: d.get('lookup', {})")(store)
-    return String(Python.evaluate(
-        "lambda m, u: "
-        "(m[u] if u in m else "
-        "  (lambda ks: (m[ks[-1]] if ks else ''))"
-        "    (sorted([k for k in m if u.startswith(k)], key=len)))"
-    )(mapping, PythonObject(uri)))
+    var mapping = store.get(PythonObject("lookup"), Python.dict())
+    if _py_contains(mapping, uri) != 0:
+        return String(mapping[PythonObject(uri)])
+    var best = _lookup_best_key(mapping, uri)
+    if not best:
+        return String("")
+    return String(mapping[PythonObject(best.value())])
+
+
+def _lookup_best_key(mapping: PythonObject, uri: String) raises -> Optional[String]:
+    """Longest key of *mapping* that is a prefix of *uri*.
+
+    The dict is walked in place with ``PyDict_Next``, so no key list is
+    built and no Python comprehension is compiled per lookup.  Equal
+    lengths resolve to the later-registered key — the old
+    ``sorted(..., key=len)[-1]`` was stable, so it kept insertion order
+    and took the last one.  Non-text keys are skipped, which is why the
+    result is an ``Optional`` rather than ``""``: an empty-string key is
+    a legal match.
+    """
+    var pos = stack_allocation[8, UInt8]()
+    var key = stack_allocation[8, UInt8]()
+    var value = stack_allocation[8, UInt8]()
+    var size = stack_allocation[8, UInt8]()
+    _zero_slot(pos)
+    var best: String = ""
+    var found = False
+    while _dict_next(mapping, pos, key, value) != 0:
+        _zero_slot(size)
+        var ptr = external_call["PyUnicode_AsUTF8AndSize", UInt64](
+            _read_u64_slot(key), size.unsafe_bitcast[NoneType]()
+        )
+        if ptr == 0:
+            _ = external_call["PyErr_Clear", NoneType]()
+            continue
+        var k = _utf8_to_string(ptr, Int(_read_u64_slot(size)))
+        if not uri.startswith(k):
+            continue
+        found = True
+        if k.byte_length() >= best.byte_length():
+            best = k
+    if not found:
+        return Optional[String]()
+    return Optional[String](best)

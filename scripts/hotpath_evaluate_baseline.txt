@@ -27,7 +27,7 @@ src/nova/cache/__init__.mojo 0
 src/nova/cache/redis_cache.mojo 0
 src/nova/cache/types.mojo 18
 src/nova/cli/commands.mojo 0
-src/nova/cli/dev.mojo 26
+src/nova/cli/dev.mojo 0
 src/nova/cli/doctor.mojo 0
 src/nova/cli/__init__.mojo 0
 src/nova/cli/interpreter.mojo 0
@@ -56,7 +56,7 @@ src/nova/devtools/panel.mojo 0
 src/nova/devtools/types.mojo 15
 src/nova/di/container.mojo 0
 src/nova/di/__init__.mojo 0
-src/nova/events/bus.mojo 25
+src/nova/events/bus.mojo 0
 src/nova/events/__init__.mojo 0
 src/nova/events/types.mojo 19
 src/nova/gateway.mojo 23
@@ -111,7 +111,7 @@ src/nova/llm/streaming.mojo 0
 src/nova/llm/structured.mojo 0
 src/nova/llm/types.mojo 9
 src/nova/mcp/client.mojo 0
-src/nova/mcp/dispatch.mojo 33
+src/nova/mcp/dispatch.mojo 0
 src/nova/mcp/__init__.mojo 0
 src/nova/mcp/oauth.mojo 42
 src/nova/mcp/registration.mojo 1
@@ -119,7 +119,7 @@ src/nova/mcp/resources.mojo 5
 src/nova/mcp/server.mojo 0
 src/nova/mcp/session.mojo 23
 src/nova/mcp/sse.mojo 0
-src/nova/mcp/types.mojo 33
+src/nova/mcp/types.mojo 0
 src/nova/mcp/wire.mojo 0
 src/nova/middlewares/compression.mojo 0
 src/nova/middlewares/configs.mojo 0
