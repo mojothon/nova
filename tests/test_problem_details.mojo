@@ -5,11 +5,17 @@ body this module emits has to survive a **real parser** (``loads``),
 because a hand-built JSON object that merely *looks* right in a
 substring assertion is exactly the bug class this replaces.
 
-The second is the adoption contract. Nova is past 1.0.0, so the default
-error shape is not allowed to change under people: without
-``ProblemDetailsMiddleware`` installed the old bodies stay exactly as
-they were, and with it every error — including ones from handlers that
-still build bodies by hand — comes out as problem+json.
+The second is where the shape comes from. In 1.x it was opt-in: without
+``ProblemDetailsMiddleware`` installed, the old bodies stayed exactly as
+they were. Since 2.0 (V2-01) the *producing* side is the default — the
+framework's own errors are problem documents with no middleware
+installed, and the result no longer depends on where a middleware sits
+in the chain. What is still true: a body a **handler** wrote by hand is
+the handler's, and comes out untouched.
+
+The third is the way out. ``LegacyErrorBodiesMiddleware`` turns problem
+documents back into the 1.x shape for an application that cannot move
+its clients yet.
 """
 
 from std.collections import List
@@ -395,25 +401,6 @@ def case_rejections_are_rewritten_when_problem_is_outside() raises:
     )
 
 
-def case_rejections_escape_when_problem_is_inside() raises:
-    """Installed after a rejecting middleware, the rewriter never runs.
-
-    This is why opting in does not close V2-01: a 403 produced by something
-    outside the rewriter cannot be rewritten, so the *default* shape has to
-    change to reach every path. If this starts reporting problem+json,
-    either the onion order changed or CSRF stopped rejecting — find out
-    which before touching the assertion.
-    """
-    var app = _app_with_rejection(False)
-    var client = TestClient.from_app(app)
-    var resp = client.post("/form")
-    check(resp.status == 403, "CSRF still rejects the request")
-    check(
-        body_text(resp) == '{"error":"CSRF token missing or invalid"}',
-        "installed inside, the rewriter never sees the escape",
-    )
-
-
 def _app_with_bypassing_mount() raises -> Nova:
     """Two mounts of the same directory, differing only by the chain opt-out.
 
@@ -429,16 +416,15 @@ def _app_with_bypassing_mount() raises -> Nova:
     return app^
 
 
-def case_bypassing_mount_escapes_the_rewriter() raises:
-    """A mount that opts out of the chain also opts out of the rewrite.
+def case_bypassing_mount_keeps_the_default_body() raises:
+    """A mount that opts out of the chain no longer opts out of the shape.
 
-    The two mounts are asked for the same missing file so the contrast is
-    live rather than documented: the default one comes back through the
-    chain and gets rewritten, the opted-out one returns straight to the
-    client. This is V2-01's strongest argument against solving the shape
-    problem in the pipeline — an opt-out exists, and the pipeline can be
-    dodged. Making the shape at the *source* cannot. If this pin turns
-    red because 2.0 unified the producing side, delete it.
+    Same missing file through both mounts, so the contrast is live rather
+    than documented. In 1.x the opted-out mount came back with an empty
+    404 body and this was V2-01's strongest argument against solving the
+    shape in the pipeline: the pipeline can be dodged, the source cannot.
+    It is the source that answers now — the mount skips the *middleware*,
+    which is all it ever asked to skip.
     """
     var app = _app_with_bypassing_mount()
     var client = TestClient.from_app(app)
@@ -453,16 +439,18 @@ def case_bypassing_mount_escapes_the_rewriter() raises:
     var bypass = client.get("/hot/no-such-asset-here.txt")
     check(bypass.status == 404, "the opted-out mount answers identically")
     check(
-        body_text(bypass) == "",
-        "the opted-out mount keeps the empty default 404 body",
+        String(bypass.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "and with the same default body — the opt-out skips middleware",
     )
 
 
-def case_default_shape_is_unchanged_without_it() raises:
-    """The 1.0 promise: no middleware, no behaviour change.
+def case_a_handlers_own_body_is_left_alone() raises:
+    """What is unchanged without the middleware: the handler's own body.
 
-    This is the case that would fail if someone made problem+json the
-    default in a minor release.
+    The framework moved to problem documents for errors *it* produces
+    (V2-01, a major release). What it still does not do is reach into a
+    response a handler built by hand and re-type it. This is the case
+    that would fail if someone made rewriting the default.
     """
     var app = Nova()
     app.get("/ok", _ok)
@@ -501,6 +489,139 @@ def case_control_characters_stay_valid_json() raises:
     )
 
 
+# ── The producing side is the default (V2-01) ────────────────────
+
+
+def _bare_app() raises -> Nova:
+    """An application with no middleware installed at all."""
+    var app = Nova()
+    app.get("/ok", _ok)
+    app.get("/boom", _boom)
+    app.get("/legacy", _legacy_400)
+    app.post("/signup", _fail_validation)
+    return app^
+
+
+def case_a_bare_app_answers_every_error_as_a_problem() raises:
+    """No middleware installed — and still exactly one shape.
+
+    This is the V2-01 completion criterion. Every class it names is
+    here: a route miss (404), an exception out of a handler (500), a body
+    that fails validation (422). None of them travels through a
+    rewriter, so none of them can depend on where one was installed.
+    """
+    var app = _bare_app()
+    var client = TestClient.from_app(app)
+
+    var miss = client.get("/nope")
+    check(miss.status == 404, "a route miss is still a 404")
+    check(
+        String(miss.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "404 is a problem document without any middleware",
+    )
+    var miss_doc = loads(body_text(miss))
+    check(miss_doc["title"].string_value() == "Not Found", "404 title")
+    check(miss_doc["instance"].string_value() == "/nope", "instance is the path")
+
+    var crash = client.get("/boom")
+    check(crash.status == 500, "an uncaught exception is still a 500")
+    check(
+        String(crash.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "500 is a problem document too",
+    )
+    check(
+        loads(body_text(crash))["title"].string_value() == "Internal Server Error",
+        "500 title",
+    )
+
+    var invalid = client.post("/signup", _json_body(String("{}")))
+    check(invalid.status == 422, "a failed validation is still a 422")
+    var invalid_doc = loads(body_text(invalid))
+    check(
+        invalid_doc["title"].string_value() == "Unprocessable Content",
+        "422 title",
+    )
+    check(invalid_doc["errors"].is_array(), "field errors stay an array")
+
+
+def case_a_rejecting_middleware_owns_its_own_shape() raises:
+    """Install order no longer decides the shape of a rejection.
+
+    In 1.x it did: a rewriter sitting *inside* the rejecting middleware
+    never saw its 403, so the body stayed ``{"error": ...}``.  CSRF
+    produces the document itself now, which is why the two orderings
+    below come out byte-identical.
+    """
+    var inner_app = _app_with_rejection(False)
+    var inner_client = TestClient.from_app(inner_app)
+    var inner = inner_client.post("/form")
+    var outer_app = _app_with_rejection(True)
+    var outer_client = TestClient.from_app(outer_app)
+    var outer = outer_client.post("/form")
+
+    check(inner.status == 403, "CSRF rejects either way")
+    check(
+        String(inner.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "the rejection is a problem document even with nothing outside it",
+    )
+    check(
+        loads(body_text(inner))["detail"].string_value() == "CSRF token missing or invalid",
+        "and it carries the middleware's own message",
+    )
+    check(outer.status == 403, "and still rejects when a rewriter sits outside")
+    check(
+        body_text(outer) == body_text(inner),
+        "both orderings produce the same body — order is not part of the shape",
+    )
+
+
+# ── The way back out ─────────────────────────────────────────────
+
+
+def case_legacy_middleware_restores_the_1x_body() raises:
+    """Install it and framework errors stop being problem documents.
+
+    Honest scope: 1.x never had *one* shape, so what comes back is the
+    one the built-in exception handler used — ``{"status": N, "detail":
+    "..."}`` — except validation, whose old body *was* the array.  A
+    handler's own body is not ours either way.
+
+    The 404 below is the interesting one to pin: it is filled in *after*
+    the outermost middleware has returned, which is why
+    :meth:`nova.app.Nova.use_legacy_error_bodies` has to reach past the
+    chain it installs and flag the handler too.
+    """
+    var app = _bare_app()
+    app.use_legacy_error_bodies()
+    var client = TestClient.from_app(app)
+
+    var miss = client.get("/nope")
+    check(miss.status == 404, "the status is untouched")
+    check(
+        String(miss.headers.get("Content-Type")).find("problem") < 0,
+        "it is no longer served as problem+json",
+    )
+    var miss_doc = loads(body_text(miss))
+    check(miss_doc["status"].int_value() == 404, "the 1.x status member is back")
+    check(
+        miss_doc["detail"].string_value().find("No route matches") == 0,
+        "detail carries what the problem document said",
+    )
+    check(body_text(miss).find("instance") < 0, "and no path is echoed back")
+
+    var invalid = client.post("/signup", _json_body(String("{}")))
+    check(
+        loads(body_text(invalid))["detail"].is_array(),
+        "validation goes back to being the bare array",
+    )
+
+    var written = client.get("/legacy")
+    check(
+        body_text(written) == '{"error":"bad input"}',
+        "a body the handler wrote by hand was never ours to touch",
+    )
+
+
 def main() raises:
     """Run every problem-details case."""
     print("[nova.http] problem details (RFC 9457)")
@@ -523,8 +644,10 @@ def main() raises:
     case_instance_can_be_switched_off()
     case_middleware_rewrites_the_422()
     case_rejections_are_rewritten_when_problem_is_outside()
-    case_rejections_escape_when_problem_is_inside()
-    case_bypassing_mount_escapes_the_rewriter()
-    case_default_shape_is_unchanged_without_it()
+    case_bypassing_mount_keeps_the_default_body()
+    case_a_handlers_own_body_is_left_alone()
     case_control_characters_stay_valid_json()
+    case_a_bare_app_answers_every_error_as_a_problem()
+    case_a_rejecting_middleware_owns_its_own_shape()
+    case_legacy_middleware_restores_the_1x_body()
     print("PASS: problem details")

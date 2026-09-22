@@ -300,8 +300,15 @@ def test_recovery_ctrl_detail_escapes() raises:
     var body = _body_str(resp)
     # Real parse: a "\\u\\u0001" escape makes json.loads raise.
     var val = loads(body)
+    # The body is a problem document now (V2-01): the title carries what
+    # the old "error" field said, and the detail is where escaping
+    # still has to survive.
     assert_true(
-        val["error"].string_value() == "Internal Server Error", "error field"
+        val["type"].string_value() == "about:blank", "problem type"
+    )
+    assert_true(
+        val["title"].string_value() == "Internal Server Error",
+        "title replaces the old error field",
     )
     assert_true(
         val["detail"].string_value() == "boom" + chr(1) + "end",
