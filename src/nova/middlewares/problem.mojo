@@ -1,11 +1,20 @@
 """ProblemDetailsMiddleware — rewrite error responses as RFC 9457.
 
-Opt-in on purpose. Nova is past 1.0.0, which means the *shape* of an
-error response is part of the behaviour users depend on; silently
-turning every ``{"error": "..."}`` into a problem document would be a
-breaking change delivered as a patch. Install this middleware to opt
-in, and it applies to every error on the way out — including bodies
-that handlers still write by hand.
+What this is for changed in 2.0 (V2-01). Since then the framework's own
+errors are problem documents with nothing installed: the dispatcher,
+the recovery middleware, validation, CSRF and the rate limiter all
+render them themselves.
+
+What is left for this middleware is the part a *default* cannot do —
+rewriting error bodies the **application** wrote by hand, and taking
+``instance`` back out of documents it did not write. Install it and the
+shape of your own ``{"error": ...}`` bodies changes; do not, and nothing
+the framework produced differs either way.
+
+Going the other way entirely is
+:class:`nova.middlewares.legacy_errors.LegacyErrorBodiesMiddleware`
+(through :meth:`nova.app.Nova.use_legacy_error_bodies`), which is what
+an application installs when its clients are not ready.
 
 Usage::
 
@@ -32,7 +41,11 @@ from std.collections import List
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
-from nova.http.problem import PROBLEM_CONTENT_TYPE, problem_from_body
+from nova.http.problem import (
+    PROBLEM_CONTENT_TYPE,
+    problem_from_body,
+    strip_instance,
+)
 from nova.middlewares.configs import ProblemConfig, middleware_config_problem
 
 
@@ -77,13 +90,36 @@ def _problem_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
     var content_type = String(resp.headers.get("Content-Type"))
     if content_type.find(PROBLEM_CONTENT_TYPE) >= 0:
-        return resp^  # already a problem document — idempotent
+        if include_instance:
+            return resp^  # already a problem document — idempotent
+        # Already a problem document, but the producing side put the
+        # request path in it: honour include_instance=False by taking the
+        # member back out.
+        var stripped = strip_instance(_safe_body_text(resp.body))
+        var out = _problem_json_response(resp.status, stripped)
+        _carry_headers(resp, out)
+        return out^
 
     var body = _safe_body_text(resp.body)
     var instance = url if include_instance else String("")
     var out = problem_from_body(resp.status, body, instance).to_response()
     _carry_headers(resp, out)
     return out^
+
+
+def _problem_json_response(status: Int, doc: String) raises -> Response:
+    """Wrap an already-rendered problem document in a response.
+
+    Separate from :meth:`ProblemDetail.to_response` because the caller
+    here holds text, not a problem object.
+    """
+    var body = List[UInt8]()
+    for b in doc.as_bytes():
+        body.append(b)
+    var resp = Response(status=status, body=body^)
+    resp.headers.set("Content-Type", PROBLEM_CONTENT_TYPE)
+    resp.headers.set("Content-Length", String(doc.byte_length()))
+    return resp^
 
 
 def _carry_headers(mut src: Response, mut dst: Response) raises:

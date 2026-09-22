@@ -18,8 +18,8 @@ Design:
 """
 
 from nova.http import Response
+from nova.http.problem import problem
 from std.collections import Dict, Optional, Set
-from nova.core.json_escape import json_escape
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -122,25 +122,28 @@ struct ExceptionHandler(Movable, Copyable):
 def _default_error_response(
     status: Int,
     detail: String,
+    instance: String = "",
 ) raises -> Response:
-    """Built-in JSON error response used when no custom handler is registered.
+    """Built-in error response used when no custom handler is registered.
 
-    Produces::
+    Produces an :rfc:`9457` ``application/problem+json`` document::
 
-        {"status": N, "detail": "message"}
+        {"type":"about:blank","title":"Not Found","status":404,
+         "detail":"...","instance":"/nope"}
 
-    Escaping is :func:`nova.core.json_escape.json_escape`'s job. The
-    version that used to live here handled the double quote, the backslash, newline and
-    ``\t`` and copied everything else through — which is how a detail
-    containing a carriage return or any other control byte produced a
-    response that is not valid JSON at all.
+    This is the default the whole framework ships with (V2-01), so a
+    client sees one error shape without installing
+    :class:`nova.middlewares.problem.ProblemDetailsMiddleware`.  Escaping
+    is :func:`nova.core.json_escape.json_escape`'s job, reached through
+    :func:`nova.http.problem.problem` — the version that used to live
+    here handled the double quote, the backslash, newline and ``\t`` and
+    copied everything else through, which is how a detail containing a
+    carriage return produced a response that is not valid JSON at all.
+
+    ``instance`` is the request path when the caller has one; an empty
+    string omits the member rather than emitting ``"instance":""``.
     """
-    from nova.http.responses import json
-
-    var body = String('{"status":') + String(status) + ',"detail":"'
-    body += json_escape(detail)
-    body += '"}'
-    return json(body, status)
+    return problem(status=status, detail=detail, instance=instance).to_response()
 
 
 def _format_error_text(status: Int, detail: String) raises -> Response:

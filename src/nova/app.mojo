@@ -40,6 +40,7 @@ from nova.observability.health import (
     liveness_handler, readiness_handler,
 )
 from nova.http.tls_server import serve_tls
+from nova.middlewares.legacy_errors import LegacyErrorBodiesMiddleware
 from nova.graceful import serve_graceful
 from nova.http.responses import json as _resp_json, html as _resp_html
 from nova.openapi import (
@@ -87,6 +88,10 @@ struct Nova(Movable):
     """Worker pthreads serving offloaded raw routes (see :meth:`raw_get`)."""
     var offload_capacity: Int
     """Max concurrently parked requests before the pool degrades to inline."""
+    var legacy_error_bodies: Bool
+    """``False`` (default) — errors Nova produces are RFC 9457 problem
+    documents.  Flipped to ``True`` by :meth:`use_legacy_error_bodies`
+    along with the middleware installation that goes with it."""
 
     def __init__(out self) raises:
         self.router = Optional(Router())
@@ -111,6 +116,7 @@ struct Nova(Movable):
         self.openapi_server_url = ""
         self.offload_threads = DEFAULT_OFFLOAD_THREADS
         self.offload_capacity = DEFAULT_OFFLOAD_CAPACITY
+        self.legacy_error_bodies = False
 
     # --- Middleware / route registration ---
 
@@ -119,6 +125,34 @@ struct Nova(Movable):
         var mws = self.middlewares.take()
         mws.append(mw^)
         self.middlewares = Optional(mws^)
+
+    def use_legacy_error_bodies(mut self) raises:
+        """Send errors in the 1.x body again, everywhere.
+
+        Since 2.0 the framework's own errors are RFC 9457 problem
+        documents, with nothing to install (see :mod:`nova.http.problem`).
+        Call this when the clients cannot move yet and they get
+        ``{"status": N, "detail": "..."}`` back instead — the shape the
+        built-in exception handler used to produce.
+
+        It does two things because errors come from two places.  It
+        installs :class:`LegacyErrorBodiesMiddleware` for everything the
+        chain sees, and it flags the handler for the one path nothing
+        inside the chain can rewrite: a route miss is answered by the
+        pipeline's terminal, which is ``raises thin`` and therefore
+        cannot render anything at all, so the dispatcher fills the body
+        in *after* the outermost middleware has already returned (see
+        ``_ensure_problem_body`` in :mod:`nova.http.app_handler`).
+
+        Honest limit: 1.x never had *one* shape, so there is no single
+        "old behaviour" to restore.  Validation comes back as
+        ``{"detail": [...]}`` because that is what it was; recovery and
+        a 404 came as ``{"error": ...}`` and an empty body, and from here
+        they come as ``{"status": N, "detail": ...}``.
+        """
+        var lm = LegacyErrorBodiesMiddleware()
+        self.add_middleware(lm.install())
+        self.legacy_error_bodies = True
 
     # --- HTTP method shortcuts ---
 
@@ -412,7 +446,7 @@ struct Nova(Movable):
         # max_body_size may be unset — Optional[Int] copies as-is.
         return NovaAppHandler(
             router^, mws^, excs^, before^, after^, self.max_body_size,
-            mounts^, proxies^,
+            mounts^, proxies^, self.legacy_error_bodies,
         )
 
     def set_offload(

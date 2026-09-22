@@ -75,10 +75,11 @@ def handler_from_app(mut app: Nova) raises -> NovaAppHandler:
     else:
         max_body_size = Optional[Int]()
     var trusted_proxies = app.trusted_proxies.take()
+    var legacy = app.legacy_error_bodies
     return NovaAppHandler(
         router^, middlewares^, exception_handlers^,
         before_hooks^, after_hooks^, max_body_size^,
-        static_mounts^, trusted_proxies^,
+        static_mounts^, trusted_proxies^, legacy,
     )
 
 

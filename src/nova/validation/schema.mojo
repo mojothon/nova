@@ -23,7 +23,7 @@ Usage::
 
 from std.collections import Dict, List
 from nova.http import Response
-from nova.http.responses import json
+from nova.http.problem import problem
 from json.value import Value
 from json.parser import loads
 from json.serialize import dumps as json_dumps
@@ -77,13 +77,19 @@ struct ValidationResult(Movable):
         return self._data.copy()
 
     def error_response(self) raises -> Response:
-        """Build a FastAPI‑style 422 ``Response`` from validation errors.
+        """Build a 422 ``Response`` from validation errors.
 
-        Returns a JSON body like::
+        RFC 9457 like every other default error body (V2-01).  The
+        per-field entries keep the shape they always had — ``loc`` /
+        ``msg`` / ``type`` — but move to the ``errors`` extension member
+        instead of *being* the body::
 
-            {"detail": [
-              {"loc": ["body","name"], "msg": "...", "type": "..."}
-            ]}
+            {"type":"about:blank","title":"Unprocessable Content",
+             "status":422,"detail":"...","errors":[
+               {"loc":["body","name"],"msg":"...","type":"..."}]}
+
+        With exactly one error its message also lands in ``detail``, so a
+        client that renders a single line has one to render.
         """
         var detail = loads("[]")
         for i in range(len(self._errors)):
@@ -93,9 +99,11 @@ struct ValidationResult(Movable):
             entry.set("msg", Value(self._errors[i].msg.copy()))
             entry.set("type", Value(self._errors[i].err_type.copy()))
             detail.append(entry)
-        var root = loads("{}")
-        root.set("detail", detail)
-        return json(json_dumps(root) + "\n", 422)
+        var p = problem(422)
+        p.add_extra("errors", json_dumps(detail))
+        if len(self._errors) == 1:
+            p.detail = self._errors[0].msg.copy()
+        return p.to_response()
 
 
 struct ValidationError(Movable, Copyable):

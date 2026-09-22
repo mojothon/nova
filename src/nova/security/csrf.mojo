@@ -19,7 +19,7 @@ from std.collections import List
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.http.responses import json
+from nova.http.problem import problem
 from nova.middlewares.configs import CsrfConfig, middleware_config_csrf
 
 
@@ -103,8 +103,11 @@ def _csrf_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     ):
         return pipeline.next(req^)
 
-    # Static JSON body — no need for a serializer round-trip.
-    return json('{"error":"CSRF token missing or invalid"}', status=403)
+    # A middleware that refuses on its own owns its own body: this one is
+    # a problem document like every other default error (V2-01).  That is
+    # also what makes the shape independent of where it is installed —
+    # a rewriter further out would never see this response.
+    return problem(403, String("CSRF token missing or invalid")).to_response()
 
 
 # ── Set-cookie helper for route handlers ───────────────────────────────

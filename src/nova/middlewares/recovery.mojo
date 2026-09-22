@@ -19,7 +19,8 @@ from nova.http import Response
 from nova.core.request import NovaRequest
 from nova.core.json_escape import json_escape
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.http.responses import json, text
+from nova.http.problem import problem
+from std.collections import List
 from std.sys import stderr
 from nova.middlewares.configs import RecoveryConfig, middleware_config_recovery
 
@@ -85,21 +86,16 @@ def _recovery_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
 
 def _error_response(detail: String, include_detail: Bool) raises -> Response:
-    """Build a 500 error response."""
-    var msg: String
-    if include_detail:
-        msg = '{"error":"Internal Server Error","detail":"' + _escape_json(detail) + '"}\n'
-    else:
-        msg = '{"error":"Internal Server Error"}\n'
+    """Build a 500 error response.
 
-    var body = List[UInt8]()
-    var src = msg.unsafe_ptr()
-    for i in range(msg.byte_length()):
-        body.append(src.unsafe_offset(i)[])
-    var resp = Response(status=500, body=body^)
-    resp.headers.set("Content-Type", "application/json; charset=utf-8")
-    resp.headers.set("Content-Length", String(msg.byte_length()))
-    return resp^
+    ``application/problem+json`` like every other default error body in
+    Nova (V2-01): an uncaught exception is one more thing that went wrong,
+    not a reason to invent a fourth error shape.  ``include_detail`` is
+    what puts the exception text in ``detail`` — without it the document
+    is just the status, which is what production wants.
+    """
+    var text = detail if include_detail else String("")
+    return problem(500, text).to_response()
 
 
 def _escape_json(s: String) -> String:

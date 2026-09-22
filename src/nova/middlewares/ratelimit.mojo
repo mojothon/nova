@@ -28,8 +28,21 @@ from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.http.responses import json
+from nova.http.problem import PROBLEM_CONTENT_TYPE, problem
 from nova.middlewares.configs import RateLimitConfig, middleware_config_rate_limit
+
+
+comptime DEFAULT_RATE_LIMIT_MESSAGE = (
+    '{"type":"about:blank","title":"Too Many Requests","status":429}'
+)
+"""Default 429 body: a problem document, like every other default error.
+
+Spelled out rather than ``problem(429).to_json()`` because ``problem``
+is ``raises`` and a ``comptime`` alias has to be computable without one.
+``_rate_limited_response`` compares against it to decide whether the
+body it is sending is a problem document (and so what Content-Type to
+claim); a custom ``message`` is the user's own body and is plain JSON.
+"""
 
 
 # ── Shared atomic cell helpers ──────────────────────────────────────────────
@@ -168,7 +181,7 @@ struct RateLimitMiddleware(Movable, Copyable):
         self.rate = 100
         self.burst = 20
         self.status_code = 429
-        self.message = '{"error":"Too Many Requests"}'
+        self.message = String(DEFAULT_RATE_LIMIT_MESSAGE)
         self.per_client = False
 
     def __init__(
@@ -176,7 +189,7 @@ struct RateLimitMiddleware(Movable, Copyable):
         rate: Int = 100,
         burst: Int = 20,
         status_code: Int = 429,
-        message: String = '{"error":"Too Many Requests"}',
+        message: String = String(DEFAULT_RATE_LIMIT_MESSAGE),
         per_client: Bool = False,
     ):
         self.rate = rate
@@ -326,13 +339,24 @@ def _ratelimit_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
 
 def _rate_limited_response(status: Int, message: String) raises -> Response:
-    """Build a rate-limited error response."""
+    """Build a rate-limited error response.
+
+    The default ``message`` *is* a problem document and goes out as
+    ``application/problem+json``; a custom one belongs to the caller and
+    is served as plain JSON.  Either way ``Retry-After`` rides along —
+    it says something a problem document cannot.
+    """
     var body = List[UInt8]()
     var src = message.unsafe_ptr()
     for i in range(message.byte_length()):
         body.append(src.unsafe_offset(i)[])
     var resp = Response(status=status, body=body^)
-    resp.headers.set("Content-Type", "application/json; charset=utf-8")
+    var is_problem = message == String(DEFAULT_RATE_LIMIT_MESSAGE)
+    var content_type = (
+        PROBLEM_CONTENT_TYPE if is_problem
+        else "application/json; charset=utf-8"
+    )
+    resp.headers.set("Content-Type", content_type)
     resp.headers.set("Content-Length", String(message.byte_length()))
     resp.headers.set("Retry-After", "1")
     return resp^

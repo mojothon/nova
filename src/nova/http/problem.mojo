@@ -26,11 +26,18 @@ Two rules keep it honest:
   are stored pre-rendered as JSON, never as strings that later get
   escaped twice.
 
-Adoption is opt-in via
-:class:`nova.middlewares.problem.ProblemDetailsMiddleware`: rewriting
-every error response on the way out also normalises the bodies that
-handlers still build by hand, and keeps the 1.0 promise that the
-default response shape does not change under existing applications.
+Since 2.0 (V2-01) this is what every error Nova produces itself comes
+out as — dispatcher, recovery, validation, CSRF, rate limiter — with no
+middleware installed. That took a major release because the default
+shape of an error *is* behaviour, and 1.x promised not to move it
+under anyone.
+
+Two ways to want something else are supported:
+:class:`nova.middlewares.problem.ProblemDetailsMiddleware` rewrites
+bodies the application still builds by hand, and
+:meth:`nova.app.Nova.use_legacy_error_bodies` puts the 1.x bodies back
+for clients that cannot move yet (see :func:`legacy_body` for what
+"back" can honestly mean).
 """
 
 from std.collections import List
@@ -276,6 +283,66 @@ def problem_from_body(
     if plain.byte_length() > 0:
         p.detail = _truncate(plain, 200)
     return p^
+
+
+def legacy_body(status: Int, problem_json: String) raises -> String:
+    """Render a problem document back into a 1.x-shaped error body.
+
+    This is the reverse of :func:`problem_from_body` and exists for
+    :class:`nova.middlewares.legacy_errors.LegacyErrorBodiesMiddleware`:
+    2.0 defaults every framework-produced error to a problem document,
+    and an application that cannot move its clients yet needs a way to
+    keep the body they already parse.
+
+    ``detail`` and ``errors`` are copied as **JSON**, not as text, so a
+    value that was an array or an already-quoted string stays one instead
+    of gaining a second layer of escaping.
+    """
+    var errors = _json_value_of(problem_json, "errors")
+    if errors.byte_length() > 0:
+        # Validation: 1.x sent the array itself as `detail`.
+        return String('{"detail":') + errors + String("}")
+
+    var out = String('{"status":') + String(status)
+    var detail = _json_value_of(problem_json, "detail")
+    if detail.byte_length() > 0:
+        out += ',"detail":'
+        out += detail
+    out += "}"
+    return out^
+
+
+def strip_instance(doc: String) raises -> String:
+    """Return *doc* without its ``instance`` member.
+
+    Since 2.0 the producing side fills ``instance`` in with the request
+    path, which is useful and also something people have a reason to
+    refuse: paths carry ids and tokens.  This is how
+    :class:`nova.middlewares.problem.ProblemDetailsMiddleware` honours
+    ``include_instance=False`` for documents it did not write itself.
+
+    The comma goes with whichever side it can: after the member when one
+    follows it, otherwise the one in front — either way no ``{,}`` is
+    left behind.
+    """
+    var raw = _json_value_of(doc, "instance")
+    if raw.byte_length() == 0:
+        return String(doc)
+
+    var needle = String('"instance":') + raw
+    var at = doc.find(needle)
+    if at < 0:
+        return String(doc)
+
+    var n = doc.byte_length()
+    var p = doc.unsafe_ptr()
+    var lo = at
+    var hi = at + needle.byte_length()
+    if hi < n and Int(p[unsafe_offset=hi]) == 44:  # ',' after
+        hi += 1
+    elif lo > 0 and Int(p[unsafe_offset=lo - 1]) == 44:  # ',' before
+        lo -= 1
+    return String(doc[byte=0:lo]) + String(doc[byte=hi:n])
 
 
 def _json_value_of(body: String, key: String) raises -> String:

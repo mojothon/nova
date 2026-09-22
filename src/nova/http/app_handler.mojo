@@ -21,6 +21,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.exception import (
     ExceptionHandler, _parse_http_error, _default_error_response,
 )
+from nova.http.problem import PROBLEM_CONTENT_TYPE, legacy_body, problem
 from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook
 from nova.http.static import StaticFiles
 
@@ -107,6 +108,11 @@ struct NovaAppHandler(OffloadHandler, Movable):
     """Proxy IPs allowed to set ``X-Forwarded-For``.  Empty = no proxy
     trust; ``NovaRequest.client_ip()`` then always returns the direct
     peer (spoof-proof by construction)."""
+    var legacy_error_bodies: Bool
+    """``True`` = put the 1.x body back on the errors this dispatcher
+    fills in itself.  Set by
+    :meth:`nova.app.Nova.use_legacy_error_bodies`, which also installs
+    the middleware that answers for everything inside the chain."""
     var _no_gate: ConcurrencyGate
     """Disabled gate handed to routes without an admission cap, so the
     hot path never allocates one per request."""
@@ -132,6 +138,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
         var max_body_size: Optional[Int],
         var static_mounts: List[StaticMount],
         var trusted_proxies: List[String],
+        legacy_error_bodies: Bool = False,
     ):
         self.router = router^
         self.middlewares = middlewares^
@@ -141,6 +148,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
         self.max_body_size = max_body_size^
         self.static_mounts = static_mounts^
         self.trusted_proxies = trusted_proxies^
+        self.legacy_error_bodies = legacy_error_bodies^
         self._no_gate = ConcurrencyGate(0)
         self._has_raw = self.router.raw.count() > 0
         self._raw_offload = self.router.raw.has_offload()
@@ -208,7 +216,8 @@ struct NovaAppHandler(OffloadHandler, Movable):
                                 req.headers.get("Range"),
                                 method,
                             )
-                            return self._apply_after_hooks(sf_resp^, 0)
+                            var sf_done = _ensure_problem_body(sf_resp^, method, url, self.legacy_error_bodies)
+                            return self._apply_after_hooks(sf_done^, 0)
                         except e:
                             var sf_msg = String(e)
                             var sf_parsed = _parse_http_error(sf_msg)
@@ -230,7 +239,8 @@ struct NovaAppHandler(OffloadHandler, Movable):
                     )
                     try:
                         var sf_resp = sf_pipeline.next(sf_req^)
-                        return self._apply_after_hooks(sf_resp^, 0)
+                        var sf_done = _ensure_problem_body(sf_resp^, method, url, self.legacy_error_bodies)
+                        return self._apply_after_hooks(sf_done^, 0)
                     except e:
                         var sf_msg = String(e)
                         var sf_parsed = _parse_http_error(sf_msg)
@@ -284,7 +294,8 @@ struct NovaAppHandler(OffloadHandler, Movable):
             try:
                 var resp = pipeline.next(nova_req^)
                 gate.release()
-                return self._apply_after_hooks(resp^, 0)
+                var done = _ensure_problem_body(resp^, method, url, self.legacy_error_bodies)
+                return self._apply_after_hooks(done^, 0)
             except e:
                 gate.release()
                 var msg = String(e)
@@ -320,7 +331,8 @@ struct NovaAppHandler(OffloadHandler, Movable):
             nova_req.state[String(MISS_ALLOW_STATE_KEY)] = miss_allow
         try:
             var resp = pipeline.next(nova_req^)
-            return self._apply_after_hooks(resp^, 0)
+            var done = _ensure_problem_body(resp^, method, url, self.legacy_error_bodies)
+            return self._apply_after_hooks(done^, 0)
         except e:
             var msg = String(e)
             var parsed = _parse_http_error(msg)
@@ -439,7 +451,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
         var h = self.exception_handlers.find(status)
         if h:
             return h.value().f(method, path, status, detail)
-        return _default_error_response(status, detail)
+        return _default_error_response(status, detail, instance=_path_only(path))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -471,6 +483,60 @@ def _not_found_terminal(req: NovaRequest) raises -> Response:
         return denied^
     var r = Response(status=404, reason="Not Found")
     return r^
+
+
+def _ensure_problem_body(
+    var resp: Response, method: String, url: String, legacy: Bool,
+) raises -> Response:
+    """Give a bodyless error response the default problem document.
+
+    :func:`_not_found_terminal` cannot build one itself: it is
+    ``raises thin`` (a pipeline core is stored as such a function
+    pointer), and every way of rendering a problem document allocates.
+    The dispatcher fills it in here instead, on the way out — which is
+    also the only place that knows the method and URL that produced it.
+
+    Only responses carrying **neither** a body nor a ``Content-Type``
+    are touched: anything that answered with a body of its own has
+    already decided what the client should see, and this must not
+    second-guess a handler or a middleware that wrote one.
+
+    ``legacy`` is :meth:`nova.app.Nova.use_legacy_error_bodies` reaching
+    down to the one path no middleware can rewrite: render the 1.x body
+    instead.  It goes through
+    :func:`nova.http.problem.legacy_body` rather than building the old
+    string twice, so both shapes say the same thing.
+    """
+    if resp.status < 400:
+        return resp^
+    if len(resp.body) > 0:
+        return resp^
+    if String(resp.headers.get("Content-Type")).byte_length() > 0:
+        return resp^
+
+    var allow = String(resp.headers.get("Allow"))
+    var detail: String
+    if allow.byte_length() > 0:
+        detail = (
+            method + " " + url + " is not allowed here (allowed: " + allow
+            + ")"
+        )
+    else:
+        detail = "No route matches " + method + " " + url
+    # Rendered here rather than via ``to_response()`` because taking that
+    # response's body out of the middle of it would strand the rest.
+    var doc = problem(resp.status, detail, instance=_path_only(url)).to_json()
+    var out = legacy_body(resp.status, doc) if legacy else String(doc)
+    var content_type = (
+        "application/json; charset=utf-8" if legacy else PROBLEM_CONTENT_TYPE
+    )
+    var body = List[UInt8]()
+    for b in out.as_bytes():
+        body.append(b)
+    resp.body = body^
+    resp.headers.set("Content-Type", content_type)
+    resp.headers.set("Content-Length", String(out.byte_length()))
+    return resp^
 
 
 # ══════════════════════════════════════════════════════════════════════════════
