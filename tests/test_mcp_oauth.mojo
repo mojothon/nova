@@ -4,11 +4,14 @@
 # now built as json.Value, so these assertions also pin down that the payload
 # stays valid JSON with the expected fields and nested arrays.
 from std.memory import unsafe_memcpy
+from std.python import Python, PythonObject
 
 from nova.http import HeaderMap
 from nova.testing.client import TestClient, body_text, body_json
 from nova.app import Nova
-from nova.mcp.oauth import mount_oauth, pkce_pair, mcp_oauth_check_auth
+from nova.mcp.oauth import (
+    mount_oauth, pkce_pair, mcp_oauth_check_auth, _oauth_store,
+)
 from nova.mcp.registration import mcp_init_server
 from nova.mcp.server import McpServer
 from nova.mcp.types import McpServerCapabilities, McpServerInfo
@@ -346,6 +349,86 @@ def test_authorize_needs_registered_client() raises:
     )
 
 
+def test_bearer_gate_header_shapes() raises:
+    """Only ``Bearer <token>`` with a live token gets past the gate.
+
+    ``mcp_oauth_check_auth`` runs on every JSON-RPC request when OAuth is
+    enabled, and its header split is Mojo now rather than
+    ``str.split(' ', 1)``.  Pinned here: wrong scheme, absent space, empty
+    token, an unknown token wearing the right shape, the case of the
+    scheme, and — last, because it needs a store write — the expiry
+    comparison, which has to fail a token whose shape is perfect.
+    """
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var json_headers = HeaderMap()
+    json_headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=json_headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pair["challenge"])
+            + "&code_challenge_method=S256"
+        )
+    )["code"].string_value()
+
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var token = body_json(
+        client.post(
+            "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+        )
+    )["access_token"].string_value()
+
+    assert_true(mcp_oauth_check_auth("Bearer " + token), "valid bearer passes")
+    assert_true(
+        mcp_oauth_check_auth("bearer " + token), "the scheme is case-insensitive"
+    )
+    assert_true(
+        not mcp_oauth_check_auth("Bearer  " + token),
+        "a second space belongs to the token, so it is unknown",
+    )
+    assert_true(
+        not mcp_oauth_check_auth("Basic " + token), "wrong scheme is rejected"
+    )
+    assert_true(
+        not mcp_oauth_check_auth("Bearer" + token), "a missing space is rejected"
+    )
+    assert_true(not mcp_oauth_check_auth("Bearer "), "an empty token is rejected")
+    assert_true(
+        not mcp_oauth_check_auth("Bearer " + token + "x"),
+        "an unknown token is rejected",
+    )
+    assert_true(not mcp_oauth_check_auth(""), "no header is rejected")
+
+    var oauth = _oauth_store()
+    var tokens = oauth["tokens"]
+    var entry = tokens[PythonObject(token)]
+    entry["expires_at"] = PythonObject(0.0)
+    assert_true(
+        not mcp_oauth_check_auth("Bearer " + token),
+        "an expired token is rejected",
+    )
+    _ = tokens.pop(PythonObject(token), PythonObject(None))
+
+
 def main() raises:
     """Run all MCP OAuth tests."""
     test_dynamic_client_registration_shape()
@@ -356,4 +439,5 @@ def main() raises:
     test_code_is_single_use()
     test_authorize_rejects_unregistered_redirect()
     test_authorize_needs_registered_client()
+    test_bearer_gate_header_shapes()
     print("All MCP OAuth tests passed")
