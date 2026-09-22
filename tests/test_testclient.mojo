@@ -164,9 +164,13 @@ def test_not_found() raises:
 
     var resp = client.get("/goodbye")
     assert_status(resp, 404, "missing path → 404")
+    # 路径不存在时不带 Allow；这条是「两种未命中又混回同一个答案」的早期信号
+    assert_true(String(resp.headers.get("Allow")) == "", "404 keeps quiet about methods")
 
+    # V2-02：路径在、动词不在 ⇒ 405 + Allow（改之前这里是 404）
     var resp2 = client.post("/hello")
-    assert_status(resp2, 404, "wrong method → 404")
+    assert_status(resp2, 405, "wrong method → 405")
+    assert_true(String(resp2.headers.get("Allow")) == "GET", "Allow names the method that does work")
 
 
 # ═══════════════════════════════════════════════════════════════════

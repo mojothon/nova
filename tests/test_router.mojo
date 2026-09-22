@@ -58,6 +58,12 @@ def _h_echo_ok(req: NovaRequest) raises -> Response:
     return Response(status=200, body=body^)
 
 
+def _raw_ok(req: Request) raises -> Response:
+    """Raw-lane handler — used to prove Allow asks that lane too."""
+    var body = _bytes("raw")
+    return Response(status=200, body=body^)
+
+
 def _h_echo_created(req: NovaRequest) raises -> Response:
     var body = _bytes("created")
     return Response(status=201, body=body^)
@@ -107,15 +113,16 @@ def test_not_found() raises:
     var router = Router()
     router.add_route("GET", "/hello", _h_echo_ok)
 
-    # Different path → 404
+    # Different path → 404（路径本身不存在）
     var req = Request(method="GET", url="/goodbye")
     var resp = router.dispatch(req)
     assert_true(resp.status == 404, "expected 404, got " + String(resp.status))
 
-    # Different method → 404
+    # Different method → 405（V2-02：路径在，动词不对）
     var req2 = Request(method="POST", url="/hello")
     var resp2 = router.dispatch(req2)
-    assert_true(resp2.status == 404, "POST /hello should 404 when only GET registered")
+    assert_true(resp2.status == 405, "POST /hello should be 405 when only GET registered, got " + String(resp2.status))
+    assert_true(String(resp2.headers.get("Allow")) == "GET", "405 names what does work")
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -194,10 +201,12 @@ def test_multi_method() raises:
     assert_true(resp_post.status == 201)
     assert_true(_body_str(resp_post) == "created")
 
-    # PUT → 404
+    # PUT → 405（V2-02）：同一条路径注册了两个动词，第三个动词是「不许」而不是「不存在」
     var req_put = Request(method="PUT", url="/items")
     var resp_put = router.dispatch(req_put)
-    assert_true(resp_put.status == 404)
+    assert_true(resp_put.status == 405, "PUT /items → 405, got " + String(resp_put.status))
+    assert_true(String(resp_put.headers.get("Allow")) == "GET, POST",
+                "both registered verbs are advertised")
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -312,91 +321,145 @@ def test_walk_routes_empty() raises:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# Test 13: V2-02 —— 路径存在但方法没注册：今天是 404，不是 405
+# Test 13: V2-02 —— 路径存在但方法没注册：405 + Allow
 # ═══════════════════════════════════════════════════════════════════════
 
-def test_method_mismatch_is_404_not_405() raises:
-    """今日行为钉子（V2-02）：路径注册过、方法没注册 → 404 且不带 ``Allow``。
+def test_method_mismatch_is_405_with_allow() raises:
+    """V2-02：路径注册过、方法没注册 → **405**，且必须带 ``Allow``
 
-    RFC 9110 要求这种请求回 ``405`` 并带 ``Allow``；Nova 今天在 trie 未命中时
-    不区分「路径不存在」与「方法不允许」，两者都掉到同一句 404。钉住它不是为了
-    锁死它 —— 是为了 2.0 真要翻行为时**这里先变红**，逼动手的人同步 README
-    第 11 条与 ``docs/plans/roadmap-v2.md`` 的 V2-02，而不是悄悄换了状态码。
-
-    变红后该做什么：把这里的 404 改成 405 + ``Allow: GET``，并同步那两处文档。
+    RFC 9110 §15.5.6 让 ``Allow`` 成为 405 的必带头部是有原因的：只说「不许」
+    不说「哪些许」，客户端只能挨个动词试过去。翻之前这两种未命中都是 404
+    （本节原来的钉子钉的就是那个 404），客户端拿到的信息是零。
     """
     var router = Router()
     router.add_route("GET", "/orders", _h_echo_ok)
+    router.add_route("POST", "/orders", _h_echo_ok)
     router.add_route("GET", "/orders/{id}", _h_echo_id)
 
-    var req_post = Request(method="POST", url="/orders")
-    var resp_post = router.dispatch(req_post)
-    assert_true(resp_post.status == 404,
-                "POST /orders → 404 today, got " + String(resp_post.status))
-    assert_true(String(resp_post.headers.get("Allow")) == "",
-                "V2-02: no Allow header today")
-    assert_true(_body_str(resp_post).find("Method Not Allowed") < 0,
-                "V2-02: 405 reason phrase must not leak in today")
+    var resp_put = router.dispatch(Request(method="PUT", url="/orders"))
+    assert_true(resp_put.status == 405,
+                "PUT /orders → 405, got " + String(resp_put.status))
+    assert_true(String(resp_put.headers.get("Allow")) == "GET, POST",
+                "Allow lists every method registered on the path")
 
-    var req_put = Request(method="PUT", url="/orders")
-    var resp_put = router.dispatch(req_put)
-    assert_true(resp_put.status == 404, "PUT /orders → 404 today")
+    # 带参数的路由是另一个答案：/orders/{id} 只注册了 GET
+    var resp_delete = router.dispatch(Request(method="DELETE", url="/orders/42"))
+    assert_true(resp_delete.status == 405, "DELETE /orders/42 → 405")
+    assert_true(String(resp_delete.headers.get("Allow")) == "GET",
+                "the param route only registered GET")
 
-    var req_patch = Request(method="PATCH", url="/orders")
-    var resp_patch = router.dispatch(req_patch)
-    assert_true(resp_patch.status == 404, "PATCH /orders → 404 today")
+    # body 也得说清楚 —— curl 不带 -i 的人看不见 Allow
+    var body_delete = _body_str(resp_delete)
+    assert_true(body_delete.find("Method Not Allowed") >= 0,
+                "405 body names itself")
+    assert_true(body_delete.find("DELETE /orders/42") >= 0,
+                "405 body echoes method + path")
+    assert_true(body_delete.find("allowed: GET") >= 0,
+                "405 body repeats the allowed set")
 
-    var req_delete = Request(method="DELETE", url="/orders")
-    var resp_delete = router.dispatch(req_delete)
-    assert_true(resp_delete.status == 404, "DELETE /orders → 404 today")
-
-    var req_options = Request(method="OPTIONS", url="/orders")
-    var resp_options = router.dispatch(req_options)
-    assert_true(resp_options.status == 404, "OPTIONS /orders → 404 today")
-    assert_true(String(resp_options.headers.get("Allow")) == "",
-                "V2-02: OPTIONS on a known path gets no Allow today")
+    # OPTIONS 是「我来问这条路怎么走」的请求，正是 405 的主场
+    var resp_options = router.dispatch(Request(method="OPTIONS", url="/orders"))
+    assert_true(resp_options.status == 405, "OPTIONS on a known path → 405")
+    assert_true(String(resp_options.headers.get("Allow")) == "GET, POST",
+                "OPTIONS gets the same Allow")
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# Test 14: V2-02 —— 两种未命中在 router 眼里没有任何区别
+# Test 14: V2-02 —— 区分开了，但「路径不存在」仍是 404，且不带 Allow
 # ═══════════════════════════════════════════════════════════════════════
 
-def test_missing_path_and_wrong_method_are_the_same_miss() raises:
-    """V2-02 的另一半：``match()`` 对两种未命中的回答完全一致。
+def test_missing_path_is_still_404_without_allow() raises:
+    """做了 405 不能顺手给 404 也加上 ``Allow``
 
-    这就是「为什么不能直接当 bug 修」的代码形状写照 —— 要区分二者，得先给
-    trie 加一次「路径命中 / 方法不匹配」的判定（V2-02 的完成判据），而不是在
-    ``dispatch()`` 里换个状态码就完事。
+    ``match()`` 对两种未命中的回答依旧一致（都是 ``None``）—— 区分是分发层的
+    判断，路由表只是「这条请求没有 handler」。这条钉的是另一半：空 ``Allow``
+    列表意味着路径本身不存在，那种请求回 404 且不带 ``Allow``，否则客户端会把
+    「没有这条路」读成「这条路有别的动词可用」。
     """
     var router = Router()
     router.add_route("GET", "/orders", _h_echo_ok)
 
-    # 路径不存在
     var params_missing = Dict[String, String]()
-    var req_missing = Request(method="GET", url="/nope")
-    var idx_missing = router.match(req_missing, params_missing)
-    assert_true(not idx_missing, "unknown path must not match")
+    var idx_missing = router.match(Request(method="GET", url="/nope"), params_missing)
+    assert_true(not idx_missing, "unknown path still does not match")
 
-    # 路径存在但方法没注册
     var params_wrong = Dict[String, String]()
-    var req_wrong = Request(method="DELETE", url="/orders")
-    var idx_wrong = router.match(req_wrong, params_wrong)
-    assert_true(not idx_wrong,
-                "known path + unregistered method does not match today")
+    var idx_wrong = router.match(Request(method="DELETE", url="/orders"), params_wrong)
+    assert_true(not idx_wrong, "wrong method still does not match")
 
-    # 两条未命中的响应形状一致 —— 只有 method / url 落在文案里
-    var params_b = Dict[String, String]()
-    var req_b = Request(method="GET", url="/nope")
-    var resp_missing = router.dispatch(req_b)
-    var params_c = Dict[String, String]()
-    var req_c = Request(method="DELETE", url="/orders")
-    var resp_wrong = router.dispatch(req_c)
-    assert_true(resp_missing.status == 404 and resp_wrong.status == 404,
-                "both misses are 404 today")
-    assert_true(
-        String(resp_missing.headers.get("Allow")) == ""
-        and String(resp_wrong.headers.get("Allow")) == "",
-        "V2-02: neither miss carries an Allow header")
+    var resp_missing = router.dispatch(Request(method="GET", url="/nope"))
+    assert_true(resp_missing.status == 404, "unknown path → 404")
+    assert_true(String(resp_missing.headers.get("Allow")) == "",
+                "404 carries no Allow")
+    assert_true(_body_str(resp_missing).find("Method Not Allowed") < 0,
+                "404 body must not claim to be a 405")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Test 15: V2-02 —— Allow 的顺序不是注册顺序
+# ═══════════════════════════════════════════════════════════════════════
+
+def test_allow_order_does_not_follow_registration() raises:
+    """同一张路由表必须给出逐字节相同的 ``Allow``
+
+    顺序跟着注册走的话，把 ``app.post`` 移到 ``app.get`` 上面就能改变每一个
+    405 响应当中的一个头部 —— 服务端毫无理由的变化，客户端却可能把它当缓存键
+    或做字符串比较。
+    """
+    var first = Router()
+    first.add_route("POST", "/checkout", _h_echo_ok)
+    first.add_route("GET", "/checkout", _h_echo_ok)
+    first.add_route("DELETE", "/checkout", _h_echo_ok)
+
+    var second = Router()
+    second.add_route("DELETE", "/checkout", _h_echo_ok)
+    second.add_route("GET", "/checkout", _h_echo_ok)
+    second.add_route("POST", "/checkout", _h_echo_ok)
+
+    var resp_first = first.dispatch(Request(method="PUT", url="/checkout"))
+    var resp_second = second.dispatch(Request(method="PUT", url="/checkout"))
+    var allow_first = String(resp_first.headers.get("Allow"))
+    var allow_second = String(resp_second.headers.get("Allow"))
+
+    assert_true(allow_first == allow_second,
+                "same table ⇒ same Allow, got '" + allow_first + "' vs '" + allow_second + "'")
+    assert_true(allow_first == "GET, POST, DELETE",
+                "canonical order, got '" + allow_first + "'")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Test 16: V2-02 —— Allow 问过 raw 车道，且不报 ``*``
+# ═══════════════════════════════════════════════════════════════════════
+
+def test_allow_covers_raw_lane_and_omits_any() raises:
+    """``Allow`` 要问过两条车道，也不能把通配方法报出来：``*``
+
+    raw 车道也是路由的一部分：只注册了 ``app.raw_get`` 的路径，在 trie 眼里
+    根本不存在，但对客户端是存在的 —— 不问它就把它判成 404。
+    ``*`` 相反：它不是一个可以发出去的方法，报出来等于让客户端重试一个服务器
+    不认识的词。它会正常匹配，所以压根轮不到 405 出场。
+    """
+    var router = Router()
+    router.add_route("GET", "/both", _h_echo_ok)
+    router.add_route("*", "/any", _h_echo_ok)
+    router.raw.add("GET", "/raw-only", _raw_ok)
+
+    # ANY 命中 ⇒ 没有 405
+    var hit = router.dispatch(Request(method="DELETE", url="/any"))
+    assert_true(hit.status == 200, "* covers every verb, so nothing is 'not allowed'")
+
+    # 两条车道各有一个 GET ⇒ Allow 里只出现一次
+    router.raw.add("GET", "/both", _raw_ok)
+    var resp_both = router.dispatch(Request(method="PUT", url="/both"))
+    assert_true(resp_both.status == 405, "PUT /both → 405")
+    assert_true(String(resp_both.headers.get("Allow")) == "GET",
+                "each method appears once, got '" + String(resp_both.headers.get("Allow")) + "'")
+
+    # 只有 raw 车道认识这条路径
+    var resp_raw = router.dispatch(Request(method="PUT", url="/raw-only"))
+    assert_true(resp_raw.status == 405, "PUT /raw-only → 405")
+    assert_true(String(resp_raw.headers.get("Allow")) == "GET",
+                "the raw lane is part of the answer")
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -420,8 +483,10 @@ def main() raises:
     tests.append("test_empty_router")
     tests.append("test_root_path")
     tests.append("test_walk_routes_empty")
-    tests.append("test_method_mismatch_is_404_not_405")
-    tests.append("test_missing_path_and_wrong_method_are_the_same_miss")
+    tests.append("test_method_mismatch_is_405_with_allow")
+    tests.append("test_missing_path_is_still_404_without_allow")
+    tests.append("test_allow_order_does_not_follow_registration")
+    tests.append("test_allow_covers_raw_lane_and_omits_any")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -451,10 +516,14 @@ def main() raises:
                 test_root_path()
             elif name == "test_walk_routes_empty":
                 test_walk_routes_empty()
-            elif name == "test_method_mismatch_is_404_not_405":
-                test_method_mismatch_is_404_not_405()
-            elif name == "test_missing_path_and_wrong_method_are_the_same_miss":
-                test_missing_path_and_wrong_method_are_the_same_miss()
+            elif name == "test_method_mismatch_is_405_with_allow":
+                test_method_mismatch_is_405_with_allow()
+            elif name == "test_missing_path_is_still_404_without_allow":
+                test_missing_path_is_still_404_without_allow()
+            elif name == "test_allow_order_does_not_follow_registration":
+                test_allow_order_does_not_follow_registration()
+            elif name == "test_allow_covers_raw_lane_and_omits_any":
+                test_allow_covers_raw_lane_and_omits_any()
             passed += 1
             print("  PASS " + name)
         except e:

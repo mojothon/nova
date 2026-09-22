@@ -22,7 +22,9 @@ from nova.core.exception import (
     http_exception, ExceptionHandler, HTTPErrorInfo,
     _parse_http_error, _default_error_response,
 )
+from nova.http import HeaderMap
 from nova.http.responses import text, json
+from nova.middlewares.cors import CORSMiddleware
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -179,27 +181,64 @@ def test_route_not_found_404() raises:
     assert_true(_has_substring(body, "Route not found"), "not found message")
 
 
-def test_unknown_method_on_known_path_is_404() raises:
-    """V2-02 在洋葱路径上的钉子：注册过 GET 的路径打 POST → 404，仍无 ``Allow``。
+def test_unknown_method_on_known_path_is_405() raises:
+    """V2-02 落在客户端真正看到的那条路上：注册过 GET 的路径打 POST → 405 + ``Allow``
 
-    ``test_route_not_found_404`` 钉的是「路径不存在」那一半；这条钉另一半 ——
-    路径存在而方法没注册时，**客户端看到的也是同一个 404**（形状一致，只是
-    method / url 不同）。翻成 405 时要改的是这里 + README 第 11 条 +
-    ``docs/plans/roadmap-v2.md`` 的 V2-02。
+    ``Router.dispatch`` 那条路绕过中间件，客户端真正走的是洋葱 —— 而洋葱**不能**
+    在分发体里提前 return 405：中间件（CORS 预检最典型）得先看一眼，由它决定
+    这个请求是不是根本轮不到路由说话。所以 405 是在管道收尾处生成的，允许列表
+    由分发层放进请求自己的 state 袋里带过去。
     """
     var app = Nova()
     app.get("/exists", handler_ok)
     var client = TestClient.from_app(app)
 
     var resp = client.post("/exists")
-    assert_eq(resp.status, 404, "POST on a GET-only route → 404 today")
-    assert_true(String(resp.headers.get("Allow")) == "",
-                "V2-02: no Allow header on the wire today")
+    assert_eq(resp.status, 405, "POST on a GET-only route → 405")
+    assert_eq(String(resp.headers.get("Allow")), "GET", "Allow reaches the wire")
 
     var resp_options = client.options("/exists")
-    assert_eq(resp_options.status, 404, "OPTIONS on a GET-only route → 404 today")
-    assert_true(String(resp_options.headers.get("Allow")) == "",
-                "V2-02: OPTIONS gets no Allow today")
+    assert_eq(resp_options.status, 405, "OPTIONS on a GET-only route → 405")
+    assert_eq(String(resp_options.headers.get("Allow")), "GET", "OPTIONS gets the same Allow")
+
+
+def test_unknown_path_is_still_404_without_allow() raises:
+    """做了 405，不能把「路径不存在」也顺手带上 ``Allow``
+
+    两条未命中现在**客户端可辨**了 —— 这是 V2-02 的目的。反过来说：区分一旦
+    失效（比如 trie 重构后 ``allowed_methods`` 恒返回非空），这里会先红，而不是
+    等到有人发现「404 怎么开始带 Allow 了」。
+    """
+    var app = Nova()
+    app.get("/exists", handler_ok)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/nope")
+    assert_eq(resp.status, 404, "unknown path → 404")
+    assert_eq(String(resp.headers.get("Allow")), "", "404 stays quiet about methods")
+
+
+def test_405_survives_the_middleware_pipeline() raises:
+    """有中间件时，405 由管道收尾生成 —— 中间件仍然看得见这次请求 ``Allow``
+
+    这是「为什么不在 serve 里提前 return」的检验：装了中间件之后，未命中的请求
+    照样要穿过整条链，再从核心往回带 Allow。钉住它是因为分支在别处容易只写
+    一半 —— 只改了无中间件那条路径的应用，装上中间件就退回 404，而且不报错。
+    """
+    var app = Nova()
+    app.get("/exists", handler_ok)
+    var cors = CORSMiddleware.permissive()
+    app.add_middleware(cors.install())
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Origin", "https://example.com")
+    var resp = client.post("/exists", headers=headers^)
+    assert_eq(resp.status, 405, "with middleware installed → 405, not a bare 404")
+    assert_eq(String(resp.headers.get("Allow")), "GET", "Allow survives the chain")
+    # 中间件确实在这条响应上跑过： Allow 是中途加的，不是绕过它直接返回的
+    assert_eq(String(resp.headers.get("Access-Control-Allow-Origin")), "*",
+              "the 405 travelled back out through the pipeline")
 
 
 def test_custom_404_handler() raises:
@@ -355,7 +394,9 @@ def main() raises:
     tests.append("test_handler_422_default_response")
     tests.append("test_handler_plain_error_500")
     tests.append("test_route_not_found_404")
-    tests.append("test_unknown_method_on_known_path_is_404")
+    tests.append("test_unknown_method_on_known_path_is_405")
+    tests.append("test_unknown_path_is_still_404_without_allow")
+    tests.append("test_405_survives_the_middleware_pipeline")
     tests.append("test_custom_404_handler")
     tests.append("test_custom_500_handler")
     tests.append("test_multiple_exception_handlers")
@@ -385,8 +426,12 @@ def main() raises:
                 test_handler_plain_error_500()
             elif name == "test_route_not_found_404":
                 test_route_not_found_404()
-            elif name == "test_unknown_method_on_known_path_is_404":
-                test_unknown_method_on_known_path_is_404()
+            elif name == "test_unknown_method_on_known_path_is_405":
+                test_unknown_method_on_known_path_is_405()
+            elif name == "test_unknown_path_is_still_404_without_allow":
+                test_unknown_path_is_still_404_without_allow()
+            elif name == "test_405_survives_the_middleware_pipeline":
+                test_405_survives_the_middleware_pipeline()
             elif name == "test_custom_404_handler":
                 test_custom_404_handler()
             elif name == "test_custom_500_handler":
