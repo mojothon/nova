@@ -8,6 +8,7 @@ are handed to :mod:`nova.mcp.session`.  The OAuth bridge and the
 decoupled at module load.
 """
 
+from std.ffi import external_call
 from std.python import Python, PythonObject
 from json.value import Value
 from json.prelude import loads, dumps
@@ -57,6 +58,16 @@ def mcp_handler(req: NovaRequest) raises -> Response:
 
 
 # ── Rate limiting (MCP-level token bucket) ──────────────────────────────
+#
+# The bucket sits directly in front of every MCP request, so its store
+# access used to compile a lambda four times per call.  ``dict.get`` and
+# subscript assignment are bound methods / builtin calls, and the None
+# test is a single C entry point.
+
+
+def _py_is_none(o: PythonObject) raises -> Int:
+    """``o is None`` — one C call."""
+    return Int(external_call["Py_IsNone", Int32](o))
 
 
 def mcp_set_rate_limit(requests_per_minute: Int) raises:
@@ -68,60 +79,41 @@ def mcp_set_rate_limit(requests_per_minute: Int) raises:
     """
     var store = _mcp_store()
     var cfg = Python.dict()
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        cfg, PythonObject("rpm"), PythonObject(requests_per_minute)
-    )
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        cfg, PythonObject("tokens"), PythonObject(requests_per_minute)
-    )
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        cfg, PythonObject("last"), PythonObject(0.0)
-    )
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        store, PythonObject("rate_limit"), cfg
-    )
+    cfg["rpm"] = PythonObject(requests_per_minute)
+    cfg["tokens"] = PythonObject(requests_per_minute)
+    cfg["last"] = PythonObject(0.0)
+    store["rate_limit"] = cfg
 
 
 def mcp_rate_limit_reset() raises:
     """Disable the rate limiter and drop its bucket (tests)."""
     var store = _mcp_store()
-    Python.evaluate("lambda d,k: d.__setitem__(k, None)")(
-        store, PythonObject("rate_limit")
-    )
+    store["rate_limit"] = PythonObject(None)
 
 
 def _mcp_rate_allowed() raises -> Bool:
     """Token-bucket check — True admits the request, False ⇒ 429."""
     var store = _mcp_store()
-    var cfg = Python.evaluate("lambda d: d.get('rate_limit')")(store)
-    var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(cfg))
-    )
-    if is_none != 0:
+    var cfg = store.get(PythonObject("rate_limit"))
+    if _py_is_none(cfg) != 0:
         return True
-    var rpm = Int(py=Python.evaluate("lambda c: int(c['rpm'])")(cfg))
+    var rpm = Int(py=cfg["rpm"])
     if rpm <= 0:
         return True
-    var now = Float64(py=Python.float(
-        Python.evaluate("lambda: __import__('time').time()")()
-    ))
-    var last = Float64(py=Python.float(Python.evaluate("lambda c: float(c['last'])")(cfg)))
-    var tokens = Float64(py=Python.float(Python.evaluate("lambda c: float(c['tokens'])")(cfg)))
+    var now = Float64(py=Python.import_module("time").time())
+    var last = Float64(py=cfg["last"])
+    var tokens = Float64(py=cfg["tokens"])
     var elapsed = now - last if last > 0.0 else 60.0
     var cap = Float64(rpm)
     var refill = elapsed * (Float64(rpm) / 60.0)
     tokens += refill
     if tokens > cap:
         tokens = cap
-    Python.evaluate("lambda c,t: c.__setitem__('tokens', t)")(
-        cfg, Python.float(tokens)
-    )
-    Python.evaluate("lambda c,n: c.__setitem__('last', n)")(cfg, Python.float(now))
+    cfg["tokens"] = Python.float(tokens)
+    cfg["last"] = Python.float(now)
     if tokens < 1.0:
         return False
-    Python.evaluate("lambda c,t: c.__setitem__('tokens', t)")(
-        cfg, Python.float(tokens - 1.0)
-    )
+    cfg["tokens"] = Python.float(tokens - 1.0)
     return True
 
 
@@ -227,28 +219,32 @@ def _handle_initialize() raises -> Value:
 
     var info_dict = mcp_get_server_info()
     var srv_info = _new_object()
-    srv_info.set("name", Value(String(Python.evaluate("lambda d: d['name']")(info_dict))))
-    srv_info.set("version", Value(String(Python.evaluate("lambda d: d['version']")(info_dict))))
+    srv_info.set("name", Value(String(info_dict["name"])))
+    srv_info.set("version", Value(String(info_dict["version"])))
     result.set("serverInfo", srv_info)
 
     # Capabilities
     var caps = _new_object()
-    var has_tools = String(Python.evaluate("lambda d: d['has_tools']")(info_dict))
+    var has_tools = String(info_dict["has_tools"])
     if has_tools == "True":
         caps.set("tools", _new_object())
-    var has_resources = String(Python.evaluate("lambda d: d['has_resources']")(info_dict))
+    var has_resources = String(info_dict["has_resources"])
     if has_resources == "True":
         caps.set("resources", _new_object())
-    var has_prompts = String(Python.evaluate("lambda d: d['has_prompts']")(info_dict))
+    var has_prompts = String(info_dict["has_prompts"])
     if has_prompts == "True":
         caps.set("prompts", _new_object())
     var has_logging = String(
-        Python.evaluate("lambda d: d.get('has_logging', 'False')")(info_dict)
+        info_dict.get(
+            PythonObject("has_logging"), PythonObject("False")
+        )
     )
     if has_logging == "True":
         caps.set("logging", _new_object())
     var has_sampling = String(
-        Python.evaluate("lambda d: d.get('has_sampling', 'False')")(info_dict)
+        info_dict.get(
+            PythonObject("has_sampling"), PythonObject("False")
+        )
     )
     if has_sampling == "True":
         caps.set("sampling", _new_object())
@@ -295,18 +291,14 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
         pass
 
     var py_json = Python.import_module("json")
-    var args_py = Python.evaluate(
-        "lambda mod, s: mod.loads(s)"
-    )(py_json, PythonObject(args_json))
+    var args_py = py_json.loads(PythonObject(args_json))
 
     # Agent-backed tool (Agent-as-MCP-tool)?  Run the wrapped agent
     # in-process instead of dispatching to a Python handler.  The agent
     # is rebuilt per call from its config snapshot (see nova.agent.tool).
     var agent_conf = mcp_get_agent_tool(tool_name)
-    var is_agent = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is not None)")(agent_conf))
-    )
-    if is_agent != 0:
+    var is_agent = _py_is_none(agent_conf) == 0
+    if is_agent:
         var reply = run_agent_tool(agent_conf, args_py)
         var agent_result = _new_object()
         var agent_block = _new_object()
@@ -318,7 +310,7 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
         return agent_result^
 
     var handler = mcp_get_handler(tool_name)
-    var result_py: PythonObject = Python.evaluate("lambda: None")()
+    var result_py: PythonObject = PythonObject(None)
     var error_text: String = ""
     try:
         result_py = _invoke_handler(handler, args_py, mcp_get_timeout_ms())
@@ -412,20 +404,19 @@ def _invoke_handler(handler: PythonObject, args: PythonObject, timeout_ms: Int) 
     (Python has no safe cooperative cancellation).
     """
     if timeout_ms <= 0:
-        return Python.evaluate("lambda h, a: h(a)")(handler, args)
+        return handler(args)
 
     var py_cf = Python.import_module("concurrent.futures")
-    var executor = Python.evaluate("lambda m: m.ThreadPoolExecutor(1)")(py_cf)
-    var future = Python.evaluate("lambda ex, h, a: ex.submit(h, a)")(executor, handler, args)
-    Python.evaluate(
-        "lambda cf, f, ms: cf.wait([f], timeout=ms / 1000.0)"
-    )(py_cf, future, PythonObject(timeout_ms))
-    var done = Int(py=Python.evaluate("lambda f: int(f.done())")(future))
-    var discard = Python.evaluate("lambda ex: ex.shutdown(wait=False)")(executor)
-    _ = discard
+    var executor = py_cf.ThreadPoolExecutor(1)
+    var future = executor.submit(handler, args)
+    var watch = Python.list()
+    _ = watch.append(future)
+    _ = py_cf.wait(watch, timeout=Python.float(Float64(timeout_ms) / 1000.0))
+    var done = Int(py=future.done())
+    _ = executor.shutdown(wait=PythonObject(False))
     if done == 0:
         raise Error("tool timed out after " + String(timeout_ms) + "ms")
-    return Python.evaluate("lambda f: f.result()")(future)
+    return future.result()
 
 
 def _py_to_array(py_value: PythonObject) raises -> Value:
@@ -435,7 +426,7 @@ def _py_to_array(py_value: PythonObject) raises -> Value:
     as a single-element array so ``content`` / ``contents`` / ``messages``
     always hold an array.
     """
-    var json_str = String(Python.evaluate("lambda r: __import__('json').dumps(r)")(py_value))
+    var json_str = String(Python.import_module("json").dumps(py_value))
     var val = loads(json_str)
     if val.is_array():
         return val^
@@ -446,5 +437,4 @@ def _py_to_array(py_value: PythonObject) raises -> Value:
 
 def _value_to_py(v: Value) raises -> PythonObject:
     """Convert a Mojo JSON Value into a Python object (via JSON)."""
-    var py_json = Python.import_module("json")
-    return Python.evaluate("lambda mod, s: mod.loads(s)")(py_json, PythonObject(dumps(v)))
+    return Python.import_module("json").loads(PythonObject(dumps(v)))
