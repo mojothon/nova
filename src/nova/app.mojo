@@ -74,9 +74,11 @@ struct Nova(Movable):
     no proxy trust).  ``NovaRequest.client_ip()`` resolves the real
     client only when the direct peer is in this list."""
     var auto_docs_enabled: Bool
-    """``True`` (default) — ``run()`` auto-mounts ``/openapi.json`` +
-    ``/docs`` via :meth:`mount_openapi_docs`.  Routes the application
-    already registered under those paths are never overwritten."""
+    """``False`` (default) — ``run()`` mounts nothing by itself.  Flip
+    to ``True`` with :meth:`enable_openapi_docs` and ``run()`` hosts
+    ``/openapi.json`` + ``/docs`` via :meth:`mount_openapi_docs`.
+    Routes the application already registered under those paths are
+    never overwritten."""
     var openapi_title: String
     var openapi_version: String
     var openapi_description: String
@@ -102,7 +104,7 @@ struct Nova(Movable):
         self.max_body_size = Optional[Int](10 * 1024 * 1024)
         self.static_mounts = Optional(List[StaticMount]())
         self.trusted_proxies = Optional(List[String]())
-        self.auto_docs_enabled = True
+        self.auto_docs_enabled = False
         self.openapi_title = "Nova API"
         self.openapi_version = "0.0.0"
         self.openapi_description = ""
@@ -611,19 +613,37 @@ struct Nova(Movable):
         self.openapi_description = description
         self.openapi_server_url = server_url
 
+    def enable_openapi_docs(mut self):
+        """Opt in to hosting ``/openapi.json`` + ``/docs``.
+
+        The mount itself is deferred to :meth:`run`: the document is a
+        snapshot of the routes registered so far, and the instant
+        before the listener binds is the latest snapshot there is.
+        Reach for :meth:`mount_openapi_docs` instead when the routes
+        should exist right now (a test client never calls ``run()``).
+        """
+        self.auto_docs_enabled = True
+
     def disable_openapi_docs(mut self):
-        """Opt out of the automatic ``/docs`` + ``/openapi.json`` mount."""
+        """Opt back out — the other half of :meth:`enable_openapi_docs`.
+
+        The default already declines the mount, so on a stock app this
+        changes nothing; it exists so the two read as one switch.
+        """
         self.auto_docs_enabled = False
 
     def mount_openapi_docs(mut self) raises:
-        """Mount ``/openapi.json`` + ``/docs`` on the router (idempotent).
+        """Mount ``/openapi.json`` + ``/docs`` right now (idempotent).
 
         Generates the OpenAPI document from every route registered so
         far (lightweight descriptors: paths, methods and tags; no body
         schemas).  Endpoints the application already registered under
         ``GET /openapi.json`` or ``GET /docs`` keep their own handlers —
-        the auto-mount never overwrites them.  ``run()`` calls this
-        automatically unless :meth:`disable_openapi_docs` was called.
+        the mount never overwrites them.
+
+        Nobody calls this implicitly.  Unlike
+        :meth:`enable_openapi_docs`, it takes the snapshot *now*, so
+        call it after the last route registration.
         """
         var router = self.router.take()
         var metas = router.walk_routes()
@@ -664,10 +684,7 @@ struct Nova(Movable):
             router.add_route("GET", "/openapi.json", _serve_openapi_spec)
         if not has_docs:
             router.add_route("GET", "/docs", _serve_openapi_docs)
-        print(
-            "OpenAPI docs: GET /openapi.json + GET /docs"
-            " (disable with app.disable_openapi_docs())"
-        )
+        print("OpenAPI docs: GET /openapi.json + GET /docs")
         self.router = Optional(router^)
 
     # --- Observability: metrics ---
@@ -723,6 +740,23 @@ struct Nova(Movable):
 
     # --- Serve ---
 
+    def _prepare_for_run(mut self) raises -> NovaAppHandler:
+        """Everything ``run()`` does before the reactor takes over.
+
+        Startup handlers fire, then — only if :meth:`enable_openapi_docs`
+        was called — ``/openapi.json`` + ``/docs`` are mounted, then the
+        handler is built.  It is one method so that "a stock app has no
+        docs routes" is a fact a test can walk through instead of one it
+        infers from ``run()``'s body.
+        """
+        var startup = self.startup_handlers.take()
+        if len(startup) > 0:
+            for i in range(len(startup)):
+                _ = startup[i].f()
+        if self.auto_docs_enabled:
+            self.mount_openapi_docs()
+        return self.build_handler()
+
     def run(
         mut self,
         host: String = "0.0.0.0",
@@ -769,21 +803,16 @@ struct Nova(Movable):
         synchronous behavior.
 
         This is the main entry point for running a Nova application.
+
+        Nothing is hosted implicitly: ``/openapi.json`` + ``/docs``
+        exist only when the app asked for them, either with
+        :meth:`enable_openapi_docs` (deferred to here, so the document
+        sees every route) or by calling :meth:`mount_openapi_docs`.
         """
-        # Execute startup handlers.
-        var startup = self.startup_handlers.take()
-        if len(startup) > 0:
-            for i in range(len(startup)):
-                _ = startup[i].f()
-
-        # Out-of-the-box /docs + /openapi.json (skipped when the app
-        # already registered those paths or disabled the mount).
-        if self.auto_docs_enabled:
-            self.mount_openapi_docs()
-
-        # Build the handler that bridges Flare ↔ Nova.
+        # Pre-flight — startup handlers, the opt-in docs mount, then the
+        # handler that bridges Flare ↔ Nova.
         var shutdown = self.shutdown_handlers.take()
-        var handler = self.build_handler()
+        var handler = self._prepare_for_run()
 
         # HTTP/3 runs on a background thread that shares the app handler
         # with the TCP serve loop: move the handler into an ArcPointer
