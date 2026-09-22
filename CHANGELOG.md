@@ -10,6 +10,38 @@
 
 **1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
 
+## [3.0.0] - 2026-09-23 — 四条安全默认值翻转（V2-15）
+
+2.0（前一天）之后的第二个 MAJOR，只装一件事：四条「能开但默认不开」的安全默认值现在默认都开。四条退出开关
+全部留在原地，角色从「开启」变成「关闭」—— 翻转不是单行道，这也钉在测试里（`_flipped_defaults_have_opt_outs`）。
+
+### Breaking Changes
+
+- **四条安全默认值翻转（V2-15）**：会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间
+  比较、JWT 的 `nbf` 校验。四条过去都属于「文档没承诺、默认不开」，分开看每条都像可以直接改对的，合起来是
+  「默认值翻转」这一类 —— 一次 MAJOR 说清四条怎么迁，比四条 MINOR 各震一次便宜。
+  - **`SessionMiddleware` 的 `secure` 默认 False → True**（`mount_session` 与 `SessionConfig` 同步）：
+    `HttpOnly` 与 `SameSite=Lax` 早就默认开，只有它例外。**迁移**：纯 HTTP 的开发环境（含 `localhost`）
+    会收不到会话 cookie —— 浏览器不回传，表现为「登录不上」；本地开发显式 `secure=False`。
+  - **`SecurityHeadersConfig.production()` 现在下发 CSP**：默认是 `DEFAULT_CSP`
+    （`default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`），
+    即「不需要知道应用长什么样就能下发的最严策略」。**迁移**：内联 `<script>` / `<style>` 与 CDN 资源会被挡掉
+    （`default-src` 覆盖 `script-src`，这是它值得发的那半边） —— 传自己的 `csp` 替换，或 `csp=""` 回到无 CSP。
+    注意**只有 `production()` 预设带默认 CSP**：`SecurityHeadersConfig()` 与 `permissive()` 仍然空着。
+  - **`CsrfConfig.constant_time` 默认 False → True**：比较不再随第一个不同字节的位置提前退出，计时测不出
+    token。这一条改的**只是耗时** —— 两种写法对每个输入给出同样的答案，不是「某些 token 从有效变无效」。
+  - **`jwt_verify` / `jwt_verify_json` 的 `verify_nbf` 默认 False → True**：`exp` 之外连 `nbf` 一起校验，
+    于是「明天才生效」的 token 今天不再被接受（此前只有 `exp` 有人读）。**迁移**：要旧行为就传 `verify_nbf=False`。
+
+### Tests
+
+- `tests/test_known_gaps.mojo`：CSP / `secure` / `nbf` 三条钉子删掉（它们写着「修好了就删」），BRPOP 那条
+  属 V2-17、留着；开关部分改名 `_flipped_defaults_have_opt_outs`，钉的是「退得回去」。
+- 事实搬进各自模块的测试：`tests/test_security.mojo` 11 → 13（`test_sh_production_ships_a_csp_by_default`、
+  `test_csrf_compares_in_constant_time_by_default`）、`tests/test_session.mojo` 新增第 10 组（cookie 带
+  `Secure`，`secure=False` 摘掉）、`tests/test_jwt.mojo` 12 → 13（`test_nbf_is_enforced_by_default`）。
+  **三组变异各自精准转红**（CSP 与常量时间翻回旧值 / `secure` 翻回 False / `verify_nbf` 翻回 False）。
+
 ## [2.1.0] - 2026-09-23 — 判据从「推断」改成「声明」（V2-10）+ `req.scope` 成为文档第一选择（V2-03）
 
 ### Added

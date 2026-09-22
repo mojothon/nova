@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**2.1.0**（2026-09-23）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**3.0.0**（2026-09-23）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **3.0.0** | 2026-09-23 | **MAJOR**——V2-15：四条安全默认值翻转（会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的 `nbf`），四条退出开关留在原地（`secure=False` / `csp=""` / `constant_time = False` / `verify_nbf=False`）；迁移见 docs/migration-guide.md |
 | **2.1.0** | 2026-09-23 | MINOR：V2-10 的判据从「推断」改成「声明」（路由可声明 `python_free=True`），V2-03 的文档半边（`req.scope` 成为第一选择）；不含任何 Breaking |
 | **2.0.0** | 2026-09-22 | **1.0.0 冻结以来的第一个 MAJOR**——三条 🟥 收口：默认错误形状改为 RFC 9457 problem+json（V2-01，`Nova.use_legacy_error_bodies()` 为回退）、A2A task 存储脱 dict 进 `TaskTable` 且 `get_task()` 返回 `Task`（V2-13）、graphql resolver 有显式返回契约且 errors 元素统一为对象（V2-14）；迁移见 docs/migration-guide.md |
 | **1.1.0** | 2026-09-22 | MINOR：2.0 同批的非破坏性部分先行（Changed 24 / Added 44 / Performance 7 / Fixed 24 / Tests 13），严格向后兼容；11 条 Breaking 留给 2.0 |
