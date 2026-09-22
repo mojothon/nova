@@ -110,6 +110,42 @@ def test_off_removes_handler() raises:
         bus.stop()
 
 
+def test_off_keeps_sibling_handlers() raises:
+    """off() removes *only* the handler it is given.
+
+    Two handlers share one pattern, so they live in the same list and
+    ``off`` has to rebuild it by identity.  ``test_off_removes_handler``
+    cannot tell that apart from "removed everything": both leave the
+    recorder empty.  This pins that identity discrimination actually
+    happens — if every handler compared equal, both would drop out and
+    the survivor here would stop firing.
+
+    (Mutation-verified: forcing ``_py_addr`` to return a constant makes
+    this fail while leaving the single-handler test green.)
+    """
+    var bus = CrossProcessBus(port=47363)
+    var gone_pair = _make_recorder()
+    var gone_rec = gone_pair[PythonObject(0)]
+    var stay_pair = _make_recorder()
+    var stay_rec = stay_pair[PythonObject(0)]
+    bus.on("s.*", gone_pair[PythonObject(1)])
+    bus.on("s.*", stay_pair[PythonObject(1)])
+    bus.off("s.*", gone_pair[PythonObject(1)])
+    bus.start()
+    try:
+        bus.publish("s.x", PythonObject("payload"))
+        _sleep_ms(900.0)
+        assert_true(
+            _py_len(gone_rec) == 0, "removed handler should not fire"
+        )
+        assert_true(
+            _py_len(stay_rec) == 1,
+            "sibling handler must survive another handler's off()",
+        )
+    finally:
+        bus.stop()
+
+
 def test_two_buses_same_port_both_receive() raises:
     """Two buses on one port (two workers) both receive one publish."""
     var bus_a = CrossProcessBus(port=47360)
@@ -169,6 +205,7 @@ def main() raises:
     tests.append("test_self_publish_delivers")
     tests.append("test_wildcard_and_specific_matching")
     tests.append("test_off_removes_handler")
+    tests.append("test_off_keeps_sibling_handlers")
     tests.append("test_two_buses_same_port_both_receive")
     tests.append("test_handler_exception_isolated")
     tests.append("test_lifecycle_idempotent")
@@ -185,6 +222,8 @@ def main() raises:
                 test_wildcard_and_specific_matching()
             if name == "test_off_removes_handler":
                 test_off_removes_handler()
+            if name == "test_off_keeps_sibling_handlers":
+                test_off_keeps_sibling_handlers()
             if name == "test_two_buses_same_port_both_receive":
                 test_two_buses_same_port_both_receive()
             if name == "test_handler_exception_isolated":
