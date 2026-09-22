@@ -1,9 +1,16 @@
 # OpenAPI 文档
 
-Nova 提供开箱即用的 OpenAPI 3.0 接口文档：每个 `Nova` 应用在 `run()` 启动时自动托管
-`GET /openapi.json`(机器可读规范)与 `GET /docs`(Swagger UI 交互页面),无需手写路由描述。
+Nova 能从路由表派生 OpenAPI 3.0 接口文档:机器可读的 `GET /openapi.json` 与 Swagger UI 交互页面
+`GET /docs`,两者都不用手写描述 —— 但**必须显式开启**。框架不会把没人注册过的路径塞进你的应用。
 
-## 开箱即用
+## 两条开启方式
+
+| 入口 | 挂载发生在 | 规范快照覆盖的路由 |
+| --- | --- | --- |
+| `app.enable_openapi_docs()` | `run()` 内部,绑定端口之前的最后一刻 | 全部 —— 拍摄时路由都已注册 |
+| `app.mount_openapi_docs()` | 调用这行的当下 | 调用**之前**注册的那批 |
+
+先考虑第一个:它在 `run()` 里才生成文档,所以注册顺序不会影响结果。
 
 ```mojo
 from nova import Nova
@@ -13,34 +20,56 @@ def main() raises:
     app.get("/users", list_users)
     app.get("/users/{id}", get_user)
 
-    # run() 自动挂载 GET /openapi.json 与 GET /docs。
+    app.enable_openapi_docs()   # run() 挂载 GET /openapi.json 与 GET /docs
     app.run("127.0.0.1", 8080)
 ```
 
-启动后访问 `http://127.0.0.1:8080/docs` 即可在浏览器中浏览并调试接口。自动生成的规范
-会走查当前路由 trie：每个已注册路径(method + 路径模板)都会出现在 `paths` 中,并按
+启动后访问 `http://127.0.0.1:8080/docs` 即可在浏览器中浏览并调试接口。生成的规范
+会走查当前路由 trie:每个已注册路径(method + 路径模板)都会出现在 `paths` 中,并按
 路径首段分到 OpenAPI tag(如 `/users/{id}` → `Users`)。
 
-## 控制自动托管
+`TestClient` 不经过 `run()`(`TestClient.from_app(app)` 直接取 handler),所以测试里用第二个入口,
+并且放在最后一条路由注册之后:
 
-`Nova` 提供三个方法控制文档托管：
+```mojo
+var app = Nova()
+app.get("/hello", hello)
+app.mount_openapi_docs()        # 此刻快照只包含已注册的路由
+var client = TestClient.from_app(app)
+```
 
+## 为什么默认不开
+
+- **路由表属于应用**:过去默认挂这两条,于是「我没写过的路径出现在我的应用里」。关得掉不等于默认值对 —— 默认值错的时候,每个应用都得先知道有这个坑(见 [2.0 待办清单](plans/roadmap-v2.md) 的 V2-04)。
+- **代价是真的**:这两条是普通路由,文档快照存在进程级 dict 里 —— 挂上它们,整个应用对
+  `python_free()` 变成假(`src/nova/http/app_handler.mojo` 的判据只要存在一个普通 handler 就为真),
+  而那是 HTTP/3 反应器要不要取 GIL 的依据。一个调试用的挂载点不该让这类判定默认失守 —— 这是把默认值
+  翻过来的直接原因,两侧都钉在 `tests/test_python_free_lane.mojo` 末尾两个用例上。
+
+## 控制文档托管
+
+`Nova` 提供四个方法:
+
+- `app.enable_openapi_docs()` / `app.disable_openapi_docs()` — 一对开关,默认已关。前者让 `run()`
+  托管这两条路由;后者把它关回去。
+- `app.mount_openapi_docs()` — 立即挂载(幂等)。调用前已注册的 `GET /openapi.json` 或 `GET /docs`
+  端点会被保留,挂载**不会覆盖**它们——应用自定义的规范/页面优先。
 - `app.set_openapi_docs(title, version, description, server_url)` — 定制
   `info` 元数据与 `servers` 入口。`server_url` 缺省为 `http://127.0.0.1:8080`,传入
   非空值即替换默认值。
-- `app.disable_openapi_docs()` — 彻底关闭 `run()` 的自动托管(不再产生任何 docs 路由)。
-- `app.mount_openapi_docs()` — 手动挂载(幂等)。已在调用前注册的
-  `GET /openapi.json` 或 `GET /docs` 端点会被保留,自动托管**不会覆盖**它们——
-  应用自定义的规范/页面优先。
 
 ```mojo
 def main() raises:
     var app = Nova()
     app.set_openapi_docs("Todo API", "1.0.0", "任务管理接口")
-    # app.disable_openapi_docs()   # 需要时取消注释
     app.get("/tasks", list_tasks)
+    app.enable_openapi_docs()
     app.run("127.0.0.1", 8080)
 ```
+
+> **升级提示**:2.0 之前 `run()` 默认托管这两条路由。升级后想保留原位,把代码里那句
+> `app.disable_openapi_docs()` 删掉、换成 `app.enable_openapi_docs()` 即可 —— 迁移细节见
+> [迁移指南](migration-guide.md)。
 
 ## 生成器入口
 
@@ -53,7 +82,7 @@ def main() raises:
 - `swagger_ui_html()` — Swagger UI 页面 HTML(加载 `/openapi.json`)。
 - `struct_json_schema[T]()` — 用编译期反射把 struct 字段推导为 JSON-Schema 对象片段。
 
-需要完全手工控制的场景(Nova 自动托管之外)可自行组合,例如：
+需要完全手工控制的场景(Nova 托管之外)可自行组合,例如：
 
 ```mojo
 from nova.openapi import RouteDesc, emit_openapi_json, swagger_ui_html
@@ -147,7 +176,7 @@ var spec = emit_openapi_from_router(router, "My API", "1.0.0")
 推导规则：`method`/`path` 取注册原值;`tag` 取路径首段(`/users/{id}` → `Users`)。
 这是最快出活的路子,但产物是轻量描述——不包含请求/响应体 schema,也不做路径参数
 (如 `{id}`)的类型标注。需要 schema 深度时请改用手工 `RouteDesc` + `struct_json_schema`,
-或直接依赖 Nova 的自动托管(便于之后补 metadata)。
+或直接依赖 Nova 的托管入口(便于之后补 metadata)。
 
 ## 当前边界
 
@@ -155,6 +184,6 @@ var spec = emit_openapi_from_router(router, "My API", "1.0.0")
   `SecurityScheme(kind="http")` 与 per-route `auth()` 组合表达。
 - `struct_json_schema` 反射覆盖标量与 `List`/`Optional`;嵌套 `List[struct]` 的 items
   暂输出空对象,可用 `set_response_schema` / `set_request_schema` 手工片段兜底。
-- 自动托管文档来自路由走查(轻量),不会把请求处理函数体内的解析逻辑(如 JSON body
+- 托管出来的文档来自路由走查(轻量),不会把请求处理函数体内的解析逻辑(如 JSON body
   字段)自动写进 schema——需要精确契约的接口请在应用内绑定 `RouteDesc` 或自行托管
-  自定义 `/openapi.json` 端点(自动托管自动让位)。
+  自定义 `/openapi.json` 端点(`mount_openapi_docs()` 对已有端点自动让位)。

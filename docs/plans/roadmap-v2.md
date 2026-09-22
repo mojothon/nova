@@ -28,7 +28,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-01](#v2-01-默认错误形状统一为-rfc-9457) | 默认错误形状统一为 RFC 9457 | 🟥 2.0 必做 | 不挂中间件也满足 `problem+json` |
 | [V2-02](#v2-02-未知方法打已存在路径回-405) | 未知方法打已存在路径回 405 | ✅ 2026-09-22 落地 | 方法不匹配 → `405` + 必带 `Allow`；两种未命中已分家（含 raw 车道、顺序规范化） |
 | [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | 🟧 2.0 候选 | 默认路径不再为 DI 建 dict |
-| [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | 🟧 2.0 候选 | 默认不再出现这两条路由 |
+| [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | ✅ 2026-09-22 落地 | 默认不再出现这两条路由；`enable_openapi_docs()` 才挂，代价（Python-bound）写在明处 |
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
 | [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟧 2.0 候选（09-20 判定） | 2.0 让 `rate` 参与判定；README 第 9 条措辞同步 |
 | [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
@@ -89,11 +89,12 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-04 `/docs` 与 `/openapi.json` 改为显式挂载
 
-🟧 **2.0 候选**（今天默认挂，`app.disable_openapi_docs()` 能关）。
+✅ **已落地（2026-09-22）** —— 默认值翻转同样是行为变更，处理方式与 V2-02 一致：出现在 Unreleased 的 Breaking 段，随下一个 MAJOR 出。
 
-- **为什么仍算债**：能关不等于默认值对。`Nova.run()` 自动挂这两条路由，意味着「不是我写的路径出现在我的应用里」，而且正因为这两条路由默认就在，`python_free()` 这类判定在 `.run()` 下默认就为假 —— 一个诊断 API 反过来被应用的默认值拖累。
-- **2.0 要做什么**：默认不挂，`app.mount_openapi_docs()`（或 `--openapi` 之类显式开关）才挂。
-- **现在怎么规避**：调 `disable_openapi_docs()`。
+- **改法**：`Nova.auto_docs_enabled` 从 `True` 翻到 `False`，`run()` 不再无条件挂载；换来两道显式入口 —— `enable_openapi_docs()` 把挂载推迟到 `run()` 里绑定端口之前（文档快照因此覆盖**全部**路由，注册顺序影响不到结果），`mount_openapi_docs()` 就地挂载（快照只覆盖调用前注册的那些，`TestClient` 不跑 `run()`，所以测试用它）。`disable_openapi_docs()` 保留下来作开关的另一半：删掉它会让已经写了这句的应用编译不过，而留着它没有代价。
+- **为什么值得翻**：① **路由表属于应用** —— 默认挂两条，等于「不是我写的路径出现在我的应用里」；关得掉不等于默认值对，默认值错的时候每个新应用都得先知道有这个坑。② **代价是真的** —— 这两条是普通路由，而 `python_free()` 的判据只要存在一个普通 handler 就为真，于是每个 served 应用仅因为一个调试页面就默认回退成「可能碰 Python」（H3 反应器据此决定是否取 GIL，见 [docs/http3.md](../http3.md)）；把这条解开，[V2-10](#v2-10-默认路径零-python) 少一个默认来源。
+- **完成判据已达成**：默认应用不再出现这两条路由，而且这条结论是**走一遍 `run()` 的准备段**得出的 —— 新增 `_prepare_for_run()`（startup 钩子 → 开关 → handler）就是 `run()` 在绑定端口之前做的全部事情，测试驱动它而不是照着 `run()` 的正文重述一遍；开关默认关闭且两侧可翻；python 代价的方向在 `tests/test_python_free_lane.mojo` 末尾两个用例里两侧实测（默认 served 应用仍是纯的，显式开启后回到 Python-bound）。变异验证：把默认值翻回 `True`、`_prepare_for_run()` 无视开关、`enable_openapi_docs()` 改成空转 —— 三处分别让对应用例转红。
+- **迁移**：见 [迁移指南](../migration-guide.md)「`/docs` 与 `/openapi.json` 要显式开启」。
 
 ### V2-05 `Accept-Language` 的宽容回退
 
@@ -319,7 +320,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 清单不自动触发 MAJOR。倾向在下面两条满足任一条时才启动：
 
-1. **🟥 条目攒够可以说一次「你该怎么迁移」**（2026-09-20 更正：🟥 已经从 V2-01 一条攒到**三条** —— V2-01 错误形状、V2-13 A2A task 存储、V2-14 graphql resolver 契约。三条讲的是同一件事——「默认形状与返回值契约」，所以迁移说明第一次**写得完整**：三条能串成一篇「错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型」。但写得出不等于非写不可，**现在仍然没有外部压力**，所以 2.0 现在是「可以说也说得出」，不是「非说不可」—— 门槛摸到了，仍然没有启动理由，只是它注定要落到某次 MAJOR。发布侧的同步信号：`[Unreleased]` 里已经压着 5 条 Breaking，它们只能随 MAJOR 出门）；
+1. **🟥 条目攒够可以说一次「你该怎么迁移」**（2026-09-20 更正：🟥 已经从 V2-01 一条攒到**三条** —— V2-01 错误形状、V2-13 A2A task 存储、V2-14 graphql resolver 契约。三条讲的是同一件事——「默认形状与返回值契约」，所以迁移说明第一次**写得完整**：三条能串成一篇「错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型」。但写得出不等于非写不可，**现在仍然没有外部压力**，所以 2.0 现在是「可以说也说得出」，不是「非说不可」—— 门槛摸到了，仍然没有启动理由，只是它注定要落到某次 MAJOR。发布侧的同步信号：`[Unreleased]` 里已经压着 7 条 Breaking（09-22 的 V2-02 与 V2-04 各加一条），它们只能随 MAJOR 出门）；
 2. **出现真实的互操作压力**：下游应用（nova_starter / nova_oauth / nova-demo 或第三方）因为默认错误形状、404/405 之类「形状」问题而无法对齐外部约定。
 
 启动时的流程见 [docs/release.md](../release.md)；删的东西记进 [migration-guide.md](../migration-guide.md)。

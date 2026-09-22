@@ -29,8 +29,8 @@ app.run(host="0.0.0.0", port=8443,
 
   ```mojo
   var app = Nova()
-  app.disable_openapi_docs()          # run() 默认挂 /openapi.json + /docs（普通路由 ⇒ Python-bound）
   app.raw_get("/heavy", heavy)        # 纯 Mojo 契约
+  # 别调 app.enable_openapi_docs()：托管的 /docs + /openapi.json 是普通路由 ⇒ Python-bound
   app.run(..., http3=True)            # 这条路由在 H3 上不持 GIL
   ```
 

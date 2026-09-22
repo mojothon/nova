@@ -107,6 +107,34 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   带 `data` 的执行结果信封本次**没有**动 —— 它仍由 Python dict 序列化，上面的旧写法对口它依然有效。这一处
   不一致会随 V2-14 的本体（给 resolver 一个显式返回契约）一并消失。
 
+- **`/docs` 与 `/openapi.json` 要显式开启**（V2-04）：改之前，`Nova.run()` 会在启动前悄悄把这两条路由
+  挂上去 —— 应用里凭空多出两条没人注册过的路径。现在默认不挂：
+
+  | 你想要 | 改前 | 改后 |
+  | --- | --- | --- |
+  | 开（推荐，`run()` 内部才生成文档，快照覆盖全部路由） | 不用写 | `app.enable_openapi_docs()` |
+  | 开（立即挂载，快照只覆盖此前注册的路由；`TestClient` 不跑 `run()`，测试用这条） | 不用写 | `app.mount_openapi_docs()` |
+  | 关 | `app.disable_openapi_docs()` | 不用写（`disable_openapi_docs()` 仍可调用，只是默认已关） |
+
+  ```mojo
+  # 前
+  var app = Nova()
+  app.get("/tasks", list_tasks)
+  app.run("127.0.0.1", 8080)      # /docs 已经在那里了
+
+  # 后
+  var app = Nova()
+  app.get("/tasks", list_tasks)
+  app.enable_openapi_docs()       # 想要 /docs 就得说一句
+  app.run("127.0.0.1", 8080)
+  ```
+
+  两处值得知道的连带影响：① **测试里的写法没变** —— `TestClient.from_app(app)` 直接取 handler，从来不跑
+  `run()`，所以以前它就看不到那两条路由，现在也看不到：测试要用 docs，就显式 `mount_openapi_docs()`；② **这两条是普通路由**，挂上它们
+  `python_free()` 对整个应用转为假（HTTP/3 反应器据此决定是否取 GIL，见 [http3.md](http3.md)）——
+  以前这条代价由所有应用默认承担，现在只有说了要的应用承担。把 `/docs` 或 `/openapi.json` 当健康探针
+  /监控目标的部署，改成自己挂一个 handler（这样路径与状态码都是你定的），或者显式开启托管。
+
 - **路径存在而方法没注册：404 → 405 + `Allow`**（V2-02）：改之前，写错动词和写错路径在客户端看来是
   同一个 404 —— `POST /orders`（这条路只注册了 GET）和 `GET /nope` 拿到一模一样的响应。现在两者分开：
 

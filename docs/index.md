@@ -26,7 +26,7 @@ Nova 打破 Web 开发中"开发效率"与"运行性能"的二元对立。借助
 - **可观测性**：metrics / health（liveness+readiness）/ NDJSON 结构化日志 / W3C trace / OTLP 导出（零 SDK）
 - **安全套件**：JWT / bcrypt 风格哈希 / CSRF / 安全头 / 请求校验 / API 版本化
 - **AI Agent 栈**：MCP Server/Client、A2A、LLM 多厂商 Provider、Agent 编排 / HITL / SSE / 多智能体
-- **扩展能力**：GraphQL、WebSocket 房间、DI 容器、事件总线、OpenAPI 自动派生 + 开箱即用的 `/docs` Swagger UI
+- **扩展能力**：GraphQL、WebSocket 房间、DI 容器、事件总线、OpenAPI 自动派生 + 显式开启的 `/docs` Swagger UI
 - **进程内 TestClient**：无 TCP 开销的集成测试
 
 ## 架构概览
