@@ -189,18 +189,26 @@ struct ProblemConfig(Movable, Copyable):
 struct RateLimitConfig(Movable, Copyable):
     """Configuration for ``RateLimitMiddleware``.
 
-    ``cell_addr`` is the address of the atomic counter pair the limiter ticks.
+    ``cell_addr`` is the address of the atomic cells the limiter ticks.
     It is allocated at install time and deliberately leaked (see
     ``_alloc_cell`` in the middleware): middleware structs are copyable and
     every copy shares the address, so freeing any of them would free it for
     all. Carrying it here means two instances ticking two buckets can no
     longer disagree about which bucket is theirs.
+
+    ``per_client`` is the opt-in switch for one bucket per client
+    address instead of one bucket for everything.  Header-keyed buckets
+    are deliberately not on offer: middleware sees the headers
+    ``NovaRequest`` carries, and that is a fixed list (see
+    ``nova.core.request``), so a header nobody grabbed would silently
+    put every client in the same bucket.
     """
 
     var rate: Int
     var burst: Int
     var status_code: Int
     var message: String
+    var per_client: Bool
     var cell_addr: Int
 
     def __init__(out self):
@@ -208,6 +216,7 @@ struct RateLimitConfig(Movable, Copyable):
         self.burst = 20
         self.status_code = 429
         self.message = '{"error":"Too Many Requests"}'
+        self.per_client = False
         self.cell_addr = 0
 
     def __init__(
@@ -216,12 +225,14 @@ struct RateLimitConfig(Movable, Copyable):
         burst: Int,
         status_code: Int,
         message: String,
+        per_client: Bool,
         cell_addr: Int,
     ):
         self.rate = rate
         self.burst = burst
         self.status_code = status_code
         self.message = message
+        self.per_client = per_client
         self.cell_addr = cell_addr
 
 
