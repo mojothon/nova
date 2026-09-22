@@ -83,9 +83,13 @@ app.add_middleware(CompressionMiddleware())  # gzip
 ### 限流中间件
 
 ```mojo
-# burst 是每秒窗口内的上限（rate 目前不参与判定,见专页）
+# rate = 稳态放行速度（每秒补回的令牌）,burst = 可背靠背花掉的令牌数
 var rl = RateLimitMiddleware(rate=100, burst=20)
 app.add_middleware(rl.install())
+
+# 每个客户端一个桶（默认全进程共用一个）
+var per_ip = RateLimitMiddleware(rate=100, burst=20, per_client=True)
+app.add_middleware(per_ip.install())
 ```
 
 超限时返回 429 并带 `Retry-After: 1`。完整的语义、参数真相与多 worker 配额见 [限流专页](rate-limiting.md)。
