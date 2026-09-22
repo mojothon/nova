@@ -259,8 +259,8 @@ def test_execute_skill_handler() raises:
     var tid = agent.create_task()
     var result = agent.execute_skill(tid, "echo", params)
     _assert_equal_str(String(result), "ping", "handler result round-trips")
-    _assert_equal_str(agent.get_task_status(tid), "working",
-                      "a running skill keeps the task working")
+    _assert_equal_str(agent.get_task_status(tid), "completed",
+                      "a returning skill completes the task")
 
     var boom_tid = agent.create_task()
     agent.add_skill("boom", "Boom", Python.evaluate("lambda p, t: 1/0"))
@@ -281,6 +281,49 @@ def test_execute_skill_handler() raises:
     _assert_true(unknown, "an unregistered skill id is rejected")
 
     print("[OK] test_execute_skill_handler passed")
+
+
+def test_execute_skill_terminal_status() raises:
+    """A skill that returns leaves ``completed``; one that asks for more stands.
+
+    Only the agent-backed branch closed the task it was running; a plain
+    handler skipped that step, so the task sat in ``working`` with no way
+    for a client to tell a finished skill from a hung one.  A handler is
+    still allowed to pick its own status — ``input-required`` to ask for
+    another round-trip — and that choice is not overwritten.
+    """
+    var agent = A2AAgent("nova", "http://localhost/a2a")
+    agent.add_skill("echo", "Echo", Python.evaluate("lambda p, t: p.get('q', '')"))
+    # The handler receives the live task dict, which is how it moves the
+    # task somewhere other than completed.
+    agent.add_skill(
+        "ask",
+        "Ask",
+        Python.evaluate(
+            "lambda p, t: t.update({'status': 'input-required'}) or 'more input'"
+        ),
+    )
+
+    var params = Python.dict()
+    params[PythonObject("q")] = PythonObject("ping")
+
+    var done = agent.create_task()
+    _ = agent.execute_skill(done, "echo", params)
+    _assert_equal_str(agent.get_task_status(done), "completed",
+                      "a returning skill completes the task")
+    var hist = agent.get_task(done)[PythonObject("history")]
+    _assert_equal_str(
+        String(hist[len(hist) - 1][PythonObject("status")]),
+        "completed",
+        "completed is the last history entry",
+    )
+
+    var pending = agent.create_task()
+    _ = agent.execute_skill(pending, "ask", params)
+    _assert_equal_str(agent.get_task_status(pending), "input-required",
+                      "a handler asking for input is not completed")
+
+    print("[OK] test_execute_skill_terminal_status passed")
 
 
 def test_context_store() raises:
@@ -397,10 +440,11 @@ def main() raises:
     test_add_artifact()
     test_sse_events()
     test_execute_skill_handler()
+    test_execute_skill_terminal_status()
     test_context_store()
     test_persistence_reload()
     test_persistence_delete()
     test_persistence_clear()
     print()
     print("-" * 60)
-    print("ALL A2A TESTS PASSED (19/19)")
+    print("ALL A2A TESTS PASSED (20/20)")
