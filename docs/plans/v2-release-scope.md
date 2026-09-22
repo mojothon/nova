@@ -81,6 +81,6 @@ json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 
 2. `serves_python()` 默认 False；默认应用请求路径零帧 Python（`http/streaming`、`build_scope_dict` 清零）。
 3. 四条安全默认值翻转后，`tests/test_known_gaps.mojo`（103 段）**全红**——四条钉子就是验收器。
 4. 405 + `Allow`、docs 显式挂载、`rate` 参与判定的行为翻转各有对应测试翻新。
-5. sqlite 面按 09-22 盘点结算：结构性阻塞 2 处（连接以 PEP-249 `PythonObject` 在签名里流动 / 共享连接存在 `sys` 槽）与 Python 域 3 处（内嵌源码、用户脚本）各有归档结论。⚠️ 验收口径**不再**用「`import_module("sqlite3")` 在 `src/` 清零」——后三处里有两处连 `import sqlite3` 这个字面都不出现（写作 `json as j, sqlite3, datetime` 与 `import sqlite3, json` 的内嵌源码），grep 数不出来，拿它当判据会得到假绿。
+5. sqlite 面按 09-22 盘点结算：结构性阻塞 2 处（连接以 PEP-249 `PythonObject` 在签名里流动 / 共享连接存在 `sys` 槽）与 Python 域 3 处（内嵌源码、用户脚本）各有归档结论。⚠️ 验收口径**不再**用「`import_module("sqlite3")` 在 `src/` 清零」——Python 域三处里 `agent/http_pipeline.mojo` 那处连 `import sqlite3` 这个字面都不出现（它写作 `import concurrent.futures as cf, json as j, sqlite3, datetime`），而 `orm/pool.mojo` 走的是 `__import__('sqlite3')`、也不是 `import_module` 的形状；grep 数不到它们，拿它当判据会得到假绿。
 6. migration guide 覆盖全部形变条目。**当前进度：已入库的 5 条 Breaking 已全部登记**（ORM FFI 非破坏 / DI 的 `db` 通道 / 中间件配置键 / `req.di` 延迟物化 / A2A 与 graphql 的 wire 字节），V2-01/13/14 三条在落地时补。`[Unreleased]` 的 113 条全部归入 2.0.0。
 7. V2-17 / V2-18 延后决定回写 roadmap-v2.md，并在 README 已知缺口清单同步措辞。
