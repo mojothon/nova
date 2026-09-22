@@ -34,6 +34,7 @@
 # :meth:`GraphQLSchema.directive`) can gate any field or fragment
 # node at runtime through a Python handler.
 
+from std.ffi import external_call
 from std.python import Python, PythonObject
 
 from nova.graphql.parser import (
@@ -43,46 +44,60 @@ from nova.graphql.parser import (
 
 
 # ── Execution helpers (module-level) ─────────────────────────────────
+#
+# A query touches these on every field: each one used to compile a lambda
+# per call, 53 in this module.  Bound attributes (``d.get``, ``d.keys``,
+# ``builtins.list``) compile nothing, and the predicates below are single
+# C calls.
+#
+# The two ``isinstance`` checks are the only ones still paying for a
+# Python lookup: ``PyList_Check`` / ``PyDict_Check`` are macros with no
+# symbol to link against, so the type object comes from ``builtins`` and
+# the answer from ``PyObject_IsInstance`` — exact, subclasses included,
+# unlike a duck-typed probe (a str answers to the sequence protocol, and
+# resolvers are free to return one).
 
 
 def _py_is_list(obj: PythonObject) raises -> Bool:
     """True when *obj* is a Python list."""
-    var isl = Python.evaluate("lambda x: int(isinstance(x, list))")
-    return Int(py=Python.int(isl(obj))) != 0
+    var builtins = Python.import_module("builtins")
+    return external_call["PyObject_IsInstance", Int32](obj, builtins.list) > 0
 
 
 def _py_is_dict(obj: PythonObject) raises -> Bool:
     """True when *obj* is a Python dict."""
-    var isd = Python.evaluate("lambda x: int(isinstance(x, dict))")
-    return Int(py=Python.int(isd(obj))) != 0
+    var builtins = Python.import_module("builtins")
+    return external_call["PyObject_IsInstance", Int32](obj, builtins.dict) > 0
 
 
 def _py_keys(obj: PythonObject) raises -> PythonObject:
     """The keys of a Python dict, as a Python list."""
-    return Python.evaluate("lambda d: list(d.keys())")(obj)
+    return Python.import_module("builtins").list(obj.keys())
 
 
 def _py_contains(obj: PythonObject, key: String) raises -> Bool:
     """True when dict *obj* has key *key*."""
-    var has = Python.evaluate("lambda d, k: int(k in d)")
-    return Int(py=Python.int(has(obj, PythonObject(key)))) != 0
+    return external_call["PyDict_Contains", Int32](obj, PythonObject(key)) > 0
+
+
+def _py_contains_key(obj: PythonObject, key: PythonObject) raises -> Bool:
+    """True when dict *obj* has an arbitrary (non-String) key."""
+    return external_call["PyDict_Contains", Int32](obj, key) > 0
 
 
 def _py_get(obj: PythonObject, key: String, default: PythonObject) raises -> PythonObject:
     """``dict.get()`` over Python interop."""
-    var get = Python.evaluate("lambda d, k, dv: d.get(k, dv)")
-    return get(obj, PythonObject(key), default)
+    return obj.get(PythonObject(key), default)
 
 
 def _py_none() raises -> PythonObject:
     """A Python ``None`` object."""
-    return Python.evaluate("lambda: None")()
+    return PythonObject(None)
 
 
 def _is_py_none(obj: PythonObject) raises -> Bool:
     """True when *obj* is Python ``None``."""
-    var isn = Python.evaluate("lambda x: int(x is None)")
-    return Int(py=Python.int(isn(obj))) != 0
+    return external_call["Py_IsNone", Int32](obj) != 0
 
 
 def _index_fragments(doc: PythonObject) raises -> PythonObject:
@@ -97,8 +112,7 @@ def _index_fragments(doc: PythonObject) raises -> PythonObject:
 
 def _py_truthy(obj: PythonObject) raises -> Bool:
     """Python ``bool(obj)`` — ``None``/``False``/``0``/``""`` are falsey."""
-    var t = Python.evaluate("lambda x: int(bool(x))")
-    return Int(py=Python.int(t(obj))) != 0
+    return external_call["PyObject_IsTrue", Int32](obj) > 0
 
 
 def _resolve_variables(
@@ -134,8 +148,7 @@ def _resolve_variables(
 
 def _py_is_none(obj: PythonObject) raises -> Bool:
     """True when *obj* is Python ``None``."""
-    var is_n = Python.evaluate("lambda o: int(o is None)")
-    return Int(py=Python.int(is_n(obj))) != 0
+    return external_call["Py_IsNone", Int32](obj) != 0
 
 
 def _type_is_scalar(t: String) -> Bool:
@@ -165,7 +178,6 @@ def _directives_allow(
     """
     if not _py_is_dict(node) or not _py_contains(node, "directives"):
         return True
-    var has = Python.evaluate("lambda d, k: int(k in d)")
     var dirs = node["directives"]
     for i in range(len(dirs)):
         var d = dirs[i]
@@ -176,9 +188,7 @@ def _directives_allow(
         elif dname == "include":
             if not _py_truthy(_py_get(d["args"], "if", _py_none())):
                 return False
-        elif Int(py=Python.int(
-            has(custom, PythonObject(dname))
-        )) != 0:
+        elif _py_contains(custom, dname):
             var entry = custom[dname]
             var handler = entry["handler"]
             try:
@@ -529,11 +539,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         parent resolver (or the raw dict value from the parent data).
         They are applied when a nested selection requests the field.
         """
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var type_resolvers = get(self._resolvers, PythonObject(type_name))
-        if type_resolvers is None or Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(type_resolvers)
-        )) != 0:
+        var type_resolvers = self._resolvers.get(PythonObject(type_name))
+        if _py_is_none(type_resolvers):
             var new_dict = Python.dict()
             _ = new_dict.__setitem__(PythonObject(field_name), value=resolver)
             _ = self._resolvers.__setitem__(PythonObject(type_name), value=new_dict)
@@ -572,14 +579,11 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         deep type-level resolver errors surface elsewhere in the
         executor).
         """
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var type_loaders = get(self._batch_loaders, PythonObject(type_name))
+        var type_loaders = self._batch_loaders.get(PythonObject(type_name))
         var entry = Python.dict()
         _ = entry.__setitem__("key_field", value=PythonObject(key_field))
         _ = entry.__setitem__("loader", value=loader)
-        if type_loaders is None or Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(type_loaders)
-        )) != 0:
+        if _py_is_none(type_loaders):
             var new_dict = Python.dict()
             _ = new_dict.__setitem__(PythonObject(field_name), value=entry)
             _ = self._batch_loaders.__setitem__(PythonObject(type_name), value=new_dict)
@@ -681,10 +685,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         #    short-circuit execution with a null data, per the spec.
         # 3. apply @skip / @include / registered custom directives
         var variables = Python.dict()
-        var ctx_has_vars = Python.evaluate("lambda d: int('variables' in d)")(
-            context
-        )
-        if Int(py=Python.int(ctx_has_vars)) != 0:
+        if _py_contains(context, "variables"):
             variables = context["variables"]
         var root_type_name = "Query"
         if op_type == "mutation":
@@ -695,13 +696,13 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             root_type_name,
             fields_map,
             fragments,
-            Python.evaluate("lambda: set()")(),
+            Python.import_module("builtins").set(),
             errors,
         )
         if len(errors) > 0:
             var invalid = Python.dict()
             _ = invalid.__setitem__(
-                "data", value=Python.evaluate("lambda: None")()
+                "data", value=PythonObject(None)
             )
             _ = invalid.__setitem__("errors", value=errors)
             return invalid
@@ -710,7 +711,6 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         )
 
         var data = Python.dict()
-        var get = Python.evaluate("lambda d,k: d.get(k)")
         for i in range(len(selections)):
             var sel = selections[i]
             var field_name = String(sel["field"])
@@ -725,13 +725,11 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     PythonObject("__typename"), value=PythonObject(self.name)
                 )
                 continue
-            var field_def = get(fields_map, PythonObject(field_name))
-            if field_def is None or Int(py=Python.int(
-                Python.evaluate("lambda o: int(o is None)")(field_def)
-            )) != 0:
+            var field_def = fields_map.get(PythonObject(field_name))
+            if _py_is_none(field_def):
                 _ = errors.append(PythonObject("Unknown field: " + field_name))
                 continue
-            var raw_data = Python.evaluate("lambda: None")()
+            var raw_data = _py_none()
             try:
                 var resolver_fn = field_def["resolver"]
                 var args = sel["args"]
@@ -814,7 +812,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             _ = other.__setitem__("kind", value=PythonObject("not_subscription"))
             _ = other.__setitem__("type", value=op["type"])
             return other
-        var variables = Python.evaluate("lambda: {}")()
+        var variables = Python.dict()
         if _py_contains(context, "variables"):
             variables = context["variables"]
         var fields_map = self._subscription_fields
@@ -824,7 +822,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             "Subscription",
             fields_map,
             fragments,
-            Python.evaluate("lambda: set()")(),
+            Python.import_module("builtins").set(),
             errors,
         )
         if len(errors) > 0:
@@ -897,8 +895,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
     def _type_exists(mut self, tname: String) raises -> Bool:
         """True when *tname* is registered in the schema (any kind)."""
-        var has = Python.evaluate("lambda d, k: int(k in d)")
-        return Int(py=Python.int(has(self.types, PythonObject(tname)))) != 0
+        return _py_contains(self.types, tname)
 
 
     def _ctx_type_declares(mut self, ctx_type: String) raises -> Bool:
@@ -979,14 +976,20 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         mut self, node: PythonObject, items: PythonObject,
     ) raises -> PythonObject:
         """Merge *node*'s directives onto each expanded dict in *items*."""
-        var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
         var out = Python.list()
         for i in range(len(items)):
             var item = items[i]
             if _py_is_dict(item) and _py_contains(item, "directives") \
                 and _py_contains(node, "directives"):
+                # The spread's directives come first, then the item's own:
+                # ``list(a) + list(b)`` without the two Python calls.
+                var outer = node["directives"]
                 var own = item["directives"]
-                var merged = concat(node["directives"], own)
+                var merged = Python.list()
+                for k in range(len(outer)):
+                    _ = merged.append(outer[k])
+                for k in range(len(own)):
+                    _ = merged.append(own[k])
                 _ = item.__setitem__("directives", value=merged)
             _ = out.append(item)
         return out
@@ -1022,9 +1025,6 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
           use site — each distinct problem is reported once.
         """
         var out = Python.list()
-        var add = Python.evaluate("lambda s, n: s.add(n)")
-        var discard = Python.evaluate("lambda s, n: s.discard(n)")
-        var in_active = Python.evaluate("lambda s, n: int(n in s)")
         for i in range(len(selections)):
             var node = selections[i]
             if not _py_is_dict(node):
@@ -1035,9 +1035,9 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 self._validate_directives_node(
                     node, "FRAGMENT_SPREAD", errors
                 )
-                var reentered = Int(py=Python.int(
-                    in_active(active, PythonObject(spread_name))
-                )) != 0
+                var reentered = external_call["PySet_Contains", Int32](
+                    active, PythonObject(spread_name)
+                ) != 0
                 if reentered:
                     continue  # cyclic fragment guard
                 var frag = _py_get(fragments, spread_name, _py_none())
@@ -1054,7 +1054,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     continue
                 if frag_type != ctx_type:
                     continue  # type condition does not match here
-                _ = add(active, PythonObject(spread_name))
+                _ = active.add(PythonObject(spread_name))
                 var expanded = self._collect_group(
                     frag["selections"],
                     frag_type,
@@ -1063,7 +1063,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     active,
                     errors,
                 )
-                _ = discard(active, PythonObject(spread_name))
+                _ = active.discard(PythonObject(spread_name))
                 var merged = self._merge_node_directives(node, expanded)
                 for j in range(len(merged)):
                     _ = out.append(merged[j])
@@ -1145,14 +1145,11 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         mut self, parent_type: String, field_name: String,
     ) raises -> String:
         """Return the declared type name of *field_name* on *parent_type*."""
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var tdef = get(self.types, PythonObject(parent_type))
-        if tdef is None or Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(tdef)
-        )) != 0:
+        var tdef = self.types.get(PythonObject(parent_type))
+        if _py_is_none(tdef):
             return ""
-        var fields = Python.evaluate("lambda d: d.get('fields', None)")(tdef)
-        if fields is None:
+        var fields = tdef.get(PythonObject("fields"), PythonObject(None))
+        if _py_is_none(fields):
             return ""
         for i in range(len(fields)):
             var f = fields[i]
@@ -1181,37 +1178,28 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         the field absent for that parent.
         """
         var batch = Python.dict()
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var loader_map = get(self._batch_loaders, PythonObject(type_name))
-        if loader_map is None or Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(loader_map)
-        )) != 0:
+        var loader_map = self._batch_loaders.get(PythonObject(type_name))
+        if _py_is_none(loader_map):
             return batch
         for j in range(len(selection)):
             var node = selection[j]
             var fname = String(node["field"])
-            var entry = get(loader_map, PythonObject(fname))
-            if entry is None or Int(py=Python.int(
-                Python.evaluate("lambda o: int(o is None)")(entry)
-            )) != 0:
+            var entry = loader_map.get(PythonObject(fname))
+            if _py_is_none(entry):
                 continue
             var key_field = String(entry["key_field"])
             var loader = entry["loader"]
             var keys = Python.list()
-            var seen = Python.evaluate("lambda: set()")()
+            var seen = Python.import_module("builtins").set()
             for i in range(len(items)):
                 var item = items[i]
-                var present = get(item, PythonObject(fname))
-                if present is not None and Int(py=Python.int(
-                    Python.evaluate("lambda o: int(o is None)")(present)
-                )) == 0:
+                var present = item.get(PythonObject(fname))
+                if not _py_is_none(present):
                     continue  # parent already carries the field
-                var key = get(item, PythonObject(key_field))
-                if key is None or Int(py=Python.int(
-                    Python.evaluate("lambda o: int(o is None)")(key)
-                )) != 0:
+                var key = item.get(PythonObject(key_field))
+                if _py_is_none(key):
                     continue
-                if Int(py=Python.int(seen.__contains__(key))) == 0:
+                if external_call["PySet_Contains", Int32](seen, key) == 0:
                     _ = seen.add(key)
                     _ = keys.append(key)
             if len(keys) == 0:
@@ -1221,9 +1209,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 values = loader(keys, context)
             except:
                 continue  # whole-batch failure drops the field
-            if not (values is not None and Int(py=Python.int(
-                Python.evaluate("lambda o: int(isinstance(o, dict))")(values)
-            )) != 0):
+            if not _py_is_dict(values):
                 continue  # loader must return a dict; treat as no batch
             _ = batch.__setitem__(PythonObject(fname), value=values)
         return batch
@@ -1244,51 +1230,37 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         regular resolver / sub-selection pipeline runs.
         """
         var out = Python.dict()
-        var get = Python.evaluate("lambda d,k: d.get(k)")
-        var contains = Python.evaluate("lambda d, k: int(k in d)")
         for j in range(len(selection)):
             var node = selection[j]
             var fname = String(node["field"])
             var sub = node["selections"]
-            var val = get(item, PythonObject(fname))
-            if val is None or Int(py=Python.int(
-                Python.evaluate("lambda o: int(o is None)")(val)
-            )) != 0:
+            var val = item.get(PythonObject(fname))
+            if _py_is_none(val):
                 # Batch loader fallback: field absent from the parent
                 # value but resolved layer-wide in phase one.
-                var loader_map = get(self._batch_loaders, PythonObject(type_name))
-                if loader_map is not None and Int(py=Python.int(
-                    Python.evaluate("lambda o: int(o is None)")(loader_map)
-                )) == 0:
-                    var entry = get(loader_map, PythonObject(fname))
-                    if entry is not None and Int(py=Python.int(
-                        Python.evaluate("lambda o: int(o is None)")(entry)
-                    )) == 0:
+                var loader_map = self._batch_loaders.get(
+                    PythonObject(type_name)
+                )
+                if not _py_is_none(loader_map):
+                    var entry = loader_map.get(PythonObject(fname))
+                    if not _py_is_none(entry):
                         var key_field = String(entry["key_field"])
-                        var key = get(item, PythonObject(key_field))
-                        var layer_values = get(batch, PythonObject(fname))
-                        if key is not None and layer_values is not None and Int(
-                            py=Python.int(
-                                Python.evaluate("lambda o: int(o is None)")(key)
-                            )
-                        ) == 0 and Int(py=Python.int(contains(layer_values, key))) != 0:
-                            val = get(layer_values, key)
+                        var key = item.get(PythonObject(key_field))
+                        var layer_values = batch.get(PythonObject(fname))
+                        if not _py_is_none(key) and not _py_is_none(
+                            layer_values
+                        ) and _py_contains_key(layer_values, key):
+                            val = layer_values.get(key)
                         else:
                             continue
-                if val is None or Int(py=Python.int(
-                    Python.evaluate("lambda o: int(o is None)")(val)
-                )) != 0:
+                if _py_is_none(val):
                     continue
             # Apply a registered type-level resolver (args, source_value);
             # nested field arguments now reach the resolver.
-            var tr = get(self._resolvers, PythonObject(type_name))
-            if tr is not None and Int(py=Python.int(
-                Python.evaluate("lambda o: int(o is None)")(tr)
-            )) == 0:
-                var res_fn = get(tr, PythonObject(fname))
-                if res_fn is not None and Int(py=Python.int(
-                    Python.evaluate("lambda o: int(o is None)")(res_fn)
-                )) == 0:
+            var tr = self._resolvers.get(PythonObject(type_name))
+            if not _py_is_none(tr):
+                var res_fn = tr.get(PythonObject(fname))
+                if not _py_is_none(res_fn):
                     var node_args = _py_get(node, "args", Python.dict())
                     val = res_fn(node_args, val)
             if len(sub) > 0:
@@ -1312,15 +1284,12 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         object layer first runs :meth:`_resolve_layer_batch` so batch
         loaders execute exactly once per layer (two-phase execution).
         """
-        if data is None or Int(py=Python.int(
-            Python.evaluate("lambda o: int(o is None)")(data)
-        )) != 0:
+        if _py_is_none(data):
             return data
         if len(selection) == 0:
             return data
         var base = self._base_type_name(type_name)
-        var _is_list = Python.evaluate("lambda x: int(isinstance(x, list))")(data)
-        if Int(py=Python.int(_is_list)) != 0:
+        if _py_is_list(data):
             var batch = self._resolve_layer_batch(
                 data, selection, base, context
             )
@@ -1330,7 +1299,10 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     self._filter_item(data[i], selection, base, batch, context)
                 )
             return out
-        var single = Python.evaluate("lambda d: [d]")(data)
+        # The single-object path still runs the layer once — with the object
+        # wrapped as a one-item list — so batch loaders see the same shape.
+        var single = Python.list()
+        _ = single.append(data)
         var batch_single = self._resolve_layer_batch(
             single, selection, base, context
         )
@@ -1355,7 +1327,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             _ = _types.append(st)
 
         # Add registered types
-        var keys = Python.evaluate("lambda d: list(d.keys())")(self.types)
+        var keys = _py_keys(self.types)
         for i in range(len(keys)):
             _ = _types.append(self.types[keys[i]])
 
@@ -1395,7 +1367,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             sdl += "  mutation: Mutation\n"
         sdl += "}\n\n"
 
-        var keys = Python.evaluate("lambda d: list(d.keys())")(self.types)
+        var keys = _py_keys(self.types)
         for i in range(len(keys)):
             var t = self.types[keys[i]]
             var kind = String(t["kind"])
@@ -1425,7 +1397,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
         # Query type
         sdl += "type Query {\n"
-        var qkeys = Python.evaluate("lambda d: list(d.keys())")(self._query_fields)
+        var qkeys = _py_keys(self._query_fields)
         for i in range(len(qkeys)):
             var f = self._query_fields[qkeys[i]]
             var fname = String(f["name"])
@@ -1436,8 +1408,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         # Mutation type
         if has_mutation:
             sdl += "\n\ntype Mutation {\n"
-            var mkeys = Python.evaluate(
-                "lambda d: list(d.keys())")(self._mutation_fields)
+            var mkeys = _py_keys(self._mutation_fields)
             for i in range(len(mkeys)):
                 var f = self._mutation_fields[mkeys[i]]
                 var fname = String(f["name"])

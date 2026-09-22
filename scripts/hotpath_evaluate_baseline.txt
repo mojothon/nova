@@ -64,7 +64,7 @@ src/nova/graceful.mojo 0
 src/nova/graphql/http.mojo 9
 src/nova/graphql/__init__.mojo 0
 src/nova/graphql/parser.mojo 15
-src/nova/graphql/types.mojo 53
+src/nova/graphql/types.mojo 0
 src/nova/grpc/__init__.mojo 0
 src/nova/http/app_handler.mojo 0
 src/nova/http/auth.mojo 0
