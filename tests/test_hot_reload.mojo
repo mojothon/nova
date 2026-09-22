@@ -42,6 +42,19 @@ def test_snapshot_copy() raises:
 # ── Tests: DevServer ──────────────────────────────────────────────────
 
 
+def _make_watch_tmp() raises -> List[String]:
+    var d = List[String]()
+    d.append("/tmp/nova_hot_reload_probe")
+    return d^
+
+
+def _write_file(path: String, contents: String) raises:
+    var builtins = Python.import_module("builtins")
+    var f = builtins.open(PythonObject(path), PythonObject("w"))
+    _ = f.write(PythonObject(contents))
+    _ = f.close()
+
+
 def _make_cmd() raises -> List[String]:
     var cmd = List[String]()
     cmd.append("nova")
@@ -101,6 +114,43 @@ def test_devserver_build_snapshot() raises:
     assert_true(n > 0, "snapshot captures test files")
 
 
+def test_devserver_has_changes_detects_edit() raises:
+    """An edit after the snapshot must actually be seen.
+
+    ``_has_changes`` wraps its whole body in ``except: pass``, so a broken
+    snapshot value would switch change detection *off* silently — the
+    no-change test would stay green while hot reload quietly did nothing.
+    This pins the True side, and pins it through file *size* so it cannot
+    go flaky on filesystem timestamp granularity.
+    """
+    var watch = "/tmp/nova_hot_reload_probe"
+    var path = watch + "/watched.txt"
+    try:
+        Python.import_module("os").makedirs(PythonObject(watch))
+    except:
+        pass
+    _write_file(path, "aaa")
+
+    var dev = DevServer.from_cmd(_make_cmd(), _make_watch_tmp())
+    dev._build_snapshot()
+    assert_true(not dev._has_changes(), "stable right after snapshot")
+
+    # Longer contents => different size even if mtime lands on the same tick.
+    _write_file(path, "aaa and considerably more content")
+    assert_true(
+        dev._has_changes(), "edit after snapshot must be detected"
+    )
+
+    dev._build_snapshot()
+    assert_true(not dev._has_changes(), "rescan must clear the change")
+
+    try:
+        Python.import_module("os").remove(PythonObject(path))
+        Python.import_module("os").rmdir(PythonObject(watch))
+    except:
+        pass
+
+
 def test_devserver_has_changes_no_change() raises:
     var dev = DevServer.from_cmd(_make_cmd(), _make_watch_tests())
     dev._build_snapshot()
@@ -121,6 +171,7 @@ def main() raises:
     tests.append("test_devserver_cmd_to_py_list")
     tests.append("test_devserver_build_snapshot")
     tests.append("test_devserver_has_changes_no_change")
+    tests.append("test_devserver_has_changes_detects_edit")
 
     var passed = 0
     var failed = 0
@@ -145,6 +196,8 @@ def main() raises:
                 test_devserver_build_snapshot()
             if name == "test_devserver_has_changes_no_change":
                 test_devserver_has_changes_no_change()
+            if name == "test_devserver_has_changes_detects_edit":
+                test_devserver_has_changes_detects_edit()
             passed += 1
             var _out2 = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
             _ = _out2(PythonObject("  PASS: " + name + "\n"))
