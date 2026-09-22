@@ -25,7 +25,7 @@ app.run(host="0.0.0.0", port=8443,
 - 应用 handler 经 `ArcPointer[NovaAppHandler]` 与 TCP 监听共享（`SharedNovaHandler` 包装器，handler 本身 move-only 不可复制），两条传输共用同一路由 / 中间件 / 异常处理——写一份代码，HTTP/1.1 / HTTP/2 / HTTP/3 同时生效。
 - 停止标志为自有堆上 `Atomic[DType.uint8]` cell 而非 flare 私有字段；线程入口永不跨 pthread 边界 raise，停止后 join 并释放堆 cell。
 - **Python 线程状态（0.11.1 起，1.0.x 起条件化）**：H3 线程是裸 pthread，没有 Python 线程状态——在上面碰 CPython 是**段错误**。历史起点是构造 `NovaRequest` 时的首个 `Python.dict()`，崩在 CPython 3.14 的 `PyDict_New`（per-thread freelist 读未初始化的线程状态）。规避方式是请求处理期间 `PyGILState_Ensure`/`PyGILState_Release` 手动持 GIL。
-- **何时才持 GIL**：「这条管线会不会碰 Python」静态不可判定，所以默认答案是保守的：**可能碰就持**。请求处理前先问 `NovaAppHandler.python_free(method, url)`，只有 Nova 能证明纯 Mojo 的请求才跳过这次握手——即命中 [raw 路由](slow-endpoints.md#2-卸载车道raw-route) 的请求，以及**整个应用只有 raw 路由**（无中间件、无 hook、无静态挂载、无自定义异常处理器）时的一切请求。判定错了的代价是段错误而不是异常，所以任何怀疑都朝「持 GIL」这一侧倒：
+- **何时才持 GIL**：「这条管线会不会碰 Python」静态不可判定，所以默认答案是保守的：**可能碰就持**。请求处理前先问 `NovaAppHandler.python_free(method, url)`，只有 Nova 能证明纯 Mojo 的请求才跳过这次握手——即命中 [raw 路由](slow-endpoints.md#2-卸载车道raw-route) 的请求、**声明过 `python_free=True` 的普通路由**（且应用没装中间件 / hook / 静态挂载 / 自定义异常处理器），以及**整个应用都是纯的**（同上四类都没装、且没有未做承诺的普通路由）时的一切请求。判定错了的代价是段错误而不是异常，所以任何怀疑都朝「持 GIL」这一侧倒：
 
   ```mojo
   var app = Nova()

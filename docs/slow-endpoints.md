@@ -58,7 +58,7 @@ raw 路由**不走 Nova 管线**，代价是这些都拿不到：
 
 **原因不是设计洁癖，是硬约束**：worker pthread 没有 CPython 线程状态，在上面碰 Python 是**段错误而不是异常**——不是抛一个能捕获的错，而是进程没了。而「这条管线会不会碰 Python」对 Nova 来说是**静态不可判定的**：handler、中间件、hook、异常处理器都是随手写的闭包，它们可以在任何一行 `import` 任何东西。raw 车道把这个不可判定的性质换成**按路由的契约**：注册成 raw 就得守规矩，守规矩就一定安全。
 
-这条契约还能反过来用：**证明过一次「不碰 Python」，别处就能少付一次代价**。HTTP/3 的反应器同样是裸 pthread，它原先对**每个请求**都 `PyGILState_Ensure`（见 [docs/http3.md](http3.md)）；现在它先问一句 `NovaAppHandler.python_free(method, url)`——命中 raw 路由（或整个应用只有 raw 路由）的请求不再持 GIL。所以 raw 车道的意义不只是「跑离 reactor 那条线程」，它也把「这个请求要不要碰 Python」从不可判定变成了一句可以问的话。
+这条契约还能反过来用：**证明过一次「不碰 Python」，别处就能少付一次代价**。HTTP/3 的反应器同样是裸 pthread，它原先对**每个请求**都 `PyGILState_Ensure`（见 [docs/http3.md](http3.md)）；现在它先问一句 `NovaAppHandler.python_free(method, url)`——命中 raw 路由（或整个应用只有 raw 路由）的请求不再持 GIL；2.1 起，声明了 `python_free=True` 的普通路由也能拿到同一待遇（前提是应用没装中间件 / hook / 静态挂载 / 自定义异常处理器 —— 它们不管命中哪条路由都会跑）。所以 raw 车道的意义不只是「跑离 reactor 那条线程」，它也把「这个请求要不要碰 Python」从不可判定变成了一句可以问的话。
 
 > **安全提醒**：raw 路由**完全绕过中间件链**——包括鉴权、CSRF、CORS、安全响应头。不要把敏感端点注册成 raw 路由（除非它自己做校验）。
 

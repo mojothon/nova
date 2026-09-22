@@ -27,22 +27,22 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 |------|------|------|------------------------|
 | [V2-01](#v2-01-默认错误形状统一为-rfc-9457) | 默认错误形状统一为 RFC 9457 | ✅ 2026-09-22 落地 | 不挂中间件也满足 `problem+json`，且结果不再由安装顺序决定 |
 | [V2-02](#v2-02-未知方法打已存在路径回-405) | 未知方法打已存在路径回 405 | ✅ 2026-09-22 落地 | 方法不匹配 → `405` + 必带 `Allow`；两种未命中已分家（含 raw 车道、顺序规范化） |
-| [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | 🟧 2.0 候选 | 默认路径不再为 DI 建 dict |
+| [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | ✅ 2026-09-23 落地 | 延迟物化随 2.0（Breaking）；`req.scope` 成为文档第一选择随 2.1 |
 | [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | ✅ 2026-09-22 落地 | 默认不再出现这两条路由；`enable_openapi_docs()` 才挂，代价（Python-bound）写在明处 |
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
 | [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | ✅ 2026-09-22 落地 | 令牌桶：`rate` = 稳态放行速度，`burst` = 突发容量；per-client 做成显式开关 |
 | [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
 | [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
 | [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | ✅ 已收口（09-20） | `Upgrade: h2c` 此前记错（已通、已钉）；chunked 同日在上游 flare 修掉 |
-| [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | 🟧 2.0 目标 | `serves_python()` 默认 False |
+| [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | ✅ 2026-09-23 落地（设计：纯度靠声明，不靠推断） | 普通路由可声明 `python_free=True`；无中间件/钩子/静态/异常处理器时整应用 False |
 | [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | ✅ 2026-09-22 结算（零 pending） | 账本为空；三处记账已由 `pixi run gate-deprecation` 盯住 |
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
 | [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | ✅ 2026-09-22 落地 | task 存在 Mojo 结构里（`TaskTable`），`get_task()` 返回 `Task` 副本而非 dict |
 | [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | ✅ 2026-09-22 落地 | resolver 返回 JSON 文档的字符串（Python 对象仍可用），`data` 直接进 Value |
 | [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | 🟧 2.0 候选 | 四条默认翻转，缺口钉子变红 |
 | [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
-| [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟧 2.0 候选 | 未 ack 的任务可回收，崩溃不丢 |
-| [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 2.0 候选 | TLS 下并发客户端不互相阻塞 |
+| [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟧 延后（不在 2.0，随下一个 MAJOR） | 未 ack 的任务可回收，崩溃不丢 |
+| [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 延后（不在 2.0，随下一个 MAJOR） | TLS 下并发客户端不互相阻塞；或先测出并发上限 |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
 | [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | ✅ 已收口（1.x，09-20） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变（OTLP / MCP OAuth 刻意不接） |
@@ -101,12 +101,13 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-03 `req.di` 不再是默认物化的 Python dict
 
-🟧 **2.0 候选**（替代品已经就绪：`req.scope`）。
+✅ **2026-09-23 落地**（机制随 2.0，文档侧收尾随 2.1）。
 
-- **现状**：请求作用域状态存在 `NovaRequest.di`，一个 Python dict。读它要 GIL；在 raw pthread（HTTP/3 反应器、卸载 lane）上碰它是段错误而不是异常 —— 卸载 lane 今天的绕法是干脆不构造 `NovaRequest`。`src/nova/core/scope.mojo` 的同构 Mojo 版本 `req.scope` 已经落地，**并且是加法的**（见该文件末尾「This is additive」一节）。
-- **为什么是候选而不是必做**：把默认从 dict 换成 typed scope 会改变中间件 / handler 取值的写法（`req.di["x"]` → `req.scope.get[String]("x")`），属于破坏。
-- **2.0 要做什么**：让 `req.di` 从「默认建好」退化为「有人取值才建」，或直接要求显式 opt-in；`req.scope` 成为文档里的第一选择，`req.di` 只留给真正的 Python 对象（DI 容器交出的 sqlite3 连接之类）。
-- **完成判据**：默认应用（不装 DI、不用 session、不用 i18n）在请求路径上一次 Python 都不碰，且 `serves_python()` 不再因为 DI 而为真。与 [V2-10](#v2-10-默认路径零-python) 是一条线的两端。
+- **已落地（两半，分两个版本出）**：
+  - **机制（2.0，Breaking）**：`req.di` / `req.di_overrides` 从「`NovaRequest.__init__` 里无条件建成两个 Python dict」退化为**延迟物化** —— 初始化为 `None`，由 `req.di_ensure()` / `req.di_ensure_overrides()`（DI 中间件走 `req.di_install()`）在第一次真正取值时才建。不装 DI、不用 session / i18n 的应用，请求路径上零 Python 分配。这条随 2.0 出（属行为变更：把 `req.di` 当暂存字典用的 handler 会撞在 `None` 上）。
+  - **文档（2.1，非破坏）**：`req.scope` 成为文档里的**第一选择** —— `docs/di.md` 开头就是两个袋子的对照表（什么时候碰 Python、什么时候建、典型用途），`req.di` 只留给「值本身就是 Python 对象」的那半边（DI 容器交出的 `sqlite3.Connection` 之类）；`scope` 的 `objs` 槽被写明是逃生口而不是第二个默认选择。`src/nova/core/scope.mojo` 的「This is additive」一节补上「自 2.0 起这个偏好是写下来的，不是暗示的」。
+- **为什么拆成两半**：换默认容器（`req.di["x"]` → `req.scope.get_string("x")`）会改中间件 / handler 的写法，属破坏；但**让 dict 不再默认建**与**把 `scope` 写成首选**都不改任何调用点的编译结果 —— 前者是行为（谁付代价）、后者是文档。所以「候选」的那一半（换容器）**没有做，也不必做**：延迟物化已经把代价从「每个请求」降到「真正用 DI 的请求」，剩下的收益要靠改写法才能拿到，不值一个 MAJOR。
+- **完成判据核对**：默认应用（不装 DI、不用 session、不用 i18n）在请求路径上一次 Python 都不碰 —— 由延迟物化达成，钉在 `tests/test_python_free_lane.mojo`；`serves_python()` 不再因为 DI 而为真 —— 见 [V2-10](#v2-10-默认路径零-python)。
 
 ### V2-04 `/docs` 与 `/openapi.json` 改为显式挂载
 
@@ -169,13 +170,15 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
     - **钉子**：`tests/test_wire_protocol.mojo` 的 `case_a_chunked_request_body_is_decoded`（此前钉的是「不解码」，09-20 翻转）与上游 `../flare/tests/test_chunked_request.mojo`（25 条：解码正确性、内含 CRLF 的二进制 body、trailer、chunk-ext、严格/宽容两组组合、walker 的返回码契约，以及 4 条对着真 fork 服务的端到端 —— 分块分两次发、分块之后 keep-alive 上的下一个请求、畸形帧回 400、超限回 413）。**变异验证**：关掉解析层的判定 ⇒ 单测红；关掉连接层的帧判定 ⇒ 端到端那条红（分两次发的请求被当成零体 + 紧随 400）；nova 侧把期望改回空体 ⇒ 失败信息当场给出真实字节 `[hello]`。
 ### V2-10 默认路径零 Python
 
-🟧 **2.0 目标**（不是破坏，但需要 2.0 才结算得清）。
+✅ **2026-09-23 落地**（判据从「推断」改成「声明」—— 这是本条真正的设计决定）。
 
-- **现状**：`NovaRequest` 构造时那两次 `Python.dict()` 已经去掉（`req.di` / `req.di_overrides` 延迟物化），中间件读配置的那一半也改成配置随 handler 携带（`nova.middlewares.configs`，两条中间件链实测 `14.5k → 41k` QPS）。剩下每请求仍在碰 Python 的是 `http/streaming`、`build_scope_dict` 两处 —— `observability/metrics`
-已于 1.x 清掉（注册表搬进 Mojo 单元，地址挂在 `sys`、由中间件配置随身携带，请求路径零帧 Python，
-见 `tests/test_metrics_registry.mojo` 第 1 节）。
-- **为什么是目标**：清掉它们是性能优化，通常开发者看不出 API 变化 —— 但它和 [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) 是同一件事的两端：不把 `req.di` 降级，`build_scope_dict` 就永远得存在。所以放在 2.0 一起结算。
-- **完成判据**：默认应用的 `serves_python()` 为 False；要满性能仍走 raw 路由（唯一能证明「纯 Mojo」的通道，也因此能跑在卸载 worker 上、能让 HTTP/3 反应器跳过 `PyGILState_Ensure`，见 [docs/http3.md](../http3.md)）。
+- **先说清楚为什么它是个设计题而不是体力活**：剩下的两处（`http/streaming`、`build_scope_dict`）都不是「默认路径」上的 —— `build_scope_dict` 只有**装了 DI 的请求**才跑，`http/streaming` 的 Python `queue` / `threading` 只有**用了 SSE** 才碰。所以「默认路径零 Python」真正卡住的不是这两处，而是 `serves_python()` 这条**判据本身**：它只要看见一个普通 handler 就回答 True，于是一个只有一条 `GET /ping` 的应用也被判成「可能碰 Python」，H3 反应器为它白取一次 GIL。而这个判据没法靠"更聪明地推断"变准 —— handler 是随手写的闭包，编译器看不进去，**唯一知道它碰不碰 Python 的人是写它的人**。
+- **落地的设计**：**纯度靠声明，不靠推断**。`app.get/post/put/delete/patch/options/head/any(..., python_free=True)` 是作者的一句承诺 —— 这条路由（以及请求到它之前经过的那条路）不碰 CPython。判据随之改成两条：
+  - `serves_python()`（应用级）= **装了中间件 / before-after hook / 静态挂载 / 自定义异常处理器**，或**存在没做承诺的普通路由**。所以一个「普通路由全部声明纯」的应用现在是 `False` —— 改之前这不可能（除非整个应用只有 raw 路由）。
+  - `python_free(method, url)`（每请求）= raw 命中；或**该路由声明了纯、且应用没装上面那四类部件**（它们不管命中哪条路由都会跑，承诺管不到它们）。
+- **为什么那四类要让承诺作废**：中间件与 hook 是每请求都跑的任意闭包，承诺只覆盖了 handler，覆盖不到它们；静态挂载与异常处理器同理（后者只在出错时跑，但反应器是**处理之前**问的，答不出来就得保守）。
+- **没有做的两处（诚实边界）**：`build_scope_dict` 与 `http/streaming` 照旧 —— 前者是 DI 的代价（不装 DI 的应用一次都不跑），后者是 SSE 的代价（不用 SSE 就碰不到）。要清掉它们得先把 Python `queue` / `threading` 换成 Mojo 的等价物，而 Mojo 1.0 没有 `std.threading` / `std.sync`，那是要自己写锁的活，不是这条的收益所在。
+- **测试**：`tests/test_python_free_lane.mojo` 7 → 10 例（声明即纯 / 掺一条未声明的就把应用拉回 Python-bound 而声明过的那条仍然纯 / 挂一个 hook 则承诺作废）。**变异**（`add_route` 无视 `python_free`）精准转红。
 
 ### V2-11 删除 1.x 累积的 deprecated 面
 
@@ -281,7 +284,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-17 任务队列没有 ack
 
-🟧 **2.0 候选**（可靠队列要改 `consume` 的默认语义）。
+🟧 **延后**（不在 2.0 —— 可靠队列要改 `consume` 的默认语义，属 MAJOR；随下一个 MAJOR 结算）。
 
 - **现状**：`TaskBroker.consume` 是 `BRPOP`（`src/nova/tasks/broker.mojo`）—— 消息弹出即离开队列，没有处理列表、没有可见性超时、也没有回收路径，handler 还没跑完 `pending()` 已经是 0。于是 worker 崩溃 / 被 SIGKILL / handler 抛错时，这条任务**永久消失**：队列、DLQ 和之后的每次 `consume` 都坚持它从不存在。`max_attempts` 也就无从谈起 —— 重试的前提是消息还在。
 - **已经做好的部分**：入队、DLQ、`pending()` 计数都在（DLQ 只接「重试次数用尽」这类**主动**判定，接不住「进程没了」）。
@@ -293,7 +296,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-18 TLS 服务器是单线程串行 accept
 
-🟧 **2.0 候选**（并发模型是可见行为）。
+🟧 **延后**（不在 2.0 —— 并发 accept 要动的是进程模型，与「`--workers` 的 TLS 形态」同一件事；随下一个 MAJOR 结算）。
 
 - **现状**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True`：accept → 等首字节 → 握手 → 处理 → 下一个。**一个连接在被处理的期间，其他连接不会被 accept。** 已经装了握手前的 `poll` 等待，所以「完成 TCP 握手后一个字节都不发」的客户端不再拖住整条循环（实测 9.8s → 4.7s），但并发 accept 没做。
 - **为什么并发 accept 没做**：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以不能靠「开几个线程一起 accept」解决，得走进程模型 —— 那和「`--workers` 的 TLS 形态」是同一件事。

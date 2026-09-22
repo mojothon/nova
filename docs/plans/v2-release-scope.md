@@ -22,8 +22,8 @@
 | V2-01 | 默认错误形状 → RFC 9457 | ✅ 2026-09-22 落地 | 已做 | 生产端各自产出 problem+json，形状与安装顺序无关；`Nova.use_legacy_error_bodies()` 是回退 |
 | V2-13 | A2A task 存储脱 dict | ✅ 2026-09-22 落地 | 已做 | task 收成 Mojo struct（`TaskTable` 堆单元），`get_task()` 返回 `Task` **副本**；mount 交出单元地址，共享语义不变 |
 | V2-14 | graphql resolver 返回值契约 | ✅ 2026-09-22 落地 | 已做 | resolver 返回 JSON 文档的字符串（Python 对象仍可用）；errors 元素统一成 `{"message": ...}`；带 `data` 的路径已无跨界往返 |
-| V2-03 | `req.di` 不再默认物化 | 🟧 候选 | **进 2.0** | 与 V2-10 是同一件事的两端，分开结算会做两遍 |
-| V2-10 | 默认路径零 Python | 🟧 目标 | **进 2.0** | 判据 `serves_python()` 默认 False；剩余两处：`http/streaming`、`build_scope_dict` |
+| V2-03 | `req.di` 不再默认物化 | ✅ 2026-09-23 落地 | 已做（分两半） | 延迟物化随 2.0（Breaking）；`req.scope` 成为文档第一选择随 2.1 |
+| V2-10 | 默认路径零 Python | ✅ 2026-09-23 落地 | 已做（设计：纯度靠声明） | 普通路由可声明 `python_free=True`；`serves_python()` 不再是「有普通 handler 就真」。`build_scope_dict` / `http/streaming` 是 DI / SSE 的代价，不在默认路径 |
 | V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | 🟧 候选 | **进 2.0** | 四条翻转钉子已备（103 段 `test_known_gaps.mojo`，任一变红即该缺口已修）；MAJOR 是唯一合法时点，错过再等一版 |
 | V2-02 | 未知方法回 405 | ✅ 2026-09-22 落地 | 已做 | 行为翻转 + `Allow` 头；今日 404 的钉子已随之翻转，`Allow` 含 raw 车道、顺序规范化、洋葱路径走管道收尾 |
 | V2-04 | docs/openapi 显式挂载 | ✅ 2026-09-22 落地 | 已做 | `auto_docs_enabled` 默认 False，`enable_openapi_docs()`（延迟到 `run()`）/ `mount_openapi_docs()`（就地）两道入口；代价（挂两条普通路由 ⇒ `python_free()` 转假）写在明处 |

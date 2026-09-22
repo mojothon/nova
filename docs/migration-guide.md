@@ -34,7 +34,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ## 三、已知变更(按版本)
 
-### 待发布（Unreleased）
+### 2.0.0（2026-09-22）
 
 - **ORM 的 SQLite 默认驱动改为 FFI，`Engine` 泛型化（非破坏性）**：`Engine` /
   `Session` / `Query[T]` / `MigrationManager` 现在都带驱动参数 `D: DatabaseDriver`，
