@@ -67,7 +67,7 @@ pixi run mojo run -I src src/main.mojo --workers 4
 
 | 状态 | 默认作用域 | `--workers N` 下的语义 | 怎么办 |
 |------|-----------|----------------------|--------|
-| 限流（`RateLimitMiddleware`） | **每进程一份**（堆上的原子计数单元） | 实际配额 ≈ `N × burst`，且请求路径只读 `burst`（`rate` 不参与判定） | 要全局配额就交给 Redis，或把需要限流的路径固定在单进程；详见 [限流](rate-limiting.md) |
+| 限流（`RateLimitMiddleware`） | **每进程一份**（堆上的原子令牌槽） | 稳态配额 ≈ `N × rate`，突发 ≈ `N × burst` | 要全局配额就交给 Redis，或把需要限流的路径固定在单进程；详见 [限流](rate-limiting.md) |
 | 会话（`nova.session`） | 取决于 `backend` | Redis 后端全局一致；**内存后端每进程一份**（换 worker 就掉登录态） | 多 worker 配 Redis 后端 |
 | 缓存（`nova.cache`） | 取决于 `backend` | Redis 后端全局一致；`memory` 后端每进程一份（命中率随 worker 数下降），且**条目不过期、`max_entries` 不生效** | 配 Redis 后端；详见 [响应缓存](cache.md)「边界」 |
 | 任务队列（`TaskBroker`） | Redis（`LPUSH`/`BRPOP`） | 跨进程 / 跨主机消费 | — |

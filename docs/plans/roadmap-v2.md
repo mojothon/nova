@@ -30,7 +30,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | 🟧 2.0 候选 | 默认路径不再为 DI 建 dict |
 | [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | ✅ 2026-09-22 落地 | 默认不再出现这两条路由；`enable_openapi_docs()` 才挂，代价（Python-bound）写在明处 |
 | [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
-| [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | 🟧 2.0 候选（09-20 判定） | 2.0 让 `rate` 参与判定；README 第 9 条措辞同步 |
+| [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | ✅ 2026-09-22 落地 | 令牌桶：`rate` = 稳态放行速度，`burst` = 突发容量；per-client 做成显式开关 |
 | [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
 | [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
 | [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | ✅ 已收口（09-20） | `Upgrade: h2c` 此前记错（已通、已钉）；chunked 同日在上游 flare 修掉 |
@@ -106,13 +106,14 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-06 限流的 `rate` 与 per-client 桶
 
-🟧 **2.0 候选**（2026-09-20 判定）—— 挂 🟦 是因为它一边够得上规则 1、一边够得上规则 3；判定如下。
+✅ **已落地（2026-09-22）** —— 行为变更（两个方向都会变），随下一个 MAJOR 出，CHANGELOG 与迁移指南已登记。
 
-- **现状**：请求路径只读 `burst`（每窗口上限），窗口固定 1 秒；`RateLimitConfig.rate` 存着但没有人在判定里读它 —— **调它不改变行为**；没有 per-client 分桶（`key_extractor` 只出现在 docstring 里）；多 worker 时每进程一份配额。见 [docs/rate-limiting.md](../rate-limiting.md) 与 README 已知缺口第 9 条。
-- **规则 3 不成立**：规则 3 的前提是「文档承诺了而实现没做到」。`docs/rate-limiting.md` 用一个 `!!! warning` 块明写「`rate` 目前不参与判定」，并说清 `burst` 才是每秒上限 —— 文档不但没承诺，还警告了。所以它不是缺陷，是**已被如实描述的实现缺口**。
-- **规则 1 成立**：补上 `rate` 只会让**更多**请求被拒（真正的速率限制比「每秒窗口计数」更严），依赖当前放行量的客户端会开始收到 429。这是行为变更，不是新功能 ⇒ 只能随 2.0。per-client 分桶同侧：今天全进程一个桶，按 client 分开之后每个 client 各自有上限，同样是被拒变多。
-- **2.0 要做什么**：`rate` 真正参与判定（窗口长度不再固定为 1 秒）；per-client 分桶做成显式开关，默认仍是全进程一桶。多 worker 每进程一份配额那条是进程模型的后果，出路在 [docs/worker.md](../worker.md)，与 2.0 无关。
-- **完成判据**：调小 `rate`，稳态放行量跟着变小（今天调它什么都不变）；README 已知缺口第 9 条的措辞从「`rate` 不参与判定」变成行为表的一部分。
+- **改法**：请求路径从「1 秒窗口计数器」换成真正的令牌桶。令牌按纳秒记账（一个令牌 = `TOKEN_ONE`），每次请求先按「距上次记账 × `rate`」补桶、补到 `burst` 为止，再用一次 compare-exchange 花掉一个 —— 花不掉才回 429。**稳态放行速度 = `rate`，背靠背能过多少 = `burst`**：两个参数从此各管一件事，不再是「`burst` 才是每秒上限」。
+- **规则 1 当时判对了方向，判错了大小**：补上 `rate` 让 `rate=100, burst=20` 的稳态从约 20/s 升到 100/s（突发仍是 20），而把 `rate` 调小的部署会更早收到 429 —— 两个方向都是行为变更，同样只能随 2.0 出。
+- **per-client 分桶做成了显式开关**：`RateLimitMiddleware(per_client=True)`，默认仍是全进程一桶（旧行为）。key 取 `client_ip()`，所以在反代后面必须先 `set_trusted_proxies(...)`；桶放在固定 64 槽的表里（线性探测，无锁、不扩容），同时活跃的不同客户端超过槽位会有人被挤掉 —— 固定表的后果，不是 bug，精确按 API key / 租户的限流仍然要放 Redis。**没有做按请求头分桶**：中间件只看得见 `NovaRequest` 携带的那份头部白名单（`src/nova/core/request.mojo`），一个没被抓进来的头部会让所有客户端落进同一个桶，同时看起来是「配好了」——宁可不提供，也不提供一个会骗人的开关。
+- **完成判据已达成**：调小 `rate`，稳态放行量跟着变小 —— `tests/test_middlewares.mojo` 的 `test_ratelimit_rate_sets_the_refill_speed` 直接驱动 `_take_token` 并**手工给时钟**（同一秒间隔下 rate=1 只给回一个令牌、rate=10 给回整桶），不靠 `sleep` 也不靠运气；per-client 的两侧（默认共用一个桶 / 打开后各自一桶）用 `X-Forwarded-For` + `set_trusted_proxies` 实测。变异验证：让 `rate` 重新不参与乘法、忽略 `per_client` 开关、无视开关一律分桶 —— 三处分别让对应用例转红。README 已知缺口第 9 条与 [docs/rate-limiting.md](../rate-limiting.md) 已按新行为改写。
+- **顺带**：`Retry-After: 1` 现在是有依据的 —— 请求只在桶里不足一个令牌时被拒，而 `rate >= 1` 时一秒必然补回一个，所以「等 1 秒再来」永远够用。多 worker 每进程一份配额那条是进程模型的后果，出路在 [docs/worker.md](../worker.md)，与本条无关。
+- **迁移**：见 [迁移指南](../migration-guide.md)「限流的 `rate` 开始参与判定」。
 
 ### V2-07 内存缓存不过期、不淘汰
 
@@ -320,7 +321,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 清单不自动触发 MAJOR。倾向在下面两条满足任一条时才启动：
 
-1. **🟥 条目攒够可以说一次「你该怎么迁移」**（2026-09-20 更正：🟥 已经从 V2-01 一条攒到**三条** —— V2-01 错误形状、V2-13 A2A task 存储、V2-14 graphql resolver 契约。三条讲的是同一件事——「默认形状与返回值契约」，所以迁移说明第一次**写得完整**：三条能串成一篇「错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型」。但写得出不等于非写不可，**现在仍然没有外部压力**，所以 2.0 现在是「可以说也说得出」，不是「非说不可」—— 门槛摸到了，仍然没有启动理由，只是它注定要落到某次 MAJOR。发布侧的同步信号：`[Unreleased]` 里已经压着 7 条 Breaking（09-22 的 V2-02 与 V2-04 各加一条），它们只能随 MAJOR 出门）；
+1. **🟥 条目攒够可以说一次「你该怎么迁移」**（2026-09-20 更正：🟥 已经从 V2-01 一条攒到**三条** —— V2-01 错误形状、V2-13 A2A task 存储、V2-14 graphql resolver 契约。三条讲的是同一件事——「默认形状与返回值契约」，所以迁移说明第一次**写得完整**：三条能串成一篇「错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型」。但写得出不等于非写不可，**现在仍然没有外部压力**，所以 2.0 现在是「可以说也说得出」，不是「非说不可」—— 门槛摸到了，仍然没有启动理由，只是它注定要落到某次 MAJOR。发布侧的同步信号：`[Unreleased]` 里已经压着 8 条 Breaking（09-22 的 V2-02 / V2-04 / V2-06 各加一条），它们只能随 MAJOR 出门）；
 2. **出现真实的互操作压力**：下游应用（nova_starter / nova_oauth / nova-demo 或第三方）因为默认错误形状、404/405 之类「形状」问题而无法对齐外部约定。
 
 启动时的流程见 [docs/release.md](../release.md)；删的东西记进 [migration-guide.md](../migration-guide.md)。

@@ -8,10 +8,10 @@
 
 开启口径（历史约定）：`[Unreleased]` 攒够能讲一次迁移、或下游出现真实互操作压力。当前状态：
 
-- `[Unreleased]` 已积 **116 条**（09-22 复核，原记 66 条已过期）：Fixed 24 / Tests 13 / Added 41 / Changed 24 / Performance 7 / **Breaking 7** —— 其中 Breaking 由 09-22 当天的两条行为翻转（V2-02 的 405 + `Allow`、V2-04 的 docs 显式挂载）补进来，7 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
+- `[Unreleased]` 已积 **117 条**（09-22 复核，原记 66 条已过期）：Fixed 24 / Tests 13 / Added 41 / Changed 24 / Performance 7 / **Breaking 8** —— 其中 Breaking 由 09-22 当天的三条行为翻转（V2-02 的 405 + `Allow`、V2-04 的 docs 显式挂载、V2-06 的 `rate` 参与判定）补进来，8 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
 - 下游互操作压力：暂无外部用户报告；但 flare 0.2.1 的经验（conda 依赖约束不到 build ⇒ 修复必须抬版本才能被钉住）说明依赖面已经开始需要版本语义。
 - 迁移叙事：三条 🟥 必做（V2-01/13/14）恰好都是「API 形状变化」，可以合并讲成一次「错误形状 + A2A task + graphql resolver」的迁移。
-- **十条候选项的落地进度（09-22 第二次复核）：3.5 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）、**V2-02 与 V2-04 同日双双落地**（未知方法回 405 + `Allow`；docs 与 openapi 改为显式挂载，两条都由全生命周期实测钉住）；三条 🟥（V2-01/13/14）**一条未动**，其余 🟧 顺手项仍在原状（`rate` 仍不参与判定、四条安全默认值仍钉在 `tests/test_known_gaps.mojo` 里）。
+- **十条候选项的落地进度（09-22 第三次复核）：4.5 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）、**V2-02 / V2-04 / V2-06 同日落地**（未知方法回 405 + `Allow`；docs 与 openapi 改为显式挂载；限流的 `rate` 真正参与判定 —— 三条都由全生命周期实测钉住）；三条 🟥（V2-01/13/14）**一条未动**，其余 🟧 顺手项仍在原状（四条安全默认值仍钉在 `tests/test_known_gaps.mojo` 里）。
 
 **结论：触发条件成立、这版非发不可；但「够格发」说的是触发条件，不是现在就能切版本——范围先收口、十条逐一落地后才切。**
 
@@ -27,7 +27,7 @@
 | V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | 🟧 候选 | **进 2.0** | 四条翻转钉子已备（103 段 `test_known_gaps.mojo`，任一变红即该缺口已修）；MAJOR 是唯一合法时点，错过再等一版 |
 | V2-02 | 未知方法回 405 | ✅ 2026-09-22 落地 | 已做 | 行为翻转 + `Allow` 头；今日 404 的钉子已随之翻转，`Allow` 含 raw 车道、顺序规范化、洋葱路径走管道收尾 |
 | V2-04 | docs/openapi 显式挂载 | ✅ 2026-09-22 落地 | 已做 | `auto_docs_enabled` 默认 False，`enable_openapi_docs()`（延迟到 `run()`）/ `mount_openapi_docs()`（就地）两道入口；代价（挂两条普通路由 ⇒ `python_free()` 转假）写在明处 |
-| V2-06 | 限流 `rate` 参与判定 + per-client 桶 | 🟧 候选 | **进 2.0（顺手）** | 判定已写清（09-20）；per-client 默认仍全进程一桶，只是让 `rate` 不再是死配置 |
+| V2-06 | 限流 `rate` 参与判定 + per-client 桶 | ✅ 2026-09-22 落地 | 已做 | 令牌桶：`rate` = 稳态放行速度，`burst` = 突发容量；per-client 分桶做成显式开关，默认仍是一桶 |
 | V2-11 | 删除 deprecated 面 | ✅ 2026-09-22 结算 | 已做 | 1.x 至今零 deprecated 项；jinja2 通道经复核**不是** legacy（见 roadmap 该节），不删。结算的产出是账本 + `pixi run gate-deprecation` |
 | V2-17 | 任务队列 ack | 🟧 候选 | **延后 2.x** | 是功能缺口不是形状变化，放 2.1 不违约；与「BRPOP 丢任务」钉子同侧 |
 | V2-18 | TLS 并发 accept | 🟧 候选 | **延后 2.x** | 同上，性能项；`serve_tls` 单线程串行是当前文档如实描述的边界 |
@@ -80,7 +80,7 @@ json 替换的实测依据（09-14，n=3000）：错误信封 Python dict+dumps 
 1. 三条 🟥：不挂中间件也满足 `problem+json`；A2A task 在 Mojo 结构里、`get_task()` 不再是 dict；resolver 返回类型写进签名与文档。
 2. `serves_python()` 默认 False；默认应用请求路径零帧 Python（`http/streaming`、`build_scope_dict` 清零）。
 3. 四条安全默认值翻转后，`tests/test_known_gaps.mojo`（103 段）**全红**——四条钉子就是验收器。
-4. 405 + `Allow`（已翻）、docs 显式挂载（已翻）、`rate` 参与判定（待翻）三处行为翻转各有对应测试翻新 —— 前两条的钉子已在 `tests/test_router.mojo` / `test_exception.mojo` / `test_openapi_docs.mojo` / `test_python_free_lane.mojo` 里。`rate` 那条待 V2-06 落地时补。
+4. 三处行为翻转（405 + `Allow`、docs 显式挂载、`rate` 参与判定）**09-22 当天全部翻完并各有对应测试翻新** —— 钉子在 `tests/test_router.mojo` / `test_exception.mojo` / `test_openapi_docs.mojo` / `test_python_free_lane.mojo` / `test_middlewares.mojo` 里。
 5. sqlite 面按 09-22 盘点结算：结构性阻塞 2 处（连接以 PEP-249 `PythonObject` 在签名里流动 / 共享连接存在 `sys` 槽）与 Python 域 3 处（内嵌源码、用户脚本）各有归档结论。⚠️ 验收口径**不再**用「`import_module("sqlite3")` 在 `src/` 清零」——Python 域三处里 `agent/http_pipeline.mojo` 那处连 `import sqlite3` 这个字面都不出现（它写作 `import concurrent.futures as cf, json as j, sqlite3, datetime`），而 `orm/pool.mojo` 走的是 `__import__('sqlite3')`、也不是 `import_module` 的形状；grep 数不到它们，拿它当判据会得到假绿。
-6. migration guide 覆盖全部形变条目。**当前进度：已入库的 7 条 Breaking 已全部登记**（DI 的 `db` 通道 / 中间件配置键 / `req.di` 延迟物化 / A2A 的 wire 字节 / graphql 的 wire 字节 / **09-22 新增的 V2-02 与 V2-04 两条**；ORM 的 SQLite FFI 那条写在同一段但是非破坏性），V2-01/13/14 三条在落地时补。`[Unreleased]` 的 116 条全部归入 2.0.0。
+6. migration guide 覆盖全部形变条目。**当前进度：已入库的 8 条 Breaking 已全部登记**（DI 的 `db` 通道 / 中间件配置键 / `req.di` 延迟物化 / A2A 的 wire 字节 / graphql 的 wire 字节 / **09-22 新增的 V2-02 / V2-04 / V2-06 三条**；ORM 的 SQLite FFI 那条写在同一段但是非破坏性），V2-01/13/14 三条在落地时补。`[Unreleased]` 的 117 条全部归入 2.0.0。
 7. V2-17 / V2-18 延后决定回写 roadmap-v2.md，并在 README 已知缺口清单同步措辞。
