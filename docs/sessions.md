@@ -106,13 +106,13 @@ def elevate(req: NovaRequest) raises -> Response:
 | `cookie_name` | `"sid"` | Cookie 名 |
 | `secret` | 必填 | 签名密钥(>=32 字符随机值) |
 | `max_age` | `604800`(7 天) | 会话 TTL,秒 |
-| `secure` | `false` | 仅 HTTPS 下发 Cookie |
+| `secure` | `true` | 仅 HTTPS 下发 Cookie |
 | `http_only` | `true` | 禁止 JS 读取(`HttpOnly`) |
 | `same_site` | `"Lax"` | SameSite 策略 |
 | `backend` | `"memory"` | `"memory"` 或 `"redis"` |
 | `redis` | `"127.0.0.1:6379"` | Redis 地址(`host:port`) |
 
-生产环境请将 `secure=true` 与 `SameSite=Strict/Lax` 组合使用。
+`secure` 自 2.0 起默认 `true`（V2-15 的安全默认值翻转）：**代价写在前面** —— 纯 HTTP 的开发环境收不到会话 Cookie（浏览器不回传，`localhost` 上表现为「登录不上」），本地开发请 `mount_session(app, secret=..., secure=False)`。生产请保留默认，并与 `SameSite=Strict/Lax` 组合使用。
 
 ## 后端选型
 

@@ -34,6 +34,24 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ## 三、已知变更(按版本)
 
+### 3.0.0（2026-09-23）
+
+- **四条安全默认值翻转（V2-15）**：会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的
+  `nbf` —— 四条过去「能开但默认不开」，现在默认都开。四条退出开关都在原地，角色从「开启」变成「关闭」：
+
+  | 你想要 | 改前（默认） | 改后（默认） | 退回旧行为 |
+  | --- | --- | --- | --- |
+  | 会话 cookie 不带 `Secure`（纯 HTTP 的本地开发） | 默认不带 | 带 | `mount_session(..., secure=False)` |
+  | 不下发 CSP | 默认不下发 | `production()` 下发 `DEFAULT_CSP` | `SecurityHeadersConfig.production(csp="")` |
+  | 跳过常量时间比较 | `==` | 常量时间 | `CsrfConfig` 的 `constant_time = False` |
+  | 接受「还没生效」的 token | 接受 | 拒绝（`nbf` 生效） | `jwt_verify(secret, token, verify_nbf=False)` |
+
+  三处要知道的边界：① **只有 `production()` 预设带默认 CSP** —— `SecurityHeadersConfig()` 与 `permissive()`
+  仍然空着，所以没用这个预设的应用看不到变化；② 默认 CSP 是
+  `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`，**内联脚本与 CDN 资源会被挡掉**，
+  要放松就传自己的 `csp`（传什么都行，包括只保留 `object-src 'none'`）；③ CSRF 那一条改的只是比较的**耗时** ——
+  两种写法对每个输入给出同样的答案，不是「某些 token 从有效变无效」。
+
 ### 2.0.0（2026-09-22）
 
 - **ORM 的 SQLite 默认驱动改为 FFI，`Engine` 泛型化（非破坏性）**：`Engine` /

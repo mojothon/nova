@@ -8,10 +8,10 @@
 
 开启口径（历史约定）：`[Unreleased]` 攒够能讲一次迁移、或下游出现真实互操作压力。当前状态：
 
-- `[Unreleased]` 已积 **120 条**（09-22 当天再复核，原记 117 条已过期）：Fixed 24 / Tests 13 / Added 44 / Changed 24 / Performance 7 / **Breaking 11** —— 其中 Breaking 由 09-22 当天的六条补进来：三条行为翻转（V2-02 的 405 + `Allow`、V2-04 的 docs 显式挂载、V2-06 的 `rate` 参与判定）与三条 🟥 必做（V2-01 的错误形状、V2-13 的 A2A task、V2-14 的 graphql resolver 契约，均于当日落地）。11 条卡着整批无法从 1.x 出，**2.0 已是这批变更的唯一出口**。
+- `[Unreleased]` 于 09-22 结算为 **123 条**（Fixed 24 / Tests 13 / Added 44 / Changed 24 / Performance 7 / **Breaking 11**）：11 条 Breaking = 三条行为翻转（V2-02 的 405 + `Allow`、V2-04 的 docs 显式挂载、V2-06 的 `rate` 参与判定）+ 三条 🟥 必做（V2-01 / V2-13 / V2-14）+ 五条早先入账的（DI 的 `db` 通道、中间件配置键、`req.di` 延迟物化、A2A 与 graphql 的 wire 字节）。**已出成 1.1.0（112 条非破坏性）与 2.0.0（11 条 Breaking）**；09-23 起新一轮：V2-15 的四条进 3.0，V2-03 的文档半边与 V2-10 进 2.1。
 - 下游互操作压力：暂无外部用户报告；但 flare 0.2.1 的经验（conda 依赖约束不到 build ⇒ 修复必须抬版本才能被钉住）说明依赖面已经开始需要版本语义。
 - 迁移叙事：三条 🟥 必做（V2-01/13/14）恰好都是「API 形状变化」，可以合并讲成一次「错误形状 + A2A task + graphql resolver」的迁移。
-- **十条候选项的落地进度（09-22 第四次复核）：7.5 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）、**V2-02 / V2-04 / V2-06 同日落地**（未知方法回 405 + `Allow`；docs 与 openapi 改为显式挂载；限流的 `rate` 真正参与判定 —— 三条都由全生命周期实测钉住）；**三条 🟥（V2-01/13/14）当天全部落地**（错误体默认 problem+json + 回退开关；A2A task 进 `TaskTable`、`get_task()` 返回 `Task`；graphql resolver 有显式返回契约、errors 元素统一成对象）。其余 🟧 顺手项仍在原状（四条安全默认值仍钉在 `tests/test_known_gaps.mojo` 里）。
+- **十条候选项的落地进度（09-23 第五次复核）：10 / 10** —— V2-03 只落地一半（`req.di` 延迟物化已进 Breaking，同一条里的其余判据未做）、V2-11 是政策空转（1.x 至今零 deprecated，照抄执行即可）、**V2-02 / V2-04 / V2-06 同日落地**（未知方法回 405 + `Allow`；docs 与 openapi 改为显式挂载；限流的 `rate` 真正参与判定 —— 三条都由全生命周期实测钉住）；**三条 🟥（V2-01/13/14）当天全部落地**（错误体默认 problem+json + 回退开关；A2A task 进 `TaskTable`、`get_task()` 返回 `Task`；graphql resolver 有显式返回契约、errors 元素统一成对象）。**V2-03 的文档半边与 V2-10 同日收尾**（`req.scope` 进 `docs/di.md` 开头；`serves_python()` 的判据改为「声明式纯度」），**V2-15 的四条默认值同日翻转**。至此十条候选项全部结算完毕；四条安全默认值不再钉在 `tests/test_known_gaps.mojo`（只剩 BRPOP 那条，属 V2-17）。
 
 **结论：触发条件成立、这版非发不可；但「够格发」说的是触发条件，不是现在就能切版本——范围先收口、十条逐一落地后才切。**
 
@@ -24,7 +24,7 @@
 | V2-14 | graphql resolver 返回值契约 | ✅ 2026-09-22 落地 | 已做 | resolver 返回 JSON 文档的字符串（Python 对象仍可用）；errors 元素统一成 `{"message": ...}`；带 `data` 的路径已无跨界往返 |
 | V2-03 | `req.di` 不再默认物化 | ✅ 2026-09-23 落地 | 已做（分两半） | 延迟物化随 2.0（Breaking）；`req.scope` 成为文档第一选择随 2.1 |
 | V2-10 | 默认路径零 Python | ✅ 2026-09-23 落地 | 已做（设计：纯度靠声明） | 普通路由可声明 `python_free=True`；`serves_python()` 不再是「有普通 handler 就真」。`build_scope_dict` / `http/streaming` 是 DI / SSE 的代价，不在默认路径 |
-| V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | 🟧 候选 | **进 2.0** | 四条翻转钉子已备（103 段 `test_known_gaps.mojo`，任一变红即该缺口已修）；MAJOR 是唯一合法时点，错过再等一版 |
+| V2-15 | 安全默认值翻转（secure/CSP/CSRF/nbf） | ✅ 2026-09-23 落地 | 已做，随 **3.0** | 四条翻转，退出开关留在原地（角色从「开启」变「关闭」）；三条缺口钉子已删，事实搬进各自模块的测试 |
 | V2-02 | 未知方法回 405 | ✅ 2026-09-22 落地 | 已做 | 行为翻转 + `Allow` 头；今日 404 的钉子已随之翻转，`Allow` 含 raw 车道、顺序规范化、洋葱路径走管道收尾 |
 | V2-04 | docs/openapi 显式挂载 | ✅ 2026-09-22 落地 | 已做 | `auto_docs_enabled` 默认 False，`enable_openapi_docs()`（延迟到 `run()`）/ `mount_openapi_docs()`（就地）两道入口；代价（挂两条普通路由 ⇒ `python_free()` 转假）写在明处 |
 | V2-06 | 限流 `rate` 参与判定 + per-client 桶 | ✅ 2026-09-22 落地 | 已做 | 令牌桶：`rate` = 稳态放行速度，`burst` = 突发容量；per-client 分桶做成显式开关，默认仍是一桶 |

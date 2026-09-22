@@ -39,7 +39,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
 | [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | ✅ 2026-09-22 落地 | task 存在 Mojo 结构里（`TaskTable`），`get_task()` 返回 `Task` 副本而非 dict |
 | [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | ✅ 2026-09-22 落地 | resolver 返回 JSON 文档的字符串（Python 对象仍可用），`data` 直接进 Value |
-| [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | 🟧 2.0 候选 | 四条默认翻转，缺口钉子变红 |
+| [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | ✅ 2026-09-23 落地 | 四条默认翻转，退出开关留在原地；三条缺口钉子已删，事实搬进各自模块的测试 |
 | [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
 | [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟧 延后（不在 2.0，随下一个 MAJOR） | 未 ack 的任务可回收，崩溃不丢 |
 | [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 延后（不在 2.0，随下一个 MAJOR） | TLS 下并发客户端不互相阻塞；或先测出并发上限 |
@@ -253,7 +253,19 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-15 安全默认值的翻转
 
-🟧 **2.0 候选**（四个开关都已就位；要翻的是默认值，属行为）。
+✅ **2026-09-23 落地**（四个开关都已就位；翻的是默认值，属行为 —— 随 MAJOR 出）。
+
+- **已落地**：四条默认值同时翻转，退出开关留在原地（角色从「开启」变「关闭」）：
+
+  | 默认值 | 翻转后 | 退出开关 | 翻转的代价 |
+  | --- | --- | --- | --- |
+  | `SessionMiddleware.secure` | `True` | `secure=False` | 纯 HTTP 的开发环境收不到会话 cookie（`localhost` 上表现为登录不上） |
+  | `SecurityHeadersConfig.production()` 的 CSP | `DEFAULT_CSP` | `csp=""`（或传自己的策略） | 内联脚本与 CDN 资源被挡掉 |
+  | `CsrfConfig.constant_time` | `True` | `constant_time = False` | 无（两种比较对每个输入给出同样答案，改的只是耗时） |
+  | `jwt_verify` / `jwt_verify_json` 的 `verify_nbf` | `True` | `verify_nbf=False` | 「明天才生效」的 token 今天不再被接受 |
+
+  `DEFAULT_CSP` = `default-src \'self\'; object-src \'none\'; base-uri \'self\'; frame-ancestors \'self\'` —— 能不加应用知识就下发的最严策略：`default-src \'self\'` 覆盖 `script-src`（所以内联脚本与 CDN 资源会停），另外三条堵的是没有应用会依赖的洞（插件、`<base>` 劫持、被嵌套）。**只有 `production()` 预设带默认 CSP**：`SecurityHeadersConfig()` 与 `permissive()` 仍然空着。
+- **钉子搬家**：`tests/test_known_gaps.mojo` 里 CSP / `secure` / `nbf` 三条钉子按本文件的规矩删掉（BRPOP 那条是 [V2-17](#v2-17-任务队列没有-ack)，留着），事实搬进 `tests/test_security.mojo`（`test_sh_production_ships_a_csp_by_default`、`test_csrf_compares_in_constant_time_by_default`）、`tests/test_session.mojo`（第 10 组：cookie 带 `Secure`，`secure=False` 摘掉）与 `tests/test_jwt.mojo`（`test_nbf_is_enforced_by_default`）；四个开关本身留在 `_flipped_defaults_have_opt_outs` 里，现在钉的是「退得回去」。**三组变异各自精准转红**（CSP 与常量时间翻回旧值 → 安全测试 2 红；`secure` 翻回 False → 会话测试红；`verify_nbf` 翻回 False → jwt 测试红）。
 
 这一组是同一件事的四份：会话 cookie 的 `Secure`、`Content-Security-Policy`、CSRF token 的常量时间比较、JWT 的 `nbf` 校验。四条今天**都能开**，只是默认不开；默认打开会改掉「什么都不配的应用」的行为，所以攒到一起等 MAJOR。
 
