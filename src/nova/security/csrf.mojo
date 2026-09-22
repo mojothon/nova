@@ -50,8 +50,8 @@ def _token_matches(a: String, b: String, constant_time: Bool) -> Bool:
     length is not a secret, and comparing unequal lengths byte-wise is
     meaningless.
 
-    The flag comes from ``CsrfConfig.constant_time`` and defaults to off,
-    keeping today's behaviour until 2.0 flips it.
+    The flag comes from ``CsrfConfig.constant_time``, on by default
+    since 2.0.
     """
     if not constant_time:
         return a == b

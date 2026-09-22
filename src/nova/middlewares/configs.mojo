@@ -272,6 +272,18 @@ struct CompressionConfig(Movable, Copyable):
 
 # ── Security headers ────────────────────────────────────────────────────────
 
+comptime DEFAULT_CSP = "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+"""The CSP ``production()`` ships unless you say otherwise (since 2.0).
+
+``default-src 'self'`` is what makes it worth sending: it covers
+``script-src``, so inline scripts and CDN resources stop working until
+they are allowed back. The other three close holes that no application
+depends on — plugins (``object-src 'none'``), ``<base>`` hijacking
+(``base-uri``) and framing (``frame-ancestors``). A stricter policy is
+always a per-application decision; this is the strictest one that is
+not.
+"""
+
 
 struct SecurityHeadersConfig(Movable, Copyable):
     """Configuration for ``SecurityHeadersMiddleware``.
@@ -284,6 +296,8 @@ struct SecurityHeadersConfig(Movable, Copyable):
     """
 
     var content_security_policy: String
+    """Empty means "send no CSP at all" — see :meth:`production`."""
+
     var hsts_max_age: Int
     """Seconds. ``0`` disables ``Strict-Transport-Security``."""
 
@@ -321,14 +335,24 @@ struct SecurityHeadersConfig(Movable, Copyable):
         return c^
 
     @staticmethod
-    def production(hsts_max_age_sec: Int = 31536000, csp: String = "") -> Self:
-        """Production-grade config with HSTS, plus a CSP when asked for.
+    def production(
+        hsts_max_age_sec: Int = 31536000, csp: String = DEFAULT_CSP
+    ) -> Self:
+        """Production-grade config: HSTS *and* a Content-Security-Policy.
 
-        ``csp`` is empty unless you pass one. HSTS can be turned on for
-        everyone because it cannot break a page that already works over
-        HTTPS; a Content-Security-Policy can, so it stays opt-in here —
-        pass your policy to get the header. Flipping this default is
-        tracked in the 2.0 backlog.
+        Since 2.0 a CSP ships by default — :data:`DEFAULT_CSP`, the
+        strictest policy that is still application-agnostic. It is the
+        one header that blunts XSS, and an empty one blunts nothing;
+        the reason it used to be opt-in is that it *can* break a page
+        that already works: inline ``<script>`` / ``<style>`` and any
+        resource from a CDN are blocked until you allow them.  Both
+        exits stay open:
+
+        - pass your own ``csp`` to replace the default wholesale;
+        - pass ``csp=""`` to ship no CSP at all (1.x behaviour).
+
+        HSTS has been on by default for longer and still is: it cannot
+        break a page that already works over HTTPS.
         """
         var c = Self()
         c.hsts_max_age = hsts_max_age_sec
@@ -350,10 +374,12 @@ struct CsrfConfig(Movable, Copyable):
     var constant_time: Bool
     """Compare the cookie and header tokens in constant time.
 
-    Off by default, which is today's plain ``==``: the time it takes
-    depends on where the first differing byte is, so a caller who can
-    time the response can recover the token a byte at a time. Turning
-    this on closes that; *defaulting* it on is a 2.0 change.
+    On by default since 2.0. Plain ``==`` takes a time that depends on
+    where the first differing byte is, so a caller able to time the
+    response can recover the token a byte at a time; the constant-time
+    path folds every byte into an accumulator and reads the answer once.
+    Set it to ``False`` to get the old comparison back — the two agree
+    on every input, so this is purely about what the timing says.
     """
 
     def __init__(out self):
@@ -366,7 +392,7 @@ struct CsrfConfig(Movable, Copyable):
         self.safe_methods.append("OPTIONS")
         self.safe_methods.append("TRACE")
         self.exempt_paths = List[String]()
-        self.constant_time = False
+        self.constant_time = True
 
 
 # ── Session ─────────────────────────────────────────────────────────────────
@@ -402,7 +428,7 @@ struct SessionConfig(Movable, Copyable):
         self.cookie_name = "sid"
         self.secret = ""
         self.max_age = 604800
-        self.secure = False
+        self.secure = True
         self.http_only = True
         # Same value as flare's ``SameSite.LAX``. Not imported here
         # on purpose: this file must not depend on nova (see header).

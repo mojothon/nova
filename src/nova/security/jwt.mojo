@@ -138,7 +138,7 @@ def jwt_create(
 
 
 def jwt_verify(
-    secret: String, token: String, verify_nbf: Bool = False
+    secret: String, token: String, verify_nbf: Bool = True
 ) raises -> PythonObject:
     """Verify a HS256 JWT and return the claims dictionary.
 
@@ -149,10 +149,12 @@ def jwt_verify(
     Args:
         secret: Shared secret key.
         token: Compact JWT string.
-        verify_nbf: Also enforce the ``nbf`` ("not before") claim — a
-            token whose ``nbf`` lies in the future is rejected instead of
-            accepted. Off by default because it changes which tokens are
-            accepted today; defaulting it on is a 2.0 change.
+        verify_nbf: Enforce the ``nbf`` ("not before") claim — a token
+            whose ``nbf`` lies in the future is rejected instead of
+            accepted. On by default since 2.0: a token that says "valid
+            from tomorrow" is not valid today, and accepting it early is
+            the whole point of the claim. Pass ``False`` to go back to
+            checking ``exp`` alone.
 
     Returns:
         A Python ``dict`` with keys ``sub``, ``role``, ``iat``,
@@ -160,15 +162,16 @@ def jwt_verify(
         ``Python.int(d["iat"])`` if needed).
 
     Raises:
-        Error: Token expired, signature invalid, or malformed.
+        Error: Token expired, signature invalid, malformed, or (by
+            default) not yet valid.
 
     Verification steps:
     1. Split token into 3 parts.
     2. Recompute HMAC-SHA256 of ``header.payload``.
     3. Constant-time compare signature.
     4. Check ``exp`` claim against current time.
-    5. Check ``nbf`` claim against current time — only when
-       ``verify_nbf`` is set.
+    5. Check ``nbf`` claim against current time — unless
+       ``verify_nbf=False``.
     """
     var claims = _verified_claims(secret, token, verify_nbf)
     # One Python call (the old path was four: import + loads + getitem +
@@ -177,13 +180,14 @@ def jwt_verify(
 
 
 def jwt_verify_json(
-    secret: String, token: String, verify_nbf: Bool = False
+    secret: String, token: String, verify_nbf: Bool = True
 ) raises -> Value:
     """Verify a HS256 JWT and return the claims as a ``json.Value``.
 
     Same verification as :func:`jwt_verify` — three segments, HMAC-SHA256
-    compared in constant time, ``exp`` checked against the clock — but
-    nothing here touches Python, which matters on a per-request path.
+    compared in constant time, ``exp`` and ``nbf`` checked against the
+    clock — but nothing here touches Python, which matters on a
+    per-request path.
 
     Read claims with the ``json`` API::
 
@@ -193,22 +197,22 @@ def jwt_verify_json(
     Args:
         secret: Shared secret key.
         token: Compact JWT string.
-        verify_nbf: Also enforce the ``nbf`` claim (see
-            :func:`jwt_verify`). Off by default.
+        verify_nbf: Enforce the ``nbf`` claim (see :func:`jwt_verify`).
+            On by default since 2.0; ``False`` checks ``exp`` alone.
 
     Raises:
-        Error: Token expired, signature invalid, or malformed, or (with
-            ``verify_nbf``) not yet valid.
+        Error: Token expired, signature invalid, malformed, or not yet
+            valid.
     """
     return _verified_claims(secret, token, verify_nbf)
 
 
 def _verified_claims(
-    secret: String, token: String, verify_nbf: Bool = False
+    secret: String, token: String, verify_nbf: Bool = True
 ) raises -> Value:
     """Verify signature and expiry; return the payload as a ``json.Value``.
 
-    ``nbf`` is checked only when *verify_nbf* asks for it.
+    ``nbf`` is checked unless the caller passed ``verify_nbf=False``.
     """
     # ── Split token into 3 segments ──────────────────────────────
     var dot1 = _find(token, ".", 0)

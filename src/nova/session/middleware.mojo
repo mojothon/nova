@@ -380,6 +380,11 @@ struct SessionMiddleware(Copyable, Movable):
     var secret: String
     var max_age: Int
     var secure: Bool
+    """``Secure`` on the session cookie. On by default since 2.0 — over
+    plain HTTP the browser then refuses to store or return the cookie,
+    which on ``localhost`` shows up as "cannot log in"; that is the
+    honest cost, and ``secure=False`` takes it back off."""
+
     var http_only: Bool
     var same_site: String
     var backend: String
@@ -390,7 +395,7 @@ struct SessionMiddleware(Copyable, Movable):
         cookie_name: String = "sid",
         secret: String = "",
         max_age: Int = 604800,
-        secure: Bool = False,
+        secure: Bool = True,
         http_only: Bool = True,
         same_site: String = SameSite.LAX,
         backend: String = "memory",
@@ -436,7 +441,7 @@ def mount_session(
     cookie_name: String = "sid",
     secret: String = "",
     max_age: Int = 604800,
-    secure: Bool = False,
+    secure: Bool = True,
     http_only: Bool = True,
     same_site: String = SameSite.LAX,
     backend: String = "memory",
