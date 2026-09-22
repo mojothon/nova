@@ -3,7 +3,7 @@
 # POST /graphql and answers GraphQL-over-HTTP requests.
 
 from std.python import Python, PythonObject
-from json.prelude import Value, loads
+from json.prelude import Value, dumps, loads
 from nova.graphql import GraphQLSchema, GraphQLHandler
 from nova.app import Nova
 from nova.http import Response
@@ -121,7 +121,15 @@ def test_post_query() raises:
     )
     _assert_true(resp.status == 200, "query returns 200")
     var body = body_text(resp)
-    _assert_true(body.find('"name": "World"') != -1, "hello resolves")
+    # Parsed, not matched byte for byte: the envelope is rendered from a
+    # json.Value since V2-14, so its separators are compact. The same
+    # reason as _assert_error_envelope above — whitespace was never the
+    # contract.
+    var doc = loads(body.copy())
+    _assert_true(
+        String(doc["data"]["hello"]["name"].string_value()) == "World",
+        "hello resolves: " + body,
+    )
     _assert_true(body.find("errors") != -1, "errors key present")
     print("[OK] test_post_query passed")
 
@@ -145,7 +153,11 @@ def test_post_operation_name() raises:
     )
     _assert_true(resp.status == 200, "operationName returns 200")
     var body = body_text(resp)
-    _assert_true(body.find('"id": 7') != -1, "operation B executed")
+    var doc = loads(body.copy())
+    _assert_true(
+        dumps(doc["data"]["user"]["id"]) == "7",
+        "operation B executed: " + body,
+    )
     _assert_true(body.find("World") == -1, "operation A not executed")
     print("[OK] test_post_operation_name passed")
 
@@ -168,7 +180,11 @@ def test_post_mutation() raises:
     )
     _assert_true(resp.status == 200, "mutation returns 200")
     var body = body_text(resp)
-    _assert_true(body.find('"name": "Bob"') != -1, "mutation resolves")
+    var doc = loads(body.copy())
+    _assert_true(
+        String(doc["data"]["setUser"]["name"].string_value()) == "Bob",
+        "mutation resolves: " + body,
+    )
     print("[OK] test_post_mutation passed")
 
 
@@ -285,9 +301,11 @@ def test_state_live_after_mutation() raises:
     var r2 = client.post(
         "/graphql", body=_str_to_bytes('{"query":"{ user { id } }"}')
     )
+    var d1 = loads(body_text(r1).copy())
+    var d2 = loads(body_text(r2).copy())
     _assert_true(
-        body_text(r1).find('"name": "World"') != -1
-            and body_text(r2).find('"id": 7') != -1,
+        String(d1["data"]["hello"]["name"].string_value()) == "World"
+            and dumps(d2["data"]["user"]["id"]) == "7",
         "both requests see mounted state",
     )
     print("[OK] test_state_live_after_mutation passed")
@@ -320,8 +338,15 @@ def test_post_variables_fragment_directives() raises:
     )
     _assert_true(r1.status == 200, "variables request returns 200")
     var b1 = body_text(r1)
-    _assert_true(b1.find('"id": 9') != -1, "variable reached resolver")
-    _assert_true(b1.find('"name": "N9"') != -1, "@include(true) keeps field")
+    var v1 = loads(b1.copy())
+    _assert_true(
+        dumps(v1["data"]["user"]["id"]) == "9",
+        "variable reached resolver: " + b1,
+    )
+    _assert_true(
+        String(v1["data"]["user"]["name"].string_value()) == "N9",
+        "@include(true) keeps field: " + b1,
+    )
 
     var r2 = client.post(
         "/graphql",
@@ -332,7 +357,11 @@ def test_post_variables_fragment_directives() raises:
         ),
     )
     var b2 = body_text(r2)
-    _assert_true(b2.find('"name": "N3"') != -1, "fragment spread over HTTP")
+    var v2 = loads(b2.copy())
+    _assert_true(
+        String(v2["data"]["user"]["name"].string_value()) == "N3",
+        "fragment spread over HTTP: " + b2,
+    )
     print("[OK] test_post_variables_fragment_directives passed")
 
 
@@ -365,7 +394,11 @@ def test_post_custom_directive() raises:
     )
     _assert_true(r_keep.status == 200, "directive request returns 200")
     var b_keep = body_text(r_keep)
-    _assert_true(b_keep.find('"id": 7') != -1, "passing directive keeps field")
+    var k = loads(b_keep.copy())
+    _assert_true(
+        dumps(k["data"]["user"]["id"]) == "7",
+        "passing directive keeps field: " + b_keep,
+    )
 
     var r_drop = client.post(
         "/graphql",
@@ -403,8 +436,15 @@ def test_post_inline_type_condition() raises:
     )
     _assert_true(resp.status == 200, "type-condition request returns 200")
     var body = body_text(resp)
-    _assert_true(body.find('"name": "Alice"') != -1, "matching field kept")
-    _assert_true(body.find('"id": 7') == -1, "mismatched inline group dropped")
+    var inline = loads(body.copy())
+    _assert_true(
+        String(inline["data"]["user"]["name"].string_value()) == "Alice",
+        "matching field kept: " + body,
+    )
+    _assert_true(
+        not _has_key(inline["data"]["user"].copy(), "id"),
+        "mismatched inline group dropped: " + body,
+    )
     print("[OK] test_post_inline_type_condition passed")
 
 
@@ -472,7 +512,10 @@ def test_post_subscription_validation() raises:
     )
     _assert_true(r1.status == 200, "validation failure returns 200")
     var b1 = body_text(r1)
-    _assert_true(b1.find('"data": null') != -1, "data nulled on validation error")
+    var e1 = loads(b1.copy())
+    _assert_true(
+        e1["data"].is_null(), "data nulled on validation error: " + b1
+    )
     _assert_true(b1.find("Unknown field: nope") != -1, "message names field")
     _assert_true(b1.find("event-stream") == -1, "no SSE on validation error")
 
@@ -503,7 +546,11 @@ def test_post_query_with_subscription_registered() raises:
     )
     _assert_true(resp.status == 200, "query still works alongside subscriptions")
     var body = body_text(resp)
-    _assert_true(body.find('"ping": "pong"') != -1, "query resolves to JSON")
+    var q = loads(body.copy())
+    _assert_true(
+        String(q["data"]["ping"].string_value()) == "pong",
+        "query resolves to JSON: " + body,
+    )
     _assert_true(body.find("event-stream") == -1, "no SSE for a query document")
     print("[OK] test_post_query_with_subscription_registered passed")
 

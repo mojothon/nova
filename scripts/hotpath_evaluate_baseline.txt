@@ -1,5 +1,5 @@
 src/nova/a2a/client.mojo 1
-src/nova/a2a/http.mojo 16
+src/nova/a2a/http.mojo 7
 src/nova/a2a/__init__.mojo 0
 src/nova/a2a/types.mojo 0
 src/nova/agent/agent.mojo 1
@@ -61,7 +61,7 @@ src/nova/events/__init__.mojo 0
 src/nova/events/types.mojo 19
 src/nova/gateway.mojo 23
 src/nova/graceful.mojo 0
-src/nova/graphql/http.mojo 9
+src/nova/graphql/http.mojo 7
 src/nova/graphql/__init__.mojo 0
 src/nova/graphql/parser.mojo 15
 src/nova/graphql/types.mojo 0
@@ -125,6 +125,7 @@ src/nova/middlewares/compression.mojo 0
 src/nova/middlewares/configs.mojo 0
 src/nova/middlewares/cors.mojo 0
 src/nova/middlewares/__init__.mojo 0
+src/nova/middlewares/legacy_errors.mojo 0
 src/nova/middlewares/logger.mojo 0
 src/nova/middlewares/problem.mojo 0
 src/nova/middlewares/ratelimit.mojo 0

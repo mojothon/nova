@@ -36,6 +36,7 @@
 
 from std.ffi import external_call
 from std.python import Python, PythonObject
+from json.prelude import Value, dumps, loads
 
 from nova.graphql.parser import (
     _parse_document,
@@ -98,6 +99,134 @@ def _py_none() raises -> PythonObject:
 def _is_py_none(obj: PythonObject) raises -> Bool:
     """True when *obj* is Python ``None``."""
     return external_call["Py_IsNone", Int32](obj) != 0
+
+
+def _py_is_str(obj: PythonObject) raises -> Bool:
+    """True when *obj* is a Python ``str``."""
+    var builtins = Python.import_module("builtins")
+    return external_call["PyObject_IsInstance", Int32](obj, builtins.str) > 0
+
+
+# ── JSON helpers (V2-14) ───────────────────────────────────────────
+#
+# Execution keeps its data in ``json.Value``; these four are the only
+# places a Python object crosses that line.
+
+
+def _py_dumps(obj: PythonObject) raises -> String:
+    """``json.dumps(obj, ensure_ascii=False, default=str)``.
+
+    No ``Python.evaluate``: this runs per conversion, and compiling a
+    snippet every time is the one thing the hot-path gate counts.
+    """
+    var json = Python.import_module("json")
+    return String(
+        json.dumps(
+            obj,
+            ensure_ascii=False,
+            default=Python.import_module("builtins").str,
+        )
+    )
+
+
+def _py_to_value(obj: PythonObject) raises -> Value:
+    """A JSON-able Python object as a ``Value``."""
+    return loads(_py_dumps(obj))
+
+
+def _value_to_py(value: Value) raises -> PythonObject:
+    """A ``Value`` as Python objects (for callables written in Python)."""
+    var json = Python.import_module("json")
+    return json.loads(PythonObject(dumps(value)))
+
+
+def _gql_error_obj(message: String, path: String = "") raises -> Value:
+    """One error element: ``{"message": ...}``, plus ``path`` when known.
+
+    The engine emitted **three** shapes for one concept until V2-14:
+    the schema path appended bare strings, the http-level 400s carried
+    ``{"message": ...}``, and the SSE error frame carried an object
+    again — and ``docs/graphql_http.md`` showed the string one.  This
+    is the shape the spec asks for and the other two already used;
+    *path* is the selection path when the engine knows which field
+    failed (validation errors are document-level and carry none).
+    """
+    var err = loads("{}")
+    err.set("message", Value(message))
+    if path != "":
+        var arr = loads("[]")
+        var seg = Value(path)
+        arr.append(seg^)
+        err.set("path", arr)
+    return err^
+
+
+def _gql_is_null(value: Value) raises -> Bool:
+    """True when *value* is JSON null (a field with no value)."""
+    return value.is_null()
+
+
+def _value_has_key(obj: Value, key: String) raises -> Bool:
+    """True when JSON object *obj* carries *key*."""
+    if not obj.is_object():
+        return False
+    var keys = obj.object_keys()
+    for i in range(len(keys)):
+        if keys[i] == key:
+            return True
+    return False
+
+
+def _value_member(obj: Value, key: String) raises -> Value:
+    """*obj*'s *key*; JSON null when *obj* is not an object or has no key."""
+    if not _value_has_key(obj, key):
+        return loads("null")
+    return obj[key].copy()
+
+
+def _py_errors(str_errors: PythonObject) raises -> PythonObject:
+    """Validation errors (bare strings) as ``{"message": ...}`` objects."""
+    var out = Python.list()
+    for i in range(len(str_errors)):
+        _ = out.append(_value_to_py(_gql_error_obj(String(str_errors[i]))))
+    return out
+
+
+def _py_error_list(message: String) raises -> PythonObject:
+    """A Python list holding one error object ``{"message": ...}``.
+
+    :meth:`GraphQLSchema.subscribe` reports through Python dicts; the
+    error elements are the same objects :meth:`execute_document`
+    produces (V2-14).
+    """
+    var out = Python.list()
+    _ = out.append(_value_to_py(_gql_error_obj(message)))
+    return out
+
+
+def _resolver_value(raw: PythonObject) raises -> Value:
+    """What a resolver returned, as a ``Value``.
+
+    The contract since 2.0: **a resolver returns the field's data as a
+    JSON document in a String** — ``'{"name": "ada"}'``, ``'[1, 2]'``,
+    ``'42'``, ``None`` for null.  That is one ``loads``, with no Python
+    serializer in the path at all.
+
+    A String that is not a JSON document is the string value itself
+    (``return "Ada Lovelace"`` — the shape every 1.x resolver used for
+    a scalar).  A Python object (dict / list / scalar) is still
+    accepted and converted through Python ``json.dumps``: the 1.x
+    shape, and the slow one.
+    """
+    if _is_py_none(raw):
+        return loads("null")
+    if _py_is_str(raw):
+        var text = String(raw)
+        try:
+            return loads(text)
+        except:
+            return Value(text)
+    return _py_to_value(raw)
 
 
 def _index_fragments(doc: PythonObject) raises -> PythonObject:
@@ -471,8 +600,15 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         """Register a top-level query field with its resolver.
 
         ``resolver`` is a Python callable that takes (args, context)
-        and returns data (Python dict or list of dicts). *args* is the
-        dict of parsed field arguments, e.g. ``{"id": 7}``.
+        and **returns the field's data as a JSON document in a String**
+        (``None`` for null) — e.g. ``'{"name": "ada"}'`` or
+        ``'[{"name": "ada"}]'``.  *args* is the dict of parsed field
+        arguments, e.g. ``{"id": 7}``.
+
+        A resolver that returns a Python dict / list / scalar still
+        works (it is the 1.x shape) and is converted through Python
+        ``json.dumps`` — same result, slower path.  See V2-14 in
+        ``docs/plans/roadmap-v2.md``.
         """
         var field = Python.dict()
         _ = field.__setitem__("name", value=PythonObject(name))
@@ -487,7 +623,9 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         """Register a mutation field with its resolver.
 
         Mutations live under ``type Mutation`` and are only executed
-        when the document uses the ``mutation`` operation type.
+        when the document uses the ``mutation`` operation type.  The
+        resolver contract is the one documented on :meth:`query`:
+        return the data as a JSON document in a String.
         """
         var field = Python.dict()
         _ = field.__setitem__("name", value=PythonObject(name))
@@ -535,9 +673,15 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         """Register a field resolver for a specific type.
 
         Field resolvers receive ``(args, source_value)`` — *args* is
-        an empty dict and *source_value* is the value produced by the
-        parent resolver (or the raw dict value from the parent data).
-        They are applied when a nested selection requests the field.
+        the dict of parsed field arguments and *source_value* is the
+        value produced by the parent resolver (or the raw value from
+        the parent data).  They are applied when a nested selection
+        requests the field.
+
+        Contract (same as :meth:`query`): **return the result as a JSON
+        document in a String**; a Python object is still accepted and
+        converted.  *source_value* arrives as Python objects either way
+        — the resolver is Python, so this one boundary always crosses.
         """
         var type_resolvers = self._resolvers.get(PythonObject(type_name))
         if _py_is_none(type_resolvers):
@@ -627,13 +771,28 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
         ``context`` is passed to every resolver as the second argument.
 
-        Returns a Python dict: ``{"data": ..., "errors": [...]}``.
+        Returns a Python dict: ``{"data": ..., "errors": [...]}`` — the
+        adapter over :meth:`execute_document`, which is the execution
+        path itself.
         """
         return self.execute_operation(query, "", context)
 
     def execute_operation(
         mut self, query: String, operation_name: String, context: PythonObject,
     ) raises -> PythonObject:
+        """Execute the (named) operation, returning Python objects.
+
+        The engine runs in ``json.Value`` (:meth:`execute_document`);
+        this is the Python-dict adapter kept for callers who hand the
+        result to Python.  Everything below applies to both.
+        """
+        return _value_to_py(
+            self.execute_document(query, operation_name, context)
+        )
+
+    def execute_document(
+        mut self, query: String, operation_name: String, context: PythonObject,
+    ) raises -> Value:
         """Execute the (named) operation of a GraphQL document.
 
         When *operation_name* is empty the first operation is used.
@@ -645,6 +804,12 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         is validated against the schema before execution; validation
         errors return ``data: null`` with ``errors``.  Queries and
         mutations look up their fields from separate maps.
+
+        Returns the response envelope as a ``Value``: resolver data goes
+        in as JSON (see :meth:`query` for the contract), so nothing on
+        this path is serialized by Python.  Every error element is an
+        object — ``{"message": ...}``, plus ``path`` when the failing
+        field is known.
         """
         var errors = Python.list()
         var tokens = _tokenize(query)
@@ -653,25 +818,15 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var fragments = _index_fragments(doc)
         var op = self._pick_operation(ops, operation_name, errors)
         if _is_py_none(op):
-            var invalid = Python.dict()
-            _ = invalid.__setitem__("data", value=_py_none())
-            _ = invalid.__setitem__("errors", value=errors)
-            return invalid
+            return self._envelope_invalid(errors)
 
         var op_type = String(op["type"])
         if op_type == "subscription":
-            var sub_only = Python.dict()
-            _ = sub_only.__setitem__("data", value=_py_none())
-            var e_list = Python.list()
-            _ = e_list.append(
-                PythonObject(
-                    "Subscription operations run over the SSE channel"
-                    " (GraphQLSchema.subscribe / GraphQLHandler); they are"
-                    " not executable as one-shot requests"
-                )
+            return self._envelope_invalid_message(
+                "Subscription operations run over the SSE channel"
+                " (GraphQLSchema.subscribe / GraphQLHandler); they are"
+                " not executable as one-shot requests"
             )
-            _ = sub_only.__setitem__("errors", value=e_list)
-            return sub_only
         var fields_map = self._query_fields
         if op_type == "mutation":
             fields_map = self._mutation_fields
@@ -700,34 +855,31 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             errors,
         )
         if len(errors) > 0:
-            var invalid = Python.dict()
-            _ = invalid.__setitem__(
-                "data", value=PythonObject(None)
-            )
-            _ = invalid.__setitem__("errors", value=errors)
-            return invalid
+            return self._envelope_invalid(errors)
         selections = _filter_directives(
             selections, context, self._custom_directives
         )
 
-        var data = Python.dict()
+        var data = loads("{}")
+        var out_errors = loads("[]")
         for i in range(len(selections)):
             var sel = selections[i]
             var field_name = String(sel["field"])
             if field_name == "__schema":
-                _ = data.__setitem__(
-                    PythonObject("__schema"),
-                    value=self._introspect_schema_data(),
+                data.set(
+                    "__schema", _py_to_value(self._introspect_schema_data())
                 )
                 continue
             if field_name == "__typename":
-                _ = data.__setitem__(
-                    PythonObject("__typename"), value=PythonObject(self.name)
-                )
+                var tname = Value(self.name)
+                data.set("__typename", tname^)
                 continue
             var field_def = fields_map.get(PythonObject(field_name))
             if _py_is_none(field_def):
-                _ = errors.append(PythonObject("Unknown field: " + field_name))
+                var unknown = _gql_error_obj(
+                    "Unknown field: " + field_name, field_name
+                )
+                out_errors.append(unknown^)
                 continue
             var raw_data = _py_none()
             try:
@@ -735,20 +887,41 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 var args = sel["args"]
                 raw_data = resolver_fn(args, context)
             except:
-                _ = errors.append(
-                    PythonObject("Resolver error for field: " + field_name)
+                var failed = _gql_error_obj(
+                    "Resolver error for field: " + field_name, field_name
                 )
+                out_errors.append(failed^)
                 continue
             var return_type = String(field_def["type"])
-            var filtered = self._filter_data(
-                raw_data, sel["selections"], return_type, context
+            var filtered = self._filter_value(
+                _resolver_value(raw_data),
+                sel["selections"],
+                return_type,
+                context,
             )
-            _ = data.__setitem__(PythonObject(field_name), value=filtered)
+            data.set(field_name, filtered)
 
-        var result = Python.dict()
-        _ = result.__setitem__("data", value=data)
-        _ = result.__setitem__("errors", value=errors)
-        return result
+        var result = loads("{}")
+        result.set("data", data)
+        result.set("errors", out_errors)
+        return result^
+
+    def _envelope_invalid(self, str_errors: PythonObject) raises -> Value:
+        """``{"data": null, "errors": [...]}`` — validation short-circuit."""
+        var result = loads("{}")
+        result.set("data", loads("null"))
+        var errors = loads("[]")
+        for i in range(len(str_errors)):
+            var e = _gql_error_obj(String(str_errors[i]))
+            errors.append(e^)
+        result.set("errors", errors)
+        return result^
+
+    def _envelope_invalid_message(self, message: String) raises -> Value:
+        """``{"data": null, "errors": [{"message": ...}]}``."""
+        var errors = Python.list()
+        _ = errors.append(PythonObject(message))
+        return self._envelope_invalid(errors)
 
     # ── Subscription preparation ────────────────────────────────────
 
@@ -790,21 +963,21 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var ops = doc["operations"]
         var fragments = _index_fragments(doc)
         if operation_name == "" and len(ops) > 1:
-            _ = errors.append(
-                PythonObject(
-                    "Must provide operation name if query contains multiple"
-                    " operations"
-                )
-            )
             var multi = Python.dict()
             _ = multi.__setitem__("kind", value=PythonObject("error"))
-            _ = multi.__setitem__("errors", value=errors)
+            _ = multi.__setitem__(
+                "errors",
+                value=_py_error_list(
+                    "Must provide operation name if query contains multiple"
+                    " operations"
+                ),
+            )
             return multi
         var op = self._pick_operation(ops, operation_name, errors)
         if _is_py_none(op):
             var bad = Python.dict()
             _ = bad.__setitem__("kind", value=PythonObject("error"))
-            _ = bad.__setitem__("errors", value=errors)
+            _ = bad.__setitem__("errors", value=_py_errors(errors))
             return bad
         var op_type = String(op["type"])
         if op_type != "subscription":
@@ -828,20 +1001,19 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         if len(errors) > 0:
             var invalid = Python.dict()
             _ = invalid.__setitem__("kind", value=PythonObject("error"))
-            _ = invalid.__setitem__("errors", value=errors)
+            _ = invalid.__setitem__("errors", value=_py_errors(errors))
             return invalid
         var custom = _py_get(context, "custom_directives", self._custom_directives)
         selections = _filter_directives(selections, context, custom)
         if len(selections) != 1:
             var multi_root = Python.dict()
             _ = multi_root.__setitem__("kind", value=PythonObject("error"))
-            var mf_errors = Python.list()
-            _ = mf_errors.append(
-                PythonObject(
+            _ = multi_root.__setitem__(
+                "errors",
+                value=_py_error_list(
                     "Subscription must select exactly one top-level field"
-                )
+                ),
             )
-            _ = multi_root.__setitem__("errors", value=mf_errors)
             return multi_root
         var sel = selections[0]
         var field_name = String(sel["field"])
@@ -851,9 +1023,10 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         if _is_py_none(field_def):
             var unknown = Python.dict()
             _ = unknown.__setitem__("kind", value=PythonObject("error"))
-            var uf_errors = Python.list()
-            _ = uf_errors.append(PythonObject("Unknown field: " + field_name))
-            _ = unknown.__setitem__("errors", value=uf_errors)
+            _ = unknown.__setitem__(
+                "errors",
+                value=_py_error_list("Unknown field: " + field_name),
+            )
             return unknown
         var prepared = Python.dict()
         _ = prepared.__setitem__("kind", value=PythonObject("ok"))
@@ -1159,28 +1332,32 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
     def _resolve_layer_batch(
         mut self,
-        items: PythonObject,
+        items: Value,
         selection: PythonObject,
         type_name: String,
         context: PythonObject,
-    ) raises -> PythonObject:
+    ) raises -> Value:
         """Two-phase batch resolution for one object layer.
 
         Collects every requested field on *type_name* that has a
         registered batch loader (see :meth:`batch_loader`) but is absent
         from the parent objects, deduplicates their *key_field* values
         into one key list, calls the loader once with ``(keys,
-        context)``, and returns a mapping ``{field_name: {key: value}}``
-        for later per-parent injection by :meth:`_filter_item`.  A
-        loader that raises resolves to an empty mapping for that field
-        (the field is dropped for the whole layer, matching deep
-        resolver-error behaviour); a key missing from the result leaves
-        the field absent for that parent.
+        context)``, and returns ``{field_name: {key: value}}`` for later
+        per-parent injection by :meth:`_filter_item`.  A loader that
+        raises resolves to an empty mapping for that field (the field is
+        dropped for the whole layer, matching deep resolver-error
+        behaviour); a key missing from the result leaves the field
+        absent for that parent.
+
+        The loader is Python, so the keys it is handed and the mapping
+        it returns cross the boundary once per field — the same
+        round trip a field resolver pays.
         """
-        var batch = Python.dict()
+        var batch = loads("{}")
         var loader_map = self._batch_loaders.get(PythonObject(type_name))
         if _py_is_none(loader_map):
-            return batch
+            return batch^
         for j in range(len(selection)):
             var node = selection[j]
             var fname = String(node["field"])
@@ -1191,14 +1368,13 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             var loader = entry["loader"]
             var keys = Python.list()
             var seen = Python.import_module("builtins").set()
-            for i in range(len(items)):
+            for i in range(items.array_count()):
                 var item = items[i]
-                var present = item.get(PythonObject(fname))
-                if not _py_is_none(present):
+                if _value_has_key(item, fname):
                     continue  # parent already carries the field
-                var key = item.get(PythonObject(key_field))
-                if _py_is_none(key):
+                if not _value_has_key(item, key_field):
                     continue
+                var key = _value_to_py(item[key_field])
                 if external_call["PySet_Contains", Int32](seen, key) == 0:
                     _ = seen.add(key)
                     _ = keys.append(key)
@@ -1211,17 +1387,17 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 continue  # whole-batch failure drops the field
             if not _py_is_dict(values):
                 continue  # loader must return a dict; treat as no batch
-            _ = batch.__setitem__(PythonObject(fname), value=values)
-        return batch
+            batch.set(fname, _py_to_value(values))
+        return batch^
 
     def _filter_item(
         mut self,
-        item: PythonObject,
+        item: Value,
         selection: PythonObject,
         type_name: String,
-        batch: PythonObject,
+        batch: Value,
         context: PythonObject,
-    ) raises -> PythonObject:
+    ) raises -> Value:
         """Filter one object against a nested selection, applying type resolvers.
 
         When a requested field is absent from the parent object and the
@@ -1229,84 +1405,90 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         field is resolved per-parent from the batch results before the
         regular resolver / sub-selection pipeline runs.
         """
-        var out = Python.dict()
+        var out = loads("{}")
         for j in range(len(selection)):
             var node = selection[j]
             var fname = String(node["field"])
             var sub = node["selections"]
-            var val = item.get(PythonObject(fname))
-            if _py_is_none(val):
+            var val = _value_member(item, fname)
+            if _gql_is_null(val):
                 # Batch loader fallback: field absent from the parent
                 # value but resolved layer-wide in phase one.
                 var loader_map = self._batch_loaders.get(
                     PythonObject(type_name)
                 )
+                var resolved = False
                 if not _py_is_none(loader_map):
                     var entry = loader_map.get(PythonObject(fname))
                     if not _py_is_none(entry):
                         var key_field = String(entry["key_field"])
-                        var key = item.get(PythonObject(key_field))
-                        var layer_values = batch.get(PythonObject(fname))
-                        if not _py_is_none(key) and not _py_is_none(
-                            layer_values
-                        ) and _py_contains_key(layer_values, key):
-                            val = layer_values.get(key)
-                        else:
-                            continue
-                if _py_is_none(val):
+                        if _value_has_key(item, key_field):
+                            var key = String(_value_to_py(item[key_field]))
+                            var layer = _value_member(batch, fname)
+                            if _value_has_key(layer, key):
+                                val = layer[key].copy()
+                                resolved = True
+                if not resolved:
                     continue
             # Apply a registered type-level resolver (args, source_value);
-            # nested field arguments now reach the resolver.
+            # nested field arguments now reach the resolver.  The resolver
+            # is Python, so its argument and its result cross once.
             var tr = self._resolvers.get(PythonObject(type_name))
             if not _py_is_none(tr):
                 var res_fn = tr.get(PythonObject(fname))
                 if not _py_is_none(res_fn):
                     var node_args = _py_get(node, "args", Python.dict())
-                    val = res_fn(node_args, val)
+                    val = _resolver_value(res_fn(node_args, _value_to_py(val)))
             if len(sub) > 0:
                 var child_type = self._field_type_name(type_name, fname)
-                val = self._filter_data(val, sub, child_type, context)
-            _ = out.__setitem__(PythonObject(fname), value=val)
-        return out
+                val = self._filter_value(val, sub, child_type, context)
+            out.set(fname, val)
+        return out^
 
-    def _filter_data(
+    def _filter_value(
         mut self,
-        data: PythonObject,
+        data: Value,
         selection: PythonObject,
         type_name: String,
         context: PythonObject,
-    ) raises -> PythonObject:
-        """Recursively filter data to only include requested fields.
+    ) raises -> Value:
+        """Recursively filter *data* down to the requested fields.
 
         *selection* is a list of parsed field nodes ``{field, args,
         selections}``; nested nodes trigger recursive filtering and
         registered type resolvers are applied along the way.  Each
         object layer first runs :meth:`_resolve_layer_batch` so batch
         loaders execute exactly once per layer (two-phase execution).
+
+        *data* is a ``Value`` (V2-14): resolver output arrives as JSON
+        and leaves as JSON, so a field's data is never re-serialized by
+        Python on its way into the envelope.
         """
-        if _py_is_none(data):
-            return data
+        if _gql_is_null(data):
+            return data.copy()
         if len(selection) == 0:
-            return data
+            return data.copy()
         var base = self._base_type_name(type_name)
-        if _py_is_list(data):
+        if data.is_array():
             var batch = self._resolve_layer_batch(
                 data, selection, base, context
             )
-            var out = Python.list()
-            for i in range(len(data)):
-                _ = out.append(
+            var out = loads("[]")
+            for i in range(data.array_count()):
+                out.append(
                     self._filter_item(data[i], selection, base, batch, context)
                 )
-            return out
+            return out^
         # The single-object path still runs the layer once — with the object
         # wrapped as a one-item list — so batch loaders see the same shape.
-        var single = Python.list()
-        _ = single.append(data)
+        var single = loads("[]")
+        single.append(data.copy())
         var batch_single = self._resolve_layer_batch(
             single, selection, base, context
         )
-        return self._filter_item(data, selection, base, batch_single, context)
+        return self._filter_item(
+            data, selection, base, batch_single, context
+        )
 
     def _introspect_schema_data(mut self) raises -> PythonObject:
         """Return a simplified __schema dict (types, queryType, mutationType)."""

@@ -2,6 +2,8 @@
 # Tests for schema definition, type system, query execution, and introspection.
 
 from std.python import Python, PythonObject
+from json.prelude import dumps
+
 from nova.graphql import (
     GraphQLSchema,
     TypeKind,
@@ -688,10 +690,125 @@ def test_unknown_nested_field_validation() raises:
     var errors = result["errors"]
     _assert_true(len(errors) > 0, "unknown nested field is a validation error")
     _assert_true(
-        String(errors[0]).find("Unknown field: nope") != -1, "message names field"
+        String(errors[0]["message"]).find("Unknown field: nope") != -1,
+        "message names field",
     )
     _assert_true(_is_none(result["data"]), "validation error nulls data")
     print("[OK] test_unknown_nested_field_validation passed")
+
+
+# ── Tests: resolver contract + error shape (V2-14) ────────────────
+
+
+def test_resolver_returns_json_string() raises:
+    """A resolver may hand back its data as a JSON document in a String.
+
+    That is the contract since V2-14: the string is parsed straight
+    into the value the envelope carries, so resolver data is never
+    serialized by Python on its way to the wire.  Python objects (what
+    the rest of this file's resolvers return) are still accepted — the
+    1.x shape, converted once through Python's ``json.dumps``.
+    """
+    var schema = GraphQLSchema("demo")
+    var fields = Python.list()
+    _ = fields.append(FieldDef.string("name").to_py())
+    _ = fields.append(FieldDef.int("age").to_py())
+    schema.object_type("User", fields)
+    schema.query(
+        "users",
+        "[User]",
+        Python.evaluate("lambda a, c: '[{\"name\": \"Ada\", \"age\": 36}]'"),
+    )
+    schema.query("count", "Int", Python.evaluate("lambda a, c: '42'"))
+    # A String that is not a JSON document is the string value itself:
+    # the shape every 1.x resolver used for a scalar.
+    schema.query("greeting", "String", Python.evaluate("lambda a, c: 'hello'"))
+
+    var result = schema.execute(
+        "{ users { name age } count greeting }", Python.dict()
+    )
+    var data = result["data"]
+    _assert_equal_str(
+        String(data["users"][0]["name"]), "Ada", "an object layer from a String"
+    )
+    _assert_equal_int(
+        Int(py=Python.int(data["users"][0]["age"])), 36, "a nested int"
+    )
+    _assert_equal_int(
+        Int(py=Python.int(data["count"])), 42, "a document that is a number"
+    )
+    _assert_equal_str(
+        String(data["greeting"]), "hello", "a bare string is a string value"
+    )
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "no errors on the String path")
+    print("[OK] test_resolver_returns_json_string passed")
+
+
+def test_error_elements_are_objects() raises:
+    """Every error element is ``{"message": ...}`` (+ ``path`` when known).
+
+    Until V2-14 the schema path appended bare strings, the http-level
+    400s carried ``{"message": ...}``, and the SSE error frame carried
+    an object again — three shapes for one concept, and the docs showed
+    the string one.  This pins the object, and the path a field-level
+    failure reports.
+    """
+    var schema = _nested_schema()
+    var result = schema.execute("{ users { name nope } }", Python.dict())
+    var errors = result["errors"]
+    _assert_true(len(errors) > 0, "unknown field is reported")
+    var first = errors[0]
+    _assert_true(
+        String(first["message"]).find("Unknown field: nope") != -1,
+        "validation error carries its message",
+    )
+
+    var missing = schema.execute("{ nosuchfield }", Python.dict())
+    var root_err = missing["errors"][0]
+    _assert_true(
+        String(root_err["message"]).find("Unknown field: nosuchfield") != -1,
+        "a root-level failure too",
+    )
+
+    # A field the engine *ran* (rather than rejected up front) reports
+    # where it failed.
+    var boom_schema = GraphQLSchema("demo")
+    boom_schema.query("boom", "String", Python.evaluate("lambda a, c: 1/0"))
+    var boom = boom_schema.execute("{ boom }", Python.dict())
+    var be = boom["errors"][0]
+    _assert_true(
+        String(be["message"]).find("Resolver error for field: boom") != -1,
+        "a raising resolver is reported, not thrown",
+    )
+    _assert_equal_str(String(be["path"][0]), "boom", "the failing field's path")
+    print("[OK] test_error_elements_are_objects passed")
+
+
+def test_execute_document_returns_value() raises:
+    """``execute_document`` is the execution path; ``execute`` adapts it.
+
+    The engine's own result is a ``json.Value``; the Python dict that
+    ``execute`` hands back is rendered from that one document, so the
+    two cannot disagree.
+    """
+    var schema = _nested_schema()
+    var envelope = schema.execute_document("{ users { name } }", "", Python.dict())
+    var rendered = dumps(envelope)
+    _assert_true(
+        rendered.find("Alice") != -1, "value carries the resolver's data: "
+        + rendered,
+    )
+    _assert_true(
+        rendered.find('"errors":[]') != -1, "and its (empty) errors: "
+        + rendered,
+    )
+    var via_python = schema.execute("{ users { name } }", Python.dict())
+    _assert_equal_str(
+        String(via_python["data"]["users"][0]["name"]), "Alice",
+        "the Python adapter agrees",
+    )
+    print("[OK] test_execute_document_returns_value passed")
 
 
 def test_scalar_subselection_validation() raises:
@@ -1041,6 +1158,9 @@ def main() raises:
     test_batch_loader_keeps_present_field()
     test_batch_loader_raising_is_dropped()
     test_batch_loader_missing_key_value()
+    test_resolver_returns_json_string()
+    test_error_elements_are_objects()
+    test_execute_document_returns_value()
     print()
     print("-" * 60)
-    print("ALL GRAPHQL TESTS PASSED (40/40)")
+    print("ALL GRAPHQL TESTS PASSED (43/43)")

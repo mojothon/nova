@@ -13,7 +13,7 @@ from json.prelude import Value, dumps, loads
 from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
-from nova.graphql.types import GraphQLSchema
+from nova.graphql.types import GraphQLSchema, _py_to_value
 from nova.http.streaming import background_stream_response
 from nova.http.responses import json as _json_response
 
@@ -32,30 +32,18 @@ def _gql_state() raises -> PythonObject:
     return sys_mod._nova_graphql
 
 
-def _gql_json(obj: PythonObject) raises -> String:
-    """Serialize a Python object to a JSON string."""
-    var s = Python.evaluate(
-        "lambda o: __import__('json').dumps(o, ensure_ascii=False, default=str)"
-    )(obj)
-    return String(s)
-
-
 def _gql_error(message: String) raises -> Value:
     """Build the GraphQL error envelope ``{"errors": [{"message": ...}]}``.
 
-    Returned as a ``json.Value`` for the caller to ``dumps`` rather than as
-    a dict for ``_gql_json``. This envelope is built from scratch per
-    request, carries nothing the resolver produced, and is handed to
-    nobody else — it is the part of V2-14 that can leave Python dicts in
-    1.x (see ``docs/plans/roadmap-v2.md``). Envelopes that must carry
-    resolver data are NOT built this way yet: that data would have to be
-    serialized by Python and re-parsed here, which measured slower than
-    leaving the whole envelope in Python (59µs vs 48µs per request).
+    One of the three http-level 400s (empty body / invalid JSON /
+    missing ``query``).  Since V2-14 the engine's own errors are the
+    same ``{"message": ...}`` objects, so this is no longer a second
+    shape for one concept — see ``docs/plans/roadmap-v2.md``.
 
     Serializing a Value prints compact separators (``{"errors":[{"message":``
     with no spaces) where Python's ``json.dumps`` used ``", "`` / ``": "``;
-    ``_gql_json`` already asked for ``ensure_ascii=False``, so that part is
-    unchanged. Same JSON document, different whitespace.
+    non-ASCII goes out as UTF-8 either way. Same JSON document,
+    different whitespace.
     """
     var err = loads("{}")
     err.set("message", Value(message))
@@ -215,14 +203,17 @@ def _gql_handler(req: NovaRequest) raises -> Response:
         )
         return background_stream_response(producer, put_timeout_s=0.5)
     if kind == "error":
-        var failed = Python.dict()
-        _ = failed.__setitem__("data", value=Python.evaluate("lambda: None")())
-        _ = failed.__setitem__("errors", value=sub["errors"])
-        return _json_response(_gql_json(failed), status=200)
-    var result = schema.execute_operation(
+        var failed = loads("{}")
+        failed.set("data", loads("null"))
+        failed.set("errors", _py_to_value(sub["errors"]))
+        return _json_response(dumps(failed), status=200)
+    # The one-shot path: the envelope comes back as a Value, so it is
+    # rendered by ``dumps`` — no Python serializer between a resolver
+    # and the wire (V2-14).
+    var envelope = schema.execute_document(
         String(query), String(op_name), context
     )
-    return _json_response(_gql_json(result), status=200)
+    return _json_response(dumps(envelope), status=200)
 
 
 # ── Public handler ─────────────────────────────────────────────────
