@@ -25,7 +25,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 | 编号 | 主题 | 状态 | 完成判据（可见的地方） |
 |------|------|------|------------------------|
-| [V2-01](#v2-01-默认错误形状统一为-rfc-9457) | 默认错误形状统一为 RFC 9457 | 🟥 2.0 必做 | 不挂中间件也满足 `problem+json` |
+| [V2-01](#v2-01-默认错误形状统一为-rfc-9457) | 默认错误形状统一为 RFC 9457 | ✅ 2026-09-22 落地 | 不挂中间件也满足 `problem+json`，且结果不再由安装顺序决定 |
 | [V2-02](#v2-02-未知方法打已存在路径回-405) | 未知方法打已存在路径回 405 | ✅ 2026-09-22 落地 | 方法不匹配 → `405` + 必带 `Allow`；两种未命中已分家（含 raw 车道、顺序规范化） |
 | [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | 🟧 2.0 候选 | 默认路径不再为 DI 建 dict |
 | [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | ✅ 2026-09-22 落地 | 默认不再出现这两条路由；`enable_openapi_docs()` 才挂，代价（Python-bound）写在明处 |
@@ -53,15 +53,36 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-01 默认错误形状统一为 RFC 9457
 
-🟥 **2.0 必做**（这条是整个清单的起因）。
+✅ **已落地（2026-09-22）** —— 默认形状翻转（下面「为什么现在不能改」那段仍然成立：这是行为变更，攒到 2.0 才动是对的）。
 
-- **现状**：错误体是一个端点一个端点长出来的 —— recovery 中间件给 `{"error": "..."}`、异常处理器给 `{"status": N, "detail": "..."}`、校验给 `{"detail": [...]}`、agent / A2A 挂载各有各的一次性写法。全是 JSON，互不相同；客户端想知道发生了什么，先得知道是哪条代码路径回的。详见 `src/nova/http/problem.mojo` 的模块 docstring。
+- **改法（生产端，不是管道上再加一层）**：四处开始自己产出文档 —— ①异常处理器 `_default_error_response`
+  直接用 `problem(...).to_response()`，于是 404/405/413/503 一路通吃；② `Recovery` 的 500（`include_detail`
+  照旧决定是否带 detail）；③ 校验的 422，字段数组挪进 `errors` 扩展成员、单条时 msg 也进 `detail`；
+  ④ **会拒绝的中间件自己**（CSRF 的 403、限流的 429）—— 这一处是「顺序不再决定形状」的关键。
+- **完成判据已达成**：裸应用（不挂任何中间件）的 404 / 422 / 500 / 403 四类全部 `problem+json`；两种安装顺序
+  （problem 在 CSRF 内侧 / 外侧）产出的 body **逐字节相同** —— `case_a_rejecting_middleware_owns_its_own_shape`
+  就是这个对照。`case_rejections_escape_when_problem_is_inside` 已删除：它钉的正是这次拆掉的顺序依赖。
+- **404 那条为什么特殊**：路由不匹配由管道 terminal（ `_not_found_terminal`）回答，而 terminal 是 `raises thin`
+  —— 一次字符串拼接都干不了，更别说 `problem(...)`。它的 body 只能在**最外层中间件返回之后**由 dispatcher 补上
+  （`nova.http.app_handler._ensure_problem_body`）。既然补在最外层之上，链内任何中间件都碰不到它 ⇒ 回退必须
+  同时把这个形状标志交给 handler，这就是 `Nova.use_legacy_error_bodies()` 一次干两件事的原因。
+- **热挂载那条「管道可以被绕过」依然成立，但不再适用于形状**：`mount_static(..., middleware=False)` 绕开的是
+  中间件，它的 404 现在也带 problem body —— 生产端在链外，绕不过去。
+- **退出的方式保留了**：`app.use_legacy_error_bodies()` ≈ 装 `LegacyErrorBodiesMiddleware` + 给 handler 下形状
+  标志，错误回到 `{"status": N, "detail": ...}`。诚实边界写在
+  [exception-handling.md](../exception-handling.md)：1.x 从来没有单一形状（recovery 是 `{"error":...}`、路由不匹配
+  是空 body、校验是 `{"detail":[...]}`），所以「回退」给的是一个统一形状，不是逐字节还原。
+- **handler 手写的响应体依然不会被改动**：`ProblemDetailsMiddleware` 保留下来专管这件事（职责从「开启」翻转为
+  「改写」），并顺带新增「把已产出文档里的 `instance` 事后擦掉」（`nova.http.problem.strip_instance`）—— 默认值现在
+  总带 `instance`，「关掉它」的含义因此从「不写」变成了「擦掉」。
+- **原「现状」**（改之前）：错误体是一个端点一个端点长出来的 —— recovery 中间件给 `{"error": "..."}`、异常处理器给 `{"status": N, "detail": "..."}`、校验给 `{"detail": [...]}`、agent / A2A 挂载各有各的一次性写法。全是 JSON，互不相同；客户端想知道发生了什么，先得知道是哪条代码路径回的。详见 `src/nova/http/problem.mojo` 的模块 docstring。
 - **已经做好的部分**：`nova.http.problem` 是唯一产出 RFC 9457（`application/problem+json`）的地方，`ProblemDetailsMiddleware` 能把上述任意形状收敛成同一份（含 `type` / `title` / `status` / `detail` / `instance` + 扩展成员）。**四类错误的收敛已在 1.x 实测**（2026-09-18，落地为 `tests/test_problem_details.mojo` 的三个用例）：problem 位于最外层时，404 / 422 / 500 / 403 全部产出 `problem+json`，422 的校验数组以 `errors` 扩展成员保留。顺带补一个此前没记录的事实：**路由不匹配的 404 默认 body 是空的**，只有改写后才带上 `detail` / `instance`。
 - **opt-in 关不掉这条的硬理由（实测）**：中间件链按注册顺序从外往里执行，改写只对「内侧」的响应生效。CSRF 这类会自己拒绝的中间件若装在 problem 之外（更早 `add`），它的 403 直接向上返回，problem 根本不会执行 —— 此时该响应仍是 `{"error":"CSRF token missing or invalid"}`。所以「挂上中间件就统一」这句承诺在 1.x 不可能为真：它要求用户把 problem 摆在所有会拒绝的中间件之外，而这框架无法保证。**这才是只能靠改默认值收口的真正原因**（wire format 那条判定仍然成立，但它不是唯一的理由）。修正前 `docs/exception-handling.md` 写的是「所有 4xx/5xx 响应都会被重写」，已于 2026-09-18 改掉。另一个实测边界：`mount_static(..., middleware=False)` 的热挂载让响应绕开整条中间件链，它的 404 既不是 problem+json 也没有 body（`case_bypassing_mount_escapes_the_rewriter` 并置了默认挂载作对照）。**管道可以被主动绕过** ⇒ V2-01 的解必须是改生产端默认值，而不是在管道上再加一层。
 - **为什么现在不能改**：默认错误体是 wire format。把它从「各处手写」换成 `problem+json`，等于要求所有依赖当前形状的客户端在同一版本里改解析。**这是行为变更，不是新功能**，因此只能随 2.0。
 - **2.0 要做什么**：不挂中间件也默认产出 `problem+json`；中间件的角色从「开启」翻转为「改写/关闭」（例如承载 `type` 前缀、追加扩展成员、或对某条路由保留旧形状）。退出的方式要保留 —— 已经按旧形状写的客户端不能被强制改。
 - **完成判据**：默认应用下，404（路由不匹配）、422（校验）、500（handler 抛异常）、401/403（中间件拒绝）四类响应都满足 `problem+json`，并且不再需要「先挂中间件」这个前置，`tests/test_problem_details.mojo` 才成立；进一步，收敛结果**不得依赖安装顺序** —— 今天顺序装错 403 就逃逸，这个前提在 2.0 必须消失（`case_rejections_escape_when_problem_is_inside` 届时应被删除或反转）。
-- **现在怎么规避**：挂 `ProblemDetailsMiddleware`，见 [docs/exception-handling.md](../exception-handling.md)。
+- **想保留旧形状**：一句 `app.use_legacy_error_bodies()`，见 [docs/exception-handling.md](../exception-handling.md)；
+  想让 handler 手写的 body 也统一，照旧挂 `ProblemDetailsMiddleware`（它的职责现在是「改写」，不是「开启」）。
 
 ### V2-02 未知方法打已存在路径回 405
 

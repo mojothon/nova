@@ -22,30 +22,21 @@ def get_user(req: NovaRequest) raises -> Response:
 
 ## 默认错误响应格式
 
-```json
-{"status": 404, "detail": "User not found"}
-{"status": 500, "detail": "database connection lost"}
-```
+框架捕获异常后返回对应的 HTTP 状态码，body 是一份 RFC 9457 `problem+json` 文档
+（Content-Type 为 `application/problem+json`）：非 HTTP 异常统一回退为 500，
+原始异常消息作为 `detail`。完整形状与迁移回 1.x 旧形状的方法见下一节。
 
-非 HTTP 异常统一回退为 500，原始异常消息作为 detail。
+## 默认就是 RFC 9457 problem+json
 
-## RFC 9457 problem+json（可选）
-
-上面这个 `{"status": N, "detail": "..."}` 是 Nova 的默认形状，**1.0 之后不会改变**。想统一成
-[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) 的 `application/problem+json`，挂一个中间件即可——
-它会把**流经自己这一层**的 4xx/5xx 响应（含 handler 手写的 `{"error": ...}`）在出站前重写。
-「流经」不是修辞——装错顺序就有改写不到的响应，见下方小节：
+**框架自己产生的错误**一律是 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+`application/problem+json`，不挂中间件也是——这是 2.0 的默认值（V2-01）。
+1.x 的默认形状 `{"status": N, "detail": "..."}` 至此退休，想回去用一句：
 
 ```mojo
-from nova.middlewares.problem import ProblemDetailsMiddleware
-
-var problems = ProblemDetailsMiddleware()
-app.add_middleware(problems.install())   # 必须装在 Recovery 之外（即更早 add）
-var recovery = RecoveryMiddleware()
-app.add_middleware(recovery.install())
+app.use_legacy_error_bodies()
 ```
 
-重写后的响应：
+默认出来的响应：
 
 ```json
 {
@@ -57,53 +48,83 @@ app.add_middleware(recovery.install())
 }
 ```
 
-- `title` 来自状态码（人读，不含内部细节）；`instance` 默认是请求路径；
-  路径可能带 id/token 时可用 `ProblemDetailsMiddleware(False)` 关掉。
-- 已是 `problem+json` 的响应原样放行（幂等）；
-  `Retry-After` / `WWW-Authenticate` / `Allow` / `Vary` 会被保留——丢了它们，429 就变成了没法行动的 429。
-- 原 body 若是 JSON，其 `detail` / `error` / `message` 会被**按 JSON 原样搬运**（不会二次转义）；
-  422 的 `{"detail":[...]}` 会转成 `errors` 数组成员。
+### 默认值覆盖哪些路径
 
-### 安装顺序：为什么会改写不到
+| 错误 | 谁产出的 | body 里有什么 |
+|---|---|---|
+| 404 / 405 路由不匹配 | dispatcher（出Dispatcher后补） | `detail` + `instance`；405 另带 `Allow` |
+| 413 body 超限 / 503 背压 | `_dispatch_error` | `detail` |
+| 422 校验失败 | `nova.validation.schema` | 字段列表在 `errors` 扩展成员 |
+| 500 handler 抛异常 | `Recovery` 或 dispatcher | `detail` 只在 `include_detail=True` 时带上 |
+| 403 CSRF / 429 限流 | 拒绝的那个中间件自己 | 各自的 detail |
 
-中间件链按**注册顺序**从外往里执行，先 `add` 的在外层；改写发生在响应回到自己这一层时。
-因此只有在 problem **内侧**产生的错误才轮得到它出手，比它更外层的中间件直接返回的错误会绕过去：
+- `title` 来自状态码（人读，不含内部细节）；`instance` 是请求路径。路径可能带 id/token 时，
+  用 `ProblemDetailsMiddleware(False)` 把它抹掉——见末节。
+- 422 的每条错误仍是 `{loc, msg, type}`；只有一条时，它的 msg 也会进 `detail`。
+- **handler 自己写的响应体不会被改动**：`return json('{"error":"bad input"}', 400)`
+  出去什么样还是什么样。统一的是「框架的错误」，不是「应用的错误」。
 
-```mojo
-var problems = ProblemDetailsMiddleware()
-app.add_middleware(problems.install())   # ① 先装 => 最外层
-var recovery = RecoveryMiddleware()
-app.add_middleware(recovery.install())   # ② 内侧的 500 会被 ① 改写
-var csrf = CsrfMiddleware()
-app.add_middleware(csrf.install())       # ③ 内侧的 403 也会被 ① 改写
-```
+### 安装顺序：为什么现在改不动形状了
 
-把 ③ 挪到 ① 之前，CSRF 就跑到外层了，它的 403 不再经过 problem：
+在 1.x 里这是答案决定形状的地方：中间件链按**注册顺序**从外往里执行，先 `add` 的在外层；
+改写只发生在响应回到自己这一层时，所以比 problem 更外层的拒绝会直接绕过去——
 
 ```mojo
 var csrf = CsrfMiddleware()
 app.add_middleware(csrf.install())       # 先装 => 最外层
 var problems = ProblemDetailsMiddleware()
 app.add_middleware(problems.install())   # 在 CSRF 内侧，看不到它的 403
-# => 403 原样发出：{"error":"CSRF token missing or invalid"}
+# 1.x：403 原样发出 {"error":"CSRF token missing or invalid"}
+# 2.0：{"type":"about:blank","title":"Forbidden","status":403,
+#       "detail":"CSRF token missing or invalid"}
 ```
 
-实测（2026-09-18）：problem 位于最外层时，V2-01 点名的四类错误全部收敛为 problem+json ——
-404（路由不匹配）、422（校验）、500（handler 抛异常）、403（CSRF 拒绝），
-其中 422 的校验数组以 `errors` 扩展成员保留。**路由不匹配的 404 默认 body 是空的**，
-只有挂上中间件才会带上 `detail` / `instance`。
+因为 2.0 里 CSRF 的 403 **自己就是** problem 文档。会拒绝的中间件（CSRF、限流）各自产出文档，
+这是 V2-01 的另一半：**客户端看到的形状不再由装配顺序决定**。
+对照断言在 `tests/test_problem_details.mojo` 的
+`case_a_rejecting_middleware_owns_its_own_shape`——两种顺序产出的 body 逐字节相同。
 
 「路由不匹配」现在是两种响应（V2-02 起）：**路径不存在** → `404`；**路径存在而动词没注册**
-→ `405` 且必带 `Allow`。两者都走这里的错误分发，所以 `add_exception_handler(405, ...)` 能接管
-后者，problem 中间件也照样把它收成 problem+json —— 与 404 一样，挂着中间件才带 `detail`。
+→ `405` 且必带 `Allow`。两者都走这里的错误分发。
 
-这也说明为什么这件事留到 2.0：只要靠 opt-in 中间件，就永远管不到比它更外层的拒绝。
-要让所有路径统一，得改默认值本身，见 `docs/plans/roadmap-v2.md` 的 V2-01。
+### 回退的那个一行都管什么事
 
-还有一个更彻底的旁路：`mount_static(..., middleware=False)` 让该挂载的响应绕开整条链
-（见其 docstring 的 hot mount），此时连 problem 也收不到 —— 它的 404 依旧没有 body。
-这条本身是设计如此，但它说明了一件更关键的事：**管道是可以被绕过去的**。
-所以统一错误形状的真解在「生产端」（默认值本身），不在「管道端」（再多一层中间件）。
+`app.use_legacy_error_bodies()` 做两件事，因为错误出自两个地方：
+
+1. 装 `LegacyErrorBodiesMiddleware`——管链条上产生的（recovery 的 500、CSRF 的 403、
+   校验的 422、`_dispatch_error` 的 4xx/5xx）；
+2. 把形状标志传给 handler——管 404 那条。原因：路由不匹配由管道的 terminal 回答，而 terminal 是
+   `raises thin`，连一次字符串拼接都干不了，body 只能在最外层中间件返回**之后**由
+   dispatcher 补上（`nova.http.app_handler._ensure_problem_body`）。既然补在最外层之上，
+   链内的中间件就碰不到它——这才需要那个标志。
+
+诚实边界：**1.x 从来没有一个形状**，所以也不存在「旧行为」可以整体还原——recovery 给的是
+`{"error":...}`、路由不匹配给的是空 body、422 给的是 `{"detail":[...]}`。回退给的是一个统一形状
+`{"status": N, "detail": ...}`（校验除外，它原来的 body 就是那个数组）。要某条路径逐字节复刻
+旧状的，用 `add_exception_handler` 自己接管那个状态码。
+
+最后是那个更彻底的旁路：`mount_static(..., middleware=False)` 让该挂载绕开整条链
+（见其 docstring 的 hot mount）。它绕开的是**中间件**，不是默认值——现在它的 404 也带
+problem body。真解毕竟在生产端：管道能被绕过去，源头不会。
+
+### ProblemDetailsMiddleware 现在管什么
+
+2.0 起职责从「开启 problem」翻转成**改写**——默认形状已经不用它开了：
+
+```mojo
+var problems = ProblemDetailsMiddleware()      # include_instance=True（默认）
+app.add_middleware(problems.install())
+```
+
+- handler 手写的错误体（`< 400` 和成功响应都不动）：`{"error": ...}` → problem 文档，
+  原 JSON 里的 `detail` / `error` / `message` **按 JSON 原样搬运**（不会二次转义）。
+- `include_instance=False`：把请求路径从**已经产出**的文档里抹掉
+  （`nova.http.problem.strip_instance`）。默认值现在总带 `instance`，所以「关掉它」的含义
+  从「不写」变成了「事后擦掉」——这也是它现在仍需装着才能生效的唯一理由。
+- 已是 `problem+json` 的原样放行（幂等）；`Retry-After` / `WWW-Authenticate` / `Allow` / `Vary`
+  会被保留——丢了它们，429 就变成了没法行动的 429。
+
+一句话分工：默认值管「框架的错误」，它管「应用的错误」。
 
 想自己产出 problem 文档（而不是事后重写）：
 

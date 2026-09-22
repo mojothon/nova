@@ -38,7 +38,7 @@
 - ⚡ **极致性能 (Blazing Fast)**: 基于 Flare 异步 I/O 引擎 + SO_REUSEPORT 内核级分发，单 Worker 实测 **31,000+ QPS**，4 Worker 扩展至 **117,000+ QPS**（近线性 3.77x），达成 100k+ 目标，逼近 Go/Rust 级别性能。
 - 🧵 **多 Worker 进程模型 (3 Modes)**: `nova worker.mojo` 提供单进程（默认）、`--worker` 从属、`--workers N` 主从监督三种运行时模式；master 每 500ms 监控、崩溃自动重启，优雅停机（SIGTERM → 10s → SIGKILL）。
 - 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie**（基于内存池的基数树），支持动态路径参数、路由组（`RouterGroup`）、版本化路由（`VersionedGroup`），$O(K)$ 级极速匹配。
-- 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression`、`ProblemDetails`（RFC 9457 错误体）中间件，支持上下文状态传递与自定义中间件。
+- 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression`、`ProblemDetails`（改写 RFC 9457 错误体）、`LegacyErrors`（回退 1.x 错误体）中间件，支持上下文状态传递与自定义中间件。
 - 🌐 **HTTP/1.1 + HTTP/2 + HTTP/3 + TLS + 流式 (Protocol)**: 基于 Flare sans-I/O 的 HTTP/2（ALPN h2）与 HTTP/3（QUIC, `run(http3=True)`,后台线程共享同一 app handler）,TLS 阻塞握手、HTTP/1.1 keep-alive、SSE / NDJSON / 流式响应与后台任务。
 - 🗄️ **ORM 全家桶 (Data Layer)**: 同步 ORM 支持 SQLite / PostgreSQL / MySQL，含连接池、关系、Migration v2；**异步 ORM**（`AsyncEngine` 统一 API + 三后端：PostgreSQL=asyncpg 事件循环池、SQLite/MySQL=后台线程池）解除高并发下同步 ORM 阻塞事件循环的问题。另有 `ETag/304` 与 `ResponseCache` 缓存层，支持 **Redis 分布式后端**（`CacheMiddleware.redis()`，跨 worker/跨进程共享缓存）。
 - 📈 **可观测性 (Observability)**: metrics / health（liveness + readiness）/ 结构化日志轮转 / W3C 分布式追踪，以及 **零 SDK 的 OTLP/HTTP 导出**（对接 OpenTelemetry Collector / Grafana Tempo / Jaeger）。
@@ -97,7 +97,7 @@ nova/
 ├── datastar.mojo  Datastar SSE 超媒体事件（patch-elements / patch-signals）
 ├── http/          HTTP/1.1 + HTTP/2 + HTTP/3(QUIC) + TLS、responses、StaticFiles、模板、SSE/NDJSON、流式
 ├── routing/       Segment Trie、RouterGroup、RouteRecord、版本化路由 + validation/ 校验
-├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression / ProblemDetails
+├── middlewares/   RequestID / Recovery / Logger / CORS / RateLimit / Compression / ProblemDetails / LegacyErrors
 ├── observability/ metrics、health、NDJSON 结构化日志（W3C trace）、OTLP/HTTP 导出
 ├── security/      JWT、bcrypt 风格、CSRF、SecurityHeaders
 ├── cache/         ETag + 304、ResponseCache + Redis 分布式后端
@@ -240,7 +240,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / 响应缓存要跨 worker 一致必须挂 Redis 后端（已支持）；限流计数**不是**跨进程的——每 worker 一个计数单元（见第 9 条）；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器仍是每进程一份**，清单与三条出路见 [docs/worker.md](docs/worker.md) 的「跨进程状态边界」。
 3. **任务队列没有 ack：worker 中途死掉，任务就永久消失**：`TaskBroker.consume` 是 `BRPOP`（`src/nova/tasks/broker.mojo`）—— 消息弹出即离开队列，没有处理列表、没有可见性超时、也没有回收路径，handler 还没跑完 `pending()` 已经是 0。于是 worker 崩溃 / 被 SIGKILL / handler 抛错时这条任务**永久消失**：队列、DLQ 和之后的每次 `consume` 都坚持它从不存在（`max_attempts` 也就无从谈起 —— 重试的前提是消息还在）。对照断言在 `tests/test_known_gaps.mojo`。 🟧 [V2-17](docs/plans/roadmap-v2.md)。
 4. **TLS 服务器是单线程串行 accept**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True` —— accept → 等首字节 → 握手 → 处理 → 下一个，**一个连接在被处理的期间，其他连接不会被 accept**。已经装了握手前的 `poll` 等待（完成 TCP 握手后一个字节都不发的客户端不再拖住整条循环，实测 9.8s → 4.7s），但并发 accept 没做：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以 31k / 117k 那两个数字**只覆盖明文** —— TLS 下的并发能力远低于此，且从未测量。 🟧 [V2-18](docs/plans/roadmap-v2.md)。
-5. **错误响应默认形状仍是旧格式**：1.0 之后行为不可在 MINOR 里改，所以 RFC 9457 `application/problem+json` 是**可选**的——挂 `ProblemDetailsMiddleware` 才统一（见 [docs/exception-handling.md](docs/exception-handling.md)）；不挂就是各处手写的 JSON 错误体。 🟥 [V2-01](docs/plans/roadmap-v2.md)——这条是整个清单的起因。
+5. **回退旧错误形状只能给「一个」形状**：2.0 起（🟩 [V2-01](docs/plans/roadmap-v2.md)）框架自己的错误默认就是 RFC 9457 `application/problem+json`，`app.use_legacy_error_bodies()` 可以退回 `{"status": N, "detail": ...}`——但 1.x 从来没有单一形状（recovery 给 `{"error":...}`、路由不匹配给空 body、校验给 `{"detail":[...]}`），所以回退做到的只是「一个统一旧形状」，要某条路径逐字节复刻还得自己挂 `add_exception_handler`（见 [docs/exception-handling.md](docs/exception-handling.md)）。
 6. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。偏离的具体口径（`*` 不当通配符、`q=0` 仍然接受、只截一次到主语言子标签）连同「两个函数**应当**不一致」的三组对照断言都钉在 `tests/test_i18n_fallback.mojo`，行为表见 [docs/i18n.md](docs/i18n.md) 的「回退策略」。 ⬜ [V2-05](docs/plans/roadmap-v2.md)——偏离是设计，不是待办。
 7. **LLM Provider 之外的出站调用未统一到重试策略**：MCP 的 RPC 已于 09-20 接上 `Timeout` / `RetryPolicy` / `ClientConfig`（`McpClient(..., retry=...)`；RPC 是 POST，而 `RetryPolicy` 默认只重试幂等方法 —— 要重试得显式开 `retry_non_idempotent`），`use_pool=True` 的连接池原样保留。仍各走各的是 OTLP 导出与 MCP OAuth 的 token 请求：它们在 Python 侧用 `urllib` 发，不参与这套策略（理由见 🟩 [V2-21](docs/plans/roadmap-v2.md)）。
 8. **明文请求体没发完时得不到明确答复（socket 层事实，进程内测试看不到）**：`Content-Length` 承诺的上行没有发完时，服务端既不报错也不回 `4xx`，而是一直等到空闲计时器把连接收掉 —— 连接是被占住，不是被拒绝。（`Transfer-Encoding: chunked` 的上行已不属于这一条：09-20 起上游 flare 的请求解析器按分块帧收尾，handler 拿到完整请求体；此前是空体 + 紧随 `400` + 关连接。已随 flare `0.2.1` 发布（0.2.1 与 0.2.0 build 5 同一份源码，抬 MINOR 只为让该修复能被依赖钉住 —— conda 约束不到 build），nova 依赖已收紧到 `>= 0.2.1,<0.3`。）两条都由 `tests/test_wire_protocol.mojo` 钉住（TCP keep-alive、流水线字节对齐、chunked 请求与响应分帧也在这份里）。 🟩 [V2-09](docs/plans/roadmap-v2.md)「chunked 那一半已由上游修掉」。

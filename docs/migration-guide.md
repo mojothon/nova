@@ -183,6 +183,46 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   **HEAD 是唯一的例外**：Nova 没有隐式的 `HEAD → GET` 映射（`app.head` 是单独注册，与本次无关），因此
   GET-only 的路径挨 `HEAD` 拿到 `405` + `Allow: GET`；要让 HEAD 可用，显式注册 `app.head(path, handler)`。
 
+- **框架自己的错误默认变成 RFC 9457 `application/problem+json`（默认形状变了）**：过去不挂任何
+  中间件时，各处给的是各自手写的 JSON —— 异常处理器 `{"status":404,"detail":"..."}`、recovery
+  `{"error":"Internal Server Error"}`、限流 `{"error":"Too Many Requests"}`、CSRF
+  `{"error":"CSRF token missing or invalid"}`、校验 `{"detail":[...]}`、路由不匹配的 404 连 body 都没有。
+  `ProblemDetailsMiddleware` 能把「流经它这一层」的这些 body 统一成 problem 文档，但**装错顺序就有
+  改写不到的响应** —— 所以只要靠 opt-in 中间件，就永远管不到比它更外层的拒绝。
+
+  现在统一的是**生产端**：四处都改为自己产出 problem 文档，不挂中间件也是。
+
+  | 错误 | 改前 | 改后 |
+  | --- | --- | --- |
+  | 404 / 405 路由不匹配 | 空 body（或 `{"status":404,"detail":...}`） | `{"type":"about:blank","title":"Not Found","status":404,"detail":"No route matches GET /nope","instance":"/nope"}` |
+  | 422 校验 | `{"detail":[{"loc":[...],"msg":"...","type":"..."}]}` | 同一份数组挪进 `errors` 扩展成员，单条时 msg 也进 `detail` |
+  | 500 `Recovery` | `{"error":"Internal Server Error"}` | problem 文档，`include_detail=True` 时才带 `detail` |
+  | 403 CSRF / 429 限流 | `{"error":"..."}` | problem 文档；`Retry-After` / `Allow` 等头原样保留 |
+
+  **客户端要改**：解析错误体的那一处。以往读 `["detail"]` / `["error"]` 的地方改读 `["detail"]`（字段名
+  统一了，不再是三种），401/403/429 各自的 `Retry-After` / `WWW-Authenticate` / `Allow` 头不受影响。
+
+  **服务端通常不用改**：路由、handler、`add_exception_handler` 都一行不动。**handler 手写的响应体也
+  不会被改动** —— 统一的是「框架的错误」，应用自己写的 `return json('{"error":"..."}', 400)` 出去什么样
+  还是什么样（要连它一起统一，照旧挂 `ProblemDetailsMiddleware`，它的职责从「开启」翻转成了「改写」）。
+
+  **不想改客户端就回退**：一句
+
+  ```mojo
+  app.use_legacy_error_bodies()   # 装 LegacyErrorBodiesMiddleware + 给 handler 下形状标志
+  ```
+
+  它做两件事，因为错误出自两个地方：中间件改写链路上的那些，`app.legacy_error_bodies` 标志负责 404
+  —— 路由不匹配由管道 terminal 回答，terminal 是 `raises thin`（连一次字符串拼接都干不了），body 只能在
+  最外层中间件返回**之后**由 dispatcher 补上，链内的中间件碰不到它。
+
+  回退的诚实边界：**1.x 从来没有单一形状**，所以「旧行为」也还原不成一个东西。回退给的是统一形状
+  `{"status": N, "detail": ...}`（校验例外，它原来的 body 就是那个数组）。要某条路径逐字节复刻旧状的，
+  用 `add_exception_handler` 自己接管那个状态码。
+
+  附带一个变好的副作用：形状**不再由装配顺序决定** —— CSRF 的 403 自己就是 problem 文档，装在
+  `ProblemDetailsMiddleware` 内侧或外侧产出的 body 逐字节相同。
+
 
 
 ### 1.0.0（0.x 阶段收口;自此仅 MAJOR 破坏）

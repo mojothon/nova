@@ -106,6 +106,23 @@
   `HEAD → GET` 映射（`app.head` 是单独注册，与本次无关），所以 GET-only 的路径挨 `HEAD` 拿到的是
   `405` + `Allow: GET`，与改之前拿 404 一致地「不满足」。这一条若要做，是另一次的活。
 
+- **框架自己的错误默认改成 RFC 9457 `application/problem+json`（V2-01）**：过去不挂中间件时各处给的是
+  各自手写的 body —— 异常处理器 `{"status":404,"detail":"..."}`、recovery `{"error":"Internal Server Error"}`、
+  限流 `{"error":"Too Many Requests"}`、CSRF `{"error":"CSRF token missing or invalid"}`、校验
+  `{"detail":[...]}`、路由不匹配的 404 连 body 都没有；`ProblemDetailsMiddleware` 能统一「流经它这一层」的这些，
+  但装错顺序就有改写不到的响应。现在改的是**生产端**：四处各自产出 problem 文档，不挂中间件也是 ——
+  404/405/413/503 走 `_default_error_response`，422 的字段数组挪进 `errors` 扩展成员（单条时 msg 也进 `detail`），
+  500 由 recovery 产出（`include_detail` 依旧控制 detail 是否出现），429 与 CSRF 的 403 由拒绝它们的中间件自己产出。
+  路由不匹配那条特殊：管道 terminal 是 `raises thin`，一次字符串拼接都干不了，body 只能在最外层中间件返回之后
+  由 dispatcher 补上（`_ensure_problem_body`）——这也是为什么回退要一起把形状标志传给 handler。
+  形状从此**不再由装配顺序决定**：CSRF 装在 problem 内侧或外侧，403 的 body 逐字节相同。
+  **handler 自己写的响应体不会被改动**，要连它一起统一照旧挂 `ProblemDetailsMiddleware`（职责从「开启」翻转为
+  「改写」，并新增「把 instance 事后擦掉」的能力：`strip_instance`）。**迁移**：客户端解析错误体的一处
+  （三种字段统一成 `detail`），以及不想动客户端就一句 `app.use_legacy_error_bodies()` 回退 —— 诚实边界是 1.x
+  从来没有单一形状，回退给的是统一形状 `{"status":N,"detail":...}`，逐字节复刻得自己接管那个状态码。
+  测试：`tests/test_problem_details.mojo` 新增 3 例（裸应用四类错误同形 / 两种安装顺序逐字节相同 /
+  回退后回到旧形状），并删除 `case_rejections_escape_when_problem_is_inside` —— 它钉的正是这次拆掉的顺序依赖。
+
 ### Changed
 
 - **tasks:作业 id 计数器从 Python int 回到 Mojo `Int`**（`TaskScheduler._next_id`）。调度器的 jobs 表本身
@@ -291,6 +308,13 @@
 - **构建命令补全链接旗标**（`nova/cli/interpreter.mojo::link_flags()`）：`Runner.build()` 现在加上 `-I src`（仅当 `src/` 存在）与 `-Xlinker -L<sys.prefix>/lib -lpythonX.Y`。此前任何一次 `nova serve` 的构建都会挂在 `undefined reference to PyGILState_Ensure`。
 
 ### Added
+
+- **`LegacyErrorBodiesMiddleware`（配合 `Nova.use_legacy_error_bodies()`）**：V2-01 把默认错误形状改成
+  RFC 9457 problem+json，这一件是它的出口 —— 装上后错误回到 `{"status": N, "detail": ...}`，
+  供这次没法跟着改客户端的应用使用。`use_legacy_error_bodies()` 一次干两件事：装这个中间件（管链路上的错误），
+  并把形状标志传给 handler（管 404 —— 它的 body 在最外层中间件返回之后才补上，链内碰不到）。
+  转换走 `nova.http.problem.legacy_body()`：`detail` / `errors` 按 JSON 原样搬运，不做二次转义；
+  校验回到 `{"detail":[...]}`，因为它在 1.x 里本来就是那个数组。
 
 - **密码哈希的 KDF 换成纯 Mojo 的 bcrypt_pbkdf**：`hash_password()` 不再经过 `mojo_bcrypt` 垫片、也不再
   需要 Python `bcrypt`。新增 `nova.security.sha512`（FIPS 180-4）、`nova.security.blowfish_tables`（π 常量
