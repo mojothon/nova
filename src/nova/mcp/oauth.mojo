@@ -26,6 +26,7 @@ Client flow (PKCE)::
     var client = McpClient(base_url="...").with_bearer(token)
 """
 
+from std.ffi import external_call
 from std.python import Python, PythonObject
 from std.collections import List
 
@@ -39,18 +40,51 @@ from nova.http.responses import redirect, json as nova_json, Response
 from nova.mcp.types import _new_array, _new_object
 from nova.security.sha256 import sha256
 
+# ── Python helpers ──────────────────────────────────────────────────────
+#
+# The bearer gate and the three OAuth endpoints used to compile a lambda
+# per call — 42 of them in this module.  Bound attributes compile nothing
+# (``d.get``, ``u.parse_qs``, ``p.urlencode``, ``time.time``), and the
+# four predicates below are single C calls.
+
+
+def _py_is_none(o: PythonObject) raises -> Int32:
+    """``o is None`` — one C call, no source compile."""
+    return external_call["Py_IsNone", Int32](o)
+
+
+def _py_bool(o: PythonObject) raises -> Bool:
+    """``bool(o)``: 1 is true, 0 false, negative is an error."""
+    return external_call["PyObject_IsTrue", Int32](o) > 0
+
+
+def _py_contains(seq: PythonObject, item: PythonObject) raises -> Bool:
+    """``item in seq`` — sequence protocol, so lists work as well as dicts.
+
+    Sets no exception for a miss, unlike the missing-key probes.
+    """
+    return external_call["PySequence_Contains", Int32](seq, item) > 0
+
+
+def _py_float(o: PythonObject) raises -> Float64:
+    """``float(o)`` straight from the C number protocol (-1.0 on error)."""
+    return external_call["PyFloat_AsDouble", Float64](o)
+
+
+def _py_now() raises -> Float64:
+    """``time.time()`` through a bound attribute."""
+    return _py_float(Python.import_module("time").time())
+
+
 # ── Store ───────────────────────────────────────────────────────────────
 
 
 def _oauth_store() raises -> PythonObject:
     """Return the ``sys._nova_mcp["oauth"]`` config dict (lazily created)."""
     var sys = Python.import_module("sys")
-    var store = Python.evaluate("lambda s: s._nova_mcp")(sys)
-    var oauth = Python.evaluate("lambda d: d.get('oauth')")(store)
-    var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(oauth))
-    )
-    if is_none != 0:
+    var store: PythonObject = sys._nova_mcp
+    var oauth = store.get(PythonObject("oauth"))
+    if _py_is_none(oauth) != 0:
         var cfg = Python.dict()
         _ = cfg.__setitem__(PythonObject("required"), value=PythonObject(False))
         _ = cfg.__setitem__(PythonObject("clients"), value=Python.dict())
@@ -135,42 +169,30 @@ def mcp_set_oauth_required(require: Bool) raises:
 
 def mcp_oauth_required() raises -> Bool:
     var oauth = _oauth_store()
-    var r = Python.evaluate("lambda o: bool(o.get('required', False))")(oauth)
-    return Bool(py=Python.int(r))
+    return _py_bool(oauth.get(PythonObject("required"), PythonObject(False)))
 
 
 def mcp_oauth_check_auth(auth_header: String) raises -> Bool:
     """Validate ``Authorization: Bearer <token>`` against issued tokens."""
     if auth_header == "":
         return False
-    var parts = Python.evaluate("lambda s: s.split(' ', 1)")(
-        PythonObject(auth_header)
-    )
-    var scheme = String(
-        Python.evaluate("lambda p: p[0] if len(p) > 0 else ''")(parts)
-    )
-    var token = String(
-        Python.evaluate("lambda p: p[1] if len(p) > 1 else ''")(parts)
-    )
+    # "Bearer <token>".  Splitting on the first space is what
+    # ``str.split(' ', 1)`` did — everything after it is the token, spaces
+    # and all — and doing it here costs no Python call at all.
+    var sp = auth_header.find(" ")
+    if sp < 0:
+        return False
+    var scheme = String(auth_header[byte=0:sp])
+    var token = String(auth_header[byte=sp + 1:])
     if scheme.lower() != "bearer" or token == "":
         return False
     var oauth = _oauth_store()
-    var tokens = Python.evaluate("lambda o: o.get('tokens', {})")(oauth)
-    var entry = Python.evaluate("lambda d, k: d.get(k)")(
-        tokens, PythonObject(token)
-    )
-    var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(entry))
-    )
-    if is_none != 0:
+    var tokens = oauth.get(PythonObject("tokens"), Python.dict())
+    var entry = tokens.get(PythonObject(token))
+    if _py_is_none(entry) != 0:
         return False
-    var now = Float64(py=Python.float(
-        Python.evaluate("lambda: __import__('time').time()")()
-    ))
-    var exp = Float64(py=Python.float(
-        Python.evaluate("lambda e: float(e.get('expires_at', 0))")(entry)
-    ))
-    return now < exp
+    var exp = _py_float(entry.get(PythonObject("expires_at"), PythonObject(0)))
+    return _py_now() < exp
 
 
 # ── Server endpoints ────────────────────────────────────────────────────
@@ -227,7 +249,7 @@ def _oauth_register(req: NovaRequest) raises -> Response:
     var client_id = "client-" + random_hex(8)
     var client_secret = random_hex(24)
     var oauth = _oauth_store()
-    var clients = Python.evaluate("lambda o: o['clients']")(oauth)
+    var clients = oauth["clients"]
     var entry = Python.dict()
     _ = entry.__setitem__(PythonObject("client_name"), value=PythonObject(client_name))
     _ = entry.__setitem__(PythonObject("client_secret"), value=PythonObject(client_secret))
@@ -266,37 +288,25 @@ def _oauth_authorize(req: NovaRequest) raises -> Response:
             status=400,
         )
     var oauth = _oauth_store()
-    var clients = Python.evaluate("lambda o: o.get('clients', {})")(oauth)
-    var client = Python.evaluate("lambda d, k: d.get(k)")(
-        clients, PythonObject(client_id)
-    )
-    var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(client))
-    )
-    if is_none != 0:
+    var clients = oauth.get(PythonObject("clients"), Python.dict())
+    var client = clients.get(PythonObject(client_id))
+    if _py_is_none(client) != 0:
         return nova_json('{"error":"invalid_client"}', status=400)
-    var uris = Python.evaluate("lambda c: c.get('redirect_uris', [])")(client)
-    var uri_ok = Int(
-        py=Python.evaluate("lambda u, r: int(r in u)")(uris, PythonObject(redirect_uri))
-    )
-    if uri_ok == 0:
+    var uris = client.get(PythonObject("redirect_uris"), Python.list())
+    if not _py_contains(uris, PythonObject(redirect_uri)):
         return nova_json(
             '{"error":"invalid_request","error_description":"redirect_uri not registered"}',
             status=400,
         )
     var code = "code-" + random_hex(12)
-    var codes = Python.evaluate("lambda o: o['codes']")(oauth)
+    var codes = oauth["codes"]
     var entry = Python.dict()
     _ = entry.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
     _ = entry.__setitem__(PythonObject("challenge"), value=PythonObject(challenge))
     _ = entry.__setitem__(PythonObject("method"), value=PythonObject(method))
     _ = entry.__setitem__(PythonObject("redirect_uri"), value=PythonObject(redirect_uri))
-    var ttl = Int(
-        py=Python.evaluate("lambda o: int(o.get('code_ttl', 600))")(oauth)
-    )
-    var now = Float64(py=Python.float(
-        Python.evaluate("lambda: __import__('time').time()")()
-    ))
+    var ttl = Int(py=oauth.get(PythonObject("code_ttl"), PythonObject(600)))
+    var now = _py_now()
     _ = entry.__setitem__(PythonObject("expires_at"), value=PythonObject(now + Float64(ttl)))
     _ = codes.__setitem__(PythonObject(code), value=entry)
     if redirect_uri == "urn:ietf:wg:oauth:2.0:oob":
@@ -315,50 +325,43 @@ def _oauth_authorize(req: NovaRequest) raises -> Response:
 def _oauth_token(req: NovaRequest) raises -> Response:
     """Token endpoint: exchanges a PKCE-verified code for an access token."""
     var urlparse = Python.import_module("urllib.parse")
-    var form = Python.evaluate(
-        "lambda u, b: u.parse_qs(b, keep_blank_values=True)"
-    )(urlparse, PythonObject(req.body_text()))
-    var get1 = Python.evaluate("lambda d, k: d.get(k, [''])[0]")
-    var grant_type = String(get1(form, PythonObject("grant_type")))
-    var code = String(get1(form, PythonObject("code")))
-    var verifier = String(get1(form, PythonObject("code_verifier")))
-    var client_id = String(get1(form, PythonObject("client_id")))
-    var redirect_uri = String(get1(form, PythonObject("redirect_uri")))
+    var form = urlparse.parse_qs(
+        PythonObject(req.body_text()), keep_blank_values=PythonObject(True)
+    )
+    # ``parse_qs`` yields lists; a missing key is a one-empty-string list.
+    var missing = Python.list()
+    _ = missing.append(PythonObject(""))
+    var grant_type = String(form.get(PythonObject("grant_type"), missing)[0])
+    var code = String(form.get(PythonObject("code"), missing)[0])
+    var verifier = String(form.get(PythonObject("code_verifier"), missing)[0])
+    var client_id = String(form.get(PythonObject("client_id"), missing)[0])
+    var redirect_uri = String(form.get(PythonObject("redirect_uri"), missing)[0])
     if grant_type != "authorization_code":
         return nova_json('{"error":"unsupported_grant_type"}', status=400)
     var oauth = _oauth_store()
-    var codes = Python.evaluate("lambda o: o.get('codes', {})")(oauth)
-    var entry = Python.evaluate("lambda d, k: d.get(k)")(
-        codes, PythonObject(code)
-    )
-    var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(entry))
-    )
-    if is_none != 0:
+    var codes = oauth.get(PythonObject("codes"), Python.dict())
+    var entry = codes.get(PythonObject(code))
+    if _py_is_none(entry) != 0:
         return nova_json(
             '{"error":"invalid_grant","error_description":"code not found"}',
             status=400,
         )
-    var now = Float64(py=Python.float(
-        Python.evaluate("lambda: __import__('time').time()")()
-    ))
-    var exp = Float64(py=Python.float(
-        Python.evaluate("lambda e: float(e.get('expires_at', 0))")(entry)
-    ))
+    var now = _py_now()
+    var exp = _py_float(entry.get(PythonObject("expires_at"), PythonObject(0)))
     if now >= exp:
         return nova_json(
             '{"error":"invalid_grant","error_description":"code expired"}',
             status=400,
         )
-    var e_client = String(Python.evaluate("lambda e: e.get('client_id', '')")(entry))
-    var e_uri = String(Python.evaluate("lambda e: e.get('redirect_uri', '')")(entry))
+    var e_client = String(entry.get(PythonObject("client_id"), PythonObject("")))
+    var e_uri = String(entry.get(PythonObject("redirect_uri"), PythonObject("")))
     if e_client != client_id or (redirect_uri != "" and e_uri != redirect_uri):
         return nova_json(
             '{"error":"invalid_grant","error_description":"client/redirect mismatch"}',
             status=400,
         )
-    var method = String(Python.evaluate("lambda e: e.get('method', 'S256')")(entry))
-    var challenge = String(Python.evaluate("lambda e: e.get('challenge', '')")(entry))
+    var method = String(entry.get(PythonObject("method"), PythonObject("S256")))
+    var challenge = String(entry.get(PythonObject("challenge"), PythonObject("")))
     var pkce_ok: Bool
     if method == "plain":
         pkce_ok = verifier == challenge
@@ -370,12 +373,10 @@ def _oauth_token(req: NovaRequest) raises -> Response:
             status=400,
         )
     # One-time code — consume it
-    _ = Python.evaluate("lambda d, k: d.pop(k, None)")(codes, PythonObject(code))
+    _ = codes.pop(PythonObject(code), PythonObject(None))
     var token = "mcp-token-" + random_hex(24)
-    var tokens = Python.evaluate("lambda o: o['tokens']")(oauth)
-    var ttl = Int(
-        py=Python.evaluate("lambda o: int(o.get('token_ttl', 3600))")(oauth)
-    )
+    var tokens = oauth["tokens"]
+    var ttl = Int(py=oauth.get(PythonObject("token_ttl"), PythonObject(3600)))
     var tentry = Python.dict()
     _ = tentry.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
     _ = tentry.__setitem__(PythonObject("expires_at"), value=PythonObject(now + Float64(ttl)))
@@ -404,30 +405,26 @@ def oauth_exchange_code(
     """
     var urllib = Python.import_module("urllib.request")
     var urlparse = Python.import_module("urllib.parse")
-    var token_url = String(
-        Python.evaluate("lambda u: u.rstrip('/') + '/token'")(
-            PythonObject(base_url)
-        )
-    )
+    var token_url = String(PythonObject(base_url).rstrip(PythonObject("/"))) + "/token"
     var payload = Python.dict()
     _ = payload.__setitem__(PythonObject("grant_type"), value=PythonObject("authorization_code"))
     _ = payload.__setitem__(PythonObject("code"), value=PythonObject(code))
     _ = payload.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
     _ = payload.__setitem__(PythonObject("code_verifier"), value=PythonObject(verifier))
     _ = payload.__setitem__(PythonObject("redirect_uri"), value=PythonObject(redirect_uri))
-    var body = Python.evaluate("lambda p, d: p.urlencode(d).encode('utf-8')")(
-        urlparse, payload
+    var body = urlparse.urlencode(payload).encode(PythonObject("utf-8"))
+    var headers = Python.dict()
+    _ = headers.__setitem__(
+        PythonObject("Content-Type"),
+        value=PythonObject("application/x-www-form-urlencoded"),
     )
-    var req = Python.evaluate(
-        "lambda u, url, data: u.Request(url, data=data, headers={"
-        "'Content-Type': 'application/x-www-form-urlencoded'})"
-    )(urllib, PythonObject(token_url), body)
-    var resp = Python.evaluate("lambda u, r: u.urlopen(r, timeout=10)")(urllib, req)
-    var text = String(Python.evaluate("lambda r: r.read().decode('utf-8')")(resp))
-    var parsed = Python.evaluate("lambda s: __import__('json').loads(s)")(
-        PythonObject(text)
+    var req = urllib.Request(
+        PythonObject(token_url), data=body, headers=headers
     )
-    var access = Python.evaluate("lambda d: d.get('access_token', '')")(parsed)
+    var resp = urllib.urlopen(req, timeout=PythonObject(10))
+    var text = String(resp.read().decode(PythonObject("utf-8")))
+    var parsed = Python.import_module("json").loads(PythonObject(text))
+    var access = parsed.get(PythonObject("access_token"), PythonObject(""))
     if String(access) == "":
         raise Error("OAuth token exchange failed: " + text)
     return String(access)

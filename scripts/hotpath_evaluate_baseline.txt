@@ -113,7 +113,7 @@ src/nova/llm/types.mojo 9
 src/nova/mcp/client.mojo 0
 src/nova/mcp/dispatch.mojo 0
 src/nova/mcp/__init__.mojo 0
-src/nova/mcp/oauth.mojo 42
+src/nova/mcp/oauth.mojo 0
 src/nova/mcp/registration.mojo 1
 src/nova/mcp/resources.mojo 5
 src/nova/mcp/server.mojo 0
