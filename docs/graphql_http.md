@@ -33,6 +33,16 @@ gql.register_routes(app)          # 默认 POST /graphql
 {"data": {"hello": {"name": "World"}}, "errors": []}
 ```
 
+## Resolver 返回值契约
+
+`schema.query()` / `schema.mutation()` / `schema.resolver()` 注册的 resolver 是 Python callable，**返回该字段的数据**：
+
+- **首选（2.0 起）**：返回一个 JSON 文档的**字符串** —— `'{"name": "ada"}'`、`'[1, 2]'`、`'42'`、`None` 表示 null。执行器 `loads` 一次就把它变成要带出去的值，这条路径上没有任何 Python 序列化器。
+- **仍然支持（1.x 形状）**：返回一个 Python dict / list / 标量，经 Python `json.dumps` 转换，结果相同但更慢。
+- 一个**不是** JSON 文档的字符串就是它自身的字符串值（`return "Ada Lovelace"` —— 1.x 里 scalar resolver 就是这个写法）。
+
+嵌套的类型级 resolver 拿到的 `source_value` 仍是 Python 对象（resolver 是 Python 写的），这是这条路上唯一一处必然的跨界往返。
+
 ## 请求格式
 
 `GraphQLHandler` 遵循 GraphQL-over-HTTP 请求约定，JSON body 支持三个字段：
@@ -115,8 +125,10 @@ schema.batch_loader(
 
 ```mojo
 # 静态校验失败 → data 为 null
-{"data": null, "errors": ["Unknown field: nope"]}
+{"data": null, "errors": [{"message": "Unknown field: nope"}]}
 ```
+
+`errors` 的每个元素都是对象：`{"message": ...}`，字段级失败另带 `path`（如 `{"message": "Resolver error for field: boom", "path": ["boom"]}`）。2.0 之前引擎在 schema 路径上直接拼裸字符串，而 HTTP 层的 400 与 SSE 的 error 帧用的是对象——三种形状描述同一件事，文档里写的是裸字符串那个；V2-14 统一成规范要的对象。响应体现在由 `json.Value` 渲染，分隔符是紧凑的（无空格）；按字节比对 `": "` 的代码要改成解析后比较。
 
 ## Subscription（SSE 轮询流）
 
