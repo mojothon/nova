@@ -52,6 +52,11 @@ from nova.mcp.resources import (
     register_builtin_resources,
 )
 
+from nova.mcp.types import (
+    _mcp_store, _py_contains,
+    mcp_set_lookup, mcp_get_lookup, mcp_lookup_resolve,
+)
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -780,6 +785,43 @@ def test_mcp_integration_builtin_resources() raises:
     print("[OK] test_mcp_integration_builtin_resources passed")
 
 
+def test_mcp_lookup_resolve_prefix() raises:
+    """Resolve a resource uri: exact key first, else the longest prefix.
+
+    Template resources register their *scheme* — ``file://`` — and serve
+    any concrete uri under it, so the fallback has to pick the longest
+    matching prefix rather than the first one encountered.  The store is
+    process-wide, so the previous mapping is put back afterwards.
+    """
+    var store = _mcp_store()
+    var prev = Python.dict()
+    if _py_contains(store, "lookup") != 0:
+        prev = store[PythonObject("lookup")]
+
+    var mapping = Python.dict()
+    mapping[PythonObject("nova://doc")] = PythonObject("h_exact")
+    mapping[PythonObject("nova://")] = PythonObject("h_short")
+    mapping[PythonObject("nova://doc/deep/")] = PythonObject("h_long")
+    mapping[PythonObject("文档://")] = PythonObject("h_utf8")
+    mcp_set_lookup(mapping)
+
+    assert_true(mcp_lookup_resolve("nova://doc") == "h_exact",
+                "exact key should win over a shorter prefix")
+    assert_true(mcp_lookup_resolve("nova://doc/deep/x") == "h_long",
+                "longest matching prefix should win")
+    assert_true(mcp_lookup_resolve("nova://other") == "h_short",
+                "a scheme-only prefix should still resolve")
+    assert_true(mcp_lookup_resolve("文档://x") == "h_utf8",
+                "non-ASCII prefixes should match byte-exactly")
+    assert_true(mcp_lookup_resolve("other://doc") == "",
+                "no matching prefix should return \"\"")
+    assert_true(mcp_get_lookup("nova://missing") == "",
+                "a missing exact key should return \"\"")
+
+    store[PythonObject("lookup")] = prev
+    print("[OK] test_mcp_lookup_resolve_prefix passed")
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
@@ -817,6 +859,7 @@ def main() raises:
     tests.append("test_builtin_sqlite_handler")
     tests.append("test_builtin_http_handler")
     tests.append("test_mcp_integration_builtin_resources")
+    tests.append("test_mcp_lookup_resolve_prefix")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -876,6 +919,8 @@ def main() raises:
                 test_builtin_http_handler()
             elif name == "test_mcp_integration_builtin_resources":
                 test_mcp_integration_builtin_resources()
+            elif name == "test_mcp_lookup_resolve_prefix":
+                test_mcp_lookup_resolve_prefix()
             passed += 1
             print("  PASS " + name)
         except e:
