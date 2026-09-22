@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**2.0.0**（2026-09-22）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**2.1.0**（2026-09-23）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **2.1.0** | 2026-09-23 | MINOR：V2-10 的判据从「推断」改成「声明」（路由可声明 `python_free=True`），V2-03 的文档半边（`req.scope` 成为第一选择）；不含任何 Breaking |
 | **2.0.0** | 2026-09-22 | **1.0.0 冻结以来的第一个 MAJOR**——三条 🟥 收口：默认错误形状改为 RFC 9457 problem+json（V2-01，`Nova.use_legacy_error_bodies()` 为回退）、A2A task 存储脱 dict 进 `TaskTable` 且 `get_task()` 返回 `Task`（V2-13）、graphql resolver 有显式返回契约且 errors 元素统一为对象（V2-14）；迁移见 docs/migration-guide.md |
 | **1.1.0** | 2026-09-22 | MINOR：2.0 同批的非破坏性部分先行（Changed 24 / Added 44 / Performance 7 / Fixed 24 / Tests 13），严格向后兼容；11 条 Breaking 留给 2.0 |
 | **1.0.0** | 2026-09-07 | **首个稳定版**——0.x 阶段收口：SSE API 改名（`background_sse_stream` → `sync_sse_stream`）、WS 房间事件驱动 hub 模型（`WsRoom` over flare 0.2，旧协作 API 移除）、GraphQL 语义补齐（DataLoader / 变量 / 片段 / 校验 / 自定义 directive / subscription）、OpenAPI 生成器补全 + `/docs` 自动托管、DevTools HTML 面板、gRPC 生态回吸（`nova.grpc`）、异步 ORM 三后端统一 API（`AsyncEngine`，PG/SQLite/MySQL）；两处破坏性变更收口后 API 冻结，自此仅 MAJOR 破坏 |

@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "2.0.0"
+  version: "2.1.0"
 
 package:
   name: "nova"
-  version: 2.0.0
+  version: 2.1.0
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失

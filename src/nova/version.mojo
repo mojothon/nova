@@ -1,1 +1,1 @@
-comptime __version__ = "2.0.0"
+comptime __version__ = "2.1.0"

@@ -10,6 +10,44 @@
 
 **1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
 
+## [2.1.0] - 2026-09-23 — 判据从「推断」改成「声明」（V2-10）+ `req.scope` 成为文档第一选择（V2-03）
+
+### Added
+
+- **路由可以声明自己是纯的（V2-10）**：`app.get` / `post` / `put` / `delete` / `patch` / `options` / `head` /
+  `any(..., python_free=True)`，以及 `Router.add_route(...)` 上的同一个形参；`Router` 因此多了 `pure`
+  （按 `handler_idx` 记承诺）、`undeclared_routes()` 与 `declares_pure(method, path)`。Nova 看不进一个随手写的
+  闭包，所以「这条路由碰不碰 Python」只能由写它的人回答 —— 这是本条的设计决定，不是省事的写法。
+- **`DEFAULT_CSP`**（`nova.middlewares.configs`）：`production()` 现在默认下发的那条策略（见 3.0.0 的 Breaking）。
+
+### Changed
+
+- **`serves_python()` / `python_free()` 不再是「有一个普通 handler 就真」**：应用级 `serves_python()` 现在是
+  「装了中间件 / before-after hook / 静态挂载 / 自定义异常处理器，或存在没做承诺的普通路由」；每请求的
+  `python_free(method, url)` 多一条出口 —— **该路由声明了纯、且应用没装那四类部件**（它们不管命中哪条路由
+  都会跑，承诺管不到它们）。于是「只有普通路由的应用」第一次能拿到 `False`：改之前那是不可能的，除非整个
+  应用只有 raw 路由。HTTP/3 反应器据此决定要不要取 GIL，所以收益是可观的每请求一次握手。
+  ⚠️ **判错方向的代价没变**：在裸 pthread 上一个错误的「纯」是段错误而不是能捕获的异常，所以怀疑一律朝
+  「持 GIL」那一侧倒 —— 承诺覆盖不到的部件一律让整个判定退回保守。
+- **没有动的两处（`build_scope_dict` / `http/streaming`）**：前者只有**装了 DI 的请求**才跑，后者只有**用了
+  SSE** 才碰 Python 的 `queue` / `threading`，两者都不在默认路径上；清掉它们得先把这两个 Python 模块换成
+  Mojo 等价物（Mojo 1.0 没有 `std.threading` / `std.sync`），收益不在这里。
+
+### Docs
+
+- `docs/di.md`：开头就是「请求作用域：先选 `req.scope`」—— 两张袋子的对照表（碰不碰 CPython、什么时候建、
+  典型用途），`req.di` 只留给「值本身就是 Python 对象」的那半边（V2-03 的文档半边）。
+- `docs/sessions.md` 的默认表 `secure` 改 `true` 并写明本地开发的退法；`docs/http3.md` / `docs/openapi.md` /
+  `docs/slow-endpoints.md` 里「何时持 GIL」的判据补上声明式纯度那一半。
+- `docs/plans/roadmap-v2.md` / `v2-release-scope.md`：V2-03 / V2-10 / V2-15 结算为已落地，**V2-17（任务队列
+  ack）与 V2-18（TLS 并发 accept）判定延后** —— 前者要改 `consume` 的默认语义、后者要动进程模型（与
+  「`--workers` 的 TLS 形态」同一件事），都不属于 2.0，随下一个 MAJOR；README 已知缺口第 3 / 4 条同步措辞。
+
+### Tests
+
+- `tests/test_python_free_lane.mojo` 7 → 10（声明即纯 / 掺一条未声明的就把应用拉回 Python-bound 而声明过的
+  那条仍然纯 / 挂一个 hook 则承诺作废）。**变异**（`add_route` 无视 `python_free`）精准转红。
+
 ## [2.0.0] - 2026-09-22 — 三条 🟥 必做收口：默认错误形状 → RFC 9457（V2-01）、A2A task 存储脱 dict（V2-13）、graphql resolver 返回值契约（V2-14）
 
 自 1.0.0（2026-09-07）冻结 API 以来的第一个 MAJOR。三条 🟥 都是「默认形状与返回值契约」，可以合并讲成一次迁移：
