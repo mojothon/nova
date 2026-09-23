@@ -1696,6 +1696,52 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 66d. Redis-backed cross-worker event bus (RedisBus) — Pub/Sub fan-out.
+#      Same private redis-server pattern as 66c.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 66d. RedisBus (Pub/Sub fan-out across workers) ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+REDIS_STARTED=0
+
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_server.log 2>&1; then
+        log_fail "redis-server startup"
+        cat /tmp/nova_redis_server.log
+        exit 2
+    fi
+    REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
+if NOVA_REDIS_PORT="$REDIS_PORT" nova_run "$SCRIPT_DIR/test_redis_bus.mojo" 2>&1 \
+    | tee /tmp/nova_redis_bus_test.log; then
+    log_pass "RedisBus (fan-out to every worker / glob topics / off / raising handler / no replay / bounded poll)"
+else
+    log_fail "RedisBus (fan-out to every worker / glob topics / off / raising handler / no replay / bounded poll)"
+    cat /tmp/nova_redis_bus_test.log
+fi
+
+if [ "$REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+
 # 67. Redis distributed response cache (P2) — same private redis-server as
 #     section 66; the backend itself is pure Mojo (RESP over a socket FFI),
 #     shared across workers/hosts.

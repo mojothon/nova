@@ -58,6 +58,7 @@ src/nova/di/container.mojo 0
 src/nova/di/__init__.mojo 0
 src/nova/events/bus.mojo 0
 src/nova/events/__init__.mojo 0
+src/nova/events/redis_bus.mojo 0
 src/nova/events/types.mojo 19
 src/nova/gateway.mojo 23
 src/nova/graceful.mojo 0

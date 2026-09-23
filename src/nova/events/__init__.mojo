@@ -1,7 +1,11 @@
 """Event buses for Nova.
 
-``EventBus`` is the in-process pub/sub bus; ``CrossProcessBus`` fans
-events out across Nova workers over a UDP-multicast channel.
+``EventBus`` is the in-process pub/sub bus.  For multi-worker fan-out
+there are two transports to choose from, picked on what you already run:
+``CrossProcessBus`` speaks UDP multicast (no infrastructure, but it stops
+at the host) and ``RedisBus`` speaks Redis Pub/Sub (reaches every host,
+needs Redis).  Both take the same handler contract, so switching is one
+line; both are at-most-once.
 
 Quick start::
 
@@ -25,4 +29,7 @@ from nova.events.types import (
 )
 from nova.events.bus import (
     CrossProcessBus,
+)
+from nova.events.redis_bus import (
+    RedisBus,
 )

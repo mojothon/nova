@@ -38,6 +38,7 @@ comptime _AF_INET: c_int = 2
 comptime _SOCK_STREAM: c_int = 1
 comptime _IPPROTO_TCP: c_int = 6
 comptime _MSG_NOSIGNAL: c_int = 0x4000  # suppress SIGPIPE on send()
+comptime _POLLIN: Int = 0x001           # poll(2) POLLIN event bit
 
 comptime _K_PLUS: Byte = Byte(43)   # b'+'  simple string
 comptime _K_MINUS: Byte = Byte(45)  # b'-'  error
@@ -68,6 +69,30 @@ def _recv(fd: c_int, buf: Pointer[Byte, _], n: c_size_t, flags: c_int) -> c_ssiz
 
 def _close(fd: c_int) -> c_int:
     return external_call["close", c_int](fd)
+
+
+def _poll(fds: Pointer[Int32, _], nfds: c_int, timeout_ms: c_int) -> c_int:
+    """poll(2) — wait for readability on one fd without blocking forever.
+
+    ``struct pollfd`` is ``{int fd; short events; short revents;}``, i.e.
+    two 32-bit words on little-endian Linux: ``events`` occupies the low
+    16 bits of the second word, ``revents`` the high 16.  Pub/Sub needs
+    this because pushes arrive unasked — unlike an ordinary command reply
+    there is no request whose latency we could bound.
+    """
+    return external_call["poll", c_int](fds, nfds, timeout_ms)
+
+
+def _poll_readable(fd: c_int, timeout_ms: Int) -> Int:
+    """1 when *fd* has bytes waiting, 0 on timeout, negative on error."""
+    var pfd = stack_allocation[2, Int32]()
+    pfd.unsafe_store(0, Int32(fd))
+    pfd.unsafe_store(1, Int32(_POLLIN))
+    var rc = _poll(pfd, c_int(1), c_int(timeout_ms))
+    if Int(rc) <= 0:
+        return Int(rc)
+    var second = Int(pfd.unsafe_load(1))
+    return 1 if ((second >> 16) & _POLLIN) == _POLLIN else 0
 
 
 def _inet_pton(family: c_int, src: CStringSlice, dst: Pointer[UInt8, _]) -> c_int:
@@ -146,6 +171,46 @@ struct RespValue(Movable):
         self.text = String()
         self.integer = 0
         self.items = List[String]()
+
+
+struct SubscriptionMessage(Copyable, Movable):
+    """One server-pushed message on a subscribed connection.
+
+    RESP2 delivers pub/sub traffic shaped like ``[kind, ...]``:
+    ``["message", channel, body]`` for a published event, and
+    ``["subscribe"|"unsubscribe", channel, count]`` for subscription
+    acknowledgements.  ``body`` is empty for the latter — nothing was
+    published there, only subscribed.
+    """
+
+    var kind: String
+    var channel: String
+    var body: String
+    var count: Int
+
+    def __init__(out self):
+        self.kind = String()
+        self.channel = String()
+        self.body = String()
+        self.count = 0
+
+    def __init__(
+        out self,
+        var kind: String,
+        var channel: String,
+        var body: String,
+        count: Int = 0,
+    ):
+        self.kind = kind^
+        self.channel = channel^
+        self.body = body^
+        self.count = count
+
+    def __init__(out self, *, copy: Self):
+        self.kind = copy.kind
+        self.channel = copy.channel
+        self.body = copy.body
+        self.count = copy.count
 
 
 # ── RESP client ───────────────────────────────────────────────────────────
@@ -315,6 +380,13 @@ struct RedisClient(Movable):
                 items.append(String())
             elif elem.kind == 0:
                 items.append(elem.text)
+            elif elem.kind == 1:
+                # Integers show up inside arrays more often than one would
+                # guess: a SUBSCRIBE acknowledgement is
+                # ["subscribe", <channel>, :count] with the count sent as a
+                # RESP integer.  Flattened, so callers keep seeing
+                # List[String] whatever Redis puts in the third slot.
+                items.append(String(elem.integer))
             else:
                 raise Error("redis: unsupported nested array element")
         return RespValue(items^)
@@ -487,6 +559,101 @@ struct RedisClient(Movable):
         args.append(key)
         var r = self._cmd(args)
         return r.kind == 1 and r.integer > 0
+
+    # ── pub/sub ───────────────────────────────────────────────────────
+    #
+    # A Redis connection either issues commands or is subscribed — in
+    # RESP2 a subscribed one rejects everything except SUBSCRIBE /
+    # UNSUBSCRIBE / PING / QUIT with a protocol error.  Callers therefore
+    # keep two connections (see ``nova.events.redis_bus.RedisBus``): one
+    # for PUBLISH / PUBSUB, and one that only ever receives pushes.
+
+    def publish(self, channel: String, message: String) raises -> Int:
+        """Broadcast *message* to *channel*; returns the receiver count.
+
+        The count is how many subscribers Redis handed it to **at that
+        instant**, zero included.  Pub/Sub persists nothing: a subscriber
+        arriving a millisecond later will never see it, which makes this
+        at-most-once — the same guarantee the UDP bus gives, only
+        reaching beyond one host.
+        """
+        var args = List[String]()
+        args.append("PUBLISH")
+        args.append(channel)
+        args.append(message)
+        var r = self._cmd(args)
+        if r.kind != 1:
+            raise Error("redis: PUBLISH returned a non-integer reply")
+        return r.integer
+
+    def subscribe(self, channel: String) raises -> Int:
+        """Start receiving pushes for *channel* on this connection.
+
+        Returns how many channels this connection is subscribed to
+        afterwards.  Ownership note: it is now a *subscription* socket —
+        from here on only :meth:`read_subscription` belongs on it, and
+        every other command must go through another connection.
+        """
+        var args = List[String]()
+        args.append("SUBSCRIBE")
+        args.append(channel)
+        var r = self._cmd(args)
+        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":
+            raise Error("redis: unexpected SUBSCRIBE acknowledgement")
+        return Int(r.items[2])
+
+    def unsubscribe(self, channel: String) raises -> Int:
+        """Stop receiving pushes for *channel*; remaining subscriptions."""
+        var args = List[String]()
+        args.append("UNSUBSCRIBE")
+        args.append(channel)
+        var r = self._cmd(args)
+        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":
+            raise Error("redis: unexpected UNSUBSCRIBE acknowledgement")
+        return Int(r.items[2])
+
+    def read_subscription(
+        self, timeout_ms: Int = 100
+    ) raises -> Optional[SubscriptionMessage]:
+        """Wait up to *timeout_ms* for one server push; None on timeout.
+
+        The only reader for a subscribed connection: pushes answer no
+        request of ours, so they cannot travel the request/response path
+        in :meth:`_cmd`.  Subscription acknowledgements stay invisible to
+        callers (they are not events anybody published).
+        """
+        if _poll_readable(self._fd, timeout_ms) != 1:
+            return None
+        var r = self._read_reply()
+        if r.kind != 2:
+            raise Error("redis: expected a pub/sub push, got a scalar reply")
+        if len(r.items) == 0:
+            raise Error("redis: empty pub/sub push")
+        var kind = r.items[0]
+        if kind == "message" and len(r.items) >= 3:
+            return SubscriptionMessage("message", r.items[1], r.items[2])
+        if kind == "subscribe" and len(r.items) >= 3:
+            return SubscriptionMessage("subscribe", r.items[1], "", Int(r.items[2]))
+        if kind == "unsubscribe" and len(r.items) >= 3:
+            return SubscriptionMessage("unsubscribe", r.items[1], "", Int(r.items[2]))
+        raise Error("redis: unhandled pub/sub push '" + kind + "'")
+
+    def subscriber_count(self, channel: String) raises -> Int:
+        """How many clients are subscribed to *channel* right now.
+
+        Read-only observer of the very thing :meth:`publish`'s return
+        value reports — useful for "did the other workers come up?"
+        checks.  Will fail on a subscribed connection; use the command
+        one.
+        """
+        var args = List[String]()
+        args.append("PUBSUB")
+        args.append("NUMSUB")
+        args.append(channel)
+        var r = self._cmd(args)
+        if r.kind != 2 or len(r.items) < 2:
+            raise Error("redis: unexpected PUBSUB NUMSUB reply")
+        return Int(r.items[1])
 
     def exists(self, key: String) raises -> Int:
         """Number of existing keys among the given key (0 or 1)."""
