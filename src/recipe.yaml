@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "3.0.0"
+  version: "3.1.0"
 
 package:
   name: "nova"
-  version: 3.0.0
+  version: 3.1.0
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
@@ -21,6 +21,8 @@ source:
   - path: ../pixi.lock
 
 build:
+  # number 0:3.1.0(hb0f4dca_0)2026-09-23 首发 —— WsRoomBus 的 run-dep 窗口随之抬到
+  #     flare >=0.3.0,<0.4(hub 的周期回调 on_tick 只在这个版本里);新版本号即从 number 0 起。
   # number 0:0.13.0(hb0f4dca_0)2026-09-03 首发、0.13.1(hb0f4dca_0)2026-09-04
   # 首发、1.0.0(hb0f4dca_0)2026-09-07 首发(prefix.dev 不可覆盖,新版本号即从
   # number 0 起)。
