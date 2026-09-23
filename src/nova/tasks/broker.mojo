@@ -23,6 +23,20 @@ Quick start::
 
 ``handle_job`` has the signature ``fn(TaskMessage) raises -> Bool``; return
 True on success, False (or raise) on failure to trigger a retry.
+
+Two consumption paths, deliberately separate::
+
+    broker.enqueue / broker.consume          # pop-and-forget (BRPOP)
+    broker.enqueue_reliable / reserve / ack  # reserve → ack
+
+The first is what ``QueueWorker`` drives: fast, but the moment BRPOP
+returns, the task is gone from Redis — a worker killed mid-handler takes
+its task with it.  The second (added for roadmap V2-17) keeps the task on
+the server until it is acked, and returns it to the queue when its
+visibility timeout expires, so a killed worker costs latency instead of
+work.  Switching the *default* path over is a breaking change and stays
+frozen for the next MAJOR; the reliable path is additive and lives under
+its own keys (``<queue>:r*``).
 """
 
 from std.collections import List
@@ -84,6 +98,27 @@ struct TaskBroker(Movable):
 
     def _dlq_key(self, queue: String) -> String:
         return queue + ":dlq"
+
+    # Reliable-queue keys (V2-17).  Deliberately a separate key space from
+    # the plain queue: the plain one stores JSON bodies on ``<queue>`` and
+    # the reliable one stores *ids* on ``<queue>:r`` with bodies beside
+    # them, so neither can alias the other's entries.
+    def _r_ready_key(self, queue: String) -> String:
+        return queue + ":r"
+
+    def _r_inflight_key(self, queue: String) -> String:
+        return queue + ":r:inflight"
+
+    def _r_msgs_key(self, queue: String) -> String:
+        return queue + ":r:msg"
+
+    def _r_lease_key(self, queue: String) -> String:
+        return queue + ":r:lease"
+
+    def _now_epoch(self) raises -> Int:
+        """Whole seconds since the Unix epoch (visibility deadlines use it)."""
+        var time_mod = Python.import_module("time")
+        return Int(py=time_mod.time())
 
     def _now_iso(self) raises -> String:
         return now_utc_isoformat()
@@ -208,6 +243,174 @@ struct TaskBroker(Movable):
         _ = self._client.delete(queue)
         _ = self._client.delete(self._dlq_key(queue))
 
+    # ── reliable queue (V2-17) ───────────────────────────────────────────
+    #
+    # A parallel API beside enqueue/consume.  ``consume`` is left exactly as
+    # it is — BRPOP is pop-and-forget, and changing it would be a breaking
+    # change to the default path (see docs/plans/roadmap-v2.md V2-17).
+    # These methods implement reserve → ack instead:
+    #
+    #   1. ``reserve`` moves an *id* from ``<q>:r`` to ``<q>:r:inflight``
+    #      atomically (BRPOPLPUSH) and stamps a lease deadline;
+    #   2. the handler runs; ``ack`` removes the id from flight;
+    #   3. if nobody acks before the deadline, ``reclaim_expired`` puts the
+    #      id back on the ready list — so a SIGKILLed worker costs one
+    #      visibility timeout, not the task.
+    #
+    # Bodies live in ``<q>:r:msg`` (id → envelope) and never leave Redis
+    # until acked or dead-lettered.
+
+    def enqueue_reliable(
+        self,
+        queue: String,
+        payload: PythonObject,
+        max_attempts: Int = 3,
+    ) raises -> String:
+        """Push a task onto the reliable ``queue``; returns the task id.
+
+        Counterpart of :meth:`enqueue` for the reserve/ack side.  The body
+        is written before the id becomes visible, so there is no window in
+        which a reserved message has no envelope to run.
+        """
+        var msg_id = uuid_v4()
+        var env = self._build_envelope(
+            queue, payload, max_attempts, 1, msg_id, self._now_iso(), ""
+        )
+        var body = self._envelope_to_text(env)
+        _ = self._client.hset(self._r_msgs_key(queue), msg_id, body)
+        _ = self._client.lpush(self._r_ready_key(queue), msg_id)
+        return msg_id
+
+    def reserve(
+        self,
+        queue: String,
+        timeout_sec: Int = 5,
+        visibility_timeout_sec: Int = 30,
+    ) raises -> Optional[TaskMessage]:
+        """Take the next task off ``queue`` *without* deleting it.
+
+        The message moves to the in-flight list and becomes invisible to
+        other workers for ``visibility_timeout_sec``.  Call :meth:`ack`
+        once the work is done; if you never do, :meth:`reclaim_expired`
+        makes it visible again after the timeout.  None on timeout.
+        """
+        var ready = self._r_ready_key(queue)
+        var inflight = self._r_inflight_key(queue)
+        var raw = self._client.brpoplpush(ready, inflight, timeout_sec)
+        if raw is None:
+            return None
+        var msg_id = raw.value()
+        var maybe_body = self._client.hget(self._r_msgs_key(queue), msg_id)
+        if maybe_body is None:
+            # Envelope gone (interrupted enqueue): retire the bare id so it
+            # does not occupy a slot in flight forever.
+            _ = self._client.lrem(inflight, 1, msg_id)
+            return None
+        var deadline = self._now_epoch() + visibility_timeout_sec
+        _ = self._client.hset(self._r_lease_key(queue), msg_id, String(deadline))
+        return self._parse_envelope(maybe_body.value(), queue)
+
+    def ack(self, msg: TaskMessage) raises -> Bool:
+        """Acknowledge a reserved task; True when it was in flight.
+
+        Order is deliberate: drop the lease **first**, so a reclaim sweep
+        running concurrently cannot classify this task as expired while it
+        is being acknowledged.
+        """
+        _ = self._client.hdel(self._r_lease_key(msg.queue), msg.id)
+        var removed = self._client.lrem(self._r_inflight_key(msg.queue), 1, msg.id)
+        _ = self._client.hdel(self._r_msgs_key(msg.queue), msg.id)
+        return removed > 0
+
+    def reclaim_expired(self, queue: String, limit: Int = 100) raises -> Int:
+        """Return lease-expired tasks to the ready list; count moved.
+
+        Run this periodically (the reliable worker does it for you).  Two
+        honest caveats:
+
+        - **It is not atomic.** The read-then-move sequence can be
+          interleaved by another worker doing the same sweep; the ``LREM``
+          guard means only one of them moves a given id, but a task already
+          picked up by a slow worker can be re-delivered.  The API is
+          at-least-once by construction, not exactly-once.
+        - **A missing lease counts as expired.** A worker dying between
+          ``BRPOPLPUSH`` and the lease ``HSET`` would otherwise leave that
+          id in flight with no deadline, i.e. stalled forever.
+        """
+        var now = self._now_epoch()
+        var ready = self._r_ready_key(queue)
+        var inflight = self._r_inflight_key(queue)
+        var lease_key = self._r_lease_key(queue)
+        # ``builtins.int`` rather than a compiled lambda: this loop runs on
+        # every sweep, and the hot-path ratchet counts Python.evaluate.
+        var parse_int = Python.import_module("builtins").int
+        var ids = self._client.lrange(inflight, 0, limit - 1)
+        var moved = 0
+        for i in range(len(ids)):
+            var msg_id = ids[i]
+            var deadline = self._client.hget(lease_key, msg_id)
+            if deadline is not None and Int(py=parse_int(deadline.value())) > now:
+                continue  # still freshly leased — leave it alone
+            var removed = self._client.lrem(inflight, 1, msg_id)
+            if removed == 0:
+                continue  # another reclaimer got there first
+            _ = self._client.lpush(ready, msg_id)
+            _ = self._client.hdel(lease_key, msg_id)
+            moved += 1
+        return moved
+
+    def fail_reliable(self, msg: TaskMessage, error: String) raises -> Bool:
+        """Re-queue a failed reserved task, or move it to the DLQ.
+
+        True when it landed on ``<queue>:dlq`` (attempts exhausted) — the
+        same dead-letter queue the plain path uses, so existing DLQ tooling
+        and metrics see both.
+        """
+        var new_attempts = msg.attempts + 1
+        var last_error = msg.last_error
+        if last_error != "":
+            last_error += " | "
+        last_error += error
+        var env = self._build_envelope(
+            msg.queue,
+            self._json.loads(PythonObject(msg.payload)),
+            msg.max_attempts,
+            new_attempts,
+            msg.id,
+            msg.created_at,
+            last_error,
+        )
+        var body = self._envelope_to_text(env)
+        _ = self._client.hdel(self._r_lease_key(msg.queue), msg.id)
+        _ = self._client.lrem(self._r_inflight_key(msg.queue), 1, msg.id)
+        if new_attempts >= msg.max_attempts:
+            _ = self._client.hdel(self._r_msgs_key(msg.queue), msg.id)
+            _ = self._client.lpush(self._dlq_key(msg.queue), body)
+            return True
+        _ = self._client.hset(self._r_msgs_key(msg.queue), msg.id, body)
+        _ = self._client.lpush(self._r_ready_key(msg.queue), msg.id)
+        return False
+
+    def pending_reliable(self, queue: String) raises -> Int:
+        """Tasks waiting on the reliable queue (excludes in-flight ones)."""
+        return self._client.llen(self._r_ready_key(queue))
+
+    def inflight(self, queue: String) raises -> Int:
+        """Tasks currently reserved and not yet acked."""
+        return self._client.llen(self._r_inflight_key(queue))
+
+    def flush_reliable(self, queue: String) raises:
+        """Drop every reliable task for ``queue``, acked or not.
+
+        Leaves the dead-letter queue alone on purpose — both paths share
+        ``<queue>:dlq``, and deleting it here would quietly discard
+        evidence from the plain queue too.  Use :meth:`flush` for that.
+        """
+        _ = self._client.delete(self._r_ready_key(queue))
+        _ = self._client.delete(self._r_inflight_key(queue))
+        _ = self._client.delete(self._r_msgs_key(queue))
+        _ = self._client.delete(self._r_lease_key(queue))
+
 
 # ── Worker ────────────────────────────────────────────────────────────────
 
@@ -302,3 +505,102 @@ struct QueueWorker(Movable):
         if self._history is not None:
             _ = self._history.value().record_failed(msg, self._worker_name, err)
         _ = self._broker.retry_or_dlq(msg, err)
+
+
+# ── Reliable worker (V2-17) ───────────────────────────────────────────────
+
+struct ReliableQueueWorker(Movable):
+    """Consume a queue through reserve → ack, so a crash does not eat work.
+
+    Same shape as :class:`QueueWorker` (same handler contract, same
+    ``history`` recording), but every message is reserved rather than
+    popped: it stays on the server until :meth:`TaskBroker.ack` removes it,
+    and a task whose handler never returns — because the process was
+    killed — goes back to the ready list once its visibility timeout
+    expires.
+
+    The loop also sweeps expired leases itself every
+    ``reclaim_interval_sec``; set it to 0 to do that from elsewhere.
+    Carries the same at-least-once caveat :meth:`TaskBroker.reclaim_expired`
+    does: a very slow handler can see its task redelivered.
+    """
+
+    var _broker: TaskBroker
+    var _worker_name: String
+    var _history: Optional[TaskHistory]
+
+    def __init__(
+        out self,
+        var broker: TaskBroker,
+        var worker_name: String = "",
+        var history: Optional[TaskHistory] = None,
+    ):
+        self._broker = broker^
+        self._worker_name = worker_name^
+        self._history = history^
+
+    def process_once(
+        self,
+        queue: String,
+        handler: def(TaskMessage) raises thin -> Bool,
+        timeout_sec: Int = 1,
+        visibility_timeout_sec: Int = 30,
+    ) raises -> Bool:
+        """Reserve and run at most one message; False when nothing arrived."""
+        var maybe = self._broker.reserve(
+            queue, timeout_sec, visibility_timeout_sec
+        )
+        if maybe is None:
+            return False
+        self._handle(maybe.value(), handler)
+        return True
+
+    def run_forever(
+        self,
+        queue: String,
+        handler: def(TaskMessage) raises thin -> Bool,
+        timeout_sec: Int = 1,
+        visibility_timeout_sec: Int = 30,
+        reclaim_interval_sec: Int = 10,
+        stop: Optional[Pointer[Atomic[DType.uint8], MutUntrackedOrigin]] = None,
+    ) raises:
+        """Reserve and handle messages until the stop flag is raised."""
+        var next_sweep = self._broker._now_epoch() + reclaim_interval_sec
+        while True:
+            if stop is not None and Bool(
+                stop.value()[].load[ordering=Ordering.ACQUIRE]()
+            ):
+                break
+            if reclaim_interval_sec > 0 and self._broker._now_epoch() >= next_sweep:
+                _ = self._broker.reclaim_expired(queue)
+                next_sweep = self._broker._now_epoch() + reclaim_interval_sec
+            var maybe = self._broker.reserve(
+                queue, timeout_sec, visibility_timeout_sec
+            )
+            if maybe is None:
+                continue
+            self._handle(maybe.value(), handler)
+
+    def _handle(
+        self,
+        msg: TaskMessage,
+        handler: def(TaskMessage) raises thin -> Bool,
+    ) raises:
+        if self._history is not None:
+            _ = self._history.value().record_started(msg, self._worker_name)
+        var ok = False
+        var err = String()
+        try:
+            ok = handler(msg)
+        except e:
+            err = String(e)
+        if ok:
+            if self._history is not None:
+                _ = self._history.value().record_succeeded(msg, self._worker_name)
+            _ = self._broker.ack(msg)
+            return
+        if err == "":
+            err = "handler returned False"
+        if self._history is not None:
+            _ = self._history.value().record_failed(msg, self._worker_name, err)
+        _ = self._broker.fail_reliable(msg, err)

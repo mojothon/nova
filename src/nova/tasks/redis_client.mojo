@@ -372,6 +372,47 @@ struct RedisClient(Movable):
             return r.text
         return None
 
+    def hset(self, key: String, field: String, value: String) raises -> Int:
+        """Set one hash field; returns the number of *newly added* fields.
+
+        Used by the reliable queue (V2-17) to store ``id -> envelope`` and
+        ``id -> lease deadline`` maps.  ``HSET`` is preferred over ``HSETNX``
+        here so re-recording a lease overwrites the previous deadline.
+        """
+        var args = List[String]()
+        args.append("HSET")
+        args.append(key)
+        args.append(field)
+        args.append(value)
+        var r = self._cmd(args)
+        if r.kind != 1:
+            raise Error("redis: HSET returned a non-integer reply")
+        return r.integer
+
+    def hget(self, key: String, field: String) raises -> Optional[String]:
+        """Read one hash field; None when the field or key is missing."""
+        var args = List[String]()
+        args.append("HGET")
+        args.append(key)
+        args.append(field)
+        var r = self._cmd(args)
+        if r.is_null:
+            return None
+        if r.kind == 0:
+            return r.text
+        return None
+
+    def hdel(self, key: String, field: String) raises -> Int:
+        """Delete one hash field; returns the number of fields removed."""
+        var args = List[String]()
+        args.append("HDEL")
+        args.append(key)
+        args.append(field)
+        var r = self._cmd(args)
+        if r.kind != 1:
+            raise Error("redis: HDEL returned a non-integer reply")
+        return r.integer
+
     def lpush(self, key: String, value: String) raises -> Int:
         """Left-push a value; returns the new list length."""
         var args = List[String]()
@@ -400,6 +441,32 @@ struct RedisClient(Movable):
         if r.kind == 2 and len(r.items) >= 2:
             return r.items[1]
         raise Error("redis: unexpected BRPOP reply")
+
+    def brpoplpush(
+        self, source: String, destination: String, timeout_sec: Int = 0
+    ) raises -> Optional[String]:
+        """Atomically pop from ``source`` and push onto ``destination``.
+
+        Unlike :meth:`brpop`, the value survives the pop — it reappears on
+        ``destination`` even if the caller dies immediately afterwards.
+        That is what makes the reliable queue possible: losing “the pop
+        happened” without losing the message is exactly the window that
+        plain ``BRPOP`` cannot close.  Returns None on timeout.
+
+        ``BLMOVE`` supersedes this in Redis 6.2+; ``BRPOPLPUSH`` is used
+        because it exists everywhere the older ones do.
+        """
+        var args = List[String]()
+        args.append("BRPOPLPUSH")
+        args.append(source)
+        args.append(destination)
+        args.append(String(timeout_sec))
+        var r = self._cmd(args)
+        if r.is_null:
+            return None
+        if r.kind == 0:
+            return r.text
+        raise Error("redis: unexpected BRPOPLPUSH reply")
 
     def lrem(self, key: String, count: Int, value: String) raises -> Int:
         """Remove matching elements; returns the number removed."""

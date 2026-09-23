@@ -53,6 +53,7 @@ from nova.tasks.broker import (
     TaskBroker,
     TaskMessage,
     QueueWorker,
+    ReliableQueueWorker,
 )
 from nova.tasks.history import (
     TaskHistory,
