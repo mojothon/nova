@@ -72,6 +72,28 @@ return heartbeat_sse_response(ch, cfg)
 
 `SseReplayBuffer` 是每进程一份：内核把重连分到另一个 worker 时，那份 worker 的历史更短，回放内容会不一样（见 [worker.md](worker.md)）。要一致就二选一：SSE 端点固定跑单进程，或者每个 worker 用独立的 journal 文件。**别把同一个 journal 文件给多个 worker 写。**
 
+### 多 worker 下的 journal：各写各的，但互相同步
+
+`SseJournal` 要求一进程一文件（两个进程同时 append 一个文件会把记录写坏）。代价是：**每个 journal 只知道它自己那个 worker 见过的事**。客户端重连落到另一个 worker 时，那边的 journal 没听过其余 worker 的事件 —— 重放会静默地少一段，而这恰恰是 journal 存在的意义要避免的。
+
+`SseJournalFanOut` 补上这一环：仍然各写各的文件（没有并发写），但每条记录都会经 `RedisBus` 广播，其他 worker 收下后追加到自己的文件 —— 于是每个文件都收敛成完整事件流，重连落到谁身上都能重放。
+
+```mojo
+from nova.events import RedisBus
+from nova.http.sse_fanout import SseJournalFanOut
+
+var fanout = SseJournalFanOut(RedisBus("127.0.0.1", 6379), "/tmp/sse-w0.journal")
+
+_ = fanout.record(ev)                    # 本地写一份 + 广播（无 id 的事件两者都不做）
+_ = fanout.replay_after(last_id, ch)     # 先把远端补齐，再重放 ← 关键是这个顺序
+```
+
+- `replay_after` 会**先 pump 再重放**：先重放再补齐，就是在用一个还不完整的 journal 回答客户端。
+- 保留上限（`max_events`）对到达的远端记录一样生效：别指望它是完整历史，它仍然是有上限的兜底。
+- 绑定 `RedisBus` 而不是 UDP 那条，原因不是偏好：投递终点要回到一个 **Mojo 对象**（journal），而 `CrossProcessBus` 的接收在 Python 线程里、直接调 Python 回调，没有能把消息交回 Mojo 的环节。
+- 仍然是**拉取式**：没人 pump，这个 worker 的文件就一直落后。对 journal 来说这近乎免费 —— 被查询的那一刻正是它该最新的时刻，但一个长期没人重连的 worker 确实会落后到那一刻为止。
+- 仍然是 **at-most-once**：worker 宕机期间发出的记录，之后的 pump 也补不回来，那个洞是永久的。
+
 ## 相关
 
 - Datastar 超媒体（本页机制的另一个使用面）：[datastar.md](datastar.md)

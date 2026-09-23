@@ -70,7 +70,7 @@ _ = rbus.subscriber_count()              # 现在有几个 worker 在场
 !!! warning "投递是拉取的，没有任何后台线程"
     `CrossProcessBus` 自带接收线程，因为它的那一圈循环（socket / json / fnmatch / 回调）全在 Python 里写得出。`RedisBus` 的接收端是一个 **Mojo socket**——fd 在 `RedisClient` 里，而 Mojo 1.0 没有 `std.threading`，没有东西能在后台线程里调 Mojo 方法。**所以投递由调用方驱动**：
 
-    - worker 里：`TaskScheduler.add_every(...)` 挂在它的池子上，或在你自己的循环里调 `poll_once`；
+    - worker 里：在你自己的循环或请求路径上调 `poll_once`／`drain`。**`TaskScheduler` 帮不上忙**：它的 `add_every` 只收 Python 可调用对象，而 `poll_once` 是 Mojo 方法，Python 线程里调不到；
     - 一个专门跑总线的进程在自己的 `while True` 里调 `drain()`；
     - 测试直接调 `poll_once` / `drain`——不需要 `sleep` 等别人的线程。
 

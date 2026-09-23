@@ -45,11 +45,41 @@
     `["subscribe", <channel>, :count]`，count 是整数而不是 bulk string —— 此前会抛
     "unsupported nested array element"，也就是说 Pub/Sub 在这个客户端上根本起不来。
 
+- **SSE 重放缓冲的跨 worker 补齐：`nova.http.sse_fanout.SseJournalFanOut`**。`SseJournal` 要求一进程一文件
+  （两个进程同时 append 一个文件会把记录写坏），代价是**每份 journal 只知道它自己那个 worker 见过的事**：
+  客户端重连落到另一个 worker 时，那边的 journal 没听过其余 worker 的事件 —— 重放会静默地少一段，而这正是
+  journal 存在的意义要避免的。现在各 worker 仍各写各的文件（没有并发写），但记录经 `RedisBus` 广播，其他
+  worker 收下后追加到自己的文件，于是每份都收敛成完整事件流。
+  - `replay_after` **先 pump 再重放**：先重放再补齐，就是拿一个还不完整的 journal 回答客户端。
+  - `RedisBus` 相应新增 `read_envelope(timeout_ms)`：只读不分发。handler 表是 Python 的，而投递终点要回到
+    一个 **Mojo 对象**（journal），`poll_once` 那条分发路径够不着。
+  - 绑定 `RedisBus` 而不是 UDP 那条，不是偏好：`CrossProcessBus` 的接收在 Python 线程里、直接调 Python 回调，
+    没有能把消息交回 Mojo 的环节。
+  - 两条限制照旧：**拉取式**（没人 pump 的这个 worker 会一直落后）、**at-most-once**（宕机期间发出的记录
+    之后也补不回来，那个洞是永久的）。保留上限对远端记录一样生效 —— 它是有上限的兜底，不是完整历史。
+  - **WS 房间没有一起做**，并且顺手更正了一条会让人写出崩溃代码的文档建议：hub 回调跑在 flare 用
+    `pthread_create` 直接起的线程上，那里调 Python 会崩解释器（Python 3.14 实测），而
+    `CrossProcessBus` / `RedisBus` 的发送路径都走 Python socket / json ⇒ 两者都**不能**在 `on_open` /
+    `on_message` / `on_close` 里用。原 `docs/websockets.md` 正是这么建议的，已改为：回调里要用的得是纯 Mojo
+    通道（`RedisClient.publish` + `json.prelude`），或者把 WS 固定在单进程。框架未提供这个接线件（房间是
+    回调绑定的，跨线程又碰不到成员表）。
+
 ### Tests
 
 - `tests/test_reliable_queue.mojo`（41 条断言），编排为 `tests/run_tests.sh` §66c、`pixi run test-reliable-queue`；
   其中「reserved 后不 ack → 可见性超时后同一个 id 被重新投递」即是 V2-17 原来的完成判据。
-- `tests/test_redis_bus.mojo`，编排为 `tests/run_tests.sh` §66d、`pixi run test-redis-bus`：两个 worker 实例各自
+- `tests/test_redis_bus.mojo`，编排为 `tests/run_tests.sh` §66d、`pixi run test-redis-bus`：两个 worker 实例各自- `tests/test_redis_reply_parsing.mojo`（52 条断言），编排为 `tests/run_tests.sh` §108、`pixi run
+  test-redis-parsing`：**不需要 redis-server** —— 回复是按字节伪造进 `socketpair` 再经 `RedisClient.from_fd`
+  读回的，所以真服务端不会主动给你的那些形状（截断的 bulk、非法的长度、嵌套数组）恰好都能覆盖。钉住六种
+  RESP2 形状、数组内各种标量元素的展平（就是 Pub/Sub 那个坑）、**嵌套数组必须报错而不是被误读**（静默误读会
+  让连接错位，把下一条命令的答复算错）、畸形输入抛错、以及同一条流上两个回复按序读出。不完整的输入一律先
+  挂断对端再解析 —— 读是阻塞的，否则「钉住抛错」的用例会变成挂住整个套件。已做变异验证（把整数展平改成空串，
+  `integer element flattened to text` 如期变红）。
+- `tests/test_sse_journal_fanout.mojo`（21 条断言），编排为 `tests/run_tests.sh` §109、`pixi run
+  test-sse-fanout`：两个 journal 文件 + 两条总线代表两个 worker —— 记录从 A 到达 B、**重连落到 B 时能重放出
+  A 的事件**（本模块存在的理由）、自己发的不会被重复追加、无 id 事件不广播、别的 topic 不会串进来、保留上限
+  对远端记录同样生效、不 pump 就收不到、以及**宕机期间的记录永久补不回来**。
+
   收到同一条广播（fan-out）、glob  topic 匹配、`off` 与抛错处理器的隔离、`subscriber_count` 随 worker 进出变化、
   **后加入的订阅者看不到历史**（at-most-once 的钉子）、以及安静总线的轮询必须有界。
 
