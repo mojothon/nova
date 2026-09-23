@@ -10,6 +10,30 @@
 
 **1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
 
+## [Unreleased]
+
+### Added
+
+- **可靠任务队列：`TaskBroker` 的 reserve → ack 路径（V2-17 的加法半边）**。`enqueue` / `consume` 是 `BRPOP`
+  —— 消息弹出即离开队列，worker 中途死掉任务就永久消失。要修它有两条路：换掉 `consume` 的默认语义（行为变更，
+  留给下一个 MAJOR），或新增一条并行的可靠 API（加法）。**本次做的是后者**：
+  - 新增 `TaskBroker.enqueue_reliable` / `reserve` / `ack` / `reclaim_expired` / `fail_reliable`
+    / `pending_reliable` / `inflight` / `flush_reliable`，以及驱动它们的 `ReliableQueueWorker`
+    （成功自动 ack，失败走 attempts 递增直至 DLQ）。
+  - `RedisClient` 相应新增 `BRPOPLPUSH`（原子搬运，这是「不丢」的支点）与 `HSET` / `HGET` / `HDEL`。
+  - 键是独立的 `<queue>:r*`（`<queue>:dlq` 两条路径共用，既有 DLQ 工具无需改动）；`consume` 与其调用点
+    **一字未改**，所以本次 CHANGELOG 没有 Breaking Changes 小结块。
+  - 三条失败路径都接住了：handler 失败 → 重试 / DLQ；worker 被 SIGKILL → 可见性超时后自动回收；
+    worker 死在「取出」与「写 lease」之间 → 无 lease 的 id 同样按可回收处理（否则永久卡住）。
+  - 两条限制写在 [docs/redis.md](docs/redis.md)「可靠队列」：`reclaim_expired` 非原子 ⇒ **at-least-once
+    而非 exactly-once**（handler 要保持幂等）；`ack` 三步 ⇒ 最坏情况在 flight 里留下一个无正文的 id
+    （宁可残留不可重复投递）。
+
+### Tests
+
+- `tests/test_reliable_queue.mojo`（41 条断言），编排为 `tests/run_tests.sh` §66c、`pixi run test-reliable-queue`；
+  其中「reserved 后不 ack → 可见性超时后同一个 id 被重新投递」即是 V2-17 原来的完成判据。
+
 ## [3.0.0] - 2026-09-23 — 四条安全默认值翻转（V2-15）
 
 2.0（前一天）之后的第二个 MAJOR，只装一件事：四条「能开但默认不开」的安全默认值现在默认都开。四条退出开关

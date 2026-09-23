@@ -38,6 +38,52 @@ worker.run_forever(lambda msg: send_email(msg.payload))
 - 运维 API：`pending(queue)` / `dlq_size(queue)` / `peek_dlq(queue)` / `flush(queue)`。
 - `run_forever` 支持堆上 atomic stop 标志优雅停止；`process_once` 单步消费便于测试。
 
+### 可靠队列（`enqueue_reliable` / `reserve` / `ack`）
+
+上面那条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（🟧 [V2-17](plans/roadmap-v2.md)）。换掉 `consume` 的默认语义属行为变更、留待下一个 MAJOR；可以先用的是这条**并行的可靠路径**：
+
+```mojo
+from nova.tasks import TaskBroker, ReliableQueueWorker
+
+# 生产者 —— API 形状与 enqueue 相同
+var id = broker.enqueue_reliable("emails", '{"to": "a@b.c"}', max_attempts=3)
+
+# 消费者 —— 成功即自动 ack；失败走 attempts 递增，耗尽进 <queue>:dlq
+var worker = ReliableQueueWorker(broker^, "emails")
+worker.run_forever(handle_email)
+```
+
+也可以手动精细控制：
+
+```mojo
+var msg = broker.reserve("emails", timeout_sec=5, visibility_timeout_sec=30)
+if msg is not None:
+    handle(msg.value())
+    broker.ack(msg.value())            # 只有 ack 之后任务才真正离开队列
+```
+
+键布局（与默认路径完全隔离，互不干扰）：
+
+| 键 | 内容 |
+| :-- | :-- |
+| `<queue>:r` | 待取任务的 **id** 列表（`BRPOPLPUSH` 的源） |
+| `<queue>:r:inflight` | 已取出、未 ack 的 id 列表 |
+| `<queue>:r:msg` | `id → 信封正文` 哈希 |
+| `<queue>:r:lease` | `id → 可见性超时截止时刻`（epoch 秒） |
+| `<queue>:dlq` | 死信队列 —— **两条路径共用**，既有运维工具无需改动 |
+
+取任务是 `BRPOPLPUSH`：**弹出与入 processing 是原子的**，不存在「消息已消失但没人处理」的中间态。之后：
+
+- **`ack(msg)`** 先删 lease（停止计时）再移出 flight，保证并发回收不会把正在 ack 的任务判为超时。
+- **`reclaim_expired(queue)`** 把超时未 ack 的 id 放回就绪列表。`ReliableQueueWorker` 每 `reclaim_interval_sec`（默认 10s）自动扫一次；**缺失 lease 的 id 同样视为可回收** —— 那是 worker 死在 `BRPOPLPUSH` 与写 lease 之间的窗口，不回收它就永久卡住。
+- **`fail_reliable(msg, error)`** 处理 handler 失败：`attempts+1`，未耗尽则重回就绪队列，耗尽则进 DLQ（与默认路径的记账规则一致）。
+- 观测：`pending_reliable(queue)` / `inflight(queue)`；清理：`flush_reliable(queue)`（**不动 DLQ** —— 它是两条路径共用的）。
+
+两条诚实的限制：
+
+1. **at-least-once，不是 exactly-once。** `reclaim_expired` 是「读一遍 + 逐个 `LREM` 抢占」，多个 worker 同时扫不会重复移动同一个 id（`LREM` 是守卫），但一个跑得特别慢的 handler 可能看到任务被重新投递 —— handler 要保持幂等。
+2. **崩溃残留是 id，不是任务。** `ack` 三步非原子，最坏情况是 flight 里留下一个没有正文的 id（可被观测到，任务本身没有重复投递）。宁可残留不可重复 —— 这是刻意的选择。
+
 ## 任务执行历史与状态查询（`TaskHistory`）
 
 `TaskHistory` 与 `TaskBroker` 共享同一 Redis，为每条任务持久化执行记录（queue / payload / status / attempts / created·started·finished 时间戳 / 时长 / 错误 / worker），并维护全局最新优先索引与按状态索引——全部复用 `RedisClient` 既有命令（SET / GET / LPUSH / LREM / LRANGE / LLEN / KEYS），零 RESP 扩展，键统一 `nova:tasks:history:*` 前缀。`QueueWorker` 传入 `history` 后自动记录 running → succeeded / failed：

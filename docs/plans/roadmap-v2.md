@@ -41,7 +41,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | ✅ 2026-09-22 落地 | resolver 返回 JSON 文档的字符串（Python 对象仍可用），`data` 直接进 Value |
 | [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | ✅ 2026-09-23 落地 | 四条默认翻转，退出开关留在原地；三条缺口钉子已删，事实搬进各自模块的测试 |
 | [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
-| [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟧 延后（不在 2.0，随下一个 MAJOR） | 未 ack 的任务可回收，崩溃不丢 |
+| [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟩 **加法半边已落地**（2026-09-23）；默认路径仍随下一个 MAJOR | 默认 `consume` 换成 reserve→ack；同时使用的可靠 API 未 ack 的任务可回收，崩溃不丢 |
 | [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 延后（不在 2.0，随下一个 MAJOR） | 并发上限已于 2026-09-23 测出（400 并发 1,018 QPS，反向缩放；见 [docs/benchmarks.md](../benchmarks.md)）；剩下「并发客户端不互相阻塞」，要动进程模型 |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
@@ -300,9 +300,17 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 - **现状**：`TaskBroker.consume` 是 `BRPOP`（`src/nova/tasks/broker.mojo`）—— 消息弹出即离开队列，没有处理列表、没有可见性超时、也没有回收路径，handler 还没跑完 `pending()` 已经是 0。于是 worker 崩溃 / 被 SIGKILL / handler 抛错时，这条任务**永久消失**：队列、DLQ 和之后的每次 `consume` 都坚持它从不存在。`max_attempts` 也就无从谈起 —— 重试的前提是消息还在。
 - **已经做好的部分**：入队、DLQ、`pending()` 计数都在（DLQ 只接「重试次数用尽」这类**主动**判定，接不住「进程没了」）。
+- **加法半边已落地（2026-09-23，纯加法）**：`TaskBroker` 上多了一条**并行**的可靠路径 —— `enqueue_reliable` / `reserve` / `ack` / `reclaim_expired` / `fail_reliable` / `pending_reliable` / `inflight` / `flush_reliable`，以及驱动它的 `ReliableQueueWorker`。`consume` 与其调用点一字未改；新键全在 `<queue>:r*`，只有 `<queue>:dlq` 是两条路径共用的（既有 DLQ 工具因此无需改动）。
+  - **原子支点**：取任务用 `BRPOPLPUSH`（`RedisClient` 新增的命令）—— 弹出与进入 processing 是原子的，「消息已消失但没人处理」这个中间态不存在，这正是 `BRPOP` 补不上的那一半。
+  - **三种失败都接住了**：① handler 抛错 / 返回 False → `fail_reliable` 按既有记账规则重试或进 DLQ；② worker 被 SIGKILL（没来得及 ack）→ 可见性超时到期后 `reclaim_expired` 把它放回就绪列表；③ worker 死在 `BRPOPLPUSH` 与写 lease 之间（id 进了 flight 但没有截止时间）→ 这种 id **也按可回收处理**，否则它会永久卡住。
+  - **两条诚实限制，已写进文档**：① `reclaim_expired` 非原子 —— 多个 worker 同时扫，`LREM` 是抢占守卫不会重复移动同一个 id，但跑得特别慢的 handler 可能看到任务被重新投递，即 **at-least-once 而非 exactly-once**，handler 要保持幂等；② `ack` 是三步（删 lease → 出 flight → 删正文），最坏情况在 flight 里留下一个没有正文的 id —— 宁可残留不可重复投递，这是刻意的选择，且残留可被 `inflight()` 观测到。
+  - **`max_attempts` 的记账沿用旧语义**：`attempts` 从 1 起算、每次投递都计，所以 `max_attempts=2` 的任务第一次失败即耗尽（进 DLQ），要「失败后重试一次」得写 3。这与 `retry_or_dlq` 完全一致 —— 是既有行为，本次没有改动它，也不在这里偷偷改。
+  - 判据落在测试里：`tests/test_reliable_queue.mojo`（41 条断言，`tests/run_tests.sh` §66c，`pixi run test-reliable-queue`），其中「reserved 后不 ack → 超时后被同一个 id 重新投递」就是本条原来的完成判据。
 - **为什么不是 1.x 的缺陷修复**：修它有两条路 —— 换掉 `consume` 的语义（弹出后不再删除，改由 ack 删除），或新增一条并行的可靠 API。前者是行为变更（今天依赖「弹出即删」的代码会看到任务残留或重复），属冻结面；后者是加法、🟩 可以先做，但那样**默认那条路仍然是会丢的**，所以本条留着，直到默认路径换掉为止。
-- **完成判据**：`consume` 取走的任务进入处理列表，未在可见性超时内 ack 的可被回收；worker 中途死掉时任务回到队列或 DLQ，而不是消失。
-- **现在怎么规避**：不要拿 `TaskBroker` 承载「不能丢」的工作 —— 幂等的后台任务可以用，关键业务另找带 ack 的队列。
+- **完成判据**（现在拆成两半写，因为只做了一半）：
+  - **可靠路径那一半已达**（2026-09-23）：reserved 的任务进入处理列表，未在可见性超时内 ack 的被回收后重投递同一个 id，worker 中途死掉时任务回到队列或 DLQ —— 不再消失。
+  - **默认路径那一半未做**：`consume` 取走的任务**仍然不进处理列表**。把切换这一步做掉就是行为变更（今天依赖「弹出即删」的代码会看到任务残留或重复），留在下一个 MAJOR。
+- **现在怎么规避**：不要拿默认路径承载「不能丢」的工作 —— 幂等的后台任务可以用 `enqueue` / `consume`，关键业务走 `enqueue_reliable` / `reserve` / `ack`（或 `ReliableQueueWorker`）。
 
 ---
 
