@@ -276,6 +276,24 @@ struct RedisBus(Movable):
         self._dispatch(maybe.value())
         return True
 
+    def read_envelope(
+        mut self, timeout_ms: Int = 100
+    ) raises -> Optional[String]:
+        """Read one inbound envelope as raw JSON, without dispatching it.
+
+        The handler table is Python, so a message that has to reach a Mojo
+        object cannot travel through it — ``poll_once`` would hand it to
+        callbacks that cannot touch Mojo state.  Callers that apply
+        messages to Mojo state (``nova.http.sse_fanout``) read here and
+        decode themselves.
+        """
+        var maybe = self._subscriber.read_subscription(timeout_ms)
+        if maybe is None:
+            return None
+        if maybe.value().kind != "message":
+            return None  # subscription acknowledgement, not an event
+        return maybe.value().body
+
     def drain(
         mut self, max_messages: Int = 64, timeout_ms: Int = 100
     ) raises -> Int:

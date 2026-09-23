@@ -89,6 +89,7 @@ src/nova/http/request.mojo 0
 src/nova/http/response.mojo 0
 src/nova/http/responses.mojo 0
 src/nova/http/server.mojo 0
+src/nova/http/sse_fanout.mojo 0
 src/nova/http/sse_journal.mojo 0
 src/nova/http/sse.mojo 0
 src/nova/http/static.mojo 0

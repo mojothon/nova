@@ -2395,6 +2395,52 @@ echo "--- 108. RESP reply parsing (all RESP2 shapes / flattening / malformed) --
 unit_run test_redis_reply_parsing.mojo "every RESP2 shape decodes; array elements of every scalar kind flatten; nested arrays rejected; malformed input raises" /tmp/nova_resp_parsing.log
 
 # ---------------------------------------------------------------------------
+# 109. Cross-worker SSE journal fan-out (SseJournalFanOut over RedisBus).
+#      Same private redis-server pattern as 66c/66d.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 109. SSE journal fan-out across workers ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+REDIS_STARTED=0
+
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_server.log 2>&1; then
+        log_fail "redis-server startup"
+        cat /tmp/nova_redis_server.log
+        exit 2
+    fi
+    REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
+if NOVA_REDIS_PORT="$REDIS_PORT" nova_run "$SCRIPT_DIR/test_sse_journal_fanout.mojo" 2>&1 \
+    | tee /tmp/nova_sse_fanout_test.log; then
+    log_pass "SSE journal fan-out (mirror across workers / replay after landing elsewhere / no self-duplication / topic isolation / retention / pulled delivery / at-most-once)"
+else
+    log_fail "SSE journal fan-out (mirror across workers / replay after landing elsewhere / no self-duplication / topic isolation / retention / pulled delivery / at-most-once)"
+    cat /tmp/nova_sse_fanout_test.log
+fi
+
+if [ "$REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
