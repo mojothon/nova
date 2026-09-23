@@ -1,10 +1,10 @@
 # 事件总线（`nova.events`）
 
-两条总线：`EventBus` 是进程内发布订阅，`CrossProcessBus` 是多 worker 之间的 UDP 组播扇出。两条的处理器签名一致，同一个回调可以两边共用。
+三条总线：`EventBus` 是进程内发布订阅；跨 worker 扇出有两条备选通道——`CrossProcessBus`（UDP 组播，不需要任何基础设施，但走不出本机）与 `RedisBus`（Redis Pub/Sub，能跨主机）。三者的处理器签名一致，同一个回调可以共用。
 
 ```mojo
 from nova import EventBus                      # 顶层导出
-from nova.events import CrossProcessBus        # 只在包里导出
+from nova.events import CrossProcessBus, RedisBus   # 只在包里导出
 ```
 
 ## `EventBus`（进程内）
@@ -50,11 +50,41 @@ _ = xbus.port()
 !!! warning "这条通道会丢消息"
     底层是 UDP：**至多一次**（at-most-once）的扇出信号，不是持久队列。适合 WS 房间成员变化、SSE 打点、缓存失效这类"丢了可以自愈"的信号；要可靠投递请用 Redis 队列（[redis.md](redis.md)）。
 
+## `RedisBus`（跨主机，走 Redis）
+
+`CrossProcessBus` 解决的是同一件事，代价是它离不开本机：组播是 link-local 的，跨网段既不转发也不保证。**Redis Pub/Sub 版把同一套语义放到了 Redis 上** —— 同样是 fan-out、同样与 `EventBus` 的处理器签名一致，但凡是能连到同一个 Redis 的 worker 都在同一个广播域里，跨机器、跨容器都成立。
+
+```mojo
+var rbus = RedisBus("127.0.0.1", 6379, channel="nova.events")
+rbus.on("room.*", py_handler)
+_ = rbus.publish("room.join", payload)   # 返回听到了这条消息的订阅者数
+_ = rbus.poll_once(100)                  # 收一条并分发；没消息就 False
+_ = rbus.subscriber_count()              # 现在有几个 worker 在场
+```
+
+- 所有 topic 走**一个 Redis channel**，topic 放在信封里、模式匹配在客户端完成：加一个订阅不会去改服务端，一张处理器表服务所有 topic。
+- 总线内部开**两条连接**：RESP2 下订阅连接只接受 SUBSCRIBE / UNSUBSCRIBE / PING / QUIT，发命令会报协议错误，所以发布与订阅不能共用一个 socket。这条边界对外不可见。
+- `publish()` 的返回值是 Redis 报的**此刻**接收者数量，0 也是真答案——没人在听。
+- `subscriber_count()` 是它的只读版本，用来回答「其他 worker 起来了没」，UDP 组播版没有这个可观测量。
+
+!!! warning "投递是拉取的，没有任何后台线程"
+    `CrossProcessBus` 自带接收线程，因为它的那一圈循环（socket / json / fnmatch / 回调）全在 Python 里写得出。`RedisBus` 的接收端是一个 **Mojo socket**——fd 在 `RedisClient` 里，而 Mojo 1.0 没有 `std.threading`，没有东西能在后台线程里调 Mojo 方法。**所以投递由调用方驱动**：
+
+    - worker 里：`TaskScheduler.add_every(...)` 挂在它的池子上，或在你自己的循环里调 `poll_once`；
+    - 一个专门跑总线的进程在自己的 `while True` 里调 `drain()`；
+    - 测试直接调 `poll_once` / `drain`——不需要 `sleep` 等别人的线程。
+
+    代价是延迟：消息要等下一次轮询，而不是把线程唤醒。收获是**接收路径一行 Python 都不碰**，而且 fan-out 这件事可以确定性断言（不必靠 900ms 的睡眠碰运气）。
+
+!!! danger "Pub/Sub 不留存任何东西"
+    与 UDP 那条一样是 **at-most-once**：worker 正在重启、还没起来、或者恰好在两次轮询之间，这条消息就**永远不会到**（测试里那条 `late subscriber saw nothing` 钉的就是这个）。它是扇出**信号**（WS 成员变化 / SSE 打点 / 缓存失效），不是工作队列——需要可靠投递用 `nova.tasks` 的 `enqueue_reliable`。跨进程状态的完整清单见 [worker.md](worker.md)「跨进程状态边界」。
+
 ## 什么时候用它
 
 | 场景 | 选择 |
 |------|------|
 | 单进程内的解耦（ORM 事件 → 副作用） | `EventBus` |
-| 多 worker 之间广播一个信号 | `CrossProcessBus` |
+| 多 worker 之间广播一个信号，同机、不想引入组件 | `CrossProcessBus` |
+| 多 worker 之间广播一个信号，**要跨主机 / 已有 Redis** | `RedisBus` |
 | 必须可靠、必须落盘、要重试 | Redis 任务队列（`nova.tasks`） |
 | 面向外部消费者的事件流 | SSE（[sse.md](sse.md)）配 `SseJournal` |

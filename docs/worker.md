@@ -74,15 +74,17 @@ pixi run mojo run -I src src/main.mojo --workers 4
 | WS 房间（`WsRoom` / `WsHub`） | **进程内** | `broadcast` 只覆盖连到**同一个** worker 的 peer | 见下面三条路 |
 | SSE 重放缓冲（`SseReplayBuffer`） | **进程内** | 重连落到别的 worker 时补发不了 | 用 `SseJournal`（文件），或把 SSE 固定在单进程 |
 | SSE 事件日志（`SseJournal`） | 文件 | 多进程能读同一份，但**一个文件只配一个写者** | 各写各的，或固定单进程 |
-| 事件总线（`nova.events.Bus`） | **进程内** | 只通知本进程的订阅者 | 换 `CrossProcessBus` |
+| 事件总线（`nova.events.Bus`） | **进程内** | 只通知本进程的订阅者 | 换 `CrossProcessBus`（同机）或 `RedisBus`（跨主机） |
 | 指标计数器（`nova.observability.metrics`） | **每进程一份** | `GET /metrics` 只反映**被轮询到的那个** worker | 抓取侧按实例聚合（Prometheus 多 target / sum） |
 | 并发闸门（路由 `max_concurrent`） | 每进程计数 | 实际并发上限是 `N × 上限` | 要全局限额就按 worker 数折算 |
 
 三条出路，代价从低到高：
 
 1. **把有状态的端点固定在单进程。** WS / SSE 单独起一个单进程服务（另一个端口），无状态 HTTP 走 `--workers N`。唯一不需要额外组件的方案，也是 `SseJournal` 那节推荐的做法。
-2. **交给外部消息中间件。** Redis Pub/Sub 或 NATS 做扇出，持久化与「至少一次」由它保证。
-3. **用内置的 `nova.events.CrossProcessBus`（UDP 组播）。** 它是 **at-most-once**：适合 WS 房间广播、SSE tick、缓存失效信号这类「丢一次只是少一次推送」的信号；不适合「漏一条就错」的场景，也不跨主机。
+2. **交给外部消息中间件。** NATS 做扇出，持久化与「至少一次」由它保证（要自己搭一个）。**Redis 那条不用外挂了**：`nova.events.RedisBus` 把 Pub/Sub 扇出做成内置总线（2026-09-23 起），与下面第 3 条同语义、能跨主机。
+3. **用内置的 `nova.events.CrossProcessBus`（UDP 组播）。** 它是 **at-most-once**：适合 WS 房间广播、SSE tick、缓存失效信号这类「丢一次只是少一次推送」的信号；不适合「漏一条就错」的场景，也不跨主机（组播是 link-local）。
+
+`CrossProcessBus` 与 `RedisBus` 是**同一件事的两种运输方式**，处理器签名一致，换过去只改构造那一行。区别只有三处：组件依赖（无 vs Redis）、广播域（本机 vs 凡 connected 到这个 Redis 的进程）、以及谁来驱动投递（前者自带接收线程，后者要由你的循环 / `TaskScheduler` 调 `poll_once` —— 它的接收端是一个 Mojo socket，Mojo 1.0 没有 `std.threading`）。两者都不留存任何东西：**接收方不在场（重启中、还没起来、恰好在两次轮询之间）就永远收不到那条消息**。选型表见 [事件总线](events.md)「什么时候用它」。
 
 WS 房间那一侧见 [WebSocket](websockets.md)，SSE 续传那一侧见 [生产工具箱](production-toolkit.md)。
 

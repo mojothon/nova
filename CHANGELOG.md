@@ -29,10 +29,29 @@
     而非 exactly-once**（handler 要保持幂等）；`ack` 三步 ⇒ 最坏情况在 flight 里留下一个无正文的 id
     （宁可残留不可重复投递）。
 
+- **跨 worker 事件总线的 Redis 后端：`nova.events.RedisBus`（Pub/Sub 扇出）**。多 worker 下进程内
+  `EventBus` 的事件到不了别的 worker。此前唯一的答案是 `CrossProcessBus`（UDP 组播），代价是它出不了本机
+  —— 组播是 link-local 的，跨网段既不转发也不保证。现在多一条：**同一套语义，走 Redis Pub/Sub**。
+  - API 与 `CrossProcessBus` 同形（`on` / `off` / `publish` / `handler_count`，处理器签名也一致），
+    所以同一个回调可以三处共用，换运输方式只改构造那一行。
+  - `RedisClient` 相应新增 `PUBLISH` / `SUBSCRIBE` / `UNSUBSCRIBE` / `PUBSUB NUMSUB`，以及
+    `read_subscription(timeout_ms)`（服务端推送的唯一读口）与 `poll(2)` 支撑的非阻塞等待。
+  - 两条诚实的限制已写进 [docs/events.md](docs/events.md)：① **Pub/Sub 不留存任何东西** ——
+    与 UDP 版同为 at-most-once，接收方不在场就永远收不到（测试里钉了「后加入的订阅者看不到历史」）；
+    ② **没有后台线程** —— 接收端是 Mojo socket 而 Mojo 1.0 无 `std.threading`，投递由调用方
+    `poll_once` / `drain` 驱动（也可用 `TaskScheduler`）。代价是延迟，收获是接收路径不碰 Python，
+    且 fan-out 可以确定性断言而不靠 sleep。
+  - `RedisClient` 的数组解析现在接受**整数元素**：RESP2 的 SUBSCRIBE 确认是
+    `["subscribe", <channel>, :count]`，count 是整数而不是 bulk string —— 此前会抛
+    "unsupported nested array element"，也就是说 Pub/Sub 在这个客户端上根本起不来。
+
 ### Tests
 
 - `tests/test_reliable_queue.mojo`（41 条断言），编排为 `tests/run_tests.sh` §66c、`pixi run test-reliable-queue`；
   其中「reserved 后不 ack → 可见性超时后同一个 id 被重新投递」即是 V2-17 原来的完成判据。
+- `tests/test_redis_bus.mojo`，编排为 `tests/run_tests.sh` §66d、`pixi run test-redis-bus`：两个 worker 实例各自
+  收到同一条广播（fan-out）、glob  topic 匹配、`off` 与抛错处理器的隔离、`subscriber_count` 随 worker 进出变化、
+  **后加入的订阅者看不到历史**（at-most-once 的钉子）、以及安静总线的轮询必须有界。
 
 ## [3.0.0] - 2026-09-23 — 四条安全默认值翻转（V2-15）
 

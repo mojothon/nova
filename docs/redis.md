@@ -1,6 +1,6 @@
-# Redis 集成（`nova.tasks` / `nova.cache`）
+# Redis 集成（`nova.tasks` / `nova.cache` / `nova.events`）
 
-0.8.0 引入纯 Mojo RESP 客户端（零 Python 热路径），并在此之上实现分布式任务队列与分布式响应缓存。
+0.8.0 引入纯 Mojo RESP 客户端（零 Python 热路径），并在此之上实现分布式任务队列与分布式响应缓存。Redis 现在承载三类跨进程能力：任务队列（含 2026-09-23 的 reserve→ack 可靠路径）、响应缓存 / 会话存储，以及 **2026-09-23 起**作为跨 worker 事件总线的运输层（`nova.events.RedisBus`，Pub/Sub 扇出，见 [事件总线](events.md)「RedisBus」）。后续小节按这个顺序走。
 
 ## 纯 Mojo Redis 客户端（`nova.tasks.RedisClient`）
 
