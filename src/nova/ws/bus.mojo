@@ -188,7 +188,9 @@ struct WsRoomBus(Copyable, Movable):
         var origin = String(pub.client_id())
         _ = sub.subscribe(channel)
         var room = WsRoom(room_id)
-        return WsRoomBus(room^, channel^, origin^, pub.fd(), sub.fd())
+        # ``channel`` is a borrowed parameter, so it cannot be transferred
+        # out of — copy it into the field instead.
+        return WsRoomBus(room^, String(channel), origin^, pub.fd(), sub.fd())
 
     # ── membership ────────────────────────────────────────────────────────
 
