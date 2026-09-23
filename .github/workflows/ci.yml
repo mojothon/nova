@@ -33,6 +33,16 @@ jobs:
           pixi run mojo build -I src tests/test_middleware.mojo
       - name: Zero-deprecation-warning gate
         run: bash scripts/zero_warning_gate.sh
+      - name: Hot-path Python.evaluate gate
+        # A single Python.evaluate on the request path costs more than a
+        # whole request budget at 31k QPS, so core/ and routing/ are hard
+        # zero and everything else is ratcheted against a baseline file.
+        run: pixi run gate-hotpath
+      - name: Deprecation-ledger gate (V2-11)
+        # A deprecated surface must be recorded in source, CHANGELOG and
+        # the V2-11 ledger at once; a ledger entry whose mark is gone is
+        # equally a failure.
+        run: pixi run gate-deprecation
 
   test-core:
     name: Tests (core)
