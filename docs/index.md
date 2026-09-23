@@ -10,6 +10,8 @@ Nova 打破 Web 开发中"开发效率"与"运行性能"的二元对立。借助
 |------|-------------|------------------|
 | 单 Worker QPS | ~31,182 | ~4,000-7,000 |
 | 4 Worker QPS | ~117,614 | 受 GIL 限制 |
+
+> 上表是 0.11.1 **带完整中间件链**的基线；另一套**裸热路径**基线是单 Worker 92,690 / 4 Worker 339,097（`deploy/bench-repro/`，方法学不同，不可与上表直接比较）。TLS 路径的并发上限单列于 [docs/benchmarks.md](benchmarks.md)。
 | 运行时 | Flare (epoll/kqueue) | Uvicorn/asyncio |
 | 路由算法 | Arena Segment Trie | 正则匹配 |
 | 类型系统 | 编译期检查 | 运行时 Pydantic |

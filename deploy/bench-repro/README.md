@@ -58,9 +58,34 @@ THREADS=4 CONNS=100 DURATION=30s bash deploy/bench-repro/run_repro.sh  # 自定�
 `src/main.mojo` 裸热路径,无附加中间件;`docs/benchmarks.md` 中 31k/117k 为 0.11.1
 带完整中间件链的旧基线,方法学不同,不可直接比较)。
 
+## TLS 变体(本机对照,不走 docker)
+
+`bench_app_tls.mojo` + `run_repro_tls.sh` 是同一份 harness app 的 HTTPS 版本:
+ routes 与 `bench_app.mojo` 逐字相同,只把 `app.run(...)` 换成带
+`ssl_certfile` / `ssl_keyfile` 的那条出口。两者跑在同一台机器上、同一支脚本里,
+所以它们的**比值**可比,绝对值不可跨机搬。
+
+```bash
+bash deploy/bench-repro/run_repro_tls.sh          # 明文 × TLS 矩阵 + 并发扫描
+SWEEP=1 bash deploy/bench-repro/run_repro_tls.sh  # 只跑并发扫描(1/10/50/100/400)
+```
+
+与 `run_repro.sh` 的两点差别(不是疏漏,是刻意的):
+
+- **不走 docker**:TLS 变体要回答的是「串行 accept 值多少」,需要明文与 TLS 在
+  同一进程模型、同一台机器、同一次采集里对照;镜像里只有明文入口,加一层容器
+  只会多一个变量。脚本因此用本机 `pixi run mojo build -I src` 编译。
+- **端口不同**:明文 harness 硬编码 8080(它是第三方复现资产,不为了本机测量
+  去改),TLS 走 8443。
+
+产出(2026-09-23 首采)见 `docs/benchmarks.md`「TLS(HTTPS)并发上限 ——
+V2-18 实测」。
+
 ## 边界与后续
 
 - 仅覆盖框架热路径(plaintext 型);数据库/模板型负载需另配(见
   `scripts/benchmark.sh` 分层负载与 ORM 驱动冒烟)。
+- TLS 变体只结算了**相对形状**:首采时该机还有其它负载(浏览器 / LaTeX 约占 4 核),
+  **干净的绝对 TLS 基线待空闲机器重采**。
 - 若未来出现活跃的 TFB 继任者/复刻榜单,本目录镜像可直接作为其「Mojo/nova」槽位
   的构建来源(端点 `/` 对齐 plaintext 语义),届时按 PLAN 记录重开外部提交通道。
