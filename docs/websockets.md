@@ -116,4 +116,12 @@ hub.serve_hub(ChatHub(WsRoom("lobby")), cfg^)
 
 **多进程边界（`run_ws_server_multicore` / `--workers N`）**：每个进程有各自的 hub 与各自的房间成员表，因此 `room.broadcast()` 只能覆盖连到**同一个**进程的连接——聊天室里两个人是「同房间」还是「同房间但不同进程」，决定于内核把连接分给了谁。`member_count()` 同理，是本进程的计数。要跨进程扇出，先看清一个硬约束：**hub 回调跑在 flare 用 `pthread_create` 直接起的线程上，那里调 Python 会崩解释器**（`nova/ws/room.mojo` 里记的是 Python 3.14 上实测的结果）。所以 `nova.events.CrossProcessBus` 与 `RedisBus` 都不能在 `on_open` / `on_message` / `on_close` 里用 —— 两者的发送路径都走 Python（socket / json）。要用它们，只能从**别的线程**（比如 HTTP 请求线程）推给 `WsHubRef`，而房间成员表在这边、那边拿不到 ⇒ 这条路需要你自己维护一个跨线程的房间成员视图。
 
-在回调里做扇出，通道必须是**纯 Mojo** 的：`nova.tasks.RedisClient.publish()` 配 `json.prelude` 的 `dumps`（零 Python），接收侧同样用 `RedisClient.read_subscription()` 在非阻塞超时下泵一次，再交给房间本地广播。框架目前**没有**提供这个接线件（房间是回调绑定的，而跨线程又碰不到成员表），所以要么你在回调里自己写这段，要么把 WS 固定在单进程。完整清单见 [多 Worker 模型](worker.md) 的「跨进程状态边界」。
+在回调里做扇出，通道必须是**纯 Mojo** 的：`nova.tasks.RedisClient.publish()` 配 `json.prelude` 的 `dumps`（零 Python），接收侧同样用 `RedisClient.read_subscription()` 在非阻塞超时下泵一次，再交给房间本地广播。框架目前**没有**提供这个接线件，原因在 flare 那一侧，已经核实过：
+
+- `WsHubHandler` 只有 `on_open` / `on_message` / `on_close` 三个回调，**没有 `on_tick` 之类的周期钩子**；
+- hub 内部**确实**有周期 —— 每个 peer 一个 owner 线程，按 `poll_tick_ms`（默认 10 ms）轮询，并按 `heartbeat_ms` 计时发 PING —— 但这个循环只在线程内部，**没有用户出口**；
+- `WsHubRef`（唯一能跨线程用的句柄）只有 `send_text` / `send_binary` / `close_peer` / `broadcast_text` / `broadcast_binary`，既没有 tick，也没有 `connection_ids`。
+
+所以接收侧只能挂在已有回调上：**有人说话的那一刻** pump 一次，能把别的 worker 已经发出的消息补进来；但一个**完全静止的房间收不到** —— 那边没人说话、没人上下线，就没有回调发生，也就没有 pump。而「B worker 房间里有人、A worker 房间里有人说话」恰恰是聊天室的常态 ⇒ 这是半解，不是跨进程房间。
+
+真正闭合它需要 flare 给 handler 加一个周期回调（三个现有方法都带默认 `pass` 实现，加一个默认实现的 `on_tick` 不破坏现有 handler），再由 nova 在这个回调里 pump。在那之前：要么接受上面的半解，要么把 WS 固定在单进程。完整清单见 [多 Worker 模型](worker.md) 的「跨进程状态边界」。

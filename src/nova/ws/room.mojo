@@ -58,9 +58,11 @@ outbound queue is full, is skipped instead of erroring.  ``on_close``
 is invoked after the peer's slot is already unregistered, so a pruned
 peer is never delivered to afterwards.
 
-No server-driven heartbeat yet (flare hub v1 limitation): a dead but
-open peer is pruned when its read/write fails, which also triggers
-``on_close`` → ``leave``.
+Server-driven heartbeats exist but are **off unless configured**:
+``WsHubConfig.heartbeat_ms`` defaults to ``0``, and only then is a dead
+but open peer pruned when its read/write fails, which also triggers
+``on_close`` → ``leave``. See ``nova.ws.WsHeartbeat`` for the policy and
+its ``to_hub_config()``.
 """
 
 from std.collections import List
