@@ -1,0 +1,265 @@
+"""Parser-level test for ``nova.tasks.RedisClient``'s RESP reply reader.
+
+Needs no redis-server: replies are forged byte-for-byte into a
+``socketpair`` and read back through ``RedisClient.from_fd``.  That is the
+point — a real server will not hand you a truncated bulk string, a bogus
+length, or a nested array on demand, and those are exactly the shapes
+that decide whether the client fails loudly or misreads the stream.
+
+Why this file exists: the client grew command by command, and the parser
+grew with it — "whatever the commands we use happen to return".  That is
+how ``SUBSCRIBE`` went unnoticed until Pub/Sub was attempted: RESP2
+acknowledges it as ``["subscribe", <channel>, :count]`` with the count as
+an *integer*, and the array reader accepted strings only, so pub/sub
+could not have worked at all.  Flat-array elements are now flattened;
+this file pins that and everything around it.
+
+Assertions:
+1. all six RESP2 shapes decode (simple / error / integer / bulk / array / nil)
+2. bulk strings are read by declared length, so CR/LF inside is data
+3. ``$0`` is an empty string, ``$-1`` is nil — and they differ
+4. array elements of every scalar kind flatten to text (the pub/sub case)
+5. **nested arrays are rejected, not mis-parsed** — a documented limit
+6. malformed input raises instead of desyncing the connection
+7. two replies in one stream read back in order (no swallowed bytes)
+"""
+
+from std.python import Python, PythonObject
+
+from nova.tasks.redis_client import RedisClient, RespValue
+
+
+def _assert(cond: Bool, msg: String) raises:
+    if not cond:
+        raise Error("Nova RESP parsing test FAILED: " + msg)
+    print("  ok:", msg)
+
+
+def _pair() raises -> PythonObject:
+    """A socketpair as [client_end, peer_end]; both kept alive below."""
+    return Python.import_module("socket").socketpair()
+
+
+def _send(peer: PythonObject, raw: String) raises:
+    """Write *raw* bytes to the peer end (str.encode → bytes)."""
+    _ = peer.sendall(PythonObject(raw).encode())
+
+
+def _feed(raw: String) raises -> RespValue:
+    """Forge one reply of *raw* bytes and parse it.
+
+    The pair is held in a list for the whole call: if Python collected the
+    sockets first, their fds would close and the read would fail for a
+    reason that has nothing to do with parsing.
+    """
+    var held = Python.list()
+    var pair = _pair()
+    _ = held.append(pair)
+    var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
+    _send(pair[1], raw)
+    return client._read_reply()
+
+
+def _feed_raising(raw: String, close_after: Bool = False) raises -> String:
+    """Parse *raw* and return the error text; empty string if it parses.
+
+    ``close_after`` hangs up the peer once *raw* is written.  Replies that
+    are merely *incomplete* need it: reads here block, so a peer that stays
+    open and says nothing more would wait forever instead of failing —
+    which is the difference between a test that pins "raises" and a test
+    that hangs.  Framing that is already wrong (a non-numeric length, an
+    unknown tag) fails before any read and needs no hang-up.
+    """
+    var held = Python.list()
+    var pair = _pair()
+    _ = held.append(pair)
+    var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
+    _send(pair[1], raw)
+    if close_after:
+        _ = pair[1].close()
+    var msg = ""
+    try:
+        _ = client._read_reply()
+    except e:
+        msg = String(e)
+    return msg
+
+
+def test_scalar_shapes() raises:
+    """Simple / error / integer decode, including the integer's sign."""
+    _assert(_feed("+OK\r\n").kind == 0, "simple string → text kind")
+    _assert(_feed("+OK\r\n").text == "OK", "simple string keeps its body")
+    _assert(_feed("+PONG\r\n").text == "PONG", "PONG decodes")
+
+    var err = _feed_raising("-ERR unknown command\r\n")
+    _assert(err != "", "error reply raises")
+    _assert(err.find("unknown command") >= 0, "error text carries the message")
+
+    _assert(_feed(":42\r\n").kind == 1, "integer → integer kind")
+    _assert(_feed(":42\r\n").integer == 42, "integer value")
+    _assert(_feed(":-7\r\n").integer == -7, "negative integer")
+    _assert(_feed(":0\r\n").integer == 0, "zero integer")
+    _assert(
+        _feed(":9223372036854775807\r\n").integer == 9223372036854775807,
+        "64-bit integer boundary",
+    )
+
+
+def test_bulk_strings() raises:
+    """Bulk strings are length-delimited, so CR/LF inside them is data."""
+    _assert(_feed("$3\r\nfoo\r\n").text == "foo", "bulk string")
+    _assert(_feed("$0\r\n\r\n").text == "", "$0 is an empty string")
+    _assert(not _feed("$0\r\n\r\n").is_null, "$0 is not nil — it is empty")
+    _assert(_feed("$-1\r\n").is_null, "$-1 is nil")
+    _assert(
+        _feed("$4\r\na\r\nb\r\n").text == "a\r\nb",
+        "CR/LF inside a bulk string is payload, not framing",
+    )
+    _assert(
+        _feed("$5\r\nété\r\n").text == "été",
+        "UTF-8 payload is counted in bytes and survives as-is",
+    )
+
+
+def test_arrays_and_nil() raises:
+    """Array framing, including the two empty-ish cases people conflate."""
+    var empty = _feed("*0\r\n")
+    _assert(empty.kind == 2, "*0 → array kind")
+    _assert(len(empty.items) == 0, "*0 has no elements")
+    _assert(not empty.is_null, "*0 is an empty array, not nil")
+
+    _assert(_feed("*-1\r\n").is_null, "*-1 is a nil array")
+
+    var flat = _feed("*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n")
+    _assert(flat.kind == 2, "array of bulk strings")
+    _assert(len(flat.items) == 2, "two elements")
+    _assert(flat.items[0] == "foo", "first element")
+    _assert(flat.items[1] == "bar", "second element")
+
+    _assert(
+        _feed("*-1\r\n").kind == 0 and _feed("*0\r\n").kind == 2,
+        "nil array and empty array stay distinguishable",
+    )
+
+
+def test_flat_array_mixed_element_kinds() raises:
+    """Every scalar kind inside an array flattens to text.
+
+    This is the one that bit Pub/Sub: RESP2's SUBSCRIBE acknowledgement is
+    ``["subscribe", <channel>, :count]`` — an *integer* in the third slot.
+    The reader accepted strings only, so the command that makes pub/sub
+    work raised "unsupported nested array element" instead.
+    """
+    var mixed = _feed("*3\r\n$1\r\na\r\n:5\r\n+ok\r\n")
+    _assert(len(mixed.items) == 3, "three elements of three different kinds")
+    _assert(mixed.items[0] == "a", "bulk element")
+    _assert(mixed.items[1] == "5", "integer element flattened to text")
+    _assert(mixed.items[2] == "ok", "simple-string element")
+
+    var sub = _feed("*3\r\n$9\r\nsubscribe\r\n$2\r\nch\r\n:1\r\n")
+    _assert(len(sub.items) == 3, "SUBSCRIBE acknowledgement has 3 elements")
+    _assert(sub.items[0] == "subscribe", "…kind first")
+    _assert(sub.items[1] == "ch", "…channel second")
+    _assert(sub.items[2] == "1", "…count third, as text")
+
+    var with_nil = _feed("*3\r\n$1\r\na\r\n:5\r\n$-1\r\n")
+    _assert(len(with_nil.items) == 3, "nil element is still an element")
+    _assert(with_nil.items[2] == "", "nil inside an array flattens to empty")
+
+    var unsub = _feed("*3\r\n$11\r\nunsubscribe\r\n$2\r\nch\r\n:0\r\n")
+    _assert(unsub.items[2] == "0", "UNSUBSCRIBE count also arrives as integer")
+
+
+def test_nested_arrays_are_rejected() raises:
+    """Nested arrays raise instead of being read as garbage.
+
+    A documented limit, not an oversight: every command this client issues
+    returns a flat array, and a nested reader would need ``RespValue`` to
+    hold children.  The failure mode that matters is *silence* — reading a
+    nested reply as flat would desync the connection and mis-attribute the
+    bytes of the next command's answer.  Raising keeps that from happening.
+    """
+    var msg = _feed_raising("*1\r\n*1\r\n$1\r\na\r\n")
+    _assert(msg != "", "nested array raises")
+    _assert(msg.find("nested") >= 0, "the error says what was wrong")
+
+    # And the connection still parses what it does support afterwards.
+    _assert(_feed("*1\r\n$1\r\na\r\n").items[0] == "a", "flat arrays still work")
+
+
+def test_malformed_input_raises() raises:
+    """Bad framing raises rather than shifting the stream out of step."""
+    _assert(_feed_raising("$x\r\nfoo\r\n") != "", "non-numeric length raises")
+    _assert(_feed_raising("*x\r\n") != "", "non-numeric array count raises")
+    _assert(_feed_raising("?weird\r\n") != "", "unknown reply tag raises")
+    _assert(
+        _feed_raising("$3\r\nfooX", True) != "",
+        "bulk string whose terminator is wrong raises",
+    )
+    _assert(
+        _feed_raising("+OK", True) != "", "unterminated simple line raises"
+    )
+    _assert(
+        _feed_raising(":42", True) != "", "unterminated integer line raises"
+    )
+    _assert(
+        _feed_raising("*1\r\n$1\r\na", True) != "",
+        "array cut off mid-element raises",
+    )
+
+
+def test_truncated_stream_raises_not_hangs() raises:
+    """A peer that closes mid-reply raises; it does not block the reader.
+
+    Reads are blocking, so this is the one case that could hang a worker
+    instead of failing it: the server promises 100 bytes and dies after 3.
+    """
+    var held = Python.list()
+    var pair = _pair()
+    _ = held.append(pair)
+    var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
+    _send(pair[1], "$100\r\nabc")
+    _ = pair[1].close()  # hang up mid-payload → recv sees EOF
+    var msg = ""
+    try:
+        _ = client._read_reply()
+    except e:
+        msg = String(e)
+    _assert(msg != "", "truncated bulk string raises instead of hanging")
+
+
+def test_two_replies_in_one_stream() raises:
+    """Back-to-back replies read in order — no byte is swallowed."""
+    var held = Python.list()
+    var pair = _pair()
+    _ = held.append(pair)
+    var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
+    _send(pair[1], "+first\r\n+second\r\n")
+    _assert(client._read_reply().text == "first", "first reply in order")
+    _assert(client._read_reply().text == "second", "second reply in order")
+
+    # Framing survives a bulk payload carrying the terminator inside it.
+    _send(
+        pair[1],
+        "*2\r\n$1\r\na\r\n$4\r\nx\r\ny\r\n+tail\r\n",
+    )
+    var arr = client._read_reply()
+    _assert(len(arr.items) == 2, "array with embedded CRLF has 2 elements")
+    _assert(arr.items[1] == "x\r\ny", "embedded CRLF is payload")
+    _assert(
+        client._read_reply().text == "tail",
+        "the reply after it still frames correctly",
+    )
+
+
+def main() raises:
+    test_scalar_shapes()
+    test_bulk_strings()
+    test_arrays_and_nil()
+    test_flat_array_mixed_element_kinds()
+    test_nested_arrays_are_rejected()
+    test_malformed_input_raises()
+    test_truncated_stream_raises_not_hangs()
+    test_two_replies_in_one_stream()
+
+    print("RESP 解析测试全部通过")

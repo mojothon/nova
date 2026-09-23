@@ -2380,6 +2380,21 @@ echo "--- 107. Logger field rendering (CPython C API, no per-field compile) ---"
 unit_run test_logger_fields.mojo "every value kind renders as json.dumps would; bool before int; UTF-8 unescaped" /tmp/nova_logger_fields.log
 
 # ---------------------------------------------------------------------------
+# 108. RESP reply parsing, fed byte-for-byte through a socketpair (no server).
+#      The parser grew "whatever our commands happen to return", which is how
+#      RESP2's SUBSCRIBE acknowledgement — ["subscribe", <channel>, :count],
+#      an *integer* in the third slot — went unnoticed until pub/sub was
+#      attempted and raised instead.  Pins every RESP2 shape, the flat-array
+#      flattening, the documented nested-array rejection, and that malformed
+#      input raises instead of desyncing the stream.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 108. RESP reply parsing (all RESP2 shapes / flattening / malformed) ---"
+
+unit_run test_redis_reply_parsing.mojo "every RESP2 shape decodes; array elements of every scalar kind flatten; nested arrays rejected; malformed input raises" /tmp/nova_resp_parsing.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

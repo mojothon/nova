@@ -77,6 +77,7 @@ test-agent-pipeline-http = "bash tests/run_tests.sh --only test_agent_pipeline_h
 test-agent-multi = "bash tests/run_tests.sh --only test_agent_multi.mojo"
 test-reliable-queue = "bash tests/run_tests.sh --only test_reliable_queue.mojo"
 test-redis-bus = "bash tests/run_tests.sh --only test_redis_bus.mojo"
+test-redis-parsing = "bash tests/run_tests.sh --only test_redis_reply_parsing.mojo"
 build = "rattler-build build -r src -c https://conda.modular.com/max/ -c https://prefix.dev/mojo-force -c https://repo.prefix.dev/modular-community -c conda-forge --skip-existing=all"
 publish = { cmd = "bash scripts/publish.sh", env = { PREFIX_API_KEY = "$PREFIX_API_KEY" } }
 
