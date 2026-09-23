@@ -2441,7 +2441,7 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 109. WS room bus (cross-process fan-out for rooms): decoding and filtering,
+# 110. WS room bus (cross-process fan-out for rooms): decoding and filtering,
 #      with the pub/sub pushes forged into a socketpair — no redis-server, no
 #      hub. Pins that another worker's message lands, that our own echo does
 #      not (redis hands a publish back to its sender and say() already
@@ -2455,7 +2455,7 @@ fi
 # ---------------------------------------------------------------------------
 
 echo ""
-echo "--- 109. WS room bus: fan-out decoding, self-filtering, bounded pump ---"
+echo "--- 110. WS room bus: fan-out decoding, self-filtering, bounded pump ---"
 
 unit_run test_wsroombus.mojo "another worker's message lands; own echo / other rooms / bad payloads dropped; order kept; idle socket returns; pump bounded; handler_tick_ms present" /tmp/nova_wsroombus.log
 
