@@ -204,6 +204,7 @@ src/nova/validation/__init__.mojo 0
 src/nova/validation/schema.mojo 0
 src/nova/version.mojo 0
 src/nova/worker.mojo 7
+src/nova/ws/bus.mojo 0
 src/nova/ws/app.mojo 0
 src/nova/ws/heartbeat.mojo 0
 src/nova/ws/__init__.mojo 0

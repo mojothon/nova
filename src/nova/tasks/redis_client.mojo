@@ -568,6 +568,24 @@ struct RedisClient(Movable):
     # keep two connections (see ``nova.events.redis_bus.RedisBus``): one
     # for PUBLISH / PUBSUB, and one that only ever receives pushes.
 
+    def client_id(self) raises -> Int:
+        """This connection's ``CLIENT ID`` — unique among live connections.
+
+        Serves as a cross-process identity where one is needed: a worker
+        that publishes to a channel it is also subscribed to receives its
+        own message back, and has to tell that apart from another
+        worker's. Inventing an identity locally (a pid, a timestamp)
+        risks a collision, and a collision drops a real message, so the
+        one thing the server already numbers is the one to use.
+        """
+        var args = List[String]()
+        args.append("CLIENT")
+        args.append("ID")
+        var r = self._cmd(args)
+        if r.kind != 1:
+            raise Error("redis: CLIENT ID returned a non-integer reply")
+        return r.integer
+
     def publish(self, channel: String, message: String) raises -> Int:
         """Broadcast *message* to *channel*; returns the receiver count.
 

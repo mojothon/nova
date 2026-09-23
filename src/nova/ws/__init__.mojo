@@ -114,3 +114,8 @@ from .heartbeat import (
 from .room import (
     WsRoom,
 )
+
+from .bus import (
+    DEFAULT_ROOM_CHANNEL,
+    WsRoomBus,
+)
