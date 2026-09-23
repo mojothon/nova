@@ -312,33 +312,31 @@ class Bookmark:
 
 Nova ORM 的 `Engine.connect(dsn)` 一条调用就完成连接。难点在**进程级状态**:
 Mojo 1.0 不允许模块级可变 `var`,而数据库连接必须在多个 handler 之间共享。
-解决方案是把它钉在 Python 的 `sys` 模块上——Python 模块是可变对象,可以
-随时加属性,任何 Mojo 代码都能取回。
+解决方案是把 dsn 钉在 Python 的 `sys` 模块上——Python 模块是可变对象,可以
+随时加属性,任何 Mojo 代码都能取回;连接本身则由 `get_engine()` 用它现开。
 
 ```mojo
-"""数据库引导 —— 连接、建表,并把连接句柄钉在 Python sys 模块上.
+"""数据库引导 —— 连接、建表,并把 dsn 钉在 Python sys 模块上。
 
-为什么钉在 sys 上?Mojo 1.0 不允许模块级可变 var(没有进程级全局变量)。
-但 Python 模块是可变对象——把连接存成 sys 的一个属性,任何 handler
-都能取回它。
+为什么钉在 ``sys`` 上?Mojo 1.0 不允许模块级可变 ``var``(没有进程级
+全局变量),而 handler 需要知道该连哪个库 —— dsn 是字符串,能进 Python
+模块,这就够了。
 
-WAL 模式与外键由 SQLiteDriver.connect() 自动开启。bookmarks 表带
+WAL 模式与外键由 Engine.connect() 自动开启。bookmarks 表带
 显式外键约束:先建 users 表,再以 create_table_with_fks 建 bookmarks。
 """
 
 from std.python import Python, PythonObject
 
-from nova.orm import Engine, SQLiteDriver
+from nova.orm import Engine, SQLiteFFIDriver
 
 from app.models import User, Bookmark
 
 
 def init_db(dsn: String = "sqlite:///bookmarks.db") raises:
-    """启动时调用一次:连接、建表、钉住连接。"""
+    """启动时调用一次:建表,并把 dsn 钉住供 handler 复用。"""
     var engine = Engine.connect(dsn)
 
-    # isolation_level = None 表示 autocommit:每条 SQL 立即落盘。
-    engine.driver._conn.isolation_level = Python.none()
 
     # 幂等:内部使用 CREATE TABLE IF NOT EXISTS。
     engine.create_all[User]()
@@ -348,30 +346,27 @@ def init_db(dsn: String = "sqlite:///bookmarks.db") raises:
     engine.create_table_with_fks[Bookmark](fks)
 
     var sys_mod = Python.import_module("sys")
-    sys_mod._bmk_conn = engine.driver._conn
-    sys_mod._bmk_path = engine.driver._db_path
+    # 连接本身进不了 Python(FFI 驱动的句柄是 Mojo 侧的
+    # ArcPointer),但 dsn 是字符串 —— 钉住它就够了。
+    sys_mod._bmk_dsn = dsn
 
 
-def get_engine() raises -> Engine:
-    """从钉住的连接重建一个轻量 Engine(零连接泄漏)。"""
+def get_engine() raises -> Engine[SQLiteFFIDriver]:
+    """用 init_db 钉住的 dsn 重开一条连接。
+
+    FFI 驱动的拷贝共享同一连接,最后一份析构时 close,所以调用方
+    把它当局部变量用完即弃 —— 不会累积连接。
+    """
     var sys_mod = Python.import_module("sys")
-    var conn = sys_mod._bmk_conn
-    var db_path = String(sys_mod._bmk_path)
-    return Engine(SQLiteDriver(db_path, conn))
+    return Engine.connect(String(sys_mod._bmk_dsn))
 ```
 
 三个设计点值得记下:
 
-- **autocommit**:`engine.driver._conn.isolation_level = Python.none()`
-  让每条 SQL 立即生效。教程里用 Python 侧自带的 SQLite 驱动配合测试,
-  这个设置保证注册后立刻能查到。
-- **建表幂等**:`create_all[User]()` 内部是 `CREATE TABLE IF NOT EXISTS`;
-  `create_table_with_fks[Bookmark](fks)` 声明外键约束,供数据库强制
-  user_id 必须指向存在的用户。
-- **get_engine() 每次重建**:从钉住的连接对象重新构造轻量 `Engine`。
-  为什么不保存一个全局 engine?因为 `Engine` 的方法大多是 `inout`/mut 的,
-  跨 handler 共享可变引擎容易踩所有权坑;每次按需重建既简单又无连接泄漏
-  (SQLite 连接对象本身是钉住的)。
+- **每次 get_engine() 都现开一条连接**:默认的 SQLite 驱动是 `SQLiteFFIDriver`
+  (直接调 libsqlite3,没有 Python `sqlite3` 那层隐式事务),它的拷贝共享同一条
+  连接、最后一份析构时 close —— 用完即弃,不累积连接,也不需要
+  `isolation_level` 之类的手工设置。
 
 ### 2.3 首页视图:views.mojo
 

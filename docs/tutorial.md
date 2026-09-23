@@ -310,7 +310,7 @@ curl http://127.0.0.1:8000/health
 
 
 
-**你将学到**:`NovaModel` 模型要写什么、为什么 nova 把数据库连接"钉在 Python 的 sys 模块上"、为什么序列化交给 Python 的 `json`。
+**你将学到**:`NovaModel` 模型要写什么、为什么 nova 把数据库 dsn"钉在 Python 的 sys 模块上"、为什么序列化交给 Python 的 `json`。
 
 
 
@@ -426,19 +426,19 @@ struct Todo(NovaModel):
 
 ```mojo
 
-"""数据库引导 —— 连接、建表,并把连接句柄钉在 Python sys 模块上.
+"""数据库引导 —— 连接、建表,并把 dsn 钉在 Python sys 模块上。
 
 
 
 为什么钉在 ``sys`` 上?Mojo 1.0 不允许模块级可变 ``var``(没有进程级
-
-全局变量)。但 Python 模块是可变对象——把 SQLite 连接存成 ``sys`` 的
-
-一个属性,任何 handler 都能取回它,这是官方认可的 workaround。
+全局变量),而 handler 需要知道该连哪个库 —— dsn 是字符串,能进 Python
+模块,这就够了。
 
 
 
-WAL 模式与外键由 ``SQLiteDriver.connect()`` 自动开启。
+
+
+WAL 模式与外键由 ``Engine.connect()`` 自动开启。
 
 """
 
@@ -446,7 +446,7 @@ from std.python import Python, PythonObject
 
 
 
-from nova.orm import Engine, SQLiteDriver
+from nova.orm import Engine, SQLiteFFIDriver
 
 
 
@@ -458,15 +458,12 @@ from app.models import Todo
 
 def init_db(dsn: String = "sqlite:///todo.db") raises:
 
-    """启动时调用一次:连接、开启自动提交、建表、钉住连接."""
+    """启动时调用一次:建表,并把 dsn 钉住供 handler 复用。"""
 
     var engine = Engine.connect(dsn)
 
-    # isolation_level = None 表示 autocommit:每条 SQL 立即落盘,
 
-    # 避免 Python sqlite3 驱动默认的隐式事务悬挂问题。
 
-    engine.driver._conn.isolation_level = Python.none()
 
 
 
@@ -478,25 +475,28 @@ def init_db(dsn: String = "sqlite:///todo.db") raises:
 
     var sys_mod = Python.import_module("sys")
 
-    sys_mod._todo_conn = engine.driver._conn
-
-    sys_mod._todo_path = engine.driver._db_path
-
-
+    # 连接本身进不了 Python(FFI 驱动的句柄是 Mojo 侧的
+    # ArcPointer),但 dsn 是字符串 —— 钉住它就够了。
+    sys_mod._todo_dsn = dsn
 
 
 
-def get_engine() raises -> Engine:
 
-    """从全局连接重建一个轻量 Engine(零连接泄漏)."""
+
+
+def get_engine() raises -> Engine[SQLiteFFIDriver]:
+
+    """用 init_db 钉住的 dsn 重开一条连接。
+
+    FFI 驱动的拷贝共享同一连接,最后一份析构时 close,所以调用方
+    把它当局部变量用完即弃 —— 不会累积连接。
+    """
 
     var sys_mod = Python.import_module("sys")
 
-    var conn = sys_mod._todo_conn
 
-    var db_path = String(sys_mod._todo_path)
 
-    return Engine(SQLiteDriver(db_path, conn))
+    return Engine.connect(String(sys_mod._todo_dsn))
 
 ```
 
@@ -506,11 +506,17 @@ def get_engine() raises -> Engine:
 
 
 
-**为什么把连接钉在 `sys` 模块上?** Mojo 1.0 没有模块级可变变量——你不能写 `var global_conn = ...`。但 Python 模块是可变对象,而 nova 的驱动本身就和 Python 共享连接句柄,所以把连接存成 `sys` 模块的一个属性,是这个约束下的官方 workaround:任何 handler、任何线程都能取回它。启动时 `init_db()` 建一次,请求时 `get_engine()` 取回——重建的 `Engine` 是轻量包装,共享同一条底层连接,没有连接泄漏。
+**为什么把连接信息钉在 `sys` 模块上?** Mojo 1.0 没有模块级可变变量——你不能写
+`var global_conn = ...`。handler 需要知道该连哪个库,而 dsn 是字符串,能存进
+`sys` 模块(Python 模块是可变对象):启动时 `init_db()` 写一次,请求时
+`get_engine()` 读回来。
 
 
 
-**为什么要手动关掉隐式事务?** Python 的 `sqlite3` 驱动默认在 INSERT/UPDATE 时自动开启事务,直到 commit/rollback。如果某个 handler 忘了提交,事务会悬挂。设 `isolation_level = None`(autocommit)让每条语句立即生效——小应用最省心的姿势。
+**`get_engine()` 每次都新建连接,会泄漏吗?** 不会。ORM 默认的 SQLite 驱动是
+`SQLiteFFIDriver`(直接调 libsqlite3),它的拷贝共享同一条连接,最后一份析构时
+close —— 所以把它当局部变量用完即弃即可。反过来这也解释了上面为什么只钉 dsn:
+连接本身是 Mojo 侧的句柄,进不了 Python 模块。
 
 
 
