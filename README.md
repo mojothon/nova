@@ -214,8 +214,8 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 | --- | --- | --- |
 | 全量测试 | 117 passed / 0 failed / 0 skipped | `pixi run test` |
 | 零弃用警告 | src + tests 全库 0 警告 | `bash scripts/zero_warning_gate.sh` |
-| 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
-| 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发） | 同上 |
+| 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive，**带完整中间件链**，0.11.1 基线） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
+| 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发，同上方法学） | 同上（另有一套**裸热路径**基线 92,690 / 339,097，方法学不同，不可与上两行直接比较） |
 | 慢端点隔离 | 快路径 p99 360.51 ms → 5.50 ms | 同上（卸载车道） |
 | 平台 | Linux x86-64（Ubuntu）+ Mojo 1.0.0 final | — |
 
@@ -225,7 +225,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 - **性能数字只来自单机 wrk**：回环网络 + keep-alive + 极小 JSON，无 TLS、无数据库、无跨机。117k 是上界，不是生产吞吐——真实业务请把这些数字当成"框架开销的下界"。
 - **没有第三方安全审计**。JWT / 密码哈希 / CSRF 是自有实现，未经密码学审计；默认配置不等于合规结论。
 - **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`），没有长时间、高并发或故障注入测试；生产默认仍是 SQLite。
-- **LLM Provider 只对接过 OpenAI / Anthropic**（公开 API + 本地 mock）。Gemini / Vertex / Ollama 未接入。
+- **LLM Provider 只有 OpenAI / Anthropic 跑过端到端**（公开 API + 本地 mock）。Gemini / DeepSeek / Qwen / Mistral / Ollama 在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），但它们只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段，**没有一个与真实服务端点联调过一次**。Ollama 是其中唯一能在本机联调的，同样没跑过。
 - **HTTP/3 用 flare 原生客户端验证**，未与浏览器或第三方 QUIC 栈做互通测试。
 - **HTTP/2 的互通只跑过 Python `h2` 包**：`tests/test_h2.py` 在同一 TLS 端口上做 ALPN `h2` 端到端（25 项断言），没有与浏览器、nginx / Envoy 等第三方栈做过互通测试——与 HTTP/3 是同一类缺口。
 
@@ -239,7 +239,17 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 1. **请求路径上的 Python 是「按需」而不是「必然」**：`NovaRequest` 构造时那两次 `Python.dict()` 已经去掉（`req.di` / `req.di_overrides` 延迟物化，真的装了 DI 才建），中间件读配置的那一半也改成配置随 handler 携带（`nova.middlewares.configs`，实测两条中间件链 `14.5k → 41k` QPS）。现在**是否碰 Python 取决于用了哪些能力**：DI / session / i18n / Jinja2 模板 / ORM / metrics 埋点，挂上任何一个就回到受 GIL 约束的那一侧（DI 本就是给 sqlite3 连接这类 Python 对象住的，i18n 目录仍是进程级 `sys` 状态）。还有一个已经拆掉的默认来源：`run()` 过去会自己托管 `/docs` + `/openapi.json`，而那两条是普通路由 —— 于是「默认路径」凭应用没写过的代码回到了受 GIL 一侧；09-22 起这两条必须显式开启（`app.enable_openapi_docs()`，见 ✅ [V2-04](docs/plans/roadmap-v2.md)），挂了才算回到这里。所以「默认路径仍受 GIL 约束」这句话只对挂了这些能力的应用成立；要拿满性能仍走 raw 路由（见 [docs/slow-endpoints.md](docs/slow-endpoints.md)）——它是唯一「Nova 能证明纯 Mojo」的通道，因此既能跑在卸载 worker 上，也能让 HTTP/3 反应器跳过 `PyGILState_Ensure`（见 [docs/http3.md](docs/http3.md)）。 🟧 [V2-10](docs/plans/roadmap-v2.md)。
 2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / 响应缓存要跨 worker 一致必须挂 Redis 后端（已支持）；限流计数**不是**跨进程的——每 worker 一个计数单元（见第 9 条）；**WS 房间、SSE 重放缓冲、进程内事件总线、指标计数器仍是每进程一份**，清单与三条出路见 [docs/worker.md](docs/worker.md) 的「跨进程状态边界」。
 3. **任务队列没有 ack：worker 中途死掉，任务就永久消失**：`TaskBroker.consume` 是 `BRPOP`（`src/nova/tasks/broker.mojo`）—— 消息弹出即离开队列，没有处理列表、没有可见性超时、也没有回收路径，handler 还没跑完 `pending()` 已经是 0。于是 worker 崩溃 / 被 SIGKILL / handler 抛错时这条任务**永久消失**：队列、DLQ 和之后的每次 `consume` 都坚持它从不存在`（`max_attempts` 也就无从谈起 —— 重试的前提是消息还在）。对照断言在 `tests/test_known_gaps.mojo`。 🟧 [V2-17](docs/plans/roadmap-v2.md) —— **已判延后**：修它要么换掉 `consume` 的语义（弹出后不删、改由 ack 删），要么新增一条并行的可靠 API；前者属行为变更、不在 2.0（随下一个 MAJOR），后者可以先做但默认那条路仍会丢。
-4. **TLS 服务器是单线程串行 accept**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True` —— accept → 等首字节 → 握手 → 处理 → 下一个，**一个连接在被处理的期间，其他连接不会被 accept**。已经装了握手前的 `poll` 等待（完成 TCP 握手后一个字节都不发的客户端不再拖住整条循环，实测 9.8s → 4.7s），但并发 accept 没做：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以 31k / 117k 那两个数字**只覆盖明文** —— TLS 下的并发能力远低于此，且从未测量。 🟧 [V2-18](docs/plans/roadmap-v2.md) —— **已判延后**：并发 accept 不能靠「开几个线程一起 accept」解决（Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩），得走进程模型，与「`--workers` 的 TLS 形态」是同一件事，不在 2.0。
+4. **TLS 服务器是单线程串行 accept**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True` —— accept → 等首字节 → 握手 → 处理 → 下一个，**一个连接在被处理的期间，其他连接不会被 accept**。已经装了握手前的 `poll` 等待（完成 TCP 握手后一个字节都不发的客户端不再拖住整条循环，实测 9.8s → 4.7s），但并发 accept 没做：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以 31k / 117k 那两个数字**只覆盖明文** —— TLS 下的并发能力**已于 2026-09-23 实测**（同一台机器、同一份 harness app 对照跑）：
+
+  | 并发连接 | 明文（1 worker） | TLS（1 worker） |
+  | ---: | ---: | ---: |
+  | 1 | 20,855 | 20,516 |
+  | 10 | 36,574 | 12,492 |
+  | 50 | 45,027 | 4,707 |
+  | 100 | 48,484 | 3,011 |
+  | 400 | 31,864 | 1,018 |
+
+单连接时两者几乎一样（握手与加解密在长连接上摊薄后接近免费），但 TLS **随并发单调下跌**：400 并发只剩 1,018 QPS，是明文的 1/32；4 workers 能把 TLS 抬到 2,893（扩展比与明文相同，SO_REUSEPORT 照常分发），绝对吞吐仍被那条串行循环卡住。曲线、采集脚本与方法学限制见 [docs/benchmarks.md](docs/benchmarks.md)「TLS（HTTPS）并发上限 —— V2-18 实测」——**绝对值受采集时同机其他负载影响，只用于相对比较，干净的绝对基线待重采**。 🟧 [V2-18](docs/plans/roadmap-v2.md) —— **已判延后**：并发 accept 不能靠「开几个线程一起 accept」解决（Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩），得走进程模型，与「`--workers` 的 TLS 形态」是同一件事，不在 2.0。
 5. **回退旧错误形状只能给「一个」形状**：2.0 起（🟩 [V2-01](docs/plans/roadmap-v2.md)）框架自己的错误默认就是 RFC 9457 `application/problem+json`，`app.use_legacy_error_bodies()` 可以退回 `{"status": N, "detail": ...}`——但 1.x 从来没有单一形状（recovery 给 `{"error":...}`、路由不匹配给空 body、校验给 `{"detail":[...]}`），所以回退做到的只是「一个统一旧形状」，要某条路径逐字节复刻还得自己挂 `add_exception_handler`（见 [docs/exception-handling.md](docs/exception-handling.md)）。
 6. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。偏离的具体口径（`*` 不当通配符、`q=0` 仍然接受、只截一次到主语言子标签）连同「两个函数**应当**不一致」的三组对照断言都钉在 `tests/test_i18n_fallback.mojo`，行为表见 [docs/i18n.md](docs/i18n.md) 的「回退策略」。 ⬜ [V2-05](docs/plans/roadmap-v2.md)——偏离是设计，不是待办。
 7. **LLM Provider 之外的出站调用未统一到重试策略**：MCP 的 RPC 已于 09-20 接上 `Timeout` / `RetryPolicy` / `ClientConfig`（`McpClient(..., retry=...)`；RPC 是 POST，而 `RetryPolicy` 默认只重试幂等方法 —— 要重试得显式开 `retry_non_idempotent`），`use_pool=True` 的连接池原样保留。仍各走各的是 OTLP 导出与 MCP OAuth 的 token 请求：它们在 Python 侧用 `urllib` 发，不参与这套策略（理由见 🟩 [V2-21](docs/plans/roadmap-v2.md)）。
