@@ -69,7 +69,13 @@ requirements:
     # 当成零体:空体 + 紧随 400)。故上游把版本抬到 0.2.1(与 0.2.0_5 同一份源码,
     # 抬 MINOR 只为让这个修复能被依赖钉住),这里随之收紧 —— 现在它是**写得出
     # 来**的约束,不再靠 `pixi update` 碰运气。现象见 README 缺口清单第 8 条。
-    - flare >= 0.2.1,<0.3
+    # 3.1.0 收紧到 >= 0.3.0:`WsRoomBus`(WS 房间跨 worker 扇出)要的是
+    # `WsHubConfig.handler_tick_ms` 与 `WsHubHandler.on_tick` —— hub 的周期
+    # 回调只在这个版本里有(上游 0.3.0 加的第四个回调,带默认 `pass` 实现,
+    # 所以上游不是 Breaking,这里也不算)。写 <0.3 的包会解析到 0.2.x,
+    # 而 0.2.x 里 `WsHubConfig` 根本没有那个字段 ⇒ 装出来的 nova 一碰房间
+    # 总线就编译不过。
+    - flare >= 0.3.0,<0.4
     # 注:jinja2 / bcrypt 于 2026-09-20 从 run 依赖降为 run_constraints —— 见
     # 下方同名小节与 V2-12。它们是「用到才 import」的可选能力,缺失时由
     # nova.core.optional_deps 的闸门给出安装提示,不再是认不出原因的 500。
