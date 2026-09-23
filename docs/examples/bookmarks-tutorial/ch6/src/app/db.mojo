@@ -1,26 +1,24 @@
-"""数据库引导 —— 连接、建表,并把连接句柄钉在 Python sys 模块上。
+"""数据库引导 —— 连接、建表,并把 dsn 钉在 Python sys 模块上。
 
 为什么钉在 ``sys`` 上?Mojo 1.0 不允许模块级可变 ``var``(没有进程级
-全局变量)。但 Python 模块是可变对象——把连接存成 ``sys`` 的一个属性,
-任何 handler 都能取回它。
+全局变量),而 handler 需要知道该连哪个库 —— dsn 是字符串,能进 Python
+模块,这就够了。
 
-WAL 模式与外键由 ``SQLiteDriver.connect()`` 自动开启。bookmarks 表带
+WAL 模式与外键由 ``Engine.connect()`` 自动开启。bookmarks 表带
 显式外键约束:先建 users 表,再以 ``create_table_with_fks`` 建 bookmarks。
 """
 
 from std.python import Python, PythonObject
 
-from nova.orm import Engine, SQLiteDriver
+from nova.orm import Engine, SQLiteFFIDriver
 
 from app.models import User, Bookmark
 
 
 def init_db(dsn: String = "sqlite:///bookmarks.db") raises:
-    """启动时调用一次:连接、建表、钉住连接。"""
+    """启动时调用一次:建表,并把 dsn 钉住供 handler 复用。"""
     var engine = Engine.connect(dsn)
 
-    # isolation_level = None 表示 autocommit:每条 SQL 立即落盘。
-    engine.driver._conn.isolation_level = Python.none()
 
     # 幂等:内部使用 CREATE TABLE IF NOT EXISTS。
     engine.create_all[User]()
@@ -30,13 +28,16 @@ def init_db(dsn: String = "sqlite:///bookmarks.db") raises:
     engine.create_table_with_fks[Bookmark](fks)
 
     var sys_mod = Python.import_module("sys")
-    sys_mod._bmk_conn = engine.driver._conn
-    sys_mod._bmk_path = engine.driver._db_path
+    # 连接本身进不了 Python(FFI 驱动的句柄是 Mojo 侧的
+    # ArcPointer),但 dsn 是字符串 —— 钉住它就够了。
+    sys_mod._bmk_dsn = dsn
 
 
-def get_engine() raises -> Engine:
-    """从钉住的连接重建一个轻量 Engine(零连接泄漏)。"""
+def get_engine() raises -> Engine[SQLiteFFIDriver]:
+    """用 init_db 钉住的 dsn 重开一条连接。
+
+    FFI 驱动的拷贝共享同一连接,最后一份析构时 close,所以调用方
+    把它当局部变量用完即弃 —— 不会累积连接。
+    """
     var sys_mod = Python.import_module("sys")
-    var conn = sys_mod._bmk_conn
-    var db_path = String(sys_mod._bmk_path)
-    return Engine(SQLiteDriver(db_path, conn))
+    return Engine.connect(String(sys_mod._bmk_dsn))
