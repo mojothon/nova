@@ -12,6 +12,13 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-09-23 — 跨进程扇出的三块拼图补齐（事件总线 / SSE 重放 / WS 房间）+ 可靠任务队列
+
+3.0（四条安全默认值翻转）之后的第一个 MINOR，装的是「多 worker 下跨进程那半边」的收口：事件总线有了能出
+本机的 Redis 后端、SSE 的重放缓冲能把别的 worker 见过的事件补齐、**WS 房间第一次能跨 worker 扇出**
+（`WsRoomBus`，为此上游 flare 0.3 给 hub 加了周期回调），外加任务队列的可靠 reserve → ack 路径。四者
+都是加法：既有 API 一行未改，不启用就与 3.0 逐字一致 —— 本次没有 Breaking Changes 小结块。
+
 ### Added
 
 - **可靠任务队列：`TaskBroker` 的 reserve → ack 路径（V2-17 的加法半边）**。`enqueue` / `consume` 是 `BRPOP`
@@ -57,18 +64,37 @@
     没有能把消息交回 Mojo 的环节。
   - 两条限制照旧：**拉取式**（没人 pump 的这个 worker 会一直落后）、**at-most-once**（宕机期间发出的记录
     之后也补不回来，那个洞是永久的）。保留上限对远端记录一样生效 —— 它是有上限的兜底，不是完整历史。
-  - **WS 房间没有一起做**，并且顺手更正了一条会让人写出崩溃代码的文档建议：hub 回调跑在 flare 用
-    `pthread_create` 直接起的线程上，那里调 Python 会崩解释器（Python 3.14 实测），而
-    `CrossProcessBus` / `RedisBus` 的发送路径都走 Python socket / json ⇒ 两者都**不能**在 `on_open` /
-    `on_message` / `on_close` 里用。原 `docs/websockets.md` 正是这么建议的，已改为：回调里要用的得是纯 Mojo
-    通道（`RedisClient.publish` + `json.prelude`），或者把 WS 固定在单进程。框架未提供这个接线件（房间是
-    回调绑定的，跨线程又碰不到成员表）。
+  - **WS 房间当时没有一起做**：房间成员表只活在回调里，而回调之外 hub 没有任何周期出口 —— 一个完全静止的
+    房间连「去看一眼」的机会都没有。本版 `WsRoomBus` 把这块补上了（见下一条）。顺手更正了一条会让人写出
+    崩溃代码的文档建议：hub 回调跑在 flare 用 `pthread_create` 直接起的线程上，那里调 Python 会崩解释器
+    （Python 3.14 实测），而 `CrossProcessBus` / `RedisBus` 的发送路径都走 Python socket / json ⇒ 两者都
+    **不能**在 `on_open` / `on_message` / `on_close` 里用。原 `docs/websockets.md` 正是这么建议的，已改为
+    回调里要用的得是纯 Mojo 通道（`RedisClient.publish` + `json.prelude`）—— `WsRoomBus` 走的正是这条路。
+
+- **WS 房间的跨 worker 扇出：`nova.ws.WsRoomBus`**（本版主项）。房间成员表住在回调里，别处碰不到；而
+  flare 的 hub 此前只有 `on_open` / `on_message` / `on_close`，**没有任何周期出口** —— 于是「别的 worker
+  的房间有人在说话」这件事没有一个时刻能被观察到：回调只在有帧到达时发生，一个完全静止的房间连 pump 的
+  机会都没有，而「A 房间的用户在说话、B 房间的用户在听」恰恰是聊天室的常态。要闭合它得先让 hub 有周期回调，
+  所以这一条是跨仓库做的：
+  - **上游 flare 0.3.0 给 `WsHubHandler` 加了 `on_tick`**（带默认 `pass` 实现 ⇒ 现有 handler 一行不用改，
+    上游也不是 Breaking），由 owner 线程的 poll 循环按 `WsHubConfig.handler_tick_ms` 调用。**hub 级限流**：
+    N 个 peer 共用一份 deadline，否则每周期回调 N 次（实测 3 peer 下 8 个 tick 从 408 ms 缩到 12 ms）；
+    落在 handler 锁内所以能安全读写房间状态；抛出的异常被吞掉并打印（逃出循环等于断开一条无辜的连接）。
+    ⚠️ **hub 没有 peer 时不 tick** —— 没有 owner 线程，就没有人去看 deadline。
+  - nova 侧 `WsRoomBus` 包住一个 `WsRoom` 加两条 Redis 连接（RESP2 的订阅连接不能发命令，所以一条订阅、
+    一条发命令），全程纯 Mojo：`RedisClient.publish` + `json.prelude` 写出，接收侧在 `on_tick` 里 `pump()`。
+  - `say()` 本地先广播、再 publish；消息带 origin（`CLIENT ID`），`pump` 丢掉自己发的 —— 否则每条消息
+    在本进程翻倍。
+  - 必须 `WsHubConfig(handler_tick_ms=N)`：**默认 `0` = 关**，此时退化为普通房间，与 3.0 的行为逐字一致。
 
 ### Tests
 
 - `tests/test_reliable_queue.mojo`（41 条断言），编排为 `tests/run_tests.sh` §66c、`pixi run test-reliable-queue`；
   其中「reserved 后不 ack → 可见性超时后同一个 id 被重新投递」即是 V2-17 原来的完成判据。
-- `tests/test_redis_bus.mojo`，编排为 `tests/run_tests.sh` §66d、`pixi run test-redis-bus`：两个 worker 实例各自- `tests/test_redis_reply_parsing.mojo`（52 条断言），编排为 `tests/run_tests.sh` §108、`pixi run
+- `tests/test_redis_bus.mojo`，编排为 `tests/run_tests.sh` §66d、`pixi run test-redis-bus`：两个 worker 实例各自
+  收到同一条广播（fan-out）、glob topic 匹配、`off` 与抛错处理器的隔离、`subscriber_count` 随 worker 进出变化、
+  **后加入的订阅者看不到历史**（at-most-once 的钉子）、以及安静总线的轮询必须有界。
+- `tests/test_redis_reply_parsing.mojo`（52 条断言），编排为 `tests/run_tests.sh` §108、`pixi run
   test-redis-parsing`：**不需要 redis-server** —— 回复是按字节伪造进 `socketpair` 再经 `RedisClient.from_fd`
   读回的，所以真服务端不会主动给你的那些形状（截断的 bulk、非法的长度、嵌套数组）恰好都能覆盖。钉住六种
   RESP2 形状、数组内各种标量元素的展平（就是 Pub/Sub 那个坑）、**嵌套数组必须报错而不是被误读**（静默误读会
@@ -80,8 +106,21 @@
   A 的事件**（本模块存在的理由）、自己发的不会被重复追加、无 id 事件不广播、别的 topic 不会串进来、保留上限
   对远端记录同样生效、不 pump 就收不到、以及**宕机期间的记录永久补不回来**。
 
-  收到同一条广播（fan-out）、glob  topic 匹配、`off` 与抛错处理器的隔离、`subscriber_count` 随 worker 进出变化、
-  **后加入的订阅者看不到历史**（at-most-once 的钉子）、以及安静总线的轮询必须有界。
+- `tests/test_wsroombus.mojo`（10 个用例），编排为 `tests/run_tests.sh` §110、`pixi run test-wsroombus`：
+  **既不需要 redis-server 也不需要真 hub** —— 订阅侧与命令侧的 RESP 回复都是按字节伪造进 `socketpair` 的，
+  于是「远端来一条消息」可以确定性断言而不靠 sleep。钉住：远端消息落到房间、自己发的被丢掉（否则翻倍）、
+  别的房间与畸形载荷不进、多条消息保持顺序、空 socket 立即返回、**pump 必须有界**（否则一次 `on_tick` 会被
+  一条安静的流拖住）、`say()` 只 publish 一个文档、以及 `WsHubConfig(handler_tick_ms=...)` 真的传到了 hub
+  配置上 —— 最后一条是「默认 0 = 关 ⇒ 退化为普通房间」的钉子；以及 `connect()` 在没有 Redis 时抛错而不是
+  返回一个坏总线 —— 它同时也是唯一实例化 `connect()` 的地方：其余用例都用 `socketpair` 造总线，于是
+  `connect()` 的 body 此前没有任何测试碰到过，一个「从 borrowed 参数转移」的编译错误就是这样一直藏到
+  `mojo precompile nova`（不看调用方、只做类型检查）才现形的。
+
+### Dependency
+
+- 分发 run-dep 窗口 `flare >=0.2.0,<0.3` → `>=0.3.0,<0.4`：`WsHubHandler.on_tick` 是 `WsRoomBus` 的前提，
+  hub 的周期回调只在这个版本里有。上游 flare 0.3.0 已发（prefix.dev `mojo-force`）；上游三个既有回调都带
+  默认 `pass` 实现 ⇒ 加第四个不是 Breaking，本版也不是。
 
 ## [3.0.0] - 2026-09-23 — 四条安全默认值翻转（V2-15）
 
