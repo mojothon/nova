@@ -2441,6 +2441,25 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 109. WS room bus (cross-process fan-out for rooms): decoding and filtering,
+#      with the pub/sub pushes forged into a socketpair — no redis-server, no
+#      hub. Pins that another worker's message lands, that our own echo does
+#      not (redis hands a publish back to its sender and say() already
+#      delivered it locally, so the echo would double every message), that
+#      another room's does not, that a malformed push is dropped rather than
+#      raised (a tick runs on a thread with other peers waiting behind it),
+#      that order survives filtering, that an idle socket returns instead of
+#      blocking, and that one pump is bounded. Also asserts handler_tick_ms
+#      exists — the flare >= 0.3 knob whose absence is why this needed an
+#      upstream change at all.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 109. WS room bus: fan-out decoding, self-filtering, bounded pump ---"
+
+unit_run test_wsroombus.mojo "another worker's message lands; own echo / other rooms / bad payloads dropped; order kept; idle socket returns; pump bounded; handler_tick_ms present" /tmp/nova_wsroombus.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
