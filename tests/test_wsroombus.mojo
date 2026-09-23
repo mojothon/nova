@@ -22,7 +22,9 @@ Pinned:
 7. a backlog is bounded (64 per pump): the tick runs on the same thread
    that reads one peer's socket, so an unbounded drain would starve it;
 8. ``say()`` publishes one RESP array whose document carries room /
-   origin / text.
+   origin / text;
+9. ``connect()`` raises instead of handing back a bus when Redis is not
+   there — and, as much to the point, compiles (see the case itself).
 """
 
 from std.python import Python, PythonObject
@@ -233,9 +235,32 @@ def test_hub_config_carries_handler_tick() raises:
     )
 
 
+def test_connect_raises_when_redis_is_not_there() raises:
+    """``connect()`` must fail loudly, and must compile.
+
+    It is the only constructor a caller reaches for, and nothing else in
+    this file instantiates it — every other case builds a bus over a
+    socketpair, because that is what makes the delivery rules assertable.
+    So its body was never instantiated by any test, which is how a
+    transfer out of a borrowed parameter sat in it until ``mojo precompile
+    nova`` (which type-checks without instantiating callers) finally
+    looked. Instantiating it here is what keeps that from returning; a
+    closed port is the cheapest way to do it without a server.
+    """
+    var raised = False
+    try:
+        _ = WsRoomBus.connect(_ROOM, host="127.0.0.1", port=1)
+    except:
+        raised = True
+    _assert(
+        raised,
+        "connect() raises when Redis refuses the connection",
+    )
+
+
 def main() raises:
     var passed = 0
-    var total = 9
+    var total = 10
 
     test_delivers_another_workers_message()
     passed += 1
@@ -254,6 +279,8 @@ def main() raises:
     test_say_publishes_one_document()
     passed += 1
     test_hub_config_carries_handler_tick()
+    passed += 1
+    test_connect_raises_when_redis_is_not_there()
     passed += 1
 
     print("")

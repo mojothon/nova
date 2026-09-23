@@ -2457,7 +2457,7 @@ fi
 echo ""
 echo "--- 110. WS room bus: fan-out decoding, self-filtering, bounded pump ---"
 
-unit_run test_wsroombus.mojo "another worker's message lands; own echo / other rooms / bad payloads dropped; order kept; idle socket returns; pump bounded; handler_tick_ms present" /tmp/nova_wsroombus.log
+unit_run test_wsroombus.mojo "another worker's message lands; own echo / other rooms / bad payloads dropped; order kept; idle socket returns; pump bounded; handler_tick_ms present; connect raises without redis" /tmp/nova_wsroombus.log
 
 # ---------------------------------------------------------------------------
 # Summary
