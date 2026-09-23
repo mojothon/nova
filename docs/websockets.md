@@ -116,12 +116,43 @@ hub.serve_hub(ChatHub(WsRoom("lobby")), cfg^)
 
 **多进程边界（`run_ws_server_multicore` / `--workers N`）**：每个进程有各自的 hub 与各自的房间成员表，因此 `room.broadcast()` 只能覆盖连到**同一个**进程的连接——聊天室里两个人是「同房间」还是「同房间但不同进程」，决定于内核把连接分给了谁。`member_count()` 同理，是本进程的计数。要跨进程扇出，先看清一个硬约束：**hub 回调跑在 flare 用 `pthread_create` 直接起的线程上，那里调 Python 会崩解释器**（`nova/ws/room.mojo` 里记的是 Python 3.14 上实测的结果）。所以 `nova.events.CrossProcessBus` 与 `RedisBus` 都不能在 `on_open` / `on_message` / `on_close` 里用 —— 两者的发送路径都走 Python（socket / json）。要用它们，只能从**别的线程**（比如 HTTP 请求线程）推给 `WsHubRef`，而房间成员表在这边、那边拿不到 ⇒ 这条路需要你自己维护一个跨线程的房间成员视图。
 
-在回调里做扇出，通道必须是**纯 Mojo** 的：`nova.tasks.RedisClient.publish()` 配 `json.prelude` 的 `dumps`（零 Python），接收侧同样用 `RedisClient.read_subscription()` 在非阻塞超时下泵一次，再交给房间本地广播。框架目前**没有**提供这个接线件，原因在 flare 那一侧，已经核实过：
+通道必须是**纯 Mojo** 的：`nova.tasks.RedisClient` 的 `publish` / `subscribe` / `read_subscription`（零 Python）配 `json.prelude` 编解码。框架现在提供这个接线件：**`nova.ws.WsRoomBus`**（需要 flare ≥ 0.3.0）。
 
-- `WsHubHandler` 只有 `on_open` / `on_message` / `on_close` 三个回调，**没有 `on_tick` 之类的周期钩子**；
-- hub 内部**确实**有周期 —— 每个 peer 一个 owner 线程，按 `poll_tick_ms`（默认 10 ms）轮询，并按 `heartbeat_ms` 计时发 PING —— 但这个循环只在线程内部，**没有用户出口**；
-- `WsHubRef`（唯一能跨线程用的句柄）只有 `send_text` / `send_binary` / `close_peer` / `broadcast_text` / `broadcast_binary`，既没有 tick，也没有 `connection_ids`。
+它闭合了一个曾经无解的问题。flare 0.3 之前 `WsHubHandler` 只有 `on_open` / `on_message` / `on_close`，**没有 `on_tick` 之类的周期钩子**；hub 内部**确实**有周期 —— 每个 peer 一个 owner 线程，按 `poll_tick_ms`（默认 10 ms）轮询、按 `heartbeat_ms` 计时发 PING —— 但那个循环没有用户出口。于是接收侧只能挂在已有回调上：有人说话的那一刻 pump 一次，能补进别的 worker 已经发出的消息；但一个**完全静止的房间收不到** —— 没人说话、没人上下线就没有回调，也就没有 pump。而「B worker 房间里有人听着、A worker 房间里有人说话」恰恰是聊天室的常态。
 
-所以接收侧只能挂在已有回调上：**有人说话的那一刻** pump 一次，能把别的 worker 已经发出的消息补进来；但一个**完全静止的房间收不到** —— 那边没人说话、没人上下线，就没有回调发生，也就没有 pump。而「B worker 房间里有人、A worker 房间里有人说话」恰恰是聊天室的常态 ⇒ 这是半解，不是跨进程房间。
+flare 0.3 给 handler 加了 `on_tick`（带默认 `pass` 实现，所以不破坏任何现有 handler），由 owner 线程的 poll 循环按 `WsHubConfig.handler_tick_ms`（默认 `0` = 关闭）调用，并且是 **hub 级限流**：N 个 peer 仍然每周期只回调一次（实测 3 peer 下 8 个 tick 用 408 ms，不是 12 ms）。回调跑在回调锁内，与 `on_open` / `on_message` / `on_close` 互斥 ⇒ 能安全地读写房间成员表 —— 这正是「别的线程推不进来」的另一面。
 
-真正闭合它需要 flare 给 handler 加一个周期回调（三个现有方法都带默认 `pass` 实现，加一个默认实现的 `on_tick` 不破坏现有 handler），再由 nova 在这个回调里 pump。在那之前：要么接受上面的半解，要么把 WS 固定在单进程。完整清单见 [多 Worker 模型](worker.md) 的「跨进程状态边界」。
+`WsRoomBus` 包住一个 `WsRoom`，四个回调各转一手，周期的那一下交给 `pump()`：
+
+```mojo
+struct ChatHub(WsHubHandler):
+    var bus: WsRoomBus
+
+    def on_open(mut self, hub: WsHubRef, peer_id: Int) raises:
+        self.bus.join(hub, peer_id)
+
+    def on_message(mut self, hub: WsHubRef, peer_id: Int, frame: WsFrame) raises:
+        if frame.opcode == WsOpcode.TEXT:
+            _ = self.bus.say(frame.text_payload())
+
+    def on_close(mut self, hub: WsHubRef, peer_id: Int) raises:
+        self.bus.leave(peer_id)
+
+    def on_tick(mut self, hub: WsHubRef) raises:
+        _ = self.bus.pump()
+```
+
+```mojo
+var bus = WsRoomBus.connect("lobby")        # 两条连接：一条只订阅，一条只发布
+var cfg = WsHubConfig(handler_tick_ms=25)   # 不设它就是关的
+```
+
+`say()` 先本地广播（本进程的 peer 不必等 Redis 往返），再发到 Redis。Redis 会把发布回显给发送者自己，所以每条消息带 `origin`（连接的 `CLIENT ID`），pump 时把自己发的丢掉 —— 否则房间里每条消息都会出现两次。所有房间共用一个频道，房间名在消息里，按它过滤。
+
+三条限制，都是设计如此：
+
+- **at-most-once**：Redis pub/sub 不存东西，订阅晚一毫秒就永远看不到那条消息。聊天是对的取舍；不能丢的用 `nova.tasks`。
+- **`handler_tick_ms` 就是最坏延迟**：别的 worker 说了一句话，本进程静止的房间最多等一个 tick 才听见。默认 `0` 即**关闭**，此时 `WsRoomBus` 退化成普通房间 —— 本进程的 peer 照样互相可见，只是听不到别的 worker。
+- **没有 peer 时不 tick**：没有 owner 线程，就没有人去看 deadline。空房间不需要收消息，下一个 `on_open` 会 pump 一次把积压补上。
+
+完整清单见 [多 Worker 模型](worker.md) 的「跨进程状态边界」。
