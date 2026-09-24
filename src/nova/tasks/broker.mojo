@@ -62,22 +62,47 @@ struct TaskBroker(Movable):
 
     var _client: RedisClient
     var _json: PythonObject
+    var _reliable: Bool
 
-    def __init__(out self) raises:
+    def __init__(out self, reliable: Bool = False) raises:
+        """Build a broker; *reliable* picks which queue the plain API uses.
+
+        ``False`` (the default) keeps today's behaviour exactly: the plain
+        API is ``BRPOP``, pop-and-forget. ``True`` routes the *same*
+        methods onto the reserve/ack path instead — see
+        :meth:`is_reliable`.
+        """
         self._client = RedisClient()
         self._json = Python.evaluate("lambda: None")()
+        self._reliable = reliable
 
     def __init__(out self, *, deinit move: Self):
         self._client = move._client^
         self._json = move._json
+        self._reliable = move._reliable
 
     @staticmethod
-    def connect(host: String = "127.0.0.1", port: Int = 6379) raises -> Self:
-        """Connect to a Redis server and prepare the broker."""
-        var b = Self()
+    def connect(
+        host: String = "127.0.0.1",
+        port: Int = 6379,
+        reliable: Bool = False,
+    ) raises -> Self:
+        """Connect to a Redis server and prepare the broker.
+
+        *reliable* defaults to ``False`` on purpose: flipping the default
+        is the behaviour change that V2-17 reserves for the next MAJOR
+        (a task that used to vanish on a killed worker would come back).
+        What 3.2.0 adds is the ability to choose per broker, so new code
+        can be reliable without old code noticing anything.
+        """
+        var b = Self(reliable)
         b._client = RedisClient.connect(host, port)
         b._json = Python.import_module("json")
         return b^
+
+    def is_reliable(self) -> Bool:
+        """Whether the plain API is served by the reserve/ack path."""
+        return self._reliable
 
     def close(mut self):
         """Close the underlying Redis connection.
@@ -172,7 +197,14 @@ struct TaskBroker(Movable):
         payload: PythonObject,
         max_attempts: Int = 3,
     ) raises -> String:
-        """Push a task onto ``queue``; returns the generated task id."""
+        """Push a task onto ``queue``; returns the generated task id.
+
+        On a reliable broker this is :meth:`enqueue_reliable`: the body is
+        stored and only its id becomes visible, which is what makes the
+        task recoverable later.
+        """
+        if self._reliable:
+            return self.enqueue_reliable(queue, payload, max_attempts)
         var msg_id = uuid_v4()
         var created_at = self._now_iso()
         var env = self._build_envelope(
@@ -184,12 +216,26 @@ struct TaskBroker(Movable):
 
     # ── consumer API ─────────────────────────────────────────────────────
 
-    def consume(self, queue: String, timeout_sec: Int = 5) raises -> Optional[TaskMessage]:
+    def consume(
+        self,
+        queue: String,
+        timeout_sec: Int = 5,
+        visibility_timeout_sec: Int = 30,
+    ) raises -> Optional[TaskMessage]:
         """Block up to ``timeout_sec`` for the next task (None on timeout).
 
         ``BRPOP`` guarantees that concurrent consumers each receive
         distinct messages, enabling horizontal fan-out across workers.
+
+        On a reliable broker this is :meth:`reserve` instead: the task
+        moves to the in-flight list and **stays there** until
+        :meth:`ack`, so a worker killed mid-task costs one visibility
+        timeout rather than the task. That difference is exactly why the
+        switch is opt-in — a caller written for pop-and-forget semantics
+        would see the task come back.
         """
+        if self._reliable:
+            return self.reserve(queue, timeout_sec, visibility_timeout_sec)
         var raw = self._client.brpop(queue, timeout_sec)
         if raw is None:
             return None
@@ -202,7 +248,13 @@ struct TaskBroker(Movable):
         ``max_attempts`` the envelope is pushed onto ``<queue>:dlq`` and
         True is returned.  Otherwise it is pushed back onto the live queue
         and False is returned.
+
+        On a reliable broker this is :meth:`fail_reliable`: same
+        accounting, but the attempt is recorded against the stored body
+        rather than by re-pushing the envelope.
         """
+        if self._reliable:
+            return self.fail_reliable(msg, error)
         var new_attempts = msg.attempts + 1
         var last_error = msg.last_error
         if last_error != "":
@@ -227,7 +279,14 @@ struct TaskBroker(Movable):
     # ── observability / maintenance ──────────────────────────────────────
 
     def pending(self, queue: String) raises -> Int:
-        """Number of tasks waiting on the live queue."""
+        """Number of tasks waiting on the live queue.
+
+        Reliable brokers count the ready list, which excludes reserved
+        tasks — the plain queue would report 0 the moment anything is
+        taken, because taking it removed it.
+        """
+        if self._reliable:
+            return self.pending_reliable(queue)
         return self._client.llen(queue)
 
     def dlq_size(self, queue: String) raises -> Int:
@@ -242,13 +301,23 @@ struct TaskBroker(Movable):
         """Delete the queue and its dead-letter queue (all tasks dropped)."""
         _ = self._client.delete(queue)
         _ = self._client.delete(self._dlq_key(queue))
+        if self._reliable:
+            self.flush_reliable(queue)
 
     # ── reliable queue (V2-17) ───────────────────────────────────────────
     #
-    # A parallel API beside enqueue/consume.  ``consume`` is left exactly as
-    # it is — BRPOP is pop-and-forget, and changing it would be a breaking
-    # change to the default path (see docs/plans/roadmap-v2.md V2-17).
-    # These methods implement reserve → ack instead:
+    # A parallel API beside enqueue/consume — and, since 3.2.0, the one the
+    # plain API delegates to when the broker was built with reliable=True.
+    #
+    # The default is still the old behaviour: ``consume`` on an ordinary
+    # broker is BRPOP, pop-and-forget, and flipping that by default is the
+    # breaking half of V2-17 (a task that used to vanish on a killed worker
+    # would come back). What the switch buys is a *choice*: one argument at
+    # construction, and every enqueue/consume/retry_or_dlq/pending call
+    # downstream changes path without changing a line. New code should pass
+    # reliable=True and use ReliableQueueWorker; old code is untouched.
+    #
+    # These methods implement reserve → ack:
     #
     #   1. ``reserve`` moves an *id* from ``<q>:r`` to ``<q>:r:inflight``
     #      atomically (BRPOPLPUSH) and stamps a lease deadline;
