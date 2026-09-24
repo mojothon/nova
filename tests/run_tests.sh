@@ -2604,6 +2604,30 @@ fi
 unit_run test_tls_concurrent.mojo "concurrent: a peer inside a 2s handler does not block the next client; the same probe against a serial server IS blocked (control); gate refuses ssl_concurrent=True for an app with an ordinary route" /tmp/nova_tls_concurrent.log
 
 # ---------------------------------------------------------------------------
+# 114. Worker processes share one port (V2-18's other road: the process
+#      model). `nova serve --workers N` spawns N plain ./app processes and
+#      nothing told them the port was shared, so every worker after the
+#      first died with AddressInUse unless the app passed reuse_port=True
+#      by hand — which no third-party app has any reason to do. It looked
+#      fine for a long time because src/main.mojo does exactly that for
+#      itself, so the demo scaled while everybody else's app could not.
+#      Nova.run now asks is_worker_mode() and turns SO_REUSEPORT on, on the
+#      HTTPS path too.
+#
+#      The positive case forks two marked copies of one app and counts how
+#      many distinct PIDs answer — /who replies with the PID that served
+#      it, so "two processes served this one port" is observed rather than
+#      assumed. The control then drops the mark and shows a second copy
+#      cannot even bind, without which the positive case would also be
+#      satisfied by an app that opts into the reuse port itself.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 114. Worker processes share one port (worker mark -> SO_REUSEPORT) ---"
+
+unit_run test_multiworker.mojo "two marked copies of one app both answer on one port (counted by serving PID); unmarked, a second copy cannot bind — the control" /tmp/nova_multiworker.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
