@@ -2460,6 +2460,60 @@ echo "--- 110. WS room bus: fan-out decoding, self-filtering, bounded pump ---"
 unit_run test_wsroombus.mojo "another worker's message lands; own echo / other rooms / bad payloads dropped; order kept; idle socket returns; pump bounded; handler_tick_ms present; connect raises without redis" /tmp/nova_wsroombus.log
 
 # ---------------------------------------------------------------------------
+# 111. WS room bus end to end across two real worker processes — the claim in
+#      docs/websockets.md, run live instead of forged. Segment 110 pins the
+#      *decoding* of another worker's push through a socketpair (no redis, no
+#      hub, no second process); this one forks two hubs, each with its own
+#      WsRoomBus (two redis connections each, built after the fork so the two
+#      workers cannot end up sharing a CLIENT ID — that would make the origin
+#      filter drop their own messages on both sides and nothing would cross),
+#      and drives them with real WsClient peers. It pins what 110 cannot:
+#      a peer on the idle worker hears the other one (the text can only have
+#      come through on_tick → pump — verified by mutation: handler_tick_ms=0
+#      makes this segment hang and fail), it hears it exactly once (mutation:
+#      dropping the origin filter turns the next frame into a repeat), and
+#      MEMBERCOUNT answers 1 per side, i.e. the peers really are in different
+#      processes. Needs a redis-server; a throwaway one is started here as in
+#      section 109.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 111. WS room bus across two workers (idle room hears it, once) ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+REDIS_STARTED=0
+
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_server.log 2>&1; then
+        log_fail "redis-server startup"
+        cat /tmp/nova_redis_server.log
+        exit 2
+    fi
+    REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
+NOVA_REDIS_PORT="$REDIS_PORT" unit_run test_wsroombus_e2e.mojo "cross-worker room fan-out: idle worker hears the other one, exactly once, member count 1 per side" /tmp/nova_wsroombus_e2e.log
+
+if [ "$REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
