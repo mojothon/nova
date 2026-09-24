@@ -12,6 +12,41 @@
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-09-24 — HTTPS 并发派发（V2-18 的前一半）
+
+`serve_tls` 一次只推进一条连接：accept → 握手 → 处理 → 下一个。一个慢的 —— 或者只是 keep-alive
+上闲置的 —— peer 会拖住排在它后面的每一个客户端：2026-09-23 实测 400 并发 1,018 QPS，且并发越高
+吞吐越低。**现在可以关掉这条串行循环**：`ssl_concurrent=True` 把 accept 与握手留在循环里（握手短、
+已有超时兜底，也保证共享的 OpenSSL 上下文仍只被一条线程碰到），把**已建立的连接交给线程**。默认
+关闭 ⇒ 老代码一字不变。
+
+### Added
+
+- `Nova.run(..., ssl_concurrent=True)` / `serve_tls(..., concurrent=True)`：连接派发到线程。raw
+  lane 的 app 实测 **2,938 → 127,426 QPS**（1 worker，`-t8 -c400 -d10s`，中位数；同一台机器、
+  同一张证书、同一支 wrk）。
+- **闸门**：只有「全部路由都是 raw（`app.raw_get`）+ 没有中间件 / hook / 静态挂载 / 异常处理器」
+  的 app 能开。普通路由要构造 `NovaRequest` 与 DI scope，两者都会进 Python，而 Mojo 线程里碰
+  Python 是**挂死**而不是报错 —— 不满足条件时 `Nova.run` 直接抛错，而不是让服务起来之后永远不
+  应答（这一条是实测出来的：去掉闸门的变异让 §113 挂死到被超时杀掉）。
+
+### Tests
+
+- 新增 `tests/test_tls_concurrent.mojo`（`run_tests.sh` §113）与 `tests/tls_concurrent_client.py`。
+  同一探针跑两个子进程（一个并发、一个串行）：并发服务器上，一个 peer 卡在 2 秒 handler 里时，
+  第二个客户端 **212 ms** 拿到应答；串行对照 **11,659 ms**。对照组是必须的 —— 否则「第二个客户端
+  很快」在慢路由其实不慢时也会通过。两条变异各自转红：去掉派发 ⇒ 并发服务器也变 11.6s；去掉闸门
+  ⇒ 本段挂死。
+- 客户端 helper 只在**主线程**调用：被测的性质正是「连接线程不能碰 Python」。
+
+### Changed
+
+- 无。默认仍是串行循环；公开 API 只是多了两个默认关闭的参数。
+
+> 读数字请注意：1,018 与 127,426 **不是同一个 app** —— 前者是普通路由的 harness app，后者是
+> raw lane 的 app，而 lane 本身就快（同样串行：raw 2,938 vs 普通路由 1,073）。43× 说的是
+> 「raw lane 内 并发 vs 串行」。见 `docs/benchmarks.md`「3.3.0 之后：并发派发」。
+
 ## [3.2.0] - 2026-09-24 — 任务队列：可靠路径可按 broker 选（V2-17 的剩下半边）
 
 3.1 给队列加了一条并行的可靠路径（`enqueue_reliable` / `reserve` / `ack`），但「默认那条路仍然会丢」没有变
