@@ -16,7 +16,13 @@ the behaviour that number comes from, stated so it cannot be faked:
   the control. Without it, "the second client was fast" would prove
   nothing: it would also pass if the slow route were not slow.
 - the gate holds: an app with an ordinary route cannot switch the
-  concurrency on at all.
+  concurrency on at all — unless the caller *also* passes
+  ``ssl_concurrent_python=True``, in which case every connection thread
+  takes the GIL and the accept loop gives it up. Eight simultaneous
+  clients then all get their answer from an ordinary route. That is the
+  whole point of the switch: before it, the same request hung, because
+  ``PyGILState_Ensure`` on a connection thread waits forever while the
+  accept loop still owns the GIL.
 
 Both servers are the same app (raw routes only — the pure-Mojo lane),
 forked as two children on two ports, driven by a real TLS client
@@ -25,6 +31,7 @@ Needs a certificate: section 113 generates a throwaway one, as the
 benchmark harness does.
 """
 
+from std.collections import List
 from std.python import Python, PythonObject
 
 from flare.http import Request, Response
@@ -37,6 +44,7 @@ from nova.http.responses import text
 
 comptime PORT_CONCURRENT = 18443
 comptime PORT_SERIAL = 18444
+comptime PORT_PYTHON = 18445
 comptime CERT_FILE = "/tmp/nova_tls_cert.pem"
 comptime KEY_FILE = "/tmp/nova_tls_key.pem"
 
@@ -90,6 +98,45 @@ def _child(port: Int, concurrent: Bool) raises -> None:
         ssl_concurrent=concurrent,
     )
     exit(0)
+
+
+def _child_plain(port: Int) raises -> None:
+    """An app with one ordinary route, served off the accept loop anyway."""
+    var app = Nova()
+    app.get("/plain", _plain)
+    app.run(
+        host="127.0.0.1",
+        port=port,
+        ssl_certfile=CERT_FILE,
+        ssl_keyfile=KEY_FILE,
+        ssl_concurrent=True,
+        ssl_concurrent_python=True,
+    )
+    exit(0)
+
+
+def _burst(port: Int, path: String, n: Int) raises -> List[String]:
+    """Fire *n* simultaneous GETs; return every status code.
+
+    curl, one process per client — see ``tests/tls_burst_client.py`` for
+    why the Python TLS client is not used here.
+    """
+    var sys = Python.import_module("sys")
+    _ = sys.path.insert(0, "tests")
+    var mod = Python.import_module("tls_burst_client")
+    var codes = mod.burst(port, path, n)
+    var out = List[String]()
+    for i in range(n):
+        out.append(String(codes[i]))
+    return out^
+
+
+def _body(port: Int, path: String) raises -> String:
+    """One GET, whole response body — for the content assertion."""
+    var sys = Python.import_module("sys")
+    _ = sys.path.insert(0, "tests")
+    var mod = Python.import_module("tls_burst_client")
+    return String(mod.body(port, path))
 
 
 def _client() raises -> PythonObject:
@@ -196,6 +243,48 @@ def main() raises:
         elapsed_serial >= PROMPT_MS,
         "serial: the same probe IS blocked (control — proves the test bites)",
     )
+
+    # ── 3. ordinary routes off the loop (ssl_concurrent_python=True) ──────
+    # The payload of this section: an ordinary route builds a NovaRequest
+    # and a DI scope, and both reach CPython. Served from a connection
+    # thread they used to hang — PyGILState_Ensure there waited on a GIL
+    # the accept loop never let go of. With the opt-in the loop releases
+    # it and the threads take it, so the request has to come back.
+    var pid_p = fork()
+    if pid_p == 0:
+        _child_plain(PORT_PYTHON)
+        exit(0)
+    var lane_ok = False
+    try:
+        failed += _assert(_wait_ready(PORT_PYTHON), "python-lane server ready")
+        var codes = _burst(PORT_PYTHON, "/plain", 8)
+        var served = 0
+        for i in range(len(codes)):
+            if codes[i] == "200":
+                served += 1
+        failed += _assert(
+            len(codes) == 8,
+            "python lane: 8 simultaneous clients all got a status code",
+        )
+        failed += _assert(
+            served == 8,
+            "python lane: an ordinary route (NovaRequest + DI) answered 8/8"
+            + " from a connection thread",
+        )
+        failed += _assert(
+            _body(PORT_PYTHON, "/plain").find("plain") >= 0,
+            "python lane: the body is the route's own, not a stand-in",
+        )
+        lane_ok = True
+    except e:
+        # A lane that hangs shows up as a client timeout. Say which it
+        # was, and reap the child anyway: a leaked server holds the port
+        # and breaks the next run in a way that looks unrelated.
+        print("    (python lane probe raised: " + String(e) + ")")
+    _ = kill(pid_p, SIGTERM)
+    _ = waitpid(pid_p)
+    if not lane_ok:
+        failed += 1
 
     _ = kill(pid_c, SIGTERM)
     _ = kill(pid_s, SIGTERM)
