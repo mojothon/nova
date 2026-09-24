@@ -48,7 +48,7 @@ from flare.http.cancel import Cancel
 from flare.http2 import Http2Connection, Http2Config
 
 from std.collections import List
-from std.ffi import c_int, c_size_t, c_uint, external_call
+from std.ffi import c_int, c_size_t, c_uint, external_call, OwnedDLHandle
 from std.memory import Pointer, stack_allocation
 from std.memory.alloc import unsafe_alloc
 
@@ -226,6 +226,87 @@ struct _TlsConnCtx(Movable):
         self.take_gil = take_gil
 
 
+def _open_libpython() raises -> OwnedDLHandle:
+    """The CPython C API, resolved at run time — and why not via
+    ``external_call``:
+
+    ``external_call`` symbols are resolved when the JIT materialises the
+    code, which is *before* anything has loaded libpython. In a source
+    build libpython happens to be on the link line, so it works; in a
+    clean install of the published package it is not, and the JIT aborts
+    with "Symbols not found: [PyGILState_Ensure, ...]" — the server then
+    never starts at all, *even for apps that never touch Python*, because
+    one unreachable branch shares the module's symbol table. ``dlopen``
+    resolves the same symbols at run time, when the Mojo/Python interop
+    already has libpython loaded.
+    """
+    var names = List[String]()
+    names.append("libpython3.14.so")
+    names.append("libpython3.13.so")
+    names.append("libpython3.12.so")
+    for i in range(len(names)):
+        try:
+            return OwnedDLHandle(names[i])
+        except:
+            continue
+    raise Error(
+        "Nova: ssl_concurrent_python=True needs libpython at run time, and"
+        + " none could be loaded (tried libpython3.14.so / 3.13 / 3.12)."
+        + " Serve this app with ssl_concurrent_python off, or with"
+        + " ssl_concurrent off entirely (the serial loop)."
+    )
+
+
+def _gil_ensure(imm lib: OwnedDLHandle) raises -> Int:
+    """``PyGILState_Ensure``: attach this thread, return its saved state.
+
+    The handle is borrowed, not opened here: a function-local
+    ``OwnedDLHandle`` is reclaimed right after ``get_function`` (ASAP
+    destruction => ``dlclose``), which would leave the cached pointer
+    dangling before it is ever called.
+    """
+    var f = lib.get_function[Int]("PyGILState_Ensure")
+    return Int(f())
+
+
+def _gil_release(imm lib: OwnedDLHandle, state: Int) raises:
+    """``PyGILState_Release``: detach the thread again."""
+    var f = lib.get_function[Int]("PyGILState_Release")
+    _ = f(state)
+
+
+def _gil_drop(imm lib: OwnedDLHandle) raises -> Int:
+    """``PyEval_SaveThread``: release the GIL, return the saved tstate."""
+    var f = lib.get_function[Int]("PyEval_SaveThread")
+    return Int(f())
+
+
+def _serve_one[
+    H: Handler
+](
+    handler: H,
+    mut tls: TlsStream,
+    mut date_cache: DateCache,
+    peer: SocketAddr,
+) raises:
+    """Serve one established connection — protocol dispatch only."""
+    var proto = String("")
+    try:
+        proto = tls.alpn_selected()
+    except:
+        pass
+    if proto == "h2":
+        try:
+            _serve_h2_connection(handler, tls, peer)
+        except:
+            pass
+    else:
+        try:
+            _serve_connection(handler, tls, date_cache, peer)
+        except:
+            pass
+
+
 def _tls_work[
     H: Handler
 ](handler_addr: Int, tls_addr: Int, peer: SocketAddr, take_gil: Bool) -> None:
@@ -233,37 +314,38 @@ def _tls_work[
 
     A raw pthread starts with no Python thread state, so touching CPython
     from one is a segfault rather than an exception — CPython 3.14's
-    per-thread freelists read through that state. ``PyGILState_Ensure``
-    bootstraps it, and is skipped entirely for apps that provably never
-    reach Python: taking the GIL would serialise connections that do not
-    need it.
+    per-thread freelists read through that state. Attaching it is skipped
+    entirely for apps that provably never reach Python: taking the GIL
+    would serialise connections that do not need it.
     """
-    var gil = c_int(0)
-    if take_gil:
-        gil = external_call["PyGILState_Ensure", c_int]()
     var tls = _ptr_from_addr[TlsStream](tls_addr)
     var handler = _ptr_from_addr[H](handler_addr)
     # A DateCache is written on every response: give this thread its own
     # rather than sharing the accept loop's — that would be exactly the
     # shared mutable state the flag above disclaims.
     var date_cache = DateCache()
-    var proto = String("")
+    if not take_gil:
+        try:
+            _serve_one(handler[], tls[], date_cache, peer)
+        except:
+            pass
+        return
+    # Attaching needs libpython at run time. If it cannot be loaded, this
+    # thread cannot serve a Python route at all — drop the connection
+    # rather than crash the process from a thread nobody can catch from.
     try:
-        proto = tls[].alpn_selected()
+        var lib = _open_libpython()
+        var state = _gil_ensure(lib)
+        try:
+            _serve_one(handler[], tls[], date_cache, peer)
+        except:
+            pass
+        _gil_release(lib, state)
     except:
-        pass
-    if proto == "h2":
-        try:
-            _serve_h2_connection(handler[], tls[], peer)
-        except:
-            pass
-    else:
-        try:
-            _serve_connection(handler[], tls[], date_cache, peer)
-        except:
-            pass
-    if take_gil:
-        _ = external_call["PyGILState_Release", c_int](gil)
+        print(
+            "Nova TLS: a connection thread could not attach Python"
+            + " (libpython unavailable) — that connection was dropped."
+        )
 
 
 def _tls_trampoline[
@@ -432,7 +514,8 @@ def serve_tls[
         # Nothing takes it back: the loop below ends only with the
         # process. Should it ever learn to stop, it has to RestoreThread
         # the state this returns before touching Python again.
-        _ = external_call["PyEval_SaveThread", _OpaquePtr]()
+        var py_lib = _open_libpython()
+        _ = _gil_drop(py_lib)
     var date_cache = DateCache()
     while True:
         var stream: TcpStream
