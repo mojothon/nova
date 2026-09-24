@@ -296,7 +296,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-17 任务队列没有 ack
 
-🟧 **延后**（不在 2.0 —— 可靠队列要改 `consume` 的默认语义，属 MAJOR；随下一个 MAJOR 结算）。
+🟧 **只剩「把默认翻成可靠」那一半**（不在 2.0 —— 它要改 `consume` 的默认语义，属 MAJOR；随下一个 MAJOR 结算）。**3.2.0（2026-09-24）补上了「按 broker 选择」那一半**：`TaskBroker(reliable=True)` 让 `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 全部委派到可靠路径，调用方一行不改；默认仍是 `False`，即本条剩下的那一半。
 
 - **现状**：`TaskBroker.consume` 是 `BRPOP`（`src/nova/tasks/broker.mojo`）—— 消息弹出即离开队列，没有处理列表、没有可见性超时、也没有回收路径，handler 还没跑完 `pending()` 已经是 0。于是 worker 崩溃 / 被 SIGKILL / handler 抛错时，这条任务**永久消失**：队列、DLQ 和之后的每次 `consume` 都坚持它从不存在。`max_attempts` 也就无从谈起 —— 重试的前提是消息还在。
 - **已经做好的部分**：入队、DLQ、`pending()` 计数都在（DLQ 只接「重试次数用尽」这类**主动**判定，接不住「进程没了」）。
@@ -309,8 +309,8 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **为什么不是 1.x 的缺陷修复**：修它有两条路 —— 换掉 `consume` 的语义（弹出后不再删除，改由 ack 删除），或新增一条并行的可靠 API。前者是行为变更（今天依赖「弹出即删」的代码会看到任务残留或重复），属冻结面；后者是加法、🟩 可以先做，但那样**默认那条路仍然是会丢的**，所以本条留着，直到默认路径换掉为止。
 - **完成判据**（现在拆成两半写，因为只做了一半）：
   - **可靠路径那一半已达**（2026-09-23）：reserved 的任务进入处理列表，未在可见性超时内 ack 的被回收后重投递同一个 id，worker 中途死掉时任务回到队列或 DLQ —— 不再消失。
-  - **默认路径那一半未做**：`consume` 取走的任务**仍然不进处理列表**。把切换这一步做掉就是行为变更（今天依赖「弹出即删」的代码会看到任务残留或重复），留在下一个 MAJOR。
-- **现在怎么规避**：不要拿默认路径承载「不能丢」的工作 —— 幂等的后台任务可以用 `enqueue` / `consume`，关键业务走 `enqueue_reliable` / `reserve` / `ack`（或 `ReliableQueueWorker`）。
+  - **默认路径那一半（2026-09-24）**：`consume` 在**默认** broker 上取走的任务仍然不进处理列表 —— 这是本条剩下的部分，属 MAJOR。但**切换本身已经不是障碍**：`TaskBroker(reliable=True)`（或 `connect(..., reliable=True)`）让同名方法走 reserve→ack，调用方一行不改，判据落在 `tests/test_broker_reliable_switch.mojo`（`run_tests.sh` §112；其中「默认 broker 消费后 inflight 仍为 0」是防止默认被悄悄翻掉的钉子，两条变异各自转红：去掉委派 → `consume returns the task`；把默认改成 True → `default broker reports not-reliable`）。
+- **现在怎么规避**：新代码建 broker 时传 `reliable=True`（配 `ReliableQueueWorker`），或显式走 `enqueue_reliable` / `reserve` / `ack`；默认路径只留给「丢了可以自愈」的幂等后台活。
 
 ---
 

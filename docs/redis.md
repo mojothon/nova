@@ -40,7 +40,22 @@ worker.run_forever(lambda msg: send_email(msg.payload))
 
 ### 可靠队列（`enqueue_reliable` / `reserve` / `ack`）
 
-上面那条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（🟧 [V2-17](plans/roadmap-v2.md)）。换掉 `consume` 的默认语义属行为变更、留待下一个 MAJOR；可以先用的是这条**并行的可靠路径**：
+上面那条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（🟧 [V2-17](plans/roadmap-v2.md)）。
+
+**3.2.0 起，换路径不必换 API 名字**：建 broker 时给 `reliable=True`，下面这些**同名方法**整条切换到 reserve→ack —— `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 调用方一行不改，任务不再丢：
+
+```mojo
+var broker = TaskBroker.connect("127.0.0.1", 6379, reliable=True)
+
+var id = broker.enqueue("emails", payload, max_attempts=3)   # 同 enqueue_reliable
+var msg = broker.consume("emails")                           # 同 reserve：取走但**不删除**
+handle(msg.value())
+broker.ack(msg.value())                                      # ack 之后才真正离开队列
+```
+
+默认仍是 `False`，老代码看到的行为一字未变。把默认翻成 `True` 是行为变更（弹出即删 ⇒ 未 ack 会被重新投递，handler 必须幂等），留给下一个 MAJOR；**新代码应当传 `reliable=True`**，并配 `ReliableQueueWorker`（成功自动 ack、失败按 attempts 记账）。
+
+需要一边入队、一边对 ack 时机做精细控制时，用这条**显式的可靠路径**：
 
 ```mojo
 from nova.tasks import TaskBroker, ReliableQueueWorker
