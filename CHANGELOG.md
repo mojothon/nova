@@ -12,6 +12,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`ssl_concurrent_python=True`：普通路由也能跑在并发派发上**（V2-18 剩下的那一半）。3.3.0 的
+  `ssl_concurrent=True` 把每条已建立的 TLS 连接交给一个线程，但只放行「全部 raw 路由」的 app —— 普通
+  路由要构造 `NovaRequest` 与 DI scope，两者都进 CPython，而连接线程里的 `PyGILState_Ensure` 会一直
+  等一个 accept 循环从未放手的 GIL：**表现是永远不应答，不是变慢**，所以当时直接拒绝。现在加上这个
+  开关，accept 循环在派发前 `PyEval_SaveThread()` 放手，每个连接线程自己取 GIL，普通路由于是也能
+  离开串行循环（段 113 实测：8 个并发客户端 8/8 拿到 200）。
+  - **默认不变**：不传这个开关，普通路由仍然在启动时被拒绝（错误信息会指向它），raw app 的行为
+    一行没动。
+  - **代价由调用方承担，Nova 检查不了**：处理会在真正进入 Python 的地方串行在 GIL 上；handler 是
+    所有连接线程共用的同一个对象，凡是按请求改写的状态都得自己加锁。
+
 ## [4.0.0] - 2026-09-24 — 任务队列默认可靠（V2-17 剩下的那一半）
 
 `TaskBroker` 的 `consume` 过去是 `BRPOP`：消息一弹出就离开队列，于是 worker 中途被杀、被 SIGKILL、
