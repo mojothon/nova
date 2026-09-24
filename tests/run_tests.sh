@@ -2563,6 +2563,47 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 113. Concurrent TLS dispatch (V2-18). The HTTPS loop used to own a
+#      connection from accept to close, so one slow — or merely idle —
+#      peer stalled every client behind it (measured 2026-09-23: ~1,018
+#      QPS at 400 clients against ~32,000 in the clear). With
+#      ssl_concurrent=True the loop keeps accept and the handshake and
+#      hands each established connection to a thread: same app, same
+#      cert, same load generator, 2,938 -> 127,426 QPS.
+#
+#      This segment pins the behaviour that number comes from, with a
+#      control so it cannot be faked: with a peer sitting inside a
+#      two-second handler, a second client still gets answered promptly
+#      (212 ms), and the identical probe against a *serial* server is
+#      blocked (11.6 s) — without that control, "the second client was
+#      fast" would also pass if the slow route were not slow. It also
+#      pins the gate: an app with an ordinary route cannot turn
+#      concurrency on at all, because an ordinary route builds a
+#      NovaRequest and a DI scope, and Python interop on a connection
+#      thread hangs instead of failing. Mutation-checked both ways:
+#      disabling the dispatch reds the blocking assertion, and disabling
+#      the gate makes this segment hang (killed by the runner timeout).
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 113. Concurrent TLS dispatch (raw lane, with serial control) ---"
+
+CERT_TLS=/tmp/nova_tls_cert.pem
+KEY_TLS=/tmp/nova_tls_key.pem
+
+if [ ! -f "$CERT_TLS" ] || [ ! -f "$KEY_TLS" ]; then
+    if ! openssl req -x509 -newkey rsa:2048 -nodes \
+        -keyout "$KEY_TLS" -out "$CERT_TLS" \
+        -days 1 -subj "/CN=127.0.0.1" >/dev/null 2>&1; then
+        log_fail "TLS test certificate generation (openssl)"
+        exit 2
+    fi
+    echo "  (generated throwaway self-signed cert for TLS tests)"
+fi
+
+unit_run test_tls_concurrent.mojo "concurrent: a peer inside a 2s handler does not block the next client; the same probe against a serial server IS blocked (control); gate refuses ssl_concurrent=True for an app with an ordinary route" /tmp/nova_tls_concurrent.log
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

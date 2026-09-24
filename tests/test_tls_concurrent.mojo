@@ -1,0 +1,208 @@
+"""Pin the concurrent TLS dispatch (V2-18) — runner section 113.
+
+``serve_tls`` served one connection at a time: accept, handshake and
+request handling all on one loop, so a peer that was slow — or merely
+idle on a keep-alive connection — stalled everybody queued behind it.
+Measured 2026-09-23 at 400 concurrent clients: ~1,018 QPS against
+~32,000 in the clear.
+
+With ``ssl_concurrent=True`` the loop keeps accept and the handshake and
+hands each established connection to a thread. What this test pins is
+the behaviour that number comes from, stated so it cannot be faked:
+
+- with a peer sitting inside a two-second handler, a *second* client
+  still gets its answer promptly (concurrent server);
+- the very same probe against a **serial** server is blocked — this is
+  the control. Without it, "the second client was fast" would prove
+  nothing: it would also pass if the slow route were not slow.
+- the gate holds: an app with an ordinary route cannot switch the
+  concurrency on at all.
+
+Both servers are the same app (raw routes only — the pure-Mojo lane),
+forked as two children on two ports, driven by a real TLS client
+(``tests/tls_concurrent_client.py``) that runs on the main thread only.
+Needs a certificate: section 113 generates a throwaway one, as the
+benchmark harness does.
+"""
+
+from std.python import Python, PythonObject
+
+from flare.http import Request, Response
+from flare.utils.posix_proc import SIGTERM, exit, fork, kill, usleep, waitpid
+from nova.app import Nova
+from nova.core.clock import monotonic_ms
+from nova.core.request import NovaRequest
+from nova.http.responses import text
+
+
+comptime PORT_CONCURRENT = 18443
+comptime PORT_SERIAL = 18444
+comptime CERT_FILE = "/tmp/nova_tls_cert.pem"
+comptime KEY_FILE = "/tmp/nova_tls_key.pem"
+
+comptime SLOW_MS = 2_000
+comptime PROMPT_MS = 1_500
+
+
+def _assert(cond: Bool, msg: String) raises -> Int:
+    if not cond:
+        print("  FAILED:", msg)
+        return 1
+    print("  ok:", msg)
+    return 0
+
+
+def _slow(req: Request) raises -> Response:
+    """Occupy its connection for ~2s — the peer nobody should wait for.
+
+    Busy-waits on purpose: this runs on a connection thread, where
+    touching Python (time.sleep) would hang rather than sleep.
+    """
+    var started = monotonic_ms()
+    while monotonic_ms() - started < SLOW_MS:
+        pass
+    return text("slow done")
+
+
+def _fast(req: Request) raises -> Response:
+    return text("fast done")
+
+
+def _plain(req: NovaRequest) raises -> Response:
+    """An ordinary route: NovaRequest + DI, i.e. Python — not threadable."""
+    return text("plain")
+
+
+def _build_app() raises -> Nova:
+    var app = Nova()
+    app.raw_get("/slow", _slow)
+    app.raw_get("/fast", _fast)
+    return app^
+
+
+def _child(port: Int, concurrent: Bool) raises -> None:
+    var app = _build_app()
+    app.run(
+        host="127.0.0.1",
+        port=port,
+        ssl_certfile=CERT_FILE,
+        ssl_keyfile=KEY_FILE,
+        ssl_concurrent=concurrent,
+    )
+    exit(0)
+
+
+def _client() raises -> PythonObject:
+    var sys = Python.import_module("sys")
+    _ = sys.path.insert(0, "tests")
+    return Python.import_module("tls_concurrent_client")
+
+
+def _wait_ready(port: Int) raises -> Bool:
+    for _ in range(60):
+        try:
+            var mod = _client()
+            var s = mod.open_tls(port, 1.0)
+            _ = s.close()
+            return True
+        except:
+            _ = usleep(250_000)
+    return False
+
+
+def _probe(port: Int) raises -> Tuple[Int, Bool]:
+    """Time a fast request while another peer sits inside /slow.
+
+    Returns ``(elapsed_ms, answered)`` — the caller asserts, so a caller
+    can use the elapsed time and the answer check independently.
+    """
+    var mod = _client()
+    var slow = mod.open_tls(port, 5.0)
+    mod.send_and_hang(slow, "/slow")
+    # Give the server time to actually enter the slow handler before the
+    # second client is measured — otherwise we time an empty queue.
+    _ = usleep(400_000)
+
+    var started = monotonic_ms()
+    var fast = mod.open_tls(port, 20.0)
+    var body = String(mod.request(fast, "/fast"))
+    var elapsed = Int(monotonic_ms() - started)
+    _ = slow.close()
+
+    print(
+        "    (port "
+        + String(port)
+        + ": fast request took "
+        + String(elapsed)
+        + " ms)"
+    )
+    return (elapsed, body.find("fast done") >= 0)
+
+
+def main() raises:
+    var failed = 0
+
+    # ── 1. the gate: ordinary routes cannot ask for concurrency ────────────
+    var rejected = False
+    try:
+        var plain_app = Nova()
+        plain_app.get("/plain", _plain)
+        plain_app.run(
+            host="127.0.0.1",
+            port=PORT_SERIAL + 1,
+            ssl_certfile=CERT_FILE,
+            ssl_keyfile=KEY_FILE,
+            ssl_concurrent=True,
+        )
+    except e:
+        var has = Python.evaluate("lambda s, sub: sub in s")
+        rejected = Bool(
+            has(PythonObject(String(e)), PythonObject("raw"))
+        )
+    failed += _assert(
+        rejected,
+        "gate: an app with an ordinary route refuses ssl_concurrent=True",
+    )
+
+    # ── 2. two children: one concurrent, one serial ────────────────────────
+    var pid_c = fork()
+    if pid_c == 0:
+        _child(PORT_CONCURRENT, True)
+        exit(0)
+    var pid_s = fork()
+    if pid_s == 0:
+        _child(PORT_SERIAL, False)
+        exit(0)
+
+    failed += _assert(_wait_ready(PORT_CONCURRENT), "concurrent server ready")
+    failed += _assert(_wait_ready(PORT_SERIAL), "serial server ready")
+
+    print("  --- concurrent server (slow peer should not block) ---")
+    var probe_c = _probe(PORT_CONCURRENT)
+    print("  --- serial server (same probe, control case) ---")
+    var probe_s = _probe(PORT_SERIAL)
+    var elapsed_concurrent = probe_c[0]
+    var elapsed_serial = probe_s[0]
+
+    failed += _assert(
+        probe_c[1] and probe_s[1],
+        "both servers answered the fast request",
+    )
+    failed += _assert(
+        elapsed_concurrent < PROMPT_MS,
+        "concurrent: a peer inside /slow does not block the next client",
+    )
+    failed += _assert(
+        elapsed_serial >= PROMPT_MS,
+        "serial: the same probe IS blocked (control — proves the test bites)",
+    )
+
+    _ = kill(pid_c, SIGTERM)
+    _ = kill(pid_s, SIGTERM)
+    _ = waitpid(pid_c)
+    _ = waitpid(pid_s)
+
+    if failed > 0:
+        raise Error("tls concurrent: " + String(Int(failed)) + " assertion(s) failed")
+    print("")
+    print("tls concurrent: all assertions passed")
