@@ -2514,6 +2514,55 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 112. TaskBroker's reliable switch (V2-17, the half that was still open).
+#      `TaskBroker.connect(..., reliable=True)` serves enqueue / consume /
+#      retry_or_dlq / pending / flush from the reserve→ack path instead of
+#      BRPOP, so new code gets a queue that survives a killed worker without
+#      learning a second API. The default stays as it is — flipping it is the
+#      breaking half, kept for the next MAJOR — and this segment pins that it
+#      has NOT moved: on a default broker a consumed task is gone and never
+#      enters the flight list. Mutation-checked both ways: dropping the
+#      delegation reds "consume returns the task", and flipping the default
+#      reds "default broker reports not-reliable".
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 112. TaskBroker reliable switch (plain API, two paths) ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+REDIS_STARTED=0
+
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_server.log 2>&1; then
+        log_fail "redis-server startup"
+        cat /tmp/nova_redis_server.log
+        exit 2
+    fi
+    REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
+NOVA_REDIS_PORT="$REDIS_PORT" unit_run test_broker_reliable_switch.mojo "task broker reliable switch: default unchanged (consumed task gone, never in flight); reliable=True serves the same names from reserve/ack, reclaims the un-acked task, dead-letters through fail_reliable" /tmp/nova_rel_switch.log
+
+if [ "$REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
