@@ -499,6 +499,11 @@ struct QueueWorker(Movable):
     reached).  Run the loop synchronously with :meth:`run_forever`, or poll
     with :meth:`process_once`.
 
+    On a reliable broker that "acknowledged" is a real call: the task was
+    only *reserved*, so it is acked for you when the handler returns True.
+    Since 4.0.0 that is the default broker — without the ack the lease
+    would expire and the finished task would be handed out again.
+
     When a ``history`` (:class:`nova.tasks.history.TaskHistory`) is given,
     every handled message is recorded automatically: ``running`` when it is
     consumed, then ``succeeded`` or ``failed`` (with the error text) once
@@ -575,7 +580,14 @@ struct QueueWorker(Movable):
         if ok:
             if self._history is not None:
                 _ = self._history.value().record_succeeded(msg, self._worker_name)
-            return  # acknowledged — already popped from the queue by BRPOP
+            if self._broker.is_reliable():
+                # On the plain path the task left the queue when it was
+                # consumed. On the reliable one it was only *reserved* —
+                # and since 4.0.0 that is the default — so "handled" has to
+                # be said out loud, or the lease expires and the same task
+                # is delivered again.
+                _ = self._broker.ack(msg)
+            return
         if err == "":
             err = "handler returned False"
         if self._history is not None:
