@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "4.1.1"
+  version: "4.1.2"
 
 package:
   name: "nova"
-  version: 4.1.1
+  version: 4.1.2
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
@@ -21,6 +21,11 @@ source:
   - path: ../pixi.lock
 
 build:
+  # number 0:4.1.2(hb0f4dca_0)2026-09-25 首发 —— 多进程 worker 自动共享端口:
+  #     Nova.run 问 is_worker_mode()(--worker 走 argv,NOVA_WORKER=1 走 env,
+  #     nova serve --workers N 给子进程留后者)后自行开 SO_REUSEPORT,HTTPS 路径
+  #     同样生效;此前只有自带 reuse_port 的 app 能扩(src/main.mojo 一直是自己
+  #     传的,所以 demo 能扩、第三方 app 第二个 worker 直接 AddressInUse)。
   # number 0:4.1.1(hb0f4dca_0)2026-09-24 —— 修 4.1.0 包在干净环境起不来:
   #     GIL 三个符号改运行时 dlopen 解析(external_call 的符号在 JIT 物化时
   #     解析,那时 libpython 尚未加载;源码树里它在链接行上,所以本地全绿);
