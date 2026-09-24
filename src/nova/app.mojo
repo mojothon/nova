@@ -882,6 +882,7 @@ struct Nova(Movable):
         ssl_handshake_timeout_ms: Int = 5_000,
         ssl_io_timeout_ms: Int = 10_000,
         ssl_concurrent: Bool = False,
+        ssl_concurrent_python: Bool = False,
     ) raises:
         """Start the HTTP server and block until shutdown.
 
@@ -894,6 +895,21 @@ struct Nova(Movable):
         (it never reaches the TLS handshake), and ``ssl_io_timeout_ms``
         bounds request reads, response writes and the keep-alive wait.
         Pass ``0`` for either to disable it.
+
+        ``ssl_concurrent=True`` hands each established TLS connection to
+        its own thread instead of serving it inside the accept loop. It
+        is only offered for an app made entirely of raw routes (see
+        ``app.raw_get``): an ordinary route builds a ``NovaRequest`` and
+        a DI scope, and both reach CPython, which a connection thread
+        cannot do safely. ``ssl_concurrent_python=True`` lifts that for
+        apps willing to pay for it — every connection thread then takes
+        the GIL and the accept loop gives it up, so Python-bound routes
+        run off-loop as well. What it costs: handling serialises on the
+        GIL wherever it really is inside Python, and the handler is one
+        object shared by every connection thread, so anything it mutates
+        per request needs its own locking. Nova can check neither, which
+        is why this is an opt-in rather than the meaning of
+        ``ssl_concurrent``.
 
         Set ``http3=True`` to additionally listen for HTTP/3 (QUIC) on
         the same host. QUIC mandates TLS, so ``ssl_certfile`` +
@@ -971,6 +987,7 @@ struct Nova(Movable):
                 ssl_handshake_timeout_ms,
                 ssl_io_timeout_ms,
                 ssl_concurrent,
+                ssl_concurrent_python,
             )
         elif graceful_shutdown_ms > 0:
             # Serve on the main thread (the proven synchronous path);
@@ -1072,18 +1089,28 @@ def _serve_tls(
     handshake_timeout_ms: Int = 5_000,
     io_timeout_ms: Int = 10_000,
     concurrent: Bool = False,
+    concurrent_python: Bool = False,
 ) raises:
     """Free-function bridge: HTTPS serve loop via :func:`serve_tls`."""
+    # An all-raw app needs no GIL at all, so it keeps the original path.
+    # Anything else either stays refused (the default) or is the caller's
+    # explicit opt-in, in which case the connection threads take the GIL
+    # and this loop hands it over before it starts accepting.
+    var take_gil = False
     if concurrent and not handler.serveable_on_thread():
-        raise Error(
-            "ssl_concurrent=True needs an app whose routes are all raw "
-            + "(app.raw_get / app.raw_route). An ordinary route builds a "
-            + "NovaRequest and a DI scope, both of which reach Python, and "
-            + "Python interop from a connection thread hangs instead of "
-            + "failing — so refusing here beats hanging later. Register the "
-            + "endpoint with app.raw_get(), or leave concurrent off and keep "
-            + "the serial loop."
-        )
+        if not concurrent_python:
+            raise Error(
+                "ssl_concurrent=True needs an app whose routes are all raw "
+                + "(app.raw_get / app.raw_route). An ordinary route builds a "
+                + "NovaRequest and a DI scope, both of which reach Python, "
+                + "and Python interop from a connection thread hangs instead "
+                + "of failing — so refusing here beats hanging later. "
+                + "Register the endpoint with app.raw_get(), leave concurrent "
+                + "off and keep the serial loop, or pass "
+                + "ssl_concurrent_python=True to let each connection thread "
+                + "take the GIL (see Nova.run)."
+            )
+        take_gil = True
     serve_tls(
         handler^,
         host,
@@ -1094,6 +1121,7 @@ def _serve_tls(
         handshake_timeout_ms,
         io_timeout_ms,
         concurrent,
+        take_gil,
     )
 
 

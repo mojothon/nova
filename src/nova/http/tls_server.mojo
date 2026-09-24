@@ -202,22 +202,45 @@ def _ptr_from_addr[T: AnyType](addr: Int) -> Pointer[T, MutUntrackedOrigin]:
 
 
 struct _TlsConnCtx(Movable):
-    """What one connection thread needs: the stream, the handler, the peer."""
+    """What one connection thread needs: the stream, the handler, the peer.
+
+    ``take_gil`` says the connection may reach CPython, so the thread has
+    to own the GIL while it serves — see :func:`_tls_work`.
+    """
 
     var tls_addr: Int
     var handler_addr: Int
     var peer: SocketAddr
+    var take_gil: Bool
 
-    def __init__(out self, tls_addr: Int, handler_addr: Int, peer: SocketAddr):
+    def __init__(
+        out self,
+        tls_addr: Int,
+        handler_addr: Int,
+        peer: SocketAddr,
+        take_gil: Bool = False,
+    ):
         self.tls_addr = tls_addr
         self.handler_addr = handler_addr
         self.peer = peer
+        self.take_gil = take_gil
 
 
 def _tls_work[
     H: Handler
-](handler_addr: Int, tls_addr: Int, peer: SocketAddr) -> None:
-    """Serve one established TLS connection — the per-handler body."""
+](handler_addr: Int, tls_addr: Int, peer: SocketAddr, take_gil: Bool) -> None:
+    """Serve one established TLS connection — the per-handler body.
+
+    A raw pthread starts with no Python thread state, so touching CPython
+    from one is a segfault rather than an exception — CPython 3.14's
+    per-thread freelists read through that state. ``PyGILState_Ensure``
+    bootstraps it, and is skipped entirely for apps that provably never
+    reach Python: taking the GIL would serialise connections that do not
+    need it.
+    """
+    var gil = c_int(0)
+    if take_gil:
+        gil = external_call["PyGILState_Ensure", c_int]()
     var tls = _ptr_from_addr[TlsStream](tls_addr)
     var handler = _ptr_from_addr[H](handler_addr)
     # A DateCache is written on every response: give this thread its own
@@ -239,17 +262,20 @@ def _tls_work[
             _serve_connection(handler[], tls[], date_cache, peer)
         except:
             pass
+    if take_gil:
+        _ = external_call["PyGILState_Release", c_int](gil)
 
 
 def _tls_trampoline[
-    work: def(Int, Int, SocketAddr) thin -> None
+    work: def(Int, Int, SocketAddr, Bool) thin -> None
 ](arg: _OpaquePtr) -> _OpaquePtr:
     """Non-generic pthread entry: unpack the context, run *work*, free it."""
     var ctx = _ptr_from_addr[_TlsConnCtx](Int(arg))
     var handler_addr = ctx[].handler_addr
     var tls_addr = ctx[].tls_addr
     var peer = ctx[].peer
-    work(handler_addr, tls_addr, peer)
+    var take_gil = ctx[].take_gil
+    work(handler_addr, tls_addr, peer, take_gil)
     var tls_ptr = _ptr_from_addr[TlsStream](tls_addr)
     tls_ptr.unsafe_deinit_pointee()
     tls_ptr.free()
@@ -316,6 +342,7 @@ def serve_tls[
     handshake_timeout_ms: Int = 5_000,
     io_timeout_ms: Int = 10_000,
     concurrent: Bool = False,
+    take_gil: Bool = False,
 ) raises:
     """Serve ``handler`` over HTTPS on ``host:port``, blocking.
 
@@ -342,6 +369,15 @@ def serve_tls[
             is shared by every connection thread. Default ``False``, i.e.
             the serial loop; Nova can check neither promise from here, so
             the switch stays with the caller.
+        take_gil: Only meaningful with ``concurrent``. Take the GIL on
+            each connection thread — and give it up on this one — so a
+            handler that reaches CPython can be served off the accept
+            loop: an ordinary route builds a ``NovaRequest`` and a DI
+            scope, and both cross into Python. Off by default, because an
+            all-raw app needs no GIL and taking it would serialise
+            connections that never touch Python. The second promise above
+            (no unsynchronised shared state) still has to hold; nothing
+            here can check it.
         io_timeout_ms: Same deadline re-armed once the handshake succeeds,
             covering request reads, response writes and the keep-alive wait
             for the next request. ``0`` disables it. The default matches
@@ -386,6 +422,17 @@ def serve_tls[
     handler_ptr.unsafe_write(handler^)
     var handler_addr = Int(handler_ptr.unsafe_bitcast[UInt8]())
 
+    # Concurrent dispatch with a Python-bound handler: this thread's work
+    # for the rest of the loop is accept → handshake → hand off, and none
+    # of that touches Python. Give the GIL up once, here, because a
+    # connection thread's PyGILState_Ensure waits forever while this
+    # thread still owns it — and that wait looks exactly like a hung
+    # server rather than a deadlock anyone can see.
+    if concurrent and take_gil:
+        # Nothing takes it back: the loop below ends only with the
+        # process. Should it ever learn to stop, it has to RestoreThread
+        # the state this returns before touching Python again.
+        _ = external_call["PyEval_SaveThread", _OpaquePtr]()
     var date_cache = DateCache()
     while True:
         var stream: TcpStream
@@ -426,7 +473,7 @@ def serve_tls[
             var tls_ptr = unsafe_alloc[TlsStream](1)
             tls_ptr.unsafe_write(tls^)
             var ctx = _TlsConnCtx(
-                Int(tls_ptr.unsafe_bitcast[UInt8]()), handler_addr, peer
+                Int(tls_ptr.unsafe_bitcast[UInt8]()), handler_addr, peer, take_gil
             )
             var ctx_ptr = unsafe_alloc[_TlsConnCtx](1)
             ctx_ptr.unsafe_write(ctx^)
