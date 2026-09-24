@@ -12,6 +12,46 @@
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-09-24 — 任务队列默认可靠（V2-17 剩下的那一半）
+
+`TaskBroker` 的 `consume` 过去是 `BRPOP`：消息一弹出就离开队列，于是 worker 中途被杀、被 SIGKILL、
+或 handler 抛错时，那条任务**永久消失** —— 队列、DLQ 和之后的每次 `consume` 都坚持它从不存在。**现在
+默认换成 reserve → ack**：取走的任务留在服务端，ack 之后才真正离开；可见性超时到期仍未 ack 的，会被
+回收并重新投递同一个 id。3.2.0 已经给出 `reliable=True`，这一次翻的是默认值。
+
+### Breaking Changes
+
+- **`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`**（`__init__` 与 `connect` 都改了）。受影响
+  的只有依赖「弹出即删」的那部分代码，而且影响的方向是「任务不再消失」：
+  - **迁移**：`handler` 必须幂等。可靠路径自 3.1.0 起就是 at-least-once（未 ack 会被重新投递），这次
+    只是让它成为默认；handler 已经幂等的代码升级后无感。
+  - **迁移**：计数语义变了 —— `pending()` 不再因为「被取走」降到 0，在飞的任务改由 `inflight()` 观测。
+    用 `pending()` 判断「是否已消费完」的运维脚本请改成 `pending() + inflight()`。
+  - **迁移**：两条路径的键空间不共用（可靠路径用 `<queue>:r*`），升级瞬间旧队列里未消费的任务不会被
+    新默认看到 —— 升级前先排空，或临时 `reliable=False` 把存量消费完再切过去。
+  - **退回旧行为**：`TaskBroker.connect(host, port, reliable=False)`，语义与 4.0.0 之前完全一致。
+
+### Fixed
+
+- **`QueueWorker` 在可靠 broker 上补上 ack**：handler 返回 True 过去是「什么都不做」（普通路径下 BRPOP
+  已经把消息删了），而可靠路径下任务只是被 reserve —— 不 ack 的话，它会在 lease 到期后被重新投递，或者
+  在没有回收扫描者时永久卡在 in-flight。现在处理成功会调 `ack`，`QueueWorker` 的可观察语义一字不变
+  （处理完即离开队列），同时拿到「worker 中途被杀不丢任务」。
+
+### Changed
+
+- `TaskBroker.__init__` / `TaskBroker.connect` 的 `reliable` 默认改为 `True`；模块 docstring 与两处
+  docstring 同步。
+- `QueueWorker` 的 docstring 写明：可靠 broker 上的「已确认」是一次真的 `ack`。
+- `docs/redis.md` 的队列语义、`docs/worker.md` 的后端表格、roadmap V2-17 条目全部改到新默认。
+
+### Tests
+
+- §112（`tests/test_broker_reliable_switch.mojo`）：「不传参的 broker 是可靠的」是正向钉子；
+  「`reliable=False` 消费后 `inflight()` 仍为 0」守住旧路径；新增「`QueueWorker` 处理后 `inflight()`
+  归 0」钉住这次补的 ack。
+- §103（`tests/test_known_gaps.mojo`）：BRPOP 丢消息那条缺口钉子已删除 —— 缺口闭合，事实搬进 §112。
+
 ## [3.3.0] - 2026-09-24 — HTTPS 并发派发（V2-18 的前一半）
 
 `serve_tls` 一次只推进一条连接：accept → 握手 → 处理 → 下一个。一个慢的 —— 或者只是 keep-alive

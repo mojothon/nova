@@ -70,7 +70,7 @@ pixi run mojo run -I src src/main.mojo --workers 4
 | 限流（`RateLimitMiddleware`） | **每进程一份**（堆上的原子令牌槽） | 稳态配额 ≈ `N × rate`，突发 ≈ `N × burst` | 要全局配额就交给 Redis，或把需要限流的路径固定在单进程；详见 [限流](rate-limiting.md) |
 | 会话（`nova.session`） | 取决于 `backend` | Redis 后端全局一致；**内存后端每进程一份**（换 worker 就掉登录态） | 多 worker 配 Redis 后端 |
 | 缓存（`nova.cache`） | 取决于 `backend` | Redis 后端全局一致；`memory` 后端每进程一份（命中率随 worker 数下降），且**条目不过期、`max_entries` 不生效** | 配 Redis 后端；详见 [响应缓存](cache.md)「边界」 |
-| 任务队列（`TaskBroker`） | Redis（`LPUSH`/`BRPOP`） | 跨进程 / 跨主机消费 | — |
+| 任务队列（`TaskBroker`） | Redis（默认 `BRPOPLPUSH` + ack；`reliable=False` 退回 `LPUSH`/`BRPOP`） | 跨进程 / 跨主机消费 | 4.0.0 起默认可靠 ⇒ handler 须幂等，升级前排空旧队列 |
 | WS 房间（`WsRoom` / `WsHub`） | **进程内** | `broadcast` 只覆盖连到**同一个** worker 的 peer | **2026-09-23 起**有 `nova.ws.WsRoomBus`：本地广播照旧，同时把消息经 Redis 扇给别的 worker（要 `WsHubConfig(handler_tick_ms=N)`，默认 `0` = 关 ⇒ 就是普通房间，与 3.0 一致）。详见 [WebSocket](websockets.md) |
 | SSE 重放缓冲（`SseReplayBuffer`） | **进程内** | 重连落到别的 worker 时补发不了 | 用 `SseJournal`（文件），或把 SSE 固定在单进程 |
 | SSE 事件日志（`SseJournal`） | 文件 | 多进程能读同一份，但**一个文件只配一个写者** | 各写各的（仍是一文件一写者），要各份内容一致就挂 `SseJournalFanOut`：**2026-09-23 起**它把记录经 `RedisBus` 互相同步，每个文件收敛成完整流 |

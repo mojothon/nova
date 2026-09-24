@@ -34,6 +34,33 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ## 三、已知变更(按版本)
 
+### 4.0.0（2026-09-24）
+
+- **任务队列默认可靠（V2-17 剩下的那一半）**：`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，
+  `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 这几个**同名方法**在默认 broker 上整条
+  改走 reserve → ack。
+
+  | 你想要 | 改前（默认） | 改后（默认） | 退回旧行为 |
+  | --- | --- | --- | --- |
+  | 「弹出即删」的旧语义 | 默认 | 需显式声明 | `TaskBroker.connect(host, port, reliable=False)` |
+  | 任务不因 worker 中途被杀而消失 | 需 `reliable=True` | 默认 | —（已经是默认） |
+
+  升级要过三道：
+
+  ① **幂等** —— 未 ack 的任务会在可见性超时后重新投递**同一个 id**，handler 要能重复执行。可靠路径自
+  3.1.0 起就是 at-least-once，这次只是让它成为默认；handler 已经幂等的旧代码升级后无感。
+
+  ② **计数** —— `pending()` 不再因为「被取走」降到 0，在飞的任务用 `inflight()` 看。用 `pending()` 判断
+  「队列是否消费完」的运维脚本请改成 `pending() + inflight()`。
+
+  ③ **排空** —— 两条路径的键空间不共用（可靠路径用 `<queue>:r*`），升级那一刻旧队列里还没消费的任务
+  **不会被新默认看到**。先排空再升级，或临时 `reliable=False` 把存量消费完。
+
+- **`QueueWorker` 现在会 ack**（配合上一条）：handler 返回 True 过去意味着「什么都不做」——普通路径下
+  BRPOP 已经把消息删掉了。在可靠 broker 上任务只是被 reserve，所以沉默会让它在 lease 到期后被重新投递，
+  或在没人扫 `reclaim_expired` 时永久卡在 in-flight。4.0.0 起处理成功会调 `ack`，可观察语义不变
+  （处理完即离开队列），同时拿到「worker 中途被杀不丢任务」。用 `ReliableQueueWorker` 的代码不受影响。
+
 ### 3.0.0（2026-09-23）
 
 - **四条安全默认值翻转（V2-15）**：会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的

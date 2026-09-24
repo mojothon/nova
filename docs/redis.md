@@ -20,7 +20,7 @@ _ = r.lpush("q", "job-1")
 
 ## 分布式任务队列 + 死信队列（`TaskBroker` / `QueueWorker`）
 
-`TaskBroker` 以 JSON 信封（id / payload / attempts / max_attempts / created_at / last_error）经 `LPUSH` / `BRPOP` 实现跨进程 / 多 worker 分布式队列——BRPOP 保证并发消费者各取不同消息：
+`TaskBroker` 以 JSON 信封（id / payload / attempts / max_attempts / created_at / last_error）实现跨进程 / 多 worker 分布式队列。**4.0.0 起默认走 reserve → ack**：取任务是 `BRPOPLPUSH`，消息留在服务端直到被 `ack`，并发消费者各取不同消息，worker 中途被杀只损失一个可见性超时：
 
 ```mojo
 from nova.tasks import TaskBroker, QueueWorker, TaskMessage
@@ -40,9 +40,9 @@ worker.run_forever(lambda msg: send_email(msg.payload))
 
 ### 可靠队列（`enqueue_reliable` / `reserve` / `ack`）
 
-上面那条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（🟧 [V2-17](plans/roadmap-v2.md)）。
+**4.0.0 之前**这条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（🟧 [V2-17](plans/roadmap-v2.md)，已在 4.0.0 结算）。要回退到它就建 broker 时传 `reliable=False`。
 
-**3.2.0 起，换路径不必换 API 名字**：建 broker 时给 `reliable=True`，下面这些**同名方法**整条切换到 reserve→ack —— `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 调用方一行不改，任务不再丢：
+**换路径不必换 API 名字**（3.2.0 起可选，**4.0.0 起这就是默认**）：可靠 broker 上下面这些**同名方法**整条走 reserve→ack —— `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 调用方一行不改，任务不再丢：
 
 ```mojo
 var broker = TaskBroker.connect("127.0.0.1", 6379, reliable=True)
@@ -53,7 +53,7 @@ handle(msg.value())
 broker.ack(msg.value())                                      # ack 之后才真正离开队列
 ```
 
-默认仍是 `False`，老代码看到的行为一字未变。把默认翻成 `True` 是行为变更（弹出即删 ⇒ 未 ack 会被重新投递，handler 必须幂等），留给下一个 MAJOR；**新代码应当传 `reliable=True`**，并配 `ReliableQueueWorker`（成功自动 ack、失败按 attempts 记账）。
+**4.0.0 起默认就是 `True`**：翻这个是行为变更（弹出即删 ⇒ 未 ack 会被重新投递，handler 必须幂等），所以它等到了一个 MAJOR。要旧行为就传 `reliable=False`；走默认的请配 `ReliableQueueWorker`（成功自动 ack、失败按 attempts 记账）—— 用普通 `QueueWorker` 也行，4.0.0 起它在可靠 broker 上处理成功后会自动 ack。**升级前把队列排空**：两条路径的键空间不共用，旧路径上的存量任务新默认看不到。
 
 需要一边入队、一边对 ack 时机做精细控制时，用这条**显式的可靠路径**：
 
