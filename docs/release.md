@@ -51,7 +51,18 @@ Nova 的发布渠道形态：
 3. **跑门禁**：全量测试 + 零警告构建（见检查清单）；含破坏性变更时加跑 `pixi run tutorial-smoke`（教程复核门禁，逐章快照 + 终点态编译与第 6 章冒烟）。
 4. **打包**：`make build`（`rattler-build build -r src`，channels 含 `mojo-force` / `modular-community` / modular 官方 / conda-forge），产物在 `output/`。
 5. **上传**：`make upload` 或 `pixi run publish`（`scripts/publish.sh` 逐个上传 `output/**/*.conda` 到 Prefix `mojo-force` channel）。需要环境变量 `PREFIX_API_KEY`。
-6. **验证**：`pixi add --channel https://prefix.dev/mojo-force nova` 到干净环境安装并跑冒烟测试。
+6. **验证（干净环境冒烟，必做）**：**源码树编译通过 ≠ 包能跑** —— 4.1.0 就是漏了这一步，代价是紧随其后的 4.1.1 hotfix（见 CHANGELOG `[4.1.1]`）。在一个透明 pixi 项目里装**刚上传的包**，跑真实用法：
+
+   ```bash
+   pixi init
+   pixi project channel add https://conda.modular.com/max/
+   pixi project channel add https://prefix.dev/mojo-force
+   pixi add "mojo>=1.0.0,<1.1" nova
+   ```
+
+   - `pixi add` **没有** `--channel` 选项，频道须先 `pixi project channel add`。
+   - ⚠️ **钉住 mojo 主版本**：发布的 `.mojoc` 由 1.0.0 编译，让 pixi 解析到 1.1.0 会报 incompatible。
+   - ⚠️ **冒烟要覆盖本次改动的非默认路径**，不能只跑 hello-world。`external_call` 的符号在 **JIT 物化时**解析：像 libpython 这种不在链接行上的库，源码树里永远绿，包里则是 `JIT session error: Symbols not found`，而且会连累同一模块的其他代码路径。跨线程/跨进程能力与条件编译分支都属于这类"默认路径照不到"的面。
 7. **打 tag + Release（流程保留，仓库私有期不对外公开）**：tag `vX.Y.Z`，release notes 引用 CHANGELOG 对应段；安全修复按 SECURITY 流程同步公告。
 
 ## 回滚策略
