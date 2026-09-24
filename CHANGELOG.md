@@ -10,7 +10,11 @@
 
 **1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
 
-## [Unreleased]
+## [4.1.0] - 2026-09-24 — 并发派发也能服务普通路由（V2-18 剩下的那一半）
+
+3.3.0 的 `ssl_concurrent=True` 让 TLS 连接不再互相阻塞，但只放行「全部路由都是 raw」的 app：普通路由
+要构造 `NovaRequest` 与 DI scope，两者都进 CPython，而连接线程里的 `PyGILState_Ensure` 会等一个 accept
+循环从未放手的 GIL —— 表现是**永远不应答**，所以当时直接拒绝。这一版给普通路由一个出口。
 
 ### Added
 
