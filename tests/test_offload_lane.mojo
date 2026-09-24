@@ -276,6 +276,12 @@ def test_gate_sheds_over_cap() raises:
     var pid = fork_offload_server(srv^, handler^, 4)
     try:
         var a = _send(port, "/gated")
+        # Let the server take the only slot before the second request
+        # arrives. Accept order across two connections is not guaranteed:
+        # when b wins the race it is *a* that gets shed and the case fails
+        # for a reason that has nothing to do with the gate. 50ms sits far
+        # inside GATED_MS, so a is still parked when b shows up.
+        _sleep_ms(50)
         var b = _send(port, "/gated")
         var first = _read_all(a)
         var second = _read_all(b)
