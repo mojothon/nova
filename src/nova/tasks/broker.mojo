@@ -29,14 +29,20 @@ Two consumption paths, deliberately separate::
     broker.enqueue / broker.consume          # pop-and-forget (BRPOP)
     broker.enqueue_reliable / reserve / ack  # reserve → ack
 
-The first is what ``QueueWorker`` drives: fast, but the moment BRPOP
-returns, the task is gone from Redis — a worker killed mid-handler takes
-its task with it.  The second (added for roadmap V2-17) keeps the task on
-the server until it is acked, and returns it to the queue when its
-visibility timeout expires, so a killed worker costs latency instead of
-work.  Switching the *default* path over is a breaking change and stays
-frozen for the next MAJOR; the reliable path is additive and lives under
-its own keys (``<queue>:r*``).
+The first is what ``QueueWorker`` used to drive: fast, but the moment
+BRPOP returns, the task is gone from Redis — a worker killed
+mid-handler takes its task with it.  The second (added for roadmap
+V2-17) keeps the task on the server until it is acked, and returns it to
+the queue when its visibility timeout expires, so a killed worker costs
+latency instead of work.
+
+Since 4.0.0 the plain API is served by the **second** path: ``reliable``
+defaults to ``True``, so a new broker reserves rather than pops. The
+change is exactly as wide as its subject — a task that used to vanish on
+a killed worker now comes back, which is why it waited for a MAJOR.
+Pass ``reliable=False`` for the old pop-and-forget behaviour. The two key
+spaces never alias, so entries written by one path are simply not seen
+by the other's counters.
 """
 
 from std.collections import List
@@ -64,12 +70,13 @@ struct TaskBroker(Movable):
     var _json: PythonObject
     var _reliable: Bool
 
-    def __init__(out self, reliable: Bool = False) raises:
+    def __init__(out self, reliable: Bool = True) raises:
         """Build a broker; *reliable* picks which queue the plain API uses.
 
-        ``False`` (the default) keeps today's behaviour exactly: the plain
-        API is ``BRPOP``, pop-and-forget. ``True`` routes the *same*
-        methods onto the reserve/ack path instead — see
+        ``True`` (the default since 4.0.0) routes the plain methods onto
+        the reserve/ack path: a task stays on the server until it is
+        acked, and comes back when its lease expires. ``False`` keeps the
+        pre-4.0 behaviour — ``BRPOP``, pop-and-forget. See
         :meth:`is_reliable`.
         """
         self._client = RedisClient()
@@ -85,15 +92,15 @@ struct TaskBroker(Movable):
     def connect(
         host: String = "127.0.0.1",
         port: Int = 6379,
-        reliable: Bool = False,
+        reliable: Bool = True,
     ) raises -> Self:
         """Connect to a Redis server and prepare the broker.
 
-        *reliable* defaults to ``False`` on purpose: flipping the default
-        is the behaviour change that V2-17 reserves for the next MAJOR
-        (a task that used to vanish on a killed worker would come back).
-        What 3.2.0 adds is the ability to choose per broker, so new code
-        can be reliable without old code noticing anything.
+        *reliable* defaults to ``True`` (4.0.0): 3.2.0 added the ability
+        to choose per broker, and flipping the default is the behaviour
+        change V2-17 reserved for a MAJOR — a task that used to vanish
+        on a killed worker now comes back. Pass ``False`` for the old
+        pop-and-forget path.
         """
         var b = Self(reliable)
         b._client = RedisClient.connect(host, port)
