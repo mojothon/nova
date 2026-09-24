@@ -10,12 +10,11 @@ test is confused".
 **If a gap gets fixed, the matching assertion goes red — that is the
 signal to delete it and move the fact into the docs, not to weaken it.**
 
-Gap 1 lived here until 2026-09-24: ``TaskBroker.consume`` was
-   ``BRPOP``, so a worker crash lost the message for good (roadmap
-   V2-17). 4.0.0 flipped the default onto the reserve/ack path, so the
-   gap is closed and the fact moved to
-   :mod:`tests.test_broker_reliable_switch`, which asserts the behaviour
-   instead of pinning its absence.
+One gap lived here until 2026-09-24: ``TaskBroker.consume`` was ``BRPOP``,
+so a worker crash lost the message for good (roadmap V2-17). 4.0.0 flipped
+the default onto the reserve/ack path, so the gap is closed and the fact
+moved to :mod:`tests.test_broker_reliable_switch`, which asserts the
+behaviour instead of pinning its absence.
 
 Three gaps used to live here and left on 2026-09-23, when V2-15 flipped
 the four security defaults: ``production()`` now ships a CSP, the session
@@ -65,7 +64,7 @@ def _verify_ok(secret: String, token: String, verify_nbf: Bool = False) -> Bool:
         return False
 
 
-# ── 2. the opt-out switches (V2-15) ──────────────────────────────────────
+# ── 1. the opt-out switches (V2-15) ──────────────────────────────────────
 
 
 def _flipped_defaults_have_opt_outs() raises:

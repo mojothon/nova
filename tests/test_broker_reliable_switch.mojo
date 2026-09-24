@@ -18,6 +18,10 @@ What this pins:
   id, ``consume`` reserves instead of deleting, ``retry_or_dlq`` accounts
   through ``fail_reliable``, ``pending`` counts the ready list, and
   ``flush`` clears both key spaces.
+- **``QueueWorker`` acknowledges on a reliable broker** (4.0.0): now that
+  the default reserves, a worker that stays silent would watch every task
+  come back when its lease expires. The assertion here is ``inflight()``
+  dropping to 0 — without the ack the task sits there instead.
 - The two key spaces do not alias: what one broker enqueues is invisible
   to the other's counters.
 
@@ -28,7 +32,7 @@ mid-handler now comes back when its lease expires.
 
 from std.python import Python, PythonObject
 
-from nova.tasks import TaskBroker
+from nova.tasks.broker import TaskBroker, TaskMessage, QueueWorker
 
 
 def _assert(cond: Bool, msg: String) raises:
@@ -50,6 +54,10 @@ def _payload() raises -> PythonObject:
     var p = Python.evaluate("lambda: dict()")()
     p["type"] = "email"
     return p
+
+
+def _ok_handler(msg: TaskMessage) raises -> Bool:
+    return True
 
 
 def main() raises:
@@ -120,6 +128,22 @@ def main() raises:
     safe.flush(queue)
     _assert(safe.pending_reliable(queue) == 0, "reliable: flush clears the ready list")
     _assert(safe.inflight(queue) == 0, "reliable: flush clears the flight list")
+
+    # ── 5. QueueWorker acknowledges on a reliable broker (4.0.0) ─────────
+    # The handler returning True used to mean "it is gone": on the plain
+    # path BRPOP had already removed it. A reserved task needs the ack, or
+    # the lease expires and the same work is handed out again.
+    var work = TaskBroker.connect(host, port, reliable=True)
+    var probe = TaskBroker.connect(host, port, reliable=True)
+    _ = work.enqueue(queue, _payload())
+    var worker = QueueWorker(work^, "reliable-switch")
+    _assert(
+        worker.process_once(queue, _ok_handler, timeout_sec=1),
+        "reliable: QueueWorker processed the task",
+    )
+    _assert(probe.inflight(queue) == 0, "reliable: QueueWorker acknowledged it")
+    _assert(probe.pending(queue) == 0, "reliable: and it did not go back to ready")
+    probe.close()
 
     plain.flush(queue)
     safe.flush_reliable(queue)
