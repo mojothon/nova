@@ -352,6 +352,30 @@ struct NovaAppHandler(OffloadHandler, Movable):
             )
             return self._apply_after_hooks(error_resp^, 0)
 
+    def serveable_on_thread(self) -> Bool:
+        """Whether every request this handler serves stays in Mojo.
+
+        Concurrent TLS dispatch runs each connection on its own pthread,
+        where Python interop is a hang or a segfault rather than an
+        error — so it is only safe when nothing on the path can reach
+        Python. That rules out middleware, hooks, static mounts and
+        exception handlers (see :meth:`serves_python`), and it also rules
+        out **ordinary routes**: those build a ``NovaRequest`` and a DI
+        scope, both of which cross into Python even when the route was
+        declared ``python_free``. Raw routes qualify — that is the same
+        property ``offload=True`` already relies on.
+        """
+        if self.serves_python():
+            return False
+        if not self._has_raw:
+            return False
+        try:
+            if len(self.router.walk_routes()) > 0:
+                return False
+        except:
+            return False
+        return True
+
     def serves_python(self) -> Bool:
         """Whether handling a request may reach CPython.
 
@@ -607,3 +631,7 @@ struct SharedNovaHandler(OffloadHandler, Movable):
     def has_offload(self) -> Bool:
         """``True`` when the app registered at least one offloaded route."""
         return self.arc[].router.raw.has_offload()
+
+    def serveable_on_thread(self) -> Bool:
+        """Delegate the concurrent-TLS admission check to the app handler."""
+        return self.arc[].serveable_on_thread()

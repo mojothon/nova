@@ -881,6 +881,7 @@ struct Nova(Movable):
         graceful_shutdown_ms: Int = 0,
         ssl_handshake_timeout_ms: Int = 5_000,
         ssl_io_timeout_ms: Int = 10_000,
+        ssl_concurrent: Bool = False,
     ) raises:
         """Start the HTTP server and block until shutdown.
 
@@ -969,6 +970,7 @@ struct Nova(Movable):
                 reuse_port,
                 ssl_handshake_timeout_ms,
                 ssl_io_timeout_ms,
+                ssl_concurrent,
             )
         elif graceful_shutdown_ms > 0:
             # Serve on the main thread (the proven synchronous path);
@@ -1069,8 +1071,19 @@ def _serve_tls(
     reuse_port: Bool = False,
     handshake_timeout_ms: Int = 5_000,
     io_timeout_ms: Int = 10_000,
+    concurrent: Bool = False,
 ) raises:
     """Free-function bridge: HTTPS serve loop via :func:`serve_tls`."""
+    if concurrent and not handler.serveable_on_thread():
+        raise Error(
+            "ssl_concurrent=True needs an app whose routes are all raw "
+            + "(app.raw_get / app.raw_route). An ordinary route builds a "
+            + "NovaRequest and a DI scope, both of which reach Python, and "
+            + "Python interop from a connection thread hangs instead of "
+            + "failing — so refusing here beats hanging later. Register the "
+            + "endpoint with app.raw_get(), or leave concurrent off and keep "
+            + "the serial loop."
+        )
     serve_tls(
         handler^,
         host,
@@ -1080,6 +1093,7 @@ def _serve_tls(
         reuse_port,
         handshake_timeout_ms,
         io_timeout_ms,
+        concurrent,
     )
 
 

@@ -50,6 +50,7 @@ from flare.http2 import Http2Connection, Http2Config
 from std.collections import List
 from std.ffi import c_int, c_size_t, c_uint, external_call
 from std.memory import Pointer, stack_allocation
+from std.memory.alloc import unsafe_alloc
 
 from flare.http.wire import HeaderMap
 
@@ -161,6 +162,145 @@ def _await_client_hello(fd: Int, timeout_ms: Int) -> Bool:
     return (revents & _POLLIN) != 0
 
 
+# ── Concurrent dispatch (opt-in) ────────────────────────────────────────────
+#
+# The serial loop below costs ~32x at 400 concurrent clients (measured
+# 2026-09-23: 1,018 QPS against ~32,000 in the clear) because one
+# connection owns the loop from accept to close — a slow peer blocks
+# everyone behind it. Handing the *request handling* of each accepted
+# connection to a thread fixes that.
+#
+# Two deliberate limits:
+#
+#   1. Accept and the TLS handshake stay on the loop: the handshake is
+#      short and already bounded by a deadline, and keeping it serial
+#      means the shared OpenSSL context is only ever touched by one
+#      thread. What this fixes is the queue behind a slow peer, not the
+#      cost of a handshake.
+#   2. This is opt-in. Python interop from a Mojo pthread crashes
+#      CPython 3.14, and Nova cannot prove from here that a handler never
+#      reaches Python — so the caller promises it by passing
+#      concurrent=True. The same promise covers shared mutable state:
+#      one handler object is shared by every connection thread.
+#
+# Two shapes here were measured, not assumed (V2-18):
+#
+#   - never hand a thread the address of a **stack** object — it reads
+#     back garbage. Everything crossed below is heap-boxed;
+#   - the pthread entry is a non-generic trampoline parameterised by the
+#     work function, so nothing has to be recovered from an argument the
+#     C ABI never passes.
+
+comptime _OpaquePtr = Pointer[UInt8, MutUntrackedOrigin]
+"""What a pthread start routine receives — flare's own thread API uses
+the same shape (``flare.runtime._thread``), and it is not exported."""
+
+
+def _ptr_from_addr[T: AnyType](addr: Int) -> Pointer[T, MutUntrackedOrigin]:
+    """Rebuild a typed pointer from an address handed across a thread."""
+    return Pointer[T, MutUntrackedOrigin](unsafe_from_address=addr)
+
+
+struct _TlsConnCtx(Movable):
+    """What one connection thread needs: the stream, the handler, the peer."""
+
+    var tls_addr: Int
+    var handler_addr: Int
+    var peer: SocketAddr
+
+    def __init__(out self, tls_addr: Int, handler_addr: Int, peer: SocketAddr):
+        self.tls_addr = tls_addr
+        self.handler_addr = handler_addr
+        self.peer = peer
+
+
+def _tls_work[
+    H: Handler
+](handler_addr: Int, tls_addr: Int, peer: SocketAddr) -> None:
+    """Serve one established TLS connection — the per-handler body."""
+    var tls = _ptr_from_addr[TlsStream](tls_addr)
+    var handler = _ptr_from_addr[H](handler_addr)
+    # A DateCache is written on every response: give this thread its own
+    # rather than sharing the accept loop's — that would be exactly the
+    # shared mutable state the flag above disclaims.
+    var date_cache = DateCache()
+    var proto = String("")
+    try:
+        proto = tls[].alpn_selected()
+    except:
+        pass
+    if proto == "h2":
+        try:
+            _serve_h2_connection(handler[], tls[], peer)
+        except:
+            pass
+    else:
+        try:
+            _serve_connection(handler[], tls[], date_cache, peer)
+        except:
+            pass
+
+
+def _tls_trampoline[
+    work: def(Int, Int, SocketAddr) thin -> None
+](arg: _OpaquePtr) -> _OpaquePtr:
+    """Non-generic pthread entry: unpack the context, run *work*, free it."""
+    var ctx = _ptr_from_addr[_TlsConnCtx](Int(arg))
+    var handler_addr = ctx[].handler_addr
+    var tls_addr = ctx[].tls_addr
+    var peer = ctx[].peer
+    work(handler_addr, tls_addr, peer)
+    var tls_ptr = _ptr_from_addr[TlsStream](tls_addr)
+    tls_ptr.unsafe_deinit_pointee()
+    tls_ptr.free()
+    ctx.unsafe_deinit_pointee()
+    ctx.free()
+    return arg
+
+
+def _spawn_detached[
+    start: def(_OpaquePtr) thin -> _OpaquePtr
+](arg: _OpaquePtr) raises:
+    """Run ``start(arg)`` on a new detached thread (never joined).
+
+    Detached through ``pthread_attr_setdetachstate`` rather than
+    ``ThreadHandle.detach()``: flare does not export ``ThreadHandle``,
+    and a loop that runs for the server's lifetime must not accumulate
+    joinable handles — the kernel keeps their exit status otherwise.
+    """
+    var tid = UInt64(0)
+    var tid_ptr = Pointer[UInt64, MutUntrackedOrigin](
+        unsafe_from_address=Int(Pointer[UInt64, _](to=tid))
+    )
+    # NULL attr would mean "default attributes", but a Mojo 1.0 Pointer
+    # cannot be null — so initialise a real pthread_attr_t and ask it
+    # for the detached state instead.
+    var attr = unsafe_alloc[UInt8](64)
+    _ = external_call[
+        "pthread_attr_init", c_int, Pointer[UInt8, MutUntrackedOrigin]
+    ](attr)
+    _ = external_call[
+        "pthread_attr_setdetachstate",
+        c_int,
+        Pointer[UInt8, MutUntrackedOrigin],
+        c_int,
+    ](attr, c_int(1))  # PTHREAD_CREATE_DETACHED
+    var rc = external_call[
+        "pthread_create",
+        c_int,
+        Pointer[UInt64, MutUntrackedOrigin],
+        Pointer[UInt8, MutUntrackedOrigin],
+        def(_OpaquePtr) thin -> _OpaquePtr,
+        _OpaquePtr,
+    ](tid_ptr, attr, start, arg)
+    _ = external_call[
+        "pthread_attr_destroy", c_int, Pointer[UInt8, MutUntrackedOrigin]
+    ](attr)
+    attr.free()
+    if rc != c_int(0):
+        raise Error("pthread_create failed rc=" + String(Int(rc)))
+
+
 # ── Serve loop ─────────────────────────────────────────────────────────────
 
 
@@ -175,6 +315,7 @@ def serve_tls[
     reuse_port: Bool = False,
     handshake_timeout_ms: Int = 5_000,
     io_timeout_ms: Int = 10_000,
+    concurrent: Bool = False,
 ) raises:
     """Serve ``handler`` over HTTPS on ``host:port``, blocking.
 
@@ -190,6 +331,17 @@ def serve_tls[
             the window a client gets to prove it speaks TLS; a peer that
             connects and stays silent is dropped when it expires. ``0``
             disables the deadline (the pre-1.x always-blocking behaviour).
+        concurrent: Handle each established connection on its own thread
+            instead of inside the accept loop, so a slow or idle peer can
+            no longer stall the clients queued behind it. Accept and the
+            TLS handshake stay on the loop (short, and already bounded by
+            ``handshake_timeout_ms``). **Two promises come with it:** the
+            handler must never reach Python (interop from a Mojo pthread
+            crashes CPython 3.14), and it must not mutate state shared
+            between requests without its own locking — one handler object
+            is shared by every connection thread. Default ``False``, i.e.
+            the serial loop; Nova can check neither promise from here, so
+            the switch stays with the caller.
         io_timeout_ms: Same deadline re-armed once the handshake succeeds,
             covering request reads, response writes and the keep-alive wait
             for the next request. ``0`` disables it. The default matches
@@ -226,6 +378,14 @@ def serve_tls[
         print("SO_REUSEPORT enabled — ready for multi-process scaling.")
     print("Powered by Nova Team")
 
+    # Box the handler once. The concurrent path needs an address that
+    # outlives every connection thread; the serial path reads the same
+    # box, so there is one loop below rather than two. Heap, not stack:
+    # a thread handed a stack address reads garbage back.
+    var handler_ptr = unsafe_alloc[H](1)
+    handler_ptr.unsafe_write(handler^)
+    var handler_addr = Int(handler_ptr.unsafe_bitcast[UInt8]())
+
     var date_cache = DateCache()
     while True:
         var stream: TcpStream
@@ -260,6 +420,21 @@ def serve_tls[
         var tls = TlsStream(
             stream^, acceptor.ctx_addr(), ssl_addr, owns_ctx=False
         )
+        if concurrent:
+            # Hand the established stream to a thread. The trampoline
+            # frees both the stream and this box when the work returns.
+            var tls_ptr = unsafe_alloc[TlsStream](1)
+            tls_ptr.unsafe_write(tls^)
+            var ctx = _TlsConnCtx(
+                Int(tls_ptr.unsafe_bitcast[UInt8]()), handler_addr, peer
+            )
+            var ctx_ptr = unsafe_alloc[_TlsConnCtx](1)
+            ctx_ptr.unsafe_write(ctx^)
+            var arg = Pointer[UInt8, MutUntrackedOrigin](
+                unsafe_from_address=Int(ctx_ptr.unsafe_bitcast[UInt8]())
+            )
+            _spawn_detached[_tls_trampoline[_tls_work[H]]](arg)
+            continue
         # Dispatch by the negotiated ALPN protocol (RFC 7301).
         # ``""`` means no ALPN negotiated → fall back to HTTP/1.1.
         var proto = String("")
@@ -269,13 +444,13 @@ def serve_tls[
             pass
         if proto == "h2":
             try:
-                _serve_h2_connection(handler, tls, peer)
+                _serve_h2_connection(handler_ptr[], tls, peer)
             except:
                 # Protocol error / socket failure: close and move on.
                 pass
         else:
             try:
-                _serve_connection(handler, tls, date_cache, peer)
+                _serve_connection(handler_ptr[], tls, date_cache, peer)
             except:
                 # Per-connection fatal error: close and move on.
                 pass
