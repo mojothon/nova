@@ -46,6 +46,8 @@ app.raw_get("/capped", heavy, max_concurrent=4)    # 叠加背压
 app.set_offload(threads=8, capacity=64)            # 池子大小（默认 4 线程）
 ```
 
+**raw 车道也是唯一能开 TLS 并发派发的车道**：`app.run(..., ssl_certfile=..., ssl_concurrent=True)` 只放行「全部路由都是 raw + 没有中间件 / hook / 静态挂载 / 异常处理器」的 app。原因就在上面那条约束里 —— 普通路由要构造 `NovaRequest` 与 DI scope，两者都会进 Python，而 Mojo 线程里碰 Python 是**挂死**而不是报错，所以宁可当场拒绝。放行后，一个卡住的 peer 不再拖住排在它后面的客户端（实测 11.6s → 212ms），数字与读法见 `docs/benchmarks.md`「3.3.0 之后：并发派发」。
+
 ### 约束（必须遵守）
 
 raw 路由**不走 Nova 管线**，代价是这些都拿不到：

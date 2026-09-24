@@ -42,7 +42,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 | [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | ✅ 2026-09-23 落地 | 四条默认翻转，退出开关留在原地；三条缺口钉子已删，事实搬进各自模块的测试 |
 | [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
 | [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | 🟩 **加法半边已落地**（2026-09-23）；默认路径仍随下一个 MAJOR | 默认 `consume` 换成 reserve→ack；同时使用的可靠 API 未 ack 的任务可回收，崩溃不丢 |
-| [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟧 延后（不在 2.0，随下一个 MAJOR） | 并发上限已于 2026-09-23 测出（400 并发 1,018 QPS，反向缩放；见 [docs/benchmarks.md](../benchmarks.md)）；剩下「并发客户端不互相阻塞」，要动进程模型 |
+| [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟩 **3.3.0 已在 raw lane 上解决**（普通路由仍受 Python interop 限制） | 并发上限 2026-09-23 测出（400 并发 1,018 QPS，反向缩放）；2026-09-24 `ssl_concurrent=True` 让连接不再互相阻塞（raw lane 2,938 → 127,426 QPS，慢 peer 旁的第二客户端 11.6s → 212ms，见 [docs/benchmarks.md](../benchmarks.md)） |
 | [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
 | [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
 | [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | ✅ 已收口（1.x，09-20） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变（OTLP / MCP OAuth 刻意不接） |
@@ -316,13 +316,17 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-18 TLS 服务器是单线程串行 accept
 
-🟧 **延后**（不在 2.0 —— 并发 accept 要动的是进程模型，与「`--workers` 的 TLS 形态」同一件事；随下一个 MAJOR 结算）。
+🟩 **3.3.0（2026-09-24）已在 raw lane 上解决** —— `serve_tls(..., concurrent=True)`：accept 与握手留在循环里，已建立的连接交给线程。**普通路由仍不能用**（见下），那部分仍随下一个 MAJOR。
 
 - **现状**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True`：accept → 等首字节 → 握手 → 处理 → 下一个。**一个连接在被处理的期间，其他连接不会被 accept。** 已经装了握手前的 `poll` 等待，所以「完成 TCP 握手后一个字节都不发」的客户端不再拖住整条循环（实测 9.8s → 4.7s），但并发 accept 没做。
 - **为什么并发 accept 没做**：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以不能靠「开几个线程一起 accept」解决，得走进程模型 —— 那和「`--workers` 的 TLS 形态」是同一件事。
 - **后果**：31k / 117k 那两个吞吐数字**只覆盖明文**。TLS 下的并发上限**已于 2026-09-23 测出**（`bash deploy/bench-repro/run_repro_tls.sh`，同一台机器、同一份 harness app 明文/TLS 对照）：单连接时 TLS 20,516 QPS vs 明文 20,855（几乎无差），但随并发**单调下跌**——10 → 12,492、50 → 4,707、100 → 3,011、400 → **1,018**（明文的 1/32）。4 workers 抬到 2,893，扩展比（2.7×）与明文（2.65×）相同，说明 SO_REUSEPORT 照常分发，救不回来的是每进程内部那条串行循环。曲线与方法学限制见 [docs/benchmarks.md](../benchmarks.md)「TLS（HTTPS）并发上限 —— V2-18 实测」。
-- **完成判据**：TLS 下并发客户端不互相阻塞；或者明确写出 TLS 的并发上限，并测出对应的数字。**后一半已达**（2026-09-23），剩下的是前一半 —— 那要动进程模型，仍随下一个 MAJOR。
-- **现在怎么规避**：TLS 终止放在前面（nginx / Envoy / CDN），Nova 跑明文。
+- **完成判据**：TLS 下并发客户端不互相阻塞；或者明确写出 TLS 的并发上限，并测出对应的数字。**两半都已达**，但前一半只在 raw lane 上：
+  - 后一半：2026-09-23，上限 400 并发 1,018 QPS（反向缩放）。
+  - 前一半：2026-09-24，`ssl_concurrent=True` 后一个卡住的 peer 不再拖住后面的客户端 —— `tests/run_tests.sh` **section 113** 用同一探针跑两个子进程钉住它：并发服务器 212 ms，串行对照 **11,659 ms**（对照组是必须的，否则「第二个客户端很快」在慢路由其实不慢时也会通过）。raw lane app 的吞吐 2,938 → 127,426 QPS。
+  - **边界（实测得出，不是推测）**：把并发开在普通路由上，服务不是变慢而是**永远不应答** —— 普通路由要构造 `NovaRequest` 与 DI scope，都会进 Python，而 Mojo 线程里碰 Python 是挂死。所以 `Nova.run` 只放行「全部 raw 路由 + 无中间件 / hook / 静态挂载 / 异常处理器」的 app，否则抛错；去掉这道闸门的变异会让 section 113 挂死到被 runner 超时杀掉。
+  - 数字不是「1k 修到 127k」：表 1/2 用的是普通路由 harness app，本节用的是 raw lane app（lane 本身就快：同样串行，raw 2,938 vs 普通 1,073）。见 [docs/benchmarks.md](../benchmarks.md)「3.3.0 之后：并发派发」的读法说明。
+- **现在怎么规避**：raw lane 的 app 直接开 `ssl_concurrent=True`；普通路由的 app 仍应把 TLS 终止放在前面（nginx / Envoy / CDN），Nova 跑明文。
 - **测量留下的两个待办**：① 本次采集时同机有其它负载（浏览器 / LaTeX 约占 4 核），只结算了相对形状，**干净的绝对 TLS 基线待空闲机器重采**；② 反过来的问题还没测 —— 客户端在 TLS 侧的花销占比（把 wrk 挪到另一台机器后 TLS 曲线会不会整体抬起来）。
 
 ---
