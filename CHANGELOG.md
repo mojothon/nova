@@ -10,13 +10,21 @@
 
 **1.0 语义化承诺（1.0.0 起激活）**：不兼容变更只在 MAJOR 递增时引入；MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更已封存于[迁移指南](docs/migration-guide.md)。
 
+## [Unreleased]
+
 ## [4.1.1] - 2026-09-24 — 修 4.1.0 的包在干净环境起不来（JIT 找不到 Python 符号）
 
 ### Fixed
 
 - **4.1.0 的发布包里，TLS 并发派发直接退出**：`JIT session error: Symbols not found: [PyEval_SaveThread, PyGILState_Ensure, PyGILState_Release]`。三个 CPython C-API 是用 `external_call` 引的，而它的符号在 **JIT 物化时**解析 —— 那一刻还没有任何东西加载 libpython；源码树里 libpython 在链接行上，所以本地永远是绿的。改用运行时 `dlopen` 解析（那时 Python 互操作已经把它加载了）。
   - **影响面（干净环境实测）**：`ssl_concurrent=True` 的**全部**用法起不来，含 3.3.0 的 raw lane —— 对 raw lane 用户是 4.1.0 引入的**回归**。串行 TLS（`ssl_concurrent` 不传）与明文 app 实测均正常。
-  - **教训**：源码树编译通过 ≠ 包能跑。发布后必须在干净环境（`pixi add nova` 的透明项目）里冒烟一次，这正是 4.1.0 漏掉的那一步。
+  - **教训**：源码树编译通过 ≠ 包能跑。发布后必须在干净环境（`pixi add nova` 的透明项目）里冒烟一次，这正是 4.1.0 漏掉的那一步。已写进 `docs/release.md` 第 6 步（含正确的 `pixi project channel add` 写法与 mojo 主版本钉住）。
+
+### 流程
+
+- 门禁：全量测试 **127 passed / 1 failed**，失败项是段 82 `Offloaded raw lane`（本机已知的负载下 flaky），单独重跑 2/2 绿 ⇒ 等价基线 128/0；零警告门禁 **PASS**（`external_call` 只剩 `setsockopt` / `poll` 这类 libc 符号，干净环境本就有，与 Python 符号不同源）。
+- 干净环境复验（`/tmp/nova_smoke_41`，`nova 4.1.1 hb0f4dca_0`）：python lane 8 并发 **8/8 200**、raw lane 并发 **200**（回归已修）、串行 TLS **200**。
+- 包 `nova-4.1.1-hb0f4dca_0.conda` 已上传 mojo-force 并进索引（`repodata.json` 中 `4.1.0` / `4.1.1` 并列）；tag `v4.1.1` 在远端。
 
 ## [4.1.0] - 2026-09-24 — 并发派发也能服务普通路由（V2-18 剩下的那一半）
 
