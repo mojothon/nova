@@ -2340,8 +2340,8 @@ echo ""
 echo "--- 102. Metrics over a Mojo registry (no Python on the request path) ---"
 unit_run test_metrics_registry.mojo "metrics over a Mojo registry (frame count, shared process cell, bucket text)" /tmp/nova_metrics_registry.log
 
-echo "--- 103. Known gaps pinned (CSP in production, cookie Secure, JWT nbf, BRPOP) ---"
-unit_run test_known_gaps.mojo "known gaps pinned as executable facts (needs redis-server on 6399)" /tmp/nova_known_gaps.log
+echo "--- 103. Known gaps pinned (CSP in production, cookie Secure, JWT nbf) ---"
+unit_run test_known_gaps.mojo "known gaps pinned as executable facts (every flipped default has an opt-out)" /tmp/nova_known_gaps.log
 
 echo "--- 104. TLS starvation windows (a silent peer must not stall the HTTPS loop) ---"
 unit_run test_tls_timeouts.mojo "TLS handshake/IO windows: silent peer dropped on our clock, socket deadline lands" /tmp/nova_tls_timeouts.log
@@ -2514,16 +2514,16 @@ if [ "$REDIS_STARTED" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 112. TaskBroker's reliable switch (V2-17, the half that was still open).
-#      `TaskBroker.connect(..., reliable=True)` serves enqueue / consume /
-#      retry_or_dlq / pending / flush from the reserve→ack path instead of
-#      BRPOP, so new code gets a queue that survives a killed worker without
-#      learning a second API. The default stays as it is — flipping it is the
-#      breaking half, kept for the next MAJOR — and this segment pins that it
-#      has NOT moved: on a default broker a consumed task is gone and never
-#      enters the flight list. Mutation-checked both ways: dropping the
-#      delegation reds "consume returns the task", and flipping the default
-#      reds "default broker reports not-reliable".
+# 112. TaskBroker's reliable switch (V2-17 — closed at 4.0.0).
+#      `TaskBroker.connect(...)` now serves enqueue / consume / retry_or_dlq
+#      / pending / flush from the reserve→ack path instead of BRPOP: a task
+#      survives a killed worker because it comes back when its lease expires,
+#      and no caller has to learn a second API. The *default* moving is the
+#      breaking half of V2-17, so this segment pins both directions — that a
+#      broker built with no argument reserves (red if the default ever slips
+#      back), and that `reliable=False` is still the old pop-and-forget
+#      broker (red if the opt-out stops working). Mutation-checked: dropping
+#      the delegation reds "consume returns the task".
 # ---------------------------------------------------------------------------
 
 echo ""
@@ -2555,7 +2555,7 @@ else
     echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
 fi
 
-NOVA_REDIS_PORT="$REDIS_PORT" unit_run test_broker_reliable_switch.mojo "task broker reliable switch: default unchanged (consumed task gone, never in flight); reliable=True serves the same names from reserve/ack, reclaims the un-acked task, dead-letters through fail_reliable" /tmp/nova_rel_switch.log
+NOVA_REDIS_PORT="$REDIS_PORT" unit_run test_broker_reliable_switch.mojo "task broker reliable switch: a broker built with no argument reserves (4.0.0 default); reliable=False is still pop-and-forget; the reliable path serves the same names, reclaims the un-acked task, dead-letters through fail_reliable" /tmp/nova_rel_switch.log
 
 if [ "$REDIS_STARTED" -eq 1 ]; then
     pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true

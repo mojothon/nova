@@ -10,10 +10,12 @@ test is confused".
 **If a gap gets fixed, the matching assertion goes red — that is the
 signal to delete it and move the fact into the docs, not to weaken it.**
 
-1. ``TaskBroker.consume`` is ``BRPOP``: the message leaves the queue
-   before the handler runs, so a worker crash loses it for good.
-   (Roadmap V2-17 — deferred past 2.0: the fix changes ``consume``'s
-   semantics, so it rides the next MAJOR.)
+Gap 1 lived here until 2026-09-24: ``TaskBroker.consume`` was
+   ``BRPOP``, so a worker crash lost the message for good (roadmap
+   V2-17). 4.0.0 flipped the default onto the reserve/ack path, so the
+   gap is closed and the fact moved to
+   :mod:`tests.test_broker_reliable_switch`, which asserts the behaviour
+   instead of pinning its absence.
 
 Three gaps used to live here and left on 2026-09-23, when V2-15 flipped
 the four security defaults: ``production()`` now ships a CSP, the session
@@ -24,8 +26,7 @@ modules that own them — :mod:`tests.test_security`,
 behaviour instead of pinning its absence. The switches stayed behind as
 opt-outs; see :func:`_flipped_defaults_have_opt_outs`.
 
-Requires ``redis-server`` for gap 1 (same throwaway instance on 6399
-that section 66 starts; override with ``NOVA_REDIS_PORT``).
+Redis is no longer needed for what remains here — it left with gap 1.
 """
 
 from std.python import Python
@@ -34,8 +35,6 @@ from nova.middlewares.configs import CsrfConfig, SecurityHeadersConfig
 from nova.security.csrf import _token_matches
 from nova.security.jwt import jwt_verify
 from nova.session.middleware import SessionMiddleware
-from nova.tasks.broker import TaskBroker
-from nova.tasks.redis_client import RedisClient
 from nova.testing.check import check
 from nova.testing.client import TestClient
 
@@ -64,70 +63,6 @@ def _verify_ok(secret: String, token: String, verify_nbf: Bool = False) -> Bool:
         return True
     except:
         return False
-
-
-def _redis_port() raises -> Int:
-    var getenv = Python.evaluate(
-        "lambda k, d: __import__('os').environ.get(k, d)"
-    )
-    return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
-
-
-# ── 1. BRPOP loses the message ────────────────────────────────────────────
-
-
-def _gap_brpop_loses_message() raises:
-    """``consume`` is ``BRPOP``: the message is gone before the handler runs.
-
-    Nothing moves it to a processing list, so there is no ack, no
-    visibility timeout, nothing to reclaim. A worker that dies mid-handler
-    loses the task outright — and the queue, the DLQ and every later
-    ``consume`` all insist it never existed.
-    """
-    var host = "127.0.0.1"
-    var port = _redis_port()
-    var queue = "gap:jobs"
-
-    var broker = TaskBroker.connect(host, port)
-    check(broker.ping(), "redis reachable on 127.0.0.1:" + String(port))
-    broker.flush(queue)
-
-    var payload = Python.evaluate("lambda: {'n': 1}")()
-    var task_id = broker.enqueue(queue, payload, max_attempts=3)
-    check(task_id.byte_length() > 0, "control: enqueue returns an id")
-    check(
-        broker.pending(queue) == 1,
-        "control: pending() == 1 after enqueue (got "
-        + String(broker.pending(queue))
-        + ")",
-    )
-
-    var consumed = broker.consume(queue, timeout_sec=2)
-    check(consumed is not None, "control: consume() hands back the message")
-
-    # The handler has NOT run — we simply drop it, as a crashed worker would.
-    check(
-        broker.pending(queue) == 0,
-        "KNOWN GAP: the message is already out of the queue before the "
-        "handler ran (BRPOP, no processing list) — pending() == "
-        + String(broker.pending(queue)),
-    )
-    check(
-        broker.dlq_size(queue) == 0,
-        "KNOWN GAP: it is not in the DLQ either — there is no backup "
-        "location at all",
-    )
-
-    # Control: a second consumer finds nothing. If reclaim ever lands, this
-    # turns red and the pin should go.
-    var again = broker.consume(queue, timeout_sec=1)
-    check(
-        again is None,
-        "KNOWN GAP: after a 'crashed' worker the message never comes back "
-        "— a later consume() sees an empty queue. Red here means "
-        "visibility timeout / reclaim now exists; delete this pin.",
-    )
-    broker.close()
 
 
 # ── 2. the opt-out switches (V2-15) ──────────────────────────────────────
@@ -212,10 +147,8 @@ def _flipped_defaults_have_opt_outs() raises:
 
 
 def main() raises:
-    _gap_brpop_loses_message()
     _flipped_defaults_have_opt_outs()
     print(
-        "test_known_gaps: all pins hold — the BRPOP gap is still as "
-        "documented, and each default V2-15 flipped has a switch that "
-        "takes it back off"
+        "test_known_gaps: all pins hold — each default V2-15 flipped has "
+        "a switch that takes it back off"
     )

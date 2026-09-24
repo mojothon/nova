@@ -73,7 +73,7 @@ def main() raises:
     client.close()
 
     # 2. Broker: enqueue + pending
-    var broker = TaskBroker.connect(host, port)
+    var broker = TaskBroker.connect(host, port, reliable=False)
     _assert(broker.ping(), "TaskBroker.ping() -> True")
     broker.flush(queue)
     var task_id = broker.enqueue(queue, _payload_obj(), max_attempts=2)
@@ -105,7 +105,7 @@ def main() raises:
     )
 
     # 5. Worker success path (worker owns its own broker connection)
-    var worker_broker = TaskBroker.connect(host, port)
+    var worker_broker = TaskBroker.connect(host, port, reliable=False)
     var worker = QueueWorker(worker_broker^)
     _ = broker.enqueue(queue, {"n": 3}, max_attempts=2)
     var processed = worker.process_once(queue, _ok_handler, timeout_sec=2)

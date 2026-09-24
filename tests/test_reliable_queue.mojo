@@ -64,7 +64,7 @@ def main() raises:
     var port = _redis_port()
     var queue = "test:reliable"
 
-    var broker = TaskBroker.connect(host, port)
+    var broker = TaskBroker.connect(host, port, reliable=False)
     _assert(broker.ping(), "TaskBroker.ping() -> True")
     broker.flush(queue)
     broker.flush_reliable(queue)
@@ -148,7 +148,7 @@ def main() raises:
     broker.flush_reliable(queue)
 
     # 6/7. the reliable worker acks on success and dead-letters on failure
-    var worker_broker = TaskBroker.connect(host, port)
+    var worker_broker = TaskBroker.connect(host, port, reliable=False)
     var worker = ReliableQueueWorker(worker_broker^)
     _ = broker.enqueue_reliable(queue, {"n": 3}, max_attempts=2)
     _assert(worker.process_once(queue, _ok_handler), "worker processed one task")

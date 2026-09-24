@@ -6,11 +6,13 @@ throwaway one for section 112 on port 6399; override with
 
 What this pins:
 
-- An ordinary broker is **unchanged**: ``enqueue``/``consume`` still mean
+- **The default is reliable (4.0.0)**: ``TaskBroker.connect(host, port)``
+  with no argument reserves instead of popping. That assertion is the
+  tripwire for the switch — if the default ever moves back, this goes red
+  before a user could notice.
+- ``reliable=False`` is still the old broker: ``enqueue``/``consume`` mean
   LPUSH/BRPOP, a consumed task is gone (``pending()`` drops to 0) and
-  never enters the in-flight list. That last assertion is the tripwire
-  for the switch itself — if the default ever moves, this goes red before
-  a user could notice.
+  never enters the in-flight list.
 - A broker built with ``reliable=True`` serves the *same* method names
   from the reserve/ack path: ``enqueue`` stores a body and publishes an
   id, ``consume`` reserves instead of deleting, ``retry_or_dlq`` accounts
@@ -19,8 +21,9 @@ What this pins:
 - The two key spaces do not alias: what one broker enqueues is invisible
   to the other's counters.
 
-Deliberately not asserted: that the *default* is reliable. It is not, and
-flipping it is the breaking half of V2-17, reserved for the next MAJOR.
+The flip is the breaking half of V2-17: before 4.0.0 the default was
+pop-and-forget, so a task that used to vanish when a worker was killed
+mid-handler now comes back when its lease expires.
 """
 
 from std.python import Python, PythonObject
@@ -54,21 +57,31 @@ def main() raises:
     var port = _redis_port()
     var queue = "test:reliable_switch"
 
-    var plain = TaskBroker.connect(host, port)
+    # ``plain`` names the old path explicitly: since 4.0.0 the default
+    # *is* reliable, so pop-and-forget has to be asked for.
+    var plain = TaskBroker.connect(host, port, reliable=False)
     var safe = TaskBroker.connect(host, port, reliable=True)
     _assert(plain.ping(), "redis reachable")
     plain.flush(queue)
     safe.flush_reliable(queue)
 
-    # ── 1. the default did not move ──────────────────────────────────────
-    _assert(not plain.is_reliable(), "default broker reports not-reliable")
+    # ── 1. the default moved (4.0.0) ─────────────────────────────────────
+    var defaulted = TaskBroker.connect(host, port)
+    _assert(
+        defaulted.is_reliable(),
+        "a broker built with no argument is reliable (4.0.0)",
+    )
+    defaulted.close()
+
+    # ── 1b. reliable=False still means pop-and-forget ────────────────────
+    _assert(not plain.is_reliable(), "reliable=False is reported back")
     _ = plain.enqueue(queue, _payload())
-    _assert(plain.pending(queue) == 1, "default: enqueue lands on the plain queue")
-    _assert(safe.pending_reliable(queue) == 0, "default: reliable side untouched")
+    _assert(plain.pending(queue) == 1, "plain: enqueue lands on the plain queue")
+    _assert(safe.pending_reliable(queue) == 0, "plain: reliable side untouched")
     var taken = plain.consume(queue, 1)
-    _assert(taken is not None, "default: consume returns the task")
-    _assert(plain.pending(queue) == 0, "default: the consumed task is gone")
-    _assert(plain.inflight(queue) == 0, "default: it never enters the flight list")
+    _assert(taken is not None, "plain: consume returns the task")
+    _assert(plain.pending(queue) == 0, "plain: the consumed task is gone")
+    _assert(plain.inflight(queue) == 0, "plain: it never enters the flight list")
 
     # ── 2. reliable=True, through the same method names ──────────────────
     _assert(safe.is_reliable(), "reliable=True is reported back")
