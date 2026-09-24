@@ -71,12 +71,27 @@ def _inherit_env() raises -> PythonObject:
 
 
 def is_worker_mode() raises -> Bool:
-    """Return ``True`` when ``--worker`` flag is present in CLI args."""
+    """Return ``True`` when this process was spawned as a worker.
+
+    Two orchestrators set the mark and both mean the same thing to the
+    app: someone else already owns the port, so bind it with
+    ``SO_REUSEPORT``. ``--worker`` is what :func:`spawn_workers` puts on
+    the child's command line; ``NOVA_WORKER`` is the environment mark
+    used by ``nova serve --workers``, whose children are plain ``./app``
+    invocations with nothing distinctive in their argv.
+
+    An app does not have to care: ``Nova.run`` asks this and turns the
+    socket option on (see :mod:`nova.app`). Nothing before 4.1.2 ever
+    called this function, which is exactly why ``--workers N`` needed
+    every app to pass ``reuse_port=True`` by hand.
+    """
     var argv = _read_arg_list()
     for a in argv:
         if a == "--worker":
             return True
-    return False
+
+    var mark = getenv("NOVA_WORKER", "")
+    return mark != "" and mark != "0"
 
 
 def parse_workers_arg() raises -> Int:
@@ -155,6 +170,8 @@ def spawn_workers(num_workers: Int) raises -> PythonObject:
     var subprocess = _subprocess()
     var binary = _binary_path()
     var env = _inherit_env()
+    # Mark the children: nothing else tells them the port is shared.
+    env["NOVA_WORKER"] = PythonObject("1")
 
     var cmd = Python.list()
     _ = cmd.append(binary)

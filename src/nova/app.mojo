@@ -40,6 +40,7 @@ from nova.observability.health import (
     liveness_handler, readiness_handler,
 )
 from nova.http.tls_server import serve_tls
+from nova.worker import is_worker_mode
 from nova.middlewares.legacy_errors import LegacyErrorBodiesMiddleware
 from nova.graceful import serve_graceful
 from nova.http.responses import json as _resp_json, html as _resp_html
@@ -966,6 +967,18 @@ struct Nova(Movable):
             )
             h3 = Optional(h3srv^)
 
+        # Whoever spawned this process already owns the port: without
+        # SO_REUSEPORT every worker after the first fails to bind. That
+        # is a property of how we were started, not something an app
+        # should have to know, so it is decided here — and the HTTPS
+        # path below inherits it, which is the one that needed it most
+        # (a TLS app whose workers cannot share a port cannot be scaled
+        # out at all, whatever ssl_concurrent does inside each process).
+        var bind_reuse_port = reuse_port
+        if not bind_reuse_port and is_worker_mode():
+            bind_reuse_port = True
+            print("Nova: worker mode detected — enabling SO_REUSEPORT")
+
         if ssl_certfile != "" or ssl_keyfile != "":
             if ssl_certfile == "" or ssl_keyfile == "":
                 raise Error(
@@ -983,7 +996,7 @@ struct Nova(Movable):
                 port,
                 ssl_certfile,
                 ssl_keyfile,
-                reuse_port,
+                bind_reuse_port,
                 ssl_handshake_timeout_ms,
                 ssl_io_timeout_ms,
                 ssl_concurrent,
@@ -995,7 +1008,7 @@ struct Nova(Movable):
             # flare's thread-safe HttpServer.drain() on SIGTERM/SIGINT.
             serve_graceful(
                 SharedNovaHandler(shared.copy()),
-                host, port, reuse_port, graceful_shutdown_ms,
+                host, port, bind_reuse_port, graceful_shutdown_ms,
             )
         else:
             if shared[].router.raw.has_offload() and (
@@ -1006,7 +1019,7 @@ struct Nova(Movable):
                     " plain-HTTP serve path; serving them inline."
                 )
             _serve(
-                SharedNovaHandler(shared.copy()), host, port, reuse_port,
+                SharedNovaHandler(shared.copy()), host, port, bind_reuse_port,
                 self.offload_threads, self.offload_capacity,
             )
 

@@ -125,6 +125,11 @@ struct Runner:
         # every entry to grow an argument parser.
         os_mod.environ["NOVA_HOST"] = PythonObject(self.host)
         os_mod.environ["NOVA_PORT"] = PythonObject(String(self.port))
+        # The workers share one port, so each of them has to bind it
+        # with SO_REUSEPORT. They cannot be told to — they are ordinary
+        # `./app` runs whose argv says nothing about being a worker —
+        # so leave them this mark and let Nova.run pick it up.
+        os_mod.environ["NOVA_WORKER"] = PythonObject("1")
 
         for i in range(self.workers):
             var cmd = Python.list()

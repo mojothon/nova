@@ -31,11 +31,20 @@ Flare lists as a future work item).
 For connection-level isolation against *slow* handlers, pair
 ``run_blocking`` with Nova's multi-worker mode::
 
-    nova run --workers N
+    nova serve --workers N
 
 each worker is its own process with its own reactor (SO_REUSEPORT
 distributes connections at the kernel), so a slow handler in one
 worker never stalls requests served by the others.
+
+The workers are ordinary runs of your app, so ``Nova.run`` decides the
+socket option for them: a process carrying the worker mark binds with
+``SO_REUSEPORT`` even though nothing in its own code asked for it. An
+app that spawns its own children sets the mark with
+:func:`nova.worker.spawn_workers`, which puts ``--worker`` on their
+command line; ``NOVA_WORKER=1`` means the same thing for children whose
+argv says nothing. Pass ``reuse_port=True`` explicitly if you bind the
+port yourself and still want the port shared.
 
 Thread-safety notes
 -------------------
