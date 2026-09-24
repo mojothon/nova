@@ -12,6 +12,33 @@
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-09-24 — 任务队列：可靠路径可按 broker 选（V2-17 的剩下半边）
+
+3.1 给队列加了一条并行的可靠路径（`enqueue_reliable` / `reserve` / `ack`），但「默认那条路仍然会丢」没有变
+—— 换掉 `consume` 的默认语义是行为变更，本版本也不做。**3.2 做的是把「会不会丢」变成建 broker 时的一个
+选择**：`TaskBroker(reliable=True)` 让 `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 这些
+**同名方法**整条改走 reserve → ack，调用方一行不改；不传就与 3.1 逐字一致。新代码应当传它（配
+`ReliableQueueWorker`），老代码看不到任何差别 —— 本次没有 Breaking Changes 小结块。
+
+### Added
+
+- **`TaskBroker` 的可靠开关（V2-17 的剩下半边）**：`TaskBroker(reliable=True)`，或
+  `TaskBroker.connect(host, port, reliable=True)`；`is_reliable()` 可读回。开启后：
+  - `enqueue` = `enqueue_reliable`（正文入库，就绪列表只有 id）
+  - `consume` = `reserve`（取走但**不删除**；未 ack 的会被 `reclaim_expired` 回收重投）
+  - `retry_or_dlq` = `fail_reliable`（同一套 DLQ 与记账规则）
+  - `pending` = `pending_reliable`（数就绪列表，不含已取走的）
+  - `flush` 连带清掉可靠那套键
+- `consume` 新增 `visibility_timeout_sec: Int = 30` 参数（只在可靠模式下生效，默认值与 `reserve` 一致）。
+
+### Tests
+
+- 新增 `tests/test_broker_reliable_switch.mojo`（`run_tests.sh` §112，25 条断言，自带一次性 redis）。
+  最关键的是那条**反向钉子**：默认 broker 消费后 `pending()` 归零且 `inflight()` 仍为 0 —— 即默认没有被
+  悄悄翻掉；其余钉住委派生效（未 ack 的任务超时后以**同一个 id** 回来、`retry_or_dlq` 进共享 DLQ、
+  `flush` 清两套键、两条路径的键空间互相看不见）。两条变异各自精准转红：去掉 `consume` 的委派 →
+  `consume returns the task`；把默认改成 `True` → `default broker reports not-reliable`。
+
 ## [3.1.0] - 2026-09-23 — 跨进程扇出的三块拼图补齐（事件总线 / SSE 重放 / WS 房间）+ 可靠任务队列
 
 3.0（四条安全默认值翻转）之后的第一个 MINOR，装的是「多 worker 下跨进程那半边」的收口：事件总线有了能出
