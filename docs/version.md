@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**3.1.0**（2026-09-23）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**3.2.0**（2026-09-24）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **3.2.0** | 2026-09-24 | MINOR：任务队列的可靠路径可按 broker 选 —— `TaskBroker(reliable=True)` 让 `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` **同名**改走 reserve → ack，调用方一行不改、任务不再因 worker 中途被杀而永久消失；默认仍是 `False`（把默认翻成可靠是 V2-17 剩下的行为变更，留给下一个 MAJOR）；不含任何 Breaking |
 | **3.1.0** | 2026-09-23 | MINOR：跨进程扇出的三块拼图补齐——事件总线的 Redis 后端（`nova.events.RedisBus`）、SSE 重放缓冲的跨 worker 镜像（`SseJournalFanOut`）、**WS 房间第一次能跨 worker 扇出**（`nova.ws.WsRoomBus`，依赖上游 flare 0.3 新增的 `WsHubHandler.on_tick`），外加任务队列的可靠 reserve → ack 路径（`TaskBroker.enqueue_reliable` 等，V2-17 的加法半边）；依赖窗口 `flare >=0.3.0,<0.4`；不含任何 Breaking |
 | **3.0.0** | 2026-09-23 | **MAJOR**——V2-15：四条安全默认值翻转（会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的 `nbf`），四条退出开关留在原地（`secure=False` / `csp=""` / `constant_time = False` / `verify_nbf=False`）；迁移见 docs/migration-guide.md |
 | **2.1.0** | 2026-09-23 | MINOR：V2-10 的判据从「推断」改成「声明」（路由可声明 `python_free=True`），V2-03 的文档半边（`req.scope` 成为第一选择）；不含任何 Breaking |
