@@ -278,9 +278,9 @@ def _tls_trampoline[
     work(handler_addr, tls_addr, peer, take_gil)
     var tls_ptr = _ptr_from_addr[TlsStream](tls_addr)
     tls_ptr.unsafe_deinit_pointee()
-    tls_ptr.free()
+    tls_ptr.unsafe_free()
     ctx.unsafe_deinit_pointee()
-    ctx.free()
+    ctx.unsafe_free()
     return arg
 
 
@@ -322,7 +322,7 @@ def _spawn_detached[
     _ = external_call[
         "pthread_attr_destroy", c_int, Pointer[UInt8, MutUntrackedOrigin]
     ](attr)
-    attr.free()
+    attr.unsafe_free()
     if rc != c_int(0):
         raise Error("pthread_create failed rc=" + String(Int(rc)))
 
