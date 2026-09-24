@@ -13,9 +13,18 @@
 #     pixi run bash scripts/bench_tls_lane.sh
 #     CONNS=400 pixi run bash scripts/bench_tls_lane.sh
 #
+# WORKERS=N runs N server processes on the same port and measures their
+# sum — the process-model half of V2-18. The children carry NOVA_WORKER
+# because that is what makes N copies share one socket (Nova.run turns
+# SO_REUSEPORT on for them); before 4.2.0 only an app that passed
+# reuse_port itself could do this at all.
+#
+#     WORKERS=4 pixi run bash scripts/bench_tls_lane.sh
+#
 set -uo pipefail
 
 THREADS="${THREADS:-4}"
+WORKERS="${WORKERS:-1}"
 CONNS="${CONNS:-100}"
 DURATION="${DURATION:-10s}"
 PORT="${PORT:-18451}"
@@ -61,14 +70,22 @@ teardown() { pkill -f -- "$BIN" >/dev/null 2>&1 || true; sleep 0.5; }
 trap teardown EXIT
 
 echo ""
-echo "  threads=$THREADS conns=$CONNS duration=$DURATION port=$PORT"
+echo "  threads=$THREADS workers=$WORKERS conns=$CONNS duration=$DURATION port=$PORT"
 echo ""
-printf '| %-8s | %14s | %12s |\n' "lane" "req/s" "p99"
-printf '| %-8s | %14s | %12s |\n' "--------" "--------------" "------------"
+printf '| %-8s | %7s | %14s | %12s |\n' "lane" "workers" "req/s" "p99"
+printf '| %-8s | %7s | %14s | %12s |\n' "--------" "-------" "--------------" "------------"
 
 for mode in serial python raw; do
-    BENCH_MODE="$mode" "$BIN" >"${OUT}/${mode}.server.log" 2>&1 &
-    pid=$!
+    : >"${OUT}/${mode}.server.log"
+    pids=()
+    for _ in $(seq 1 "$WORKERS"); do
+        # The mark is only needed when someone else owns the port, but
+        # it is harmless alone and keeps one code path for every lane.
+        NOVA_WORKER=1 BENCH_MODE="$mode" "$BIN" \
+            >>"${OUT}/${mode}.server.log" 2>&1 &
+        pids+=($!)
+    done
+    pid=${pids[0]}
     ok=0
     for _ in $(seq 1 60); do
         if curl -sf -k -o /dev/null "https://127.0.0.1:${PORT}/hit"; then
@@ -78,17 +95,22 @@ for mode in serial python raw; do
         sleep 0.2
     done
     if [ "$ok" != "1" ]; then
-        echo "| $mode | (server never ready — see ${OUT}/${mode}.server.log) | |"
-        kill "$pid" 2>/dev/null
+        echo "| $mode | $WORKERS | (never ready — see ${OUT}/${mode}.server.log) | |"
+        for p in "${pids[@]}"; do
+            kill "$p" 2>/dev/null
+            wait "$p" 2>/dev/null
+        done
         continue
     fi
     wrk -t"$THREADS" -c"$CONNS" -d"$DURATION" --latency \
         "https://127.0.0.1:${PORT}/hit" >"${OUT}/${mode}.wrk.txt" 2>&1
-    printf '| %-8s | %14s | %12s |\n' "$mode" \
+    printf '| %-8s | %7s | %14s | %12s |\n' "$mode" "$WORKERS" \
         "$(rps_from "${OUT}/${mode}.wrk.txt")" \
         "$(p99_from "${OUT}/${mode}.wrk.txt")"
-    kill "$pid" 2>/dev/null
-    wait "$pid" 2>/dev/null
+    for p in "${pids[@]}"; do
+        kill "$p" 2>/dev/null
+        wait "$p" 2>/dev/null
+    done
 done
 
 echo ""

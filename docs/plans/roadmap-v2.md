@@ -316,10 +316,11 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 ### V2-18 TLS 服务器是单线程串行 accept
 
-🟩 **3.3.0（2026-09-24）已在 raw lane 上解决；2026-09-24 补上 python lane（4.1.0）** —— `serve_tls(..., concurrent=True)`：accept 与握手留在循环里，已建立的连接交给线程。普通路由过去不能用（见下），现在要显式再加 `ssl_concurrent_python=True`：accept 循环在派发前 `PyEval_SaveThread()` 放手 GIL，每个连接线程 `PyGILState_Ensure` 取用。
+🟩 **3.3.0（2026-09-24）已在 raw lane 上解决；2026-09-24 补上 python lane（4.1.0）；进程模型那一半 4.1.2（2026-09-25）接上** —— `serve_tls(..., concurrent=True)`：accept 与握手留在循环里，已建立的连接交给线程。普通路由过去不能用（见下），现在要显式再加 `ssl_concurrent_python=True`：accept 循环在派发前 `PyEval_SaveThread()` 放手 GIL，每个连接线程 `PyGILState_Ensure` 取用。
 
 - **现状**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True`：accept → 等首字节 → 握手 → 处理 → 下一个。**一个连接在被处理的期间，其他连接不会被 accept。** 已经装了握手前的 `poll` 等待，所以「完成 TCP 握手后一个字节都不发」的客户端不再拖住整条循环（实测 9.8s → 4.7s），但并发 accept 没做。
 - **为什么并发 accept 没做**：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以不能靠「开几个线程一起 accept」解决，得走进程模型 —— 那和「`--workers` 的 TLS 形态」是同一件事。
+- **进程模型那一半（2026-09-25，4.1.2）**：上面那句「得走进程模型」到这时才真的通。`nova serve --workers N` 拉 N 个**普通** `./app` 子进程，共享端口需要 `SO_REUSEPORT`，而这个开关过去只能由 app 自己传给 `Nova.run` —— `src/main.mojo` 一直是自己传的，于是**只有这个 demo 能扩**：任何第三方 app 的第二个 worker 直接 `AddressInUse`（这个缺口存在了很久而没人发现，正是因为 demo 替所有人把这个参数传了）。4.1.2 起由 `Nova.run` 问 `is_worker_mode()` 替每个 app 决定（`--worker` 走 argv，`NOVA_WORKER=1` 走 env —— `nova serve` 给子进程留的是后者），HTTPS 路径同样生效。实测见 [docs/benchmarks.md](../benchmarks.md)「4.1.2：多进程 × 并发派发」：4 workers 下串行 2.11×、python lane 1.41×（**绝对值被当时 17 的机器负载污染，只能看形状**）。钉子落在 `run_tests.sh` §114：带标记的两个进程都会回答同一个端口（按应答 PID 计数），不带标记的第二个进程连 bind 都做不到 —— 那条对照是必须的，否则一个自己开了 reuse port 的 app 就能让前一条通过，而这正是这个洞藏了这么久的方式。
 - **后果**：31k / 117k 那两个吞吐数字**只覆盖明文**。TLS 下的并发上限**已于 2026-09-23 测出**（`bash deploy/bench-repro/run_repro_tls.sh`，同一台机器、同一份 harness app 明文/TLS 对照）：单连接时 TLS 20,516 QPS vs 明文 20,855（几乎无差），但随并发**单调下跌**——10 → 12,492、50 → 4,707、100 → 3,011、400 → **1,018**（明文的 1/32）。4 workers 抬到 2,893，扩展比（2.7×）与明文（2.65×）相同，说明 SO_REUSEPORT 照常分发，救不回来的是每进程内部那条串行循环。曲线与方法学限制见 [docs/benchmarks.md](../benchmarks.md)「TLS（HTTPS）并发上限 —— V2-18 实测」。
 - **完成判据**：TLS 下并发客户端不互相阻塞；或者明确写出 TLS 的并发上限，并测出对应的数字。**两半都已达**，但前一半只在 raw lane 上：
   - 后一半：2026-09-23，上限 400 并发 1,018 QPS（反向缩放）。

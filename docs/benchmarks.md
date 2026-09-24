@@ -299,3 +299,24 @@ python3 tests/bench.py --baseline               # 记录当前基线
 3. **离 raw lane 还差 5.2×**，这个差就是「普通路由会进 Python」的价格 —— 线程取到了 GIL，处理仍要串行在它上面。所以这个开关该读成「把串行 accept 换成并发派发」，不是「把普通路由变成 raw」。
 
 方法学与局限（同前）：客户端（wrk 4.1.0）与服务端同机，**绝对值不是服务器上限**，只用于同条件下的相对比较；两组都是 10s、keep-alive、自签 RSA-2048 全握手，采集时无 Socket errors 与非 2xx（复现时请照 `bench_tls_lane.sh` 末尾的提示自己核一遍）。同日按同一脚本复跑一次（100 并发）：9,710 / 27,642 / 130,345 —— 与上表的差在 ±10% 内，是同机采集的波动量级，**三条结论不变**。另：`raw` 那行的 p99 高于 `python`，是因为它跑在 5 倍吞吐上、排队性质不同，**不要读成「raw 更慢」**。
+
+### 4.1.2：多进程 × 并发派发（2026-09-25）
+
+上一节的三行都是**一个进程**。进程模型那一半（V2-18 里「得走多进程」的那条路）此前只在理论上是通的：`nova serve --workers N` 拉起的 N 个子进程共享同一个端口需要 `SO_REUSEPORT`，而这个开关只能由 app 自己传 —— `src/main.mojo` 一直是自己传的，**所以 demo 能扩、别人家的 app 第二个进程直接 `AddressInUse`**。4.1.2 起由 `Nova.run` 替每个 app 判断（`is_worker_mode()`），于是「多进程能扩几分」才变成一个可以量的问题。同一支 wrk、同一张证书、同一台机器、同一份 harness（`WORKERS=N pixi run bash scripts/bench_tls_lane.sh`，100 并发 / `-t4 -d10s` / keep-alive）：
+
+| lane | workers | QPS | p99 | 相对 1 worker |
+| :--- | ---: | ---: | ---: | ---: |
+| 串行（普通路由） | 1 | 3,612 | 2.30ms | — |
+| 串行（普通路由） | 2 | 5,069 | 1.63ms | 1.40× |
+| 串行（普通路由） | 4 | 7,636 | 324us | **2.11×** |
+| `ssl_concurrent_python=True` | 1 | 18,104 | 507us | — |
+| `ssl_concurrent_python=True` | 2 | 18,183 | 433us | 1.00× |
+| `ssl_concurrent_python=True` | 4 | 25,589 | 104us | **1.41×** |
+| `ssl_concurrent=True`（raw） | 1 | 101,857 | 11.92ms | — |
+| `ssl_concurrent=True`（raw） | 2 | 102,601 | 11.03ms | 1.01× |
+| `ssl_concurrent=True`（raw） | 4 | 86,045 | 14.09ms | 0.84× |
+
+1. **多进程确实能扩，但远不是线性的** —— 串行 2.11×、python lane 1.41×（4 workers）。两个固有损耗：连接线程仍要过 GIL（python lane），以及 8 核机器上服务端与 wrk 客户端本身就在抢核。
+2. **python lane 1→2 workers 几乎没涨**（18.1k → 18.2k）值得单独看：一个进程足够吃满当时可用的核，第二个进程上来是分 CPU 而不是加 CPU。核数增加才看得见收益。
+3. **raw lane 加进程反而降**（101k → 86k）：单进程已经把这条 lane 跑满，多进程只是互相争抢。raw lane 不需要进程模型。
+4. ⚠️ **这批绝对值不可引用**：采集时同机 load average 冲到 17.45（8 核），除服务端与 wrk 外还有常驻负载。同样的 python lane 单行在较低负载的日子测得 27,066（见上一节），本次单 worker 只有 18,104 —— **差的就是噪声**。上表的用途是**相对形状**（同一轮内横向比 workers），不是服务器上限；干净的绝对 TLS 基线仍待空闲机器重采（V2-18「测量留下的两个待办」第 ① 条，尚未结算）。

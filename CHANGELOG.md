@@ -12,6 +12,28 @@
 
 ## [Unreleased]
 
+## [4.1.2] - 2026-09-25 — 多进程 worker 自己共享端口（V2-18 的进程模型那一半真正可用）
+
+### Added
+
+- **`Nova.run` 替每个 app 决定要不要开 `SO_REUSEPORT`**：带 worker 标记的进程在 bind 前自己打开，HTTPS 路径同样生效 —— 此前只有自己传 `reuse_port=True` 的 app 能多进程跑。标记有两种写法：`--worker`（`spawn_workers` 写在子进程命令行上）与 `NOVA_WORKER=1`（`nova serve --workers N` 留给子进程的 env 标记 —— 那些子进程是普通的 `./app`，argv 里看不出自己是 worker）。`is_worker_mode()` 此前没有任何调用点，这次接上。
+- `worker.spawn_workers` 现在也给子进程留 `NOVA_WORKER=1`，两条编排路径同一个判据。
+
+### Fixed
+
+- **多进程这条路此前实际只对自带 demo 可用**：`src/main.mojo` 一直是自己传 `reuse_port=True` 的，于是 `nova serve --workers 4` 拉它自己的 demo 一切正常，而任何第三方 app 的第 2 个 worker 直接 `AddressInUse` 退出 —— 这个缺口因此藏了很久。钉子落在 `tests/run_tests.sh` **§114**：带标记的两个进程都会回答同一个端口（`/who` 应答 PID，是**数出来**的而不是推断的），不带标记的第二个进程连 bind 都做不到（这是对照，缺了它一个自己开了 reuse port 的 app 就能让前一条通过）；去掉 `app.mojo` 里那个 `or is_worker_mode()`，§114 立刻转红。
+
+### Bench
+
+- `scripts/bench_tls_lane.sh` 多了 `WORKERS=N`（多进程 × 三条派发车道）。100 并发 `-t4 -d10s`：串行 1→4 workers **3,612 → 7,636 QPS（2.11×）**，python lane **18,104 → 25,589（1.41×）**，raw lane 反而降（101,857 → 86,045，单进程已把这条车道跑满）。
+  - ⚠️ **这批绝对值不可引用**：采集时同机 load average 冲到 **17.45**（8 核），同样的 python lane 单进程在机器空闲的日子测得 27,066（见 benchmarks 4.1.0 节）—— 差的就是噪声。本次数字只作**同轮内的形状比较**；干净的绝对 TLS 基线仍待空闲机器重采（V2-18「测量留下的两个待办」第 ① 条，未结算）。
+
+### Docs
+
+- `docs/benchmarks.md` 新增「4.1.2：多进程 × 并发派发」（含表格与上面那条污染说明）。
+- `src/nova/concurrent.mojo` 里多进程用法的命令一直是错的（写的是 `nova run --workers N`，实际是 `nova serve`） —— 顺手更正，并补上 `SO_REUSEPORT` 由谁决定、谁需要自己传。
+- roadmap V2-18 标注进程模型那一半已接线，并记下它为什么能藏这么久。
+
 ## [4.1.1] - 2026-09-24 — 修 4.1.0 的包在干净环境起不来（JIT 找不到 Python 符号）
 
 ### Fixed
