@@ -49,6 +49,8 @@ pixi run test-<module>                                # 走 runner,编译产物�
 bash tests/run_tests.sh --only test_<module>.mojo     # 同上,显式指定文件
 ```
 
+⚠️ **别绕开 `pixi run` 直接调 `bash tests/run_tests.sh`** —— pixi 会注入 `MODULAR_HOME`（`$PWD/.pixi/envs/default/share/max`），mojo 靠它定位 `std`。没有它，编译器对**任何**文件都报 `unable to locate module 'std'`（连带 `print` 也成了 unknown declaration），于是每个需要真编译的段落都红 —— **而这个红与被测代码没有任何关系**。它阴险的地方在于：命中编译缓存的段落仍然照绿（`nova_fresh` 会跳过它们），所以「全量看着是绿的、单独拎一段出来却红了」通常就是这个原因，而不是代码回归（2026-09-28 误判过一次：同一个 mojo 二进制、同一份 `std.mojoc` 做过 md5 对照才看出差别只在这一支环境变量）。非要绕开 pixi 就把 `MODULAR_HOME` 一并带上。
+
 常用入口已注册为 pixi task（`pixi run test-router`、`pixi run test-orm`、`pixi run test-mcp` 等，见 `pixi.toml` 的 `[tasks]`）。
 
 `pixi run test` 会先并行预编译全部用例、再按序执行，产物落在 `.cache/nova-tests/`：第二轮不再付编译钱，改了哪个测试就只重建哪个（改 `src/` 则全部重建）。排查单个失败用例时用 `pixi run test --only <file>.mojo` 而不是全量，详见 [docs/testing.md](docs/testing.md) 的「运行测试」。
