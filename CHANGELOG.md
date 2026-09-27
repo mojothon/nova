@@ -725,7 +725,7 @@
   stride 散布输出）。哈希格式不变（`$nova-bcrypt$<rounds>$<salt_hex>$<hash_hex>`）。
   为什么不是 FFI libbcrypt：系统没有这个库，而 mojo-bcrypt 只产出预编译 `.so`、不在 nova 分发包内 ⇒
   FFI 只在开发机有效，发布环境仍会回退 Python，`bcrypt` 依赖去不掉。
-  **legacy `$2a$/$2b$/$2y$ 仍走 Python `bcrypt`**：那是另一套 KDF，重实现有与库里已存哈希不一致的风险；
+  **legacy `$2a$/$2b$/$2y$` 仍走 Python `bcrypt`**：那是另一套 KDF，重实现有与库里已存哈希不一致的风险；
   该分支照旧经 `require_python_module()` 闸门，缺了给安装提示。
   `verify_password()` 对空密码现在返回 `False`（此前会把 KDF 的拒绝抛给调用方）——校验是谓词，不该抛。
   钉子见 `tests/test_bcrypt_pbkdf.mojo`（106 段）。
