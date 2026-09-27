@@ -53,7 +53,10 @@ build:
   # 4.1.3(hb0f4dca_0)2026-09-28 首发:上行 stall 回 408(依赖窗口收紧到
   # flare >=0.3.1,<0.4;nova 侧显式写 read_body_timeout_ms=30_000)+ CLI
   # 横幅/--help 的版本号改为读 nova.version(此前手打的是 v0.3.0)。
-  number: 0
+  # number 1(hb0f4dca_1):同一版本同日重发 —— 首发那版把 flare 约束写漏了
+  # (pixi.toml 改了、recipe 的这段没改),干净环境因此装到 flare 0.3.0。
+  # prefix.dev 同版本同 number 不可覆盖,故抬 number 而不是覆盖。
+  number: 1
   script:
     - mkdir -p ${PREFIX}/lib/mojo
     # nova.mojoc 惰性引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
@@ -97,7 +100,13 @@ requirements:
     # 所以上游不是 Breaking,这里也不算)。写 <0.3 的包会解析到 0.2.x,
     # 而 0.2.x 里 `WsHubConfig` 根本没有那个字段 ⇒ 装出来的 nova 一碰房间
     # 总线就编译不过。
-    - flare >= 0.3.0,<0.4
+    # 4.1.3 收紧到 >= 0.3.1:上行 stall 要答复(`read_body_timeout_ms` 在那个
+    # 版本才真正接到「等请求体」这一段,且计时器到期才写得出 408)。只写
+    # `>= 0.3.0` 的环境会解析到 0.3.0,那儿 nova 的 `read_body_timeout_ms`
+    # 存在但没人读 —— 等的是 120 s 的空闲计时器,<｜hy_place▁holder▁no▁813｜> 4.1.3 承诺的行为
+    # 全部缺席。⚠️ 教训:改依赖必须两处都改 —— pixi.toml 只管开发树,
+    # recipe 的这段才决定装出来的 nova 拉到谁。第一次改就漏了这里。
+    - flare >= 0.3.1,<0.4
     # 注:jinja2 / bcrypt 于 2026-09-20 从 run 依赖降为 run_constraints —— 见
     # 下方同名小节与 V2-12。它们是「用到才 import」的可选能力,缺失时由
     # nova.core.optional_deps 的闸门给出安装提示,不再是认不出原因的 500。
