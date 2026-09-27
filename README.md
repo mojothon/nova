@@ -148,8 +148,13 @@ Latency      3.83ms   (97.30% < 84.71ms)
 需要 [Mojo 1.0.0 final](https://www.modular.com/mojo) 与 [pixi](https://pixi.sh)：
 
 ```bash
-# 从 Prefix mojo-force 频道安装 nova（自动拉取 mojo / max / flare / json 等依赖）
-pixi add nova -c https://prefix.dev/mojo-force
+# 先把 mojo-force 频道加进项目（`pixi add -c` 在新版 pixi 已被移除）
+pixi workspace channel add https://prefix.dev/mojo-force
+
+# 安装 nova；同时把 mojo 锁到 1.0.x —— 发布的 nova 预编译产物是 Mojo 1.0.0 编的，
+# 解析器被装上 1.1.0 会直接拒绝加载：'precompiled file ... is older than
+# compiler version 1.1.0'。这条约束不写，装完就是编译不过。
+pixi add nova "mojo>=1.0.0,<1.1"
 
 # 验证安装
 pixi run mojo run -e "from nova import Nova; print('Nova OK')"
@@ -180,19 +185,23 @@ def main() raises:
 ### 3. 启动服务器
 
 ```bash
-pixi run mojo run -I src main.mojo
+pixi run mojo run main.mojo
 ```
 
 ```text
-[NovaMain] INFO: Starting Nova server on http://127.0.0.1:8080
+Nova Framework is running!
+Listening on http://0.0.0.0:8080
+Powered by Nova Team.
 ```
 
-访问 `http://localhost:8080/hello` 即可看到响应。更完整的入门教程见 [docs/getting-started.md](docs/getting-started.md) 与 [docs/tutorial.md](docs/tutorial.md)。
+访问 `http://127.0.0.1:8080/hello` 得到 `Hello, Nova!`，`/health` 得到 `{"status": "ok"}`。以上命令与这段输出都在干净环境实测过（发布包 + `pixi run`，无额外链接参数）。更完整的入门教程见 [docs/getting-started.md](docs/getting-started.md) 与 [docs/tutorial.md](docs/tutorial.md)。
+
+⚠️ **不要写成 `mojo run -I src main.mojo`** —— 那是 nova **源码树内部**的写法，在你的项目里 `src/` 并不存在；而在 nova 仓库根目录对自己的 `.mojo` 加 `-I src`，会让 Mojo 编译器直接段错误（`Segmentation fault` 可稳定复现）。要从源码树跑仓库自带的 demo，见 [docs/getting-started.md](docs/getting-started.md)。
 
 ### 4. 多 Worker 扩展
 
 ```bash
-pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（SO_REUSEPORT 内核分发）
+pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUSEPORT 内核分发）
 ```
 
 运行时模式、监控与优雅停机细节见 [docs/worker.md](docs/worker.md)。

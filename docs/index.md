@@ -65,7 +65,7 @@ def main() raises:
 运行：
 
 ```bash
-pixi run mojo run -I src main.mojo
+pixi run mojo run main.mojo
 ```
 
 ## 我应该从哪开始

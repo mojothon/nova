@@ -108,4 +108,4 @@ print(fb.chat(req).content)
 
 ## 测试
 
-`tests/test_llm_provider.mojo`（OpenAI 路径与 token 统计）、`tests/test_llm_anthropic.mojo`（消息映射）、`tests/test_llm_openai_e2e.mojo`（端到端）、`tests/test_llm_extra.mojo`（成本/回退/结构化）、`tests/test_llm_structured.mojo`（schema 输出），配套 `tests/llm_mock_server.py`。
+`tests/test_llm_provider.mojo`（OpenAI 路径与 token 统计）、`tests/test_llm_anthropic.mojo`（消息映射）、`tests/test_llm_openai_e2e.mojo`（端到端）、`tests/test_llm_extra.mojo`（成本/回退/结构化）、`tests/test_llm_structured.mojo`（schema 输出），配套的本地 mock 是 `tests/openai_mock_server.py`（OpenAI 兼容路径与端到端）与 `tests/anthropic_mock_server.py`（Anthropic 消息映射）—— 两者都不需要真实凭据或外网访问。

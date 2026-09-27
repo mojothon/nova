@@ -4,7 +4,7 @@ a dependency-free Python client for the HTTP surface nova exposes
 through `nova.agent.http.register_agent_http(app, path_prefix="/agent")`.
 
 The SDK talks JSON over HTTP, so it works against a compiled nova server,
-`pixi run server`, or a remote deployment. No SDK dependency on the Mojo
+`pixi run mojo run main.mojo` in any project with nova installed, or a remote deployment. No SDK dependency on the Mojo
 toolchain.
 
 ## Quick start

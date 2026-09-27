@@ -132,7 +132,7 @@ def main() raises:
 运行（方式 A 开发者模式）：
 
 ```bash
-pixi run mojo run -I src main.mojo
+pixi run mojo run main.mojo
 ```
 
 若为方式 B 独立项目，则改为编译产物运行：`pixi run mojo build -I ${PREFIX}/lib/mojo -o app main.mojo && ./app`。
