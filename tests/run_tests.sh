@@ -169,6 +169,11 @@ nova_build() {                                   # $1=src  $2=out  ${@:3}=额外
             -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" \
             -Xlinker -lpython3.14 \
             -Xlinker -lsqlite3 > "$log" 2>&1; then
+        # 失败一律把编译日志摊到 stderr。段里直接调 nova_build 的那一类
+        # （`if nova_build …; then`，共 5 处）自己不会 cat，之前它们的红只有一行
+        # "[FAIL] xxx build"、看不到任何编译错误 —— 2026-09-28 为此绕了五轮才找到
+        # 真因（缺 MODULAR_HOME）。「红了却不说话」是最贵的一种失败。
+        cat "$log" >&2
         return 1
     fi
     rm -f "$log"
@@ -180,8 +185,7 @@ nova_run() {                                     # $1=src
     local src="$1" out
     out=$(nova_out "$src")
     if ! nova_build "$src" "$out"; then
-        echo "编译失败: $src" >&2
-        cat "$out.buildlog" >&2 2>/dev/null || true
+        echo "编译失败: $src" >&2   # nova_build 已把编译日志摊出,这里别再重复 cat
         return 3
     fi
     LD_LIBRARY_PATH="$PROJECT_ROOT/.pixi/envs/default/lib:${LD_LIBRARY_PATH:-}" \
