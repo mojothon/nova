@@ -12,6 +12,24 @@
 
 ## [Unreleased]
 
+## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号
+
+### Fixed
+
+- **CLI 一直在自报 `v0.3.0`**：`nova --help` 的方框标题和 `nova serve` 的启动横幅里那个版本号是手打的字符串，和 `nova.version` 没有任何关系 —— 于是 4.1.2 的包对着用户自称 0.3.0，落后 11 个 MINOR，而且没人发现，因为从来没有一处把这两个数字放在一起比过。现在两处都读 `nova.version.__version__`（顺势抽出 `version_string()` 与 `help_text()`，横幅文本因此能被测试直接读到），框宽按**字符数**居中计算，将来版本变长也不会把边框撑歪。钉子在 `tests/test_cli_unit.mojo`：横幅必须等于 `"v" + __version__`，且不得出现 `v0.3.0`；把 `version_string()` 改回写死的 `"v0.3.0"`，该段立刻转红。
+- **上行 stall 不再是无声地占着连接**（README 原第 8 条，roadmap V2-09 里「剩下的半条」）：`Content-Length` 承诺的请求体没发完时，此前既不报错也不回 `4xx` —— 连接一直挂到空闲计时器把它收走为止，而 nova 的空闲窗口是 120 s。代价是可攻击的：客户端不必多发一个字节，只要停下来就能占住一整条连接，并且从头到尾拿不到一个状态码。现在这段等待有自己的期限（30 s），到期回 `408 Request Timeout` + `Connection: close`。
+  - **判定刻意是窄的**：请求头没发完、或 keep-alive 上单纯闲着，依旧静默关闭 —— 一个还没被提出的请求，谈不上超时。这部分是刻意不动的，不是没做完。
+  - 实现在 flare（`ConnHandle.on_body_timeout()` 与 reactor 的定时器收割），nova 侧把 `read_body_timeout_ms=30_000` 显式写在 `app.mojo` 与 `graceful.mojo` 的 `ServerConfig` 里：值与 flare 的默认一致，但另外两个超时本来就写在那儿，读这段的人不该只看到一半。`TransportClient.from_app` 多了同名参数，默认取 nova 的生产值。
+  - 钉子两面各一份：nova 侧 `tests/test_wire_protocol.mojo` 的 `case_a_stalled_body_is_answered_408`，连同反面对照 `case_a_kept_promise_is_served_not_refused`（少了它，把超时调小和把上传改坏就分不出来），以及上游 `../flare/tests/test_body_timeout_408.mojo`（7 例）。把 `_impatient_server` 的 `read_body_timeout_ms` 改回默认 30 s，nova 这条立刻转红。
+
+### Changed
+
+- 依赖窗口收紧为 `flare >=0.3.1,<0.4`（上面第二条的修复随 flare 0.3.1 发布）。nova 自身的 API 面无变化，无 Breaking。
+
+### Docs
+
+- README 第 8 条由「得不到明确答复」翻为「等待到期即答复」，并记录判定为什么必须窄；roadmap V2-09 结算它的「剩下的半条」。
+
 ## [4.1.2] - 2026-09-25 — 多进程 worker 自己共享端口（V2-18 的进程模型那一半真正可用）
 
 ### Added

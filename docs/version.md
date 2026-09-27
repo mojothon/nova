@@ -1,10 +1,11 @@
 # 版本记录 (Version History)
 
-当前版本：**4.0.0**（2026-09-24）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**4.1.3**（2026-09-28）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
-| **4.0.0** | 2026-09-24 | **MAJOR**——V2-17 剩下的那一半：任务队列默认可靠。`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，`enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 同名改走 reserve → ack，worker 中途被杀不再丢任务；代价是 handler 必须幂等（at-least-once）、`pending()` 不再因「被取走」归零（在飞的任务看 `inflight()`）、两条路径键空间不共用（升级前先排空）；退回旧行为传 `reliable=False`。同批修掉 `QueueWorker` 在可靠 broker 上不 ack 的坑（任务会被重投或卡在 in-flight）；迁移见 docs/migration-guide.md |
+| **4.1.3** | 2026-09-28 | **PATCH**：上行 stall 有了答复 —— `Content-Length` 承诺的请求体没发完时，等待到期回 `408 Request Timeout` + `Connection: close`（此前只由空闲计时器无声收走，nova 的窗口是 120 s，客户端一个状态码都拿不到）。判定刻意窄：等请求头、keep-alive 停放仍是无声关闭。修在 flare 0.3.1（依赖收紧到 `>=0.3.1,<0.4`），nova 显式写出 `read_body_timeout_ms=30_000`。另修一处：CLI 的启动横幅与 `--help` 一直自称 `v0.3.0`（落后 11 个 MINOR），改为读 `nova.version`。两面各有钉子（`test_wire_protocol` 翻转 + `test_cli_unit` 新增）。不含任何 Breaking |
+| **4.1.2** | 2026-09-25 | PATCH：`Nova.run` 替带 worker 标记的进程自己打开 `SO_REUSEPORT`（原先只有自带 demo 能多进程跑，第三方 app 的第 2 个 worker 直接 `AddressInUse`）；`nova serve --workers N` 的子进程改用 `NOVA_WORKER=1` 标记。bench 同轮对照：串行车道 1→4 workers 3,612 → 7,636 QPS（2.11×），python lane 18,104 → 25,589（1.41×） | **MAJOR**——V2-17 剩下的那一半：任务队列默认可靠。`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，`enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 同名改走 reserve → ack，worker 中途被杀不再丢任务；代价是 handler 必须幂等（at-least-once）、`pending()` 不再因「被取走」归零（在飞的任务看 `inflight()`）、两条路径键空间不共用（升级前先排空）；退回旧行为传 `reliable=False`。同批修掉 `QueueWorker` 在可靠 broker 上不 ack 的坑（任务会被重投或卡在 in-flight）；迁移见 docs/migration-guide.md |
 | **3.3.0** | 2026-09-24 | MINOR：HTTPS 的并发派发（V2-18）—— `ssl_concurrent=True` 让已建立的连接交给线程，慢 peer 不再拖住后面的客户端（raw lane 实测 2,938 → 127,426 QPS；同一探针在串行服务器上要 11.6s，并发下 212ms）；默认关闭，且只放行全 raw 路由的 app（普通路由会进 Python ⇒ 线程里挂死，故显式拒绝）；不含任何 Breaking |
 | **3.2.0** | 2026-09-24 | MINOR：任务队列的可靠路径可按 broker 选 —— `TaskBroker(reliable=True)` 让 `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` **同名**改走 reserve → ack，调用方一行不改、任务不再因 worker 中途被杀而永久消失；默认仍是 `False`（把默认翻成可靠是 V2-17 剩下的行为变更，留给下一个 MAJOR）；不含任何 Breaking |
 | **3.1.0** | 2026-09-23 | MINOR：跨进程扇出的三块拼图补齐——事件总线的 Redis 后端（`nova.events.RedisBus`）、SSE 重放缓冲的跨 worker 镜像（`SseJournalFanOut`）、**WS 房间第一次能跨 worker 扇出**（`nova.ws.WsRoomBus`，依赖上游 flare 0.3 新增的 `WsHubHandler.on_tick`），外加任务队列的可靠 reserve → ack 路径（`TaskBroker.enqueue_reliable` 等，V2-17 的加法半边）；依赖窗口 `flare >=0.3.0,<0.4`；不含任何 Breaking |
