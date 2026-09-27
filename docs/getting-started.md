@@ -135,7 +135,7 @@ def main() raises:
 pixi run mojo run main.mojo
 ```
 
-若为方式 B 独立项目，则改为编译产物运行：`pixi run mojo build -I ${PREFIX}/lib/mojo -o app main.mojo && ./app`。
+若为方式 B 独立项目，则编译成产物运行：`pixi run mojo build -o app main.mojo && ./app`（干净环境实测：`./app` 起来后 `GET /hello` → `Hello, Nova!`、`/health` → `{"status": "ok"}`）。发布的 `nova.mojoc` 已在 mojo 的默认搜索路径里，**不需要**写 `-I`；另外 pixi 环境里并不存在 `$PREFIX` 这个变量（只有 `$CONDA_PREFIX`），原先写的 `-I ${PREFIX}/lib/mojo` 会让 shell 解析成不存在的 `/lib/mojo`。
 
 访问 `http://localhost:8080/hello` 即可看到响应。
 

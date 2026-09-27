@@ -156,8 +156,11 @@ pixi workspace channel add https://prefix.dev/mojo-force
 # compiler version 1.1.0'。这条约束不写，装完就是编译不过。
 pixi add nova "mojo>=1.0.0,<1.1"
 
-# 验证安装
-pixi run mojo run -e "from nova import Nova; print('Nova OK')"
+# 验证安装：mojo 没有 -e / -c 之类的即时执行入口（`mojo run` 只接受文件，
+# 否则只有 repl），所以这一步确认 mojo 与 nova 的预编译包都到位即可 ——
+# 真正端到端的确认是下面第 2、3 节那个跑起来并能应答的 app。
+pixi run mojo --version
+ls "$(pixi run printenv CONDA_PREFIX)/lib/mojo/nova.mojoc"
 ```
 
 ### 2. 编写你的第一个 API
