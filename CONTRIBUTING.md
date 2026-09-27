@@ -9,6 +9,7 @@
 - [测试](#测试)
 - [编码规范](#编码规范)
 - [提交规范 (Conventional Commits)](#提交规范-conventional-commits)
+- [文档](#文档)
 - [分支与 Pull Request](#分支与-pull-request)
 - [发布流程](#发布流程)
 - [安全与行为准则](#安全与行为准则)
@@ -34,7 +35,7 @@ pixi run mojo build -I src src/main.mojo -o nova
 
 ## 测试
 
-全量测试（`tests/run_tests.sh`，95 个 section，含单元 / 集成 / 性能回归）：
+全量测试（`tests/run_tests.sh`，覆盖单元 / 集成 / 性能回归；4.1.3 实测 **129 passed / 0 failed / 0 skipped**）：
 
 ```bash
 pixi run test
@@ -87,6 +88,16 @@ CI 门禁（`.github/workflows/ci.yml`）：
 - `scope`：模块名，如 `core` / `http` / `routing` / `orm` / `security` / `observability` / `mcp` / `llm` / `agent` / `worker` / `cli`
 - 原子提交：一个逻辑变更一个 commit；body 说明动机与影响。
 - 示例：`feat(orm): add AsyncEngine asyncpg-backed async ORM`
+
+## 文档
+
+文档不是实现的注解，它是对读者的**另一份承诺**，而且会过期。约定：
+
+- **写进文档的命令，先在干净环境跑通一次**。这条针对最容易重复发生的一类事故：拿一条新命令去替换被认为坏掉的那条，结果新命令自己也不可执行 —— README 曾写 `mojo run -e "..."`（mojo 1.0.0 没有 `-e` / `-c`，`mojo run` 只接受文件，此外只有 repl），`docs/getting-started.md` 曾写 `-I ${PREFIX}/lib/mojo`（pixi 环境里没有 `$PREFIX`，只有 `$CONDA_PREFIX`，照抄会解析成不存在的 `/lib/mojo`）。**替代命令本身就是新的待验证项**，不因为它写在勘误里就免检。
+- **改文档时引用的性能数字，必须是同一支探针在同一口径下的对照**；不同探针的表格并列在同一页时，必须写明不可互比 —— 同为「1 worker TLS 100 并发」，一处 3,011、另一处 8,767，差在探针 / harness app / 采集日负载。**不解释等于自己制造假数据**。
+- **带数字的声明要标版本**：「129 passed」不带版本，下次涨到 140 时读者看不出它是过期了还是「一直如此」。
+- **roadmap 结算一条，就回头 grep 一次 README 的对应条目**：单向同步虽写在维护约定里，执行仍会漏 —— V2-18 的 `ssl_concurrent_python` 就因此在 README 里零命中半年，读者拿到的是「TLS 并发没救了」这个过期结论。
+- **改完的段落要当场复读一遍**，长中文尤其要：补一处容易连带弄坏相邻内容 —— 补新车道时把「31k / 117k 只覆盖明文」的警告弄丢；以及让旧句「并发 accept 没做」与新写的「现在可以了」在同一段里打架。这两种毛病的共同点是：句子单独看都通顺，只有放在上下文里才现形。
 
 ## 分支与 Pull Request
 
