@@ -104,7 +104,7 @@ CI 门禁（`.github/workflows/ci.yml`）：
 ## 分支与 Pull Request
 
 - 分支命名：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`。
-- 提交 PR 前：本地相关测试通过、lint 0；如涉及用户可见行为变更，同步更新 CHANGELOG.md 与文档。
+- 提交 PR 前：本地相关测试通过、lint 0；如涉及用户可见行为变更，同步更新 CHANGELOG.md 与文档。**纯文档与工具类变更也建议记一条**（4.1.3 条目里就有「README 第 8 条由「得不到明确答复」翻为「等待到期即答复」」那一条）—— 否则读者永远不会知道 README 改过什么；而上面那句的「如涉及用户可见行为变更」写窄了，照字面纯文档可以不记，与实际惯例不一致。2026-09-28 就栽在这句上：那天连推 8 个 commit（含 runner 失败诊断的改进、README 的命令/计数/链接修正、CONTRIBUTING 新增「文档」一节），一次 CHANGELOG 都没碰 —— 全部是「不涉及行为变更」的那一类。
 - PR 模板见 `.github/PULL_REQUEST_TEMPLATE.md`；CI 全绿后合并。
 
 ## 发布流程

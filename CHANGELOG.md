@@ -18,6 +18,16 @@
   - 改写之后，三条各有一条能杀死它的变异：等头部、以及大 body 之后等头部，都在「任何 deadline 到期都回答」下转红；后者还**单独**转红于「忘了把 `body_total` 归位」（`conn_handle.mojo:593` —— 上次改的是 714/1059 两处，都不在这条 path 上，这才有了那个错误结论）。停放那条改为停到 idle 过期为止，现在也转红。
   - nova 侧补 `case_a_parked_keepalive_is_not_answered`（段 100，12 例）：等到 idle 过期，答复必须只有一个 FIN。它在 nova 侧**没有便宜的敏感变异** —— 判定住在 flare 里 —— 所以它是配置组合下的回归哨兵，不是活钉子，这一点如实写明。
 
+- **测试 runner：编译失败不再是「红了却不说话」**：`nova_build` 失败即把编译日志摊到 stderr。此前段里直接调 `nova_build` 的那 5 处（`if nova_build …; then`）不走 `nova_run`、也就吃不到它那条 `cat`，失败时只有一行 `[FAIL] xxx build`，一条具体错误都看不到；`nova_run` 里重复的 `cat` 随之去掉，日志统一由 `nova_build` 负责。起因是排查段 100 变红时为了看见真因（绕开 pixi ⇒ 少了 `MODULAR_HOME` ⇒ `unable to locate module 'std'`，与被测代码无关）白白绕了五轮。
+
+- **文档：清掉几处「照抄就失败」与「自己跟自己打架」**（纯文档，无行为变化）：
+  - README「验证安装」原写 `mojo run -e "..."` —— mojo 1.0.0 的 `mojo run` 只接受一个文件路径（`-e` / `-c` 都不存在），照抄必失败；换成已在干净环境跑过的 `mojo --version` + `ls "$CONDA_PREFIX/lib/mojo/nova.mojoc"`。`docs/getting-started.md` 方式 B 的 `-I ${PREFIX}/lib/mojo` 同理：pixi 环境里没有 `$PREFIX`（只有 `$CONDA_PREFIX`），且这个 `-I` 本来就多余 —— 发布的包已在 mojo 的默认搜索路径里。
+  - 同一份 README 里两处 passed 计数打架（`109 passed`（2026-09-17） vs `129 passed`（4.1.3）），测试文件数写 112 而实际 142 ⇒ 计数改为只在表格里维护一处。`docs/testing.md` 的 pixi 任务数 53 → 61；`docs/support.md` 发布门禁与 `docs/migration-guide.md` 迁移自检清单里写死的 passed 数（92 / 84）改成「以 `pixi run test` 的实际输出为准」—— 会随版本增长的数不该写死。
+  - README 补回 V2-09 的 h2c：当初删掉旧的错误结论之后，正面事实一直没同步回来，读者拿到的始终是那个过期结论。
+  - README 里同为「1 worker TLS 100 并发串行」的两处数字（09-23 探针 3,011 / 09-24 探针 8,767）已写明两张表不可互相比较，只有同一张表内部的对照才有意义。
+  - `CONTRIBUTING.md` 新增「文档」一节五条（写进文档的命令先在干净环境跑通、性能表并列必须写明不可互比、数字标版本且同一文件只写一处、roadmap 结算回头 grep README、改完当场复读），每条附本次的实测证据；「测试」节里无从核实的「95 个 section」换成 4.1.3 实测的 129 passed。
+  - 修一处错别字与三处反引号未闭合（README 第 253 行，以及 `CHANGELOG.md` 与 `docs/plans/v2-release-scope.md` 里 `legacy $2a$/$2b$/$2y$` 那处）—— 反引号缺闭合会让紧跟其后的一整句被渲染成代码。
+
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号
 
 ### Fixed
