@@ -336,6 +336,10 @@ def serve_graceful(
         max_keepalive_requests=1_000_000,
         idle_timeout_ms=120_000,
         write_timeout_ms=120_000,
+        # Body-wait deadline; same reasoning as app.mojo — see the note
+        # there. Kept identical on both serve paths deliberately: a stalled
+        # upload behaves the same whichever entry point started the server.
+        read_body_timeout_ms=30_000,
     )
     var server = HttpServer(listener^, config^)
     var srv = ArcPointer[HttpServer](server^)

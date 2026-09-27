@@ -2311,7 +2311,7 @@ if [ "$RUN_API" -eq 1 ]; then
         if LD_LIBRARY_PATH="$PIXI_LIB:${LD_LIBRARY_PATH:-}" \
             timeout -s KILL 300 /tmp/nova_wire_protocol \
             > /tmp/nova_wire_protocol.log 2>&1; then
-            log_pass "wire protocol (keep-alive / framing / request side + h2c upgrade, 10 cases)"
+            log_pass "wire protocol (keep-alive / framing / request side + h2c upgrade, 11 cases)"
         else
             log_fail "wire protocol"
         fi

@@ -329,6 +329,7 @@ struct TransportClient(Movable):
         keep_alive: Bool = False,
         idle_timeout_ms: Int = NOVA_IDLE_TIMEOUT_MS,
         write_timeout_ms: Int = NOVA_IDLE_TIMEOUT_MS,
+        read_body_timeout_ms: Int = -1,
     ) raises -> TransportClient:
         """Serve ``app`` in a forked child and return a client for it.
 
@@ -338,6 +339,10 @@ struct TransportClient(Movable):
             base_port: First port to try; the first free one wins.
             timeout_ms: Socket budget for every client operation.
             trace: Print redacted wire transcripts.
+            read_body_timeout_ms: Body-wait timer, same convention. ``-1``
+                uses the value nova serves with, which is what tests should
+                default to; pass something short only when a case needs a
+                stalled request answered inside the test's patience.
             keep_alive: Ask the server not to close the connection after each
                 reply (no ``Connection: close`` on the wire). The client's own
                 sockets are per-request either way.
@@ -354,7 +359,9 @@ struct TransportClient(Movable):
         """
         var handler = handler_from_app(app)
         var bound = List[Int]()
-        var srv = _bind_free_port(base_port, idle_timeout_ms, write_timeout_ms, bound)
+        var srv = _bind_free_port(
+            base_port, idle_timeout_ms, write_timeout_ms, read_body_timeout_ms, bound
+        )
         var port = bound[0]
         var pid = fork_server(srv^, handler^, STARTUP_US)
         var client = TransportClient(
@@ -908,6 +915,7 @@ def _bind_free_port(
     base_port: Int,
     idle_timeout_ms: Int,
     write_timeout_ms: Int,
+    read_body_timeout_ms: Int,
     mut bound: List[Int],
 ) raises -> HttpServer:
     """Bind the first free port at or above ``base_port``.
@@ -916,6 +924,7 @@ def _bind_free_port(
         base_port: Where to start looking.
         idle_timeout_ms: Reactor idle timer (< 0 keeps flare defaults).
         write_timeout_ms: Reactor write timer (same convention).
+        read_body_timeout_ms: Reactor body-wait timer (same convention).
         bound: Receives the port that was claimed.
 
     Raises:
@@ -924,7 +933,9 @@ def _bind_free_port(
     for offset in range(DEFAULT_PORT_TRIES):
         var candidate = base_port + offset
         try:
-            var config = _server_config(idle_timeout_ms, write_timeout_ms)
+            var config = _server_config(
+                idle_timeout_ms, write_timeout_ms, read_body_timeout_ms
+            )
             var srv = HttpServer.bind(
                 SocketAddr.localhost(UInt16(candidate)), config^
             )
@@ -941,13 +952,22 @@ def _bind_free_port(
     )
 
 
-def _server_config(idle_timeout_ms: Int, write_timeout_ms: Int) -> ServerConfig:
+def _server_config(
+    idle_timeout_ms: Int, write_timeout_ms: Int, read_body_timeout_ms: Int
+) -> ServerConfig:
     """Reactor timers. Negative means "leave flare's own defaults"."""
-    if idle_timeout_ms < 0 and write_timeout_ms < 0:
+    if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:
         return ServerConfig()
     var idle = idle_timeout_ms if idle_timeout_ms >= 0 else 500
     var write = write_timeout_ms if write_timeout_ms >= 0 else 5_000
-    return ServerConfig(idle_timeout_ms=idle, write_timeout_ms=write)
+    # Same value nova serves with, so tests default to production's body
+    # policy and only differ from it when a case asks to.
+    var body = read_body_timeout_ms if read_body_timeout_ms >= 0 else 30_000
+    return ServerConfig(
+        idle_timeout_ms=idle,
+        write_timeout_ms=write,
+        read_body_timeout_ms=body,
+    )
 
 
 def _wait_ready(host: String, port: Int, timeout_ms: Int) raises:

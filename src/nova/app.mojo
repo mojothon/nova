@@ -1073,6 +1073,16 @@ def _serve(
         max_keepalive_requests=1_000_000,
         idle_timeout_ms=120_000,
         write_timeout_ms=120_000,
+        # How long a peer may owe us body bytes it promised in
+        # Content-Length. Before flare 0.3.1 this wait armed the *idle*
+        # timer instead, so a half-sent upload held the connection for the
+        # whole idle window above and was then dropped with a FIN and no
+        # status at all — one quiet client, one parked slot, nothing on the
+        # wire either way. It now ends in 408 + Connection: close.
+        # Spelled out although it matches flare's default: the other two
+        # timeouts live here, and a reader of this block should see the
+        # whole policy rather than inherit part of it silently.
+        read_body_timeout_ms=30_000,
     )
     var server = HttpServer(listener^, config^)
 

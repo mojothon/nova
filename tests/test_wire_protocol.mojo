@@ -17,10 +17,12 @@ areas with no coverage worth the name:
 
 This file drives a forked server and reads raw bytes off a ``TcpStream``.
 Nothing here is reachable from a handler, and every case below was written
-against observed behaviour rather than against what HTTP says should happen:
-two of them pin facts the codebase does not advertise (chunked request
-bodies are not decoded; a short body is answered with silence, not with a
-4xx), so that a change to either is a decision with a test to update.
+against observed behaviour rather than against what HTTP says should happen.
+Two have since flipped rather than merely been recorded: it used to say that
+chunked request bodies were *not* decoded, and that a short body got silence
+rather than a 4xx. Both were true when written and both stopped being true
+upstream. They are kept as pins aimed at what we now want, so a flare bump
+that takes either away arrives here as a red test instead of as silence.
 
 Each case forks its own server on its own port so a leftover child cannot
 turn a later case red.
@@ -292,10 +294,18 @@ def _server(base_port: Int) raises -> TransportClient:
 
 
 def _impatient_server(base_port: Int) raises -> TransportClient:
-    """A server whose idle timer fires in 400 ms, for the short-body case."""
+    """Short idle *and* short body deadlines, for the stalled-body case.
+
+    Both shortened for the same reason: either wait runs for minutes in
+    production, and a case that wanted to observe it end would mostly be
+    asleep.
+    """
     var app = _app()
     return TransportClient.from_app(
-        app, base_port=base_port, idle_timeout_ms=400
+        app,
+        base_port=base_port,
+        idle_timeout_ms=400,
+        read_body_timeout_ms=400,
     )
 
 
@@ -485,14 +495,23 @@ def case_a_chunked_request_body_is_decoded() raises:
         client.close()
 
 
-def case_a_short_body_is_answered_with_silence() raises:
-    """A body that never finishes gets no reply at all — not a 4xx.
+def case_a_stalled_body_is_answered_408() raises:
+    """A body that never finishes is answered — 408, then the connection closes.
 
-    ``Content-Length`` promises five bytes and three arrive, so the reactor
-    waits for the rest until its idle timer fires. Waited on with a 400 ms
-    timer here; production's is far longer, which is what makes this worth
-    knowing: a client that hangs up mid-body leaves a connection held, not
-    rejected.
+    ``Content-Length`` promises five bytes and three arrive. Until flare
+    0.3.1 nothing came back: the wait armed the *idle* timer, so the client
+    that stopped sending got to hold a connection for nova's whole idle
+    window (120 s) and then learned about it only from a FIN, with no status
+    code either way. A scanner does not need to send much — only to stop.
+
+    The wait now ends in ``408 Request Timeout`` with ``Connection: close``.
+    What keeps it narrow is what it still refuses to answer: a peer stalling
+    inside its header block, or merely parked on keep-alive, gets silence as
+    before — a request it never made cannot have timed out.
+
+    Like the chunked case this behaviour lives in flare, so this is nova's
+    pin on an upstream promise; ``pixi.toml`` holds the version that keeps
+    it.
     """
     var client = _impatient_server(9570)
     try:
@@ -506,9 +525,43 @@ def case_a_short_body_is_answered_with_silence() raises:
             quiet_ms=2000,
         )
         check(
-            len(raw) == 0,
-            "an unfinished body is answered with nothing, not with an error, got: "
-            + _text(raw),
+            _status_of(_head(raw)) == 408,
+            "a stalled upload is answered 408, got: " + _vis_str(_head(raw)),
+        )
+        check(
+            _header_value(_head(raw), "Connection") == "close",
+            "…and the connection is closed rather than left to be reused: "
+            + _vis_str(_head(raw)),
+        )
+    finally:
+        client.close()
+
+
+def case_a_kept_promise_is_served_not_refused() raises:
+    """The deadline must not shorten a body that actually arrives.
+
+    The counterpart every timeout needs: without it, tuning the wait down is
+    indistinguishable from breaking uploads for clients that are merely
+    slow. Same route, same shape, body complete — answered normally.
+    """
+    var client = _impatient_server(9571)
+    try:
+        var port = client.port
+        var raw = _exchange(
+            port,
+            "POST /echo HTTP/1.1\r\nHost: 127.0.0.1:"
+            + String(port)
+            + "\r\nContent-Length: 5\r\n\r\nhello",
+            want_blocks=1,
+            quiet_ms=2000,
+        )
+        check(
+            _status_of(_head(raw)) == 200,
+            "a complete body is served, got: " + _vis_str(_head(raw)),
+        )
+        check(
+            _body_of_first_reply(raw) == "[hello]",
+            "…with the bytes that were sent: " + _body_of_first_reply(raw),
         )
     finally:
         client.close()
@@ -590,8 +643,9 @@ def main() raises:
     case_a_streamed_reply_arrives_as_chunks()
 
     case_a_chunked_request_body_is_decoded()
-    case_a_short_body_is_answered_with_silence()
+    case_a_stalled_body_is_answered_408()
+    case_a_kept_promise_is_served_not_refused()
     case_an_h2c_upgrade_is_answered_101()
     case_bytes_that_are_not_a_request_are_rejected()
 
-    print("[PASS] wire protocol (10 cases)")
+    print("[PASS] wire protocol (11 cases)")
