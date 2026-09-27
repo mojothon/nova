@@ -13,9 +13,34 @@
 from std.collections import List
 from std.python import Python, PythonObject
 
-from nova.cli.commands import parse_and_run, print_help
+from nova.cli.commands import (
+    BOX_INNER,
+    banner_row,
+    help_text,
+    parse_and_run,
+    print_help,
+    version_string,
+)
 from nova.cli.scaffold import create_project
 from nova.testing.check import check
+from nova.version import __version__
+
+
+def _contains(hay: String, needle: String) -> Bool:
+    """True when *hay* contains *needle* (Mojo has no ``in`` for String)."""
+    var body = hay.as_bytes()
+    var want = needle.as_bytes()
+    if len(want) == 0 or len(body) < len(want):
+        return False
+    for start in range(len(body) - len(want) + 1):
+        var hit = True
+        for i in range(len(want)):
+            if body[start + i] != want[i]:
+                hit = False
+                break
+        if hit:
+            return True
+    return False
 
 
 def _help_args(flag: String) raises -> List[String]:
@@ -122,3 +147,30 @@ def main() raises:
     )
 
     print("PASS: cli scaffold roundtrip (create_project in temp dir)")
+
+    # 4. Every surface must report the version the package actually has.
+    #    The banner used to spell out v0.3.0 while the package shipped
+    #    4.1.2: eleven MINORs behind, and nothing compared the two. The
+    #    only way that cannot come back is for the banner to have no
+    #    number of its own, so these pin it to nova.version and to the
+    #    box width it is rendered in.
+    check(
+        _contains(help_text(), version_string()),
+        "the help banner must report the version this package has ("
+        + version_string() + ")",
+    )
+    check(
+        version_string() == "v" + __version__,
+        "the reported version must come from nova.version, not be written out",
+    )
+    # Characters, not bytes: the borders are multi-byte UTF-8.
+    check(
+        len(banner_row("Nova Framework CLI " + version_string()).codepoints())
+        == BOX_INNER + 2,
+        "the banner row keeps the box width whatever the version reads",
+    )
+    check(
+        not _contains(help_text(), "v0.3.0"),
+        "the help banner must not advertise a version nova no longer ships",
+    )
+    print("PASS: cli banner reports the real version")
