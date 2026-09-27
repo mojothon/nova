@@ -1,6 +1,6 @@
 # 支持政策与维护承诺 (Support Policy & LTS)
 
-本文档是 Nova 框架对使用者的**书面支持承诺**，与 [README 版本段](../README.md)、[发布策略](release.md)、[SECURITY.md](../SECURITY.md) 一脉相承。商业团队在做技术选型时，可据此评估框架的长期可维护性。
+本文档是 Nova 框架对使用者的**书面支持承诺**，与 [README 版本段](https://github.com/mojothon/nova/blob/main/README.md)、[发布策略](release.md)、[SECURITY.md](https://github.com/mojothon/nova/blob/main/SECURITY.md) 一脉相承。商业团队在做技术选型时，可据此评估框架的长期可维护性。
 
 ## 一、版本策略
 
@@ -25,17 +25,17 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 ## 三、安全更新承诺
 
-漏洞处置遵循 [SECURITY.md](../SECURITY.md)（GitHub 私有漏洞报告 + 安全修复发布流程）：
+漏洞处置遵循 [SECURITY.md](https://github.com/mojothon/nova/blob/main/SECURITY.md)（GitHub 私有漏洞报告 + 安全修复发布流程）：
 
 - **响应目标**：安全报告 72 小时内确认并给出处置计划。
 - **严重漏洞**：发布 PATCH 修复，release notes 与 CHANGELOG 同步公告；修复版本上传 prefix.dev `mojo-force` 频道。
-- **供应链**：依赖锁定于 `pixi.lock`，发布构建锁定 `recipe.yaml` 依赖区间；CVE 审计见 [SBOM / 依赖清单](../DEPENDENCIES.md)。
+- **供应链**：依赖锁定于 `pixi.lock`，发布构建锁定 `recipe.yaml` 依赖区间；CVE 审计见 [SBOM / 依赖清单](https://github.com/mojothon/nova/blob/main/DEPENDENCIES.md)。
 
 ## 四、发布节奏
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过，全部为 CI 强制。
+- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过。**但这四项里只有前三项是 CI 强制**：`.github/workflows/ci.yml` 实际跑的是「编译门禁 / 零弃用警告 / 热路径 / 弃用台账」四个 job，加核心测试与教程冒烟 —— **没有 mkdocs 这一步**，它是发布前的本地校验。这个差距的代价已经付过一次：`mkdocs.yml` 里曾写一个顶层 `site_favicon`（MkDocs 没有这个配置项，正确位置是 `theme.favicon`），由于没人跑 `--strict`，favicon 静默失效了很久 —— 而它在严格模式下是会让构建**直接失败**的（2026-09-28 首次跑 `--strict` 才发现并修掉）。
 
 ## 五、维护治理
 
@@ -83,4 +83,4 @@ nova 定位为**基础框架**——第三方开发者在其上构建各类应�
 
 ## 相关文档
 
-- [版本记录](version.md) | [发布策略与流程](release.md) | [迁移指南](migration-guide.md) | [安全政策](../SECURITY.md)
+- [版本记录](version.md) | [发布策略与流程](release.md) | [迁移指南](migration-guide.md) | [安全政策](https://github.com/mojothon/nova/blob/main/SECURITY.md)

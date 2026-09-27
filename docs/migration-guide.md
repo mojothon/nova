@@ -2,7 +2,7 @@
 
 本指南汇总 Nova 0.x 阶段(0.1.x–1.0.0)的全部破坏性变更与机械性升级步骤,面向在 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更;自 1.0.0(2026-09-07)起不兼容变更只在 MAJOR 递增时引入,公共 API 冻结范围以 `nova` 包顶层导出面为准,0.x 阶段全部变更已在此封存。
 
-完整变更明细见 [CHANGELOG.md](../CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](../README.md)。
+完整变更明细见 [CHANGELOG.md](https://github.com/mojothon/nova/blob/main/CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](https://github.com/mojothon/nova/blob/main/README.md)。
 
 ## 一、版本与兼容性承诺
 
@@ -429,4 +429,4 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 - [安装与起步(方式 B 独立应用)](getting-started.md)
 - [发布流程](release.md)
 - [版本记录](version.md)
-- [完整变更明细](../CHANGELOG.md)
+- [完整变更明细](https://github.com/mojothon/nova/blob/main/CHANGELOG.md)

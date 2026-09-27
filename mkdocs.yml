@@ -1,7 +1,6 @@
 site_name: Nova
 site_author: mojothon
 site_description: a web framework using mojo language.
-site_favicon: favicon.ico
 
 repo_url: https://github.com/mojothon/nova
 edit_uri: edit/main/docs
@@ -10,6 +9,7 @@ copyright: Copyright &copy; <a target=_blanks href="https://github.com/mojothon/
 theme:
   name: shadocs
   logo: '/images/logo.png'
+  favicon: favicon.ico
   icon:
     repo: fontawesome/brands/github
   features:

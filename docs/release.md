@@ -1,6 +1,6 @@
 # 发布策略与流程 (Release Policy & Process)
 
-Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。本页是发布决策与执行的标准流程（即 RELEASING 文档），与 [版本与兼容性承诺](../README.md) 一脉相承。1.0.0（2026-09-07）发布后进入稳定期：0.x 阶段结束，语义化承诺激活（见下）。
+Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。本页是发布决策与执行的标准流程（即 RELEASING 文档），与 [版本与兼容性承诺](https://github.com/mojothon/nova/blob/main/README.md) 一脉相承。1.0.0（2026-09-07）发布后进入稳定期：0.x 阶段结束，语义化承诺激活（见下）。
 
 ## 版本决策规则
 
@@ -19,7 +19,7 @@ Nova 自 **0.4.0** 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-
 满足任一条件即可启动发布流程：
 
 - `[Unreleased]` 段累积了多个功能级变更（建议累积 1 个 MINOR 里程碑或 2+ 个独立 feature 后发布）。
-- 存在需要公开的安全修复（PATCH，发布同时按 [SECURITY.md](../SECURITY.md) 公告）。
+- 存在需要公开的安全修复（PATCH，发布同时按 [SECURITY.md](https://github.com/mojothon/nova/blob/main/SECURITY.md) 公告）。
 - 社区有明确需求的稳定化节点（例如公共 API 承诺、生态接入）。
 
 发布前必须通过发布就绪检查清单（见下）。
@@ -108,7 +108,7 @@ Docs：
 
 Fixed：
 
-- 分发包运行依赖缺口（bcrypt/jinja2），详见 [CHANGELOG 0.13.1 段](../CHANGELOG.md)。
+- 分发包运行依赖缺口（bcrypt/jinja2），详见 [CHANGELOG 0.13.1 段](https://github.com/mojothon/nova/blob/main/CHANGELOG.md)。
 
 Docs：
 

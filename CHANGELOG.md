@@ -28,6 +28,11 @@
   - `CONTRIBUTING.md` 新增「文档」一节五条（写进文档的命令先在干净环境跑通、性能表并列必须写明不可互比、数字标版本且同一文件只写一处、roadmap 结算回头 grep README、改完当场复读），每条附本次的实测证据；「测试」节里无从核实的「95 个 section」换成 4.1.3 实测的 129 passed。
   - 修一处错别字与三处反引号未闭合（README 第 253 行，以及 `CHANGELOG.md` 与 `docs/plans/v2-release-scope.md` 里 `legacy $2a$/$2b$/$2y$` 那处）—— 反引号缺闭合会让紧跟其后的一整句被渲染成代码。
 
+- **文档站点：`mkdocs build --strict` 此前是**直接失败**的**（此前从未被人跑过，所以没人知道）：
+  - `mkdocs.yml` 里写的顶层 `site_favicon` 不是 MkDocs 的配置项（正确位置是 `theme.favicon`）⇒ favicon 一直没生效，而严格模式下这条 warning 会让构建 abort。之所以藏得住，是因为 CI 里根本没跑 mkdocs（`.github/workflows/ci.yml` 只有编译 / 零弃用警告 / 热路径 / 弃用台账四个 job，加核心测试与教程冒烟）。
+  - `docs/support.md`、`docs/release.md`、`docs/version.md`、`docs/migration-guide.md` 里指向仓库根文档（`README.md` / `CHANGELOG.md` / `SECURITY.md` / `DEPENDENCIES.md`）的 13 条相对链接改成 `https://github.com/mojothon/nova/blob/main/...`。这类链接最阴：那份文件**确实存在**，所以按「目标在不在」的常规链接扫描查不出问题；但它们不在 `docs/` 里，站点生成之后就是死链 —— **检查的视角必须是「站点读者够不够得到」，不是「文件在不在」**。没有改成「复制一份进 `docs/`」，那会立刻种下同一份东西存两处的过期种子。
+  - `docs/support.md`「发布门禁」那条写实：`mkdocs build` **不是** CI 强制项，是发布前的本地校验。上面那个 favicon 正是这个差距已经付过的代价。
+
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号
 
 ### Fixed

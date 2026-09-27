@@ -31,4 +31,4 @@
 | 0.2.x | - | ORM、GraphQL、WebSocket、原生序列化 |
 | 0.1.x | - | 核心路由树、洋葱中间件、SQLite 集成 |
 
-版本策略与兼容性承诺见 [README 版本段](../README.md)；完整变更明细见 [CHANGELOG.md](../CHANGELOG.md)。
+版本策略与兼容性承诺见 [README 版本段](https://github.com/mojothon/nova/blob/main/README.md)；完整变更明细见 [CHANGELOG.md](https://github.com/mojothon/nova/blob/main/CHANGELOG.md)。
