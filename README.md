@@ -212,7 +212,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 
 | 项目 | 状态 | 怎么复现 |
 | --- | --- | --- |
-| 全量测试 | 117 passed / 0 failed / 0 skipped | `pixi run test` |
+| 全量测试 | 129 passed / 0 failed / 0 skipped（4.1.3） | `pixi run test` |
 | 零弃用警告 | src + tests 全库 0 警告 | `bash scripts/zero_warning_gate.sh` |
 | 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive，**带完整中间件链**，0.11.1 基线） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
 | 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发，同上方法学） | 同上（另有一套**裸热路径**基线 92,690 / 339,097，方法学不同，不可与上两行直接比较） |
@@ -239,7 +239,7 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
 1. **请求路径上的 Python 是「按需」而不是「必然」**：`NovaRequest` 构造时那两次 `Python.dict()` 已经去掉（`req.di` / `req.di_overrides` 延迟物化，真的装了 DI 才建），中间件读配置的那一半也改成配置随 handler 携带（`nova.middlewares.configs`，实测两条中间件链 `14.5k → 41k` QPS）。现在**是否碰 Python 取决于用了哪些能力**：DI / session / i18n / Jinja2 模板 / ORM / metrics 埋点，挂上任何一个就回到受 GIL 约束的那一侧（DI 本就是给 sqlite3 连接这类 Python 对象住的，i18n 目录仍是进程级 `sys` 状态）。还有一个已经拆掉的默认来源：`run()` 过去会自己托管 `/docs` + `/openapi.json`，而那两条是普通路由 —— 于是「默认路径」凭应用没写过的代码回到了受 GIL 一侧；09-22 起这两条必须显式开启（`app.enable_openapi_docs()`，见 ✅ [V2-04](docs/plans/roadmap-v2.md)），挂了才算回到这里。所以「默认路径仍受 GIL 约束」这句话只对挂了这些能力的应用成立；要拿满性能仍走 raw 路由（见 [docs/slow-endpoints.md](docs/slow-endpoints.md)）——它是唯一「Nova 能证明纯 Mojo」的通道，因此既能跑在卸载 worker 上，也能让 HTTP/3 反应器跳过 `PyGILState_Ensure`（见 [docs/http3.md](docs/http3.md)）。 🟧 [V2-10](docs/plans/roadmap-v2.md)。
 2. **多 worker 不共享内存状态**：SO_REUSEPORT 只是内核分发。会话 / 响应缓存要跨 worker 一致必须挂 Redis 后端（已支持）；限流计数**不是**跨进程的——每 worker 一个计数单元（见第 9 条）；**WS 房间、指标计数器仍是每进程一份**（**进程内事件总线**2026-09-23 起有了 Redis Pub/Sub 后端 `nova.events.RedisBus`，与原有的 UDP 组播版 `CrossProcessBus` 同签名选一种即可；**SSE 重放缓冲**同一天起可以跨 worker 补齐：各 worker 仍各写各的 journal 文件，记录经总线互相同步，`SseJournalFanOut.replay_after` 先补齐再重放），清单与几条出路见 [docs/worker.md](docs/worker.md) 的「跨进程状态边界」。
 3. **任务队列没有 ack：worker 中途死掉，任务就永久消失**：`TaskBroker.consume` 是 `BRPOP`（`src/nova/tasks/broker.mojo`）—— 消息弹出即离开队列，没有处理列表、没有可见性超时、也没有回收路径，handler 还没跑完 `pending()` 已经是 0。于是 worker 崩溃 / 被 SIGKILL / handler 抛错时这条任务**永久消失**：队列、DLQ 和之后的每次 `consume` 都坚持它从不存在`（`max_attempts` 也就无从谈起 —— 重试的前提是消息还在）。对照断言在 `tests/test_known_gaps.mojo`。 🟧 [V2-17](docs/plans/roadmap-v2.md) —— **已判延后**：修它要么换掉 `consume` 的语义（弹出后不删、改由 ack 删），要么新增一条并行的可靠 API；前者属行为变更、不在 2.0（随下一个 MAJOR），**后者已于 2026-09-23 落地**（纯加法）：`TaskBroker.enqueue_reliable` / `reserve` / `ack` / `reclaim_expired` / `fail_reliable` + `ReliableQueueWorker`（可见性超时 + 超时自动回收），键是独立的 `<queue>:r*`，DLQ 与默认路径共用，现有 DLQ 工具照旧可用；`tests/test_reliable_queue.mojo` 41 条断言，含本条判据那条——「reserved 后不 ack，超时后同一个 id 能被重新投递」。用法与两条诚实限制（at-least-once、崩溃残留的是 id 不是任务）见 [docs/redis.md](docs/redis.md)「可靠队列」。**本条因此保留** —— 默认那条路（`consume`）仍然会丢，对照断言也没删：要不丢的语义，显式走可靠 API。
-4. **TLS 服务器是单线程串行 accept**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True` —— accept → 等首字节 → 握手 → 处理 → 下一个，**一个连接在被处理的期间，其他连接不会被 accept**。已经装了握手前的 `poll` 等待（完成 TCP 握手后一个字节都不发的客户端不再拖住整条循环，实测 9.8s → 4.7s），但并发 accept 没做：Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python。所以 31k / 117k 那两个数字**只覆盖明文** —— TLS 下的并发能力**已于 2026-09-23 实测**（同一台机器、同一份 harness app 对照跑）：
+4. **TLS 服务器是单线程串行 accept**：`serve_tls`（`src/nova/http/tls_server.mojo`）是一个 `while True` —— accept → 等首字节 → 握手 → 处理 → 下一个，**一个连接在被处理的期间，其他连接不会被 accept**。已经装了握手前的 `poll` 等待（完成 TCP 握手后一个字节都不发的客户端不再拖住整条循环，实测 9.8s → 4.7s），并发 accept 一度被认为做不了（Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩，而 handler 仍可能碰 Python）—— 这个死结已在 2026-09-24 被绕开，见下。上面 31k / 117k 那两个吞吐数字**只覆盖明文**；TLS 的并发能力照 **2026-09-23 的口径**实测如下（同一台机器、同一份 harness app 对照跑）：
 
   | 并发连接 | 明文（1 worker） | TLS（1 worker） |
   | ---: | ---: | ---: |
@@ -249,7 +249,23 @@ pixi run mojo run -I src main.mojo --workers 4   # master 监督 4 个 worker（
   | 100 | 48,484 | 3,011 |
   | 400 | 31,864 | 1,018 |
 
-单连接时两者几乎一样（握手与加解密在长连接上摊薄后接近免费），但 TLS **随并发单调下跌**：400 并发只剩 1,018 QPS，是明文的 1/32；4 workers 能把 TLS 抬到 2,893（扩展比与明文相同，SO_REUSEPORT 照常分发），绝对吞吐仍被那条串行循环卡住。曲线、采集脚本与方法学限制见 [docs/benchmarks.md](docs/benchmarks.md)「TLS（HTTPS）并发上限 —— V2-18 实测」——**绝对值受采集时同机其他负载影响，只用于相对比较，干净的绝对基线待重采**。 🟧 [V2-18](docs/plans/roadmap-v2.md) —— **已判延后**：并发 accept 不能靠「开几个线程一起 accept」解决（Python interop 从 Mojo pthread 调用在 Python 3.14 下会崩），得走进程模型，与「`--workers` 的 TLS 形态」是同一件事，不在 2.0。
+单连接时两者几乎一样（握手与加解密在长连接上摊薄后接近免费），但 TLS **随并发单调下跌**：400 并发只剩 1,018 QPS，是明文的 1/32；4 workers 能把 TLS 抬到 2,893（扩展比与明文相同，SO_REUSEPORT 照常分发），绝对吞吐仍被那条串行循环卡住。曲线、采集脚本与方法学限制见 [docs/benchmarks.md](docs/benchmarks.md)「TLS（HTTPS）并发上限 —— V2-18 实测」——**绝对值受采集时同机其他负载影响，只用于相对比较，干净的绝对基线待重采**。
+
+**但这条已经不再是没有出路**：2026-09-24 起 TLS 同样能分车道（`Nova.run(ssl_concurrent=...)`）。同一支 wrk、同一张证书、同一台机器、`GET /hit` 返回同样的 body，只有派发方式不同：
+
+| 派发方式 | 适用 app | 100 并发 QPS | p99 |
+| --- | --- | --- | --- |
+| 串行（老行为，仍在） | 一切 | 8,767 | 264 us |
+| `ssl_concurrent_python=True` | 普通路由 | **27,066** | 89 us |
+| `ssl_concurrent=True` | 全 raw 路由 + 无中间件 / hook / 静态挂载 / 异常处理器 | 141,559 | 6.40 ms |
+
+⚠️ **这两张表不能互相比较**：上面那张是 09-23 的探针（`deploy/bench-repro/run_repro_tls.sh`），下面这张是 09-24 的另一支（`scripts/bench_tls_lane.mojo`，wrk `-t4 -d10s`、keep-alive），harness app、路由形状与采集日的机器负载都不同 —— 所以同样的「1 worker TLS 100 并发串行」，一处是 3,011、另一处是 8,767。**只有同一张表内部的对照才有意义**：前者看 TLS 相对明文怎么垮，后者看同一支探针换派发方式值多少。
+
+- **`ssl_concurrent=True`（raw lane）**：accept 与握手留在循环里，已建立的连接交给线程。
+- **`ssl_concurrent_python=True`（python lane）**：accept 循环在派发前 `PyEval_SaveThread()` 放手 GIL，每个连接线程 `PyGILState_Ensure` 取用，于是普通路由也能离开那条串行循环。它治的是**形状**，不是绝对高度——串行那一行随并发**反向缩放**（100 → 400 并发时 -28%），python lane 基本持平（-9%）。代价两条，都由调用方承担且 Nova 无法代查：处理在真正进入 Python 的地方串行在 GIL 上；handler 是所有连接线程共用的同一个对象，按请求改写的状态需自己加锁。
+- **多进程在 TLS 上同样成立**（2026-09-25 起 `--workers` 对每个 app 自动开 `SO_REUSEPORT`，HTTPS 路径一样生效）：4 workers 下 python lane 1.41×；raw lane 是 0.84×，那不是变慢——单进程时它已经吃满了核。
+
+不想承担上述代价的，把 TLS 终止放在前面（nginx / Envoy / CDN）、Nova 跑明文，依然是推荐做法。版本归属、踩过的方法学限制与完整表格见 [docs/benchmarks.md](docs/benchmarks.md) 的「TLS（HTTPS）并发上限」与「4.1.0：普通路由也能离开串行循环」两节（多进程那一半在「4.1.2：多进程 × 并发派发」）。 ✅ [V2-18](docs/plans/roadmap-v2.md) —— **两半均已结算**（raw lane 3.3.0 / python lane 4.1.0 / 进程模型 4.1.2）；「干净的绝对 TLS 基线待重采」是**测量**待办，不再是实现缺口。
 5. **回退旧错误形状只能给「一个」形状**：2.0 起（🟩 [V2-01](docs/plans/roadmap-v2.md)）框架自己的错误默认就是 RFC 9457 `application/problem+json`，`app.use_legacy_error_bodies()` 可以退回 `{"status": N, "detail": ...}`——但 1.x 从来没有单一形状（recovery 给 `{"error":...}`、路由不匹配给空 body、校验给 `{"detail":[...]}`），所以回退做到的只是「一个统一旧形状」，要某条路径逐字节复刻还得自己挂 `add_exception_handler`（见 [docs/exception-handling.md](docs/exception-handling.md)）。
 6. **`Accept-Language` 的宽容回退不是 RFC 4647**：`nova.http.negotiation` 提供标准过滤原语（`best_language_match`），但 `nova.i18n` 中间件刻意保留了更宽的回退（`zh-CN` 能落到 `zh`），因为已有应用依赖它；严格过滤会让这类请求掉回默认 locale。偏离的具体口径（`*` 不当通配符、`q=0` 仍然接受、只截一次到主语言子标签）连同「两个函数**应当**不一致」的三组对照断言都钉在 `tests/test_i18n_fallback.mojo`，行为表见 [docs/i18n.md](docs/i18n.md) 的「回退策略」。 ⬜ [V2-05](docs/plans/roadmap-v2.md)——偏离是设计，不是待办。
 7. **LLM Provider 之外的出站调用未统一到重试策略**：MCP 的 RPC 已于 09-20 接上 `Timeout` / `RetryPolicy` / `ClientConfig`（`McpClient(..., retry=...)`；RPC 是 POST，而 `RetryPolicy` 默认只重试幂等方法 —— 要重试得显式开 `retry_non_idempotent`），`use_pool=True` 的连接池原样保留。仍各走各的是 OTLP 导出与 MCP OAuth 的 token 请求：它们在 Python 侧用 `urllib` 发，不参与这套策略（理由见 🟩 [V2-21](docs/plans/roadmap-v2.md)）。
