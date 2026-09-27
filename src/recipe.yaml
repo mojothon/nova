@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "4.1.2"
+  version: "4.1.3"
 
 package:
   name: "nova"
-  version: 4.1.2
+  version: 4.1.3
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
@@ -50,6 +50,9 @@ build:
   # 处理只进 _cookie_header,导致 session/i18n/CSRF 中间件 req.header("Cookie")
   # 恒空,服务端会话永远加载不到;修复:request.mojo 将 Cookie 同时写入 self.headers)。
   # 注:Mojo 1.0.0 (ed45d567) 的 assert/debug_assert 编译为空操作,测试须用 nova.testing.check。
+  # 4.1.3(hb0f4dca_0)2026-09-28 首发:上行 stall 回 408(依赖窗口收紧到
+  # flare >=0.3.1,<0.4;nova 侧显式写 read_body_timeout_ms=30_000)+ CLI
+  # 横幅/--help 的版本号改为读 nova.version(此前手打的是 v0.3.0)。
   number: 0
   script:
     - mkdir -p ${PREFIX}/lib/mojo
