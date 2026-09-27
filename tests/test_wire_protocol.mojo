@@ -31,6 +31,7 @@ turn a later case red.
 from std.collections import List
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
+from std.python import Python
 
 from flare.tcp import TcpStream
 
@@ -269,6 +270,18 @@ def _second_request_after_the_first(port: Int, request: String) raises -> List[U
         if _drain(s, raw) == 0:
             break
     return raw^
+
+
+def _nap_ms(ms: Int) raises:
+    """Wall-clock pause, deliberately not one of the reactor's own clocks.
+
+    Used only to let a deadline expire. Nothing here is timing-sensitive
+    below tens of milliseconds, and using Python's sleep keeps this away
+    from whichever timers the case is trying to outlast.
+    """
+    _ = Python.evaluate("lambda s: __import__('time').sleep(s)")(
+        Float64(ms) / 1000.0
+    )
 
 
 def _req(port: Int, method: String, target: String, headers: String = "") raises -> String:
@@ -567,6 +580,56 @@ def case_a_kept_promise_is_served_not_refused() raises:
         client.close()
 
 
+def case_a_parked_keepalive_is_not_answered() raises:
+    """A client that merely sits there is reaped in silence, not answered.
+
+    nova's own idle window is 120 s, and every keep-alive client in the
+    world parks inside it. This peer promised nothing — answering would
+    mean inventing a request in order to refuse it, and it would land on
+    most real traffic rather than on scanners.
+
+    Parked deliberately **past** the idle deadline. A probe that never lets
+    a timer fire cannot tell "chose to stay quiet" from "never had occasion
+    to speak"; the same case upstream survived two mutants unchanged while
+    it was written that way. Once a deadline fires this server closes
+    without a word, and that quiet FIN is what this asserts.
+
+    This is nova's own guard rather than a duplicated faith in flare: the
+    line that keeps most clients safe is the one that says nothing.
+    """
+    var app = _app()
+    var client = TransportClient.from_app(
+        app,
+        base_port=9572,
+        idle_timeout_ms=400,
+        read_body_timeout_ms=400,
+        keep_alive=True,
+    )
+    try:
+        var port = client.port
+        var s = TcpStream.connect("127.0.0.1", UInt16(port))
+        s.set_recv_timeout(1200)
+        var raw = List[UInt8]()
+        s.write_all(Span[UInt8, _](_bytes(_req(port, "GET", "/"))))
+        while _blocks(raw) < 1:
+            if _drain(s, raw) == 0:
+                break
+        check(
+            _status_of(_head(raw)) == 200,
+            "the setup request should be served: " + _vis_str(_head(raw)),
+        )
+        # Nothing further is written. The idle deadline expires on its own.
+        _nap_ms(1200)
+        var after = List[UInt8]()
+        _ = _drain(s, after)
+        check(
+            len(after) == 0,
+            "parking on keep-alive earned an answer: " + _text(after),
+        )
+    finally:
+        client.close()
+
+
 def case_an_h2c_upgrade_is_answered_101() raises:
     """`Upgrade: h2c` is accepted on the plaintext port — both doors work.
 
@@ -645,7 +708,8 @@ def main() raises:
     case_a_chunked_request_body_is_decoded()
     case_a_stalled_body_is_answered_408()
     case_a_kept_promise_is_served_not_refused()
+    case_a_parked_keepalive_is_not_answered()
     case_an_h2c_upgrade_is_answered_101()
     case_bytes_that_are_not_a_request_are_rejected()
 
-    print("[PASS] wire protocol (11 cases)")
+    print("[PASS] wire protocol (12 cases)")
