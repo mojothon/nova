@@ -419,7 +419,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 - [ ] 全库无 `from flare.http import`(应已改为 `from nova.http import`;SSE 为 `from nova.http.sse import`)
 - [ ] 无 `Nova.mcp(` 调用(应改为 `mcp_mount(app, path, server^)`);observability 底层函数改从子模块导入
 - [ ] 上传/流式接口按需检查 `max_body_size`(默认 10 MiB,超限 413;大请求 `set_max_body_size(-1)`)
-- [ ] `pixi run test` 全量通过(84 passed / 0 failed)
+- [ ] `pixi run test` 全量通过(确认收尾打印 `ALL TESTS PASSED` 且 failed 为 0 —— **不要对某个写死的 passed 数字**,基线会随版本增长:这里曾长期写着 84,实际早已是 129)
 - [ ] `scripts/zero_warning_gate.sh` 通过(0 弃用警告)
 - [ ] 独立应用按 `getting-started.md` 方式 B 在干净环境 `pixi add nova` + 编译通过
 - [ ] `VERSION` 与 `pixi.toml` 版本一致

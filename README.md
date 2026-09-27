@@ -211,7 +211,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 
 ## 🧪 测试与质量保障 (Testing & Quality)
 
-- **全量测试**：`pixi run test` 整跑通过 —— **109 passed / 0 failed / 0 skipped**（2026-09-17），覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 112 个 Mojo 测试文件。
+- **全量测试**：`pixi run test` 整跑通过 —— 覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 **142** 个 Mojo 测试文件（2026-09-28 清点）。⚠️ 通过的计数**只在下面那张表里维护一处**：同一份 README 里写两份迟早一份过期 —— 这里曾是 `109 passed`（2026-09-17），与表里的 `129 passed`（4.1.3）并存了很久都无人察觉。
 - **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（flare/json 走独立发布的 pixi 依赖）；当前 src + tests 全库 0 警告。
 - **CI**：`.github/workflows/ci.yml` 含构建、零警告门禁、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
 - **转义与 JSON 生成类模块**必须经 `from json import loads` 真实解析断言（禁止纯子串匹配），否则发现不了根未闭合/错层/转义缺失；详见 [CONTRIBUTING.md](CONTRIBUTING.md)。

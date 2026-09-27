@@ -194,7 +194,7 @@ def assert_true(cond: Bool, msg: String = "") raises:
 
 ```bash
 pixi run mojo run -I src tests/test_testclient.mojo      # 裸 JIT,最贴近"我自己跑一个文件"
-pixi run test-sse                                        # pixi 任务(key_tasks 里有 53 个,都走 runner)
+pixi run test-sse                                        # pixi 任务(test-* 共 61 个,都走 runner;2026-09-28 清点)
 bash tests/run_tests.sh --only test_testclient.mojo      # 与上一个等价,直接指定文件名
 ```
 
