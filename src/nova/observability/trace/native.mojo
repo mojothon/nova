@@ -148,6 +148,18 @@ def _tls_key_at(slot: Int) raises -> Int:
     zero, so the slot can be both the home and the value.
     """
     _ = _arena()
+    return _tls_key_unchecked(slot)
+
+
+def _tls_key_unchecked(slot: Int) raises -> Int:
+    """As :func:`_tls_key_at`, for a caller that has already mapped.
+
+    "Unchecked" means the home is *known to exist*, not that anything
+    goes: reaching one of these without :func:`_arena` faults. They are
+    module-private for exactly that reason — the public operations each
+    pay for the mapping once at their own entry and hand the address
+    down from there.
+    """
     var k = _slot_load(slot)
     if k != 0:
         return k
@@ -182,14 +194,33 @@ def _tls_set(v: Int) raises:
     _ = external_call["pthread_setspecific", c_int](c_int(_tls_key()), UInt64(v))
 
 
+def _tls_get_unchecked() raises -> Int:
+    return Int(
+        external_call["pthread_getspecific", UInt64](
+            c_int(_tls_key_unchecked(_SLOT_KEY))
+        )
+    )
+
+
+def _tls_set_unchecked(v: Int) raises:
+    _ = external_call["pthread_setspecific", c_int](
+        c_int(_tls_key_unchecked(_SLOT_KEY)), UInt64(v)
+    )
+
+
 def _ctx_addr() raises -> Int:
     """This thread's ``SpanContext``, allocated on first use."""
-    var a = _tls_get()
+    _ = _arena()
+    return _ctx_addr_unchecked()
+
+
+def _ctx_addr_unchecked() raises -> Int:
+    var a = _tls_get_unchecked()
     if a == 0:
         var p = unsafe_alloc[SpanContext](1)
         p.unsafe_offset(0).unsafe_write(SpanContext())
         a = Int(p)
-        _tls_set(a)
+        _tls_set_unchecked(a)
     return a
 
 
@@ -279,6 +310,10 @@ def _store_addr() raises -> Int:
     from.
     """
     _ = _arena()
+    return _store_addr_unchecked()
+
+
+def _store_addr_unchecked() raises -> Int:
     var a = _slot_load(_SLOT_STORE)
     if a != 0:
         return a
@@ -296,6 +331,12 @@ def _store_addr() raises -> Int:
 def _store() raises -> Pointer[SpanStore, MutUntrackedOrigin]:
     return Pointer[SpanStore, MutUntrackedOrigin](
         unsafe_from_address=_store_addr()
+    ).unsafe_offset(0)
+
+
+def _store_unchecked() raises -> Pointer[SpanStore, MutUntrackedOrigin]:
+    return Pointer[SpanStore, MutUntrackedOrigin](
+        unsafe_from_address=_store_addr_unchecked()
     ).unsafe_offset(0)
 
 
@@ -522,6 +563,10 @@ def native_random_hex(n_bytes: Int) raises -> String:
     password-salt path, where a shared pool is a change nobody asked for.
     """
     _ = _arena()
+    return _random_hex_unchecked(n_bytes)
+
+
+def _random_hex_unchecked(n_bytes: Int) raises -> String:
     var raw = _rand_bytes(n_bytes)
     var out = String(capacity=n_bytes * 2 + 1)
     for i in range(n_bytes):
@@ -565,3 +610,105 @@ def _rand_bytes(n: Int) raises -> List[UInt8]:
     _slot_store(_SLOT_RAND_AVAIL, avail - n)
     _unlock()
     return out^
+
+
+# ── Composite span operations ───────────────────────────────────────────────
+
+
+def native_start(
+    name: String,
+    attrs: List[String],
+    trace_id: String = String(""),
+    parent_span_id: String = String(""),
+) raises -> String:
+    """Start a span under this thread's current context; return its id.
+
+    One mapping for the whole operation. Split into separate calls —
+    read the context, draw both ids, append, push the new context — each
+    one pays an ``mmap`` to find a home that is already there, 444 ns
+    apiece and five of them per span.
+
+    An empty *trace_id* means "inherit this thread's trace, or open a
+    new one"; an empty *parent_span_id* means "child of whatever is
+    current". Both are what :func:`trace_span_start` wants, and both can
+    be overridden by :func:`_span_start_with_parent`.
+    """
+    _ = _arena()
+    var ctx = Pointer[SpanContext, MutUntrackedOrigin](
+        unsafe_from_address=_ctx_addr_unchecked()
+    ).unsafe_offset(0)
+    var tid = trace_id
+    if tid == "":
+        tid = ctx[].trace_id if ctx[].active else String("")
+    if tid == "":
+        tid = _random_hex_unchecked(16)
+    var parent = parent_span_id
+    # Where the parent sits, so closing this span can hand the context
+    # back to it without searching — carried even when the parent was
+    # named explicitly, which is how a nested span rejoins its chain.
+    var parent_idx = ctx[].idx if ctx[].active else -1
+    if parent == "":
+        parent = ctx[].span_id if ctx[].active else String("")
+    var span_id = _random_hex_unchecked(8)
+    var store = _store_unchecked()
+    store[].records.append(
+        SpanRecord(tid, span_id, parent, name, now_ns(), attrs, parent_idx)
+    )
+    var idx = len(store[].records) - 1
+    ctx[].trace_id = tid
+    ctx[].span_id = span_id
+    ctx[].idx = idx
+    ctx[].active = True
+    return span_id
+
+
+def native_finish(span_id: String, end_ns: Int, status: String) raises -> Bool:
+    """Close *span_id* and hand the context back to its parent.
+
+    ``False`` when no open span carries that id. Otherwise the same
+    contract :func:`trace_span_end` documents: when the span is not this
+    thread's current one — already closed, or closed out of order — the
+    record is closed but the context is left alone.
+    """
+    _ = _arena()
+    var ctx = Pointer[SpanContext, MutUntrackedOrigin](
+        unsafe_from_address=_ctx_addr_unchecked()
+    ).unsafe_offset(0)
+    var store = _store_unchecked()
+    var n = len(store[].records)
+    var is_current = ctx[].active and ctx[].span_id == span_id
+    var close_idx = -1
+    if is_current and ctx[].idx >= 0 and ctx[].idx < n:
+        # Trust the carried index only while it still names this span:
+        # an export may have emptied the store underneath us.
+        if String(store[].records[ctx[].idx].span_id) == span_id:
+            close_idx = ctx[].idx
+    if close_idx == -1:
+        close_idx = _find_unchecked(span_id)
+    if close_idx == -1:
+        return False
+    var parent_id = String(store[].records[close_idx].parent_span_id)
+    var parent_idx = store[].records[close_idx].parent_idx
+    store[].records[close_idx].end_ns = end_ns
+    store[].records[close_idx].status = status
+    if not is_current:
+        return True
+    if parent_id == "":
+        ctx[].trace_id = String("")
+        ctx[].span_id = String("")
+        ctx[].idx = -1
+        ctx[].active = False
+    else:
+        # The trace id is the parent's too: a span never changes traces.
+        ctx[].span_id = parent_id
+        ctx[].idx = parent_idx
+        ctx[].active = True
+    return True
+
+
+def _find_unchecked(span_id: String) raises -> Int:
+    var s = _store_unchecked()
+    for i in range(len(s[].records)):
+        if s[].records[i].span_id == span_id:
+            return i
+    return -1

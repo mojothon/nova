@@ -16,21 +16,8 @@ a Mojo struct in TLS, the ids come from the OS CSPRNG and the clock reads
 
 from std.collections import Dict, List
 
-from nova.observability.trace.native import (
-    native_append,
-    native_at,
-    native_close,
-    native_find,
-    native_len,
-    native_span_id_at,
-)
-from nova.observability.trace.store import _new_hex_id, _now_ns
-from nova.observability.trace.context import (
-    _current_context,
-    _current_context_idx,
-    _set_context,
-    _clear_context,
-)
+from nova.observability.trace.native import native_finish, native_start
+from nova.observability.trace.store import _now_ns
 
 
 def _attrs_to_pairs(attrs: Dict[String, String]) -> List[String]:
@@ -58,20 +45,9 @@ def _span_start_with_parent(
     When *trace_id* is empty a new trace is created.  Returns the new
     16-hex ``span_id`` and makes the span the thread's current context.
     """
-    var tid = trace_id
-    if tid == "":
-        tid = _new_hex_id(16)
-    var span_id = _new_hex_id(8)
-    # Where the parent sits, so closing this span can hand the context
-    # back to it without searching the store.
-    var parent_idx = _current_context_idx()
-    # The record lands at the end, and that index is how trace_span_end
-    # finds it again in constant time.
-    var idx = native_append(
-        tid, span_id, parent_id, name, _attrs_to_pairs(attrs), parent_idx
-    )
-    _set_context(tid, span_id, idx)
-    return span_id
+    # One call, one mapping: ids, append and context push all live in
+    # the same home, and finding it five times cost more than the work.
+    return native_start(name, _attrs_to_pairs(attrs), trace_id, parent_id)
 
 
 def trace_span_start(
@@ -94,13 +70,9 @@ def trace_span_start(
             trace_span_end(sid, "error")
             raise e
     """
-    var ctx = _current_context()
-    var trace_id = String("")
-    var parent_id = String("")
-    if ctx.active:
-        trace_id = ctx.trace_id
-        parent_id = ctx.span_id
-    return _span_start_with_parent(name, trace_id, parent_id, attrs)
+    # The current context is read inside the same mapping: no parent
+    # given means "child of whatever this thread is in".
+    return native_start(name, _attrs_to_pairs(attrs))
 
 
 def trace_span_end(span_id: String, status: String = "ok") raises:
@@ -116,29 +88,6 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     with the process's whole history, and with it the cost of every
     request after the first.
     """
-    var ctx = _current_context()
-    var cur_span = ctx.span_id if ctx.active else String("")
-    var close_idx = -1
-
-    if ctx.active and cur_span == span_id and ctx.idx >= 0:
-        # Trust the carried index only while it still names this span: an
-        # export may have emptied the store underneath us.
-        if ctx.idx < native_len() and native_span_id_at(ctx.idx) == span_id:
-            close_idx = ctx.idx
-    if close_idx == -1:
-        close_idx = native_find(span_id)
-    if close_idx == -1:
-        return
-
-    var rec = native_at(close_idx)
-    var parent_id = rec.parent_span_id
-    var parent_idx = rec.parent_idx
-    native_close(close_idx, _now_ns(), status)
-
-    # Restore the parent as current context (only when we are the current span).
-    if not ctx.active or cur_span != span_id:
-        return
-    if parent_id == "":
-        _clear_context()
-    else:
-        _set_context(ctx.trace_id, parent_id, parent_idx)
+    # Closing, and handing the context back to the parent, happen in the
+    # one mapping this call pays for.
+    _ = native_finish(span_id, _now_ns(), status)
