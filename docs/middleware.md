@@ -72,7 +72,7 @@ app.add_middleware(quiet.install())
 
 - 已是 `problem+json` 的响应原样放行（幂等）；`Retry-After` / `WWW-Authenticate` / `Allow` / `Vary` 保留。
 - 原 body 是 JSON 时搬运 `detail` / `error` / `message`（不二次转义）；`{"detail":[...]}` → `errors` 数组成员。
-- 手册另见 [异常处理](exception-handling.md#rfc-9457-problemjson可选)。
+- 手册另见 [异常处理](exception-handling.md#rfc-9457-problemjson)。
 
 ### 压缩中间件
 
@@ -164,7 +164,7 @@ nova 自带的中间件各有一个 `middleware_config_<name>()` 包装器，一
 6. RateLimitMiddleware（限流）
 7. 自定义业务中间件
 
-### 静态挂载也在链内
+### 静态挂载也在链内 {#static-mount-in-chain}
 
 `app.mount_static()` 不是绕过中间件链的旁路：文件是**洋葱的核心**——在最内层被读取，响应照常一层层穿回外面。于是：
 

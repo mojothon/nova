@@ -31,7 +31,18 @@ extra:
       link: https://github.com/mojothon
       name: mojothon 
 
+validation:
+  # mkdocs 1.6+ 才有。页内锚点失效默认只是 INFO —— 严格模式下也不算失败,
+  # 于是死锚点可以静默存在很久(2026-09-28 在 plans/roadmap-v2.md 里一次性修掉 21 条:
+  # 链接按 GitHub 的规则保留了中文,而 mkdocs 的 slugify 会丢掉 CJK)。
+  # 提到 warning,让 --strict 能拦住它,别再出现第二个静默失效的 favicon。
+  anchors: warn
+
 markdown_extensions:
+  # attr_list:允许给标题显式指定 id(#xxx)。mkdocs 的 slugify 会丢掉 CJK,
+  # 纯中文标题只能拿到 _9 这类自增编号 —— 前面插一个标题就全体漂移,跨文件
+  # 链接随之失效。中文标题请显式挂 id。
+  - attr_list
   - admonition
   - toc:
       toc_depth: 2

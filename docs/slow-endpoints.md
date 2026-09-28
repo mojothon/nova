@@ -10,7 +10,7 @@ Nova 提供三层手段，按代价从低到高：
 | 并发闸门 | `app.get(path, h, max_concurrent=8)` | 超限直接 503，不排队 | 会拒绝请求 |
 | 卸载车道 | `app.raw_get(path, h)` | 慢请求移出事件循环 | 只能用纯 Mojo 子集 |
 
-实测对比见[性能基准 · 慢端点隔离](benchmarks.md#慢端点隔离基准快路径存活率)：单进程下快路径 p99 从 **360.51 ms 降到 5.50 ms**。
+实测对比见[性能基准 · 慢端点隔离](benchmarks.md#slow-lane-baseline)：单进程下快路径 p99 从 **360.51 ms 降到 5.50 ms**。
 
 ## 1. 并发闸门（背压）
 

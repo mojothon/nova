@@ -44,6 +44,30 @@ jobs:
         # equally a failure.
         run: pixi run gate-deprecation
 
+  docs-build:
+    name: Docs build gate (mkdocs --strict)
+    runs-on: ubuntu-latest
+    # 文档站不依赖 pixi / mojo:单独用 venv 装 mkdocs,避免为一个纯文档门禁拉起整套
+    # pixi 环境(也避免碰 pixi.toml / pixi.lock)。mkdocs 与 shadocs 都不在 pixi 依赖里。
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install mkdocs + shadocs
+        # 下限是 1.6 而不是 1.5:mkdocs.yml 里的 validation.anchors 只有 1.6+ 认识,
+        # 1.5 见到不认识的键只会给一条 warning —— 而在 --strict 下那就是失败。
+        # 上限 <2:mkdocs 2.x 可能改配置语义。
+        run: |
+          set -euo pipefail
+          python -m venv .docs-venv
+          .docs-venv/bin/pip install --upgrade pip
+          .docs-venv/bin/pip install "mkdocs>=1.6,<2" "shadocs>=1.0,<2"
+      - name: Build docs (strict)
+        # --strict:任何 warning 都失败。它此前从未在 CI 里跑过,于是 mkdocs.yml 里
+        # 一个无效配置项(site_favicon)让 favicon 静默失效了很久也没人知道。
+        run: .docs-venv/bin/mkdocs build --strict -d /tmp/site
+
   test-core:
     name: Tests (core)
     runs-on: ubuntu-latest

@@ -25,27 +25,27 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 | 编号 | 主题 | 状态 | 完成判据（可见的地方） |
 |------|------|------|------------------------|
-| [V2-01](#v2-01-默认错误形状统一为-rfc-9457) | 默认错误形状统一为 RFC 9457 | ✅ 2026-09-22 落地 | 不挂中间件也满足 `problem+json`，且结果不再由安装顺序决定 |
-| [V2-02](#v2-02-未知方法打已存在路径回-405) | 未知方法打已存在路径回 405 | ✅ 2026-09-22 落地 | 方法不匹配 → `405` + 必带 `Allow`；两种未命中已分家（含 raw 车道、顺序规范化） |
-| [V2-03](#v2-03-reqdi-不再是默认物化的-python-dict) | `req.di` 不再是默认物化的 Python dict | ✅ 2026-09-23 落地 | 延迟物化随 2.0（Breaking）；`req.scope` 成为文档第一选择随 2.1 |
-| [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) | `/docs` 与 `/openapi.json` 改为显式挂载 | ✅ 2026-09-22 落地 | 默认不再出现这两条路由；`enable_openapi_docs()` 才挂，代价（Python-bound）写在明处 |
-| [V2-05](#v2-05-accept-language-的宽容回退) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
-| [V2-06](#v2-06-限流的-rate-与-per-client-桶) | 限流的 `rate` 与 per-client 桶 | ✅ 2026-09-22 落地 | 令牌桶：`rate` = 稳态放行速度，`burst` = 突发容量；per-client 做成显式开关 |
-| [V2-07](#v2-07-内存缓存不过期不淘汰) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
-| [V2-08](#v2-08-wsgi--asgi-网关挂不上路由) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
-| [V2-09](#v2-09-chunked-上行与-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | ✅ 已收口（09-20） | `Upgrade: h2c` 此前记错（已通、已钉）；chunked 同日在上游 flare 修掉 |
-| [V2-10](#v2-10-默认路径零-python) | 默认路径零 Python | ✅ 2026-09-23 落地（设计：纯度靠声明，不靠推断） | 普通路由可声明 `python_free=True`；无中间件/钩子/静态/异常处理器时整应用 False |
-| [V2-11](#v2-11-删除-1x-累积的-deprecated-面) | 删除 1.x 累积的 deprecated 面 | ✅ 2026-09-22 结算（零 pending） | 账本为空；三处记账已由 `pixi run gate-deprecation` 盯住 |
-| [V2-12](#v2-12-传递-python-依赖可选化) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
-| [V2-13](#v2-13-a2a-的-task-存储不再是-python-dict) | A2A 的 task 存储不再是 Python dict | ✅ 2026-09-22 落地 | task 存在 Mojo 结构里（`TaskTable`），`get_task()` 返回 `Task` 副本而非 dict |
-| [V2-14](#v2-14-graphql-resolver-的返回值契约) | graphql resolver 的返回值契约 | ✅ 2026-09-22 落地 | resolver 返回 JSON 文档的字符串（Python 对象仍可用），`data` 直接进 Value |
-| [V2-15](#v2-15-安全默认值的翻转) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | ✅ 2026-09-23 落地 | 四条默认翻转，退出开关留在原地；三条缺口钉子已删，事实搬进各自模块的测试 |
-| [V2-16](#v2-16-挂载的静态目录拿不到-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
-| [V2-17](#v2-17-任务队列没有-ack) | 任务队列没有 ack | ✅ **4.0.0（2026-09-24）结算**：默认路径已换成 reserve→ack | 默认 `consume` 走 reserve→ack；未 ack 的任务可回收，崩溃不丢；`reliable=False` 退回旧的弹出即删 |
-| [V2-18](#v2-18-tls-服务器是单线程串行-accept) | TLS 服务器是单线程串行 accept | 🟩 **3.3.0 已在 raw lane 上解决；4.1.0 起 python lane 也可**（普通路由需显式 `ssl_concurrent_python=True`） | 并发上限 2026-09-23 测出（400 并发 1,018 QPS，反向缩放）；2026-09-24 `ssl_concurrent=True` 让连接不再互相阻塞（raw lane 2,938 → 127,426 QPS，慢 peer 旁的第二客户端 11.6s → 212ms，见 [docs/benchmarks.md](../benchmarks.md)） |
-| [V2-19](#v2-19-多区间-range-不实现) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
-| [V2-20](#v2-20-事务期间的-crud-各借各的连接) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
-| [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | ✅ 已收口（1.x，09-20） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变（OTLP / MCP OAuth 刻意不接） |
+| [V2-01](#v2-01-rfc-9457) | 默认错误形状统一为 RFC 9457 | ✅ 2026-09-22 落地 | 不挂中间件也满足 `problem+json`，且结果不再由安装顺序决定 |
+| [V2-02](#v2-02-405) | 未知方法打已存在路径回 405 | ✅ 2026-09-22 落地 | 方法不匹配 → `405` + 必带 `Allow`；两种未命中已分家（含 raw 车道、顺序规范化） |
+| [V2-03](#v2-03-reqdi-python-dict) | `req.di` 不再是默认物化的 Python dict | ✅ 2026-09-23 落地 | 延迟物化随 2.0（Breaking）；`req.scope` 成为文档第一选择随 2.1 |
+| [V2-04](#v2-04-docs-openapijson) | `/docs` 与 `/openapi.json` 改为显式挂载 | ✅ 2026-09-22 落地 | 默认不再出现这两条路由；`enable_openapi_docs()` 才挂，代价（Python-bound）写在明处 |
+| [V2-05](#v2-05-accept-language) | `Accept-Language` 的宽容回退 | ⬜ 设计如此 | 不进 2.0（若收紧则是加开关） |
+| [V2-06](#v2-06-rate-per-client) | 限流的 `rate` 与 per-client 桶 | ✅ 2026-09-22 落地 | 令牌桶：`rate` = 稳态放行速度，`burst` = 突发容量；per-client 做成显式开关 |
+| [V2-07](#v2-07) | 内存缓存不过期、不淘汰 | ✅ 已修（1.x，09-20） | TTL 真的生效（`test_middleware_ttl_expires_then_recomputes`） |
+| [V2-08](#v2-08-wsgi-asgi) | WSGI / ASGI 网关挂不上路由 | ✅ 已修（1.x，09-20） | 路由能代理任意方法（`Nova.any`） |
+| [V2-09](#v2-09-chunked-upgrade-h2c) | chunked 上行 / `Upgrade: h2c` | ✅ 已收口（09-20） | `Upgrade: h2c` 此前记错（已通、已钉）；chunked 同日在上游 flare 修掉 |
+| [V2-10](#v2-10-python) | 默认路径零 Python | ✅ 2026-09-23 落地（设计：纯度靠声明，不靠推断） | 普通路由可声明 `python_free=True`；无中间件/钩子/静态/异常处理器时整应用 False |
+| [V2-11](#v2-11-1x-deprecated) | 删除 1.x 累积的 deprecated 面 | ✅ 2026-09-22 结算（零 pending） | 账本为空；三处记账已由 `pixi run gate-deprecation` 盯住 |
+| [V2-12](#v2-12-python) | 传递 Python 依赖可选化 | 🟩 不必等 2.0（09-20 判定，packaging 侧） | 依赖做成 extras；换原生后端那天再回本清单 |
+| [V2-13](#v2-13-a2a-task-python-dict) | A2A 的 task 存储不再是 Python dict | ✅ 2026-09-22 落地 | task 存在 Mojo 结构里（`TaskTable`），`get_task()` 返回 `Task` 副本而非 dict |
+| [V2-14](#v2-14-graphql-resolver) | graphql resolver 的返回值契约 | ✅ 2026-09-22 落地 | resolver 返回 JSON 文档的字符串（Python 对象仍可用），`data` 直接进 Value |
+| [V2-15](#v2-15) | 安全默认值的翻转（secure / CSP / CSRF / nbf） | ✅ 2026-09-23 落地 | 四条默认翻转，退出开关留在原地；三条缺口钉子已删，事实搬进各自模块的测试 |
+| [V2-16](#v2-16-if-modified-since) | 挂载的静态目录拿不到 `If-Modified-Since` | ✅ 已修（1.x，09-20） | 挂载目录下带未来 IMS 的 GET 回 304（`_test_date_axis_survives_the_onion`） |
+| [V2-17](#v2-17-ack) | 任务队列没有 ack | ✅ **4.0.0（2026-09-24）结算**：默认路径已换成 reserve→ack | 默认 `consume` 走 reserve→ack；未 ack 的任务可回收，崩溃不丢；`reliable=False` 退回旧的弹出即删 |
+| [V2-18](#v2-18-tls-accept) | TLS 服务器是单线程串行 accept | 🟩 **3.3.0 已在 raw lane 上解决；4.1.0 起 python lane 也可**（普通路由需显式 `ssl_concurrent_python=True`） | 并发上限 2026-09-23 测出（400 并发 1,018 QPS，反向缩放）；2026-09-24 `ssl_concurrent=True` 让连接不再互相阻塞（raw lane 2,938 → 127,426 QPS，慢 peer 旁的第二客户端 11.6s → 212ms，见 [docs/benchmarks.md](../benchmarks.md)） |
+| [V2-19](#v2-19-range) | 多区间 Range 不实现 | ⬜ 设计如此 | 不修；维持「忽略并回 200」 |
+| [V2-20](#v2-20-crud) | 事务期间的 CRUD 各借各的连接 | ✅ 已修（1.x，09-20） | 事务期内 CRUD 复用事务连接，`rollback()` 退得回来 |
+| [V2-21](#v2-21-timeout-retrypolicy-clientconfig) | 出站调用未统一到 `Timeout` / `RetryPolicy` / `ClientConfig` | ✅ 已收口（1.x，09-20） | MCP 两条路径（`use_pool` 开关）能被同一份 `ClientConfig` 配到超时与重试，默认行为一字不变（OTLP / MCP OAuth 刻意不接） |
 
 状态图例：🟥 必做 · 🟧 候选 · ⬜ 设计如此（不是债） · 🟦 待判定 · 🟩 不必等 2.0 · ✅ 已在 1.x 收口（条目保留，供后来的人看清它曾经是什么）。
 
@@ -107,14 +107,14 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
   - **机制（2.0，Breaking）**：`req.di` / `req.di_overrides` 从「`NovaRequest.__init__` 里无条件建成两个 Python dict」退化为**延迟物化** —— 初始化为 `None`，由 `req.di_ensure()` / `req.di_ensure_overrides()`（DI 中间件走 `req.di_install()`）在第一次真正取值时才建。不装 DI、不用 session / i18n 的应用，请求路径上零 Python 分配。这条随 2.0 出（属行为变更：把 `req.di` 当暂存字典用的 handler 会撞在 `None` 上）。
   - **文档（2.1，非破坏）**：`req.scope` 成为文档里的**第一选择** —— `docs/di.md` 开头就是两个袋子的对照表（什么时候碰 Python、什么时候建、典型用途），`req.di` 只留给「值本身就是 Python 对象」的那半边（DI 容器交出的 `sqlite3.Connection` 之类）；`scope` 的 `objs` 槽被写明是逃生口而不是第二个默认选择。`src/nova/core/scope.mojo` 的「This is additive」一节补上「自 2.0 起这个偏好是写下来的，不是暗示的」。
 - **为什么拆成两半**：换默认容器（`req.di["x"]` → `req.scope.get_string("x")`）会改中间件 / handler 的写法，属破坏；但**让 dict 不再默认建**与**把 `scope` 写成首选**都不改任何调用点的编译结果 —— 前者是行为（谁付代价）、后者是文档。所以「候选」的那一半（换容器）**没有做，也不必做**：延迟物化已经把代价从「每个请求」降到「真正用 DI 的请求」，剩下的收益要靠改写法才能拿到，不值一个 MAJOR。
-- **完成判据核对**：默认应用（不装 DI、不用 session、不用 i18n）在请求路径上一次 Python 都不碰 —— 由延迟物化达成，钉在 `tests/test_python_free_lane.mojo`；`serves_python()` 不再因为 DI 而为真 —— 见 [V2-10](#v2-10-默认路径零-python)。
+- **完成判据核对**：默认应用（不装 DI、不用 session、不用 i18n）在请求路径上一次 Python 都不碰 —— 由延迟物化达成，钉在 `tests/test_python_free_lane.mojo`；`serves_python()` 不再因为 DI 而为真 —— 见 [V2-10](#v2-10-python)。
 
 ### V2-04 `/docs` 与 `/openapi.json` 改为显式挂载
 
 ✅ **已落地（2026-09-22）** —— 默认值翻转同样是行为变更，处理方式与 V2-02 一致：出现在 Unreleased 的 Breaking 段，随下一个 MAJOR 出。
 
 - **改法**：`Nova.auto_docs_enabled` 从 `True` 翻到 `False`，`run()` 不再无条件挂载；换来两道显式入口 —— `enable_openapi_docs()` 把挂载推迟到 `run()` 里绑定端口之前（文档快照因此覆盖**全部**路由，注册顺序影响不到结果），`mount_openapi_docs()` 就地挂载（快照只覆盖调用前注册的那些，`TestClient` 不跑 `run()`，所以测试用它）。`disable_openapi_docs()` 保留下来作开关的另一半：删掉它会让已经写了这句的应用编译不过，而留着它没有代价。
-- **为什么值得翻**：① **路由表属于应用** —— 默认挂两条，等于「不是我写的路径出现在我的应用里」；关得掉不等于默认值对，默认值错的时候每个新应用都得先知道有这个坑。② **代价是真的** —— 这两条是普通路由，而 `python_free()` 的判据只要存在一个普通 handler 就为真，于是每个 served 应用仅因为一个调试页面就默认回退成「可能碰 Python」（H3 反应器据此决定是否取 GIL，见 [docs/http3.md](../http3.md)）；把这条解开，[V2-10](#v2-10-默认路径零-python) 少一个默认来源。
+- **为什么值得翻**：① **路由表属于应用** —— 默认挂两条，等于「不是我写的路径出现在我的应用里」；关得掉不等于默认值对，默认值错的时候每个新应用都得先知道有这个坑。② **代价是真的** —— 这两条是普通路由，而 `python_free()` 的判据只要存在一个普通 handler 就为真，于是每个 served 应用仅因为一个调试页面就默认回退成「可能碰 Python」（H3 反应器据此决定是否取 GIL，见 [docs/http3.md](../http3.md)）；把这条解开，[V2-10](#v2-10-python) 少一个默认来源。
 - **完成判据已达成**：默认应用不再出现这两条路由，而且这条结论是**走一遍 `run()` 的准备段**得出的 —— 新增 `_prepare_for_run()`（startup 钩子 → 开关 → handler）就是 `run()` 在绑定端口之前做的全部事情，测试驱动它而不是照着 `run()` 的正文重述一遍；开关默认关闭且两侧可翻；python 代价的方向在 `tests/test_python_free_lane.mojo` 末尾两个用例里两侧实测（默认 served 应用仍是纯的，显式开启后回到 Python-bound）。变异验证：把默认值翻回 `True`、`_prepare_for_run()` 无视开关、`enable_openapi_docs()` 改成空转 —— 三处分别让对应用例转红。
 - **迁移**：见 [迁移指南](../migration-guide.md)「`/docs` 与 `/openapi.json` 要显式开启」。
 
@@ -201,7 +201,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
   三者缺一 ⇒ `pixi run gate-deprecation`（`scripts/deprecation_ledger_gate.sh`）红。反向也查：账本里记着的符号若源码里已无标记（删掉了、或标记被摘了）同样红 —— 账本只装**还活着**的待删清单，不是历史摘要。
 - **盘点结果（09-22）**：`src/` 全目录（含非 `.mojo` 文件）大小写不敏感搜 `deprecat` **0 处**；CHANGELOG 至今没有 Deprecated 区。于是本节从今天起带着一张**空账本**运行 —— 空是可以接受的，糊涂不是。
 - **一处被怀疑的对象已排除**：`TemplateResponse.jinja2()` / `jinja2_string()` 曾被当作「jinja2 legacy 通道」留待 2.0 评估删除（见 `docs/plans/v2-release-scope.md` 的 V2-11 行）。实测不是：它们是模块 docstring 里明写的**第二门可选模板引擎**（要就装 `jinja2`，没装时给带安装指令的具名错误），与 flare 原生 `Template` 是**并存**关系而不是取代 —— 它不替任何人兜底，删它等于删掉一门用户可能正在用的方言。**判定：不属于 deprecated 面**，手上也没有第二条待评估对象。
-- **第一条入账**：预计由 [V2-04](#v2-04-docs-与-openapijson-改为显式挂载) 产生 —— 默认值翻转后 `Nova.disable_openapi_docs()` 失去含义，届时按上面的三处一起记（`3.0` 删除，因为它是在 2.0 这一轮被标记的，用户应当先拿到一整个周期的标记）。
+- **第一条入账**：预计由 [V2-04](#v2-04-docs-openapijson) 产生 —— 默认值翻转后 `Nova.disable_openapi_docs()` 失去含义，届时按上面的三处一起记（`3.0` 删除，因为它是在 2.0 这一轮被标记的，用户应当先拿到一整个周期的标记）。
 
 <!-- deprecation-ledger:start -->
 | 符号 | 标注日期 | 删除版本 | 理由 | 源码标记 |
@@ -217,7 +217,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 - **packaging 那一半同批也做完了**（2026-09-20）：`src/recipe.yaml` 里的 `jinja2` / `bcrypt` 从 `run` 依赖**降为 `run_constraints`** —— conda 的 extras 语义：**不自动安装**，但消费者自己装了之后，解算器按区间约束（两界都留着：`bcrypt >=5.0.0,<6` / `jinja2 >=3.1.6,<4`）。注意历史是反的：**0.13.1 正是为了避免「干净环境 import 失败 → 500」把它们补成 `run` 依赖**（见 `docs/release.md` 的 0.13.1 段）。现在敢反过来，唯一的理由是上面那道闸门让「缺包」等于一句安装指令，不再是一个认不出原因的 500。**回滚路径就地写在 recipe 的注释里**（把那两行搬回 `run:` 即可，不用动任何源码）—— 将来谁被这条咬到，那就是最省事的撤回办法。
 - **那个没覆盖的角同批也补上了**：异步 ORM 原先是往 worker 线程里 `Python.evaluate` 一段含 `import asyncpg` 的源码串，缺失时的报错死在线程里、调用方看不到。现在在**起线程之前**、于调用线程先 `require_python_module("asyncpg", …)` 断定一次（`src/nova/orm/async_engine.mojo` 的 `postgresql://` 分支），代价只是一次命中缓存的 import。「用到才 import」的点至此全部走同一道闸。**这一处没有新断言**：dev env 自带 asyncpg 0.31.0，缺失情形在本环境里复现不了；它的正确性靠「同一个 helper 已被 `tests/test_optional_deps.mojo` 钉住」加上 sqlite 侧的回归（`test_async_orm_sqlite.mojo` 全绿）兜着。
 - **判定**：取 packaging 那一侧。把 psycopg2 / mysql.connector / jinja2 / bcrypt 变成 extras（optional dependency）**不改变任何一个 API 的形状** —— 装全量的人什么都不用改，只装核心的人得到「装完能跑」。按本清单自己的判定规则，这属于加法，压根不该占 2.0 的位置，所以本条**不进 2.0**，也不作为待办留在这里。
-- **什么时候它会回来**：只有等 PG / MySQL 真有原生 Mojo 驱动、需要换掉后端实现并弃用旧参数名的那天，它才重新是 2.0 的形状变更 —— 届时按 [V2-11](#v2-11-删除-1x-累积的-deprecated-面) 的记账方式新登一条（CHANGELOG Deprecated 区 + 本清单一行「2.0 删除」），而不是复活本条。
+- **什么时候它会回来**：只有等 PG / MySQL 真有原生 Mojo 驱动、需要换掉后端实现并弃用旧参数名的那天，它才重新是 2.0 的形状变更 —— 届时按 [V2-11](#v2-11-1x-deprecated) 的记账方式新登一条（CHANGELOG Deprecated 区 + 本清单一行「2.0 删除」），而不是复活本条。
 - **做完之后什么变了**（给下次翻这条的人）：① 缺失的 Python 包有了可读的错误（`nova.core.optional_deps`）；② `src/recipe.yaml` 里那两行现在在 `run_constraints:` 下（**字段名是复数** —— rattler-build 0.21 报 `invalid field run_constraints`，别凭记忆写）；③ 想回到「替用户装好」只需把那两行搬回 `run:`。`src/` 的形状自始至终没动过 —— 它本来就不在这个本该属于 packaging 的活儿里。
 
 ### V2-13 A2A 的 task 存储不再是 Python dict
@@ -226,7 +226,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 - **现状**：`A2AAgent.tasks` 是一个 Python dict，`mount()` 把它**按引用**交给 HTTP 层；`_a2a_complete()` 就地往 task 的 `history` / `artifacts` 里 append，`A2AAgent.get_task()` 又把它当作 dict 往外发。存储与序列化是同一个对象：既是编译时看不出的共享可变状态，也决定了 `get_task()` 的返回形状。
 - **为什么必须等 2.0**：把 task 换成 Mojo 结构只有两条路 —— ① 保留共享引用，那就得先有一个进程级的「盒装表」（正是今天 sys 槽里那个 Python dict 替我们做的事）；② 快照式传递，于是 HTTP 层新建的 task 对 `A2AAgent` 不可见，反过来也一样。**两条路径都改变了调用方看到的东西**，而 `get_task()` 的返回值本身就是公有面的一部分。这是行为变更。
-- **不属于这一条的部分（可以且已经在 1.x 做）**：纯 wire 构造 —— 请求作用域的响应与 SSE frame（`{"type":"task:status",...}` 之类）本来就是从零拼出来的，与存储无关。这部分按 [V2-10](#v2-10-默认路径零-python) 的同款判定处理：换掉容器本身不影响「谁看得到这份数据」。已照此换掉两处：`nova/mcp/oauth.mojo` 的三条响应，以及 `nova/a2a/http.mojo` 的 `POST /tasks` 回复与四个 SSE frame —— 均从 Python dict 换成 `json.Value`。
+- **不属于这一条的部分（可以且已经在 1.x 做）**：纯 wire 构造 —— 请求作用域的响应与 SSE frame（`{"type":"task:status",...}` 之类）本来就是从零拼出来的，与存储无关。这部分按 [V2-10](#v2-10-python) 的同款判定处理：换掉容器本身不影响「谁看得到这份数据」。已照此换掉两处：`nova/mcp/oauth.mojo` 的三条响应，以及 `nova/a2a/http.mojo` 的 `POST /tasks` 回复与四个 SSE frame —— 均从 Python dict 换成 `json.Value`。
 - **换容器的实测代价（本次量过，2.0 迁移要带着）**：`dumps(Value)` 与 Python `json.dumps` **并非逐字节相同**，但差异只有两处且都属于 JSON 语义等价 —— ① 分隔符去空白；② 非 ASCII 按 UTF-8 直出（Python 默认 `ensure_ascii=True`）。**转义策略本身逐字符一致**（引号、反斜杠、换行、制表、U+0000–U+001F 的 `\u00XX` 均 round-trip 验证通过），因此 JSON 解析器读到的文档不变。真正能观察到差别的是**把响应体当字符串用**的做法 —— 仓库里 `tests/test_a2a_http.mojo` 就有一条这样的断言，已改为解析后比较。⇒ 本次判定：**计为破坏性变更**（HTTP 响应体的字节是客户端可直接观测的面，1.0 起只允许在 MAJOR 上改），已登记进 CHANGELOG 与[迁移指南](../migration-guide.md)。**若 2.0 想让 wire 字节原地不动，就必须自行复现 Python 的分隔符与 `ensure_ascii`**；本轮的判断是不必 —— 两者是同一份 JSON 文档，而紧凑输出顺带让响应体更小。
 - **已落地（2026-09-22）**：task 收成了 Mojo struct —— `history` / `messages` / `artifacts` 是它的 `List[Value]` 字段；存储从 sys 槽里的 Python dict 换成 `TaskTable`（`unsafe_alloc` 的堆单元，拷贝共享同一个单元，进程期内不释放 —— 照 `nova.agent.state_cell` / metrics 注册表 的先例）；`get_task()` 返回 `Task`，`list_tasks()` 返回 `List[Task]`。
   - **返回的是副本，而不是当初设想的只读视图**：一个任务带着三个 `List[Value]`，做成视图等于又造一份「看起来像值、其实是共享状态」的东西 —— 正是本条要拆掉的那件事。所以 `Task` 是 `Copyable` 而**不是** `ImplicitlyCopyable`：要第二份就得写 `.copy()`，`get_task()` 交出来的这份改了不影响存着的那份。
@@ -273,7 +273,7 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
   | `jwt_verify` / `jwt_verify_json` 的 `verify_nbf` | `True` | `verify_nbf=False` | 「明天才生效」的 token 今天不再被接受 |
 
   `DEFAULT_CSP` = `default-src \'self\'; object-src \'none\'; base-uri \'self\'; frame-ancestors \'self\'` —— 能不加应用知识就下发的最严策略：`default-src \'self\'` 覆盖 `script-src`（所以内联脚本与 CDN 资源会停），另外三条堵的是没有应用会依赖的洞（插件、`<base>` 劫持、被嵌套）。**只有 `production()` 预设带默认 CSP**：`SecurityHeadersConfig()` 与 `permissive()` 仍然空着。
-- **钉子搬家**：`tests/test_known_gaps.mojo` 里 CSP / `secure` / `nbf` 三条钉子按本文件的规矩删掉（BRPOP 那条是 [V2-17](#v2-17-任务队列没有-ack)，留着），事实搬进 `tests/test_security.mojo`（`test_sh_production_ships_a_csp_by_default`、`test_csrf_compares_in_constant_time_by_default`）、`tests/test_session.mojo`（第 10 组：cookie 带 `Secure`，`secure=False` 摘掉）与 `tests/test_jwt.mojo`（`test_nbf_is_enforced_by_default`）；四个开关本身留在 `_flipped_defaults_have_opt_outs` 里，现在钉的是「退得回去」。**三组变异各自精准转红**（CSP 与常量时间翻回旧值 → 安全测试 2 红；`secure` 翻回 False → 会话测试红；`verify_nbf` 翻回 False → jwt 测试红）。
+- **钉子搬家**：`tests/test_known_gaps.mojo` 里 CSP / `secure` / `nbf` 三条钉子按本文件的规矩删掉（BRPOP 那条是 [V2-17](#v2-17-ack)，留着），事实搬进 `tests/test_security.mojo`（`test_sh_production_ships_a_csp_by_default`、`test_csrf_compares_in_constant_time_by_default`）、`tests/test_session.mojo`（第 10 组：cookie 带 `Secure`，`secure=False` 摘掉）与 `tests/test_jwt.mojo`（`test_nbf_is_enforced_by_default`）；四个开关本身留在 `_flipped_defaults_have_opt_outs` 里，现在钉的是「退得回去」。**三组变异各自精准转红**（CSP 与常量时间翻回旧值 → 安全测试 2 红；`secure` 翻回 False → 会话测试红；`verify_nbf` 翻回 False → jwt 测试红）。
 
 这一组是同一件事的四份：会话 cookie 的 `Secure`、`Content-Security-Policy`、CSRF token 的常量时间比较、JWT 的 `nbf` 校验。四条今天**都能开**，只是默认不开；默认打开会改掉「什么都不配的应用」的行为，所以攒到一起等 MAJOR。
 
@@ -383,8 +383,8 @@ README「版本与兼容性承诺」给的是两个数：公共 API 的冻结范
 
 | README 条 | 判定 | 归处 |
 | --- | --- | --- |
-| 第 2 条 多 worker 不共享内存状态 | ⬜ 设计如此 —— 进程模型的直接后果，出路（Redis 后端 / 固定跑单进程）已在 [docs/worker.md](../worker.md) 写清，不是待办 | 不进本清单；其中「限流每进程一桶」那一半归 [V2-06](#v2-06-限流的-rate-与-per-client-桶) |
-| 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 已登记为 [V2-21](#v2-21-出站调用未统一到-timeout--retrypolicy--clientconfig) 并于同日收口（MCP 已接）；仍走 Python `urllib` 的两处按「不接」结案，理由写在条目里 |
+| 第 2 条 多 worker 不共享内存状态 | ⬜ 设计如此 —— 进程模型的直接后果，出路（Redis 后端 / 固定跑单进程）已在 [docs/worker.md](../worker.md) 写清，不是待办 | 不进本清单；其中「限流每进程一桶」那一半归 [V2-06](#v2-06-rate-per-client) |
+| 第 7 条 LLM Provider 之外的出站调用未统一到重试策略 | 🟩 不必等 2.0 —— 把剩余调用点接到 `Timeout` / `RetryPolicy` / `ClientConfig` 是加法，改完行为只会更一致 | 已登记为 [V2-21](#v2-21-timeout-retrypolicy-clientconfig) 并于同日收口（MCP 已接）；仍走 Python `urllib` 的两处按「不接」结案，理由写在条目里 |
 | 第 8 条（对账时的编号）HTTP/2 两条入口只通一条半 | 09-20 实测：**这句已经错了** —— 裸 socket 发合法的 `Upgrade: h2c` 回的是 `101`（紧跟 SETTINGS 帧），curl 不加 `--http2-prior-knowledge` 也在明文端口说满 HTTP/2；能力在上游 flare。旧结论出自 `tests/test_h2c.py` 里一个把 `HTTP2-Settings` 写成整个帧的探针 | 已从 README 删除（不是「待办」，是过期描述）；用例已改成钉住「合法 → 101 / 畸形 → 200」两侧 |
 
 （第 10 条「Mojo 1.0.0 把 `assert` 编译成空操作」是工具链事实，不是框架缺口 —— 两侧都不该把它当待办，写在这里是为了让下次对账的人不必再判一次。）

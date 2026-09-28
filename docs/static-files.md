@@ -150,7 +150,7 @@ app.get("/api/users", list_users)                  # /api/users 永远走不到�
 
 ## 静态文件与中间件链
 
-挂载点是**洋葱的核心**，不是旁路：文件在最内层读取，响应再穿回外层。所以压缩、CORS、安全响应头、自定义中间件都会作用在静态响应上，中间件也可以在文件被打开之前就作答（401 / 429 / preflight）。详见[中间件体系](middleware.md#静态挂载也在链内)。
+挂载点是**洋葱的核心**，不是旁路：文件在最内层读取，响应再穿回外层。所以压缩、CORS、安全响应头、自定义中间件都会作用在静态响应上，中间件也可以在文件被打开之前就作答（401 / 429 / preflight）。详见[中间件体系](middleware.md#static-mount-in-chain)。
 
 ```mojo
 app.mount_static("/static", StaticFiles("public/"))          # 默认 middleware=True

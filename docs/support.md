@@ -35,7 +35,11 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build` 通过。**但这四项里只有前三项是 CI 强制**：`.github/workflows/ci.yml` 实际跑的是「编译门禁 / 零弃用警告 / 热路径 / 弃用台账」四个 job，加核心测试与教程冒烟 —— **没有 mkdocs 这一步**，它是发布前的本地校验。这个差距的代价已经付过一次：`mkdocs.yml` 里曾写一个顶层 `site_favicon`（MkDocs 没有这个配置项，正确位置是 `theme.favicon`），由于没人跑 `--strict`，favicon 静默失效了很久 —— 而它在严格模式下是会让构建**直接失败**的（2026-09-28 首次跑 `--strict` 才发现并修掉）。
+- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build --strict` 通过 —— **四项现在都是 CI 强制**（2026-09-28 起 `ci.yml` 新增 `docs-build` job）。
+
+  这一段有过一次反转，记下来避免再退回去：此前 `mkdocs build` **不在** CI 里（只有编译 / 零弃用警告 / 热路径 / 弃用台账四个 job），于是 `mkdocs.yml` 里一个无效配置项（顶层 `site_favicon`，正确位置是 `theme.favicon`）让 favicon 静默失效了很久 —— 它在严格模式下是会让构建**直接失败**的，只是从来没人跑过。同理，页内死锚点默认只是 INFO，严格模式也拦不住，所以 `mkdocs.yml` 里把 `validation.anchors` 提到了 `warn`。
+
+  ⚠️ 本地构建请用 **mkdocs 1.6+**（`validation.anchors` 只有 1.6 认识；1.5 见到不认识的键只会给一条 warning，而在 `--strict` 下那就是失败）。CI 用的是 `mkdocs>=1.6,<2` + `shadocs>=1.0,<2`，装在独立 venv 里 —— 这两个包都不在 `pixi.toml` 依赖中。
 
 ## 五、维护治理
 
