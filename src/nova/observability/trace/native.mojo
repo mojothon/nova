@@ -1,0 +1,352 @@
+"""Trace 的 Mojo 原生载体 —— 进程级 span store 与每线程当前上下文。
+
+Fifth layer of the ``nova.observability.trace`` package: where recorded
+spans and the current span *live*. Consumed by ``span`` (which writes
+them) and ``export`` / ``otlp`` (which read them out).
+
+Why not the Python containers they replace: every step of a span's life
+reads and writes both, and each of those was a Python crossing (GIL plus
+object creation) — measured at ~85 µs per request. Here they are Mojo
+values, and Python only re-enters the picture once, at export.
+
+The catch, and why this file looks the way it does: **Mojo has no global
+variables** (``error: global variables are not supported`` — only
+``comptime`` constants). Anything that has to survive between calls
+therefore needs a home outside Mojo. This one is an ``mmap`` at a fixed
+address:
+
+- process-wide and shared between threads (the store is summed across
+  threads at export, so it cannot be per-thread);
+- ``MAP_PRIVATE|MAP_ANONYMOUS``, so a fork hands the child a copy-on-write
+  copy — matching today's "each worker process exports its own spans";
+- ``MAP_FIXED_NOREPLACE``, so a clash fails instead of replacing whatever
+  else lives there.
+
+That costs one ``mmap`` call per lookup (measured 437 ns; once mapped it
+fails harmlessly and the address is a constant anyway), which is why the
+callers fetch the home once per operation rather than per field.
+
+Layout, in 8-byte slots from ``_ARENA_ADDR``:
+
+    0   magic          1   pthread TLS key      2   SpanStore address
+    3..7                a pthread_mutex_t (40 bytes)
+
+The mutex needs no initialiser: ``mmap`` zeroes, and glibc's
+``PTHREAD_MUTEX_INITIALIZER`` is all zeroes. The TLS key is created once,
+under that mutex, and cached in slot 1.
+"""
+
+from std.collections import List
+from std.ffi import c_int, external_call
+from std.memory import Pointer
+from std.memory.alloc import unsafe_alloc
+from std.time import perf_counter_ns
+
+# ── The home ────────────────────────────────────────────────────────────────
+
+comptime _ARENA_ADDR = 0x200000000000
+"""Fixed mapping address — see the module docstring for why it is fixed."""
+comptime _ARENA_LEN = 4096
+comptime _PROT_RW = 3  # PROT_READ | PROT_WRITE
+comptime _MAP_FLAGS = 0x02 | 0x20 | 0x100000
+# MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE
+
+comptime _SLOT_MAGIC = 0
+comptime _SLOT_KEY = 1
+comptime _SLOT_STORE = 2
+comptime _MUTEX_OFF = 24  # byte offset: slot 3, 8-byte aligned
+comptime _MAGIC = 0x4E4F564154524331  # "NOVATRC1"
+
+
+def _slot_addr(i: Int) -> Int:
+    return _ARENA_ADDR + i * 8
+
+
+def _slot_load(i: Int) -> Int:
+    return Pointer[Int, MutUntrackedOrigin](
+        unsafe_from_address=_slot_addr(i)
+    ).unsafe_offset(0)[]
+
+
+def _slot_store(i: Int, v: Int):
+    Pointer[Int, MutUntrackedOrigin](
+        unsafe_from_address=_slot_addr(i)
+    ).unsafe_offset(0).unsafe_write(v)
+
+
+def _arena() -> Int:
+    """Make sure the home exists; return its address.
+
+    Called at most once per public operation: it is a syscall either way
+    (437 ns measured), so it is not a per-field affair.
+    """
+    _ = external_call["mmap", UInt64](
+        UInt64(_ARENA_ADDR),
+        UInt64(_ARENA_LEN),
+        c_int(_PROT_RW),
+        c_int(_MAP_FLAGS),
+        c_int(-1),
+        Int64(0),
+    )
+    return _ARENA_ADDR
+
+
+def _lock():
+    _ = external_call["pthread_mutex_lock", c_int](
+        UInt64(_ARENA_ADDR + _MUTEX_OFF)
+    )
+
+
+def _unlock():
+    _ = external_call["pthread_mutex_unlock", c_int](
+        UInt64(_ARENA_ADDR + _MUTEX_OFF)
+    )
+
+
+# ── Per-thread current span ─────────────────────────────────────────────────
+
+
+struct SpanContext(Movable, Copyable):
+    """This thread's current span.
+
+    ``idx`` is that span's own position in the store, carried so closing
+    it is constant time instead of a walk over every span the process has
+    recorded.
+    """
+
+    var trace_id: String
+    var span_id: String
+    var idx: Int
+    var active: Bool
+
+    def __init__(out self):
+        self.trace_id = String("")
+        self.span_id = String("")
+        self.idx = -1
+        self.active = False
+
+    def __init__(out self, trace_id: String, span_id: String, idx: Int):
+        self.trace_id = trace_id
+        self.span_id = span_id
+        self.idx = idx
+        self.active = True
+
+
+def _tls_key() raises -> Int:
+    """The process's pthread TLS key, creating it once under the lock."""
+    _ = _arena()
+    var k = _slot_load(_SLOT_KEY)
+    if k != 0:
+        return k
+    _lock()
+    k = _slot_load(_SLOT_KEY)
+    if k == 0:
+        # The key lands in slot 1 itself: pthread_key_t is a 4-byte
+        # unsigned int, and the mapping's high half is already zero.
+        if (
+            external_call["pthread_key_create", c_int](
+                UInt64(_slot_addr(_SLOT_KEY)), UInt64(0)
+            )
+            != 0
+        ):
+            _unlock()
+            raise Error("trace native: pthread_key_create failed")
+        k = _slot_load(_SLOT_KEY)
+    _unlock()
+    if k == 0:
+        raise Error("trace native: pthread_key_create returned no key")
+    return k
+
+
+def _tls_get() raises -> Int:
+    return Int(external_call["pthread_getspecific", UInt64](c_int(_tls_key())))
+
+
+def _tls_set(v: Int) raises:
+    _ = external_call["pthread_setspecific", c_int](c_int(_tls_key()), UInt64(v))
+
+
+def _ctx_addr() raises -> Int:
+    """This thread's ``SpanContext``, allocated on first use."""
+    var a = _tls_get()
+    if a == 0:
+        var p = unsafe_alloc[SpanContext](1)
+        p.unsafe_offset(0).init_pointee_move(SpanContext()^)
+        a = Int(p)
+        _tls_set(a)
+    return a
+
+
+def native_current() raises -> SpanContext:
+    """This thread's current span (``active=False`` when there is none)."""
+    return Pointer[SpanContext, MutUntrackedOrigin](
+        unsafe_from_address=_ctx_addr()
+    ).unsafe_offset(0)[].copy()
+
+
+def native_set_current(trace_id: String, span_id: String, idx: Int) raises:
+    """Make *span_id* this thread's current span."""
+    var p = Pointer[SpanContext, MutUntrackedOrigin](
+        unsafe_from_address=_ctx_addr()
+    ).unsafe_offset(0)
+    p[].trace_id = trace_id
+    p[].span_id = span_id
+    p[].idx = idx
+    p[].active = True
+
+
+def native_clear_current() raises:
+    var p = Pointer[SpanContext, MutUntrackedOrigin](
+        unsafe_from_address=_ctx_addr()
+    ).unsafe_offset(0)
+    p[].trace_id = String("")
+    p[].span_id = String("")
+    p[].idx = -1
+    p[].active = False
+
+
+# ── The span store (process-wide) ───────────────────────────────────────────
+
+
+struct SpanRecord(Movable, Copyable):
+    """One recorded span.
+
+    Flat on purpose: ``attrs`` rides as ``[k, v, k, v]`` and only becomes
+    a dict when an export needs one.
+    """
+
+    var trace_id: String
+    var span_id: String
+    var parent_span_id: String
+    var name: String
+    var start_ns: Int
+    var end_ns: Int
+    var status: String
+    var parent_idx: Int
+    var attrs: List[String]
+
+    def __init__(
+        out self,
+        trace_id: String,
+        span_id: String,
+        parent_span_id: String,
+        name: String,
+        start_ns: Int,
+        attrs: List[String],
+        parent_idx: Int,
+    ):
+        self.trace_id = trace_id
+        self.span_id = span_id
+        self.parent_span_id = parent_span_id
+        self.name = name
+        self.start_ns = start_ns
+        self.end_ns = 0
+        self.status = String("ok")
+        self.parent_idx = parent_idx
+        self.attrs = attrs.copy()
+
+
+struct SpanStore(Movable):
+    """Every span recorded since the last export, in order."""
+
+    var records: List[SpanRecord]
+
+    def __init__(out self):
+        self.records = List[SpanRecord]()
+
+
+def _store_addr() raises -> Int:
+    """The process's ``SpanStore``, allocated on first use.
+
+    Leaked on purpose, like the per-thread context: it is a singleton that
+    has to outlive every caller, and there is no shutdown hook to free it
+    from.
+    """
+    _ = _arena()
+    var a = _slot_load(_SLOT_STORE)
+    if a != 0:
+        return a
+    _lock()
+    a = _slot_load(_SLOT_STORE)
+    if a == 0:
+        var p = unsafe_alloc[SpanStore](1)
+        p.unsafe_offset(0).init_pointee_move(SpanStore()^)
+        a = Int(p)
+        _slot_store(_SLOT_STORE, a)
+    _unlock()
+    return a
+
+
+def _store() raises -> Pointer[SpanStore, MutUntrackedOrigin]:
+    return Pointer[SpanStore, MutUntrackedOrigin](
+        unsafe_from_address=_store_addr()
+    ).unsafe_offset(0)
+
+
+def now_ns() -> Int:
+    """Monotonic nanoseconds — the clock the spans are stamped with."""
+    return Int(perf_counter_ns())
+
+
+def native_append(
+    trace_id: String,
+    span_id: String,
+    parent_span_id: String,
+    name: String,
+    attrs: List[String],
+    parent_idx: Int,
+) raises -> Int:
+    """Record a started span; returns its index in the store."""
+    var s = _store()
+    var rec = SpanRecord(
+        trace_id,
+        span_id,
+        parent_span_id,
+        name,
+        now_ns(),
+        attrs,
+        parent_idx,
+    )
+    s[].records.append(rec^)
+    return len(s[].records) - 1
+
+
+def native_len() raises -> Int:
+    return len(_store()[].records)
+
+
+def native_at(i: Int) raises -> SpanRecord:
+    """The span at *i* (a copy — exports read, they do not mutate)."""
+    return _store()[].records[i].copy()
+
+
+def native_span_id_at(i: Int) raises -> String:
+    return String(_store()[].records[i].span_id)
+
+
+def native_close(i: Int, end_ns: Int, status: String) raises:
+    """Stamp *i* with its end time and status."""
+    var s = _store()
+    if i < 0 or i >= len(s[].records):
+        return
+    s[].records[i].end_ns = end_ns
+    s[].records[i].status = status
+
+
+def native_find(span_id: String) raises -> Int:
+    """Index of the span with *span_id*, or ``-1``.
+
+    Only the out-of-order close needs this; the normal path carries its
+    own index.
+    """
+    var s = _store()
+    for i in range(len(s[].records)):
+        if s[].records[i].span_id == span_id:
+            return i
+    return -1
+
+
+def native_clear() raises:
+    """Drop every recorded span (called once an export has drained them)."""
+    var s = _store()
+    s[].records = List[SpanRecord]()
