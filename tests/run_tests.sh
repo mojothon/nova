@@ -2632,6 +2632,37 @@ echo "--- 114. Worker processes share one port (worker mark -> SO_REUSEPORT) ---
 unit_run test_multiworker.mojo "two marked copies of one app both answer on one port (counted by serving PID); unmarked, a second copy cannot bind — the control" /tmp/nova_multiworker.log
 
 # ---------------------------------------------------------------------------
+# 115. Live Ollama — ollama_provider against a real local server
+#
+# Every other vendor factory in nova.llm.extra is asserted field-by-field only
+# (base_url / default model / env var) and has never talked to a real endpoint,
+# because the ones needing an API key cannot be reached from here. Ollama is
+# the exception: no key, runs locally, so this is the one place where "it
+# really completes a chat" can be checked at all — content, model echo and
+# token usage parsed out of a real response, plus streaming.
+#
+# Skips (not fails, not passes) when nothing listens on 11434 or none of the
+# candidate models is installed: a machine without ollama must not turn this
+# red, and must not be handed a green either. The skip contract is that the
+# test prints "SKIP:" and exits 0 — verified by pointing a provider at a dead
+# port, where the connection failure is catchable rather than fatal.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 115. Live Ollama (ollama_provider against a real local server) ---"
+
+if nova_run "$SCRIPT_DIR/test_llm_ollama_live.mojo" > /tmp/nova_ollama_live.log 2>&1; then
+    if grep -q "SKIP:" /tmp/nova_ollama_live.log; then
+        log_skip "ollama live (no reachable ollama on 11434 / no installed model)"
+    else
+        log_pass "ollama live (real chat + stream-forced-off + streaming, parsed usage)"
+    fi
+else
+    cat /tmp/nova_ollama_live.log
+    log_fail "ollama live (ollama_provider against a real server)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

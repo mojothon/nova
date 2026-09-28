@@ -211,7 +211,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 
 ## 🧪 测试与质量保障 (Testing & Quality)
 
-- **全量测试**：`pixi run test` 整跑通过 —— 覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 **142** 个 Mojo 测试文件（2026-09-28 清点）。⚠️ 通过的计数**只在下面那张表里维护一处**：同一份 README 里写两份迟早一份过期 —— 这里曾是 `109 passed`（2026-09-17），与表里的 `129 passed`（4.1.3）并存了很久都无人察觉。
+- **全量测试**：`pixi run test` 整跑通过 —— 覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 **143** 个 Mojo 测试文件（2026-09-28 清点，含当日新增的 Ollama 真机联调）。⚠️ 通过的计数**只在下面那张表里维护一处**：同一份 README 里写两份迟早一份过期 —— 这里曾是 `109 passed`（2026-09-17），与表里的 `129 passed`（4.1.3）并存了很久都无人察觉。
 - **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（flare/json 走独立发布的 pixi 依赖）；当前 src + tests 全库 0 警告。
 - **CI**：`.github/workflows/ci.yml` 含构建、零警告门禁、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
 - **转义与 JSON 生成类模块**必须经 `from json import loads` 真实解析断言（禁止纯子串匹配），否则发现不了根未闭合/错层/转义缺失；详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
@@ -237,7 +237,9 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 - **性能数字只来自单机 wrk**：回环网络 + keep-alive + 极小 JSON，无 TLS、无数据库、无跨机。117k 是上界，不是生产吞吐——真实业务请把这些数字当成"框架开销的下界"。
 - **没有第三方安全审计**。JWT / 密码哈希 / CSRF 是自有实现，未经密码学审计；默认配置不等于合规结论。
 - **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`），没有长时间、高并发或故障注入测试；生产默认仍是 SQLite。
-- **LLM Provider 只有 OpenAI / Anthropic 跑过端到端**（公开 API + 本地 mock）。Gemini / DeepSeek / Qwen / Mistral / Ollama 在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），但它们只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段，**没有一个与真实服务端点联调过一次**。Ollama 是其中唯一能在本机联调的，同样没跑过。
+- **LLM Provider 只有 OpenAI / Anthropic / Ollama 跑过端到端** —— 前两者是公开 API + 本地 mock，**Ollama 是真服务**：2026-09-28 起 `tests/test_llm_ollama_live.mojo` 会在装了 Ollama 的机器上真实完成一次对话，校验非流式响应解析（content / model 回显 / `prompt_tokens` / `completion_tokens`）、`chat()` 对 `stream=True` 的强制关闭（不会吐回 SSE 帧）以及 `chat_stream` 的真流式分块；没装 Ollama 或没有已装模型时该测试**跳过**（打印 `SKIP:` 退出 0），既不红也不假绿。
+  ⚠️ 联调实测出一点：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装该模型就直接失败** —— 要显式传 `ChatRequest.model`。
+  **仍未验证的是 Gemini / DeepSeek / Qwen / Mistral**：这四个在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段，**没有一个与真实服务端点联调过一次**。
 - **HTTP/3 用 flare 原生客户端验证**，未与浏览器或第三方 QUIC 栈做互通测试。
 - **HTTP/2 的互通只跑过 Python `h2` 包**：`tests/test_h2.py` 在同一 TLS 端口上做 ALPN `h2` 端到端（25 项断言），没有与浏览器、nginx / Envoy 等第三方栈做过互通测试——与 HTTP/3 是同一类缺口。
 

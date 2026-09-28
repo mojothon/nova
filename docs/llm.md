@@ -42,7 +42,9 @@ print(reply.content)
 | `qwen_provider(api_key="")` | `https://dashscope.aliyuncs.com/compatible-mode/v1`，默认 `qwen-plus` |
 | `gemini_provider(api_key="")` | Gemini REST 端点，默认 `gemini-2.0-flash` |
 | `mistral_provider(api_key="")` | `https://api.mistral.ai/v1`，默认 `mistral-large-latest` |
-| `ollama_provider(base_url="http://localhost:11434/v1")` | 本地 Ollama |
+| `ollama_provider(base_url="http://localhost:11434/v1")` | 本地 Ollama（默认模型 `llama3.1`；**已真机联调**，见 `tests/test_llm_ollama_live.mojo`） |
+
+> ⚠️ `ollama_provider()` 的默认模型是 `llama3.1`：本机没装该模型时请求会直接失败，要显式传 `ChatRequest.model`（联调时实测到的第一件事）。`tests/test_llm_ollama_live.mojo` 因此不硬编码模型名，而是依次试探若干常见名、用第一个真正应答的模型 —— 装了什么就测什么，没装则跳过而非失败。
 
 ### 便捷函数
 

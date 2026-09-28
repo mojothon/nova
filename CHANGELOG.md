@@ -44,6 +44,14 @@
   - 影响：发布门禁**只在本地生效**。`docs/support.md` 里「四项现在都是 CI 强制」照字面读会误导 ⇒ 已改写，写明账单修好前不要看 Actions 页面下判断。这是与上面 favicon 那次**反方向**的同一类失实：那时是「文档说 CI 有、ci.yml 里没有」，这次是「ci.yml 里有、实际从未跑起来」—— 两种情况文档照字面写都是错的。
   - `pixi.toml` 补上 `mkdocs` + `shadocs` 后，`docs/support.md` 里「这两个包都不在 pixi.toml 依赖中」当场过期（同一句当天在 CHANGELOG / ci.yml 注释 / support.md 三处各写了一遍，只修了两处，这是第三处）。
   - 文档站部署：`ci.yml` 的 docs-build 把站点挂成 artifact（`nova-docs-site`，30 天）—— 团队内部走这条；`docs-pages.yml` 备着手动发布 Pages，**当前决定暂不公开**，三条前提写进文件头（Pages 站点是公开的 / 私有仓库开 Pages 需付费计划 / 文档里 13 条指向私有仓库的链接对外部读者是 404）。
+
+- **Ollama 真机联调**（新增 `tests/test_llm_ollama_live.mojo`，接进 `run_tests.sh` 第 115 段）：
+  - 补的是什么：`nova.llm.extra` 的 5 个厂商工厂此前**没有一个与真实端点通过信** —— `test_llm_extra.mojo` 断言的只是 `base_url` / 默认模型 / 环境变量名三个字段。Ollama 不需要 API key、能在本机跑，是这批里唯一能补上的，现在补上了。
+  - 真机实测（本机 ollama 0.1.30 + `llama2`）：非流式 `chat()` 返回 `content=OK`、`model=llama2`、`prompt_tokens=16 / completion_tokens=2`；`chat_stream` 真流式 31 个 chunk 拼接正确；`chat()` 对 `stream=True` 的强制关闭也验证了（拿到的是 JSON 而非 SSE 帧）。
+  - **模型靠试探而不是硬编码**：依次试 `llama3.1 / llama3.2 / llama2 / qwen2.5 / mistral`，第一个真正应答的胜出 —— 没装的模型 404 很快，装了的才真的生成 token。装了什么就测什么。
+  - **没装 Ollama 时跳过而非失败**：打印 `SKIP:` 退出 0。这条契约单独验过 —— 把 provider 指向一个没人监听的端口，连接失败是**可捕获**的而不是进程崩溃；否则任何没装 Ollama 的机器都会把这条变成红构建。
+  - 顺带实测出：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装就直接失败** ⇒ 已写进 README 与 `docs/llm.md`。
+  - README「未验证」清单里 Ollama 已移出（端到端跑过的现为 OpenAI / Anthropic / Ollama），未验证的只剩 Gemini / DeepSeek / Qwen / Mistral。
   - 门禁上完之后**验过它真的会拦**，而不是「看起来加了」：故意注入一个坏锚点 ⇒ 退出码 1；还原 ⇒ 退出码 0。两个 mkdocs 版本（1.5.2 / 1.6.1）生成的锚点一致，也对照过才动手改。
 
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号
