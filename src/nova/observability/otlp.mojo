@@ -41,6 +41,9 @@ from std.collections import Dict
 from std.os import getenv
 from std.python import Python, PythonObject
 
+from nova.observability.trace.native import native_clear
+from nova.observability.trace.store import _span_records_to_py
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Python helper — payload building / HTTP POST / background export (module-level singleton)
@@ -149,7 +152,11 @@ def export_background(endpoint, service_name, headers, timeout, store, sdk_versi
             hdrs.update(headers or {})
             status, _ = post(endpoint, body, hdrs, timeout)
             if 200 <= status < 300:
-                store.clear()
+                # This thread runs in Python and cannot call back into
+                # Mojo, and the snapshot is a copy — clearing it would
+                # clear nothing. Leave the id of the last span shipped;
+                # the next read of the store drops everything up to it.
+                __import__('sys')._nova_trace_pending_drain = store[-1][1]
         except Exception:
             pass
 
@@ -204,16 +211,15 @@ def _sdk_version() -> String:
 
 
 def _snapshot_spans() raises -> PythonObject:
-    """The shared span store (``sys._nova_trace_spans``), lazily created.
+    """Every recorded span, as Python sees it.
 
-    The same store that :func:`nova.observability.trace.trace_export_ndjson`
-    serializes — OTLP export is an alternative consumer of the same data.
+    The same data :func:`nova.observability.trace.trace_export_ndjson`
+    serializes — OTLP export is an alternative consumer of the same
+    store. The spans live in Mojo; this is where they cross over, once
+    per export, in the nine-slot shape the helper below is written
+    against.
     """
-    var sys = Python.import_module("sys")
-    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_trace_spans'))")(sys)
-    if Int(py=Python.int(has_it)) == 0:
-        Python.evaluate("lambda s: setattr(s, '_nova_trace_spans', [])")(sys)
-    return Python.evaluate("lambda s: s._nova_trace_spans")(sys)
+    return _span_records_to_py()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -292,7 +298,9 @@ struct OtlpExporter(Movable, Copyable):
         var status = Int(py=Python.int(Python.evaluate("lambda r: r[0]")(result)))
         var resp_body = String(Python.evaluate("lambda r: r[1]")(result))
         if status >= 200 and status < 300:
-            _ = Python.evaluate("lambda l: l.clear()")(store)
+            # The snapshot is a copy — draining means clearing the Mojo
+            # store it came from, not the copy.
+            native_clear()
         return String(status) + ": " + resp_body
 
     def export_async(mut self) raises:

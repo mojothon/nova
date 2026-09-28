@@ -22,7 +22,6 @@ Run: pixi run mojo run -I src tests/test_trace_span.mojo
 """
 
 from std.collections import List
-from std.python import Python, PythonObject
 
 from nova.observability.trace import (
     trace_export_ndjson,
@@ -31,58 +30,49 @@ from nova.observability.trace import (
     trace_span_start,
 )
 from nova.observability.trace.context import _current_context
-from nova.observability.trace.pyops import _py_int_at, _py_str_at
-from nova.observability.trace.store import _is_py_none, _trace_store
+from nova.observability.trace.native import native_at, native_clear, native_len
 from nova.testing.check import check
 
 
 def _current_span_id() raises -> String:
     """The thread's current span id, ``""`` when there is no context."""
     var ctx = _current_context()
-    if _is_py_none(ctx):
-        return ""
-    return _py_str_at(ctx, 1)
+    return ctx.span_id if ctx.active else String("")
 
 
-def _record_of(span_id: String) raises -> PythonObject:
-    """The store record for *span_id*, or Python ``None`` when absent."""
-    var store = _trace_store()
-    var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(store)))
-    for i in range(n):
-        var rec = store.__getitem__(Python.int(i))
-        if _py_str_at(rec, 1) == span_id:
-            return rec
-    return PythonObject(None)
+def _record_index(span_id: String) raises -> Int:
+    """Where *span_id* sits in the store, or ``-1`` when it is gone."""
+    for i in range(native_len()):
+        if native_at(i).span_id == span_id:
+            return i
+    return -1
 
 
 def _idx_of_current() raises -> Int:
     """The index the current span recorded for itself (``-1`` when none)."""
     var ctx = _current_context()
-    if _is_py_none(ctx):
-        return -1
-    return _py_int_at(ctx, 2)
+    return ctx.idx if ctx.active else -1
 
 
 def _idx_in_record(span_id: String) raises -> Int:
     """``parentIdx`` stored in *span_id*'s record (``-1`` when absent)."""
-    var rec = _record_of(span_id)
-    if _is_py_none(rec):
+    var i = _record_index(span_id)
+    if i == -1:
         return -1
-    return _py_int_at(rec, 7)
+    return native_at(i).parent_idx
 
 
 def _end_ns_of(span_id: String) raises -> Int:
     """``endNs`` of *span_id*: ``0`` while open, ``-1`` when there is no record."""
-    var rec = _record_of(span_id)
-    if _is_py_none(rec):
+    var i = _record_index(span_id)
+    if i == -1:
         return -1
-    return _py_int_at(rec, 5)
+    return native_at(i).end_ns
 
 
 def _store_len() raises -> Int:
     """How many spans the store currently holds."""
-    var store = _trace_store()
-    return Int(py=Python.int(Python.evaluate("lambda l: len(l)")(store)))
+    return native_len()
 
 
 # ── Cases ─────────────────────────────────────────────────────────
@@ -126,8 +116,7 @@ def case_a_drained_store_does_not_trick_the_index() raises:
     trace_reset()
     var root = trace_span_start("root")
     # Drain the store behind the context's back, the way an export does.
-    var sys = Python.import_module("sys")
-    _ = Python.evaluate("lambda s: setattr(s, '_nova_trace_spans', [])")(sys)
+    native_clear()
     check(
         _store_len() == 0,
         "the store is empty while the context still stands",

@@ -1,10 +1,16 @@
-"""Trace shared state — Python-backed span store and thread-local.
+"""Trace shared state — the export bridge and the thread-local.
 
 Lowest layer of the ``nova.observability.trace`` package: every other
 sub-module (``context`` / ``span`` / ``export``) and the
 ``TraceMiddleware`` facade build on these helpers.  Holding them here
 keeps the package's dependency graph one-directional (store → context →
 span → export → facade) so no import cycle is possible.
+
+The spans themselves no longer live here — they live in
+:mod:`nova.observability.trace.native`, in Mojo. What remains is the
+seam: :func:`_span_records_to_py` hands the store to Python once per
+export, in the shape the exporters were already written against, so the
+request path never crosses into Python at all.
 
 Everything here is spelled as a *method call* on an object we already
 hold rather than as a compiled lambda. That matters more than it looks:
@@ -18,17 +24,60 @@ from std.python import Python, PythonObject
 
 from nova.core.clock import wall_clock_ns
 from nova.core.rand import random_hex
+from nova.observability.trace.native import native_at, native_drain_upto, native_len
 from nova.observability.trace.pyops import _build_dict
 
 
-def _trace_store() raises -> PythonObject:
-    """The list of recorded span dicts in ``sys._nova_trace_spans``."""
-    var sys = Python.import_module("sys")
-    # One setdefault replaces "does it exist? make it. now read it back",
-    # which used to be three compiled lambdas on every single call.
-    return sys.__getattr__("__dict__").setdefault(
-        PythonObject("_nova_trace_spans"), Python.list()
-    )
+def _drain_pending_export() raises:
+    """Drop the spans a background OTLP export has already shipped.
+
+    The exporter's worker thread runs in Python and cannot call back
+    into Mojo, so it leaves the id of the last span it shipped in
+    ``sys._nova_trace_pending_drain``. Reading the store is exactly when
+    "already shipped" has to be honored, so that is when it is cashed
+    in — see :func:`native_drain_upto` for why it is an id and not a
+    count.
+    """
+    var d = Python.import_module("sys").__getattr__("__dict__")
+    var pending = d.get(PythonObject("_nova_trace_pending_drain"))
+    if _is_py_none(pending):
+        return
+    _ = d.pop(PythonObject("_nova_trace_pending_drain"), PythonObject(None))
+    native_drain_upto(String(pending))
+
+
+def _span_records_to_py() raises -> PythonObject:
+    """Every recorded span, as a Python list of nine-slot records.
+
+    The one place the Mojo store crosses into Python, and it runs once
+    per export rather than once per span: that is what buys a request
+    path with no Python in it, while :func:`trace_export_ndjson` and the
+    OTLP helper — both written against these slots — keep seeing exactly
+    the shape they saw before.
+
+    Slots, in order: ``traceId``, ``spanId``, ``parentSpanId``, ``name``,
+    ``startNs``, ``endNs``, ``status``, ``parentIdx``, ``attrs`` (flat
+    ``[k, v, ...]``).
+    """
+    _drain_pending_export()
+    var out = Python.list()
+    for i in range(native_len()):
+        var rec = native_at(i)
+        var attrs = Python.list()
+        for j in range(len(rec.attrs)):
+            _ = attrs.append(PythonObject(rec.attrs[j]))
+        var r = Python.list()
+        _ = r.append(PythonObject(rec.trace_id))
+        _ = r.append(PythonObject(rec.span_id))
+        _ = r.append(PythonObject(rec.parent_span_id))
+        _ = r.append(PythonObject(rec.name))
+        _ = r.append(Python.int(rec.start_ns))
+        _ = r.append(Python.int(rec.end_ns))
+        _ = r.append(PythonObject(rec.status))
+        _ = r.append(Python.int(rec.parent_idx))
+        _ = r.append(attrs)
+        _ = out.append(r)
+    return out
 
 
 def _trace_tls() raises -> PythonObject:

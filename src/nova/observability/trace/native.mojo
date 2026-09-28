@@ -40,7 +40,8 @@ from std.collections import List
 from std.ffi import c_int, external_call
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
-from std.time import perf_counter_ns
+
+from nova.core.clock import wall_clock_ns
 
 # ── The home ────────────────────────────────────────────────────────────────
 
@@ -171,7 +172,7 @@ def _ctx_addr() raises -> Int:
     var a = _tls_get()
     if a == 0:
         var p = unsafe_alloc[SpanContext](1)
-        p.unsafe_offset(0).init_pointee_move(SpanContext()^)
+        p.unsafe_offset(0).unsafe_write(SpanContext())
         a = Int(p)
         _tls_set(a)
     return a
@@ -270,7 +271,7 @@ def _store_addr() raises -> Int:
     a = _slot_load(_SLOT_STORE)
     if a == 0:
         var p = unsafe_alloc[SpanStore](1)
-        p.unsafe_offset(0).init_pointee_move(SpanStore()^)
+        p.unsafe_offset(0).unsafe_write(SpanStore())
         a = Int(p)
         _slot_store(_SLOT_STORE, a)
     _unlock()
@@ -284,8 +285,13 @@ def _store() raises -> Pointer[SpanStore, MutUntrackedOrigin]:
 
 
 def now_ns() -> Int:
-    """Monotonic nanoseconds — the clock the spans are stamped with."""
-    return Int(perf_counter_ns())
+    """Wall-clock nanoseconds — the clock the spans are stamped with.
+
+    ``CLOCK_REALTIME``, not a monotonic reading: exports publish these
+    straight out as epoch timestamps, which a monotonic clock cannot
+    supply.
+    """
+    return wall_clock_ns()
 
 
 def native_append(
@@ -350,3 +356,26 @@ def native_clear() raises:
     """Drop every recorded span (called once an export has drained them)."""
     var s = _store()
     s[].records = List[SpanRecord]()
+
+
+def native_drain_upto(span_id: String) raises:
+    """Drop every span up to and including *span_id*.
+
+    How a background export drains the store. The exporter's worker runs
+    on the Python side and has no way to call back into Mojo, so it
+    leaves the id of the last span it shipped and the next read of the
+    store drops everything up to it.
+
+    Keyed on the id rather than a count, and that is the whole point: a
+    count would take the spans recorded *after* the export began with it,
+    and if the store was reset meanwhile the id is simply absent and
+    nothing is dropped.
+    """
+    var s = _store()
+    for i in range(len(s[].records)):
+        if s[].records[i].span_id == span_id:
+            var rest = List[SpanRecord]()
+            for j in range(i + 1, len(s[].records)):
+                rest.append(s[].records[j].copy())
+            s[].records = rest^
+            return

@@ -28,8 +28,9 @@ What you get:
   request's tracestate from inside a handler; ``TraceMiddleware`` echoes
   it into the response header.
 - ``trace_span_start`` / ``trace_span_end`` — nested span lifecycle.
-  Spans are recorded in a shared store (``sys._nova_trace_spans``) so
-  every worker and the event loop see the same trace.
+  Spans are recorded in a process-wide Mojo store (see
+  :mod:`nova.observability.trace.native`) so every worker and the event
+  loop see the same trace — and the request path stays free of Python.
 - ``trace_export_ndjson`` — one JSON document per span per line, ready
   to pipe into the NDJSON structured logger or any OTLP-style collector.
 - ``TraceMiddleware`` — creates a root span per HTTP request, parses an

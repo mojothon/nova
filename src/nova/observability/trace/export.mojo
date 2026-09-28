@@ -7,8 +7,9 @@ context and request tracestate).
 
 from std.python import Python, PythonObject
 
+from nova.observability.trace.native import native_clear
 from nova.observability.trace.pyops import _py_len
-from nova.observability.trace.store import _trace_store
+from nova.observability.trace.store import _span_records_to_py
 from nova.observability.trace.context import _clear_context, _set_tracestate
 
 
@@ -20,7 +21,9 @@ def trace_export_ndjson() raises -> String:
     (``null`` for unclosed spans).  Suitable for the structured NDJSON
     logger or direct ingestion by a collector.
     """
-    var store = _trace_store()
+    # Records cross into Python here, once per export — the span path
+    # itself never does.
+    var store = _span_records_to_py()
     var n = _py_len(store)
     var json_mod = Python.import_module("json")
     # Records are nine slots, so this is where they get their names back:
@@ -54,9 +57,6 @@ def trace_export_ndjson() raises -> String:
 def trace_reset() raises:
     """Clear all recorded spans, the current thread context and the
     current tracestate (for tests)."""
-    var sys = Python.import_module("sys")
-    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_trace_spans'))")(sys)
-    if Int(py=Python.int(has_it)) == 1:
-        Python.evaluate("lambda s: setattr(s, '_nova_trace_spans', [])")(sys)
+    native_clear()
     _clear_context()
     _set_tracestate(PythonObject(None))
