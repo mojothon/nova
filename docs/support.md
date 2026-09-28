@@ -39,7 +39,9 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
   这一段有过一次反转，记下来避免再退回去：此前 `mkdocs build` **不在** CI 里（只有编译 / 零弃用警告 / 热路径 / 弃用台账四个 job），于是 `mkdocs.yml` 里一个无效配置项（顶层 `site_favicon`，正确位置是 `theme.favicon`）让 favicon 静默失效了很久 —— 它在严格模式下是会让构建**直接失败**的，只是从来没人跑过。同理，页内死锚点默认只是 INFO，严格模式也拦不住，所以 `mkdocs.yml` 里把 `validation.anchors` 提到了 `warn`。
 
-  ⚠️ 本地构建请用 **mkdocs 1.6+**（`validation.anchors` 只有 1.6 认识；1.5 见到不认识的键只会给一条 warning，而在 `--strict` 下那就是失败）。CI 用的是 `mkdocs>=1.6,<2` + `shadocs>=1.0,<2`，装在独立 venv 里 —— 这两个包都不在 `pixi.toml` 依赖中。
+  ⚠️ 本地构建请用 **mkdocs 1.6+**（`validation.anchors` 只有 1.6 认识；1.5 见到不认识的键只会给一条 warning，而在 `--strict` 下那就是失败）。CI 用的是 `mkdocs>=1.6,<2` + `shadocs>=1.0,<2`，装在独立 venv 里；本地走 `pixi run mkdocs`（这两个包也在 `pixi.toml` 的 `[pypi-dependencies]` 里 —— 主题 shadocs 只有 PyPI 上有）。两条路的版本下限一致，**只装 mkdocs 不装 shadocs 会以 `Unrecognised theme name` 直接失败**。
+
+- **怎么看构建好的文档站**（2026-09-28 起，团队内部走这条）：CI 的 `docs-build` job 把站点挂成 artifact（`nova-docs-site`，保留 30 天）—— Actions 里下载解压打开即可。本地则是 `pixi run mkdocs serve`。另有一条 `docs-pages.yml` 可发到 GitHub Pages，但**手动触发**、不是每次 push：本仓库私有，而 Pages 站点是公开的（仓库设私有不会让站点跟着私有），且私有仓库开 Pages 需付费计划；更要紧的是文档里那 13 条 `github.com/mojothon/nova/blob/main/...` 链接对外部读者是 404 —— 与上一条同源，只是换到「站点形态」下再问一次「读者够不够得到」。要公开发布，先处理这批链接。
 
 ## 五、维护治理
 
