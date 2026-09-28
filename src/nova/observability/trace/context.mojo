@@ -21,6 +21,12 @@ from nova.observability.trace.pyops import (
     _py_setattr,
     _py_tuple,
 )
+from nova.observability.trace.native import (
+    SpanContext,
+    native_clear_current,
+    native_current,
+    native_set_current,
+)
 from nova.observability.trace.store import (
     _trace_tls,
     _set_dict,
@@ -442,18 +448,15 @@ def trace_state_remove(key: String) raises -> Bool:
 # ── Current-span context (thread-local) ──────────────────────────────────────
 
 
-def _current_context() raises -> PythonObject:
-    """The thread's current ``(traceId, spanId, idx)`` tuple, or None.
+def _current_context() raises -> SpanContext:
+    """This thread's current span; ``.active`` is False when there is none.
 
-    Positional rather than a dict: this is read and written on every
-    span start and end, and the tuple costs one call to build and
-    ``obj[i]`` to read where a dict cost a zip-and-slice plus a
-    string-keyed lookup. It never leaves this package.
+    A Mojo struct rather than a Python tuple: this is read and written on
+    every span start and end, and each of those was a Python crossing
+    before (GIL plus a tuple to build). The ``idx`` it carries is what
+    lets :func:`trace_span_end` close the current span in constant time.
     """
-    var tls = _trace_tls()
-    # getattr: a thread that never ran TraceMiddleware has no ``current``
-    # attribute yet (standalone trace_span_start use) — treat as no context.
-    return _py_getattr_or_none(tls, "current")
+    return native_current()
 
 
 def _set_context(trace_id: String, span_id: String, idx: Int = -1) raises:
@@ -466,22 +469,13 @@ def _set_context(trace_id: String, span_id: String, idx: Int = -1) raises:
     between exports, so that walk cost grew with every span the process
     had *ever* recorded, which made each request slower than the last.
     """
-    var tls = _trace_tls()
-    var parts = Python.list()
-    _ = parts.append(PythonObject(trace_id))
-    _ = parts.append(PythonObject(span_id))
-    _ = parts.append(Python.int(idx))
-    _py_setattr(tls, "current", _py_tuple(parts))
+    native_set_current(trace_id, span_id, idx)
 
 
 def _current_context_idx() raises -> Int:
     """The current span's store index, or ``-1`` when absent or unknown."""
-    var ctx = _current_context()
-    if _is_py_none(ctx):
-        return -1
-    return _py_int_at(ctx, 2)
+    return native_current().idx
 
 
 def _clear_context() raises:
-    var tls = _trace_tls()
-    _py_setattr(tls, "current", PythonObject(None))
+    native_clear_current()

@@ -1,26 +1,30 @@
 """Trace span lifecycle — start / end with parent chaining.
 
 Third layer of the ``nova.observability.trace`` package: records spans
-into the Python-backed store (``sys._nova_trace_spans``) and maintains
-the thread-local current span via ``nova.observability.trace.context``.
-Depends on ``store`` + ``context``; consumed by ``export`` and the
-``TraceMiddleware`` facade.
+into the Mojo-native store (:mod:`nova.observability.trace.native`) and
+maintains the thread-local current span via
+``nova.observability.trace.context``.  Depends on ``store`` + ``context``;
+consumed by ``export`` and the ``TraceMiddleware`` facade.
+
+Nothing on this path touches Python any more, and that is the whole point
+of it: a span is started and ended once per instrumented operation, and a
+Python crossing in there (GIL plus objects to build) cost more than the
+work it was bookkeeping for. The store is a Mojo list, the current span is
+a Mojo struct in TLS, the ids come from the OS CSPRNG and the clock reads
+``CLOCK_REALTIME`` directly.
 """
 
-from std.collections import Dict
-from std.python import Python, PythonObject
+from std.collections import Dict, List
 
-from nova.observability.trace.pyops import (
-    _py_int_at,
-    _py_len,
-    _py_str_at,
+from nova.observability.trace.native import (
+    native_append,
+    native_at,
+    native_close,
+    native_find,
+    native_len,
+    native_span_id_at,
 )
-from nova.observability.trace.store import (
-    _trace_store,
-    _is_py_none,
-    _now_ns,
-    _new_hex_id,
-)
+from nova.observability.trace.store import _new_hex_id, _now_ns
 from nova.observability.trace.context import (
     _current_context,
     _current_context_idx,
@@ -29,53 +33,18 @@ from nova.observability.trace.context import (
 )
 
 
-# A span record is nine slots in a Python list, in this order. Not a dict:
-# a dict costs a zip-and-slice to build on every span and a string-keyed
-# hash to read, and both happen on the request path, twice per span. The
-# slots are fixed by construction, so only exports give them names — and
-# they do it with the same aliases, because ``rec[7]`` tells nobody
-# anything. Attributes ride as a flat ``[k, v, k, v]`` list for the same
-# reason, and become a dict only when an export needs one.
-comptime _REC_TRACE_ID = 0
-comptime _REC_SPAN_ID = 1
-comptime _REC_PARENT_SPAN_ID = 2
-comptime _REC_NAME = 3
-comptime _REC_START_NS = 4
-comptime _REC_END_NS = 5
-comptime _REC_STATUS = 6
-comptime _REC_PARENT_IDX = 7
-comptime _REC_ATTRS = 8
+def _attrs_to_pairs(attrs: Dict[String, String]) -> List[String]:
+    """Attributes as a flat ``[k, v, k, v]`` list.
 
-
-def _new_record(
-    name: String,
-    trace_id: String,
-    span_id: String,
-    parent_id: String,
-    attrs: Dict[String, String],
-    parent_idx: Int,
-) raises -> PythonObject:
-    """A span record: nine slots, in the order the ``_REC_*`` aliases give.
-
-    ``parentIdx`` is bookkeeping rather than trace data: where the parent
-    sits in the store, so closing this span can hand the context back to
-    it without a search. Exports drop it next to ``endNs``.
+    Flat for the same reason the old Python record was: built once per
+    span, and only becomes a dict when an export needs one — which is off
+    this path.
     """
-    var attr_pairs = Python.list()
+    var out = List[String]()
     for kv in attrs.items():
-        _ = attr_pairs.append(PythonObject(kv.key))
-        _ = attr_pairs.append(PythonObject(kv.value))
-    var rec = Python.list()
-    _ = rec.append(PythonObject(trace_id))
-    _ = rec.append(PythonObject(span_id))
-    _ = rec.append(PythonObject(parent_id))
-    _ = rec.append(PythonObject(name))
-    _ = rec.append(Python.int(_now_ns()))
-    _ = rec.append(Python.int(0))
-    _ = rec.append(PythonObject("ok"))
-    _ = rec.append(Python.int(parent_idx))
-    _ = rec.append(attr_pairs)
-    return rec
+        out.append(kv.key)
+        out.append(kv.value)
+    return out^
 
 
 def _span_start_with_parent(
@@ -96,12 +65,11 @@ def _span_start_with_parent(
     # Where the parent sits, so closing this span can hand the context
     # back to it without searching the store.
     var parent_idx = _current_context_idx()
-    var rec = _new_record(name, tid, span_id, parent_id, attrs, parent_idx)
-    var store = _trace_store()
-    # The record lands at the end: this index is how trace_span_end finds
-    # it again in constant time.
-    var idx = _py_len(store)
-    _ = store.append(rec)
+    # The record lands at the end, and that index is how trace_span_end
+    # finds it again in constant time.
+    var idx = native_append(
+        tid, span_id, parent_id, name, _attrs_to_pairs(attrs), parent_idx
+    )
     _set_context(tid, span_id, idx)
     return span_id
 
@@ -126,12 +94,12 @@ def trace_span_start(
             trace_span_end(sid, "error")
             raise e
     """
-    var trace_id = ""
-    var parent_id = ""
     var ctx = _current_context()
-    if not _is_py_none(ctx):
-        trace_id = _py_str_at(ctx, 0)
-        parent_id = _py_str_at(ctx, 1)
+    var trace_id = String("")
+    var parent_id = String("")
+    if ctx.active:
+        trace_id = ctx.trace_id
+        parent_id = ctx.span_id
     return _span_start_with_parent(name, trace_id, parent_id, attrs)
 
 
@@ -148,56 +116,29 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     with the process's whole history, and with it the cost of every
     request after the first.
     """
-    var store = _trace_store()
-    var n = _py_len(store)
     var ctx = _current_context()
-    var cur_span = ""
-    if not _is_py_none(ctx):
-        cur_span = _py_str_at(ctx, 1)
+    var cur_span = ctx.span_id if ctx.active else String("")
+    var close_idx = -1
 
-    var found = False
-    var parent_id = ""
-    var parent_idx = -1
-    var rec = PythonObject(None)
-
-    if cur_span == span_id:
-        var idx = _py_int_at(ctx, 2)
-        if idx >= 0 and idx < n:
-            var cand = store.__getitem__(Python.int(idx))
-            # An export may have emptied the store underneath us: trust
-            # the index only while it still names this span.
-            if _py_str_at(cand, _REC_SPAN_ID) == span_id:
-                found = True
-                rec = cand
-                parent_id = _py_str_at(cand, _REC_PARENT_SPAN_ID)
-                parent_idx = _py_int_at(cand, _REC_PARENT_IDX)
-
-    if not found:
-        for i in range(n):
-            var cand = store.__getitem__(Python.int(i))
-            var sid = _py_str_at(cand, _REC_SPAN_ID)
-            if sid == span_id:
-                found = True
-                rec = cand
-                parent_id = _py_str_at(cand, _REC_PARENT_SPAN_ID)
-                parent_idx = _py_int_at(cand, _REC_PARENT_IDX)
-                break
-    if not found:
+    if ctx.active and cur_span == span_id and ctx.idx >= 0:
+        # Trust the carried index only while it still names this span: an
+        # export may have emptied the store underneath us.
+        if ctx.idx < native_len() and native_span_id_at(ctx.idx) == span_id:
+            close_idx = ctx.idx
+    if close_idx == -1:
+        close_idx = native_find(span_id)
+    if close_idx == -1:
         return
 
-    # ``_now_ns`` is native: the previous spelling reached into Python's
-    # ``time.time_ns`` for a clock Mojo already reads directly.
-    # Slots, not keys: the record is a list, and ``rec[i] = v`` writes
-    # straight through — the dict spelling built a patch dict and merged
-    # it, which cost a zip-and-slice to fill in two fields.
-    rec[Python.int(_REC_END_NS)] = Python.int(_now_ns())
-    rec[Python.int(_REC_STATUS)] = PythonObject(status)
+    var rec = native_at(close_idx)
+    var parent_id = rec.parent_span_id
+    var parent_idx = rec.parent_idx
+    native_close(close_idx, _now_ns(), status)
 
     # Restore the parent as current context (only when we are the current span).
-    if _is_py_none(ctx) or cur_span != span_id:
+    if not ctx.active or cur_span != span_id:
         return
     if parent_id == "":
         _clear_context()
     else:
-        var trace_id = _py_str_at(ctx, 0)
-        _set_context(trace_id, parent_id, parent_idx)
+        _set_context(ctx.trace_id, parent_id, parent_idx)

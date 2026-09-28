@@ -65,7 +65,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import TraceConfig, middleware_config_trace
 from nova.observability.sampler import TraceSampler, sampler_decide
 
-from nova.observability.trace.pyops import _py_len, _py_str_at
+from nova.observability.trace.pyops import _py_len
 from nova.observability.trace.store import (
     _set_dict,
     _is_py_none,
@@ -228,7 +228,7 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # One compiled lambda here cost 144 us/request on its own — far more
     # than the ~10 us a bare evaluate measures standalone: compiling takes
     # global state and breaks the GIL hold the rest of the chain relies on.
-    var trace_id_out = _py_str_at(ctx, 0)
+    var trace_id_out = ctx.trace_id if ctx.active else String("")
     var outbound_tp2 = trace_build_traceparent(trace_id_out, span_id)
 
     try:
