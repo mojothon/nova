@@ -42,6 +42,7 @@ from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 
 from nova.core.clock import wall_clock_ns
+from nova.core.rand import random_bytes
 
 # ── The home ────────────────────────────────────────────────────────────────
 
@@ -57,6 +58,10 @@ comptime _SLOT_KEY = 1
 comptime _SLOT_STORE = 2
 comptime _SLOT_TS_KEY = 8
 """Second TLS key — the per-thread request tracestate (see below)."""
+
+comptime _SLOT_RAND_AVAIL = 9
+comptime _POOL_SLOT = 16  # 64 slots = 512 bytes of pooled randomness
+comptime _POOL_BYTES = 512
 comptime _MUTEX_OFF = 24  # byte offset: slot 3, 8-byte aligned
 comptime _MAGIC = 0x4E4F564154524331  # "NOVATRC1"
 
@@ -496,3 +501,67 @@ def native_ts_remove(key: String) raises -> Bool:
             rest.append(s[].pairs[j])
     s[].pairs = rest^
     return True
+
+
+# ── Pooled randomness for span and trace ids ────────────────────────────────
+
+comptime _HEX = "0123456789abcdef"
+
+
+def native_random_hex(n_bytes: Int) raises -> String:
+    """*n_bytes* CSPRNG bytes as lowercase hex, drawn from a pool.
+
+    Drawing 16 bytes straight from ``/dev/urandom`` measures ~3.3 µs:
+    one open plus one read per id, twice per span, which made id
+    generation the largest single cost on the span path. The pool turns
+    that into one 512-byte read every ~21 spans.
+
+    It does not weaken the randomness — same device, same bytes, each
+    handed out once — and it is deliberately *not*
+    :func:`nova.core.rand.random_bytes`: that one is on the CSRF and
+    password-salt path, where a shared pool is a change nobody asked for.
+    """
+    _ = _arena()
+    var raw = _rand_bytes(n_bytes)
+    var out = String(capacity=n_bytes * 2 + 1)
+    for i in range(n_bytes):
+        out += _HEX[byte=Int(raw[i]) >> 4]
+        out += _HEX[byte=Int(raw[i]) & 0xF]
+    return out^
+
+
+def _rand_bytes(n: Int) raises -> List[UInt8]:
+    """*n* bytes from the pool, refilling it when it cannot serve them.
+
+    The slot counts bytes *left*, not bytes used. It has to: a freshly
+    mapped arena reads as zero, and "zero bytes left" is the pool being
+    empty — whereas "zero bytes used" would read as a full, untouched
+    pool and hand out the mapping's zeros as random ids.
+    """
+    _lock()
+    var avail = _slot_load(_SLOT_RAND_AVAIL)
+    if avail < n:
+        try:
+            var fresh = random_bytes(_POOL_BYTES)
+            var p = Pointer[UInt8, MutUntrackedOrigin](
+                unsafe_from_address=_slot_addr(_POOL_SLOT)
+            )
+            for i in range(_POOL_BYTES):
+                p.unsafe_offset(i).unsafe_write(fresh[i])
+            avail = _POOL_BYTES
+        except e:
+            # An id that cannot be drawn is an error the caller can
+            # see; a mutex left taken is a deadlock nobody can.
+            _slot_store(_SLOT_RAND_AVAIL, 0)
+            _unlock()
+            raise Error(String(e))
+    var start = _POOL_BYTES - avail
+    var pool = Pointer[UInt8, MutUntrackedOrigin](
+        unsafe_from_address=_slot_addr(_POOL_SLOT)
+    )
+    var out = List[UInt8](capacity=n)
+    for i in range(n):
+        out.append(pool.unsafe_offset(start + i)[])
+    _slot_store(_SLOT_RAND_AVAIL, avail - n)
+    _unlock()
+    return out^

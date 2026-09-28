@@ -24,7 +24,12 @@ from std.python import Python, PythonObject
 
 from nova.core.clock import wall_clock_ns
 from nova.core.rand import random_hex
-from nova.observability.trace.native import native_at, native_drain_upto, native_len
+from nova.observability.trace.native import (
+    native_at,
+    native_drain_upto,
+    native_len,
+    native_random_hex,
+)
 
 
 def _drain_pending_export() raises:
@@ -107,4 +112,8 @@ def _new_hex_id(byte_len: Int) raises -> String:
     16 bytes → 32-char trace id; 8 bytes → 16-char span id (W3C sizes).
     Drawn natively from the OS CSPRNG (``/dev/urandom``).
     """
-    return random_hex(byte_len)
+    # Pooled, not one read per id: this is called twice per span, and at
+    # ~3.3 µs a read it was the largest cost on the span path. See
+    # :func:`native_random_hex` for why the pool is not shared with the
+    # security path.
+    return native_random_hex(byte_len)
