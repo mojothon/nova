@@ -47,7 +47,9 @@ struct LegacyErrorBodiesMiddleware(Movable, Copyable):
 
     def install(mut self) raises -> MiddlewareHandler:
         """Return a ``MiddlewareHandler`` (this middleware has no config)."""
-        return MiddlewareHandler(_legacy_fn, middleware_config_none())
+        return MiddlewareHandler(
+            _legacy_fn, middleware_config_none(), python_free=True
+        )
 
 
 def _legacy_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:

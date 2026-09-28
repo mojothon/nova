@@ -222,5 +222,7 @@ struct CORSMiddleware(Movable, Copyable):
         nothing shared for one to overwrite the other in.
         """
         return MiddlewareHandler(
-            _cors_fn, middleware_config_cors(self.config.copy())
+            _cors_fn,
+            middleware_config_cors(self.config.copy()),
+            python_free=True,
         )

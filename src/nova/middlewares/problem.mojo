@@ -74,7 +74,9 @@ struct ProblemDetailsMiddleware(Movable, Copyable):
         """Return a ``MiddlewareHandler`` carrying this instance's config."""
         var config = ProblemConfig(self.include_instance)
         return MiddlewareHandler(
-            _problem_fn, middleware_config_problem(config^)
+            _problem_fn,
+            middleware_config_problem(config^),
+            python_free=True,
         )
 
 

@@ -52,6 +52,24 @@ def _path_only(url: String) -> String:
     return url
 
 
+def _any_python_middleware(middlewares: List[MiddlewareHandler]) -> Bool:
+    """Whether any middleware in *middlewares* declined to promise purity.
+
+    A module-level helper rather than a method so the constructor can
+    call it while ``out self`` is still being filled in.
+
+    Since 4.2 middleware may vouch for itself
+    (:attr:`~nova.core.middleware.MiddlewareHandler.python_free`); Nova's
+    own eight do, having no Python contact anywhere in their call graph.
+    Silence is not a promise — anything unmarked still counts here, so a
+    third-party middleware behaves exactly as it did before.
+    """
+    for i in range(len(middlewares)):
+        if not middlewares[i].python_free:
+            return True
+    return False
+
+
 # ── Static mount descriptor ──────────────────────────────────────────
 
 
@@ -124,10 +142,12 @@ struct NovaAppHandler(OffloadHandler, Movable):
     """Cached ``router.raw.has_offload()`` — gates ``wants_offload``."""
     var _python_features: Bool
     """Cached "something that runs on *every* request may reach CPython":
-    middleware, before/after hooks, static mounts and exception
-    handlers.  None of them can be inspected, and none of them is
-    per-route, so their presence rules out a per-route promise — see
-    :meth:`python_free`."""
+    middleware that declined to promise purity, before/after hooks,
+    static mounts and exception handlers.  Hooks and mounts cannot be
+    inspected at all; middleware can vouch for itself since 4.2
+    (:attr:`~nova.core.middleware.MiddlewareHandler.python_free`), so
+    only the *unpromised* ones count.  None of them is per-route, so any
+    one of them rules out a per-route promise — see :meth:`python_free`."""
     var _serves_python: Bool
     """Cached "handling a request may reach CPython" — see
     :meth:`serves_python`.  ``False`` used to require an app made
@@ -159,7 +179,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
         self._has_raw = self.router.raw.count() > 0
         self._raw_offload = self.router.raw.has_offload()
         self._python_features = (
-            len(self.middlewares) > 0
+            _any_python_middleware(self.middlewares)
             or len(self.before_hooks) > 0
             or len(self.after_hooks) > 0
             or len(self.static_mounts) > 0
@@ -383,9 +403,12 @@ struct NovaAppHandler(OffloadHandler, Movable):
         ``True``:
 
         - A feature that runs on *every* request and cannot be
-          inspected: middleware, before/after hooks, static mounts and
-          exception handlers (DI, session data, i18n catalogs and
-          Jinja2 templates all arrive as middleware).
+          inspected: before/after hooks, static mounts and exception
+          handlers (DI, session data, i18n catalogs and Jinja2 templates
+          all arrive as middleware of that kind). Middleware itself
+          leaves this list once it promises purity — see
+          :attr:`~nova.core.middleware.MiddlewareHandler.python_free` —
+          so since 4.2 only the middleware that stays silent counts.
         - An ordinary route that made no promise.  Its handler is an
           arbitrary closure — Nova cannot look inside it, so a route
           counts as Python-bound until the author declares otherwise
@@ -415,10 +438,12 @@ struct NovaAppHandler(OffloadHandler, Movable):
           are Python-free by the same contract the offload lane rides
           on — whatever else the app registered is irrelevant.
         - This request matches an ordinary route that declared
-          ``python_free=True`` *and* the app installs no middleware,
-          hook, static mount or exception handler.  The promise has to
-          cover the whole path the request takes, and those four run
-          before the handler no matter which route matched.
+          ``python_free=True``, the app installs no hook, static mount
+          or exception handler, and every installed middleware promises
+          purity in turn.  The promise has to cover the whole path the
+          request takes, and middleware does run before the handler no
+          matter which route matched — but one that vouches for itself
+          is part of a path that stays Python-free.
 
         Anything else answers ``False``.  Deliberately conservative: on
         a raw pthread a wrong ``True`` is a segfault, not an exception

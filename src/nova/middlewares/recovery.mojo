@@ -58,7 +58,9 @@ struct RecoveryMiddleware(Movable, Copyable):
         """Return a ``MiddlewareHandler`` carrying this instance's config."""
         var config = RecoveryConfig(self.include_detail, self.log_to_stderr)
         return MiddlewareHandler(
-            _recovery_fn, middleware_config_recovery(config^)
+            _recovery_fn,
+            middleware_config_recovery(config^),
+            python_free=True,
         )
 
 

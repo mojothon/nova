@@ -14,8 +14,13 @@ down both directions of that caution:
   hooks entirely and so are pure whatever else the app registered;
 - and except an ordinary route that *declared* itself pure
   (``app.get(..., python_free=True)``): Nova cannot prove anything about
-  an arbitrary closure, so the promise has to come from the author, and
-  it is void the moment a hook or middleware stands in the way.
+  an arbitrary closure, so the promise has to come from the author. A
+  hook still voids it outright — nothing about a hook can be inspected
+  — but since 4.2 middleware can promise the same thing *about itself*
+  (``MiddlewareHandler.python_free``): what a promise has to cover is
+  the whole path the request takes, and a middleware that vouches for
+  itself is part of a path that stays pure. Silence is not a promise, so
+  middleware that does not opt in behaves exactly as before.
 
 The last case is the tripwire tying the predicate back to reality: what
 ``python_free`` calls pure must be exactly what ``serve`` dispatches to
@@ -35,8 +40,10 @@ Run: pixi run mojo run -I src tests/test_python_free_lane.mojo
 from std.collections import List
 
 from nova.app import Nova
+from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Request, Response, text
+from nova.middlewares import RequestIDMiddleware
 from nova.testing.check import check
 
 
@@ -60,6 +67,11 @@ def _error_handler(
 def _allow(method: String, url: String) raises -> Bool:
     """Hook that lets everything through (its body is not the point)."""
     return True
+
+
+def _passthrough_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Middleware that promises nothing — a stand-in for third-party code."""
+    return pipeline.next(req^)
 
 
 def _body_string(resp: Response) raises -> String:
@@ -317,6 +329,78 @@ def case_a_promise_cannot_cover_the_hooks() raises:
     )
 
 
+def case_pure_middleware_keeps_a_declared_route_free() raises:
+    """Middleware that vouches for itself does not void the promise.
+
+    Nova's own middleware has no Python contact anywhere in its call
+    graph — not an ``evaluate``, not a dict — and marks itself
+    accordingly, so an app that installs it alongside a declared route
+    keeps the guarantee that route asked for.
+    """
+    var app = Nova()
+    var rid = RequestIDMiddleware()
+    app.add_middleware(rid.install())
+    app.get("/ping", _nova, python_free=True)
+    var handler = app.build_handler()
+
+    check(
+        not handler.serves_python(),
+        "pure middleware plus a declared route bind no Python",
+    )
+    check(
+        handler.python_free("GET", "/ping"),
+        "so this request is served without holding the GIL",
+    )
+    check(
+        handler.python_free("GET", "/missing"),
+        "its 404 included: nothing on the path reached Python",
+    )
+    check(
+        _body_string(handler.serve(Request("GET", "/ping", List[UInt8]())))
+        == "nova",
+        "and it really ran through the middleware to the handler",
+    )
+
+
+def case_silent_middleware_voids_the_promise() raises:
+    """Silence is not a promise: unmarked middleware stays bound.
+
+    The tripwire for the whole widening. Freeing middleware is only safe
+    because declining still means "assume it may reach Python" — third
+    party middleware that never opts in must behave exactly as it did
+    before 4.2.
+    """
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(_passthrough_mw))
+    app.get("/ping", _nova, python_free=True)
+    var handler = app.build_handler()
+
+    check(handler.serves_python(), "an unmarked middleware may reach Python")
+    check(
+        not handler.python_free("GET", "/ping"),
+        "so the route's promise is void: this request crosses middleware",
+    )
+
+
+def case_one_silent_middleware_is_enough() raises:
+    """Purity is unanimous: pure ones do not cover for a silent one."""
+    var app = Nova()
+    var rid = RequestIDMiddleware()
+    app.add_middleware(rid.install())
+    app.add_middleware(MiddlewareHandler(_passthrough_mw))
+    app.get("/ping", _nova, python_free=True)
+    var handler = app.build_handler()
+
+    check(
+        handler.serves_python(),
+        "every middleware has to vouch, not just the ones that did",
+    )
+    check(
+        not handler.python_free("GET", "/ping"),
+        "one silent middleware puts the request back behind the GIL",
+    )
+
+
 def main() raises:
     case_raw_only_app_is_python_free()
     case_an_ordinary_route_binds_python()
@@ -328,3 +412,6 @@ def main() raises:
     case_a_declared_route_is_python_free()
     case_one_undeclared_route_keeps_the_app_bound()
     case_a_promise_cannot_cover_the_hooks()
+    case_pure_middleware_keeps_a_declared_route_free()
+    case_silent_middleware_voids_the_promise()
+    case_one_silent_middleware_is_enough()

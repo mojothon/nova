@@ -44,7 +44,7 @@ var client = TestClient.from_app(app)
 - **代价是真的**:这两条是普通路由,文档快照存在进程级 dict 里 —— 挂上它们,整个应用对
   `python_free()` 变成假(`src/nova/http/app_handler.mojo` 的判据只要存在一个普通 handler 就为真),
   而那是 HTTP/3 反应器要不要取 GIL 的依据(2.1 起普通路由可以声明 `python_free=True` 拿回这个判定,前提
-  是没装中间件 / hook / 静态挂载 / 自定义异常处理器 —— 见 [roadmap](plans/roadmap-v2.md) 的 V2-10)。
+  是 hook / 静态挂载 / 自定义异常处理器都没装、装的中间件也都承诺了 `python_free` —— 见 [roadmap](plans/roadmap-v2.md) 的 V2-10)。
   一个调试用的挂载点不该让这类判定默认失守 —— 这是把默认值翻过来的直接原因,两侧都钉在
   `tests/test_python_free_lane.mojo` 末尾两个用例上。
 

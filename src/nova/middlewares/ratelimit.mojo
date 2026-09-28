@@ -222,7 +222,9 @@ struct RateLimitMiddleware(Movable, Copyable):
         )
 
         return MiddlewareHandler(
-            _ratelimit_fn, middleware_config_rate_limit(config^)
+            _ratelimit_fn,
+            middleware_config_rate_limit(config^),
+            python_free=True,
         )
 
 

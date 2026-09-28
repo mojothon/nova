@@ -35,23 +35,44 @@ from nova.middlewares.configs import MiddlewareConfig, middleware_config_none
 struct MiddlewareHandler(Movable, Copyable):
     var f: def(var NovaRequest, Pipeline) raises thin -> Response
     var cfg: ArcPointer[MiddlewareConfig]
+    var python_free: Bool
+    """The author's promise that this middleware never reaches CPython.
+
+    Middleware runs before the handler no matter which route matched, so
+    an ordinary route's ``python_free=True`` used to be void the moment
+    *any* middleware was installed: Nova cannot look inside a closure to
+    see whether it crosses into Python. This flag is how a middleware
+    answers that question for itself.
+
+    Defaults to ``False`` for the same reason a route does — silence is
+    not a promise. Nova's own middleware marks itself ``True`` (none of
+    it touches Python); third-party middleware opts in when its author
+    can vouch for it. Consulted by
+    :meth:`~nova.http.app_handler.NovaAppHandler.python_free`, where a
+    wrong ``True`` costs a segfault on the HTTP/3 reactor rather than an
+    exception anyone can catch.
+    """
 
     @always_inline
     def __init__(
         out self,
         f: def(var NovaRequest, Pipeline) raises thin -> Response,
+        python_free: Bool = False,
     ):
         self.f = f
         self.cfg = ArcPointer(middleware_config_none())
+        self.python_free = python_free
 
     @always_inline
     def __init__(
         out self,
         f: def(var NovaRequest, Pipeline) raises thin -> Response,
         var cfg: MiddlewareConfig,
+        python_free: Bool = False,
     ):
         self.f = f
         self.cfg = ArcPointer(cfg^)
+        self.python_free = python_free
 
 
 # ── Pipeline ───────────────────────────────────────────────────────────────
