@@ -622,11 +622,9 @@ struct MigrationManager[
                     var ci_name = String(ci["name"])
                     if ci_name == String(id_col):
                         continue  # never drop the primary key
-                    var ci_type = String(
-                        Python.evaluate("lambda t: t if t else 'TEXT'")(
-                            PythonObject(String(ci["type"]))
-                        )
-                    )
+                    var ci_type = String(ci["type"])
+                    if ci_type == "":
+                        ci_type = "TEXT"
                     _ = up.append(
                         "ALTER TABLE " + _quote_ident(String(table_name))
                         + " DROP COLUMN " + _quote_ident(ci_name)

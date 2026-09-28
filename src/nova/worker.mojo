@@ -234,8 +234,7 @@ def master_monitor(workers: PythonObject) raises:
             for i in range(num_workers):
                 var proc = workers[i]
                 var retcode = proc.poll()
-                var is_none = Python.evaluate("lambda o: o is None")
-                if Int(py=Python.int(is_none(retcode))) == 1:
+                if retcode is None:
                     continue
 
                 var exit_code = Int(py=Python.int(retcode))
@@ -280,8 +279,7 @@ def _shutdown_workers(workers: PythonObject) raises:
         for i in range(count):
             try:
                 var retcode = workers[i].poll()
-                var is_none = Python.evaluate("lambda o: o is None")
-                if Int(py=Python.int(is_none(retcode))) == 1:
+                if retcode is None:
                     all_dead = False
             except:
                 pass
@@ -292,8 +290,7 @@ def _shutdown_workers(workers: PythonObject) raises:
     for i in range(count):
         try:
             var retcode = workers[i].poll()
-            var is_none = Python.evaluate("lambda o: o is None")
-            if Int(py=Python.int(is_none(retcode))) == 1:
+            if retcode is None:
                 _ = workers[i].kill()
         except:
             pass

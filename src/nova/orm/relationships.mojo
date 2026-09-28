@@ -254,5 +254,5 @@ def load_has_one(
         var key = keys[i]
         var rows = grouped[key]
         if len(rows) > 0:
-            _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(result, key, rows[0])
+            _ = result.__setitem__(key, value=rows[0])
     return result

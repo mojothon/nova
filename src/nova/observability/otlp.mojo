@@ -275,12 +275,12 @@ struct OtlpExporter(Movable, Copyable):
             return "(no spans)"
         var body = self.build_payload()
         var hdrs = Python.dict()
-        _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-            hdrs, PythonObject("Content-Type"), PythonObject("application/json")
+        _ = hdrs.__setitem__(
+            PythonObject("Content-Type"), value=PythonObject("application/json")
         )
         for kv in self.headers.items():
-            _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-                hdrs, PythonObject(kv.key), PythonObject(kv.value)
+            _ = hdrs.__setitem__(
+                PythonObject(kv.key), value=PythonObject(kv.value)
             )
         var result = Python.evaluate("lambda m, u, b, h, t: m.post(u, b, h, t)")(
             _get_ns(),
@@ -306,8 +306,8 @@ struct OtlpExporter(Movable, Copyable):
         var store = _snapshot_spans()
         var hdrs = Python.dict()
         for kv in self.headers.items():
-            _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-                hdrs, PythonObject(kv.key), PythonObject(kv.value)
+            _ = hdrs.__setitem__(
+                PythonObject(kv.key), value=PythonObject(kv.value)
             )
         _ = Python.evaluate(
             "lambda m, e, s, h, t, st, v: m.export_background(e, s, h, t, st, v)"

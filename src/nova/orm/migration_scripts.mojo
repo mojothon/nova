@@ -119,10 +119,8 @@ def load_migration_dir(dir_path: String) raises -> PythonObject:
         var name = String(names[i])
         if not name.endswith(".up.sql"):
             continue
-        # strip the ".up.sql" suffix (Python slicing keeps it simple)
-        var version = String(
-            Python.evaluate("lambda s: s[:-7]")(PythonObject(name))
-        )
+        # strip the ".up.sql" suffix (byte slice: migration names are ASCII)
+        var version = String(name[byte=0 : name.byte_length() - 7])
         var script = MigrationScript(version)
         _ = scripts.append(script.read(dir_path))
     var versions = Python.list()
@@ -135,7 +133,7 @@ def load_migration_dir(dir_path: String) raises -> PythonObject:
     )
     for i in range(len(ordered)):
         var item = _by_version(scripts, ordered[i])
-        if Int(py=Python.evaluate("lambda o: int(o is None)")(item)) == 0:
+        if item is not None:
             _ = result.append(item)
     return result
 
@@ -159,10 +157,17 @@ def next_migration_number(dir_path: String) raises -> Int:
         var name = String(names[i])
         if not name.endswith(".up.sql"):
             continue
-        var digits = String(Python.evaluate(
-            "lambda s: s[:3] if s[:3].isdigit() else '0'"
-        )(PythonObject(name)))
-        var num = Int(py=Python.evaluate("lambda s: int(s)")(PythonObject(digits)))
+        var digits = "0"
+        if name.byte_length() >= 3:
+            var head = String(name[byte=0:3])
+            var b0 = ord(String(head[byte = 0:1]))
+            var b1 = ord(String(head[byte = 1:2]))
+            var b2 = ord(String(head[byte = 2:3]))
+            if (b0 >= 48 and b0 <= 57) and (b1 >= 48 and b1 <= 57) and (\
+                b2 >= 48 and b2 <= 57
+            ):
+                digits = head
+        var num = Int(py=Python.int(PythonObject(digits)))
         if num > max_num:
             max_num = num
     return max_num + 1

@@ -129,13 +129,11 @@ def _py_response_to_nova(result: PythonObject) raises -> Response:
     )
     var resp = Response(status=code, body=_py_bytes_to_list(body))
 
-    var n = Int(py=Python.evaluate("lambda l: len(l)")(headers))
-    var _hpair = Python.evaluate("lambda h, i: (h[i][0], h[i][1])")
-    var _pget = Python.evaluate("lambda p, i: p[i]")
+    var n = Int(py=headers.__len__())
     for i in range(n):
-        var pair = _hpair(headers, PythonObject(i))
-        var k = String(Python.evaluate("lambda p: p[0]")(pair))
-        var v = String(Python.evaluate("lambda p: p[1]")(pair))
+        var row = headers.__getitem__(PythonObject(i))
+        var k = String(row.__getitem__(PythonObject(0)))
+        var v = String(row.__getitem__(PythonObject(1)))
         resp.headers.set(k, v)
     return resp^
 

@@ -134,14 +134,14 @@ def _ready_payload() raises -> Value:
     var overall = True
 
     for i in range(n):
-        var name = String(Python.evaluate("lambda l, i: l[i]")(names, Python.int(i)))
-        var check = Python.evaluate("lambda d,k: d[k]")(checks, PythonObject(name))
+        var name = String(names.__getitem__(Python.int(i)))
+        var check = checks.__getitem__(PythonObject(name))
         var ok = True
         var detail = ""
         try:
             # Invoke the check; a Python exception propagates as a Mojo
             # Error and is caught below — unhealthy, not fatal.
-            var r = Python.evaluate("lambda c: c()")(check)
+            var r = check()
             var is_tuple = Int(
                 py=Python.int(Python.evaluate("lambda r: int(isinstance(r, tuple))")(r))
             )
