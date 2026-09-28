@@ -14,6 +14,12 @@
 
 ### Changed
 
+- **其余模块：循环体内的 `Python.evaluate` 一并改直调（20 处，行为等价）**：第一批清完 agent 后，把扫描清单上剩下的循环体也清了 —— `gateway`（每请求 × header 数）、`worker`、`health._ready_payload`、`orm/migration` 与 `migration_scripts`、`relationships`、`otlp`。同样是 `l[i]` / `d[k]` / `__setitem__` / `o is None` 这类本可直调的操作；`gateway` 里顺带删掉 `_pget`（定义之后从未被调用过）。棘轮 433 → 413（当前数以 `pixi run gate-hotpath` 输出为准）。
+  - **保留**的是没有等价直调形态的那些：`isinstance` / `str()` / `bool()` / `format(f, '.6f')` / `a is b` / 一次构造 `[a, b, c, d]`（拆成 4 次 `append` 反而更多接触）/ `tasks/types.mojo` 的大段源码块。它们不是漏改。
+  - `migration_scripts` 里两处字符串处理改成 Mojo 字节切片与逐字节判数字（迁移文件名是 ASCII），行为不变。
+  - **收益同样不在 QPS 上**：这些循环都不在 HTTP 请求主干（主干仍是 0 处）。清它们是为了消掉「一律 evaluate」的旧惯例。
+  - 验证：全量 **131 passed / 0 failed**，零警告门禁 PASS。
+
 - **agent 模块：循环体内的 `Python.evaluate` 改直调（24 处，行为等价）**：扫「循环体内的 evaluate」时发现，agent 这批（`session` / `pipeline` / `multi` / `http_events` / `engine_tools` / `tool` / `http_approval`）卡在**按数据规模循环的循环体里**：`estimate_tokens` 每条消息、`pipeline.run` 每步、`_emit_frame` 每个订阅者，都要重新编译一次 lambda 才取到一个元素。形态全是 `l[i]` / `d.get(k, '')` / `s['key']` / `append` 这类**本可直调**的操作 ⇒ 改 `__getitem__` / `get` / 直接 `.append()`，语义一字不变。
   - 三处**故意保留**：`int(a is b)`（Python 身份比较）、`[a, b, c, d]`（一次构造 —— 拆成 4 次 `append` 反而更多接触）、`int(o is None)`。它们没有等价的直调形态。
   - **收益不在 QPS 上**：这些循环不在 HTTP 请求主干里（主干仍是 0 处）。清它们是为了消掉「一律 evaluate」的旧惯例，顺带把棘轮往下压（当前数以 `pixi run gate-hotpath` 输出为准）。
