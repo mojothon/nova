@@ -14,6 +14,11 @@
 
 ### Changed
 
+- **agent 模块：循环体内的 `Python.evaluate` 改直调（24 处，行为等价）**：扫「循环体内的 evaluate」时发现，agent 这批（`session` / `pipeline` / `multi` / `http_events` / `engine_tools` / `tool` / `http_approval`）卡在**按数据规模循环的循环体里**：`estimate_tokens` 每条消息、`pipeline.run` 每步、`_emit_frame` 每个订阅者，都要重新编译一次 lambda 才取到一个元素。形态全是 `l[i]` / `d.get(k, '')` / `s['key']` / `append` 这类**本可直调**的操作 ⇒ 改 `__getitem__` / `get` / 直接 `.append()`，语义一字不变。
+  - 三处**故意保留**：`int(a is b)`（Python 身份比较）、`[a, b, c, d]`（一次构造 —— 拆成 4 次 `append` 反而更多接触）、`int(o is None)`。它们没有等价的直调形态。
+  - **收益不在 QPS 上**：这些循环不在 HTTP 请求主干里（主干仍是 0 处）。清它们是为了消掉「一律 evaluate」的旧惯例，顺带把棘轮往下压（当前数以 `pixi run gate-hotpath` 输出为准）。
+  - 验证：9 个 agent 测试段全通过。
+
 - **GraphQL tokenizer 不再逐字符编译 lambda**（行为等价，纯性能）：`_tokenize` 的主循环对每个**非空白字符**都要查一次 ASCII 标点表，而这次查询原先是 `Python.evaluate("lambda c: {...}.get(c,'')")` ⇒ 一次文档分词 = **每字符一次编译 + 调用**。实测一个 51 字符的 query，`_tokenize` 要 **1259 µs**（≈ 28 µs/字符 —— 比同一句 lambda 孤立单测的 ~10 µs 还贵，又一次「链上更贵」）。真实 query 一般 100–500 字符 ⇒ 光分词就 **2.8–14 ms/请求**，比整条 trace 链（~85 µs）还贵一到两个数量级。
   - 修法：查表搬进 Mojo（新增 `_punct`），字符级 **0 次 Python 接触**；其余 `Python.list` / `append` 一字未动。改后同一 query 实测 **20.7 / 51.8 µs**（两轮），**25–60×**。
   - 剩下这 20–50 µs 是**载体**的成本而不是编译：51 字符切出 17 个 token，每个 token 一次 `Python.list()` 加两次 `append`（约 34 次接触）。要再降就得换容器，属于另一档改动。
