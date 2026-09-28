@@ -67,7 +67,18 @@ jobs:
       - name: Build docs (strict)
         # --strict:任何 warning 都失败。它此前从未在 CI 里跑过,于是 mkdocs.yml 里
         # 一个无效配置项(site_favicon)让 favicon 静默失效了很久也没人知道。
-        run: .docs-venv/bin/mkdocs build --strict -d /tmp/site
+        # 输出到工作区内的 site/(而不是 /tmp)—— 下一步要把它挂成 artifact。
+        run: .docs-venv/bin/mkdocs build --strict -d site
+      - name: Upload site artifact
+        # 本仓库是私有的 ⇒ 不把站点公开发到 Pages(见 docs-pages.yml 的三条前提)。
+        # 挂 artifact 是这里唯一既能让「构建好的站点」真正离开 CI、又不公开内容的
+        # 办法:构建失败会被 --strict 挡住,成功则任何人都能下载下来打开看,
+        # 而不是只有「本地 pixi run mkdocs serve」这一条路。
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-docs-site
+          path: site
+          retention-days: 30
 
   test-core:
     name: Tests (core)

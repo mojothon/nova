@@ -1,0 +1,68 @@
+name: Docs site (GitHub Pages)
+
+# 把文档站发布到 GitHub Pages。**手动触发** —— 不是每次 push 都发,因为三条前提
+# 没有一条是这个仓库自己能决定的:
+#
+#   1. 本仓库是**私有的**,而 GitHub Pages 站点是**公开的**:仓库设成私有并不会让
+#      站点跟着私有(除非用 Enterprise 的访问控制)。发布 = 把文档公开出去。
+#   2. 私有仓库开 Pages 需要 **Pro / Team / Enterprise** 付费计划;免费计划下
+#      Settings → Pages 里根本没有 "GitHub Actions" 这个 Source 可选。
+#   3. 文档里有指向本仓库源码的链接 —— 2026-09-28 把 13 条站点内死链(../README.md
+#      这类指向 docs/ 之外的相对链接)改成了 `https://github.com/mojothon/nova/blob/main/...`。
+#      仓库私有 ⇒ 这些链接对外部读者是 **404**。这正是当天在修的「站点死链」,
+#      只是换了个视角:文件存在,但读者够不到。要公开发布,先处理这批链接。
+#
+# 不发布也能看站点:CI 的 `docs-build` job 每次都把构建好的站点挂成 artifact
+# (`nova-docs-site`,保留 30 天);本地则是 `pixi run mkdocs serve`
+# (pixi.toml 的 [pypi-dependencies] 里有 mkdocs + shadocs)。
+#
+# 启用步骤(一次性):Settings → Pages → Source 选 "GitHub Actions",
+# 然后在本页 Actions 里手动 Run workflow。
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: docs-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build and publish to GitHub Pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install mkdocs + shadocs
+        # 与 ci.yml 的 docs-build 同一组约束(下限 1.6:validation.anchors 只有 1.6+
+        # 认识,而 1.5 见到不认识的键只给一条 warning —— 在 --strict 下那就是失败)。
+        run: |
+          set -euo pipefail
+          python -m venv .docs-venv
+          .docs-venv/bin/pip install --upgrade pip
+          .docs-venv/bin/pip install "mkdocs>=1.6,<2" "shadocs>=1.0,<2"
+      - name: Build docs (strict, with site_url)
+        # mkdocs.yml 里没有 site_url —— 站点地址还没定,不想先写死一个不存在的。
+        # 这里按 Pages 的实际地址注入,sitemap 与 canonical 才不会指向空处。
+        run: |
+          .docs-venv/bin/mkdocs build --strict \
+            --site-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/" \
+            -d site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
