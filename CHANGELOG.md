@@ -62,6 +62,12 @@
   - `docs/llm.md`：`CostLedger.record(model=, prompt_tokens=, …)` —— 真实是 `record(resp, pricing)`，**返回 Float64（本次调用的 USD 成本）而非 CostEntry**；`total_cost` / `call_count` / `summary` 是**方法**不是属性；`default_pricing()` **不带参数**。
   - 源码侧：`src/nova/ws/app.mojo` 的 docstring 与 `src/nova/grpc/__init__.mojo` 都写 `from nova.net import SocketAddr` —— **`nova.net` 根本不存在**（正确的是 `flare.net`）。grpc 那处是死 import，靠 Mojo 的惰性解析一直没被解析过，所以从没报错，但用户照抄必失败。
   - 每条修正都编译/运行验证过：`Cookie` 片段、`CostLedger` 片段、`SocketAddr.parse` + `redis(host, port)` 片段、ORM 分步片段全部编译并运行通过。
+
+- **文档↔实现一致性（第 2 批：方法存在性）**：把文档里点分调用的方法名拿去和 src 符号表比对。候选混着三类，**必须分开看**：Python interop 的方法（`.evaluate()` / `.import_module()` / `.dumps()` 等）是真的；flare 提供的方法（`.send()` / `.recv()` / `.serve_hub()`、grpc 的 `read_tag` / `read_string` 等）靠「nova 源码自己就在这么调」确认；剩下两个真失实：
+  - `docs/orm.md`：`engine.create_tables(User)` —— 只有 `create_table[T]()`，**泛型参数**，没有 `create_tables` 这个名字。
+  - `docs/di.md`：**`DIContainer` 没有 `resolve()`**（`get_current_di()` 更是全仓只在 di.md 里出现过一次 ⇒ 纯虚构）。真实形状：容器只有 `register_singleton(key, value)` / `register_scoped(key, factory)` / `build_scope_dict(req)` —— 单例存**已建好的值**、scoped 存 **zero-arg 工厂**，解析由 DI 中间件每请求做，结果落在 `req.di`（一个 **Python dict**，取法是 `req.di["key"]`）。整篇示例按这个形状重写，API 表与「Singleton 懒加载」那条说法一并改正。
+  - 顺带确认**不是**失实的：`pipeline.current_config_key()` 出现在迁移指南里讲的是「前」（已被移除的旧 API）；`app.router.take()`、grpc 的 `set_status` / `append_text` / `call` 都在编译过的测试里有同款用法。
+  - 两条修正同样编译并运行验证过（`create_table[User]()` + singleton 存值 / scoped 存 lambda）。
   - 门禁上完之后**验过它真的会拦**，而不是「看起来加了」：故意注入一个坏锚点 ⇒ 退出码 1；还原 ⇒ 退出码 0。两个 mkdocs 版本（1.5.2 / 1.6.1）生成的锚点一致，也对照过才动手改。
 
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号

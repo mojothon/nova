@@ -41,8 +41,8 @@ from nova.orm import Engine
 # 默认走 libsqlite3 FFI 驱动(不经 Python sqlite3)
 var engine = Engine.connect("sqlite:///app.db")
 
-# 自动建表
-engine.create_tables(User)
+# 自动建表 —— 模型类型是**泛型参数**，不是函数参数（没有 create_tables）
+engine.create_table[User]()
 ```
 
 `Engine` 是泛型的 —— `Engine[D: DatabaseDriver = SQLiteFFIDriver]`,驱动类型由

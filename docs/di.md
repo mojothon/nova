@@ -33,15 +33,14 @@ from nova.di import DIContainer
 
 var container = DIContainer()
 
-# 注册单例
-container.register_singleton("db", create_db_connection)
+# 单例：存**已经建好的**对象（不是工厂）
+container.register_singleton("db", create_db_connection())
 
-# 注册作用域工厂（每次请求创建）
+# 作用域：存工厂（Python callable `f() -> PythonObject`），每请求调一次
 container.register_scoped("user_service", create_user_service)
 
-# 解析依赖
-var db = container.resolve("db")
-var service = container.resolve("user_service")
+# 容器**没有** resolve()：解析由 DI 中间件每请求统一做
+# （build_scope_dict(req)），结果装进 req.di —— 一个 Python dict
 ```
 
 ## 在应用中使用
@@ -50,8 +49,8 @@ var service = container.resolve("user_service")
 var app = Nova()
 var di = app.di()
 
-# 注册数据库连接
-di.register_singleton("db_connection", init_db)
+# 注册数据库连接 —— 存建好的对象，不是工厂
+di.register_singleton("db_connection", init_db())
 
 # 注册服务
 di.register_scoped("auth_service", create_auth_service)
@@ -76,26 +75,25 @@ def test_handler(req: NovaRequest) raises -> Response:
 ```mojo
 from nova.di import DIContainer
 
-# 定义依赖工厂
-def create_db() raises:
+def create_db() raises -> PythonObject:
     var sqlite3 = Python.import_module("sqlite3")
     return sqlite3.connect("app.db")
 
-def create_user_service() raises:
-    var di = get_current_di()
-    var db = di.resolve("db")
-    return UserService(db)
+# scoped 工厂是 **zero-arg** —— 容器调用时不给它传任何参数，
+# 所以工厂内部拿不到 di，要什么得自己建（或从模块级单例取）
+def create_user_service() raises -> PythonObject:
+    var sqlite3 = Python.import_module("sqlite3")
+    return sqlite3.connect("app.db")
 
 # 注册
 var app = Nova()
 var di = app.di()
-di.register_singleton("db", create_db)
-di.register_scoped("user_service", create_user_service)
+di.register_singleton("db", create_db())                  # 单例：存值
+di.register_scoped("user_service", create_user_service)   # 作用域：存工厂
 
-# 在 handler 中使用
+# 在 handler 中使用 —— req.di 是个 Python dict，直接下标取
 def list_users(req: NovaRequest) raises -> Response:
-    var service = req.di.resolve("user_service")
-    # service 内部持有 db 连接
+    var service = req.di["user_service"]
     return json('{"users": []}')
 ```
 
@@ -103,15 +101,14 @@ def list_users(req: NovaRequest) raises -> Response:
 
 | 方法 | 说明 |
 |------|------|
-| `register_singleton(key, factory)` | 注册全局单例 |
-| `register_scoped(key, factory)` | 注册请求作用域依赖 |
-| `resolve(key)` | 解析依赖 |
-| `build_scope_dict()` | 构建请求作用域字典 |
+| `register_singleton(key, value)` | 存一个**已建好的**对象，所有请求共用 |
+| `register_scoped(key, factory)` | 存工厂（`f() -> PythonObject`，无参），每请求调一次 |
+| `build_scope_dict(req)` | 解析全部依赖并装进 `req.di`（由 DI 中间件调用，无需手动调） |
 
 ## 设计决策
 
 - 基于 Python dict 的运行时注册，而非 Mojo 编译时泛型
-- Singleton 懒加载，首次 resolve 时创建
+- Singleton 注册时就已经是建好的值（**没有懒加载**）；每请求重新解析的只有 scoped 工厂
 - Scoped 在每个请求的作用域中重新解析（`build_scope_dict()` —— **只有装了 DI 的请求才会跑到它**，没装 DI 的应用不付这份代价）
 - 请求级覆盖通过 `req.di_overrides` Python dict 实现，在 `build_scope_dict()` 最后应用；这个 dict 与 `req.di` 一样是**延迟物化**的（2.0 起第一次取值才建）
 - 请求级状态的首选是 `req.scope`（见开头那一节）：`req.di` 是「值本身就是 Python 对象」时才走的那半边
