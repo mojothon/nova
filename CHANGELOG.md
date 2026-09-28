@@ -38,6 +38,12 @@
   - `mkdocs.yml` 把 `validation.anchors` 提到 `warn`：页内死锚点默认只是 INFO，**严格模式也拦不住** —— 它就是下一个「静默失效的 favicon」。提到 warn 之后立刻暴露出 25 条：`plans/roadmap-v2.md` 里 21 条（链接按 GitHub 的规则保留了中文，而 mkdocs 的 slugify 会丢掉 CJK，于是 `…统一为-rfc-9457` 全部落空），外加 4 条跨文件的。
   - 顺带治「中文标题没有稳定锚点」：`mkdocs.yml` 启用 `attr_list`，给被跨文件引用的中文标题显式挂 id（`{#slow-lane-baseline}`、`{#static-mount-in-chain}`）。纯中文标题 slugify 之后只能拿到 `_9` 这类自增编号 —— 前面插一个标题就全体漂移，跨文件链接随之失效。
   - `docs/support.md` 的发布门禁那条同步（它此前写着「`mkdocs build` 不是 CI 强制」，现已成立），并写明**本地需用 mkdocs 1.6+**：1.5 见到 `validation` 这个不认识的键只会给一条 warning，而在 `--strict` 下那就是失败。
+
+- **核实了 CI 的真实状态：本仓库的 GitHub Actions 从未成功启动过一次 job**（纯核实，无代码变更）：
+  - 最近 200 次 run（2026-08-31 起）结论**全是 failure，零 success**。失败 job 的 `steps` 为 0、3 秒内结束、日志 blob 取不到（`BlobNotFound`）⇒ 既不是代码问题，也不是 workflow 写错，是 GitHub 根本没派发 runner。日志拿不到时，原因在 **check-run 的 annotation** 里（不是 log，也不是 output）：`The job was not started because recent account payments have failed or your spending limit needs to be increased` —— 账号付款失败 / 支出限额，只有仓库 owner 去 Billing & plans 处理。
+  - 影响：发布门禁**只在本地生效**。`docs/support.md` 里「四项现在都是 CI 强制」照字面读会误导 ⇒ 已改写，写明账单修好前不要看 Actions 页面下判断。这是与上面 favicon 那次**反方向**的同一类失实：那时是「文档说 CI 有、ci.yml 里没有」，这次是「ci.yml 里有、实际从未跑起来」—— 两种情况文档照字面写都是错的。
+  - `pixi.toml` 补上 `mkdocs` + `shadocs` 后，`docs/support.md` 里「这两个包都不在 pixi.toml 依赖中」当场过期（同一句当天在 CHANGELOG / ci.yml 注释 / support.md 三处各写了一遍，只修了两处，这是第三处）。
+  - 文档站部署：`ci.yml` 的 docs-build 把站点挂成 artifact（`nova-docs-site`，30 天）—— 团队内部走这条；`docs-pages.yml` 备着手动发布 Pages，**当前决定暂不公开**，三条前提写进文件头（Pages 站点是公开的 / 私有仓库开 Pages 需付费计划 / 文档里 13 条指向私有仓库的链接对外部读者是 404）。
   - 门禁上完之后**验过它真的会拦**，而不是「看起来加了」：故意注入一个坏锚点 ⇒ 退出码 1；还原 ⇒ 退出码 0。两个 mkdocs 版本（1.5.2 / 1.6.1）生成的锚点一致，也对照过才动手改。
 
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号

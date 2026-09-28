@@ -35,7 +35,13 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build --strict` 通过 —— **四项现在都是 CI 强制**（2026-09-28 起 `ci.yml` 新增 `docs-build` job）。
+- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build --strict` 通过 —— **四项在 `ci.yml` 里都有对应 job**（2026-09-28 起新增 `docs-build`）。
+
+  ⚠️ **但「CI 绿勾」当前不等于「门禁跑过」**（2026-09-28 核实）：本仓库的 GitHub Actions **从未成功启动过一次 job** —— 最近 200 次 run（2026-08-31 起）结论全是 failure，失败 job 的 `steps` 为 0、3 秒内结束、日志 blob 不存在，annotation 写的是
+
+  > The job was not started because recent account payments have failed or your spending limit needs to be increased.
+
+  即**账号付款失败 / 支出限额**导致 GitHub 拒绝派发 runner —— 与代码无关，也与 workflow 写得对不对无关。**账单修好之前，这些门禁只在本地生效**：发版前请本地跑全量 + 零弃用警告 + `gate-hotpath` + `mkdocs build --strict`，**不要看 Actions 页面下判断**。（这与上面 favicon 那次正好相反的一次对照：那时是「文档说 CI 有、实际 ci.yml 里没有」，这次是「ci.yml 里有、实际从未跑起来」。两种情况下文档照字面写都是错的。）
 
   这一段有过一次反转，记下来避免再退回去：此前 `mkdocs build` **不在** CI 里（只有编译 / 零弃用警告 / 热路径 / 弃用台账四个 job），于是 `mkdocs.yml` 里一个无效配置项（顶层 `site_favicon`，正确位置是 `theme.favicon`）让 favicon 静默失效了很久 —— 它在严格模式下是会让构建**直接失败**的，只是从来没人跑过。同理，页内死锚点默认只是 INFO，严格模式也拦不住，所以 `mkdocs.yml` 里把 `validation.anchors` 提到了 `warn`。
 

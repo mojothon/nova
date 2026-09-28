@@ -3,6 +3,9 @@ name: Docs site (GitHub Pages)
 # 把文档站发布到 GitHub Pages。**手动触发** —— 不是每次 push 都发,因为三条前提
 # 没有一条是这个仓库自己能决定的:
 #
+#   0. **当前决定(2026-09-28):暂不公开发布**。文档站先只走 CI artifact
+#      (`nova-docs-site`)与本地 `mkdocs serve`。下面三条是要公开时才需要解决的。
+#
 #   1. 本仓库是**私有的**,而 GitHub Pages 站点是**公开的**:仓库设成私有并不会让
 #      站点跟着私有(除非用 Enterprise 的访问控制)。发布 = 把文档公开出去。
 #   2. 私有仓库开 Pages 需要 **Pro / Team / Enterprise** 付费计划;免费计划下
