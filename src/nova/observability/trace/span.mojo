@@ -14,7 +14,9 @@ from nova.observability.trace.pyops import (
     _build_dict,
     _py_get_int,
     _py_get_str,
+    _py_int_at,
     _py_len,
+    _py_str_at,
 )
 from nova.observability.trace.store import (
     _trace_store,
@@ -122,8 +124,8 @@ def trace_span_start(
     var parent_id = ""
     var ctx = _current_context()
     if not _is_py_none(ctx):
-        trace_id = _py_get_str(ctx, "traceId")
-        parent_id = _py_get_str(ctx, "spanId")
+        trace_id = _py_str_at(ctx, 0)
+        parent_id = _py_str_at(ctx, 1)
     return _span_start_with_parent(name, trace_id, parent_id, attrs)
 
 
@@ -145,7 +147,7 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     var ctx = _current_context()
     var cur_span = ""
     if not _is_py_none(ctx):
-        cur_span = _py_get_str(ctx, "spanId")
+        cur_span = _py_str_at(ctx, 1)
 
     var found = False
     var parent_id = ""
@@ -153,7 +155,7 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     var rec = PythonObject(None)
 
     if cur_span == span_id:
-        var idx = _py_get_int(ctx, "idx")
+        var idx = _py_int_at(ctx, 2)
         if idx >= 0 and idx < n:
             var cand = store.__getitem__(Python.int(idx))
             # An export may have emptied the store underneath us: trust
@@ -192,5 +194,5 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     if parent_id == "":
         _clear_context()
     else:
-        var trace_id = _py_get_str(ctx, "traceId")
+        var trace_id = _py_str_at(ctx, 0)
         _set_context(trace_id, parent_id, parent_idx)

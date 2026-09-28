@@ -16,8 +16,10 @@ from nova.observability.trace.pyops import (
     _py_get_int,
     _py_getattr_or_none,
     _py_int,
+    _py_int_at,
     _py_len,
     _py_setattr,
+    _py_tuple,
 )
 from nova.observability.trace.store import (
     _trace_tls,
@@ -441,7 +443,13 @@ def trace_state_remove(key: String) raises -> Bool:
 
 
 def _current_context() raises -> PythonObject:
-    """The thread's current ``{traceId, spanId}`` dict, or Python None."""
+    """The thread's current ``(traceId, spanId, idx)`` tuple, or None.
+
+    Positional rather than a dict: this is read and written on every
+    span start and end, and the tuple costs one call to build and
+    ``obj[i]`` to read where a dict cost a zip-and-slice plus a
+    string-keyed lookup. It never leaves this package.
+    """
     var tls = _trace_tls()
     # getattr: a thread that never ran TraceMiddleware has no ``current``
     # attribute yet (standalone trace_span_start use) — treat as no context.
@@ -459,15 +467,11 @@ def _set_context(trace_id: String, span_id: String, idx: Int = -1) raises:
     had *ever* recorded, which made each request slower than the last.
     """
     var tls = _trace_tls()
-    var pairs = Python.list()
-    _ = pairs.append(PythonObject("traceId"))
-    _ = pairs.append(PythonObject(trace_id))
-    _ = pairs.append(PythonObject("spanId"))
-    _ = pairs.append(PythonObject(span_id))
-    _ = pairs.append(PythonObject("idx"))
-    _ = pairs.append(Python.int(idx))
-    var ctx = _build_dict(pairs)
-    _py_setattr(tls, "current", ctx)
+    var parts = Python.list()
+    _ = parts.append(PythonObject(trace_id))
+    _ = parts.append(PythonObject(span_id))
+    _ = parts.append(Python.int(idx))
+    _py_setattr(tls, "current", _py_tuple(parts))
 
 
 def _current_context_idx() raises -> Int:
@@ -475,7 +479,7 @@ def _current_context_idx() raises -> Int:
     var ctx = _current_context()
     if _is_py_none(ctx):
         return -1
-    return _py_get_int(ctx, "idx")
+    return _py_int_at(ctx, 2)
 
 
 def _clear_context() raises:

@@ -70,6 +70,28 @@ def _py_int(obj: PythonObject, base: Int = 10) raises -> Int:
     return Int(py=Python.int(b.int(obj, Python.int(base))))
 
 
+def _py_tuple(items: PythonObject) raises -> PythonObject:
+    """A tuple from a Python list — one call, no per-element round-trip.
+
+    The thread-local span context is written and read on every span
+    start and end, so it rides as a ``(traceId, spanId, idx)`` tuple:
+    building it costs one call here, and reading it is ``obj[i]``
+    instead of a string-keyed hash lookup.
+    """
+    var b = Python.import_module("builtins")
+    return b.tuple(items)
+
+
+def _py_str_at(obj: PythonObject, i: Int) raises -> String:
+    """``obj[i]`` as a Mojo string — positional read, no key hashing."""
+    return String(obj.__getitem__(Python.int(i)))
+
+
+def _py_int_at(obj: PythonObject, i: Int) raises -> Int:
+    """``obj[i]`` as an Int — positional read, no key hashing."""
+    return Int(py=Python.int(obj.__getitem__(Python.int(i))))
+
+
 def _build_dict(pairs: PythonObject) raises -> PythonObject:
     """Build a dict from a flat ``[k, v, k, v, ...]`` list.
 

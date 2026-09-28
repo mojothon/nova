@@ -31,6 +31,7 @@ from nova.observability.trace import (
     trace_span_start,
 )
 from nova.observability.trace.context import _current_context
+from nova.observability.trace.pyops import _py_int_at, _py_str_at
 from nova.observability.trace.store import _is_py_none, _trace_store
 from nova.testing.check import check
 
@@ -40,7 +41,7 @@ def _current_span_id() raises -> String:
     var ctx = _current_context()
     if _is_py_none(ctx):
         return ""
-    return String(Python.evaluate("lambda c: c['spanId']")(ctx))
+    return _py_str_at(ctx, 1)
 
 
 def _record_of(span_id: String) raises -> PythonObject:
@@ -59,7 +60,7 @@ def _idx_of_current() raises -> Int:
     var ctx = _current_context()
     if _is_py_none(ctx):
         return -1
-    return Int(py=Python.int(Python.evaluate("lambda c: c.get('idx', -1)")(ctx)))
+    return _py_int_at(ctx, 2)
 
 
 def _idx_in_record(span_id: String) raises -> Int:
