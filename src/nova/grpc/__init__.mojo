@@ -28,7 +28,7 @@ from nova.grpc import (
     HealthService, HEALTH_SERVING,
 )
 from nova.http import HttpServer
-from nova.net import SocketAddr
+from flare.net import SocketAddr
 
 struct EchoHandler(Copyable, GrpcUnary, Movable):
     fn serve_unary(

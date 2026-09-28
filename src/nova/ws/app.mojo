@@ -12,7 +12,7 @@ Nova adds:
 Example — simple echo server:
 
     from nova.ws import run_ws_server, WsOpcode, WsCloseCode
-    from nova.net import SocketAddr
+    from flare.net import SocketAddr
 
     def echo(mut conn: WsConnection) raises:
         while True:
