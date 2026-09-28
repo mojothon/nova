@@ -142,7 +142,7 @@ src/nova/observability/registry.mojo 3
 src/nova/observability/sampler.mojo 2
 src/nova/observability/trace/context.mojo 0
 src/nova/observability/trace/export.mojo 5
-src/nova/observability/trace/__init__.mojo 3
+src/nova/observability/trace/__init__.mojo 0
 src/nova/observability/trace/span.mojo 0
 src/nova/observability/trace/store.mojo 1
 src/nova/observability/trace/pyops.mojo 2

@@ -18,7 +18,6 @@ from nova.observability.trace.pyops import (
 )
 from nova.observability.trace.store import (
     _trace_store,
-    _set_dict,
     _is_py_none,
     _now_ns,
     _new_hex_id,
@@ -180,8 +179,12 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
 
     # ``_now_ns`` is native: the previous spelling reached into Python's
     # ``time.time_ns`` for a clock Mojo already reads directly.
-    _set_dict(rec, "endNs", Python.int(_now_ns()))
-    _set_dict(rec, "status", PythonObject(status))
+    var patch = Python.list()
+    _ = patch.append(PythonObject("endNs"))
+    _ = patch.append(Python.int(_now_ns()))
+    _ = patch.append(PythonObject("status"))
+    _ = patch.append(PythonObject(status))
+    _ = rec.update(_build_dict(patch))
 
     # Restore the parent as current context (only when we are the current span).
     if _is_py_none(ctx) or cur_span != span_id:

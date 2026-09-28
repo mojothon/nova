@@ -27,6 +27,14 @@
   - ⚠️ **钉子的形状值得单独说**：语义用例在优化**前后都会通过** —— 扫描本来就是正确的回退（只是慢）。所以另有一例断言「当前 span 记着自己的下标」：把下标去掉，只有它转红。变异验证过：摘掉 `_set_context(..., idx)` ⇒ 该例当场红（退出码 1），其余全绿。**性能改动必须有一条能观测机制本身的断言，否则测试永远绿而优化早已失效。**
   - 门禁：热路径棘轮 **PASS**（`context 19` / `span 12` / `store 8` 都回到原上限内，新增的 `pyops.mojo 4` 已登记）。为做到这一点，Python 小操作（`len` / `get` / `[k]`）集中到 `trace/pyops.mojo`，每处只留一份字面 `evaluate` —— 门禁数的是**字面出现次数**，而调用点才是真正付代价的地方，这两者不是一回事。
 
+- **再降 2.5×：清掉链上最后一处编译 + 合并写入**（312 → **125 µs**/请求，累计 **291×**）：
+  - 归因是回退实测出来的，不是估的：把中间件里那一处 `Python.evaluate("lambda c: c['traceId']")` 改回 evaluate，基准从 125 掉到 266 ⇒ **那一处就值 144 µs/请求**；`trace_span_end` 的两次写合并成一次 `update` 再值 45 µs。
+  - ⚠️ **一处 evaluate 的代价远超它自己**：单独测是 ~10 µs，在链上却是 144 µs —— 编译 lambda 要拿全局状态，把整条链**已有的 GIL 持有连续性打断**了，后面每次接触都跟着变贵。⇒ 清 evaluate 的收益是**超线性**的，别拿微基准的数字去判断值不值得改。
+  - **更正上一条的判断**（实测推翻）：我原以为 4a 的大头是 tracestate 惰性化 —— 并不是。`_set_tracestate` 4.6 µs + `_current_tracestate` 4.4 µs，整条路只值 9 µs ⇒ **不值得做，已放弃**。`_trace_tls` 的「get + 判 None」同样放弃：`_is_py_none` 自己要 1.1 µs，省下的刚好被它吃掉（净收益 ≈ 0）。
+  - 探针的坑：`PythonObject("str")` 单测 62 µs 是**假象**（循环里每次都要重新获取 GIL），与 `_build_dict` 内含的 ~0.3 µs/次不自洽 ⇒ 微基准脱离调用上下文会骗人，判断前先做自洽性检查。
+  - 棘轮再下调（`__init__.mojo 3→0`），合计 463 → **460**。trace 链代码里的 `Python.evaluate` 现在是 **0**（只剩 docstring 里提到的字样）。
+  - 余量：一对 `trace_span_start` + `trace_span_end` 仍占大头，性质是**接触次数**（每 span ~30–40 次）⇒ 再往下要合并构造（record 改 list、context 改 tuple）或换载体。
+
 - **trace 链再降 2×：改用方法调用，不再每次编译 lambda**（36,392 → **312 µs**/请求，累计 **117×**）：上一条把 O(n²) 的扫描修成了 O(1)，剩下来的是常数开销 —— 而那个常数的真身不是「跨界」，是**编译**。
   - 实测：`obj.__len__()` **0.049 µs** vs `Python.evaluate("lambda o: len(o)")` **10.15 µs** ⇒ **209×**。所以「12–19 µs/evaluate」那个印象要更正：贵的不是进 Python，是**每次调用都重新编译一遍 lambda**。
   - 修法：每个 op 都改成对已有对象的**方法调用**（`append` / `get` / `__getitem__` / `setdefault` / `update` / `builtins.*`），并让 CPython 一次做完「取或建」—— `dict.setdefault` 取代「hasattr → setattr → getattr」的三连编译。`endNs` 也从 Python 的 `time.time_ns()` 换回**纯 Mojo** 的 `wall_clock_ns()`（本来就有，只是当时绕去了 Python）。

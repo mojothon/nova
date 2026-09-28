@@ -65,6 +65,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import TraceConfig, middleware_config_trace
 from nova.observability.sampler import TraceSampler, sampler_decide
 
+from nova.observability.trace.pyops import _py_get_str, _py_len
 from nova.observability.trace.store import (
     _set_dict,
     _is_py_none,
@@ -208,10 +209,8 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             var resp = pipeline.next(req^)
             resp.headers.set("traceparent", outbound_tp)
             var cur_ts = _current_tracestate()
-            if not _is_py_none(cur_ts):
-                var ts_len = Int(py=Python.int(Python.evaluate("lambda d: len(d)")(cur_ts)))
-                if ts_len > 0:
-                    resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
+            if not _is_py_none(cur_ts) and _py_len(cur_ts) > 0:
+                resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
             return resp^
         except e:
             raise Error(String(e))
@@ -226,7 +225,10 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     )
     # Read back the resolved trace id (freshly generated when absent).
     var ctx = _current_context()
-    var trace_id_out = String(Python.evaluate("lambda c: c['traceId']")(ctx))
+    # One compiled lambda here cost 144 us/request on its own — far more
+    # than the ~10 us a bare evaluate measures standalone: compiling takes
+    # global state and breaks the GIL hold the rest of the chain relies on.
+    var trace_id_out = _py_get_str(ctx, "traceId")
     var outbound_tp2 = trace_build_traceparent(trace_id_out, span_id)
 
     try:
@@ -235,10 +237,8 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
         # Outbound tracestate: echo the (possibly modified) vendor state.
         # Handlers may call trace_state_upsert/remove to annotate it.
         var cur_ts = _current_tracestate()
-        if not _is_py_none(cur_ts):
-            var ts_len = Int(py=Python.int(Python.evaluate("lambda d: len(d)")(cur_ts)))
-            if ts_len > 0:
-                resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
+        if not _is_py_none(cur_ts) and _py_len(cur_ts) > 0:
+            resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
         trace_span_end(span_id, "ok")
         return resp^
     except e:
