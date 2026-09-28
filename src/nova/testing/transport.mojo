@@ -339,10 +339,6 @@ struct TransportClient(Movable):
             base_port: First port to try; the first free one wins.
             timeout_ms: Socket budget for every client operation.
             trace: Print redacted wire transcripts.
-            read_body_timeout_ms: Body-wait timer, same convention. ``-1``
-                uses the value nova serves with, which is what tests should
-                default to; pass something short only when a case needs a
-                stalled request answered inside the test's patience.
             keep_alive: Ask the server not to close the connection after each
                 reply (no ``Connection: close`` on the wire). The client's own
                 sockets are per-request either way.
@@ -350,6 +346,10 @@ struct TransportClient(Movable):
                 by default; pass something small (e.g. 150) to test the
                 timeout path itself.
             write_timeout_ms: Reactor write timer, same contract.
+            read_body_timeout_ms: Body-wait timer, same convention. ``-1``
+                uses the value nova serves with, which is what tests should
+                default to; pass something short only when a case needs a
+                stalled request answered inside the test's patience.
 
         Returns:
             A client bound to the child. Call :meth:`close` to reap it.
