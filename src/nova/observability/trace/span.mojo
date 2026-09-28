@@ -18,6 +18,7 @@ from nova.observability.trace.pyops import (
 )
 from nova.observability.trace.store import (
     _trace_store,
+    _set_dict,
     _is_py_none,
     _now_ns,
     _new_hex_id,
@@ -93,7 +94,7 @@ def _span_start_with_parent(
     # The record lands at the end: this index is how trace_span_end finds
     # it again in constant time.
     var idx = _py_len(store)
-    _ = Python.evaluate("lambda l, r: l.append(r)")(store, rec)
+    _ = store.append(rec)
     _set_context(tid, span_id, idx)
     return span_id
 
@@ -122,8 +123,8 @@ def trace_span_start(
     var parent_id = ""
     var ctx = _current_context()
     if not _is_py_none(ctx):
-        trace_id = String(Python.evaluate("lambda c: c['traceId']")(ctx))
-        parent_id = String(Python.evaluate("lambda c: c['spanId']")(ctx))
+        trace_id = _py_get_str(ctx, "traceId")
+        parent_id = _py_get_str(ctx, "spanId")
     return _span_start_with_parent(name, trace_id, parent_id, attrs)
 
 
@@ -145,7 +146,7 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     var ctx = _current_context()
     var cur_span = ""
     if not _is_py_none(ctx):
-        cur_span = String(Python.evaluate("lambda c: c['spanId']")(ctx))
+        cur_span = _py_get_str(ctx, "spanId")
 
     var found = False
     var parent_id = ""
@@ -155,7 +156,7 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     if cur_span == span_id:
         var idx = _py_get_int(ctx, "idx")
         if idx >= 0 and idx < n:
-            var cand = Python.evaluate("lambda l, i: l[i]")(store, Python.int(idx))
+            var cand = store.__getitem__(Python.int(idx))
             # An export may have emptied the store underneath us: trust
             # the index only while it still names this span.
             if _py_get_str(cand, "spanId") == span_id:
@@ -166,23 +167,21 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
 
     if not found:
         for i in range(n):
-            var cand = Python.evaluate("lambda l, i: l[i]")(store, Python.int(i))
-            var sid = String(Python.evaluate("lambda r: r['spanId']")(cand))
+            var cand = store.__getitem__(Python.int(i))
+            var sid = _py_get_str(cand, "spanId")
             if sid == span_id:
                 found = True
                 rec = cand
-                parent_id = String(
-                    Python.evaluate("lambda r: r['parentSpanId']")(cand)
-                )
-                parent_idx = Int(
-                    py=Python.int(Python.evaluate("lambda r: r.get('parentIdx', -1)")(cand))
-                )
+                parent_id = _py_get_str(cand, "parentSpanId")
+                parent_idx = _py_get_int(cand, "parentIdx")
                 break
     if not found:
         return
 
-    _ = Python.evaluate("lambda r: r.__setitem__('endNs', __import__('time').time_ns())")(rec)
-    _ = Python.evaluate("lambda r, s: r.__setitem__('status', s)")(rec, PythonObject(status))
+    # ``_now_ns`` is native: the previous spelling reached into Python's
+    # ``time.time_ns`` for a clock Mojo already reads directly.
+    _set_dict(rec, "endNs", Python.int(_now_ns()))
+    _set_dict(rec, "status", PythonObject(status))
 
     # Restore the parent as current context (only when we are the current span).
     if _is_py_none(ctx) or cur_span != span_id:
@@ -190,5 +189,5 @@ def trace_span_end(span_id: String, status: String = "ok") raises:
     if parent_id == "":
         _clear_context()
     else:
-        var trace_id = String(Python.evaluate("lambda c: c['traceId']")(ctx))
+        var trace_id = _py_get_str(ctx, "traceId")
         _set_context(trace_id, parent_id, parent_idx)

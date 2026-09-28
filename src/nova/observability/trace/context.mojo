@@ -10,9 +10,18 @@ and the ``TraceMiddleware`` facade.
 from std.collections import List, Optional
 from std.python import Python, PythonObject
 
-from nova.observability.trace.pyops import _build_dict, _py_get_int
+from nova.observability.trace.pyops import (
+    _build_dict,
+    _py_contains,
+    _py_get_int,
+    _py_getattr_or_none,
+    _py_int,
+    _py_len,
+    _py_setattr,
+)
 from nova.observability.trace.store import (
     _trace_tls,
+    _set_dict,
     _is_py_none,
 )
 
@@ -97,7 +106,7 @@ def trace_parse_traceparent(header: String) raises -> Optional[TraceContext]:
         return None
 
     var sampled = False
-    var flag_int = Python.evaluate("lambda f: int(f, 16)")(PythonObject(flags))
+    var flag_int = _py_int(PythonObject(flags), 16)
     if Int(py=Python.int(flag_int)) & 1 == 1:
         sampled = True
     return Optional[TraceContext](TraceContext(trace_id, span_id, sampled))
@@ -244,11 +253,21 @@ def _ts_member_ok(member: String) -> Bool:
 def _py_ts_to_state(ts: PythonObject) raises -> TraceState:
     """Convert an order-preserving Python dict to a ``TraceState``."""
     var out = TraceState()
-    var n = Int(py=Python.int(Python.evaluate("lambda d: len(d)")(ts)))
+    var n = _py_len(ts)
+    if n == 0:
+        return out^
+    # One list() of the keys and one of the values, then index them: the
+    # previous spelling rebuilt both lists inside the loop, per entry.
+    var b = Python.import_module("builtins")
+    var keys = b.list(ts.keys())
+    var vals = b.list(ts.values())
     for i in range(n):
-        var key = String(Python.evaluate("lambda d, i: list(d.keys())[i]")(ts, Python.int(i)))
-        var value = String(Python.evaluate("lambda d, i: list(d.values())[i]")(ts, Python.int(i)))
-        out.entries.append(TraceStateEntry(key, value))
+        out.entries.append(
+            TraceStateEntry(
+                String(keys.__getitem__(Python.int(i))),
+                String(vals.__getitem__(Python.int(i))),
+            )
+        )
     return out^
 
 
@@ -261,16 +280,31 @@ def _state_to_py_ts(state: TraceState) raises -> PythonObject:
     var d = Python.dict()
     for i in range(len(state.entries)):
         var e = state.entries[i].copy()
-        _ = Python.evaluate("lambda d, k, v: d.setdefault(k, v)")(
-            d, PythonObject(e.key), PythonObject(e.value)
-        )
+        _ = d.setdefault(PythonObject(e.key), PythonObject(e.value))
     return d
 
 
 def _serialize_py_ts(ts: PythonObject) raises -> String:
-    """Serialize an order-preserving dict to ``k1=v1,k2=v2``."""
-    var s = Python.evaluate("lambda d: ','.join(k + '=' + v for k, v in d.items())")
-    return String(s(ts))
+    """Serialize an order-preserving dict to ``k1=v1,k2=v2``.
+
+    Joined in Mojo. Building ``k + '=' + v`` in Python and joining there
+    meant a compile per call plus a round-trip per member; the parts are
+    strings either way.
+    """
+    var n = _py_len(ts)
+    if n == 0:
+        return ""
+    var b = Python.import_module("builtins")
+    var keys = b.list(ts.keys())
+    var vals = b.list(ts.values())
+    var out: String = ""
+    for i in range(n):
+        if i > 0:
+            out += ","
+        out += String(keys.__getitem__(Python.int(i)))
+        out += "="
+        out += String(vals.__getitem__(Python.int(i)))
+    return out
 
 
 def trace_parse_tracestate(header: String) raises -> Optional[TraceState]:
@@ -338,10 +372,10 @@ def trace_build_tracestate(state: TraceState) raises -> String:
 def _ensure_tracestate() raises -> PythonObject:
     """The thread's current tracestate dict, creating it when absent."""
     var tls = _trace_tls()
-    var cur = Python.evaluate("lambda t: getattr(t, 'tracestate', None)")(tls)
+    var cur = _py_getattr_or_none(tls, "tracestate")
     if _is_py_none(cur):
         var d = Python.dict()
-        Python.evaluate("lambda t, d: setattr(t, 'tracestate', d)")(tls, d)
+        _py_setattr(tls, "tracestate", d)
         return d
     return cur
 
@@ -349,13 +383,13 @@ def _ensure_tracestate() raises -> PythonObject:
 def _set_tracestate(val: PythonObject) raises:
     """Set the thread's tracestate (``None`` clears it)."""
     var tls = _trace_tls()
-    Python.evaluate("lambda t, v: setattr(t, 'tracestate', v)")(tls, val)
+    _py_setattr(tls, "tracestate", val)
 
 
 def _current_tracestate() raises -> PythonObject:
     """The thread's tracestate dict, or Python ``None`` when unset."""
     var tls = _trace_tls()
-    return Python.evaluate("lambda t: getattr(t, 'tracestate', None)")(tls)
+    return _py_getattr_or_none(tls, "tracestate")
 
 
 def trace_state_upsert(key: String, value: String) raises -> Bool:
@@ -372,22 +406,17 @@ def trace_state_upsert(key: String, value: String) raises -> Bool:
     context, but nothing serializes it until a middleware is installed.
     """
     var d = _ensure_tracestate()
-    var has_key = Python.evaluate("lambda d, k: int(k in d)")(d, PythonObject(key))
-    if Int(py=Python.int(has_key)) == 1:
-        _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-            d, PythonObject(key), PythonObject(value)
-        )
+    if _py_contains(d, key):
+        _set_dict(d, key, PythonObject(value))
         return True
-    var n = Int(py=Python.int(Python.evaluate("lambda d: len(d)")(d)))
+    var n = _py_len(d)
     if n >= 32:
         return False
     var ser = _serialize_py_ts(d)
     var new_len = ser.byte_length() + (1 if n > 0 else 0) + key.byte_length() + 1 + value.byte_length()
     if new_len > 512:
         return False
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        d, PythonObject(key), PythonObject(value)
-    )
+    _set_dict(d, key, PythonObject(value))
     return True
 
 
@@ -402,10 +431,9 @@ def trace_state_remove(key: String) raises -> Bool:
     var d = _current_tracestate()
     if _is_py_none(d):
         return False
-    var has_key = Python.evaluate("lambda d, k: int(k in d)")(d, PythonObject(key))
-    if Int(py=Python.int(has_key)) == 0:
+    if not _py_contains(d, key):
         return False
-    Python.evaluate("lambda d, k: d.pop(k, None)")(d, PythonObject(key))
+    _ = d.pop(PythonObject(key), PythonObject(None))
     return True
 
 
@@ -417,7 +445,7 @@ def _current_context() raises -> PythonObject:
     var tls = _trace_tls()
     # getattr: a thread that never ran TraceMiddleware has no ``current``
     # attribute yet (standalone trace_span_start use) — treat as no context.
-    return Python.evaluate("lambda t: getattr(t, 'current', None)")(tls)
+    return _py_getattr_or_none(tls, "current")
 
 
 def _set_context(trace_id: String, span_id: String, idx: Int = -1) raises:
@@ -439,7 +467,7 @@ def _set_context(trace_id: String, span_id: String, idx: Int = -1) raises:
     _ = pairs.append(PythonObject("idx"))
     _ = pairs.append(Python.int(idx))
     var ctx = _build_dict(pairs)
-    Python.evaluate("lambda t, c: setattr(t, 'current', c)")(tls, ctx)
+    _py_setattr(tls, "current", ctx)
 
 
 def _current_context_idx() raises -> Int:
@@ -452,4 +480,4 @@ def _current_context_idx() raises -> Int:
 
 def _clear_context() raises:
     var tls = _trace_tls()
-    Python.evaluate("lambda t: setattr(t, 'current', None)")(tls)
+    _py_setattr(tls, "current", PythonObject(None))
