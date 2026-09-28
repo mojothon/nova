@@ -30,6 +30,42 @@ def _is_digit(c: Int) -> Bool:
     return c >= 48 and c <= 57
 
 
+def _punct(c: Int) -> String:
+    """The single-character punctuation token for *c*, or ``""``.
+
+    Kept in Mojo on purpose: the tokenizer consults this table once per
+    non-whitespace byte, so routing it through ``Python.evaluate`` cost a
+    full compile+call per character (~28 µs measured — milliseconds per
+    document).  Do not route this back through Python: unlike a per-request
+    call, this cost scales with document length.
+    """
+    if c == 123:
+        return "{"
+    if c == 125:
+        return "}"
+    if c == 40:
+        return "("
+    if c == 41:
+        return ")"
+    if c == 58:
+        return ":"
+    if c == 44:
+        return ","
+    if c == 91:
+        return "["
+    if c == 93:
+        return "]"
+    if c == 33:
+        return "!"
+    if c == 64:
+        return "@"
+    if c == 36:
+        return "$"
+    if c == 46:
+        return "."
+    return ""
+
+
 def _tokenize(query: String) raises -> PythonObject:
     """Tokenize a GraphQL document into a Python list of [kind, value]."""
     var tokens = Python.list()
@@ -41,11 +77,8 @@ def _tokenize(query: String) raises -> PythonObject:
             i += 1
             continue
         # Single-character punctuation tokens
-        var simple = Python.evaluate(
-            "lambda c: {123:'{',125:'}',40:'(',41:')',58:':',44:',',"
-            "91:'[',93:']',33:'!',64:'@',36:'$',46:'.'}.get(c,'')"
-        )(Python.int(c))
-        if String(simple) != "":
+        var simple = _punct(c)
+        if simple != "":
             var t = Python.list()
             _ = t.append(PythonObject(String(simple)))
             _ = t.append(PythonObject(String(simple)))
