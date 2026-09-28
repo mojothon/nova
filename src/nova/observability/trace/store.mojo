@@ -25,7 +25,6 @@ from std.python import Python, PythonObject
 from nova.core.clock import wall_clock_ns
 from nova.core.rand import random_hex
 from nova.observability.trace.native import native_at, native_drain_upto, native_len
-from nova.observability.trace.pyops import _build_dict
 
 
 def _drain_pending_export() raises:
@@ -78,35 +77,6 @@ def _span_records_to_py() raises -> PythonObject:
         _ = r.append(attrs)
         _ = out.append(r)
     return out
-
-
-def _trace_tls() raises -> PythonObject:
-    """Per-thread current-span context (``threading.local``).
-
-    Holding the current ``{traceId, spanId, idx}`` in thread-local
-    storage keeps nested spans correct even when Flare dispatches
-    requests from different threads (and across worker processes the
-    store is shared but each thread keeps its own in-flight context).
-    """
-    var sys = Python.import_module("sys")
-    var threading = Python.import_module("threading")
-    return sys.__getattr__("__dict__").setdefault(
-        PythonObject("_nova_trace_tls"), threading.local()
-    )
-
-
-def _set_dict(entry: PythonObject, key: String, value: PythonObject) raises:
-    """``entry[key] = value``.
-
-    ``PythonObject.__setitem__`` will not take these arguments (its first
-    parameter is not named ``key``, and neither positional nor keyword
-    spelling matches), so this goes through ``dict.update`` instead —
-    one method call, same result.
-    """
-    var pairs = Python.list()
-    _ = pairs.append(PythonObject(key))
-    _ = pairs.append(value)
-    _ = entry.update(_build_dict(pairs))
 
 
 def _is_py_none(obj: PythonObject) raises -> Bool:

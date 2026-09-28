@@ -10,7 +10,7 @@ from std.python import Python, PythonObject
 from nova.observability.trace.native import native_clear
 from nova.observability.trace.pyops import _py_len
 from nova.observability.trace.store import _span_records_to_py
-from nova.observability.trace.context import _clear_context, _set_tracestate
+from nova.observability.trace.context import _clear_context, _clear_tracestate
 
 
 def trace_export_ndjson() raises -> String:
@@ -59,4 +59,4 @@ def trace_reset() raises:
     current tracestate (for tests)."""
     native_clear()
     _clear_context()
-    _set_tracestate(PythonObject(None))
+    _clear_tracestate()

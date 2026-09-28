@@ -58,7 +58,7 @@ Usage::
 """
 
 from std.collections import Dict, Optional
-from std.python import Python, PythonObject
+
 from nova.http import Response
 
 from nova.core.request import NovaRequest
@@ -66,12 +66,7 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import TraceConfig, middleware_config_trace
 from nova.observability.sampler import TraceSampler, sampler_decide
 
-from nova.observability.trace.pyops import _py_len
-from nova.observability.trace.store import (
-    _set_dict,
-    _is_py_none,
-    _new_hex_id,
-)
+from nova.observability.trace.store import _new_hex_id
 from nova.observability.trace.context import (
     TraceContext,
     TraceState,
@@ -82,10 +77,8 @@ from nova.observability.trace.context import (
     trace_build_tracestate,
     trace_state_upsert,
     trace_state_remove,
-    _state_to_py_ts,
     _set_tracestate,
     _current_tracestate,
-    _serialize_py_ts,
     _current_context,
 )
 from nova.observability.trace.span import (
@@ -152,8 +145,12 @@ struct TraceMiddleware(Movable, Copyable):
             self.sampler.kind,
             self.sampler.ratio,
         )
+        # python_free: the request path is Mojo end to end — spans live in
+        # the native store, the context and tracestate in pthread TLS, ids
+        # come from the OS CSPRNG and the clock from CLOCK_REALTIME. Python
+        # re-enters only at export, which is off this path.
         return MiddlewareHandler(
-            _trace_mw_fn, middleware_config_trace(config^)
+            _trace_mw_fn, middleware_config_trace(config^), python_free=True
         )
 
 
@@ -185,12 +182,10 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # otherwise clear it.  The thread-local store is reset on every
     # request so state never leaks between requests on a reused thread.
     var inbound_ts = req.header("tracestate")
-    var ts_py = PythonObject(None)
+    var ts_in = Optional[TraceState]()
     if inbound_ts != "":
-        var parsed_ts = trace_parse_tracestate(inbound_ts)
-        if parsed_ts:
-            ts_py = _state_to_py_ts(parsed_ts.value().copy())
-    _set_tracestate(ts_py)
+        ts_in = trace_parse_tracestate(inbound_ts)
+    _set_tracestate(ts_in)
 
     # Sampling decision: a valid inbound parent decides (a sampled parent
     # must stay sampled for trace continuity; a dropped parent is not
@@ -210,8 +205,10 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             var resp = pipeline.next(req^)
             resp.headers.set("traceparent", outbound_tp)
             var cur_ts = _current_tracestate()
-            if not _is_py_none(cur_ts) and _py_len(cur_ts) > 0:
-                resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
+            if cur_ts and len(cur_ts.value().entries) > 0:
+                resp.headers.set(
+                    "tracestate", trace_build_tracestate(cur_ts.value().copy())
+                )
             return resp^
         except e:
             raise Error(String(e))
@@ -238,8 +235,10 @@ def _trace_mw_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
         # Outbound tracestate: echo the (possibly modified) vendor state.
         # Handlers may call trace_state_upsert/remove to annotate it.
         var cur_ts = _current_tracestate()
-        if not _is_py_none(cur_ts) and _py_len(cur_ts) > 0:
-            resp.headers.set("tracestate", _serialize_py_ts(cur_ts))
+        if cur_ts and len(cur_ts.value().entries) > 0:
+            resp.headers.set(
+                "tracestate", trace_build_tracestate(cur_ts.value().copy())
+            )
         trace_span_end(span_id, "ok")
         return resp^
     except e:

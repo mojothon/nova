@@ -8,29 +8,19 @@ and the ``TraceMiddleware`` facade.
 """
 
 from std.collections import List, Optional
-from std.python import Python, PythonObject
 
-from nova.observability.trace.pyops import (
-    _build_dict,
-    _py_contains,
-    _py_get_int,
-    _py_getattr_or_none,
-    _py_int,
-    _py_int_at,
-    _py_len,
-    _py_setattr,
-    _py_tuple,
-)
 from nova.observability.trace.native import (
     SpanContext,
     native_clear_current,
     native_current,
     native_set_current,
-)
-from nova.observability.trace.store import (
-    _trace_tls,
-    _set_dict,
-    _is_py_none,
+    native_ts_active,
+    native_ts_clear,
+    native_ts_index_of,
+    native_ts_pairs,
+    native_ts_remove,
+    native_ts_set,
+    native_ts_upsert,
 )
 
 
@@ -74,6 +64,15 @@ def _is_hex_str(s: String, n: Int) -> Bool:
     return True
 
 
+def _hex_val(b: Int) -> Int:
+    """Value of one hex digit byte — only ever called on validated hex."""
+    if b >= 48 and b <= 57:  # '0'..'9'
+        return b - 48
+    if b >= 97 and b <= 102:  # 'a'..'f'
+        return b - 87
+    return b - 55  # 'A'..'F'
+
+
 def _all_zero_hex(s: String) -> Bool:
     """True when *s* is all ``0`` characters (invalid per W3C)."""
     var p = s.unsafe_ptr()
@@ -113,10 +112,14 @@ def trace_parse_traceparent(header: String) raises -> Optional[TraceContext]:
     if not _is_hex_str(flags, 2):
         return None
 
-    var sampled = False
-    var flag_int = _py_int(PythonObject(flags), 16)
-    if Int(py=Python.int(flag_int)) & 1 == 1:
-        sampled = True
+    # Two hex digits, already validated: decoding them here instead of
+    # handing them to Python's int() keeps the inbound-header path — which
+    # runs once per request — off CPython.
+    var p = flags.unsafe_ptr()
+    var flag_val = _hex_val(Int(p[unsafe_offset=0])) * 16 + _hex_val(
+        Int(p[unsafe_offset=1])
+    )
+    var sampled = (flag_val & 1) == 1
     return Optional[TraceContext](TraceContext(trace_id, span_id, sampled))
 
 
@@ -258,63 +261,6 @@ def _ts_member_ok(member: String) -> Bool:
     return _ts_tenant_ok(tenant) and _ts_system_ok(system)
 
 
-def _py_ts_to_state(ts: PythonObject) raises -> TraceState:
-    """Convert an order-preserving Python dict to a ``TraceState``."""
-    var out = TraceState()
-    var n = _py_len(ts)
-    if n == 0:
-        return out^
-    # One list() of the keys and one of the values, then index them: the
-    # previous spelling rebuilt both lists inside the loop, per entry.
-    var b = Python.import_module("builtins")
-    var keys = b.list(ts.keys())
-    var vals = b.list(ts.values())
-    for i in range(n):
-        out.entries.append(
-            TraceStateEntry(
-                String(keys.__getitem__(Python.int(i))),
-                String(vals.__getitem__(Python.int(i))),
-            )
-        )
-    return out^
-
-
-def _state_to_py_ts(state: TraceState) raises -> PythonObject:
-    """Convert a ``TraceState`` to an order-preserving Python dict.
-
-    Duplicate keys keep their first value (``setdefault``), matching the
-    W3C guidance that a member repeated later in the header is ignored.
-    """
-    var d = Python.dict()
-    for i in range(len(state.entries)):
-        var e = state.entries[i].copy()
-        _ = d.setdefault(PythonObject(e.key), PythonObject(e.value))
-    return d
-
-
-def _serialize_py_ts(ts: PythonObject) raises -> String:
-    """Serialize an order-preserving dict to ``k1=v1,k2=v2``.
-
-    Joined in Mojo. Building ``k + '=' + v`` in Python and joining there
-    meant a compile per call plus a round-trip per member; the parts are
-    strings either way.
-    """
-    var n = _py_len(ts)
-    if n == 0:
-        return ""
-    var b = Python.import_module("builtins")
-    var keys = b.list(ts.keys())
-    var vals = b.list(ts.values())
-    var out: String = ""
-    for i in range(n):
-        if i > 0:
-            out += ","
-        out += String(keys.__getitem__(Python.int(i)))
-        out += "="
-        out += String(vals.__getitem__(Python.int(i)))
-    return out
-
-
 def trace_parse_tracestate(header: String) raises -> Optional[TraceState]:
     """Parse and validate a W3C ``tracestate`` header value.
 
@@ -377,27 +323,43 @@ def trace_build_tracestate(state: TraceState) raises -> String:
 # ── Request-level tracestate (thread-local, mirrors the span context) ────────
 
 
-def _ensure_tracestate() raises -> PythonObject:
-    """The thread's current tracestate dict, creating it when absent."""
-    var tls = _trace_tls()
-    var cur = _py_getattr_or_none(tls, "tracestate")
-    if _is_py_none(cur):
-        var d = Python.dict()
-        _py_setattr(tls, "tracestate", d)
-        return d
-    return cur
+def _set_tracestate(state: Optional[TraceState]) raises:
+    """Adopt *state* as this thread's tracestate (``None`` clears it).
+
+    Flat ``[k, v, ...]`` on the way in: the store keeps pairs rather than
+    a map, same as span attributes, and for the same reason — it is
+    rebuilt into a ``TraceState`` only when something asks for one.
+    """
+    if not state:
+        native_ts_clear()
+        return
+    var pairs = List[String]()
+    for i in range(len(state.value().entries)):
+        pairs.append(state.value().entries[i].key)
+        pairs.append(state.value().entries[i].value)
+    native_ts_set(pairs)
 
 
-def _set_tracestate(val: PythonObject) raises:
-    """Set the thread's tracestate (``None`` clears it)."""
-    var tls = _trace_tls()
-    _py_setattr(tls, "tracestate", val)
+def _clear_tracestate() raises:
+    """Drop this thread's tracestate — unset, not merely emptied."""
+    native_ts_clear()
 
 
-def _current_tracestate() raises -> PythonObject:
-    """The thread's tracestate dict, or Python ``None`` when unset."""
-    var tls = _trace_tls()
-    return _py_getattr_or_none(tls, "tracestate")
+def _current_tracestate() raises -> Optional[TraceState]:
+    """This thread's tracestate, or ``None`` when none is set.
+
+    ``None`` means "no tracestate at all", which is not the same as an
+    empty one: W3C has an empty-but-present state propagate as ``""``.
+    """
+    if not native_ts_active():
+        return None
+    var pairs = native_ts_pairs()
+    var out = TraceState()
+    var i = 0
+    while i < len(pairs):
+        out.entries.append(TraceStateEntry(pairs[i], pairs[i + 1]))
+        i += 2
+    return Optional[TraceState](out^)
 
 
 def trace_state_upsert(key: String, value: String) raises -> Bool:
@@ -413,18 +375,24 @@ def trace_state_upsert(key: String, value: String) raises -> Bool:
     Outside a request (no middleware) this still works on the thread's
     context, but nothing serializes it until a middleware is installed.
     """
-    var d = _ensure_tracestate()
-    if _py_contains(d, key):
-        _set_dict(d, key, PythonObject(value))
+    if native_ts_index_of(key) >= 0:
+        native_ts_upsert(key, value)
         return True
-    var n = _py_len(d)
+    var n = len(native_ts_pairs()) // 2
     if n >= 32:
         return False
-    var ser = _serialize_py_ts(d)
-    var new_len = ser.byte_length() + (1 if n > 0 else 0) + key.byte_length() + 1 + value.byte_length()
+    # The 512-char cap is on the serialized header, so measure what the
+    # header would be — in Mojo, since this runs inside a request.
+    var ser = String("")
+    var cur = _current_tracestate()
+    if cur:
+        ser = trace_build_tracestate(cur.value().copy())
+    var new_len = (
+        ser.byte_length() + (1 if n > 0 else 0) + key.byte_length() + 1 + value.byte_length()
+    )
     if new_len > 512:
         return False
-    _set_dict(d, key, PythonObject(value))
+    native_ts_upsert(key, value)
     return True
 
 
@@ -436,13 +404,9 @@ def trace_state_remove(key: String) raises -> Bool:
     is always active (possibly empty), so removing a missing key returns
     ``False`` while an empty-but-active state still propagates as ``""``.
     """
-    var d = _current_tracestate()
-    if _is_py_none(d):
+    if not native_ts_active():
         return False
-    if not _py_contains(d, key):
-        return False
-    _ = d.pop(PythonObject(key), PythonObject(None))
-    return True
+    return native_ts_remove(key)
 
 
 # ── Current-span context (thread-local) ──────────────────────────────────────
