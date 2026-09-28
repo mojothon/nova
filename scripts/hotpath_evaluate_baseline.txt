@@ -145,6 +145,7 @@ src/nova/observability/trace/export.mojo 5
 src/nova/observability/trace/__init__.mojo 3
 src/nova/observability/trace/span.mojo 12
 src/nova/observability/trace/store.mojo 8
+src/nova/observability/trace/pyops.mojo 4
 src/nova/openapi/gen.mojo 0
 src/nova/openapi/__init__.mojo 0
 src/nova/orm/async_engine.mojo 2

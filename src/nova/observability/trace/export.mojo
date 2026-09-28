@@ -24,7 +24,7 @@ def trace_export_ndjson() raises -> String:
     var json_mod = Python.import_module("json")
     var fmt = Python.evaluate(
         "lambda r, j: j.dumps(dict("
-        "{k: v for k, v in r.items() if k != 'endNs'},"
+        "{k: v for k, v in r.items() if k not in ('endNs', 'parentIdx')},"
         " durationMs=(None if r['endNs'] == 0 else round((r['endNs'] - r['startTimeUnixNano']) / 1e6, 3))),"
         " separators=(',', ':'))"
     )

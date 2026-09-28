@@ -2663,6 +2663,28 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 116. Span lifecycle (closing a span must not walk the store)
+#
+# trace_span_end used to search the whole span store for the record it was
+# closing, and the store keeps every span until something exports it — so the
+# cost grew with the process's whole history and every request was slower than
+# the last (~36 ms/request after a few thousand spans, against ~1 µs for the
+# same request untraced). It now closes the current span through the index that
+# span recorded for itself, verified before use, and searches only when the
+# span being closed is not the current one.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 116. Span lifecycle (indexed close, not a store walk) ---"
+
+if nova_run "$SCRIPT_DIR/test_trace_span.mojo" > /tmp/nova_trace_span.log 2>&1; then
+    log_pass "closing a span is indexed: nesting restores the parent, a drained store invalidates the index, out-of-order keeps the context, parentIdx never reaches the export"
+else
+    cat /tmp/nova_trace_span.log
+    log_fail "span lifecycle (trace_span_end must not search the store)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

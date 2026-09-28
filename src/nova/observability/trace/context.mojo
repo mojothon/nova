@@ -10,9 +10,9 @@ and the ``TraceMiddleware`` facade.
 from std.collections import List, Optional
 from std.python import Python, PythonObject
 
+from nova.observability.trace.pyops import _build_dict, _py_get_int
 from nova.observability.trace.store import (
     _trace_tls,
-    _set_dict,
     _is_py_none,
 )
 
@@ -420,12 +420,34 @@ def _current_context() raises -> PythonObject:
     return Python.evaluate("lambda t: getattr(t, 'current', None)")(tls)
 
 
-def _set_context(trace_id: String, span_id: String) raises:
+def _set_context(trace_id: String, span_id: String, idx: Int = -1) raises:
+    """Make *span_id* the thread's current span.
+
+    *idx* is that span's own position in the span store, or ``-1`` when
+    it is not known. It rides along in the context so
+    :func:`trace_span_end` can close the current span in constant time
+    instead of walking the whole store — the store is never trimmed
+    between exports, so that walk cost grew with every span the process
+    had *ever* recorded, which made each request slower than the last.
+    """
     var tls = _trace_tls()
-    var ctx = Python.dict()
-    _set_dict(ctx, "traceId", PythonObject(trace_id))
-    _set_dict(ctx, "spanId", PythonObject(span_id))
+    var pairs = Python.list()
+    _ = pairs.append(PythonObject("traceId"))
+    _ = pairs.append(PythonObject(trace_id))
+    _ = pairs.append(PythonObject("spanId"))
+    _ = pairs.append(PythonObject(span_id))
+    _ = pairs.append(PythonObject("idx"))
+    _ = pairs.append(Python.int(idx))
+    var ctx = _build_dict(pairs)
     Python.evaluate("lambda t, c: setattr(t, 'current', c)")(tls, ctx)
+
+
+def _current_context_idx() raises -> Int:
+    """The current span's store index, or ``-1`` when absent or unknown."""
+    var ctx = _current_context()
+    if _is_py_none(ctx):
+        return -1
+    return _py_get_int(ctx, "idx")
 
 
 def _clear_context() raises:
