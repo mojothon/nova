@@ -36,15 +36,15 @@ from nova.observability.trace.context import (
 # they do it with the same aliases, because ``rec[7]`` tells nobody
 # anything. Attributes ride as a flat ``[k, v, k, v]`` list for the same
 # reason, and become a dict only when an export needs one.
-alias _REC_TRACE_ID = 0
-alias _REC_SPAN_ID = 1
-alias _REC_PARENT_SPAN_ID = 2
-alias _REC_NAME = 3
-alias _REC_START_NS = 4
-alias _REC_END_NS = 5
-alias _REC_STATUS = 6
-alias _REC_PARENT_IDX = 7
-alias _REC_ATTRS = 8
+comptime _REC_TRACE_ID = 0
+comptime _REC_SPAN_ID = 1
+comptime _REC_PARENT_SPAN_ID = 2
+comptime _REC_NAME = 3
+comptime _REC_START_NS = 4
+comptime _REC_END_NS = 5
+comptime _REC_STATUS = 6
+comptime _REC_PARENT_IDX = 7
+comptime _REC_ATTRS = 8
 
 
 def _new_record(
