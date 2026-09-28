@@ -14,6 +14,11 @@
 
 ### Changed
 
+- **GraphQL tokenizer 不再逐字符编译 lambda**（行为等价，纯性能）：`_tokenize` 的主循环对每个**非空白字符**都要查一次 ASCII 标点表，而这次查询原先是 `Python.evaluate("lambda c: {...}.get(c,'')")` ⇒ 一次文档分词 = **每字符一次编译 + 调用**。实测一个 51 字符的 query，`_tokenize` 要 **1259 µs**（≈ 28 µs/字符 —— 比同一句 lambda 孤立单测的 ~10 µs 还贵，又一次「链上更贵」）。真实 query 一般 100–500 字符 ⇒ 光分词就 **2.8–14 ms/请求**，比整条 trace 链（~85 µs）还贵一到两个数量级。
+  - 修法：查表搬进 Mojo（新增 `_punct`），字符级 **0 次 Python 接触**；其余 `Python.list` / `append` 一字未动。改后同一 query 实测 **20.7 / 51.8 µs**（两轮），**25–60×**。
+  - 剩下这 20–50 µs 是**载体**的成本而不是编译：51 字符切出 17 个 token，每个 token 一次 `Python.list()` 加两次 `append`（约 34 次接触）。要再降就得换容器，属于另一档改动。
+  - 验证：graphql 段 **43/43**、GraphQL-over-HTTP 段全通过；探针两轮切出的 token 数一致（850/50 = 17，确认不是在测空跑）。
+
 - **中间件可以为自己担保 `python_free`（HTTP/3 免 GIL 的判定放宽一档）**：中间件先于 handler 跑，所以从前只要装了**任何**中间件，路由的 `python_free=True` 承诺就作废 —— 闭包看不进去，`app_handler.mojo` 原注释写得明白：*cannot be inspected*。现在 `MiddlewareHandler` 带 `python_free` 标记（默认 `False` —— **沉默不是承诺**），Nova 自带的八个中间件全部打上，于是：
   - 装的中间件都承诺过 ⇒ 声明 `python_free=True` 的路由**照旧免 GIL**，HTTP/3 反应器不再为它取 GIL；`serves_python()` 对这类应用回答 `False`。这是原来三档判定里第二档卡住的那半句。
   - 第三方中间件不打标记仍按「可能碰 Python」算；hook / 静态挂载 / 自定义异常处理器依旧无条件作废 —— 它们没有任何可担保的通道。
