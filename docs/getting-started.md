@@ -66,7 +66,7 @@ channels = [
 ### 4. 安装依赖
 
 ```bash
-pixi add mojo "max>=26.5.0,<27" nova
+pixi add nova "mojo>=1.0.0,<1.1"
 pixi install
 ```
 
