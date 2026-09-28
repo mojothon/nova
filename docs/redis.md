@@ -132,7 +132,8 @@ from nova.cache import CacheMiddleware, CacheConfig
 from nova.cache.redis_cache import RedisResponseCache
 
 # 预设：Redis 后端（每个 worker 进程持一条连接，fd 停靠 sys 槽位跨请求复用）
-app.add_middleware(CacheMiddleware.redis(url="redis://127.0.0.1:6379"))
+# 预设收 host / port（不是 url）—— 每个 worker 进程持一条连接
+app.add_middleware(CacheMiddleware.redis(host="127.0.0.1", port=6379))
 ```
 
 Redis 自身提供共享状态 → **跨 worker / 跨进程 / 跨主机集群级缓存**（一个 worker 写入、所有 worker 命中）；过期由服务端 `SET EX` 兜底；运维 API `invalidate_key` / `invalidate_prefix`（KEYS 通配）/ `clear` / `size` / `keys`。`_cache_fn` 按 `config.backend` 分派双后端（内存 / Redis）。

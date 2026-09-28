@@ -52,6 +52,16 @@
   - **没装 Ollama 时跳过而非失败**：打印 `SKIP:` 退出 0。这条契约单独验过 —— 把 provider 指向一个没人监听的端口，连接失败是**可捕获**的而不是进程崩溃；否则任何没装 Ollama 的机器都会把这条变成红构建。
   - 顺带实测出：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装就直接失败** ⇒ 已写进 README 与 `docs/llm.md`。
   - README「未验证」清单里 Ollama 已移出（端到端跑过的现为 OpenAI / Anthropic / Ollama），未验证的只剩 Gemini / DeepSeek / Qwen / Mistral。
+
+- **文档代码示例 ↔ 真实 API 签名对齐**（换视角的一轮：6 处示例照抄就编译失败 + 2 处源码里的坏 import）：
+  - 视角的由来：`tutorial-smoke` 文件头明说「正文内嵌代码块不参与编译」⇒ docs 里 **267 个 mojo 代码块从未被核对过**。做法是写签名比对器（抽 src 的 `fn`/`def` 签名，比文档块里的调用，**只比顶层关键字参数**——嵌套调用与字符串字面量是前两版的主要误报源），12 条候选逐条人工核对，6 条实锤。
+  - `docs/orm-query.md` / `orm-session.md`：**`with_engine()` 是虚构 API（src 与 tests 里都不存在）**，且全文按链式写 —— 而 `filter_eq` / `order_by` / `limit` 这些方法**返回 None**，`session.query` 的 docstring 原话就是 "Assign to a var before chaining"。已全篇改为分步 + `bind(engine)` / `*_with(engine)`；顺带修 `filter_ne`→`filter_neq`、`order_by(col, desc=)`→`order_by_desc(col)`、`get(id=)`→`filter_eq` + `first_with`、以及 `//` → `#`（Mojo 没有 `//` 注释）。
+  - `docs/responses.md`：`set_cookie(resp, "sid", "abc", max_age=…)` —— 那些属性属于 `Cookie`：应为 `set_cookie(resp, Cookie("sid", "abc", max_age=3600, http_only=True))`。
+  - `docs/websockets.md`：`run_ws_server_multicore("0.0.0.0", 8081, h, workers=4)` 三处都不对 —— 真实签名是 `(handler, SocketAddr, num_workers)`。
+  - `docs/redis.md`：`CacheMiddleware.redis(url=…)` —— 预设收 `host` / `port`，没有 `url`。
+  - `docs/llm.md`：`CostLedger.record(model=, prompt_tokens=, …)` —— 真实是 `record(resp, pricing)`，**返回 Float64（本次调用的 USD 成本）而非 CostEntry**；`total_cost` / `call_count` / `summary` 是**方法**不是属性；`default_pricing()` **不带参数**。
+  - 源码侧：`src/nova/ws/app.mojo` 的 docstring 与 `src/nova/grpc/__init__.mojo` 都写 `from nova.net import SocketAddr` —— **`nova.net` 根本不存在**（正确的是 `flare.net`）。grpc 那处是死 import，靠 Mojo 的惰性解析一直没被解析过，所以从没报错，但用户照抄必失败。
+  - 每条修正都编译/运行验证过：`Cookie` 片段、`CostLedger` 片段、`SocketAddr.parse` + `redis(host, port)` 片段、ORM 分步片段全部编译并运行通过。
   - 门禁上完之后**验过它真的会拦**，而不是「看起来加了」：故意注入一个坏锚点 ⇒ 退出码 1；还原 ⇒ 退出码 0。两个 mkdocs 版本（1.5.2 / 1.6.1）生成的锚点一致，也对照过才动手改。
 
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号

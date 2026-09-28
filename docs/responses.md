@@ -47,10 +47,12 @@ var resp = json_response_list(users)            # [{...}, {...}]
 ## 设置 Cookie
 
 ```mojo
-from nova.http.responses import set_cookie
+from nova.http import Cookie
+from nova.http.responses import set_cookie, text
 
 var resp = text("ok")
-set_cookie(resp, "session_id", "abc123", max_age=3600, http_only=True)
+# 第二个参数是 Cookie 对象 —— 那些属性属于 Cookie，不属于 set_cookie
+set_cookie(resp, Cookie("session_id", "abc123", max_age=3600, http_only=True))
 ```
 
 ## 重定向

@@ -25,15 +25,18 @@ except e:
 `session.query[T]()` 自动绑定当前 session 的 engine，无需重复传入：
 
 ```mojo
-var users = session.query[User]() \
-    .filter_eq("active", "1") \
-    .all()
+var q = session.query[User]()
+q.filter_eq("active", "1")
+var users = q.all()
 ```
 
-等价于：
+等价于（自己构造 `Query` 时显式绑定 engine）：
 
 ```mojo
-var users = Query[User]().with_engine(engine).filter_eq("active", "1").all()
+var q2 = Query[User]()
+q2.bind(engine)
+q2.filter_eq("active", "1")
+var users2 = q2.all()
 ```
 
 ## PooledSession — 连接池会话

@@ -78,14 +78,16 @@ print(result.attempts)     # 1 = 首轮通过，>1 = 自纠触发
 ## 成本统计
 
 ```mojo
-from nova.llm import CostLedger
+from nova.llm import CostLedger, default_pricing
 
 var ledger = CostLedger()
-var entry = ledger.record(model="gpt-4o", prompt_tokens=120, completion_tokens=40)
-print(ledger.total_cost, ledger.call_count)
+# record(resp, pricing)：第二个参数是价目表（内置表 default_pricing() 不带参数）
+# 返回本次调用的 USD 成本（Float64），不是 CostEntry
+var cost = ledger.record(resp, default_pricing())
+print(ledger.total_cost(), ledger.call_count())   # 聚合视图都是方法，要带括号
 ```
 
-`CostLedger.record(...)` 依据内置 `ModelPricing` 表（`default_pricing(model)`）计算成本并返回 `CostEntry`；`total_cost` / `total_prompt_tokens` / `total_completion_tokens` / `call_count` / `summary` 提供聚合视图。Provider 每次 `chat` 自动记账，可经 `ledger` 字段读取。
+`CostLedger.record(resp, pricing)` 依据传入的 `List[ModelPricing]`（内置表 `default_pricing()`，**不带参数**）计算成本，**返回本次调用的 USD 成本**（`Float64`，不是 `CostEntry`）；`total_cost()` / `total_prompt_tokens()` / `total_completion_tokens()` / `call_count()` / `summary()` 提供聚合视图——都是方法，调用要带括号。Provider 每次 `chat` 自动记账，可经 `ledger` 字段读取。
 
 ## 回退与本地推理
 

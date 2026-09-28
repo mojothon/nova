@@ -33,8 +33,10 @@ def chat_handler(mut conn: WsConnection) raises -> None:
 
 ```mojo
 from nova.ws import run_ws_server_multicore
+from flare.net import SocketAddr
 
-run_ws_server_multicore("0.0.0.0", 8081, chat_handler, workers=4)
+# 签名是 (handler, addr, num_workers)：handler 在前，地址是 SocketAddr 而非 host+port
+run_ws_server_multicore(chat_handler, SocketAddr.parse("0.0.0.0:8081"), num_workers=4)
 ```
 
 ## 事件驱动房间（WsRoom,hub 模型）
