@@ -164,11 +164,11 @@ def _emit_frame(frame: String) raises:
     for i in range(len(cell[].subscribers)):
         var q = cell[].subscribers[i]
         var closed = Int(
-            py=Python.int(Python.evaluate("lambda s: int(s.get('closed'))")(q))
+            py=Python.int(q.get(PythonObject("closed")))
         )
         if closed == 0:
-            _ = Python.evaluate("lambda s, t: s['queue'].append(t)")(
-                q, PythonObject(frame)
+            _ = q.__getitem__(PythonObject("queue")).append(
+                PythonObject(frame)
             )
             kept.append(q)
     cell[].subscribers = kept^

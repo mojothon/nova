@@ -102,7 +102,7 @@ struct AgentSession(Movable):
         for i in range(self.size()):
             var m = self.messages[i]
             var content = String(
-                Python.evaluate("lambda d: d.get('content', '')")(m)
+                m.get(PythonObject("content"), PythonObject(""))
             )
             total += estimate_tokens(content)
         return total
@@ -156,10 +156,10 @@ struct AgentSession(Movable):
         for i in range(Int(py=len(folded))):
             var m = folded[i]
             var role = String(
-                Python.evaluate("lambda d: d.get('role', '')")(m)
+                m.get(PythonObject("role"), PythonObject(""))
             )
             var content = String(
-                Python.evaluate("lambda d: d.get('content', '')")(m)
+                m.get(PythonObject("content"), PythonObject(""))
             )
             var snippet = content
             if snippet.byte_length() > 80:

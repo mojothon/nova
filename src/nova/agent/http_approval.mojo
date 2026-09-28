@@ -68,24 +68,24 @@ def _build_agent(
     var urls = cell[].obj_get("mcp_urls")
     var n = Int(py=Python.evaluate("lambda u: len(u)")(urls))
     for i in range(n):
-        var url = String(Python.evaluate("lambda u, i: u[i]")(urls, PythonObject(i)))
+        var url = String(urls.__getitem__(PythonObject(i)))
         agent.add_mcp(McpClient(url))
     var peer_list = cell[].obj_get("peers")
     var pn = Int(py=Python.evaluate("lambda u: len(u)")(peer_list))
     for i in range(pn):
         var pname = String(
-            Python.evaluate("lambda u, i: u[i].get('name', '')")(
-                peer_list, PythonObject(i)
+            peer_list.__getitem__(PythonObject(i)).get(
+                PythonObject("name"), PythonObject("")
             )
         )
         var purl = String(
-            Python.evaluate("lambda u, i: u[i].get('url', '')")(
-                peer_list, PythonObject(i)
+            peer_list.__getitem__(PythonObject(i)).get(
+                PythonObject("url"), PythonObject("")
             )
         )
         var pdesc = String(
-            Python.evaluate("lambda u, i: u[i].get('description', '')")(
-                peer_list, PythonObject(i)
+            peer_list.__getitem__(PythonObject(i)).get(
+                PythonObject("description"), PythonObject("")
             )
         )
         if pname != "" and purl != "":

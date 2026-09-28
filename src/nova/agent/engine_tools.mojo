@@ -534,10 +534,10 @@ def _invoke_parallel(
         for ai in range(len(approved)):
             if approved[ai] == i:
                 pos = ai
-        var res = Python.evaluate("lambda l, j: l[j]")(py_results, PythonObject(pos))
-        var ok = Int(py=Python.int(Python.evaluate("lambda r: int(r[1])")(res))) != 0
-        var text = String(Python.evaluate("lambda r: r[2]")(res))
-        var dur = Int(py=Python.int(Python.evaluate("lambda r: int(r[3])")(res)))
+        var res = py_results.__getitem__(PythonObject(pos))
+        var ok = Int(py=Python.int(res.__getitem__(PythonObject(1)))) != 0
+        var text = String(res.__getitem__(PythonObject(2)))
+        var dur = Int(py=Python.int(res.__getitem__(PythonObject(3))))
         if not ok:
             var failed = AgentTurn(
                 step=turn + 1,

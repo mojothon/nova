@@ -223,8 +223,8 @@ struct MultiAgentOrchestrator(Movable):
             )
             var plan = Python.dict()
             for i in range(n):
-                var name = String(Python.evaluate("lambda l, i: l[i]")(names, PythonObject(i)))
-                var inp = String(Python.evaluate("lambda l, i: l[i]")(parts, PythonObject(i)))
+                var name = String(names.__getitem__(PythonObject(i)))
+                var inp = String(parts.__getitem__(PythonObject(i)))
                 _ = plan.__setitem__(PythonObject(name), value=PythonObject(inp))
             self._last_plan = plan
             return plan
@@ -234,7 +234,7 @@ struct MultiAgentOrchestrator(Movable):
         var plan = Python.dict()
         var names = self.subagent_names()
         for i in range(len(names)):
-            var name = String(Python.evaluate("lambda l, i: l[i]")(names, PythonObject(i)))
+            var name = String(names.__getitem__(PythonObject(i)))
             _ = plan.__setitem__(PythonObject(name), value=PythonObject(task))
         self._last_plan = plan
         return plan

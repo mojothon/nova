@@ -135,14 +135,14 @@ struct AgentPipeline(Movable):
         var current = input
         for i in range(len(self._steps)):
             var step = self._steps[i]
-            var mode = String(Python.evaluate("lambda s: s['mode']")(step))
-            var name = String(Python.evaluate("lambda s: s['name']")(step))
+            var mode = String(step.__getitem__(PythonObject("mode")))
+            var name = String(step.__getitem__(PythonObject("name")))
             if mode == "seq":
-                var handler = Python.evaluate("lambda s: s['handler']")(step)
+                var handler = step.__getitem__(PythonObject("handler"))
                 var out = handler(PythonObject(current))
                 current = String(out)
             else:
-                var handlers = Python.evaluate("lambda s: s['handlers']")(step)
+                var handlers = step.__getitem__(PythonObject("handlers"))
                 var agg = _run_parallel(handlers, current)
                 current = String(agg)
             _ = self._outputs.__setitem__(PythonObject(name), value=PythonObject(current))
