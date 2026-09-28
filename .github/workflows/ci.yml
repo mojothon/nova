@@ -47,8 +47,9 @@ jobs:
   docs-build:
     name: Docs build gate (mkdocs --strict)
     runs-on: ubuntu-latest
-    # 文档站不依赖 pixi / mojo:单独用 venv 装 mkdocs,避免为一个纯文档门禁拉起整套
-    # pixi 环境(也避免碰 pixi.toml / pixi.lock)。mkdocs 与 shadocs 都不在 pixi 依赖里。
+    # 文档站不依赖 pixi / mojo:单独用 venv 装这两个包,避免为一个纯文档门禁拉起整套
+    # pixi 环境。⚠️ 若改成 `pixi run mkdocs`,pixi.toml 里必须同时有 mkdocs 与 shadocs
+    # (主题 shadocs 只有 PyPI 有;两个都放 [pypi-dependencies],别混装 conda 版 mkdocs)。
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

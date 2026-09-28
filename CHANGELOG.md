@@ -34,7 +34,7 @@
   - `docs/support.md`「发布门禁」那条写实：`mkdocs build` **不是** CI 强制项，是发布前的本地校验。上面那个 favicon 正是这个差距已经付过的代价。
 
 - **文档站门禁进 CI，并连带处理掉 25 条此前静默的死锚点**：
-  - `.github/workflows/ci.yml` 新增 `docs-build` job：`mkdocs build --strict`，装在独立 venv 里（`mkdocs>=1.6,<2` + `shadocs>=1.0,<2`）。**不能写成 `pixi run mkdocs`** —— 这两个包都不在 `pixi.toml` / `pixi.lock` 里（本地能跑只是因为系统 Python 恰好装了），那样 CI 一上来就红。
+  - `.github/workflows/ci.yml` 新增 `docs-build` job：`mkdocs build --strict`，装在独立 venv 里（`mkdocs>=1.6,<2` + `shadocs>=1.0,<2`）。CI 里仍走独立 venv 而不是 `pixi run mkdocs`：纯文档门禁不需要 mojo 环境，走 pixi 得先把整套环境装起来。⚠️ 若要改成 `pixi run mkdocs`，`pixi.toml` 里必须**同时**有 `mkdocs` 与 `shadocs` —— 主题 shadocs 只有 PyPI 上有，两个都放 `[pypi-dependencies]`（别混装 conda 的 mkdocs + pypi 的 shadocs，pip 会再拖一份 mkdocs 进来）。2026-09-28 当晚 pixi.toml 补上了这两个包，本句因此改写 —— 只有 mkdocs 没有 shadocs 时，`pixi run mkdocs build` 会以 `Unrecognised theme name: 'shadocs'` 直接失败。
   - `mkdocs.yml` 把 `validation.anchors` 提到 `warn`：页内死锚点默认只是 INFO，**严格模式也拦不住** —— 它就是下一个「静默失效的 favicon」。提到 warn 之后立刻暴露出 25 条：`plans/roadmap-v2.md` 里 21 条（链接按 GitHub 的规则保留了中文，而 mkdocs 的 slugify 会丢掉 CJK，于是 `…统一为-rfc-9457` 全部落空），外加 4 条跨文件的。
   - 顺带治「中文标题没有稳定锚点」：`mkdocs.yml` 启用 `attr_list`，给被跨文件引用的中文标题显式挂 id（`{#slow-lane-baseline}`、`{#static-mount-in-chain}`）。纯中文标题 slugify 之后只能拿到 `_9` 这类自增编号 —— 前面插一个标题就全体漂移，跨文件链接随之失效。
   - `docs/support.md` 的发布门禁那条同步（它此前写着「`mkdocs build` 不是 CI 强制」，现已成立），并写明**本地需用 mkdocs 1.6+**：1.5 见到 `validation` 这个不认识的键只会给一条 warning，而在 `--strict` 下那就是失败。

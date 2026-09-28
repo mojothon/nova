@@ -103,4 +103,11 @@ redis-server = ">=8.10.1,<9"
 h2 = ">=4.4.1,<5"
 
 [pypi-dependencies]
+# 文档站工具链走 PyPI 而不是 conda:主题 shadocs 只有 PyPI 上有,
+# 混装(conda 的 mkdocs + pypi 的 shadocs)会让 pip 再拖一份 mkdocs 进来 ⇒ 两者一起装。
+# 版本下限 1.6:mkdocs.yml 的 validation.anchors 只有 1.6 认识,
+# 1.5 见到它只给一条 warning,而 --strict 下那就是失败。
+# 与 .github/workflows/ci.yml 的 docs-build job 保持一致。
+mkdocs = ">=1.6.1,<2"
+shadocs = ">=1.0,<2"
 asyncpg = ">=0.31.0, <0.32"
