@@ -49,8 +49,8 @@ def _record_of(span_id: String) raises -> PythonObject:
     var store = _trace_store()
     var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(store)))
     for i in range(n):
-        var rec = Python.evaluate("lambda l, i: l[i]")(store, Python.int(i))
-        if String(Python.evaluate("lambda r: r['spanId']")(rec)) == span_id:
+        var rec = store.__getitem__(Python.int(i))
+        if _py_str_at(rec, 1) == span_id:
             return rec
     return PythonObject(None)
 
@@ -68,7 +68,7 @@ def _idx_in_record(span_id: String) raises -> Int:
     var rec = _record_of(span_id)
     if _is_py_none(rec):
         return -1
-    return Int(py=Python.int(Python.evaluate("lambda r: r.get('parentIdx', -1)")(rec)))
+    return _py_int_at(rec, 7)
 
 
 def _end_ns_of(span_id: String) raises -> Int:
@@ -76,7 +76,7 @@ def _end_ns_of(span_id: String) raises -> Int:
     var rec = _record_of(span_id)
     if _is_py_none(rec):
         return -1
-    return Int(py=Python.int(Python.evaluate("lambda r: r['endNs']")(rec)))
+    return _py_int_at(rec, 5)
 
 
 def _store_len() raises -> Int:

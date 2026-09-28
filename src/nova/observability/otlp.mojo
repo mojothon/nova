@@ -69,7 +69,7 @@ def _b64(hex_str):
 
 def _final_end_ns(rec, now_ns):
     \"\"\"Closed span end time, or *now* for unclosed spans.\"\"\"
-    end = rec.get("endNs") or 0
+    end = rec[5] or 0
     return end if end else now_ns
 
 
@@ -86,26 +86,26 @@ def build_payload(store, service_name, sdk_version):
     for rec in store:
         try:
             span = {
-                "traceId": _b64(str(rec["traceId"])),
-                "spanId": _b64(str(rec["spanId"])),
-                "name": str(rec["name"]),
+                "traceId": _b64(str(rec[0])),
+                "spanId": _b64(str(rec[1])),
+                "name": str(rec[3]),
                 "kind": 2,
-                "startTimeUnixNano": str(rec["startTimeUnixNano"]),
+                "startTimeUnixNano": str(rec[4]),
                 "endTimeUnixNano": str(_final_end_ns(rec, now_ns)),
             }
         except Exception:
             continue
-        parent = rec.get("parentSpanId") or ""
+        parent = rec[2] or ""
         if parent:
             span["parentSpanId"] = _b64(str(parent))
-        attrs = rec.get("attrs") or {}
+        flat = rec[8]
         attr_list = [
-            {"key": str(k), "value": {"stringValue": str(v)}}
-            for k, v in attrs.items()
+            {"key": str(flat[i]), "value": {"stringValue": str(flat[i + 1])}}
+            for i in range(0, len(flat), 2)
         ]
         if attr_list:
             span["attributes"] = attr_list
-        status = rec.get("status") or "ok"
+        status = rec[6] or "ok"
         span["status"] = {"code": 1 if status != "error" else 2}
         spans.append(span)
     return json.dumps(
