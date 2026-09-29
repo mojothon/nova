@@ -14,6 +14,14 @@
 
 ### Changed
 
+- **cache 中间件：每请求命中 99 µs → 1.0 µs（约 99×），并解锁 `python_free`（条目搬出 Python）**：这是换**载体**的一步 —— 上一项消掉的是"每请求编译 Python 源码"，这一项消掉的是"每请求碰 Python"本身。
+  - 条目现在住在纯 Mojo 的 store 里（`nova/cache/store.mojo`）：**`mmap` 家里只存一个指针**，真正的条目是 Mojo 堆上的普通值（跟 `observability/trace/native.mojo` 的 span store 同一个手法，也是从那儿学的）。这样 `String` / `List[UInt8]` 想多长就多长 —— **没有 chunk allocator 要写，也没有响应体大小上限**。进程级共享靠固定地址，线程安全靠家里那个 `pthread_mutex_t`（`mmap` 零填充正好等于 `PTHREAD_MUTEX_INITIALIZER`），不再借 `threading.Lock`。
+  - **两种住处按你定的保留**：`ResponseCache()` 仍然是实例自带（互相隔离），`_mem_cache()` 才走进程级共享。⚠️ 但**实现是双分支，不是两套**——本想用一个"取当前 store 指针"的方法统一，可 Mojo 里 `Pointer` 没有 `address_of`（`UnsafePointer` 已废弃、且与 `Pointer` 不同型），取不到字段地址 ⇒ 改成每个方法先判住处。副作用是好的：非共享实例**完全不付锁的代价**。
+  - **`python_free` 只对内存后端承诺**：Redis 是跨进程说话，必然碰 Python ⇒ 它沉默（沉默不是承诺）。已钉进 `tests/test_python_free_lane.mojo` 的两个方向，**并做了变异验证**（把承诺临时撤回 ⇒ 断言当场红，证明它不是装饰）。
+  - 实测：两版二进制**交替跑 6 轮，6/6 同向** —— **99 µs → 1.0 µs**；命中数均 2000/2000。注意这是**超线性的**：上一项把 100 降到 15.6 时还剩一处 `is None`，这一项去掉它之后，剩下的跨界也跟着便宜了（15.6 → 1.0 又是 15×）—— 别拿微基准外推"值不值得改"。
+  - **兼容性（②③ 两处形状动过，版本层级请你定）**：① `get()` **留着**，为的是不动导出面 —— 它仍返回 Python dict，**不属于 `python_free` 承诺**（承诺说的是请求路径走的 `lookup()` 和中间件）；请求路径改走新增的 `lookup()`（纯 Mojo，返回 `Optional`）。② `get()` 现在是 **`mut self`**（命中会刷新 LRU，本来就改状态）⇒ `ResponseCache().get(k)` 这种对临时值的调用不再合法。③ 顺带 `CacheEntry.cached_at` 从 `Float64`（`time.time()`）变成 `Int`（纳秒）—— 该类型**至今零调用点**（`docs/cache.md` 早写明"别照着它的名字推断后端在做什么"）。
+  - 棘轮：新增 `cache/store.mojo` 已登记并**逐行复核**（无一行被抬高）；`cache/types.mojo` 18 → 2，合计 401 → 385。零警告 PASS；全量 **131/131**。
+
 - **cache 中间件：每请求命中 100 µs → 15.6 µs（6.4×）—— 每请求编译的 Python 源码从 18 处降到 2 处**（行为等价，纯性能）：`ResponseCache` 的每个方法原先都在进入时编译一段 lambda —— 而中间件是**每请求新建**它的，所以这段编译每请求都重付一次 —— 实测一次命中 ~100 µs，大头就在这里。
   - 能改成方法调用形式的都改了：`__contains__` / `get` / `pop` / `__setitem__` / `__len__` / `clear`，以及 `import_module("builtins").list(...)` 代 `list(d.keys())`。时间基准从 `__import__('time').time()` 换成纯 Mojo 的 `core/clock.wall_clock_ns()`，miss 哨兵从 `evaluate("lambda: None")` 换成 `PythonObject(None)`。
   - **ETag 不再需要 `hashlib`**：改用纯 Mojo 的 `security/sha256.sha256_hex`。ETag 是线上契约（客户端拿 ``If-None-Match`` 比对），所以验证不是「测试通过」而是**与 `hashlib.sha256(b).hexdigest()` 逐字节相同** —— 探针跑了 5 个用例（空串 / 单字节 / 短串 / 长句 / ETag 形状），全部一致。
