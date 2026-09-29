@@ -1,8 +1,9 @@
 """Response cache types — ETag + in-memory cache + conditional request support.
 
 Design:
-- ``CacheEntry`` stores response body + headers + etag + timestamp.
-- ``ResponseCache`` is an in-memory TTL cache (Python dict backend).
+- ``CacheEntryData`` stores response body + content type + etag + timestamp.
+- ``ResponseCache`` is an in-memory TTL cache (pure-Mojo store, either
+  shared process-wide or private to the instance).
 - ``CacheConfig`` drives middleware behaviour (TTL, max entries, ETag hashing).
 - ``CacheMiddleware`` intercepts responses, caches them, and serves 304 on hit.
 
@@ -32,41 +33,6 @@ from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
 from nova.cache.redis_cache import RedisResponseCache
 from nova.middlewares.configs import CacheConfig, middleware_config_cache
-
-
-# ── CacheEntry ────────────────────────────────────────────────────────
-
-
-struct CacheEntry(Movable):
-    """A single cached response."""
-    var etag: String
-    var body: List[UInt8]
-    var content_type: String
-    var status: Int
-    var cached_at: Int  # nova.core.clock.wall_clock_ns()
-    var ttl: Float64
-
-    def __init__(
-        out self,
-        etag: String,
-        body: List[UInt8],
-        content_type: String,
-        status: Int,
-        cached_at: Int,
-        ttl: Float64,
-    ):
-        self.etag = etag
-        self.body = body.copy()
-        self.content_type = content_type
-        self.status = status
-        self.cached_at = cached_at
-        self.ttl = ttl
-
-    def is_expired(self) raises -> Bool:
-        """Check if entry has exceeded its TTL."""
-        return _ttl_ran_out(self.cached_at, self.ttl)
-
-
 
 
 

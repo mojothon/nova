@@ -5,7 +5,7 @@
 ```mojo
 from nova.cache import (
     CacheMiddleware, CacheConfig,
-    CacheEntry, CacheEntryData, ResponseCache, RedisResponseCache,
+    CacheEntryData, ResponseCache, RedisResponseCache,
     generate_etag,
 )
 ```
@@ -38,7 +38,6 @@ see the migration guide.
 """
 
 from nova.cache.types import (
-    CacheEntry,
     CacheConfig,
     ResponseCache,
     CacheMiddleware,

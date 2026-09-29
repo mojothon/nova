@@ -49,7 +49,10 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
   ① `lookup()` 与 `set()` 一样是 **`mut`** 方法（命中会刷新「最近用过」的顺序），所以需要一个
   **具名变量**：`var c = ResponseCache()` 再 `c.lookup(k)`；对临时值调用（`ResponseCache().lookup(k)`）不合法。
-  ② `CacheEntry.cached_at` 由 `Float64`（秒）变为 `Int`（纳秒）—— 该类型至今零调用点。
+  ② 导出类型 **`CacheEntry` 删除**：它零调用点，又和真正的条目类型 `CacheEntryData` 只差一个后缀
+  —— 两个名字并排摆着，正是 `docs/cache.md` 多年警告的「别照着类型名字推断后端在做什么」。**无代码可迁**
+  （零调用点）；若你确实持有它，改用 `CacheEntryData`。它那个 `cached_at` 也随条目换载体由 `Float64`（秒）
+  变成了 `Int`（纳秒）—— 类型既已删，这条只作背景。
   ③ **Redis 后端不受影响**：`RedisResponseCache.get()` 仍是返回 Python dict 的那个形状，
   因为跨进程取条目本来就要碰 Python。
 

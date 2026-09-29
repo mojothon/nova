@@ -20,8 +20,9 @@
   - **迁移**：`store.get(k)` 判 None ⇒ `store.lookup(k)` 的真假；`store.get(k)["etag"]` ⇒ `store.lookup(k).value().etag`（另有 `body` / `status` / `content_type` / `ttl_s`）。
   - **迁移**：`lookup()` 与 `set()` 一样是 `mut` 方法（命中会刷新「最近用过」的顺序）⇒ 需要一个**具名变量**，`ResponseCache().lookup(k)` 这种对临时值的调用不合法。
   - **不受影响**：`RedisResponseCache.get()` 原样保留 —— 跨进程取条目本来就要碰 Python。
-- **`CacheEntry.cached_at` 由 `Float64`（秒）改为 `Int`（纳秒）**。该类型至今零调用点，`docs/cache.md` 早已写明「别照着它的名字推断后端在做什么」。
-  - **迁移**：若你真的读过它 —— 现在是纳秒时间戳，与 `core/clock.wall_clock_ns()` 同一基准。
+- **导出类型 `CacheEntry` 删除**：它至今零调用点（`is_expired()` 从没被调用过），又和真正的条目类型 `CacheEntryData` 只差一个后缀 —— 两个名字并排摆着，正是 `docs/cache.md` 多年来警告的「别照着类型名字推断后端在做什么」。
+  - **迁移**：无代码可迁（零调用点）。若你确实持有它 —— 改用 `CacheEntryData`，也就是 `lookup()` 返回的那个。
+  - **背景**：它那个 `cached_at` 也随条目换载体由 `Float64`（秒）变成了 `Int`（纳秒），类型既已删，此条仅作记录。
 - **深度迁移**：[迁移指南 5.0.0](docs/migration-guide.md)。
 
 ### Changed
@@ -31,7 +32,7 @@
   - **两种住处按你定的保留**：`ResponseCache()` 仍然是实例自带（互相隔离），`_mem_cache()` 才走进程级共享。⚠️ 但**实现是双分支，不是两套**——本想用一个"取当前 store 指针"的方法统一，可 Mojo 里 `Pointer` 没有 `address_of`（`UnsafePointer` 已废弃、且与 `Pointer` 不同型），取不到字段地址 ⇒ 改成每个方法先判住处。副作用是好的：非共享实例**完全不付锁的代价**。
   - **`python_free` 只对内存后端承诺**：Redis 是跨进程说话，必然碰 Python ⇒ 它沉默（沉默不是承诺）。已钉进 `tests/test_python_free_lane.mojo` 的两个方向，**并做了变异验证**（把承诺临时撤回 ⇒ 断言当场红，证明它不是装饰）。
   - 实测：两版二进制**交替跑 6 轮，6/6 同向** —— **99 µs → 1.0 µs**；命中数均 2000/2000。注意这是**超线性的**：上一项把 100 降到 15.6 时还剩一处 `is None`，这一项去掉它之后，剩下的跨界也跟着便宜了（15.6 → 1.0 又是 15×）—— 别拿微基准外推"值不值得改"。
-  - **兼容性（已按上面的 Breaking Changes 结清）**：请求路径改走新增的 `lookup()`（纯 Mojo，返回 `Optional[CacheEntryData]`），并已随 `CacheEntryData` 一起导出 —— `get()` 曾是「这个类型还要碰 CPython」的唯一理由，既然它不再需要存在，留着只是给 `python_free` 的承诺拖后腿，故在本次 MAJOR 删除（Redis 后端不受影响）。`CacheEntry.cached_at` 顺带从 `Float64`（`time.time()`）变成 `Int`（纳秒）—— 该类型**至今零调用点**。
+  - **兼容性（已按上面的 Breaking Changes 结清）**：请求路径改走新增的 `lookup()`（纯 Mojo，返回 `Optional[CacheEntryData]`），并已随 `CacheEntryData` 一起导出 —— `get()` 曾是「这个类型还要碰 CPython」的唯一理由，既然它不再需要存在，留着只是给 `python_free` 的承诺拖后腿，故在本次 MAJOR 删除（Redis 后端不受影响）。`CacheEntry` 这个零调用点的空壳类型一并删除（它和真正的条目类型 `CacheEntryData` 只差一个后缀，留着就是误导）。
   - 棘轮：新增 `cache/store.mojo` 已登记并**逐行复核**（无一行被抬高）；`cache/types.mojo` 18 → 2，合计 401 → 385。零警告 PASS；全量 **131/131**。
 
 - **cache 中间件：每请求命中 100 µs → 15.6 µs（6.4×）—— 每请求编译的 Python 源码从 18 处降到 2 处**（行为等价，纯性能）：`ResponseCache` 的每个方法原先都在进入时编译一段 lambda —— 而中间件是**每请求新建**它的，所以这段编译每请求都重付一次 —— 实测一次命中 ~100 µs，大头就在这里。
