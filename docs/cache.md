@@ -3,13 +3,14 @@
 在中间件层做整份响应的 GET 缓存：命中直接回缓存体，带 `ETag`，客户端二次请求带 `If-None-Match` 时回 **304**。两个后端可选——进程内 Python dict（默认）和跨进程共享的 Redis。
 
 ```mojo
-from nova import CacheMiddleware, CacheConfig  # 顶层已导出
+# nova-smoke
+from nova import Nova, CacheMiddleware, CacheConfig
 
 def main() raises:
     var app = Nova()
     var cache = CacheMiddleware.production(ttl_sec=30)
     app.add_middleware(cache.install())
-    app.run(port=8080)
+    # app.run(port=8080)   ← 真正启动时打开这一行
 ```
 
 ## 三个预设
@@ -23,6 +24,10 @@ def main() raises:
 三者都返回一个 `MiddlewareHandler`（`.install()`），按普通中间件挂上去即可。也可以先手搓配置再构造：
 
 ```mojo
+# nova-smoke
+from nova import Nova, CacheMiddleware, CacheConfig
+
+var app = Nova()
 var cfg = CacheConfig.permissive(ttl_sec=120)
 cfg.exclude_paths.append("/admin")      # 子串匹配,见下方边界
 cfg.vary_headers.append("Accept-Language")
@@ -49,7 +54,15 @@ app.add_middleware(cache.install())
 `ResponseCache`（内存）与 `RedisResponseCache`（Redis）的写入与失效 API 是刻意对齐的；**读**接口不一样，而且理由值得知道：内存后端的条目就在本进程的 Mojo 值里，`lookup()` 直接把它交出来；Redis 后端的条目在别的进程里，取出来必然要说 Python，所以它仍是 `get()` 返回 Python dict。
 
 ```mojo
+# nova-smoke
+from std.collections import List
+from nova.cache import ResponseCache
+
 var store = ResponseCache()               # 进程内的那一份
+var key = "GET /thing"
+var etag = '"abc123"'
+var body = List[UInt8]()
+var ctype = "text/plain"
 store.set(key, etag, body, ctype, 200, 30.0)
 var hit = store.lookup(key)               # Optional[CacheEntryData]
 if hit:

@@ -17,6 +17,7 @@ version = "4.1.3"
 [tasks]
 test = "bash tests/run_tests.sh"
 tutorial-smoke = "bash scripts/tutorial_smoke.sh"
+docs-snippet-smoke = "bash scripts/docs_snippet_smoke.sh"
 bench-slowlane = "bash scripts/bench_slowlane.sh"
 gate-hotpath = "bash scripts/hotpath_evaluate_gate.sh"
 gate-deprecation = "bash scripts/deprecation_ledger_gate.sh"

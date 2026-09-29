@@ -20,22 +20,50 @@ NovaModel (trait)      Engine        Session       Query[T]
 ### 定义模型
 
 ```mojo
+# nova-smoke
+from std.python import Python, PythonObject
 from nova.orm import NovaModel
 
-struct User(NovaModel, Movable, Copyable):
+struct User(NovaModel):
     var id: Int
     var name: String
     var email: String
     var active: Bool
 
-    @comptime
+    def __init__(out self):
+        self.id = 0
+        self.name = ""
+        self.email = ""
+        self.active = True
+
+    @staticmethod
     def table_name() -> String:
         return "users"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()          # 列值，顺序与 columns() 一致
+        _ = v.append(self.name)
+        _ = v.append(self.email)
+        _ = v.append(self.active)
+        return v
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()          # 不含主键 id
+        _ = v.append("name")
+        _ = v.append("email")
+        _ = v.append("active")
+        return v
+
+    @staticmethod
+    def id_column() -> String:
+        return "id"
 ```
 
 ### 创建引擎
 
 ```mojo
+# nova-smoke
 from nova.orm import Engine
 
 # 默认走 libsqlite3 FFI 驱动(不经 Python sqlite3)
@@ -49,6 +77,7 @@ engine.create_table[User]()
 实参推出来,所以任何驱动都能直接进 Engine:
 
 ```mojo
+# nova-smoke
 from nova.orm import Engine, SQLiteDriver, PostgresDriver
 
 var py_engine = Engine(SQLiteDriver.connect("sqlite:///app.db"))   # Python sqlite3
@@ -89,9 +118,10 @@ var result = engine.delete(user)
 | MySQL | `mysql://user:pass@host:port/db` | MySQLDriver |
 
 ```mojo
+# nova-smoke
 from nova.orm import PostgresDriver, Engine
 
-var driver = PostgresDriver("postgresql://user:pass@localhost:5432/mydb")
+var driver = PostgresDriver.connect("postgresql://user:pass@localhost:5432/mydb")
 var engine = Engine(driver^)
 ```
 
@@ -106,6 +136,7 @@ var engine = Engine(driver^)
 ## 连接池
 
 ```mojo
+# nova-smoke
 from nova.orm.pool import ConnectionPool
 
 # SQLite 连接池 —— 先开 min_size 个，忙时按需增长到 max_size
@@ -121,7 +152,7 @@ pool.release(conn)   # 还开着事务的话，先回滚再回到池里
 from nova.orm.pool_session import PooledSession
 
 var session = PooledSession(pool)
-var users = session.find_all(User)
+var users = session.find_all[User]()
 # 连接自动获取和释放
 ```
 
