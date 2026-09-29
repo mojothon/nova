@@ -61,7 +61,7 @@ src/nova/events/bus.mojo 0
 src/nova/events/__init__.mojo 0
 src/nova/events/redis_bus.mojo 0
 src/nova/events/types.mojo 19
-src/nova/gateway.mojo 18
+src/nova/gateway.mojo 12
 src/nova/graceful.mojo 0
 src/nova/graphql/http.mojo 7
 src/nova/graphql/__init__.mojo 0

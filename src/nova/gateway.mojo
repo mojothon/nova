@@ -66,9 +66,12 @@ def _req_to_python_dict(req: NovaRequest) raises -> PythonObject:
     Keys: ``method``, ``path``, ``query``, ``headers`` (list of
     ``[name, value]`` pairs), ``body`` (``bytes``).
     """
-    var d = Python.evaluate("lambda: dict()")()
-    var _set = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")
-    _ = _set(d, PythonObject("method"), PythonObject(req.method))
+    # 每请求都会走,所以这里不用任何 ``lambda`` 包装:``Python.evaluate`` 是
+    # 「现场编译源码」,实测 ~10 µs / 次(直接方法调用 ~0.05 µs),一次请求的
+    # 预算才 ~32 µs。``Python.dict`` / ``Python.list`` 与 ``__setitem__`` /
+    # ``append`` 直调都不经过它。
+    var d = Python.dict()
+    _ = d.__setitem__("method", value=PythonObject(req.method))
 
     # Split "/path?query" once.
     var path = req.url
@@ -77,23 +80,26 @@ def _req_to_python_dict(req: NovaRequest) raises -> PythonObject:
     if qmark != -1:
         path = String(req.url[byte=0:qmark])
         query = String(req.url[byte=qmark + 1:req.url.byte_length()])
-    _ = _set(d, PythonObject("path"), PythonObject(path))
-    _ = _set(d, PythonObject("query"), PythonObject(query))
+    _ = d.__setitem__("path", value=PythonObject(path))
+    _ = d.__setitem__("query", value=PythonObject(query))
 
-    var hdrs = Python.evaluate("lambda: []")()
-    var _mk_pair = Python.evaluate("lambda k, v: [k, v]")
-    var _append = Python.evaluate("lambda l, x: l.append(x)")
+    var hdrs = Python.list()
     for k in req.headers.keys():
         var v = req.headers[k]
-        _ = _append(hdrs, _mk_pair(PythonObject(k), PythonObject(v)))
-    _ = _set(d, PythonObject("headers"), hdrs)
+        var pair = Python.list()
+        _ = pair.append(PythonObject(k))
+        _ = pair.append(PythonObject(v))
+        _ = hdrs.append(pair)
+    _ = d.__setitem__("headers", value=hdrs)
 
+    # body 仍是 bytearray → bytes 两步:Python 侧没有 ``Python.bytes`` 工厂,
+    # 构造 bytearray 只能走 evaluate。但循环里用的是直调 ``append`` —— 逐字节
+    # 调用包装 lambda 会把每个字节都抬到 ~1 µs。
     var ba = Python.evaluate("lambda: bytearray()")()
-    var _ab = Python.evaluate("lambda ba, b: ba.append(b)")
     for b in req.body:
-        _ = _ab(ba, PythonObject(Int(b)))
+        _ = ba.append(PythonObject(Int(b)))
     var body = Python.evaluate("lambda ba: bytes(ba)")(ba)
-    _ = _set(d, PythonObject("body"), body)
+    _ = d.__setitem__("body", value=body)
     return d
 
 
