@@ -52,12 +52,16 @@ comptime _ARENA_LEN = 4096
 comptime _PROT_RW = 3  # PROT_READ | PROT_WRITE
 comptime _MAP_FLAGS = 0x02 | 0x20 | 0x100000
 # MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE
+comptime _MS_ASYNC = 1
 
 comptime _SLOT_MAGIC = 0
 comptime _SLOT_KEY = 1
 comptime _SLOT_STORE = 2
 comptime _SLOT_TS_KEY = 8
 """Second TLS key — the per-thread request tracestate (see below)."""
+
+comptime _SLOT_VERIFIED = 10
+"""Set once the home has been recognised as ours — see :func:`_arena`."""
 
 comptime _SLOT_RAND_AVAIL = 9
 comptime _POOL_SLOT = 16  # 64 slots = 512 bytes of pooled randomness
@@ -82,13 +86,27 @@ def _slot_store(i: Int, v: Int):
     ).unsafe_offset(0).unsafe_write(v)
 
 
-def _arena() -> Int:
-    """Make sure the home exists; return its address.
+def _arena() raises -> Int:
+    """Make sure the home exists and is *ours*; return its address.
 
-    Called at most once per public operation: it is a syscall either way
-    (437 ns measured), so it is not a per-field affair.
+    ``MAP_FIXED_NOREPLACE`` answers ``MAP_FAILED`` both when the address
+    was already taken and when the mapping failed outright, and Mojo has
+    nowhere to remember which happened — so the two are told apart by
+    looking at what is at the address:
+
+    - mapped by us the first time: the magic is there;
+    - taken by somebody else: it is mapped, but the magic is not.
+
+    The second one used to be silent, and it is the bad case — every
+    span would be written into whatever memory the host had there. Now
+    it raises.
+
+    The check has to be cheap, because this runs twice per span, so it
+    is a pair of loads in the ordinary case: ``msync`` (which reports an
+    unmapped range *without* faulting, unlike a load) only runs on the
+    one call that cannot yet recognise the home.
     """
-    _ = external_call["mmap", UInt64](
+    var r = external_call["mmap", Int64](
         UInt64(_ARENA_ADDR),
         UInt64(_ARENA_LEN),
         c_int(_PROT_RW),
@@ -96,6 +114,30 @@ def _arena() -> Int:
         c_int(-1),
         Int64(0),
     )
+    if r >= 0:
+        # Mapped it just now: leave the mark that identifies it later.
+        _slot_store(_SLOT_MAGIC, _MAGIC)
+        _slot_store(_SLOT_VERIFIED, 1)
+        return _ARENA_ADDR
+    if _slot_load(_SLOT_MAGIC) == _MAGIC and _slot_load(_SLOT_VERIFIED) == 1:
+        return _ARENA_ADDR
+    # Not recognisable yet. Is the address mapped at all?
+    if (
+        external_call["msync", c_int](
+            UInt64(_ARENA_ADDR), UInt64(_ARENA_LEN), c_int(_MS_ASYNC)
+        )
+        != 0
+    ):
+        raise Error(
+            "trace native: the span home could not be mapped at its fixed"
+            " address, so no span can be recorded"
+        )
+    if _slot_load(_SLOT_MAGIC) != _MAGIC:
+        raise Error(
+            "trace native: the span home's fixed address is mapped by"
+            " something else, so no span can be recorded"
+        )
+    _slot_store(_SLOT_VERIFIED, 1)
     return _ARENA_ADDR
 
 
