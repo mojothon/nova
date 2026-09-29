@@ -280,35 +280,46 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     # then surfaced as an ``approval.paused`` SSE event instead of a
     # ``202``.
     var frames = Python.list()
+    # The one place here that still compiles a snippet: on_delta has to be a
+    # **Python callable** (that is what run_stream takes), and no builtin
+    # builds this closure — it formats one SSE frame per delta. It runs once
+    # per request, not once per frame: the frame itself is then a plain
+    # Python call into the closure.
     var on_delta = Python.evaluate(
         "lambda f: (lambda d: f.append('data: ' + d.replace('\\n', '\\ndata: ') + '\\n\\n'))"
     )(frames)
     var sub = Python.dict()
-    Python.evaluate("lambda s, q: s.__setitem__('queue', q)")(sub, frames)
-    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
+    _ = sub.__setitem__("queue", value=frames)
+    _ = sub.__setitem__("closed", value=PythonObject(False))
     try:
         var result = agent.run_stream(
             message, Optional[PythonObject](on_delta)
         )
         if not _is_none(persist_conn):
             persist_update_task(persist_conn, task_id, "completed", result.content, "")
-        Python.evaluate(
-            "lambda s, p: s['queue'].append('event: done\\ndata: ' + p + '\\n\\n')"
-        )(sub, PythonObject(_result_to_json(result, task_id)))
+        _ = sub.__getitem__(PythonObject("queue")).append(
+            PythonObject(
+                "event: done\ndata: " + _result_to_json(result, task_id) + "\n\n"
+            )
+        )
     except e:
         var em = String(e)
         if require == "1" and em.find(approval_prefix()) >= 0:
             var paused = _pause_for_approval(message, em, task_id)
-            Python.evaluate(
-                "lambda s, p: s['queue'].append('event: approval.paused\\ndata: ' + p + '\\n\\n')"
-            )(sub, PythonObject(_bytes_to_str(paused.body)))
+            _ = sub.__getitem__(PythonObject("queue")).append(
+                PythonObject(
+                    "event: approval.paused\ndata: "
+                    + _bytes_to_str(paused.body)
+                    + "\n\n"
+                )
+            )
         else:
             if not _is_none(persist_conn):
                 persist_update_task(persist_conn, task_id, "failed", "", em)
-            Python.evaluate(
-                "lambda s, e: s['queue'].append('event: error\\ndata: ' + e + '\\n\\n')"
-            )(sub, PythonObject('{"error":"' + em + '"}'))
-    Python.evaluate("lambda s: s.__setitem__('closed', True)")(sub)
+            _ = sub.__getitem__(PythonObject("queue")).append(
+                PythonObject("event: error\ndata: " + '{"error":"' + em + '"}' + "\n\n")
+            )
+    _ = sub.__setitem__("closed", value=PythonObject(True))
     var src = AgentEventSource(sub.copy())
     var resp = stream_response[AgentEventSource](src^)
     resp.headers.set("Content-Type", "text/event-stream")

@@ -245,6 +245,29 @@ def test_agent_http_stream() raises:
     assert_true(r4.status == 400, "empty body → 400, got " + String(r4.status))
 
 
+def test_agent_http_stream_error() raises:
+    """A failing run yields one ``event: error`` frame instead of ``done``.
+
+    Only reached on the ``except`` arm, which appends to the *same*
+    subscriber queue as the success path: get the key or the frame prefix
+    wrong there and the error frame turns into an empty tail — a client
+    then sees a stream that just stops, with no reason.
+    """
+    _start_mcp_server()
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    # Port 1 refuses connections on every platform that reserves it, so
+    # the run fails fast instead of waiting out the 8 s timeout.
+    _configure("http://127.0.0.1:1/v1")
+    var r = client.post("/agent/stream", body=_str_to_bytes('{"message":"hello"}'))
+    assert_true(r.status == 200, "failed run still answers 200, got " + String(r.status))
+    var sse = _drain_stream(r)
+    assert_true(sse.find("event: error") >= 0, "error event present: " + sse)
+    assert_true(sse.find('"error":') >= 0, "error event carries a message: " + sse)
+    assert_true(sse.find("event: done") < 0, "no done event on failure: " + sse)
+
+
 def main() raises:
     try:
         test_agent_http()
@@ -260,4 +283,11 @@ def main() raises:
         _stop_servers()
         print("test_agent_http_stream: FAIL — " + String(e))
         raise Error("test_agent_http_stream FAILED")
+    try:
+        test_agent_http_stream_error()
+        print("test_agent_http_stream_error: PASS (1 case)")
+    except e:
+        _stop_servers()
+        print("test_agent_http_stream_error: FAIL — " + String(e))
+        raise Error("test_agent_http_stream_error FAILED")
     _stop_servers()

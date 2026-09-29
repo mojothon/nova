@@ -6,8 +6,8 @@ src/nova/agent/agent.mojo 1
 src/nova/agent/engine_loop.mojo 0
 src/nova/agent/engine_tools.mojo 2
 src/nova/agent/http_approval.mojo 4
-src/nova/agent/http_events.mojo 19
-src/nova/agent/http.mojo 8
+src/nova/agent/http_events.mojo 14
+src/nova/agent/http.mojo 2
 src/nova/agent/http_pipeline.mojo 14
 src/nova/agent/http_state.mojo 4
 src/nova/agent/__init__.mojo 0

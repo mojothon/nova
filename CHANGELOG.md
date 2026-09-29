@@ -98,6 +98,27 @@
   - 端到端的等价保障是 `test_agent`（20/20）：它起 mock SSE server、`run_stream` 每轮用量 12/6，
     汇总断言 24/12 —— 用量汇总路径没被这次替换改动。
   - `llm/provider/sse.mojo` 至此 **9 → 3 处**，基线上限同步收紧；棘轮 358 → 352。
+- **`/agent/stream` 与 `/agent/events` 的每帧 SSE 读取收窄**：起点是 `agent_stream_handler`（7 处
+  `Python.evaluate`），但**先问它属于哪条路径**就发现这 7 处全是**每请求一次**的 setup / teardown
+  （建 subscriber、收尾写 done / error 帧、置 closed）—— **没有一处落在每帧路径**；每帧真正执行的是它交给
+  `run_stream` 的那个 Python 闭包，而闭包体本身是普通 Python 调用，不再编译。
+  顺这条边往下，**每帧的编译在 `AgentEventSource.next()`**：它同时服务 `/agent/stream` 和 `/agent/events`，
+  每取一帧（以及每次 keep-alive）都要编译 3 段 lambda。改成 `dict.get` + `__len__` + `pop(0)` 直调后，
+  实测（两种路径、新旧二进制**交替 6 轮、6/6 同向**）：**有帧可取 33.5 µs → 3.0 µs**（~11×）、
+  **空队列 keep-alive 36.2 µs → 0.8 µs**（~45×）。
+  - 后者才是被走得更频繁的一条：队列空着的时候 reactor **每个 writable edge 都要问一次**，而旧实现为了
+    「队列是空的」这个答案付了 36 µs。⇒ 又一次印证：**先问这次调用有没有必要发生**，别只问怎样让它更快。
+  - handler 那 7 处里 **6 处**有 Python 层等价物（`__setitem__` / `__getitem__` + `append`，帧文本改成
+    Mojo 侧拼接），一并换掉；**留下 1 处**：`on_delta` 必须是 Python callable（`run_stream` 的签名如此），
+    builtins 里没有能构造这个闭包的东西 —— 它每请求编译一次，不在每帧路径上。
+  - 顺手把 `__deinit__` 里 refcount 探测的 `__import__('sys')` 换成 `import_module`。
+  - 等价性：`AgentEventSource` 的四条分支（keep-alive / 取帧 / 取完再 keep-alive / closed 排空 + cancel）
+    **本来就有** `test_agent_event_source` 覆盖（改前绿、改后绿）；handler 的异常分支（`event: error`）
+    **此前没有覆盖**（端到端只测了成功路径）⇒ 补 `test_agent_http_stream_error`（LLM 指向会拒绝连接的端口）。
+  - 变异验证：error 帧前缀改错 ⇒ 新测试**红**；取帧阈值改成 `n > 1` ⇒ `test_agent_hitl` **红**；恢复后全绿。
+    ⚠️ 另一发变异（把 `closed` 的默认值反转）**没被抓到** —— 两个 handler 都显式写了这个键，默认值不可达，
+    属于**等价变异**，不是测试缺口。
+  - `agent/http.mojo` **8 → 2**、`agent/http_events.mojo` **19 → 14**，基线上限同步收紧；棘轮 **352 → 341**。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

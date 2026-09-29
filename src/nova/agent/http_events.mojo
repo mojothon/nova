@@ -57,10 +57,14 @@ struct AgentEventSource(ChunkSource, Movable):
     def next(mut self, cancel: Cancel) raises -> Optional[List[UInt8]]:
         if cancel.cancelled():
             return Optional[List[UInt8]]()
-        var q = Python.evaluate("lambda s: s.get('queue', [])")(self._sub)
-        var n = Int(py=Python.evaluate("lambda l: int(len(l))")(q))
+        # Every frame — and every keep-alive — used to come through three
+        # compiled lambdas, so an idle stream paid ~36 µs *per writable
+        # edge* just to learn the queue was empty. They are ordinary
+        # attribute/method calls on the Python objects now.
+        var q = self._sub.get(PythonObject("queue"), Python.list())
+        var n = Int(py=q.__len__())
         if n > 0:
-            var ev = Python.evaluate("lambda l: l.pop(0)")(q)
+            var ev = q.pop(0)
             var text = String(ev)
             var bytes = List[UInt8](capacity=text.byte_length())
             var p = text.unsafe_ptr()
@@ -68,7 +72,9 @@ struct AgentEventSource(ChunkSource, Movable):
                 bytes.append(p[unsafe_offset=i])
             return Optional[List[UInt8]](bytes^)
         var closed = Int(
-            py=Python.evaluate("lambda s: int(s.get('closed', False))")(self._sub)
+            py=Python.int(
+                self._sub.get(PythonObject("closed"), PythonObject(False))
+            )
         )
         if closed != 0:
             return Optional[List[UInt8]]()
@@ -91,11 +97,7 @@ struct AgentEventSource(ChunkSource, Movable):
         # when the last owner is destroyed the count hits the floor and we
         # retire by identity.  Idempotent and best-effort at shutdown.
         try:
-            var rc = Int(
-                py=Python.evaluate("lambda o: __import__('sys').getrefcount(o)")(
-                    self._sub
-                )
-            )
+            var rc = Int(py=Python.import_module("sys").getrefcount(self._sub))
             # Probe floor is (last owner 1) + (getrefcount's own parameter 1)
             # = 2; any additional holder pushes it >= 3.
             if rc > 2:
