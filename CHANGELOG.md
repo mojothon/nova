@@ -14,6 +14,18 @@
 
 ### Changed
 
+- **trace：每 span 87 µs → 2.0 µs（约 44×）—— 住处从 Python 容器换成进程内 mmap，再把每 span 11 次映射降到 2 次**（行为等价，纯性能）：span 的一生每一步都要读改写两处状态，原先每处都是一次 Python 往返（GIL + 编译 lambda），一次 start+end 实测 **87 µs**。
+  - **换住处**：Mojo 没有模块级可变全局，于是 `mmap` 固定地址 `0x200000000000`（`MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE`）当住处 —— 匿名映射零初始化正好是 `PTHREAD_MUTEX_INITIALIZER`，所以锁与槽位直接落在里面；每线程上下文走 pthread TLS key。Python 只在**导出时**出现一次（`_span_records_to_py`）。
+  - **降次数**：每个公开操作都在入口 `mmap` 一次以确保住处存在，而一个 span 要过 **11 条**这样的链（start 5 + end 6）—— 11 × 444 ns ≈ 4.9 µs，与「6.8 µs 扣掉 id 生成」的余额吻合。住处访问拆出 `_unchecked` 变体（「住处已知存在」，**只在本模块内使用**：漏掉 `_arena()` 会段错误，所以不对外），其上合成 `native_start` / `native_finish` 两个操作，各付一次映射 ⇒ **6818 → 1996 ns**。`span.mojo` 因此只剩编排。
+  - 实测：start+end **87 µs → 1 980 ns**；`hex_id(16)+hex_id(8)` 一并 1785 ns；全量 **131/131**，零警告 + 热路径棘轮双门禁 PASS。
+  - 热路径棘轮基线补登 `trace/native.mojo`（重构新增的文件此前漏登记 ⇒ 门禁红）。复核过：`--update` 后**无一行被抬高**，18 个文件下降，新增登记只有这一条且为 0 处。
+
+- **trace：`_arena()` 不再把「地址被别人占着」当成住处就绪**（行为修复）：`_arena()` 一直忽略 `mmap` 的返回值，而 `MAP_FIXED_NOREPLACE` 把「已映射（第二次起的常态）」与「地址被宿主的别的映射占着」都报成 `MAP_FAILED`；Mojo 无处记录发生过哪种 ⇒ 后一种被当成住处就绪直接用了 —— **每个 span 都写进宿主在那块地址上的内存**。这不是崩溃，是**静默破坏**。
+  - 判据改成「地址上是什么」：自己建的写有 magic（`_MAGIC` 定义了却从没人写过，正好派上用场），别人的没有；认不出来时才用 `msync` 问一次 —— 它报告未映射返回 −1，而**不像读内存那样触发段错误**。认出之后记进 `_SLOT_VERIFIED` ⇒ **检查不进热路径**，常见情况只是两次内存读（实测 1996 → 1980 ns，噪声内）。
+  - errno 那条路走不通：`__errno_location` 与标准库已有声明冲突（`failed to legalize 'pop.external_call'`，换 `UInt64` / `Int` 返回都一样）。社区解法（`modular/modular#3921`）用的是 `external_call[loc, UnsafePointer[C.int]]` 返回指针，而本版本 `external_call` 的返回类型必须 `RegisterPassable` ⇒ 指针被禁，该解法不适用。而 magic 反而多抓一种 errno 方案漏掉的情况：**「映射存在但不是我们的」**。
+  - 验证（按规矩故意造坏输入）：先用 `mmap` 占住 `0x200000000000` 再开 span ⇒ 报错退出 exit 0，既不段错误也不静默写入。
+  - **已知残留缺口**：地址彻底映射不了（如 ENOMEM）时快路径仍会读未映射地址 ⇒ 仍会崩。已评估接 `native/nova_native.c` 的方案：AOT 实测可行（990 ns 且缺口一并消失），但 `mojo run` 下 `external_call` 符号在 JIT 物化时才解析 ⇒ `Symbols not found`，而 JIT 是文档主推入口 ⇒ **不采纳**，已回退。缺口本身写进了 `_arena()` 的 docstring，没有假装解决。
+
 - **其余模块：循环体内的 `Python.evaluate` 一并改直调（20 处，行为等价）**：第一批清完 agent 后，把扫描清单上剩下的循环体也清了 —— `gateway`（每请求 × header 数）、`worker`、`health._ready_payload`、`orm/migration` 与 `migration_scripts`、`relationships`、`otlp`。同样是 `l[i]` / `d[k]` / `__setitem__` / `o is None` 这类本可直调的操作；`gateway` 里顺带删掉 `_pget`（定义之后从未被调用过）。棘轮 433 → 413（当前数以 `pixi run gate-hotpath` 输出为准）。
   - **保留**的是没有等价直调形态的那些：`isinstance` / `str()` / `bool()` / `format(f, '.6f')` / `a is b` / 一次构造 `[a, b, c, d]`（拆成 4 次 `append` 反而更多接触）/ `tasks/types.mojo` 的大段源码块。它们不是漏改。
   - `migration_scripts` 里两处字符串处理改成 Mojo 字节切片与逐字节判数字（迁移文件名是 ASCII），行为不变。
