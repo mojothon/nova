@@ -34,6 +34,25 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ## 三、已知变更(按版本)
 
+### 5.0.0（未发布）
+
+- **`ResponseCache.get()` 删除，读缓存改用 `lookup()`**：内存后端的条目已经不住在 Python dict 里了
+  （2026-09-29 搬进 `nova.cache.store`，换来每请求命中 99 µs → 1.0 µs 与 `python_free`），
+  那个 dict 就成了这个类型还要碰 CPython 的**唯一**理由。读接口换成纯 Mojo 的 `lookup()`，
+  返回 `Optional[CacheEntryData]`（`CacheEntryData` 随之成为导出类型）。
+
+  | 你想要 | 改前 | 改后 |
+  | --- | --- | --- |
+  | 判断命中 | `store.get(k)` 是否为 None | `store.lookup(k)` 的真假 |
+  | 取某个字段 | `store.get(k)["etag"]` | `store.lookup(k).value().etag`（另有 `body` / `status` / `content_type` / `ttl_s`） |
+  | 只要「有没有 / 有几条」 | 同上 | `store.keys()` / `store.size()`（两者都先清过期） |
+
+  ① `lookup()` 与 `set()` 一样是 **`mut`** 方法（命中会刷新「最近用过」的顺序），所以需要一个
+  **具名变量**：`var c = ResponseCache()` 再 `c.lookup(k)`；对临时值调用（`ResponseCache().lookup(k)`）不合法。
+  ② `CacheEntry.cached_at` 由 `Float64`（秒）变为 `Int`（纳秒）—— 该类型至今零调用点。
+  ③ **Redis 后端不受影响**：`RedisResponseCache.get()` 仍是返回 Python dict 的那个形状，
+  因为跨进程取条目本来就要碰 Python。
+
 ### 4.0.0（2026-09-24）
 
 - **任务队列默认可靠（V2-17 剩下的那一半）**：`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，

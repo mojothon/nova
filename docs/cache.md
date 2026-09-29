@@ -46,12 +46,14 @@ app.add_middleware(cache.install())
 
 ## 两个后端，同一套表面
 
-`ResponseCache`（内存）与 `RedisResponseCache`（Redis）的 API 是刻意对齐的，都提供：
+`ResponseCache`（内存）与 `RedisResponseCache`（Redis）的写入与失效 API 是刻意对齐的；**读**接口不一样，而且理由值得知道：内存后端的条目就在本进程的 Mojo 值里，`lookup()` 直接把它交出来；Redis 后端的条目在别的进程里，取出来必然要说 Python，所以它仍是 `get()` 返回 Python dict。
 
 ```mojo
 var store = ResponseCache()               # 进程内的那一份
 store.set(key, etag, body, ctype, 200, 30.0)
-_ = store.get(key)                        # PythonObject dict 或 None
+var hit = store.lookup(key)               # Optional[CacheEntryData]
+if hit:
+    print(hit.value().etag)
 store.invalidate_key(key)
 store.invalidate_prefix("GET /api/")      # 前缀失效
 store.clear()
@@ -62,8 +64,8 @@ _ = store.keys()
 ## 边界（读完再用）
 
 - **进程内后端是每进程一份**：多 worker 模式下同一个 URL 在每个 worker 各缓存一份，失效操作只影响当前进程。要"失效一处、处处生效"请用 Redis 后端，或参考 [worker.md](worker.md) 的跨进程状态清单。
-- **进程内后端的 TTL 与 `max_entries` 现在是真在生效的**（2026-09-20 之前两者都是死的 —— 详见 [roadmap V2-07](plans/roadmap-v2.md)）：取条目时若发现已过期，按**未命中**处理并顺手删掉，于是 `ttl_seconds` 到点之后的下一次请求是真的重新算的；超过 `max_entries` 时淘汰**最久未用**的那条（读和写都算用过，Python dict 的插入顺序就是这条顺序），默认 1000，传 `0` 表示不限制。`size()` / `keys()` 先清过期再报数，所以它们给的一直是存活条目 —— 跟 Redis 后端同一个口径。
-- **还有两处粒度上的实话**：① store 挂在 `sys` 上是**进程级共享**的，而上限是跟着**请求**走的 ⇒ 两个挂载配了不同 `max_entries` 时生效的是最后一个写者的上限（条目本来就是共享的，这不是新增的问题，已在 `_mem_cache` 的 docstring 里写明）；② `max_entries` 只管进程内这份，Redis 后端的淘汰归 Redis 自己的 `maxmemory` 策略，`set()` 依旧走带 EX 的 SET、到期由 Redis 兜住。另外导出类型 `CacheEntry` 至今**没有任何调用点**（它的 `is_expired()` 也从没被调用过），store 里存的是普通 Python dict —— 别照着这个类型的名字去推断后端在做什么。
+- **进程内后端的 TTL 与 `max_entries` 现在是真在生效的**（2026-09-20 之前两者都是死的 —— 详见 [roadmap V2-07](plans/roadmap-v2.md)）：取条目时若发现已过期，按**未命中**处理并顺手删掉，于是 `ttl_seconds` 到点之后的下一次请求是真的重新算的；超过 `max_entries` 时淘汰**最久未用**的那条（读和写都算用过，store 自己维护着这条顺序），默认 1000，传 `0` 表示不限制。`size()` / `keys()` 先清过期再报数，所以它们给的一直是存活条目 —— 跟 Redis 后端同一个口径。
+- **还有两处粒度上的实话**：① 内存后端进程级共享的那份住在固定地址的 `mmap` 家（见 `nova.cache.store`，2026-09-29 之前是挂在 `sys` 上的 Python dict），而上限是跟着**请求**走的 ⇒ 两个挂载配了不同 `max_entries` 时生效的是最后一个写者的上限（条目本来就是共享的，这不是新增的问题，已在 `_mem_cache` 的 docstring 里写明）；② `max_entries` 只管进程内这份，Redis 后端的淘汰归 Redis 自己的 `maxmemory` 策略，`set()` 依旧走带 EX 的 SET、到期由 Redis 兜住。另外导出类型 `CacheEntry` 至今**没有任何调用点**（它的 `is_expired()` 也从没被调用过），真正的条目类型是 `CacheEntryData` —— 别照着 `CacheEntry` 的名字去推断后端在做什么。
 - **`exclude_paths` 是子串匹配**：`req.url.find(pat) != -1` 即跳过，`/api` 会连 `/foo/api-ish` 一起排除。写这里的时候按"子串"而不是"前缀"来想。
 - **只缓存 GET**（默认），且只有命中 `cacheable_statuses` 的响应才入库；带 `Cache-Control: no-store` 的响应不会被特殊照顾——要排除就写进 `exclude_paths`。
-- 缓存键的计算和命中都在 Python dict 上进行，所以这条中间件属于"会碰 Python"的那一侧（GIL），追求极致 QPS 的路径见 [slow-endpoints.md](slow-endpoints.md)。
+- **内存后端全程纯 Mojo**，命中一次约 1 µs（2026-09-29 之前约 100 µs，大头是每请求编译 Python 源码），所以它敢承诺 `python_free`（前提是路由也声明了自己纯，且装的中间件都作了同样的承诺）；**Redis 后端要跨进程说话，必然碰 Python，所以它沉默**（沉默不是承诺），整条链路因此回到 Python-bound。追求极致 QPS 的路径见 [slow-endpoints.md](slow-endpoints.md)。
