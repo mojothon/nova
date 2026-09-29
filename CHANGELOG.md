@@ -72,6 +72,32 @@
     `json.loads`）：`llm/types.mojo` 至此 **9 → 0 处**，基线上限同步收紧到 0（棘轮 367 → 358）。
   - ℹ️ 顺带发现：`gate-hotpath` 数的是**字面出现次数**，**注释里提到 `Python.evaluate` 一样被计数** ——
     仓库里已有 6 处这样的注释（含上一轮 gateway 那两条），基数里躺着这些噪声；新注释一律不再写字面串。
+- **SSE 每帧的用量 / 文本提取改走纯 Mojo**：`llm/provider/sse.mojo` 里 `_extract_openai_usage`、
+  `_extract_anthropic_usage`（开了 `want_usage` 时**每帧**一次）和 `_text_of`（Anthropic 的
+  `content_block_delta` **每帧必走**）原本各自编译一段嵌套 lambda 再交给 Python 的 `json.loads`：
+  实测**单帧 77~107 µs**。现在用 nova 自己的 `json`（`loads` + `Value`）解析并直接取值，**完全不过 Python**。
+  实测（4 种真实帧形状，新旧二进制**交替 6 轮、6/6 同向**）：OpenAI 用量帧 **77 µs → 3.2 µs**、
+  OpenAI 内容帧 **77 µs → 1.2 µs**、Anthropic `message_start` **105 µs → 2.0 µs**、
+  Anthropic `content_block_delta` **106 µs → 3 ns**。
+  - ⚠️ 最后一行不是「同一件事做得更快」。旧实现对**每个**内容帧都要先编译 lambda、跑一遍
+    `json.loads`、最后才回答「这帧没有用量」；新版先看事件名，不相干就返回 —— 收益来自**不再做那件事**，
+    而不是干活更快。同理带用量的帧，原来还要再编译一次 `lambda d: int(len(d) > 0)` 才能问出
+    「这帧有没有用量」，那一问现在是一个结构体里的 Bool。
+  - 返回值从「Python dict」换成 struct `_FrameUsage`（`present` / `model` / `prompt` / `completion`）。
+    这些函数都**不在** `provider/__init__.mojo` 的导出面（那里导出的是 `_parse_*` 与 `_tool_acc_*`），
+    所以这是内部表示的替换，不是接口变更。
+  - `_usage_wire` 顺带改掉（原来是又一次 lambda + `json.dumps`）：那里本来就有 `_json_escape`，
+    JSON 手拼即可，并复用了 `_str_to_bytes` 取代一段手写的字节拷贝循环。
+    ⚠️ 输出由此从 Python `json.dumps` 的默认格式（`", "` / `": "` 带空格）变成**紧凑型**（无空格），
+    与同文件的 `_delta_wire` 一致。对 `JSON.parse` 的消费者无差异；做**子串匹配**的消费者会看到空白变化。
+  - ⬜ `_tool_acc_*` 那 3 处**留着没动**：它们在导出面（改签名即破坏性），且要逐字复刻
+    `ensure_ascii=False, separators=(',',':')` 的输出，风险明显高于收益 —— 只有 tool-call 流才每帧走。
+  - 这三个函数此前**零直接覆盖**（`test_llm_anthropic` 走的是非流式路径，`from_openai_chunk` 那批测试
+    也碰不到它们），所以补了 3 个单元测试，并做了变异验证：`present` 反转、取值字段取错
+    ⇒ 3 个新测试**全部变红**，恢复后 20/20 绿。
+  - 端到端的等价保障是 `test_agent`（20/20）：它起 mock SSE server、`run_stream` 每轮用量 12/6，
+    汇总断言 24/12 —— 用量汇总路径没被这次替换改动。
+  - `llm/provider/sse.mojo` 至此 **9 → 3 处**，基线上限同步收紧；棘轮 358 → 352。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

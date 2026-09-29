@@ -18,6 +18,9 @@ from std.python import Python, PythonObject
 from nova.llm.types import (
     Message, ChatRequest, ChatResponse, StreamChunk,
 )
+from nova.llm.provider.sse import (
+    _extract_openai_usage, _extract_anthropic_usage, _anthropic_delta_text,
+)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -313,6 +316,88 @@ def test_openai_provider_custom() raises:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# Test 6: per-frame SSE extraction
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_frame_usage_openai() raises:
+    """Usage off OpenAI stream frames — one call per stream frame."""
+    var trailer = String(
+        "{\"id\":\"x\",\"model\":\"gpt-4o-mini\",\"choices\":[],"
+        "\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7}}"
+    )
+    var u = _extract_openai_usage(trailer)
+    assert_true(u.present, "trailer frame reports usage")
+    assert_true(u.model == "gpt-4o-mini", "model read off the frame")
+    assert_true(u.prompt == 11, "prompt tokens")
+    assert_true(u.completion == 7, "completion tokens")
+
+    # Every content frame goes through here too, and must answer "nothing".
+    var content = String(
+        "{\"id\":\"x\",\"model\":\"gpt-4o-mini\","
+        "\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}"
+    )
+    assert_true(
+        not _extract_openai_usage(content).present,
+        "content frame reports no usage",
+    )
+    # Sentinels have to survive the trip without raising.
+    assert_true(
+        not _extract_openai_usage(String("[DONE]")).present,
+        "the [DONE] sentinel reports no usage",
+    )
+
+
+def test_frame_usage_anthropic() raises:
+    """Anthropic splits usage across message_start and message_delta."""
+    var start = String(
+        "{\"type\":\"message_start\",\"message\":{\"model\":\"claude-3\","
+        "\"usage\":{\"input_tokens\":42}}}"
+    )
+    var s = _extract_anthropic_usage(String("message_start"), start)
+    assert_true(s.present, "message_start reports usage")
+    assert_true(s.model == "claude-3", "model from the embedded message")
+    assert_true(s.prompt == 42, "input tokens from the embedded message")
+    assert_true(s.completion == 0, "no top-level usage on message_start")
+
+    var delta = String(
+        "{\"type\":\"message_delta\",\"usage\":{\"output_tokens\":9}}"
+    )
+    var d = _extract_anthropic_usage(String("message_delta"), delta)
+    assert_true(d.present, "message_delta reports usage")
+    assert_true(d.completion == 9, "output tokens")
+    assert_true(d.model == "", "message_delta carries no model")
+
+    # The same payload landing as a content event is not a usage report.
+    assert_true(
+        not _extract_anthropic_usage(
+            String("content_block_delta"), start
+        ).present,
+        "content frames report no usage",
+    )
+    assert_true(
+        not _extract_anthropic_usage(
+            String("message_delta"), String("{\"type\":\"message_delta\"}")
+        ).present,
+        "a message_delta without usage reports nothing",
+    )
+
+
+def test_anthropic_delta_text() raises:
+    """``delta.text`` extraction — one call per content frame."""
+    var with_text = String(
+        "{\"type\":\"content_block_delta\",\"index\":0,"
+        "\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}"
+    )
+    assert_true(_anthropic_delta_text(with_text) == "Hi", "text_delta text")
+    assert_true(
+        _anthropic_delta_text(String("{\"type\":\"content_block_delta\"}")) == "",
+        "a frame without delta yields empty",
+    )
+    assert_true(_anthropic_delta_text(String("")) == "", "empty payload")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -339,6 +424,9 @@ def main() raises:
     tests.append("test_message_sequence")
     tests.append("test_openai_provider_construction")
     tests.append("test_openai_provider_custom")
+    tests.append("test_frame_usage_openai")
+    tests.append("test_frame_usage_anthropic")
+    tests.append("test_anthropic_delta_text")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -378,6 +466,12 @@ def main() raises:
                 test_openai_provider_construction()
             if name == "test_openai_provider_custom":
                 test_openai_provider_custom()
+            if name == "test_frame_usage_openai":
+                test_frame_usage_openai()
+            if name == "test_frame_usage_anthropic":
+                test_frame_usage_anthropic()
+            if name == "test_anthropic_delta_text":
+                test_anthropic_delta_text()
             passed += 1
             print("  PASS " + name)
         except e:

@@ -108,7 +108,7 @@ src/nova/llm/max_engine.mojo 3
 src/nova/llm/provider/anthropic.mojo 1
 src/nova/llm/provider/__init__.mojo 0
 src/nova/llm/provider/openai.mojo 1
-src/nova/llm/provider/sse.mojo 9
+src/nova/llm/provider/sse.mojo 3
 src/nova/llm/provider/wire.mojo 0
 src/nova/llm/streaming.mojo 0
 src/nova/llm/structured.mojo 0
