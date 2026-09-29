@@ -130,6 +130,15 @@
   - 对照实验：把旧实现原样复制出来与新实现在 6 组输入上比对（全填 / 只有必填 / Unicode / 含引号、反斜杠、
     换行、制表符 / 只有 tool / 只有 error）⇒ **逐字节相同**。
   - 棘轮 **341 → 327**。
+- **已测量但否决：`on_delta` 改成 Mojo 闭包**。它每帧跑一次（把 delta 格式化成 SSE 帧并 append），是这一带
+  剩下的最后一处每帧 Python 接触，看起来正是该改的对象 —— 但实测 6 轮中位数：Python 闭包 **222 ns/delta**，
+  Mojo 直译（同样无条件 `replace`）**215–290 ns ⇒ 零收益**，只有「delta 里没有换行就跳过 `replace`」才降到
+  132 ns，也就是**最多省 ~90 ns/帧**（约每帧总成本的 3%）。
+  - 代价却跨了模块：`on_delta` 一路传进 `ChatRequest`（**导出类型，字段是 `PythonObject`**），要 Mojo 化就得
+    给它加闭包字段，并让 `provider` 的流式循环分两条路径走。收益 3%、风险不对称 ⇒ **不做**。
+  - 原因留档：Python 侧 `str.replace`（无匹配时返回原对象、不复制）与 `list.append` 都是 C 实现；Mojo 侧
+    `String.replace` + `List.append` **每帧各一次堆分配** —— 省下的那次跨界被分配吃掉了。
+    **「去掉 Python」本身不构成收益，先量它。**
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，
