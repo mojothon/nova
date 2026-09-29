@@ -105,6 +105,7 @@ nav:
   - 版本记录: version.md
   - 支持政策与维护承诺: support.md
   - 迁移指南: migration-guide.md
+  - CI 与自托管 Runner: ci.md
   - 发布流程: release.md
   - 战略决策: plans/strategy-v1.md
   - 2.0 待办清单（冻结面债务）: plans/roadmap-v2.md

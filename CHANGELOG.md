@@ -27,6 +27,15 @@
 
 ### Changed
 
+- **CI 的 runner 改为可切换**：`ci.yml`（8 个 job）与 `docs-pages.yml`（1 个）的 `runs-on` 由固定的
+  `ubuntu-latest` 改为 `${{ vars.CI_RUNNER || 'ubuntu-latest' }}` —— **不设 `CI_RUNNER` 时行为与改动前完全一致**，
+  设了才走自托管。起因是查实的一件事：截至 2026-09-29 本仓库每一个 job 都是 `0s` / `not started`，GitHub 给的
+  失败原因是账号账单 / 支出限额（`...account payments have failed or your spending limit needs to be increased`），
+  **不是配置问题** —— 于是棘轮门禁、零警告门禁、教程逐章 smoke、131 段测试这些**从未被第二个执行点验证过**。
+  自托管 runner 不消耗 Actions 计费分钟，所以账单挡不住它，是当前唯一能立刻恢复绿灯的路。
+  ⚠️ 该表达式**未经实跑验证**（写下它时 CI 因上述原因无法启动任何 job）；不生效时把
+  `vars.CI_RUNNER || 'ubuntu-latest'` 换回固定标签即可。步骤见新增的 [docs/ci.md](docs/ci.md)，
+  缺口本身记在 README 已知缺口第 14 条。
 - **cache 中间件：每请求命中 99 µs → 1.0 µs（约 99×），并解锁 `python_free`（条目搬出 Python）**：这是换**载体**的一步 —— 上一项消掉的是"每请求编译 Python 源码"，这一项消掉的是"每请求碰 Python"本身。
   - 条目现在住在纯 Mojo 的 store 里（`nova/cache/store.mojo`）：**`mmap` 家里只存一个指针**，真正的条目是 Mojo 堆上的普通值（跟 `observability/trace/native.mojo` 的 span store 同一个手法，也是从那儿学的）。这样 `String` / `List[UInt8]` 想多长就多长 —— **没有 chunk allocator 要写，也没有响应体大小上限**。进程级共享靠固定地址，线程安全靠家里那个 `pthread_mutex_t`（`mmap` 零填充正好等于 `PTHREAD_MUTEX_INITIALIZER`），不再借 `threading.Lock`。
   - **两种住处按你定的保留**：`ResponseCache()` 仍然是实例自带（互相隔离），`_mem_cache()` 才走进程级共享。⚠️ 但**实现是双分支，不是两套**——本想用一个"取当前 store 指针"的方法统一，可 Mojo 里 `Pointer` 没有 `address_of`（`UnsafePointer` 已废弃、且与 `Pointer` 不同型），取不到字段地址 ⇒ 改成每个方法先判住处。副作用是好的：非共享实例**完全不付锁的代价**。

@@ -13,10 +13,23 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# ── Runner 选择 ────────────────────────────────────────────────────────
+# 每个 job 的 runs-on 都写成 ${{ vars.CI_RUNNER || 'ubuntu-latest' }}:
+# 不设 CI_RUNNER 时行为与改动前完全一致(GitHub-hosted),设了就走自托管。
+#
+# 留这个口子的原因:2026-09-29 查实,本仓库所有 job 都是 0s / not started,
+# 报错来自账号侧而非配置:
+#   "The job was not started because recent account payments have failed
+#    or your spending limit needs to be increased."
+# GitHub-hosted 起不来的时候,**自托管 runner 不消耗 Actions 计费分钟**,
+# 是唯一能立刻恢复绿灯的路。怎么起一台:见 docs/ci.md。
+# ⚠️ 该表达式未经 CI 实跑验证 —— CI 当时因上面的账单问题根本无法启动 job。
+#    改回去只需把 vars.CI_RUNNER 换成固定标签。
+
 jobs:
   build:
     name: Compile gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: prefix-dev/setup-pixi@v0.8
@@ -46,7 +59,7 @@ jobs:
 
   docs-build:
     name: Docs build gate (mkdocs --strict)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # 文档站不依赖 pixi / mojo:单独用 venv 装这两个包,避免为一个纯文档门禁拉起整套
     # pixi 环境。⚠️ 若改成 `pixi run mkdocs`,pixi.toml 里必须同时有 mkdocs 与 shadocs
     # (主题 shadocs 只有 PyPI 有;两个都放 [pypi-dependencies],别混装 conda 版 mkdocs)。
@@ -82,7 +95,7 @@ jobs:
 
   test-core:
     name: Tests (core)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build
     steps:
       - uses: actions/checkout@v4
@@ -115,7 +128,7 @@ jobs:
 
   tutorial-smoke:
     name: Tutorial chapter smoke
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +142,7 @@ jobs:
 
   test-protocol:
     name: Tests (protocol & streaming)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build
     steps:
       - uses: actions/checkout@v4
@@ -153,7 +166,7 @@ jobs:
 
   test-agent:
     name: Tests (AI agent stack)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build
     steps:
       - uses: actions/checkout@v4
@@ -183,7 +196,7 @@ jobs:
 
   benchmark:
     name: Performance regression (manual dispatch)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build
     if: github.event_name == 'workflow_dispatch'
     steps:
@@ -222,7 +235,7 @@ jobs:
 
   downstream-verify:
     name: Downstream package verify (nightly release gate)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # 挂 schedule / 手动触发,不挂 push:避免拖慢主流程;发布时手动 workflow_dispatch 即发布门禁。
     # 闭环:干净 pixi 项目 pixi install → pixi.lock 锁定 mojo-force 最新构建 → smoke 编译运行(src/smoke_test.mojo)。
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
