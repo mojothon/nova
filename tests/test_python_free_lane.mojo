@@ -40,6 +40,7 @@ Run: pixi run mojo run -I src tests/test_python_free_lane.mojo
 from std.collections import List
 
 from nova.app import Nova
+from nova.cache.types import CacheConfig, CacheMiddleware
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Request, Response, text
@@ -401,6 +402,44 @@ def case_one_silent_middleware_is_enough() raises:
     )
 
 
+def case_cache_middleware_vouches_only_for_the_memory_backend() raises:
+    """The cache's promise is only honest for the in-memory backend.
+
+    Serving a cached response used to compile Python source on every
+    request, which put any app that installed the cache back on the
+    Python-bound lane no matter what its routes declared. The entries
+    now live in a pure-Mojo store in an ``mmap`` home, so the memory
+    backend can vouch for itself the way any other pure middleware does.
+
+    Redis cannot: reaching it is a Python round-trip by construction, so
+    a Redis-backed mount stays silent — and silence is not a promise.
+    Both directions are pinned here, because "the cache is installed"
+    used to be enough on its own to answer Python-bound.
+    """
+    var mem_app = Nova()
+    var mem_cfg = CacheConfig()
+    mem_app.add_middleware(CacheMiddleware(mem_cfg).install())
+    mem_app.get("/ping", _nova, python_free=True)
+    var mem_handler = mem_app.build_handler()
+
+    check(
+        mem_handler.python_free("GET", "/ping"),
+        "内存后端:查找与回放都在 Mojo 里完成,所以缓存中间件敢承诺",
+    )
+
+    var redis_app = Nova()
+    var redis_cfg = CacheConfig()
+    redis_cfg.backend = "redis"
+    redis_app.add_middleware(CacheMiddleware(redis_cfg).install())
+    redis_app.get("/ping", _nova, python_free=True)
+    var redis_handler = redis_app.build_handler()
+
+    check(
+        not redis_handler.python_free("GET", "/ping"),
+        "Redis 后端:跨进程取条目必然碰 Python,所以它沉默 —— 沉默不是承诺",
+    )
+
+
 def main() raises:
     case_raw_only_app_is_python_free()
     case_an_ordinary_route_binds_python()
@@ -415,3 +454,4 @@ def main() raises:
     case_pure_middleware_keeps_a_declared_route_free()
     case_silent_middleware_voids_the_promise()
     case_one_silent_middleware_is_enough()
+    case_cache_middleware_vouches_only_for_the_memory_backend()

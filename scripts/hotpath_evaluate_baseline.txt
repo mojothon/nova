@@ -8,7 +8,7 @@ src/nova/agent/engine_tools.mojo 2
 src/nova/agent/http_approval.mojo 4
 src/nova/agent/http_events.mojo 19
 src/nova/agent/http.mojo 8
-src/nova/agent/http_pipeline.mojo 15
+src/nova/agent/http_pipeline.mojo 14
 src/nova/agent/http_state.mojo 4
 src/nova/agent/__init__.mojo 0
 src/nova/agent/metrics.mojo 2
@@ -17,7 +17,7 @@ src/nova/agent/parallel.mojo 2
 src/nova/agent/pipeline.mojo 6
 src/nova/agent/session.mojo 0
 src/nova/agent/state_cell.mojo 4
-src/nova/agent/store.mojo 10
+src/nova/agent/store.mojo 9
 src/nova/agent/toolkit.mojo 4
 src/nova/agent/tool.mojo 15
 src/nova/agent/types.mojo 0
@@ -25,7 +25,8 @@ src/nova/agent/vendor.mojo 1
 src/nova/app.mojo 2
 src/nova/cache/__init__.mojo 0
 src/nova/cache/redis_cache.mojo 0
-src/nova/cache/types.mojo 18
+src/nova/cache/store.mojo 0
+src/nova/cache/types.mojo 2
 src/nova/cli/commands.mojo 0
 src/nova/cli/dev.mojo 0
 src/nova/cli/doctor.mojo 0
@@ -53,7 +54,7 @@ src/nova/core/uuid.mojo 0
 src/nova/datastar.mojo 0
 src/nova/devtools/__init__.mojo 0
 src/nova/devtools/panel.mojo 0
-src/nova/devtools/types.mojo 15
+src/nova/devtools/types.mojo 12
 src/nova/di/container.mojo 0
 src/nova/di/__init__.mojo 0
 src/nova/events/bus.mojo 0
@@ -151,7 +152,7 @@ src/nova/openapi/gen.mojo 0
 src/nova/openapi/__init__.mojo 0
 src/nova/orm/async_engine.mojo 2
 src/nova/orm/driver.mojo 0
-src/nova/orm/engine.mojo 4
+src/nova/orm/engine.mojo 3
 src/nova/orm/__init__.mojo 0
 src/nova/orm/migration.mojo 21
 src/nova/orm/migration_scripts.mojo 5

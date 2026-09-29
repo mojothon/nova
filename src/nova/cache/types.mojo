@@ -19,6 +19,14 @@ from std.collections import List, Dict
 from std.python import Python, PythonObject
 from nova.core.clock import wall_clock_ns
 from nova.security.sha256 import sha256_hex
+from nova.cache.store import (
+    CacheEntryData,
+    CacheStore,
+    _ttl_ran_out,
+    cache_store_lock,
+    cache_store_unlock,
+    shared_cache_store,
+)
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
@@ -59,36 +67,7 @@ struct CacheEntry(Movable):
         return _ttl_ran_out(self.cached_at, self.ttl)
 
 
-def _no_ttl_seconds() -> Float64:
-    """Stand-in for the ``float('inf')`` default a missing TTL used to get.
 
-    Roughly 31 years: never expires in practice, yet still converts cleanly
-    to nanoseconds inside an ``Int`` (a real infinity would not).
-    """
-    return 1_000_000_000.0
-
-
-def _ttl_ran_out(cached_at_ns: Int, ttl: Float64) -> Bool:
-    """Whether the TTL has elapsed, measured against the wall clock in ns.
-
-    ⚠️ There is deliberately **no** "non-positive means forever" branch: a
-    zero or negative TTL must read as *already stale*, because
-    ``now - cached_at`` is never negative and so the comparison holds
-    without sleeping — which is exactly how the expiry tests express
-    expiry (``ttl=-1.0``). Reading it the other way silently turns every
-    expired entry into a permanent one.
-    """
-    var deadline_ns = Int(ttl * 1_000_000_000.0)
-    return (wall_clock_ns() - cached_at_ns) > deadline_ns
-
-
-def _entry_expired(entry: PythonObject) raises -> Bool:
-    """TTL check against a store entry (the dict ``ResponseCache`` keeps)."""
-    var ttl = Float64(
-        py=Python.float(entry.get("ttl", Python.float(_no_ttl_seconds())))
-    )
-    var cached_at = Int(py=Python.int(entry.get("cached_at", Python.int(0))))
-    return _ttl_ran_out(cached_at, ttl)
 
 
 # ``CacheConfig`` lives in ``nova.middlewares.configs`` so the request
@@ -129,138 +108,161 @@ def _build_cache_key(req: NovaRequest, vary: List[String]) raises -> String:
 struct ResponseCache(Movable):
     """In-memory response cache with real TTL expiry and a real entry cap.
 
-    Uses Python dict for storage (simplifies thread-safety via Python GIL).
+    Entries live in a pure-Mojo store (``nova.cache.store``); the read
+    path crosses into Python only if you ask it to, through
+    :meth:`get`'s dict. Two homes are possible:
 
-    It used to be a plain dict with nothing ever leaving it: entries sat
-    there until an explicit ``invalidate_*`` / ``clear()``, and
-    ``max_entries`` was read by nobody. Both now mean what they say, so this
-    backend and the Redis one agree on what "cached" means — an expired
-    entry is a miss, and the store never holds more than ``max_entries``
-    live entries.
+    - this instance's own store — what ``ResponseCache()`` has always
+      meant, isolated from every other instance;
+    - the process-wide store — what :func:`_mem_cache` hands out, shared
+      by every request in the process.
+
+    The shared store is guarded by a ``pthread_mutex_t`` that lives in
+    its ``mmap`` home, not by a ``threading.Lock``: the point of the
+    rewrite is that the request path no longer reaches CPython, so there
+    is no interpreter to borrow a lock from.
     """
 
-    var _store: PythonObject  # Python dict: key → entry dict
-    var _lock: PythonObject   # threading.Lock
+    var _local: CacheStore
+    """This instance's own store, used unless the shared one is selected.
+
+    Inline rather than heap-allocated on purpose: the middleware builds
+    one of these per request, and a store leaked per request is not
+    acceptable. The shared store is the single object that is
+    deliberately never freed.
+    """
+
+    var _shared: Optional[Pointer[CacheStore, MutUntrackedOrigin]]
+    """Only present in shared mode: a ``Pointer`` cannot be null, so "no
+    shared store" has to be modelled as ``None`` rather than as a zero
+    address."""
+
+    var _shared_mode: Bool
     var _max_entries: Int
     """Cap on live entries; ``0`` means unbounded. Kept per-instance because
     the store itself is process-global (see ``_mem_cache``)."""
 
-    def __init__(out self, max_entries: Int = 1000) raises:
-        self._store = Python.dict()
-        self._lock = Python.import_module("threading").Lock()
+    def __init__(out self, max_entries: Int = 1000, shared: Bool = False) raises:
+        self._local = CacheStore()
+        self._shared = None
+        self._shared_mode = shared
         self._max_entries = max_entries
+        if shared:
+            self._shared = shared_cache_store()
 
-    def get(self, key: String) raises -> PythonObject:
+    def lookup(mut self, key: String) raises -> Optional[CacheEntryData]:
+        """A **live** entry, or ``None`` — entirely in Mojo.
+
+        This is the entry point the request path uses. Expired entries are
+        dropped rather than served — that is what gives ``ttl_seconds`` a
+        meaning on this backend — and a hit moves the key to the newest
+        end, so ``max_entries`` evicts the least recently *used* entry
+        instead of merely the oldest written one.
+
+        The whole read-modify-write is one critical section, which is why
+        the lock is taken here rather than inside the store: two workers
+        must not both see the same entry as a hit and one of them get the
+        recency move wrong.
+        """
+        if not self._shared_mode:
+            return self._local.get(key)
+        cache_store_lock()
+        var found = self._shared.value()[].get(key)
+        cache_store_unlock()
+        return found^
+
+    def get(mut self, key: String) raises -> PythonObject:
         """Get a **live** entry as a Python dict, or None.
 
-        Expired entries are dropped rather than served — that is what gives
-        ``ttl_seconds`` a meaning on this backend. A hit also moves the key
-        to the newest end of the store, so ``max_entries`` evicts the least
-        recently *used* entry instead of merely the oldest written one.
+        ⚠️ Compatibility surface. This is the shape ``get`` has always
+        had, and building the dict does cross into Python — so it is
+        *not* part of the ``python_free`` promise, which is about what
+        :meth:`lookup` and the middleware do. It survives because
+        ``ResponseCache`` is exported from ``nova.cache``; changing what
+        it returns would be a breaking change, not a cleanup.
+
+        It is ``mut`` because a hit refreshes recency, exactly as
+        :meth:`lookup` does — which also means it needs a mutable
+        instance, not a temporary one.
         """
-        var py_key = PythonObject(key)
-        var miss = _cache_none()
-        _ = self._lock.acquire()
-        # ``__contains__`` rather than a truth test on the result: a key can
-        # legitimately map to a falsy entry, and "is this value None?" has no
-        # direct-call form in Mojo (``Py_IsNone`` would need libpython linked
-        # at JIT-materialisation time — the 4.1.1 breakage all over again).
-        if Int(py=Python.int(self._store.__contains__(py_key))) == 0:
-            _ = self._lock.release()
-            return miss
-        var v = self._store.get(py_key, miss)
-        if _entry_expired(v):
-            _ = self._store.pop(py_key, miss)
-            _ = self._lock.release()
-            return miss
-        # A hit also refreshes recency: dict preserves insertion order, so
-        # removing and re-inserting the same entry moves it to the newest end.
-        _ = self._store.pop(py_key, miss)
-        _ = self._store.__setitem__(py_key, value=v)
-        _ = self._lock.release()
-        return v
-
-    def set(self, key: String, etag: String, body: List[UInt8], content_type: String, status: Int, ttl: Float64) raises:
-        """Store entry in cache, then evict over the cap (least recently used first)."""
-        # Convert body to Python list
+        var found = self.lookup(key)
+        if not found:
+            return _cache_none()
+        var e = found.value().copy()
+        var d = Python.dict()
+        _ = d.__setitem__("etag", value=PythonObject(e.etag))
         var py_body = Python.list()
-        for bv in body:
+        for bv in e.body:
             _ = py_body.append(Python.int(Int(bv)))
-        var entry = Python.dict()
-        _ = entry.__setitem__("etag", value=PythonObject(etag))
-        _ = entry.__setitem__("body", value=py_body)
-        _ = entry.__setitem__("content_type", value=PythonObject(content_type))
-        _ = entry.__setitem__("status", value=Python.int(status))
-        _ = entry.__setitem__("ttl", value=Python.float(ttl))
-        _ = entry.__setitem__("cached_at", value=Python.int(wall_clock_ns()))
-        var py_key = PythonObject(key)
-        var miss = _cache_none()
-        _ = self._lock.acquire()
-        # Re-insert rather than overwrite: an existing key keeps its old slot
-        # in insertion order, and this write is what makes it the newest.
-        _ = self._store.pop(py_key, miss)
-        _ = self._store.__setitem__(py_key, value=entry)
-        if self._max_entries > 0:
-            var over = Int(py=Python.int(self._store.__len__())) - self._max_entries
-            if over > 0:
-                # Insertion order puts the least recently touched first.
-                var oldest = Python.import_module("builtins").list(
-                    self._store.keys()
-                )
-                for i in range(over):
-                    _ = self._store.pop(oldest[PythonObject(i)], miss)
-        _ = self._lock.release()
+        _ = d.__setitem__("body", value=py_body)
+        _ = d.__setitem__("content_type", value=PythonObject(e.content_type))
+        _ = d.__setitem__("status", value=Python.int(e.status))
+        _ = d.__setitem__("ttl", value=Python.float(e.ttl_s))
+        _ = d.__setitem__("cached_at", value=Python.int(e.cached_at_ns))
+        return d
 
-    def invalidate_key(self, key: String) raises:
+    def set(mut self, key: String, etag: String, body: List[UInt8], content_type: String, status: Int, ttl: Float64) raises:
+        """Store entry in cache, then evict over the cap (least recently used first)."""
+        var entry = CacheEntryData(etag, body.copy(), content_type, status, ttl)
+        if not self._shared_mode:
+            self._local.set(key, entry^, self._max_entries)
+            return
+        cache_store_lock()
+        self._shared.value()[].set(key, entry^, self._max_entries)
+        cache_store_unlock()
+
+    def invalidate_key(mut self, key: String) raises:
         """Remove a specific key from cache."""
-        _ = self._lock.acquire()
-        _ = self._store.pop(PythonObject(key), _cache_none())
-        _ = self._lock.release()
+        if not self._shared_mode:
+            self._local.remove(key)
+            return
+        cache_store_lock()
+        self._shared.value()[].remove(key)
+        cache_store_unlock()
 
-    def invalidate_prefix(self, prefix: String) raises:
+    def invalidate_prefix(mut self, prefix: String) raises:
         """Remove all keys starting with *prefix*."""
-        _ = self._lock.acquire()
-        var py_keys = Python.import_module("builtins").list(self._store.keys())
-        var n = Int(py=Python.int(py_keys.__len__()))
-        for i in range(n):
-            var k = py_keys[PythonObject(i)]
-            if String(k).find(prefix) == 0:
-                _ = self._store.pop(k, _cache_none())
-        _ = self._lock.release()
+        if not self._shared_mode:
+            self._local.remove_prefix(prefix)
+            return
+        cache_store_lock()
+        self._shared.value()[].remove_prefix(prefix)
+        cache_store_unlock()
 
-    def clear(self) raises:
+    def clear(mut self) raises:
         """Remove all entries."""
-        _ = self._lock.acquire()
-        _ = self._store.clear()
-        _ = self._lock.release()
+        if not self._shared_mode:
+            self._local.clear()
+            return
+        cache_store_lock()
+        self._shared.value()[].clear()
+        cache_store_unlock()
 
-    def purge_expired(self) raises -> Int:
+    def purge_expired(mut self) raises -> Int:
         """Drop every entry whose TTL has run out; returns how many went."""
-        _ = self._lock.acquire()
-        var py_keys = Python.import_module("builtins").list(self._store.keys())
-        var n = Int(py=Python.int(py_keys.__len__()))
-        var dead = 0
-        for i in range(n):
-            var k = py_keys[PythonObject(i)]
-            if _entry_expired(self._store.get(k, _cache_none())):
-                _ = self._store.pop(k, _cache_none())
-                dead += 1
-        _ = self._lock.release()
+        if not self._shared_mode:
+            return self._local.purge_expired()
+        cache_store_lock()
+        var dead = self._shared.value()[].purge_expired()
+        cache_store_unlock()
         return dead
 
-    def size(self) raises -> Int:
+    def size(mut self) raises -> Int:
         """Number of **live** entries — expired ones are dropped on the way."""
-        _ = self.purge_expired()
-        return Int(py=Python.int(self._store.__len__()))
+        if not self._shared_mode:
+            return self._local.live_size()
+        cache_store_lock()
+        var n = self._shared.value()[].live_size()
+        cache_store_unlock()
+        return n
 
-    def keys(self) raises -> List[String]:
+    def keys(mut self) raises -> List[String]:
         """Keys of the **live** entries — expired ones are dropped first."""
-        _ = self.purge_expired()
-        var py_keys = Python.import_module("builtins").list(self._store.keys())
-        var n = Int(py=Python.int(py_keys.__len__()))
-        var out = List[String]()
-        for i in range(n):
-            out.append(String(py_keys[PythonObject(i)]))
+        if not self._shared_mode:
+            return self._local.live_keys()^
+        cache_store_lock()
+        var out = self._shared.value()[].live_keys()
+        cache_store_unlock()
         return out^
 
 
@@ -273,22 +275,19 @@ def _cache_none() raises -> PythonObject:
 
 
 def _mem_cache(max_entries: Int = 1000) raises -> ResponseCache:
-    """The process-global in-memory store (parked on ``sys``).
+    """The process-global in-memory store.
 
     The store is shared across every instance in the process, but the cap is
     carried per call: whichever request is being served decides how far the
     store may grow. Two mounts with different ``max_entries`` therefore share
     one store bounded by the last writer's limit — same class of wart as the
     store being per-process in the first place.
+
+    It used to be parked on ``sys`` as a Python dict; the home is now an
+    ``mmap`` (see ``nova.cache.store``), so reaching it costs no Python
+    crossing at all.
     """
-    var cache = ResponseCache(max_entries)
-    var sys_mod = Python.import_module("sys")
-    try:
-        cache._store = sys_mod._nova_cache_store
-    except:
-        sys_mod._nova_cache_store = Python.dict()
-        cache._store = sys_mod._nova_cache_store
-    return cache^
+    return ResponseCache(max_entries, shared=True)
 
 
 def _redis_cache(config: CacheConfig) raises -> RedisResponseCache:
@@ -307,11 +306,39 @@ def _redis_cache(config: CacheConfig) raises -> RedisResponseCache:
     return c^
 
 
+def _hit_response(
+    etag: String,
+    body: List[UInt8],
+    content_type: String,
+    status: Int,
+    req_etag: String,
+    ttl_seconds: Float64,
+) raises -> Response:
+    """Replay a cached entry: 304 if the client already has it, else the body.
+
+    Shared by both backends so the two agree on what a hit looks like —
+    the Redis path reaches this with a body it decoded from Python, the
+    in-memory one with a body that never left Mojo.
+    """
+    var max_age = "public, max-age=" + String(Int(ttl_seconds))
+    if req_etag != "" and req_etag == etag:
+        var resp = Response(status=304, body=List[UInt8]())
+        resp.headers.set("ETag", etag)
+        resp.headers.set("Cache-Control", max_age)
+        return resp^
+    var resp = Response(status=status, body=body.copy())
+    resp.headers.set("Content-Type", content_type)
+    resp.headers.set("ETag", etag)
+    resp.headers.set("Cache-Control", max_age)
+    resp.headers.set("X-Cache", "HIT")
+    return resp^
+
+
 def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Middleware function: check cache → serve / cache miss → store.
 
     Honors ``config.backend``: ``"memory"`` (default) uses the
-    per-process Python-dict store, ``"redis"`` uses the shared
+    per-process pure-Mojo store, ``"redis"`` uses the shared
     ``RedisResponseCache`` (entries visible to every worker / host
     talking to the same Redis server).
     """
@@ -336,40 +363,44 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # Check If-None-Match / cache hit
     if cacheable:
         var cache_key = _build_cache_key(req, config.vary_headers)
-        var cached = _cache_none()
+        var req_etag = String(req.headers.get("If-None-Match"))
         if use_redis:
-            cached = _redis_cache(config).get(cache_key)
+            # Redis 后端:条目住在别的进程里,取出来必然要说 Python ——
+            # 这条路径不参与 python_free 的承诺(见 ``install``)。
+            var cached = _redis_cache(config).get(cache_key)
+            var is_miss = Python.evaluate("lambda v: v is None")(cached)
+            if Int(py=Python.int(is_miss)) == 0:
+                var body = List[UInt8]()
+                var py_cached_body = cached["body"]
+                var n_body = Int(py=Python.int(py_cached_body.__len__()))
+                for bi in range(n_body):
+                    body.append(
+                        UInt8(py=Python.int(py_cached_body[PythonObject(bi)]))
+                    )
+                return _hit_response(
+                    String(cached["etag"]),
+                    body,
+                    String(cached["content_type"]),
+                    Int(py=Python.int(cached["status"])),
+                    req_etag,
+                    config.ttl_seconds,
+                )^
         else:
-            cached = _mem_cache(mem_cap).get(cache_key)
-        var is_miss = Python.evaluate("lambda v: v is None")(cached)
-        if Int(py=Python.int(is_miss)) == 0:
-            # Cache hit — check ETag
-            var cached_etag = String(cached["etag"])
-            var req_etag = String(req.headers.get("If-None-Match"))
-
-            if req_etag != "" and req_etag == cached_etag:
-                # 304 Not Modified
-                var resp = Response(status=304, body=List[UInt8]())
-                resp.headers.set("ETag", cached_etag)
-                resp.headers.set("Cache-Control", "public, max-age=" + String(Int(config.ttl_seconds)))
-                return resp^
-
-            # Cache hit — serve from cache
-            var body = List[UInt8]()
-            var py_cached_body = cached["body"]
-            var n_body = Int(py=Python.int(py_cached_body.__len__()))
-            for bi in range(n_body):
-                body.append(UInt8(py=Python.int(py_cached_body[PythonObject(bi)])))
-
-            var resp = Response(
-                status=Int(py=Python.int(cached["status"])),
-                body=body.copy(),
-            )
-            resp.headers.set("Content-Type", String(cached["content_type"]))
-            resp.headers.set("ETag", cached_etag)
-            resp.headers.set("Cache-Control", "public, max-age=" + String(Int(config.ttl_seconds)))
-            resp.headers.set("X-Cache", "HIT")
-            return resp^
+            # 内存后端:从查找到组响应,全程留在 Mojo 里 —— 这也是
+            # python_free 承诺所指的那条路。
+            var store = _mem_cache(mem_cap)
+            var hit = store.lookup(cache_key)
+            if hit:
+                # 只读走到的字段:整个 entry 取出来会连 body 一起复制一遍。
+                var body = hit.value().body.copy()
+                return _hit_response(
+                    hit.value().etag,
+                    body,
+                    hit.value().content_type,
+                    hit.value().status,
+                    req_etag,
+                    config.ttl_seconds,
+                )^
 
     # Compute cache key before consuming req
     var cache_key = ""
@@ -401,7 +432,8 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                     status, config.ttl_seconds,
                 )
             else:
-                _mem_cache(mem_cap).set(
+                var store = _mem_cache(mem_cap)
+                store.set(
                     cache_key, etag, resp.body, content_type,
                     status, config.ttl_seconds,
                 )
@@ -413,8 +445,9 @@ struct CacheMiddleware(Movable, Copyable):
     """Response cache middleware with ETag support.
 
     Intercepts GET responses, caches them, and serves 304 on cache hit.
-    Uses an in-memory Python dict backend shared across instances via
-    ``sys._nova_cache_store``.
+    The in-memory backend keeps its entries in a pure-Mojo store shared
+    across every instance in the process (see ``nova.cache.store``) — not
+    in a Python dict parked on ``sys``, which is what it used to do.
 
     Usage::
 
@@ -459,7 +492,18 @@ struct CacheMiddleware(Movable, Copyable):
         Stored under the constant key ``"cache"`` before, which meant the cache
         actually serving your app was whichever instance installed last in the
         process — one Redis-backed whale quietly overriding every other mount.
+
+        ``python_free`` is promised **for the in-memory backend only**.
+        There the entries are Mojo values in an ``mmap`` home, so serving
+        a hit never reaches CPython. Redis is a different animal: it is a
+        Python round-trip by construction, so a Redis-backed mount stays
+        silent rather than promising what it breaks — and one silent
+        middleware is enough to put the whole app back on the
+        Python-bound lane, which is the honest answer here.
         """
+        var pure = self._config.backend != "redis"
         return MiddlewareHandler(
-            _cache_fn, middleware_config_cache(self._config.copy())
+            _cache_fn,
+            middleware_config_cache(self._config.copy()),
+            python_free=pure,
         )

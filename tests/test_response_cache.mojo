@@ -283,7 +283,8 @@ def test_middleware_ttl_expires_then_recomputes() raises:
     修好之前，第三步读到的仍是旧 body，计数不会增加。
     """
     _reset_count()
-    _mem_cache().clear()  # 进程级 store：不清干净会被上一个用例的残留骗过去
+    var mc = _mem_cache()
+    mc.clear()  # 进程级 store：不清干净会被上一个用例的残留骗过去
     var cfg = CacheConfig()
     cfg.ttl_seconds = 0.05
     var app = Nova()
@@ -308,7 +309,8 @@ def test_middleware_ttl_expires_then_recomputes() raises:
 def test_middleware_cap_bounds_live_entries() raises:
     """端到端：max_entries 真的限制住了进程内的条目数。"""
     _reset_count()
-    _mem_cache().clear()
+    var mc = _mem_cache()
+    mc.clear()
     var cfg = CacheConfig()
     cfg.ttl_seconds = 30.0
     cfg.max_entries = 2
@@ -322,7 +324,8 @@ def test_middleware_cap_bounds_live_entries() raises:
     _ = client.get("/c2")
     _ = client.get("/c3")
 
-    var keys = _mem_cache().keys()
+    var mc2 = _mem_cache()
+    var keys = mc2.keys()
     assert_equal(len(keys), 2, "max_entries=2 → 进程内只留 2 条")
     assert_false(_has_key(keys, "GET:/c1"), "第一条走人了")
     assert_true(_has_key(keys, "GET:/c2"), "第二条还在")
