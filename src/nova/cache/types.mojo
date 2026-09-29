@@ -171,35 +171,11 @@ struct ResponseCache(Movable):
         cache_store_unlock()
         return found^
 
-    def get(mut self, key: String) raises -> PythonObject:
-        """Get a **live** entry as a Python dict, or None.
-
-        ⚠️ Compatibility surface. This is the shape ``get`` has always
-        had, and building the dict does cross into Python — so it is
-        *not* part of the ``python_free`` promise, which is about what
-        :meth:`lookup` and the middleware do. It survives because
-        ``ResponseCache`` is exported from ``nova.cache``; changing what
-        it returns would be a breaking change, not a cleanup.
-
-        It is ``mut`` because a hit refreshes recency, exactly as
-        :meth:`lookup` does — which also means it needs a mutable
-        instance, not a temporary one.
-        """
-        var found = self.lookup(key)
-        if not found:
-            return _cache_none()
-        var e = found.value().copy()
-        var d = Python.dict()
-        _ = d.__setitem__("etag", value=PythonObject(e.etag))
-        var py_body = Python.list()
-        for bv in e.body:
-            _ = py_body.append(Python.int(Int(bv)))
-        _ = d.__setitem__("body", value=py_body)
-        _ = d.__setitem__("content_type", value=PythonObject(e.content_type))
-        _ = d.__setitem__("status", value=Python.int(e.status))
-        _ = d.__setitem__("ttl", value=Python.float(e.ttl_s))
-        _ = d.__setitem__("cached_at", value=Python.int(e.cached_at_ns))
-        return d
+    # ⚠️ There used to be a ``get(key) -> PythonObject`` here, returning a
+    # Python dict (or None) — the shape it had always had. It is gone as
+    # of 5.0.0: the request path had already moved to :meth:`lookup`, and
+    # keeping a dict-building reader meant keeping a reason for this type
+    # to touch CPython at all. ``lookup`` is the reader now.
 
     def set(mut self, key: String, etag: String, body: List[UInt8], content_type: String, status: Int, ttl: Float64) raises:
         """Store entry in cache, then evict over the cap (least recently used first)."""
@@ -267,11 +243,6 @@ struct ResponseCache(Movable):
 
 
 # ── Cache Middleware ──────────────────────────────────────────────────
-
-
-def _cache_none() raises -> PythonObject:
-    """A Python ``None`` used as the cache-miss sentinel."""
-    return PythonObject(None)
 
 
 def _mem_cache(max_entries: Int = 1000) raises -> ResponseCache:

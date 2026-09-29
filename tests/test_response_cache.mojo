@@ -12,6 +12,7 @@ from std.collections import List
 from nova.cache.types import (
     CacheConfig, ResponseCache, CacheMiddleware, _gen_etag, _mem_cache,
 )
+from nova.cache.store import CacheEntryData
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -67,10 +68,6 @@ def assert_true(cond: Bool, msg: String = "") raises:
 def assert_false(cond: Bool, msg: String = "") raises:
     if cond:
         raise Error("ASSERTION FAILED: " + (" — " + msg if msg != "" else ""))
-
-
-def _is_none(v: PythonObject) raises -> Bool:
-    return Int(py=Python.int(Python.evaluate("lambda v: v is None")(v))) != 0
 
 
 def assert_equal(a: Int, b: Int, msg: String = "") raises:
@@ -136,29 +133,34 @@ def test_etag_starts_with_quote() raises:
 # ── Tests: ResponseCache ───────────────────────────────────────────────
 
 
-def test_cache_get_miss() raises:
+def _present(hit: Optional[CacheEntryData]) -> Bool:
+    """``Optional`` 不能隐式当 ``Bool`` 用,断言前先落成一个真的布尔。"""
+    if hit:
+        return True
+    return False
+
+
+def test_cache_lookup_miss() raises:
     var cache = ResponseCache()
-    var val = cache.get("nonexistent")
-    # Python dict.get returns None when key is absent
-    var is_none = Python.evaluate("lambda v: v is None")(val)
-    assert_true(Int(py=Python.int(is_none)) != 0, "get miss returns None")
+    var hit = cache.lookup("nonexistent")
+    assert_false(_present(hit), "查不到的键 → 没有条目")
 
 
-def test_cache_set_and_get() raises:
+def test_cache_set_and_lookup() raises:
     var cache = ResponseCache()
     var body = List[UInt8]()
     body.resize(4, UInt8(0))
     body[0] = UInt8(99); body[1] = UInt8(97); body[2] = UInt8(99); body[3] = UInt8(104)
 
     cache.set("key1", '"abc123"', body, "text/plain", 200, 60.0)
-    var entry = cache.get("key1")
-    var py_len = Python.evaluate("lambda x: len(x)")
-    var entry_str = Python.evaluate("lambda v: str(v)")(entry)
+    var hit = cache.lookup("key1")
+    assert_true(_present(hit), "写入后查得到")
+    assert_true(hit.value().etag == '"abc123"', "etag 原样回来")
+    assert_equal(len(hit.value().body), 4, "body 原样回来")
+    assert_equal(hit.value().status, 200, "status 原样回来")
     assert_true(
-        Int(py=Python.int(py_len(entry_str))) > 0,
-        "cache hit returns entry",
+        hit.value().content_type == "text/plain", "content_type 原样回来",
     )
-    assert_true(String(entry["etag"]) == '"abc123"', "cached etag matches")
 
 
 def test_cache_size() raises:
@@ -233,7 +235,7 @@ def test_expired_entry_is_a_miss() raises:
     var cache = ResponseCache(0)  # 0 = 不按条数淘汰，只让 TTL 说话
     cache.set("k", '"e"', _x_body(), "text/plain", 200, -1.0)
     # ttl 取负：``now - cached_at`` 约为 0，恒大于 -1 ⇒ 不必真的睡一觉
-    assert_true(_is_none(cache.get("k")), "过期条目按未命中处理")
+    assert_false(_present(cache.lookup("k")), "过期条目按未命中处理")
     assert_equal(cache.size(), 0, "过期条目被顺手清掉")
 
 
@@ -243,8 +245,8 @@ def test_max_entries_evicts() raises:
     cache.set("b", '"b"', _x_body(), "text/plain", 200, 60.0)
     cache.set("c", '"c"', _x_body(), "text/plain", 200, 60.0)
     assert_equal(cache.size(), 2, "max_entries=2 → 只剩 2 条")
-    assert_true(_is_none(cache.get("a")), "最久未用的 a 被淘汰")
-    assert_false(_is_none(cache.get("c")), "最新的 c 还在")
+    assert_false(_present(cache.lookup("a")), "最久未用的 a 被淘汰")
+    assert_true(_present(cache.lookup("c")), "最新的 c 还在")
 
 
 def test_read_refreshes_recency() raises:
@@ -252,11 +254,11 @@ def test_read_refreshes_recency() raises:
     var cache = ResponseCache(2)
     cache.set("a", '"a"', _x_body(), "text/plain", 200, 60.0)
     cache.set("b", '"b"', _x_body(), "text/plain", 200, 60.0)
-    _ = cache.get("a")  # 触碰 a ⇒ a 比 b 新
+    _ = cache.lookup("a")  # 触碰 a ⇒ a 比 b 新
     cache.set("c", '"c"', _x_body(), "text/plain", 200, 60.0)
-    assert_false(_is_none(cache.get("a")), "读过一次的 a 留下了")
-    assert_true(_is_none(cache.get("b")), "一直没碰的 b 被淘汰")
-    assert_false(_is_none(cache.get("c")), "刚写的 c 留下了")
+    assert_true(_present(cache.lookup("a")), "读过一次的 a 留下了")
+    assert_false(_present(cache.lookup("b")), "一直没碰的 b 被淘汰")
+    assert_true(_present(cache.lookup("c")), "刚写的 c 留下了")
 
 
 def test_unbounded_when_zero() raises:
@@ -387,8 +389,8 @@ def main() raises:
     var tests = List[String]()
     tests.append("test_etag_generation")
     tests.append("test_etag_starts_with_quote")
-    tests.append("test_cache_get_miss")
-    tests.append("test_cache_set_and_get")
+    tests.append("test_cache_lookup_miss")
+    tests.append("test_cache_set_and_lookup")
     tests.append("test_cache_size")
     tests.append("test_cache_invalidate")
     tests.append("test_cache_clear")
@@ -418,10 +420,10 @@ def main() raises:
                 test_etag_generation()
             if name == "test_etag_starts_with_quote":
                 test_etag_starts_with_quote()
-            if name == "test_cache_get_miss":
-                test_cache_get_miss()
-            if name == "test_cache_set_and_get":
-                test_cache_set_and_get()
+            if name == "test_cache_lookup_miss":
+                test_cache_lookup_miss()
+            if name == "test_cache_set_and_lookup":
+                test_cache_set_and_lookup()
             if name == "test_cache_size":
                 test_cache_size()
             if name == "test_cache_invalidate":
