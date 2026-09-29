@@ -52,6 +52,7 @@ Example — call the adapter directly (you own the request)::
 
 from std.python import Python, PythonObject
 from std.collections import List
+from std.ffi import c_int, external_call
 from nova.http import Response
 
 from nova.core.request import NovaRequest
@@ -92,14 +93,20 @@ def _req_to_python_dict(req: NovaRequest) raises -> PythonObject:
         _ = hdrs.append(pair)
     _ = d.__setitem__("headers", value=hdrs)
 
-    # body 仍是 bytearray → bytes 两步:Python 侧没有 ``Python.bytes`` 工厂,
-    # 构造 bytearray 只能走 evaluate。但循环里用的是直调 ``append`` —— 逐字节
-    # 调用包装 lambda 会把每个字节都抬到 ~1 µs。
-    var ba = Python.evaluate("lambda: bytearray()")()
-    for b in req.body:
-        _ = ba.append(PythonObject(Int(b)))
-    var body = Python.evaluate("lambda ba: bytes(ba)")(ba)
-    _ = d.__setitem__("body", value=body)
+    # body: 一次调用从字节缓冲区构造 Python bytes。此前是 bytearray + 逐字节
+    # ``append`` —— 每个字节一次跨界(1 KB body 就是 1024 次),还附带两处
+    # ``Python.evaluate``(构造 bytearray 与最后的 ``bytes()``)。
+    # 返回类型必须是 ``UInt64``:``orm/sqlite_ffi.mojo`` 已经用这个签名声明过同一个
+    # 符号,同一编译单元里同名 ``external_call`` 签名不一致会直接编译失败
+    # ("existing function with conflicting signature")。
+    var body_addr = external_call["PyBytes_FromStringAndSize", UInt64](
+        req.body.unsafe_ptr(), len(req.body)
+    )
+    _ = external_call["PyDict_SetItemString", c_int](
+        d, "body".as_c_string_slice(), body_addr
+    )
+    # dict 已经持有自己的引用,交出构造时拿到的那一个。
+    _ = external_call["Py_DecRef", NoneType](body_addr)
     return d
 
 

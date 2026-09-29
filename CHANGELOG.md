@@ -27,16 +27,22 @@
 
 ### Changed
 
-- **`gateway` 每请求的 Python 接触面收窄**：`_req_to_python_dict`（WSGI/ASGI 每请求必走，204 / 272 两处调用）
-  里 8 处 `Python.evaluate` 降到 2 处 —— 换成 `Python.dict` / `Python.list` 与 `__setitem__` / `append` 直调；
-  `body` 循环也从「调编译好的 lambda」改成直调 `append`（逐字节调用包装 lambda 会把每个字节抬到 ~1 µs）。
-  实测（256 B body + 3 header，新旧二进制**交替 6 轮、6/6 同向**）**127 µs → 81 µs / 调用**。
-  挑这个目标用的是「归属函数」而不是文件计数：同名文件里 `__init__` / 注册 / DDL 那些 evaluate 每进程只跑一次，
+- **`gateway` 每请求的 Python 接触面收窄**：`_req_to_python_dict`（WSGI/ASGI 每请求必走）里 8 处
+  `Python.evaluate` 全部消掉 —— dict / list 改用 `Python.dict` / `Python.list` 与 `__setitem__` / `append`
+  直调；`body` 由 C API `PyBytes_FromStringAndSize` 一次成型（原先是 `bytearray()` + 逐字节 `append`
+  再 `bytes()`：每个字节一次跨界，还附带两处 evaluate）。
+  实测（256 B body + 3 header，三个二进制**交替 6 轮、6/6 同向**）：**194 µs → 106 µs → 4.5 µs / 调用**
+  （原始 → 只改 dict/list 那一批 → 再把 body 改成 O(1)），最后这一步是决定性的一环。
+  挑目标用的是「归属函数」而不是文件计数：同文件里 `__init__` / 注册 / DDL 那些 evaluate 每进程只跑一次，
   把它们搬进一个文件只会让调用方计数归零，真实跨界一次没少。
-  - 剩下两处（`bytearray()` 构造、`bytes()`）没有 `Python.bytes` 工厂可用；**`body` 仍是逐字节 `append`，
-    即 O(n) 跨界** —— 要变成 O(1) 得走 C API `PyBytes_FromStringAndSize`，那要把 `std.ffi` 引进 `gateway.mojo`，
-    而 `std.ffi` 与自家 mmap 声明有已知的符号冲突（`app.run` 会拉进 `std.ffi`），风险待评估，未做。
-  - 顺带把 `gateway.mojo` 的 evaluate 基线上限由 18 收紧到 12 —— 否则将来回退这 6 处，门禁也不会红。
+  - ⚠️ **`external_call` 的返回类型必须与既有声明一致**：`PyBytes_FromStringAndSize` 在
+    `orm/sqlite_ffi.mojo` 已用 `UInt64` 声明过，这里写成 `PythonObject` 会编译失败
+    （`existing function with conflicting signature`）—— 而且**只在某些编译单元失败**：单独编
+    gateway 通过，一编测试就红。所以统一取 `UInt64` 地址，再用 `PyDict_SetItemString` 放进 dict。
+  - 引入 `std.ffi` 到 `gateway.mojo` 前担心的 mmap 符号冲突，**实测没有触发**：`gateway` +
+    `CacheMiddleware` 实例 + `app.run()` 的场景编译通过（此前只在 CHANGELOG 里记为「风险待评估」）。
+  - `gateway.mojo` 的 evaluate 基线上限 18 → 10。剩下 10 处在其它函数里，其中 `_py_bytes_to_list`
+    的 `b[i]` 仍在循环内 —— **响应体也还是逐字节的**，下一步。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，
