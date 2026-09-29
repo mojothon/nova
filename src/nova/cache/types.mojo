@@ -17,6 +17,8 @@ Usage::
 from nova.http import Response
 from std.collections import List, Dict
 from std.python import Python, PythonObject
+from nova.core.clock import wall_clock_ns
+from nova.security.sha256 import sha256_hex
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
@@ -33,7 +35,7 @@ struct CacheEntry(Movable):
     var body: List[UInt8]
     var content_type: String
     var status: Int
-    var cached_at: Float64  # Python time.time()
+    var cached_at: Int  # nova.core.clock.wall_clock_ns()
     var ttl: Float64
 
     def __init__(
@@ -42,7 +44,7 @@ struct CacheEntry(Movable):
         body: List[UInt8],
         content_type: String,
         status: Int,
-        cached_at: Float64,
+        cached_at: Int,
         ttl: Float64,
     ):
         self.etag = etag
@@ -54,9 +56,39 @@ struct CacheEntry(Movable):
 
     def is_expired(self) raises -> Bool:
         """Check if entry has exceeded its TTL."""
-        var _time = Python.evaluate("lambda: __import__('time').time()")
-        var now = Float64(py=Python.float(_time()))
-        return (now - self.cached_at) > self.ttl
+        return _ttl_ran_out(self.cached_at, self.ttl)
+
+
+def _no_ttl_seconds() -> Float64:
+    """Stand-in for the ``float('inf')`` default a missing TTL used to get.
+
+    Roughly 31 years: never expires in practice, yet still converts cleanly
+    to nanoseconds inside an ``Int`` (a real infinity would not).
+    """
+    return 1_000_000_000.0
+
+
+def _ttl_ran_out(cached_at_ns: Int, ttl: Float64) -> Bool:
+    """Whether the TTL has elapsed, measured against the wall clock in ns.
+
+    ⚠️ There is deliberately **no** "non-positive means forever" branch: a
+    zero or negative TTL must read as *already stale*, because
+    ``now - cached_at`` is never negative and so the comparison holds
+    without sleeping — which is exactly how the expiry tests express
+    expiry (``ttl=-1.0``). Reading it the other way silently turns every
+    expired entry into a permanent one.
+    """
+    var deadline_ns = Int(ttl * 1_000_000_000.0)
+    return (wall_clock_ns() - cached_at_ns) > deadline_ns
+
+
+def _entry_expired(entry: PythonObject) raises -> Bool:
+    """TTL check against a store entry (the dict ``ResponseCache`` keeps)."""
+    var ttl = Float64(
+        py=Python.float(entry.get("ttl", Python.float(_no_ttl_seconds())))
+    )
+    var cached_at = Int(py=Python.int(entry.get("cached_at", Python.int(0))))
+    return _ttl_ran_out(cached_at, ttl)
 
 
 # ``CacheConfig`` lives in ``nova.middlewares.configs`` so the request
@@ -69,17 +101,15 @@ struct CacheEntry(Movable):
 
 
 def _gen_etag(body: List[UInt8]) raises -> String:
-    """Generate an ETag from body content using SHA-256 (via Python hashlib)."""
-    # Convert body to Python bytes object for hashing
-    var py_body_list = Python.list()
-    for bv in body:
-        _ = py_body_list.append(Python.int(Int(bv)))
-    var py_bytes = Python.evaluate("lambda lst: bytes(lst)")(py_body_list)
-    var _hash = Python.evaluate(
-        "lambda b: __import__('hashlib').sha256(b).hexdigest()"
-    )
-    var py_etag = _hash(py_bytes)
-    return '"' + String(py_etag) + '"'
+    """Generate an ETag from body content using SHA-256 (pure Mojo).
+
+    ``nova.security.sha256`` computes the digest without leaving Mojo, so a
+    cache miss no longer needs a live ``hashlib``. The result is identical
+    to the ``hashlib`` version it replaces — verified byte-for-byte against
+    ``hashlib.sha256(b).hexdigest()``, since an ETag is a wire value that
+    clients compare with ``If-None-Match``.
+    """
+    return '"' + sha256_hex(body) + '"'
 
 
 def _build_cache_key(req: NovaRequest, vary: List[String]) raises -> String:
@@ -117,9 +147,7 @@ struct ResponseCache(Movable):
 
     def __init__(out self, max_entries: Int = 1000) raises:
         self._store = Python.dict()
-        self._lock = Python.evaluate(
-            "lambda: __import__('threading').Lock()"
-        )()
+        self._lock = Python.import_module("threading").Lock()
         self._max_entries = max_entries
 
     def get(self, key: String) raises -> PythonObject:
@@ -130,26 +158,30 @@ struct ResponseCache(Movable):
         to the newest end of the store, so ``max_entries`` evicts the least
         recently *used* entry instead of merely the oldest written one.
         """
-        var _get = Python.evaluate(
-            "lambda store, lock, k: (lock.acquire(), v := store.get(k),"
-            " stale := v is not None and (__import__('time').time()"
-            " - v.get('cached_at', 0.0)) > v.get('ttl', float('inf')),"
-            " store.pop(k, None) if stale else None,"
-            " store.__setitem__(k, store.pop(k))"
-            " if (v is not None and not stale) else None,"
-            " lock.release(), None if (v is None or stale) else v)[-1]"
-        )
-        return _get(self._store, self._lock, PythonObject(key))
+        var py_key = PythonObject(key)
+        var miss = _cache_none()
+        _ = self._lock.acquire()
+        # ``__contains__`` rather than a truth test on the result: a key can
+        # legitimately map to a falsy entry, and "is this value None?" has no
+        # direct-call form in Mojo (``Py_IsNone`` would need libpython linked
+        # at JIT-materialisation time — the 4.1.1 breakage all over again).
+        if Int(py=Python.int(self._store.__contains__(py_key))) == 0:
+            _ = self._lock.release()
+            return miss
+        var v = self._store.get(py_key, miss)
+        if _entry_expired(v):
+            _ = self._store.pop(py_key, miss)
+            _ = self._lock.release()
+            return miss
+        # A hit also refreshes recency: dict preserves insertion order, so
+        # removing and re-inserting the same entry moves it to the newest end.
+        _ = self._store.pop(py_key, miss)
+        _ = self._store.__setitem__(py_key, value=v)
+        _ = self._lock.release()
+        return v
 
     def set(self, key: String, etag: String, body: List[UInt8], content_type: String, status: Int, ttl: Float64) raises:
         """Store entry in cache, then evict over the cap (least recently used first)."""
-        var _set = Python.evaluate(
-            "lambda store, lock, k, e, maxn: (lock.acquire(), store.pop(k, None),"
-            " store.__setitem__(k, e),"
-            " [store.pop(next(iter(store)), None)"
-            " for _ in range(max(0, len(store) - maxn))] if maxn > 0 else None,"
-            " lock.release(), None)[-1]"
-        )
         # Convert body to Python list
         var py_body = Python.list()
         for bv in body:
@@ -160,65 +192,72 @@ struct ResponseCache(Movable):
         _ = entry.__setitem__("content_type", value=PythonObject(content_type))
         _ = entry.__setitem__("status", value=Python.int(status))
         _ = entry.__setitem__("ttl", value=Python.float(ttl))
-        _ = entry.__setitem__(
-            "cached_at",
-            value=Python.evaluate(
-                "lambda: __import__('time').time()"
-            )(),
-        )
-        _ = _set(
-            self._store, self._lock, PythonObject(key), entry,
-            Python.int(self._max_entries),
-        )
+        _ = entry.__setitem__("cached_at", value=Python.int(wall_clock_ns()))
+        var py_key = PythonObject(key)
+        var miss = _cache_none()
+        _ = self._lock.acquire()
+        # Re-insert rather than overwrite: an existing key keeps its old slot
+        # in insertion order, and this write is what makes it the newest.
+        _ = self._store.pop(py_key, miss)
+        _ = self._store.__setitem__(py_key, value=entry)
+        if self._max_entries > 0:
+            var over = Int(py=Python.int(self._store.__len__())) - self._max_entries
+            if over > 0:
+                # Insertion order puts the least recently touched first.
+                var oldest = Python.import_module("builtins").list(
+                    self._store.keys()
+                )
+                for i in range(over):
+                    _ = self._store.pop(oldest[PythonObject(i)], miss)
+        _ = self._lock.release()
 
     def invalidate_key(self, key: String) raises:
         """Remove a specific key from cache."""
-        var _pop = Python.evaluate(
-            "lambda store, lock, k: (lock.acquire(), store.pop(k, None), lock.release(), None)[-1]"
-        )
-        _ = _pop(self._store, self._lock, PythonObject(key))
+        _ = self._lock.acquire()
+        _ = self._store.pop(PythonObject(key), _cache_none())
+        _ = self._lock.release()
 
     def invalidate_prefix(self, prefix: String) raises:
         """Remove all keys starting with *prefix*."""
-        var _clear_prefix = Python.evaluate(
-            "lambda store, lock, p: (lock.acquire(), "
-            "[store.pop(k, None) for k in list(store.keys()) if k.startswith(p)], "
-            "lock.release(), None)[-1]"
-        )
-        _ = _clear_prefix(self._store, self._lock, PythonObject(prefix))
+        _ = self._lock.acquire()
+        var py_keys = Python.import_module("builtins").list(self._store.keys())
+        var n = Int(py=Python.int(py_keys.__len__()))
+        for i in range(n):
+            var k = py_keys[PythonObject(i)]
+            if String(k).find(prefix) == 0:
+                _ = self._store.pop(k, _cache_none())
+        _ = self._lock.release()
 
     def clear(self) raises:
         """Remove all entries."""
-        var _clear = Python.evaluate(
-            "lambda store, lock: (lock.acquire(), store.clear(), lock.release(), None)[-1]"
-        )
-        _ = _clear(self._store, self._lock)
+        _ = self._lock.acquire()
+        _ = self._store.clear()
+        _ = self._lock.release()
 
     def purge_expired(self) raises -> Int:
         """Drop every entry whose TTL has run out; returns how many went."""
-        var _purge = Python.evaluate(
-            "lambda store, lock: (lock.acquire(),"
-            " dead := [kk for kk in list(store.keys())"
-            " if (__import__('time').time() - store[kk].get('cached_at', 0.0))"
-            " > store[kk].get('ttl', float('inf'))],"
-            " [store.pop(kk, None) for kk in dead],"
-            " lock.release(), len(dead))[-1]"
-        )
-        return Int(py=Python.int(_purge(self._store, self._lock)))
+        _ = self._lock.acquire()
+        var py_keys = Python.import_module("builtins").list(self._store.keys())
+        var n = Int(py=Python.int(py_keys.__len__()))
+        var dead = 0
+        for i in range(n):
+            var k = py_keys[PythonObject(i)]
+            if _entry_expired(self._store.get(k, _cache_none())):
+                _ = self._store.pop(k, _cache_none())
+                dead += 1
+        _ = self._lock.release()
+        return dead
 
     def size(self) raises -> Int:
         """Number of **live** entries — expired ones are dropped on the way."""
         _ = self.purge_expired()
-        var _len = Python.evaluate("lambda x: len(x)")
-        return Int(py=Python.int(_len(self._store)))
+        return Int(py=Python.int(self._store.__len__()))
 
     def keys(self) raises -> List[String]:
         """Keys of the **live** entries — expired ones are dropped first."""
         _ = self.purge_expired()
-        var _keys = Python.evaluate("lambda d: list(d.keys())")
-        var py_keys = _keys(self._store)
-        var _len = Python.evaluate("lambda x: len(x)")
-        var n = Int(py=Python.int(_len(py_keys)))
+        var py_keys = Python.import_module("builtins").list(self._store.keys())
+        var n = Int(py=Python.int(py_keys.__len__()))
         var out = List[String]()
         for i in range(n):
             out.append(String(py_keys[PythonObject(i)]))
@@ -230,7 +269,7 @@ struct ResponseCache(Movable):
 
 def _cache_none() raises -> PythonObject:
     """A Python ``None`` used as the cache-miss sentinel."""
-    return Python.evaluate("lambda: None")()
+    return PythonObject(None)
 
 
 def _mem_cache(max_entries: Int = 1000) raises -> ResponseCache:
@@ -307,7 +346,6 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             # Cache hit — check ETag
             var cached_etag = String(cached["etag"])
             var req_etag = String(req.headers.get("If-None-Match"))
-            var py_len = Python.evaluate("lambda x: len(x)")
 
             if req_etag != "" and req_etag == cached_etag:
                 # 304 Not Modified
@@ -319,7 +357,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             # Cache hit — serve from cache
             var body = List[UInt8]()
             var py_cached_body = cached["body"]
-            var n_body = Int(py=Python.int(py_len(py_cached_body)))
+            var n_body = Int(py=Python.int(py_cached_body.__len__()))
             for bi in range(n_body):
                 body.append(UInt8(py=Python.int(py_cached_body[PythonObject(bi)])))
 
