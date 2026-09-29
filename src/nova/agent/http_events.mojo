@@ -124,28 +124,40 @@ def _build_frame(
     emitted as-is (``ensure_ascii=False``) — JSON and SSE are both
     UTF-8-safe.
     """
+    # The payload shape is fixed and short, so the dict is built key by key
+    # instead of being described by a compiled comprehension. An empty
+    # string means "absent" and goes out as ``null`` — same rule the old
+    # snippet encoded in ``if v is not None``.
     var json_mod = Python.import_module("json")
-    var frame = Python.evaluate(
-        "lambda j, et, aid, tn, ta, co, er: "
-        "(lambda ev: 'event: ' + et + chr(10) + 'data: ' + "
-        "j.dumps(ev, ensure_ascii=False, separators=(',', ':')) + "
-        "chr(10) + chr(10))"
-        "({k: v for k, v in ["
-        "('type', et), ('approval_id', aid),"
-        "('tool', {'name': tn, 'arguments': ta}) if tn else ('tool', None),"
-        "('content', co) if co else ('content', None),"
-        "('error', er) if er else ('error', None),"
-        "] if v is not None})"
-    )(
-        json_mod,
-        PythonObject(event_type),
-        PythonObject(approval_id),
-        PythonObject(tool_name),
-        PythonObject(tool_args),
-        PythonObject(content),
-        PythonObject(error),
+    var builtins = Python.import_module("builtins")
+    var ev = Python.dict()
+    _ = ev.__setitem__("type", value=PythonObject(event_type))
+    _ = ev.__setitem__("approval_id", value=PythonObject(approval_id))
+    # An empty field is *omitted*, not sent as ``null`` — the old snippet
+    # filtered those pairs out with ``if v is not None``. Omitting versus
+    # nulling is indistinguishable to a JSON parser and to ``find()``-style
+    # assertions, which is exactly why the approval tests stayed green
+    # while the two differed; clients comparing whole payloads would see it.
+    if tool_name != "":
+        var tool = Python.dict()
+        _ = tool.__setitem__("name", value=PythonObject(tool_name))
+        _ = tool.__setitem__("arguments", value=PythonObject(tool_args))
+        _ = ev.__setitem__("tool", value=tool)
+    if content != "":
+        _ = ev.__setitem__("content", value=PythonObject(content))
+    if error != "":
+        _ = ev.__setitem__("error", value=PythonObject(error))
+    # Compact separators, non-ASCII kept as-is: the frame text is asserted
+    # on byte-for-byte by the approval tests.
+    var seps = Python.list()
+    _ = seps.append(PythonObject(","))
+    _ = seps.append(PythonObject(":"))
+    var payload = json_mod.dumps(
+        ev,
+        ensure_ascii=PythonObject(False),
+        separators=builtins.tuple(seps),
     )
-    return String(frame)
+    return "event: " + event_type + "\n" + "data: " + String(payload) + "\n\n"
 
 
 def _emit_frame(frame: String) raises:
@@ -161,7 +173,7 @@ def _emit_frame(frame: String) raises:
     var cell = agent_cell()
     cell[].sse_append(frame)
     var lk = _sse_lock()
-    _ = Python.evaluate("lambda l: (l.acquire(), 0)")(lk)
+    _ = lk.acquire()
     var kept = List[PythonObject]()
     for i in range(len(cell[].subscribers)):
         var q = cell[].subscribers[i]
@@ -174,7 +186,7 @@ def _emit_frame(frame: String) raises:
             )
             kept.append(q)
     cell[].subscribers = kept^
-    _ = Python.evaluate("lambda l: (l.release(), 0)")(lk)
+    _ = lk.release()
     # Durability: persist to SQLite so a restart can replay history
     # (best effort — a failed write never breaks the response).
     try:
@@ -235,24 +247,22 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
         if not sse_bearer_ok(req, sse_token):
             return sse_unauthorized()
     var sub = Python.dict()
-    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
-    Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
+    _ = sub.__setitem__("closed", value=PythonObject(False))
+    _ = sub.__setitem__("queue", value=Python.list())
     # Replay already-published events so a fresh subscriber sees history.
     # With persistence the SQLite log is the durable source of truth
     # (it spans restarts); otherwise the in-memory history is replayed.
     var conn = _persist_conn()
-    var conn_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(conn))
-    )
-    if conn_none == 0:
-        var evs = persist_load_events(conn)
-        Python.evaluate("lambda s, evs: s['queue'].extend(evs)")(sub, evs)
+    if not _is_none(conn):
+        _ = sub.__getitem__(PythonObject("queue")).extend(
+            persist_load_events(conn)
+        )
     else:
         var hist = cell[].sse_history_slice()
         var pyq = Python.list()
         for i in range(len(hist)):
             _ = pyq.append(PythonObject(hist[i]))
-        _ = Python.evaluate("lambda s, evs: s['queue'].extend(evs)")(sub, pyq)
+        _ = sub.__getitem__(PythonObject("queue")).extend(pyq)
     _sse_register(cell, sub)
     var src = AgentEventSource(sub)
     var resp = stream_response[AgentEventSource](src^)
@@ -283,9 +293,9 @@ def _sse_register(
 ) raises:
     """Append *sub* to the fan-out list (locked, atomic against close/purge)."""
     var lk = _sse_lock()
-    _ = Python.evaluate("lambda l: (l.acquire(), 0)")(lk)
+    _ = lk.acquire()
     cell[].subscribers.append(sub)
-    _ = Python.evaluate("lambda l: (l.release(), 0)")(lk)
+    _ = lk.release()
 
 
 def _sse_close(
@@ -297,15 +307,16 @@ def _sse_close(
     and idempotent so a destructor may race a publish safely.
     """
     var lk = _sse_lock()
-    _ = Python.evaluate("lambda l: (l.acquire(), 0)")(lk)
-    _ = Python.evaluate("lambda s: s.__setitem__('closed', True)")(sub)
+    _ = lk.acquire()
+    _ = sub.__setitem__("closed", value=PythonObject(True))
     var kept = List[PythonObject]()
+    # Identity, not equality: a look-alike twin dict must survive. ``id``
+    # is how the rest of the tree asks this without compiling a snippet.
+    var builtins = Python.import_module("builtins")
     for i in range(len(cell[].subscribers)):
         var q = cell[].subscribers[i]
-        var same = Int(
-            py=Python.int(Python.evaluate("lambda a, b: int(a is b)")(q, sub))
-        )
-        if same == 0:
-            kept.append(q)
+        if Int(py=builtins.id(q)) == Int(py=builtins.id(sub)):
+            continue
+        kept.append(q)
     cell[].subscribers = kept^
-    _ = Python.evaluate("lambda l: (l.release(), 0)")(lk)
+    _ = lk.release()

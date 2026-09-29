@@ -119,6 +119,17 @@
     ⚠️ 另一发变异（把 `closed` 的默认值反转）**没被抓到** —— 两个 handler 都显式写了这个键，默认值不可达，
     属于**等价变异**，不是测试缺口。
   - `agent/http.mojo` **8 → 2**、`agent/http_events.mojo` **19 → 14**，基线上限同步收紧；棘轮 **352 → 341**。
+- **`agent/http_events.mojo` 归零（14 → 0）**：这一批**没有一处是每帧的**（`_emit_frame` 的锁、`_build_frame`、
+  `_sse_register` / `_sse_close`、`agent_events_handler` 都是**每事件或每连接一次**），所以收益不在延迟数字上，
+  而在于这个文件不再有任何一处现编译 —— 上一轮清掉的是每帧那一处，这一轮把剩下的清完。
+  - 锁的 acquire / release、`__setitem__`、queue 的 `extend` 改直调；identity 判断（`a is b`）改
+    `builtins.id()` 比较（同 `trace/store.mojo` 的既有写法）；`conn is None` 直接用本文件已有的 `_is_none`。
+  - ⚠️ **`_build_frame` 差点改错，而测试抓不到**：旧 lambda 外层还有一层 `if v is not None` ⇒ 空字段是
+    **键缺失**，不是 `null`。第一版写成了 `null`，6 个既有测试**全绿** —— 对 JSON 解析和 `find()` 式断言
+    这两者无法区分，只有逐字节比较整个 payload 的客户端才看得出 ⇒ 已改回「空则省略键」。
+  - 对照实验：把旧实现原样复制出来与新实现在 6 组输入上比对（全填 / 只有必填 / Unicode / 含引号、反斜杠、
+    换行、制表符 / 只有 tool / 只有 error）⇒ **逐字节相同**。
+  - 棘轮 **341 → 327**。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，
