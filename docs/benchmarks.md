@@ -140,7 +140,7 @@ WORKERS_LIST=1 DURATION=20s pixi run bash scripts/bench_slowlane.sh
 | Smoke 门禁 | `tests/bench.py` | 5000 请求 / 100 并发（raw-connect） | min 8,000 QPS，错误率 ≤ 5% |
 | 扩展性门禁 | `wrk` | 4 Worker / 4 线程 / 200 连接 / 10s（keep-alive） | min 60,000 QPS |
 
-CI 中 Worker 数按 runner 核数缩放（`WORKERS = min(4, nproc)`），8 核 runner 对应 4 Worker 目标 ~118k QPS。
+CI 中 Worker 数按 runner 核数缩放（`WORKERS = min(4, nproc)`），8 核 runner 对应 4 Worker 目标 ~117.6k QPS（即实测的 117,614；此处不写 118k —— 那比实测值高，够不到）。
 
 ## 复现步骤
 

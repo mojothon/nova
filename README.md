@@ -7,7 +7,7 @@
   <a href="#"><img src="https://img.shields.io/badge/Mojo-1.0.0%20final-FF4B4B.svg?style=flat-square&logo=mojo" alt="Mojo Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Version-4.1.3-blue.svg?style=flat-square" alt="Nova Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Engine-Flare-blue.svg?style=flat-square" alt="Engine"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Performance-118k%2B%20QPS%20(4-Worker)-brightgreen.svg?style=flat-square" alt="Performance"></a>
+  <a href="docs/benchmarks.md"><img src="https://img.shields.io/badge/Performance-117.6k%20QPS%20%C2%B7%204%20workers%20%C2%B7%20plaintext%20%C2%B7%20with%20middleware%20chain-brightgreen.svg?style=flat-square" alt="Performance: 117.6k QPS · 4 workers · 明文 · 带完整中间件链（裸热路径另有一套 339k 基线，方法学不同，不可互比）"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square" alt="License"></a>
 </p>
 
@@ -35,7 +35,8 @@
 
 ## ✨ 核心特性 (Key Features)
 
-- ⚡ **极致性能 (Blazing Fast)**: 基于 Flare 异步 I/O 引擎 + SO_REUSEPORT 内核级分发，单 Worker 实测 **31,000+ QPS**，4 Worker 扩展至 **117,000+ QPS**（近线性 3.77x），达成 100k+ 目标，逼近 Go/Rust 级别性能。
+- ⚡ **极致性能 (Blazing Fast)**: 基于 Flare 异步 I/O 引擎 + SO_REUSEPORT 内核级分发，单 Worker 实测 **31,182 QPS**，4 Worker 扩展至 **117,614 QPS**（近线性 3.77x），达成 100k+ 目标，逼近 Go/Rust 级别性能。
+  ⚠️ **这两个数字的车道是「明文 + 带完整中间件链 + 单机 wrk + keep-alive + 极小 JSON + 无数据库」**——它是框架开销的下界，不是生产吞吐；**裸热路径**另有一套 4 workers 339,097 QPS 的基线，**方法学不同，不可与上两行直接比较**（两套基线的读法见 [docs/benchmarks.md](docs/benchmarks.md)）。
 - 🧵 **多 Worker 进程模型 (3 Modes)**: `nova worker.mojo` 提供单进程（默认）、`--worker` 从属、`--workers N` 主从监督三种运行时模式；master 每 500ms 监控、崩溃自动重启，优雅停机（SIGTERM → 10s → SIGKILL）。
 - 🌳 **高性能路由 (Radix Tree Routing)**: 底层采用 **Arena-based Segment Trie**（基于内存池的基数树），支持动态路径参数、路由组（`RouterGroup`）、版本化路由（`VersionedGroup`），$O(K)$ 级极速匹配。
 - 🧅 **洋葱模型中间件 (Onion Architecture)**: 内置 `RequestID`、`Recovery`（异常恢复）、`Logger`、`CORS`、`RateLimit`、`Compression`、`ProblemDetails`（改写 RFC 9457 错误体）、`LegacyErrors`（回退 1.x 错误体）中间件，支持上下文状态传递与自定义中间件。
