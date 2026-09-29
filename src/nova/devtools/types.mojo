@@ -21,6 +21,7 @@
 
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
+from nova.core.datetime import now_local_isoformat_naive
 from nova.http import Response
 from nova.orm.engine import Engine
 from nova.core.request import NovaRequest
@@ -178,11 +179,9 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = entry.__setitem__("path", value=PythonObject(path))
         _ = entry.__setitem__("status", value=Python.int(status))
         _ = entry.__setitem__("duration_ms", value=Python.float(duration_ms))
-        # ISO timestamp via Python
-        var _ts = Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )()
-        _ = entry.__setitem__("timestamp", value=_ts)
+        _ = entry.__setitem__(
+            "timestamp", value=PythonObject(now_local_isoformat_naive())
+        )
         _ = entry.__setitem__("middleware_chain", value=middleware_names)
         _ = self.request_logs.append(entry)
 
@@ -236,10 +235,9 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = entry.__setitem__("params", value=params)
         _ = entry.__setitem__("duration_ms", value=Python.float(duration_ms))
         _ = entry.__setitem__("row_count", value=Python.int(row_count))
-        var _ts = Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )()
-        _ = entry.__setitem__("timestamp", value=_ts)
+        _ = entry.__setitem__(
+            "timestamp", value=PythonObject(now_local_isoformat_naive())
+        )
         _ = self.orm_logs.append(entry)
 
         # Prune old logs
@@ -476,8 +474,9 @@ def _devtools_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     _ = entry.__setitem__("path", value=PythonObject(path))
     _ = entry.__setitem__("status", value=Python.int(resp.status))
     _ = entry.__setitem__("duration_ms", value=Python.float(dur_ms))
-    var _ts = Python.evaluate("lambda: __import__('datetime').datetime.now().isoformat()")()
-    _ = entry.__setitem__("timestamp", value=_ts)
+    _ = entry.__setitem__(
+        "timestamp", value=PythonObject(now_local_isoformat_naive())
+    )
     _ = entry.__setitem__("middleware_chain", value=Python.int(len(pipeline.middlewares)))
     _ = st["request_logs"].append(entry)
 

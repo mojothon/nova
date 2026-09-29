@@ -7,6 +7,7 @@ from std.python import Python, PythonObject
 from json.prelude import loads, dumps
 
 from nova.app import Nova
+from nova.core.datetime import now_local_isoformat_naive
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
@@ -200,11 +201,7 @@ def pipeline_run_handler(req: NovaRequest) raises -> Response:
         return nova_json('{"error":"missing \\"input\\" field"}', 400)
 
     var run_id = _new_pipeline_run_id()
-    var created_at = String(
-        Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )()
-    )
+    var created_at = now_local_isoformat_naive()
     var rec = Python.dict()
     _ = rec.__setitem__("run_id", value=PythonObject(run_id))
     _ = rec.__setitem__("name", value=PythonObject(name))

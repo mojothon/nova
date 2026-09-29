@@ -30,14 +30,12 @@ Quick start::
 
 from std.python import Python, PythonObject
 
+from nova.core.datetime import now_local_isoformat_naive
+
 
 def _now_iso() raises -> String:
     """Return the current time as an ISO-8601 string (local tz)."""
-    return String(
-        Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )()
-    )
+    return now_local_isoformat_naive()
 
 
 def _params(items: PythonObject) raises -> PythonObject:

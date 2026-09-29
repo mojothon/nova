@@ -50,6 +50,7 @@ later pump will fill.
 
 from std.python import Python, PythonObject
 
+from nova.core.rand import random_hex
 from nova.events.redis_bus import RedisBus
 from nova.http.sse import (
     DEFAULT_JOURNAL_EVENTS,
@@ -106,9 +107,7 @@ struct SseJournalFanOut(Movable):
         self._json = Python.import_module("json")
         # Identity of this worker, so records we published are not applied
         # twice when our own subscription hands them back.
-        self._origin = String(
-            Python.import_module("uuid").uuid4().hex
-        )
+        self._origin = random_hex(16)
         _ = SseJournal(journal_path, max_events)  # fail fast on a bad path
 
     # ── introspection ────────────────────────────────────────────────

@@ -15,6 +15,7 @@ from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
 
+from nova.core.datetime import now_local_isoformat_naive
 from nova.core.rand import random_hex
 from nova.app import Nova
 from json.prelude import Value, dumps, loads
@@ -97,9 +98,9 @@ def _py_tuple(items: PythonObject) raises -> PythonObject:
     return Python.import_module("builtins").tuple(items)
 
 
-def _py_now_iso() raises -> String:
-    """``datetime.now().isoformat()`` through bound attributes."""
-    return String(Python.import_module("datetime").datetime.now().isoformat())
+def _now_iso() raises -> String:
+    """Naive local ISO-8601 timestamp — pure Mojo, no Python crossing."""
+    return now_local_isoformat_naive()
 
 
 def _py_dumps(obj: PythonObject) raises -> String:
@@ -289,7 +290,7 @@ struct Task(Copyable, Movable):
         self.messages = List[Value]()
         self.artifacts = List[Value]()
         self.context_id = ""
-        self.created_at = _py_now_iso()
+        self.created_at = _now_iso()
 
     def to_value(self) raises -> Value:
         """Full task representation as a JSON value."""
@@ -327,7 +328,7 @@ struct Task(Copyable, Movable):
         """Append a status event carrying *status* and the current time."""
         var entry = loads("{}")
         entry.set("status", Value(status))
-        entry.set("timestamp", Value(_py_now_iso()))
+        entry.set("timestamp", Value(_now_iso()))
         self.history.append(entry^)
 
     def record_message(mut self, role: String, content: String) raises:

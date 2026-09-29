@@ -18,6 +18,7 @@
 
 from std.python import Python, PythonObject
 from std.time import perf_counter_ns
+from nova.core.datetime import now_local_isoformat_naive
 from nova.orm.driver import DatabaseDriver
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.model import (
@@ -316,10 +317,9 @@ struct Engine[
         _ = entry.__setitem__("params", value=params)
         _ = entry.__setitem__("duration_ms", value=Python.float(duration_ms))
         _ = entry.__setitem__("row_count", value=Python.int(row_count))
-        var _ts = Python.evaluate(
-            "lambda: __import__('datetime').datetime.now().isoformat()"
-        )()
-        _ = entry.__setitem__("timestamp", value=_ts)
+        _ = entry.__setitem__(
+            "timestamp", value=PythonObject(now_local_isoformat_naive())
+        )
         _ = self.profiler["logs"].append(entry)
 
     def enable_profiling(mut self, sink: PythonObject) raises:
