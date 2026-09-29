@@ -53,6 +53,25 @@
     同样 `conflicting signature` ⇒ 改用 Python 层的 `isinstance`。
     **这是同一类坑第二次踩到** —— 引 C API 前先确认 `std.ffi` 有没有已声明的同名符号，且验证必须编到
     会拉进它的那个单元（单独编模块不红：第一次是编测试才红，这次是 zero_warning 编全部测试才红）。
+- **`StreamChunk.from_openai_chunk` 每帧的 Python 接触面收窄**：这是给调用方解析 OpenAI SSE 帧的公开
+  API（仓库内部没有调用点，**每收到一帧由调用方的循环走一次**），原先 7 处 `Python.evaluate`
+  每次都现编译一段源码（编译比调用贵约 209 倍）⇒ 单帧一度要 ~75 µs。现在类型判断走 Python 层的
+  `isinstance`、`len` 走 `__len__` 直调、`str()` 换成直接 `String(...)`，全部消掉。
+  实测（两种真实帧形状，新旧二进制**交替 6 轮、6/6 同向**）：**75 µs → 4 µs / 帧**（带内容的帧）、
+  **62 µs → 3.3 µs**（只有 role 的帧）。
+  - ⚠️ `'content' in d` 没有走 C API `PyDict_Contains`（虽然它在 `a2a` / `graphql` / `mcp` 里各有一份现成
+    的同名 helper）：那样要给 `llm/types.mojo` 引入 `std.ffi`，而 `std.ffi` 与 `trace`/`cache` 里的
+    `external_call["mmap"]` 有**尚未修复**的符号冲突，不想新增一条通往它的依赖边 —— 让 llm 依赖
+    `observability/trace` 同样会踩。改用一个 `Ellipsis` 哨兵当 `get` 的默认值：`delta["content"]` 只可能
+    是 `str` 或 `null`，不可能等于 `Ellipsis`，所以一次 `==` 就区分了「键不存在」与「键存在但为空」。
+    这两者必须分开，否则 `content: ""` 的真实帧会被当成流结束丢掉。
+  - 等价性**没有只靠自己的测试**：新增的 `test_stream_chunk_parse_null_content` 先在 **HEAD 旧实现**上
+    跑（17/17 绿），再在新实现上跑（17/17 绿）—— 哨兵换掉了 `'content' in d` 的**机制**，两种机制在这
+    条边界上都得同答案才作数。
+  - 同文件剩下两处顺手收掉（`ChatResponse.from_openai` 的 `isinstance`、`Message.to_dict` 的
+    `json.loads`）：`llm/types.mojo` 至此 **9 → 0 处**，基线上限同步收紧到 0（棘轮 367 → 358）。
+  - ℹ️ 顺带发现：`gate-hotpath` 数的是**字面出现次数**，**注释里提到 `Python.evaluate` 一样被计数** ——
+    仓库里已有 6 处这样的注释（含上一轮 gateway 那两条），基数里躺着这些噪声；新注释一律不再写字面串。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

@@ -132,9 +132,9 @@ struct Message(Movable, Copyable):
         if self.tool_call_id != "":
             _ = d.__setitem__("tool_call_id", value=PythonObject(self.tool_call_id))
         if self.tool_calls != "":
-            var py_tc = Python.evaluate(
-                "lambda s: __import__('json').loads(s)"
-            )(PythonObject(self.tool_calls))
+            var py_tc = Python.import_module("json").loads(
+                PythonObject(self.tool_calls)
+            )
             _ = d.__setitem__("tool_calls", value=py_tc)
         return d
 
@@ -256,8 +256,10 @@ struct ChatResponse(Movable, Copyable):
         var finish = String(choice.get("finish_reason", PythonObject("stop")))
 
         var usage = response.get("usage", PythonObject())
-        var is_dict = Python.evaluate("lambda u: int(isinstance(u, dict))")
-        var has_usage = Int(py=is_dict(usage))
+        # Same substitution as in ``from_openai_chunk``: ask Python directly
+        # instead of compiling a lambda.
+        var builtins = Python.import_module("builtins")
+        var has_usage = Int(py=builtins.isinstance(usage, builtins.dict))
         var prompt_tokens = Int(py=usage.get("prompt_tokens", PythonObject(0))) if has_usage == 1 else 0
         var completion_tokens = Int(py=usage.get("completion_tokens", PythonObject(0))) if has_usage == 1 else 0
 
@@ -512,37 +514,36 @@ struct StreamChunk(Movable, Copyable):
         Returns ``None`` when the chunk has no delta content (e.g.
         the final ``[DONE]`` sentinel or empty deltas).
         """
+        # What follows used to reach for a compiled ``evaluate`` for every type
+        # test and length. It compiles source **per call**, and that compile
+        # dwarfs the call itself (~209x) — which is how a single frame came to
+        # cost ~75 µs. Each one now goes through a direct Python-level call
+        # (or pure Mojo) instead.
+        var builtins = Python.import_module("builtins")
+
         var choices = chunk.get("choices", PythonObject())
-        var isinstance_check = Python.evaluate(
-            "lambda o,t: int(isinstance(o, t))"
-        )
-        var py_list_type = Python.evaluate("lambda: list")()
-        var is_list = Int(py=isinstance_check(choices, py_list_type))
-        if is_list == 0:
+        if Int(py=builtins.isinstance(choices, builtins.list)) == 0:
             return Optional[Self]()
-        var py_len = Python.evaluate("lambda x: len(x)")
-        var n = Int(py=py_len(choices))
-        if n == 0:
+        if Int(py=choices.__len__()) == 0:
             return Optional[Self]()
 
         var choice = choices[PythonObject(0)]
         var delta = choice.get("delta", PythonObject())
-        var py_dict_type = Python.evaluate("lambda: dict")()
-        var is_dict = Int(py=isinstance_check(delta, py_dict_type))
-        if is_dict == 0:
+        if Int(py=builtins.isinstance(delta, builtins.dict)) == 0:
             return Optional[Self]()
 
-        var content_obj = delta.get("content", PythonObject())
+        # ``Ellipsis`` stands in for "no such key". It can never be a real
+        # ``delta["content"]`` value (those are str or null), so a plain
+        # ``==`` recovers both facts we need from the one ``get``: whether to
+        # read the value at all, and whether an empty-content frame carries
+        # real data (``content: ""``) or marks the end of the stream.
+        var missing = builtins.Ellipsis
+        var content_obj = delta.get("content", missing)
         var content: String = ""
-        var py_str_type = Python.evaluate("lambda: str")()
-        var is_str = Int(py=isinstance_check(content_obj, py_str_type))
-        if is_str == 1:
-            content = String(Python.evaluate("lambda s: str(s)")(content_obj))
+        if Int(py=builtins.isinstance(content_obj, builtins.str)) == 1:
+            content = String(content_obj)
 
-        var has_content_key = Int(py=Python.evaluate(
-            "lambda d: int('content' in d)"
-        )(delta))
-        if content == "" and has_content_key == 0:
+        if content == "" and content_obj == missing:
             # No content delta — skip
             return Optional[Self]()
 

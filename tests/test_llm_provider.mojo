@@ -244,6 +244,28 @@ def test_stream_chunk_parse_no_content() raises:
     assert_true(parsed is None, "no content should return None")
 
 
+def test_stream_chunk_parse_null_content() raises:
+    """A **present** key holding ``null`` still yields a frame.
+
+    Only a *missing* ``content`` key ends the stream, which is why key
+    presence can't be inferred from the content string being empty —
+    ``content: ""`` is real data (``test_stream_chunk_parse_final``).
+    Real providers emit ``null``; a sentinel-based presence check has to
+    tell that apart from an absent key.
+    """
+    var json = Python.import_module("json")
+    var chunk = json.loads(
+        String(
+            "{\"choices\":[{\"index\":0,\"delta\":{\"content\":null},"
+            "\"finish_reason\":\"\"}],\"id\":\"x\"}"
+        )
+    )
+    var parsed = StreamChunk.from_openai_chunk(chunk)
+    assert_true(parsed is not None, "content: null should still parse")
+    var s = parsed.value().copy()
+    assert_true(s.content == "", "null content reads as empty string")
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 5: Message sequence construction
 # ══════════════════════════════════════════════════════════════════════════════
@@ -313,6 +335,7 @@ def main() raises:
     tests.append("test_stream_chunk_parse_final")
     tests.append("test_stream_chunk_parse_empty_choices")
     tests.append("test_stream_chunk_parse_no_content")
+    tests.append("test_stream_chunk_parse_null_content")
     tests.append("test_message_sequence")
     tests.append("test_openai_provider_construction")
     tests.append("test_openai_provider_custom")
@@ -347,6 +370,8 @@ def main() raises:
                 test_stream_chunk_parse_empty_choices()
             if name == "test_stream_chunk_parse_no_content":
                 test_stream_chunk_parse_no_content()
+            if name == "test_stream_chunk_parse_null_content":
+                test_stream_chunk_parse_null_content()
             if name == "test_message_sequence":
                 test_message_sequence()
             if name == "test_openai_provider_construction":
