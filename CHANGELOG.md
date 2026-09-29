@@ -41,8 +41,18 @@
     gateway 通过，一编测试就红。所以统一取 `UInt64` 地址，再用 `PyDict_SetItemString` 放进 dict。
   - 引入 `std.ffi` 到 `gateway.mojo` 前担心的 mmap 符号冲突，**实测没有触发**：`gateway` +
     `CacheMiddleware` 实例 + `app.run()` 的场景编译通过（此前只在 CHANGELOG 里记为「风险待评估」）。
-  - `gateway.mojo` 的 evaluate 基线上限 18 → 10。剩下 10 处在其它函数里，其中 `_py_bytes_to_list`
-    的 `b[i]` 仍在循环内 —— **响应体也还是逐字节的**，下一步。
+  - **响应体一侧同一轮也收掉了**：`gateway` 里那份 `_py_bytes_to_list` 其实是
+    `http/streaming.mojo` 同名函数的**重复实现**，而且还是逐字节写法 —— 已删除，改用后者。
+    实测（256 B，**新旧二进制交替 6 轮、6/6 同向**）**65 µs → 0.5 µs / 调用**。
+    `gateway.mojo` 的 `Python.evaluate` 至此 **10 → 0**，基线上限同步收紧到 0。
+  - ⚠️ 给它补 `bytearray` 支持时踩到两点（Python 3.14 特有）：① 库里**没有导出**
+    `PyByteArray_AsStringAndSize`（只有 `PyByteArray_AsString` 与 `PyByteArray_Size` 两个，故两次调用）；
+    ② `PyByteArray_AsString` **不做类型检查** —— 对 `str` / `bytes` 同样返回非 NULL 的**垃圾指针**，
+    用「返回非空」判断会直接崩，必须先问类型。
+  - ⚠️ 类型判断最终没用 C API `PyObject_IsInstance`：它在 `std/ffi/__init__.mojo` 已声明过，重复声明
+    同样 `conflicting signature` ⇒ 改用 Python 层的 `isinstance`。
+    **这是同一类坑第二次踩到** —— 引 C API 前先确认 `std.ffi` 有没有已声明的同名符号，且验证必须编到
+    会拉进它的那个单元（单独编模块不红：第一次是编测试才红，这次是 zero_warning 编全部测试才红）。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

@@ -115,7 +115,7 @@ def _py_bytes_to_list(item: PythonObject) raises -> List[UInt8]:
 
     ``str`` chunks are not an error: they fall back to
     ``PyUnicode_AsUTF8AndSize``, which is how the old ``x[i]`` loop behaved
-    for single-byte content.
+    for single-byte content.  ``bytearray`` is accepted as well (2026-09-29).
     """
     var buf = stack_allocation[8, UInt8]()
     var size = stack_allocation[8, UInt8]()
@@ -130,7 +130,8 @@ def _py_bytes_to_list(item: PythonObject) raises -> List[UInt8]:
     ) == 0:
         return _copy_bytes(_read_u64_slot(buf), Int(_read_u64_slot(size)))
     _ = external_call["PyErr_Clear", NoneType]()
-    # Not ``bytes`` — retry as ``str`` against its UTF-8 buffer.
+    # Not ``bytes`` — retry as ``str`` against its UTF-8 buffer, which is how
+    # the old ``x[i]`` loop behaved for single-byte content.
     _zero_slot(size)
     var ptr = external_call["PyUnicode_AsUTF8AndSize", UInt64](
         item, size.unsafe_bitcast[NoneType]()
@@ -138,7 +139,22 @@ def _py_bytes_to_list(item: PythonObject) raises -> List[UInt8]:
     if ptr != 0:
         return _copy_bytes(ptr, Int(_read_u64_slot(size)))
     _ = external_call["PyErr_Clear", NoneType]()
-    raise Error("streaming: chunk is neither bytes nor str")
+    # Last: ``bytearray``, the other buffer WSGI apps hand back. ⚠️ Python 3.14
+    # exports no ``PyByteArray_AsStringAndSize``, and ``PyByteArray_AsString``
+    # does **no type check** — it returns a non-NULL garbage pointer for a
+    # ``str`` (and for ``bytes``) as well, which crashes on read. So the type
+    # has to be asked first.
+    # ⚠️ 类型判断走 Python 层的 ``isinstance`` 而不是 ``PyObject_IsInstance``:
+    # 后者在 ``std/ffi/__init__.mojo`` 里已经声明过,这里再声明一次会
+    # "existing function with conflicting signature"(而且是编到某些编译单元才红)。
+    var builtins = Python.import_module("builtins")
+    if Int(py=builtins.isinstance(item, builtins.bytearray)) == 1:
+        return _copy_bytes(
+            external_call["PyByteArray_AsString", UInt64](item),
+            external_call["PyByteArray_Size", Int](item),
+        )
+    _ = external_call["PyErr_Clear", NoneType]()
+    raise Error("streaming: chunk is neither bytes, str nor bytearray")
 
 
 def _str_to_py_bytes(s: String) raises -> PythonObject:

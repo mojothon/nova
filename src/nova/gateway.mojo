@@ -54,6 +54,7 @@ from std.python import Python, PythonObject
 from std.collections import List
 from std.ffi import c_int, external_call
 from nova.http import Response
+from nova.http.streaming import _py_bytes_to_list
 
 from nova.core.request import NovaRequest
 
@@ -113,17 +114,30 @@ def _req_to_python_dict(req: NovaRequest) raises -> PythonObject:
 # ── Python response → flare Response ─────────────────────────────────────
 
 
-def _py_bytes_to_list(b: PythonObject) raises -> List[UInt8]:
-    """Copy a Python ``bytes``/``bytearray`` into a ``List[UInt8]``."""
-    var n = Int(py=Python.evaluate("lambda b: len(b)")(b))
-    var out = List[UInt8]()
-    if n == 0:
-        return out^
-    out.resize(n, UInt8(0))
-    var _get = Python.evaluate("lambda b, i: b[i]")
-    for i in range(n):
-        out[i] = UInt8(Int(py=_get(b, PythonObject(i))))
-    return out^
+# 响应体缓冲 → ``List[UInt8]`` 用 ``nova/http/streaming.mojo`` 里那个:它走
+# ``PyBytes_AsStringAndSize`` / ``PyByteArray_AsStringAndSize`` 直接拿 CPython
+# 的缓冲区 memcpy,一次跨界搞定。这里此前有一份「``len(b)`` + 逐字节 ``b[i]``」
+# 的重复实现 —— 每字节一次跨界,已删除。
+
+
+def _status_code(s: String) raises -> Int:
+    """Leading number of ``"200 OK"`` (WSGI) or ``"200"`` (ASGI).
+
+    Parsed here rather than compiling a Python snippet per response just to
+    split a string on a space.
+    """
+    var v = 0
+    var seen = False
+    var p = s.unsafe_ptr()
+    for i in range(s.byte_length()):
+        var ch = p.unsafe_load(i)
+        if ch < 48 or ch > 57:
+            break
+        v = v * 10 + Int(ch - 48)
+        seen = True
+    if not seen:
+        raise Error("gateway: status carries no leading status code")
+    return v
 
 
 def _py_response_to_nova(result: PythonObject) raises -> Response:
@@ -132,14 +146,11 @@ def _py_response_to_nova(result: PythonObject) raises -> Response:
     ``status`` may be ``"200 OK"`` (WSGI) or an int coerced to ``str``
     (ASGI); headers are ``[name, value]`` string pairs.
     """
-    var _get = Python.evaluate("lambda t, i: t[i]")
-    var status = _get(result, PythonObject(0))
-    var headers = _get(result, PythonObject(1))
-    var body = _get(result, PythonObject(2))
+    var status = result.__getitem__(PythonObject(0))
+    var headers = result.__getitem__(PythonObject(1))
+    var body = result.__getitem__(PythonObject(2))
 
-    var code = Int(
-        py=Python.evaluate("lambda s: int(str(s).split(' ')[0])")(status)
-    )
+    var code = _status_code(String(status))
     var resp = Response(status=code, body=_py_bytes_to_list(body))
 
     var n = Int(py=headers.__len__())
@@ -170,8 +181,8 @@ struct WSGIApp:
     def __init__(out self, app: PythonObject) raises:
         """Wrap a Python WSGI application callable."""
         self._app = app
-        var ns = Python.evaluate("lambda: dict()")()
-        var _exec = Python.evaluate("lambda c, n: exec(c, n)")
+        var ns = Python.dict()
+        var _exec = Python.import_module("builtins").exec
         var src = """def _nova_wsgi_run(app, r):
     import io, sys
     environ = {
@@ -209,8 +220,7 @@ struct WSGIApp:
     return out.get('status', '200 OK'), out.get('headers', []), body
 """
         _ = _exec(PythonObject(src), ns)
-        var _get = Python.evaluate("lambda d, k: d[k]")
-        self._run = _get(ns, PythonObject("_nova_wsgi_run"))
+        self._run = ns.__getitem__(PythonObject("_nova_wsgi_run"))
 
     def handle(self, req: NovaRequest) raises -> Response:
         """Run the WSGI app for *req* and return the native response."""
@@ -237,8 +247,8 @@ struct ASGIApp:
     def __init__(out self, app: PythonObject) raises:
         """Wrap a Python ASGI application callable."""
         self._app = app
-        var ns = Python.evaluate("lambda: dict()")()
-        var _exec = Python.evaluate("lambda c, n: exec(c, n)")
+        var ns = Python.dict()
+        var _exec = Python.import_module("builtins").exec
         var src = """def _nova_asgi_run(app, r):
     import asyncio
     scope = {
@@ -277,8 +287,7 @@ struct ASGIApp:
     return status, headers, body
 """
         _ = _exec(PythonObject(src), ns)
-        var _get = Python.evaluate("lambda d, k: d[k]")
-        self._run = _get(ns, PythonObject("_nova_asgi_run"))
+        self._run = ns.__getitem__(PythonObject("_nova_asgi_run"))
 
     def handle(self, req: NovaRequest) raises -> Response:
         """Run the ASGI app for *req* and return the native response."""
