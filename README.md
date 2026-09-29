@@ -30,6 +30,20 @@
 - 在 `1.0.0` 之前（0.x 阶段），任何 0.x.y → 0.x.z 升级都视为可包含不兼容变更的版本，但在 **同一次版本号内**（例如 0.4.0 → 0.4.1）保证不引入破坏性变更。
 - **自 1.0.0（2026-09-07）起**：不兼容变更只在 MAJOR 递增时引入，MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更（含 1.0.0 收口的最后两处）已封存于 [迁移指南](docs/migration-guide.md)。
 - 变更明细始终记录于 [CHANGELOG.md](CHANGELOG.md)，遵循 Keep a Changelog 规范。
+- ⚠️ **提前预告：下一个版本是 5.0.0（未发布），不是 4.2.0 —— 两处破坏现在就可以开始迁**。
+  cache 改造删掉了两个名字，影响面其实**很小**（删掉的 `get()` 在仓库内只有测试用，`CacheEntry` 至今零调用点），
+  但**冻结面的形状确实变了** —— 按 1.0.0 起自己写下的承诺，那就只能走 MAJOR，不能因为「用的人少」降成 MINOR。
+  升级 5.0.0 前请先看这两条：
+  1. **`ResponseCache.get()` 删除**（原返回 Python dict 或 None，碰 CPython）⇒ 读缓存改用纯 Mojo 的
+     `lookup()`，返回 `Optional[CacheEntryData]`：判命中从「`store.get(k)` 是否为 None」改成
+     「`store.lookup(k)` 的真假」；取字段从 `store.get(k)["etag"]` 改成 `store.lookup(k).value().etag`
+     （另有 `body` / `status` / `content_type` / `ttl_s`）。⚠️ `lookup()` 和 `set()` 一样是 **`mut`** 方法
+     （命中会刷新「最近用过」的顺序）⇒ 需要一个**具名变量**，`ResponseCache().lookup(k)` 这种对临时值的调用不合法。
+  2. **导出类型 `CacheEntry` 删除**（零调用点，且和真正的条目类型 `CacheEntryData` 只差一个后缀）⇒
+     **无代码可迁**；若你确实持有它，改用 `CacheEntryData`，也就是 `lookup()` 返回的那个。
+  - **不受影响**：`RedisResponseCache.get()` 原样保留 —— 跨进程取条目本来就要碰 Python。
+  - 完整对照表与背景见 [迁移指南 5.0.0（未发布）](docs/migration-guide.md)，逐条明细见
+    [CHANGELOG.md](CHANGELOG.md) 顶部的 `### Breaking Changes` 块。
 - 发布决策规则与端到端发布流程见 [docs/release.md](docs/release.md)。当前分发渠道：**Prefix conda channel（`mojo-force`）**——`pixi add nova -c https://prefix.dev/mojo-force` 安装，自 0.5.0 起持续分发（0.12.0 起含任务执行历史 / i18n 管线 / trace 采样 / 迁移工具增强四项内核能力；0.11.1 起含服务端会话 + H3 GIL 修复；MCP/A2A 全栈随 0.10.0 build 4 补传）。源码仓库 `mojothon/nova` 保持私有，不提供 GitHub Releases 源码分发。
 - **0.5.0（2026-08-19）**：零 SDK 的 OTLP/HTTP 导出、异步 ORM（`AsyncEngine`，asyncpg）、公开性能基准报告与贡献者治理资产（CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / issue&PR 模板）；无已知破坏性变更。
 

@@ -27,6 +27,12 @@
 
 ### Changed
 
+- **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
+  而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
+  是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，
+  需要具名变量）与删 `CacheEntry`，并写明 `RedisResponseCache.get()` 不受影响。
+  判定理由一并写进 README：影响面确实很小（`get()` 仓库内只有测试用、`CacheEntry` 零调用点），
+  但**冻结面的形状变了** ⇒ 按 1.0.0 起自己写下的承诺就只能走 MAJOR，不因为「用的人少」降 MINOR。
 - **CI 的 runner 改为可切换**：`ci.yml`（8 个 job）与 `docs-pages.yml`（1 个）的 `runs-on` 由固定的
   `ubuntu-latest` 改为 `${{ vars.CI_RUNNER || 'ubuntu-latest' }}` —— **不设 `CI_RUNNER` 时行为与改动前完全一致**，
   设了才走自托管。起因是查实的一件事：截至 2026-09-29 本仓库每一个 job 都是 `0s` / `not started`，GitHub 给的
