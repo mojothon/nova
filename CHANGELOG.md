@@ -14,6 +14,14 @@
 
 ### Changed
 
+- **六处 `datetime.now().isoformat()` 与一处 `uuid4()` 换成纯 Mojo（7 处，行为等价）**：`cache` 之外最容易捡的一批 —— 每处都是一次 lambda 编译换一个字符串。
+  - ⚠️ **替身是 `core/datetime.now_local_isoformat_naive()`，不是 `now_utc_isoformat()`**：被替换的 Python 表达式给出的是**本地时间且无时区后缀**，而 `now_utc_isoformat()` 是 UTC 且带 `+00:00` —— 选错就静默改了语义（ORM profiler、DevTools、A2A、agent 四处记录的时间戳会整体偏一个时区）。这次先写了探针逐字符比对形状再动手（`YYYY-MM-DDTHH:MM:SS[.ffffff]`，无后缀，200 条全合规）。
+  - 换掉的六处：`orm/engine.mojo` 的 profiler entry、`devtools/types.mojo` 三处（请求日志 / ORM 日志 / 时间线）、`a2a/types.mojo`、`agent/store.mojo`、`agent/http_pipeline.mojo`。`a2a` 里那个函数原本叫 `_py_now_iso` —— **现在不碰 Python 了，名字会骗人**，连带改名 `_now_iso`。
+  - 实测：**14.61 → 0.53 µs/次（约 27×）**。
+  - `http/sse_fanout.mojo` 的 worker 身份从 `uuid4().hex` 换成 `core/rand.random_hex(16)`（都是 16 字节的十六进制；两者背后都读 OS CSPRNG）。实测 **3.63 → 3.15 µs** ⇒ **几乎没收益**：`uuid4()` 本来就是 CPython 的 C 实现，不像 `evaluate` 那样要编译 lambda。留它是为了少一处跨界，不是为了快 —— 这里不夸大。
+  - **没动的两处**：`llm/max_engine.mojo` 与 `tasks/scheduler.mojo` —— 它们出现在**注入给 Python 执行的代码块**里（那边本来就该说 Python）。
+  - 验证：热路径棘轮 **407 → 401**（-6 处，与改动数吻合）；零警告门禁 PASS；全量 **131/131**。
+
 - **trace：每 span 87 µs → 2.0 µs（约 44×）—— 住处从 Python 容器换成进程内 mmap，再把每 span 11 次映射降到 2 次**（行为等价，纯性能）：span 的一生每一步都要读改写两处状态，原先每处都是一次 Python 往返（GIL + 编译 lambda），一次 start+end 实测 **87 µs**。
   - **换住处**：Mojo 没有模块级可变全局，于是 `mmap` 固定地址 `0x200000000000`（`MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE`）当住处 —— 匿名映射零初始化正好是 `PTHREAD_MUTEX_INITIALIZER`，所以锁与槽位直接落在里面；每线程上下文走 pthread TLS key。Python 只在**导出时**出现一次（`_span_records_to_py`）。
   - **降次数**：每个公开操作都在入口 `mmap` 一次以确保住处存在，而一个 span 要过 **11 条**这样的链（start 5 + end 6）—— 11 × 444 ns ≈ 4.9 µs，与「6.8 µs 扣掉 id 生成」的余额吻合。住处访问拆出 `_unchecked` 变体（「住处已知存在」，**只在本模块内使用**：漏掉 `_arena()` 会段错误，所以不对外），其上合成 `native_start` / `native_finish` 两个操作，各付一次映射 ⇒ **6818 → 1996 ns**。`span.mojo` 因此只剩编排。
