@@ -14,6 +14,14 @@
 
 ### Changed
 
+- **cache 中间件：每请求命中 100 µs → 15.6 µs（6.4×）—— 每请求编译的 Python 源码从 18 处降到 2 处**（行为等价，纯性能）：`ResponseCache` 的每个方法原先都在进入时编译一段 lambda —— 而中间件是**每请求新建**它的，所以这段编译每请求都重付一次 —— 实测一次命中 ~100 µs，大头就在这里。
+  - 能改成方法调用形式的都改了：`__contains__` / `get` / `pop` / `__setitem__` / `__len__` / `clear`，以及 `import_module("builtins").list(...)` 代 `list(d.keys())`。时间基准从 `__import__('time').time()` 换成纯 Mojo 的 `core/clock.wall_clock_ns()`，miss 哨兵从 `evaluate("lambda: None")` 换成 `PythonObject(None)`。
+  - **ETag 不再需要 `hashlib`**：改用纯 Mojo 的 `security/sha256.sha256_hex`。ETag 是线上契约（客户端拿 ``If-None-Match`` 比对），所以验证不是「测试通过」而是**与 `hashlib.sha256(b).hexdigest()` 逐字节相同** —— 探针跑了 5 个用例（空串 / 单字节 / 短串 / 长句 / ETag 形状），全部一致。
+  - ⚠️ **踩到的坑值得单独说**：我顺手把「TTL ≤ 0」理解成「永不过期」，而原来的语义是 `(now - cached_at) > ttl` —— **负数 TTL 是「立即过期」**，测试正是靠 `ttl=-1.0` 来表达过期而不用真的 `sleep`。两个 TTL 用例当场红（`test_expired_entry_is_a_miss`、`test_purge_expired_reports_count`），其余 19 个绿。**这次又是测试把错误摁住的，不是我读代码读出来的**：跨语言重写时「我以为等价」不算证据。
+  - 实测：两版二进制**交替跑 6 轮**（消除负载漂移），**6/6 同向** —— 每请求命中 **100 µs → 15.6 µs**；两版命中数都是 2000/2000（确认不是在测空跑）。
+  - **还剩 2 处 evaluate，都不是漏改**：① `_cache_fn` 里的 `v is None` —— **Python 身份比较没有直调形态**（`Py_IsNone` 得用 `external_call`，那会让发布包在 JIT 物化时 `Symbols not found`，正是 4.1.1 修过的坑；dlopen 又要 41 µs/次，比 evaluate 还贵）⇒ 要消它得让 `get` 改成返回「带命中标记的结果」而不是「dict 或 None」，那属于换容器那一档改动；② Redis 后端的 `getattr`（非默认后端）。
+  - **还不承诺 `python_free`**：容器本身仍是 Python dict + `threading.Lock`，只是不再编译源码。剩那 15.6 µs 里绝大部分就是这个 **载体**的钱，不是编译的钱 ⇒ 再降要换载体（下一步）。
+
 - **六处 `datetime.now().isoformat()` 与一处 `uuid4()` 换成纯 Mojo（7 处，行为等价）**：`cache` 之外最容易捡的一批 —— 每处都是一次 lambda 编译换一个字符串。
   - ⚠️ **替身是 `core/datetime.now_local_isoformat_naive()`，不是 `now_utc_isoformat()`**：被替换的 Python 表达式给出的是**本地时间且无时区后缀**，而 `now_utc_isoformat()` 是 UTC 且带 `+00:00` —— 选错就静默改了语义（ORM profiler、DevTools、A2A、agent 四处记录的时间戳会整体偏一个时区）。这次先写了探针逐字符比对形状再动手（`YYYY-MM-DDTHH:MM:SS[.ffffff]`，无后缀，200 条全合规）。
   - 换掉的六处：`orm/engine.mojo` 的 profiler entry、`devtools/types.mojo` 三处（请求日志 / ORM 日志 / 时间线）、`a2a/types.mojo`、`agent/store.mojo`、`agent/http_pipeline.mojo`。`a2a` 里那个函数原本叫 `_py_now_iso` —— **现在不碰 Python 了，名字会骗人**，连带改名 `_now_iso`。
