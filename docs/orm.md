@@ -80,7 +80,7 @@ engine.create_table[User]()
 # nova-smoke
 from nova.orm import Engine, SQLiteDriver, PostgresDriver
 
-var py_engine = Engine(SQLiteDriver.connect("sqlite:///app.db"))   # Python sqlite3
+var py_engine = Engine(SQLiteDriver.connect("sqlite:///app.db"))   # libsqlite3 FFI（不走 Python）
 var pg_engine = Engine(PostgresDriver.connect(                     # psycopg2
     "postgresql://user:pass@localhost:5432/mydb"
 ))
@@ -90,6 +90,15 @@ var pg_engine = Engine(PostgresDriver.connect(                     # psycopg2
 > (`pixi run test` 已全局带上;`mojo run`/JIT 解析不了外部符号)。FFI 驱动用 `ArcPointer`
 > 共享 `sqlite3*` 句柄,所以拷贝 Engine 仍是同一连接、同一事务 —— 与 Python 驱动
 > 引用计数的语义一致。
+>
+> **已实测否决的一条退路:「运行时 dlopen,不再链接」**(2026-09-30,Mojo 1.0.0)。想法是
+> `OwnedDLHandle` 打开 libsqlite3、把解析出的符号缓存成函数指针,顺带把 JIT 也救回来。
+> 开销那一半确实成立(200 万次调用:`external_call` **1.61 ns/次** vs 缓存后的指针
+> **1.12 ns/次**;每次重新 `get_function` 则要 **~71 ns/次**)—— 但正确性过不了:同一套机制
+> 调 `sqlite3_open` **必崩**(崩溃地址不可访问),而 `strlen` / `strcmp` / `strtoul` /
+> `sqlite3_libversion_number` 全都返回正确值 ⇒ 缺的不是我们的写法,而是「把运行时地址变成
+> 可缓存的 C 函数值」这一步的语言支持。故 FFI 驱动维持 `external_call`;`mojo build` 请照旧
+> 带 `-Xlinker -lsqlite3`。(社区同类绑定要求 `mojo>=1.1` 正是为此,升级后可重测。)
 
 ### CRUD 操作
 

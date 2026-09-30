@@ -394,6 +394,16 @@
   - 两条修正同样编译并运行验证过（`create_table[User]()` + singleton 存值 / scoped 存 lambda）。
   - 门禁上完之后**验过它真的会拦**，而不是「看起来加了」：故意注入一个坏锚点 ⇒ 退出码 1；还原 ⇒ 退出码 0。两个 mkdocs 版本（1.5.2 / 1.6.1）生成的锚点一致，也对照过才动手改。
 
+- **文档↔实现一致性（第 3 批：SQLite 驱动归属）**：`docs/orm.md` 的双驱动示例里，`SQLiteDriver`
+  那一行仍注释为 "Python sqlite3" —— 但默认的（也是 `Engine.connect()` 实际走的）是
+  `SQLiteFFIDriver`，**直接打 libsqlite3、不经 Python**；`SQLiteDriver`（真 Python）只剩三处
+  结构性依赖连接对象的地方在用。注释已改（`+1 / -1`）。
+  - 顺带把一条候选退路的**实测结论**写进同一处：想用「运行时 `dlopen` + 缓存函数指针」免掉
+    `-Xlinker -lsqlite3`（并顺带救回 JIT）—— 开销一半没问题（缓存指针 **1.12 ns/次**
+    vs `external_call` **1.61 ns/次**，200 万次调用），**正确性一半过不了**（同一机制调
+    `sqlite3_open` 必崩，而 `strlen` / `strcmp` / `strtoul` / `sqlite3_libversion_number` 全对）
+    ⇒ 缺的是「运行时地址 ⇒ 可缓存 C 函数值」的语言支持，**不采纳**。记下来是免得照同一想法重走。
+
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号
 
 ### Fixed
