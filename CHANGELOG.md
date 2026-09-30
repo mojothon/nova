@@ -164,8 +164,25 @@
   - 变更依据：`PythonObject(None)` 已验证**确为** Python 的 `None`（`is None` 为 1、`type(...)` 是
     `NoneType`），不是「看起来像」。
   - 变异验证：丢掉 trailing directives ⇒ `test_graphql` **红**。
-  - 一个文件里注释提到 `Python.evaluate` 同样被棘轮计数（既有注释里就有 6 处这样的噪声）⇒ 顺手把本文件
-    那一处改成非字面写法，免得基数里躺着一个「其实不存在」的调用。
+  - 顺手把本文件注释里那一处字面写法改掉。（**更正**：`hotpath_evaluate_gate.sh` 的计数**跳过整行
+    `#` 注释与 `"""` docstring**，只数代码与**行尾**注释 ⇒ 那处并未虚增基数；改它是因为写法误导。）
+    ⇒ 口径更正：`hotpath_evaluate_gate.sh` 计数时**跳过整行注释与 docstring**（只数代码与行尾注释），且
+    `logger.mojo` 在脚本里是**硬零文件** —— 它的上限 0 不是「棘轮压到 0」，改不掉也不该改。
+- **「只为造一个常量」的编译：清掉 28 处**：上一轮的清点是 6 处，这次按**形式**（无参 lambda）重新扫出
+  **29 处** —— `lambda: None` 16、`lambda: dict()` 5、`lambda: {}` 5、`dict(poll_ms=…)` 1、`dict` 旁一处
+  `hasattr` 1，另 `lambda: id(None)` 1 处因语义特殊单独处理。教训：**按记忆点数会漏，按形式扫**。
+  - 两处真有收益（同一二进制里新旧写法交错各 300 次 × 3 轮）：
+    - `_tool_acc_new`（每条带 `tool_calls` 的 SSE 流一次）：**~410 µs → ~67 ns**。
+    - `_gql_http_cfg`（每次 GraphQL-over-HTTP 请求）：**~26 µs → ~4.3 µs**。
+    - `broker._build_envelope` / `history._build_record` 同理处在每消息/每记录路径，未单独立 bench。
+  - ⚠️ **其余绝大多数收益为零**：它们落在 `__init__` / `stop()` / `disable_*()` / 注册任务时，每进程最多跑
+    几次。清掉它们不是为性能，是因为那段代码看着像「这里有一段 Python 逻辑」，其实只是造个空字典。
+  - `sqlite_ffi` 的 `id(None)` 换成 `builtins.id(PythonObject(None))` —— 取的是 None 单例地址，语义不变。
+  - 变异验证：`_tool_acc_new` 改返回 `list` ⇒ `test_agent` **19/20 红**（覆盖在这一个测试上；
+    `test_llm_provider` / `test_llm_extra` 的探针走不到这条路径）。
+  - 门禁变异：在 `tasks/history.mojo`（上限 0）注入一处 ⇒ **FAIL 并指明文件与数字**，恢复后 PASS。
+  - 棘轮 **297 → 268**；受影响文件的上限按门禁自己的口径重算收紧（`tasks/history` 20→16、
+    `tasks/broker` 4→1、`orm/sqlite_ffi` 20→16 等）。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，
