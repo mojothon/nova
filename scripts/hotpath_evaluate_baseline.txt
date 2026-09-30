@@ -120,7 +120,7 @@ src/nova/mcp/oauth.mojo 0
 src/nova/mcp/registration.mojo 1
 src/nova/mcp/resources.mojo 5
 src/nova/mcp/server.mojo 0
-src/nova/mcp/session.mojo 18
+src/nova/mcp/session.mojo 0
 src/nova/mcp/sse.mojo 0
 src/nova/mcp/types.mojo 0
 src/nova/mcp/wire.mojo 0

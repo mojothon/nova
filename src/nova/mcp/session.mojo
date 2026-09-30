@@ -48,19 +48,21 @@ def mcp_handler_get(req: NovaRequest) raises -> Response:
         )
 
     var sub = Python.dict()
-    Python.evaluate("lambda s: s.__setitem__('queue', [])")(sub)
-    Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
-    Python.evaluate("lambda s, sid: s.__setitem__('session', sid)")(sub, PythonObject(sid))
+    _ = sub.__setitem__("queue", value=Python.list())
+    _ = sub.__setitem__("closed", value=PythonObject(False))
+    _ = sub.__setitem__("session", value=PythonObject(sid))
 
     var subs = _mcp_subscribers()
-    Python.evaluate("lambda l, s: l.append(s)")(subs, sub)
+    _ = subs.append(sub)
 
     # Connected notification (kept for backwards compatibility).
     var hello = (
         '{"jsonrpc":"2.0","method":"notifications/message",'
         '"params":{"level":"info","data":"SSE stream connected"}}'
     )
-    Python.evaluate("lambda s, f: s['queue'].append(f)")(sub, PythonObject("data: " + hello + "\n\n"))
+    _ = sub.get(PythonObject("queue")).append(
+        PythonObject("data: " + hello + "\n\n")
+    )
 
     var src = McpEventSource(sub.copy())
     var resp = stream_response[McpEventSource](src^)
@@ -126,12 +128,14 @@ struct McpEventSource(ChunkSource, Movable):
 def _mcp_subscribers() raises -> PythonObject:
     """Get or create the live SSE subscriber pool in ``sys._nova_mcp``."""
     var store = _mcp_store()
-    var has_it = Python.evaluate(
-        "lambda d: int('sse_subscribers' in d)"
-    )(store)
-    if Int(py=has_it) == 0:
-        Python.evaluate("lambda d: d.__setitem__('sse_subscribers', [])")(store)
-    return Python.evaluate("lambda d: d['sse_subscribers']")(store)
+    # The pool is only ever a list (this function is the sole writer), so
+    # ``None`` back from ``get`` means "not created yet" and nothing else.
+    var existing = store.get(PythonObject("sse_subscribers"))
+    if existing == PythonObject(None):
+        var fresh = Python.list()
+        _ = store.__setitem__("sse_subscribers", value=fresh)
+        return fresh
+    return existing
 
 
 def mcp_notify(method: String, params: String = "{}") raises:
@@ -161,14 +165,24 @@ def _broadcast_frame(full: String) raises:
     Subscribers marked ``closed`` are pruned lazily from the pool.
     """
     var subs = _mcp_subscribers()
-    # Prune closed subscribers (iterate a copy, mutate in place).
-    Python.evaluate(
-        "lambda l: [l.remove(s) for s in l.copy() if s.get('closed', False)]"
-    )(subs)
+    # Prune closed subscribers. Walk the pool **backwards** and mutate it in
+    # place: an index below the one just removed never shifts. (A snapshot
+    # is not an option here — ``PythonObject.copy()`` is Mojo's Copyable
+    # copy, i.e. another handle to the *same* list, not Python's
+    # ``list.copy()``.)
+    var i = Int(py=subs.__len__()) - 1
+    while i >= 0:
+        var s = subs.__getitem__(PythonObject(i))
+        var closed = s.get(PythonObject("closed"), PythonObject(False))
+        if closed == PythonObject(True):
+            _ = subs.remove(s)
+        i -= 1
     # Broadcast to every survivor.
-    Python.evaluate(
-        "lambda l, f: [s['queue'].append(f) for s in l]"
-    )(subs, PythonObject(full))
+    var frame = PythonObject(full)
+    var m = Int(py=subs.__len__())
+    for i in range(m):
+        var q = subs.__getitem__(PythonObject(i)).get(PythonObject("queue"))
+        _ = q.append(frame)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -203,12 +217,10 @@ def mcp_request_sampling(
     """
     var store = _mcp_store()
     var next_id = Int(
-        py=Python.evaluate("lambda d: int(d.get('sampling_next_id', 0))")(store)
+        py=Python.int(store.get(PythonObject("sampling_next_id"), PythonObject(0)))
     ) + 1
-    Python.evaluate(
-        "lambda d, n: d.__setitem__('sampling_next_id', n)"
-    )(store, PythonObject(next_id))
-    Python.evaluate("lambda d: d.setdefault('sampling_results', {})")(store)
+    _ = store.__setitem__("sampling_next_id", value=PythonObject(next_id))
+    _ = store.setdefault(PythonObject("sampling_results"), Python.dict())
 
     var params = _new_object()
     params.set("messages", loads(messages_json))
@@ -237,16 +249,18 @@ def mcp_poll_sampling_result(request_id: Int) raises -> Optional[String]:
     retries at its own cadence.
     """
     var store = _mcp_store()
-    var results = Python.evaluate("lambda d: d.setdefault('sampling_results', {})")(store)
-    var has = Python.evaluate(
-        "lambda r, k: int(k in r)"
-    )(results, PythonObject(request_id))
-    if Int(py=has) == 0:
+    var results = store.setdefault(PythonObject("sampling_results"), Python.dict())
+    var key = PythonObject(request_id)
+    # ``Ellipsis`` stands in for "no such key": results are always JSON
+    # strings, so one ``get`` plus one ``==`` answers both "is it there"
+    # and (on the hit path) hands back the value to pop.
+    var missing = Python.import_module("builtins").Ellipsis
+    var val = results.get(key, missing)
+    if val == missing:
         return Optional[String]()
-    var val = String(
-        Python.evaluate("lambda r, k: r.pop(k)")(results, PythonObject(request_id))
-    )
-    return Optional[String](val^)
+    _ = results.pop(key)
+    var text = String(val)
+    return Optional[String](text^)
 
 
 def _try_handle_response_frame(body_text: String) raises -> Bool:
@@ -296,8 +310,6 @@ def _try_handle_response_frame(body_text: String) raises -> Bool:
         except:
             pass
     var store = _mcp_store()
-    var results = Python.evaluate("lambda d: d.setdefault('sampling_results', {})")(store)
-    Python.evaluate(
-        "lambda r, k, v: r.__setitem__(k, v)"
-    )(results, PythonObject(rid), PythonObject(result_json))
+    var results = store.setdefault(PythonObject("sampling_results"), Python.dict())
+    _ = results.__setitem__(PythonObject(rid), value=PythonObject(result_json))
     return True
