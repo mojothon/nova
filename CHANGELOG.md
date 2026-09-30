@@ -146,6 +146,14 @@
   **空队列 keep-alive 37.1 µs → 0.77 µs**（~48×）。
   - 变异验证：取帧阈值改成 `n > 1` ⇒ `test_mcp_sse` **红**；恢复后 14/14 绿（另有 `test_mcp` 28/28）。
   - 棘轮 **327 → 322**。
+- **健康检查端点收窄（`observability/health.mojo` 18 → 10）**：readiness 是被频繁探测的端点，而
+  `_ready_payload` **每个 check** 都要编译 4 段 lambda（是否 tuple、取 detail、取 bool），支撑它的
+  `_health_store` / `_checks` 又各带几处 —— 3 个 check 时**一次 readiness 约 160 µs**。
+  换成 `builtins` 的 `isinstance` / `str` / `bool` / `hasattr` / `setattr` / `getattr`，加上 `keys` /
+  `__len__` / `__contains__` / `__getitem__` 直调后：**~160 µs → ~27 µs**（**~5.9×**，新旧二进制交替 6 轮、
+  6/6 同向）。
+  - 变异验证：把 `isinstance(r, tuple)` 换成 `list` ⇒ `test_observability` **红**（"tuple false → unready"），
+    即 tuple 形态的 check 本来就有覆盖。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

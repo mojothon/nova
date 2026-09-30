@@ -39,10 +39,11 @@ from nova.http import Response
 def _health_store() raises -> PythonObject:
     """Get or create the health registry in ``sys._nova_health``."""
     var sys = Python.import_module("sys")
-    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_health'))")(sys)
-    if Int(py=has_it) == 0:
-        Python.evaluate("lambda s: setattr(s, '_nova_health', {})")(sys)
-    return Python.evaluate("lambda s: s._nova_health")(sys)
+    var builtins = Python.import_module("builtins")
+    var key = PythonObject("_nova_health")
+    if Int(py=Python.int(builtins.hasattr(sys, key))) == 0:
+        _ = builtins.setattr(sys, key, Python.dict())
+    return builtins.getattr(sys, key)
 
 
 def _set_dict(entry: PythonObject, key: String, value: PythonObject) raises:
@@ -55,10 +56,10 @@ def _set_dict(entry: PythonObject, key: String, value: PythonObject) raises:
 def _checks() raises -> PythonObject:
     """Return the ``{name: callable}`` dict, creating it if needed."""
     var store = _health_store()
-    var has_checks = Python.evaluate("lambda d: int('checks' in d)")(store)
+    var has_checks = Python.int(store.__contains__(PythonObject("checks")))
     if Int(py=has_checks) == 0:
         _set_dict(store, "checks", Python.dict())
-    return Python.evaluate("lambda d: d['checks']")(store)
+    return store.__getitem__(PythonObject("checks"))
 
 
 def health_register(name: String, check: PythonObject) raises:
@@ -127,8 +128,13 @@ def _ready_payload() raises -> Value:
     is the only structure left.
     """
     var checks = _checks()
-    var names = Python.evaluate("lambda d: list(d.keys())")(checks)
-    var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(names)))
+    # Readiness is probed constantly, and the loop below used to compile a
+    # snippet *per check* — three checks came to ~236 µs a call. These are
+    # the same questions asked through ordinary calls now.
+    var builtins = Python.import_module("builtins")
+    var names = Python.list()
+    _ = names.extend(checks.keys())
+    var n = Int(py=names.__len__())
 
     var results = loads("{}")
     var overall = True
@@ -143,18 +149,16 @@ def _ready_payload() raises -> Value:
             # Error and is caught below — unhealthy, not fatal.
             var r = check()
             var is_tuple = Int(
-                py=Python.int(Python.evaluate("lambda r: int(isinstance(r, tuple))")(r))
+                py=Python.int(builtins.isinstance(r, builtins.tuple))
             )
             if is_tuple == 1:
-                detail = String(Python.evaluate("lambda r: str(r[1])")(r))
+                detail = String(builtins.str(r.__getitem__(Python.int(1))))
                 if Int(
-                    py=Python.int(Python.evaluate("lambda r: int(bool(r[0]))")(r))
+                    py=Python.int(builtins.bool(r.__getitem__(Python.int(0))))
                 ) == 0:
                     ok = False
             else:
-                if Int(
-                    py=Python.int(Python.evaluate("lambda r: int(bool(r))")(r))
-                ) == 0:
+                if Int(py=Python.int(builtins.bool(r))) == 0:
                     ok = False
         except e:
             ok = False

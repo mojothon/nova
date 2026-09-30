@@ -65,7 +65,7 @@ src/nova/gateway.mojo 0
 src/nova/graceful.mojo 0
 src/nova/graphql/http.mojo 7
 src/nova/graphql/__init__.mojo 0
-src/nova/graphql/parser.mojo 14
+src/nova/graphql/parser.mojo 0
 src/nova/graphql/types.mojo 0
 src/nova/grpc/__init__.mojo 0
 src/nova/http/app_handler.mojo 0
@@ -134,7 +134,7 @@ src/nova/middlewares/problem.mojo 0
 src/nova/middlewares/ratelimit.mojo 0
 src/nova/middlewares/recovery.mojo 0
 src/nova/middlewares/requestid.mojo 0
-src/nova/observability/health.mojo 18
+src/nova/observability/health.mojo 10
 src/nova/observability/__init__.mojo 0
 src/nova/observability/logger.mojo 0
 src/nova/observability/metrics.mojo 0
