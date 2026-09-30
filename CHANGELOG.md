@@ -139,6 +139,13 @@
   - 原因留档：Python 侧 `str.replace`（无匹配时返回原对象、不复制）与 `list.append` 都是 C 实现；Mojo 侧
     `String.replace` + `List.append` **每帧各一次堆分配** —— 省下的那次跨界被分配吃掉了。
     **「去掉 Python」本身不构成收益，先量它。**
+- **MCP SSE 的每帧读取收窄（`mcp/session.mojo` 23 → 18）**：`McpEventSource.next()` 与上一轮改掉的
+  `AgentEventSource.next()` **完全同构**（同样的 `get` / `len` / `pop(0)` / `closed` 四连），却一直没被动 ——
+  它是在盘点剩余量、按「归属函数」重新扫一遍时才浮出来的：每帧（以及每次 keep-alive）编译 4 段 lambda。
+  实测（新旧二进制**交替 6 轮、6/6 同向**）：**有帧可取 35.8 µs → 2.9 µs**（~12×）、
+  **空队列 keep-alive 37.1 µs → 0.77 µs**（~48×）。
+  - 变异验证：取帧阈值改成 `n > 1` ⇒ `test_mcp_sse` **红**；恢复后 14/14 绿（另有 `test_mcp` 28/28）。
+  - 棘轮 **327 → 322**。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

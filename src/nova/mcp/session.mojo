@@ -92,12 +92,16 @@ struct McpEventSource(ChunkSource, Movable):
 
     def next(mut self, cancel: Cancel) raises -> Optional[List[UInt8]]:
         if cancel.cancelled():
-            Python.evaluate("lambda s: s.__setitem__('closed', True)")(self._sub)
+            _ = self._sub.__setitem__("closed", value=PythonObject(True))
             return Optional[List[UInt8]]()
-        var q = Python.evaluate("lambda s: s.get('queue', [])")(self._sub)
-        var n = Int(py=Python.evaluate("lambda l: int(len(l))")(q))
+        # Same four calls as ``AgentEventSource.next``, and the same reason:
+        # each one used to be a snippet compiled *per frame*, so an idle
+        # stream paid tens of µs per writable edge to learn the queue was
+        # empty. Plain attribute / method calls now.
+        var q = self._sub.get(PythonObject("queue"), Python.list())
+        var n = Int(py=q.__len__())
         if n > 0:
-            var ev = Python.evaluate("lambda l: l.pop(0)")(q)
+            var ev = q.pop(0)
             var text = String(ev)
             var bytes = List[UInt8](capacity=text.byte_length())
             var p = text.unsafe_ptr()
@@ -105,7 +109,9 @@ struct McpEventSource(ChunkSource, Movable):
                 bytes.append(p[unsafe_offset=i])
             return Optional[List[UInt8]](bytes^)
         var closed = Int(
-            py=Python.evaluate("lambda s: int(s.get('closed', False))")(self._sub)
+            py=Python.int(
+                self._sub.get(PythonObject("closed"), PythonObject(False))
+            )
         )
         if closed != 0:
             return Optional[List[UInt8]]()
