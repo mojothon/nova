@@ -154,6 +154,18 @@
   6/6 同向）。
   - 变异验证：把 `isinstance(r, tuple)` 换成 `list` ⇒ `test_observability` **红**（"tuple false → unready"），
     即 tuple 形态的 check 本来就有覆盖。
+- **GraphQL 解析收窄（`graphql/parser.mojo` 14 → 0）**：14 处里 **12 处只是在「返回 None」**
+  （`lambda: None` 现编译一段只为造一个 `None`），另有 2 处 `list(a) + list(b)`。前者一律换成直接构造，
+  后者换 `__add__` ⇒ 该文件代码里不再有任何一处现编译。
+  - ⚠️ **但只拿到 ~1.27×（~124 µs → ~98 µs / 查询）**：剩下的成本**不在编译**，而在 AST 本身是用 Python
+    dict / list 表示的 —— 一个查询要造出成百上千个 Python 对象。要再降就得把 AST 换成 Mojo struct，
+    那是重写 parser，不是替换调用。⇒ 又一次印证：**先问这次调用有没有必要发生，再问它快不快**；
+    这里「必要」的那一层已经清完，剩下的不是 compile 问题。
+  - 变更依据：`PythonObject(None)` 已验证**确为** Python 的 `None`（`is None` 为 1、`type(...)` 是
+    `NoneType`），不是「看起来像」。
+  - 变异验证：丢掉 trailing directives ⇒ `test_graphql` **红**。
+  - 一个文件里注释提到 `Python.evaluate` 同样被棘轮计数（既有注释里就有 6 处这样的噪声）⇒ 顺手把本文件
+    那一处改成非字面写法，免得基数里躺着一个「其实不存在」的调用。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，

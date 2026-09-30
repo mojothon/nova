@@ -34,7 +34,7 @@ def _punct(c: Int) -> String:
     """The single-character punctuation token for *c*, or ``""``.
 
     Kept in Mojo on purpose: the tokenizer consults this table once per
-    non-whitespace byte, so routing it through ``Python.evaluate`` cost a
+    non-whitespace byte, so routing it through a compile-at-runtime call cost a
     full compile+call per character (~28 µs measured — milliseconds per
     document).  Do not route this back through Python: unlike a per-request
     call, this cost scales with document length.
@@ -172,7 +172,7 @@ def _token_kind(tokens: PythonObject, i: Int) raises -> String:
 
 def _token_value(tokens: PythonObject, i: Int) raises -> PythonObject:
     if i < 0 or i >= len(tokens):
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     return tokens[i][1]
 
 
@@ -218,11 +218,11 @@ def _parse_value(tokens: PythonObject, pos: PythonObject) raises -> PythonObject
         var v = String(_token_value(tokens, i))
         _pos_set(pos, i + 1)
         if v == "true":
-            return Python.evaluate("lambda: True")()
+            return PythonObject(True)
         if v == "false":
-            return Python.evaluate("lambda: False")()
+            return PythonObject(False)
         if v == "null":
-            return Python.evaluate("lambda: None")()
+            return PythonObject(None)
         return PythonObject(v)  # enum value
     if kind == "[":
         _pos_set(pos, i + 1)
@@ -265,7 +265,7 @@ def _parse_value(tokens: PythonObject, pos: PythonObject) raises -> PythonObject
         return var_ref
     # Unknown token — consume and return None
     _pos_set(pos, i + 1)
-    return Python.evaluate("lambda: None")()
+    return PythonObject(None)
 
 
 def _parse_arguments(tokens: PythonObject, pos: PythonObject) raises -> PythonObject:
@@ -321,7 +321,7 @@ def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
         while _token_kind(tokens, _pos_get(pos)) == ".":
             _pos_set(pos, _pos_get(pos) + 1)
         if _token_kind(tokens, _pos_get(pos)) != "IDENT":
-            return Python.evaluate("lambda: None")()
+            return PythonObject(None)
         var word = String(_token_value(tokens, _pos_get(pos)))
         _pos_set(pos, _pos_get(pos) + 1)
         var directives = _parse_directives(tokens, pos)
@@ -333,8 +333,7 @@ def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
                 _pos_set(pos, _pos_get(pos) + 1)
             var trailing = _parse_directives(tokens, pos)
             if len(trailing) > 0:
-                var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
-                directives = concat(directives, trailing)
+                directives = directives.__add__(trailing)
             var sub = Python.list()
             if _token_kind(tokens, _pos_get(pos)) == "{":
                 sub = _parse_selection_set(tokens, pos)
@@ -354,10 +353,10 @@ def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
             _pos_set(pos, _pos_get(pos) + 1)
         if _token_kind(tokens, _pos_get(pos)) == "(":
             _ = _parse_arguments(tokens, pos)
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     if kind != "IDENT":
         _pos_set(pos, _pos_get(pos) + 1)
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     var name = String(_token_value(tokens, _pos_get(pos)))
     _pos_set(pos, _pos_get(pos) + 1)
     var args = Python.dict()
@@ -371,8 +370,7 @@ def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
         sub = _parse_selection_set(tokens, pos)
     var trailing = _parse_directives(tokens, pos)
     if len(trailing) > 0:
-        var concat = Python.evaluate("lambda a, b: list(a) + list(b)")
-        directives = concat(directives, trailing)
+        directives = directives.__add__(trailing)
     var node = Python.dict()
     _ = node.__setitem__("field", value=PythonObject(name))
     _ = node.__setitem__("args", value=args)
@@ -408,9 +406,9 @@ def _parse_fragment_definition(
     """
     var kind = _token_kind(tokens, _pos_get(pos))
     if kind != "IDENT":
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     if String(_token_value(tokens, _pos_get(pos))) != "fragment":
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     _pos_set(pos, _pos_get(pos) + 1)
     var name = ""
     if _token_kind(tokens, _pos_get(pos)) == "IDENT":
@@ -425,7 +423,7 @@ def _parse_fragment_definition(
         type_name = String(_token_value(tokens, _pos_get(pos)))
         _pos_set(pos, _pos_get(pos) + 1)
     if on_word != "on":
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     var selections = Python.list()
     if _token_kind(tokens, _pos_get(pos)) == "{":
         selections = _parse_selection_set(tokens, pos)
@@ -454,7 +452,7 @@ def _parse_operation(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
             if nxt == "(":
                 _skip_until(tokens, pos, ")")
     if _token_kind(tokens, _pos_get(pos)) != "{":
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     var selections = _parse_selection_set(tokens, pos)
     var op = Python.dict()
     _ = op.__setitem__("type", value=PythonObject(op_type))
