@@ -183,6 +183,25 @@
   - 门禁变异：在 `tasks/history.mojo`（上限 0）注入一处 ⇒ **FAIL 并指明文件与数字**，恢复后 PASS。
   - 棘轮 **297 → 268**；受影响文件的上限按门禁自己的口径重算收紧（`tasks/history` 20→16、
     `tasks/broker` 4→1、`orm/sqlite_ffi` 20→16 等）。
+- **MCP 服务端会话路径收窄（`mcp/session.mojo` 18 → 0）**：这个文件是「每连接 / 每通知 / 每轮询」三条
+  路径的汇合点 —— 建一个 SSE 订阅者、广播一条 server→client 通知、轮询一次 sampling 结果，各自都要现
+  编译若干段 lambda。全部换成 Python 层直调（`__setitem__` / `append` / `get` / `pop` / `setdefault` /
+  `__len__` / `__getitem__`）后，实测（新旧二进制**交替 6 轮、6/6 同向**）：
+  - 建立一条 SSE 连接：**~142 µs → ~3.4 µs**
+  - 广播一条通知：**~123 µs → ~5.6 µs**
+  - 轮询一次 sampling 结果（走的是「客户端还没回答」那条分支）：**~40 µs → ~2.0 µs**
+  - 处理一个 POST 回来的响应帧：**~44 µs → ~3.1 µs**（剩下的几乎全是 `loads` / `dumps`）
+  - ⚠️ **`PythonObject.copy()` 不是 Python 的 `list.copy()`**：它是 Mojo `Copyable` 的拷贝，拿到的是
+    指向**同一个** list 的另一个句柄 —— 照原样写「先 `copy()` 一份快照、再原地删」等于没复制，第二次按
+    下标访问就 `list index out of range`（`test_notify_prunes_closed` 抓到）。改成**倒序原地剪枝**：
+    只有被删下标**之上**的元素会移动，倒着走就不会踩空。（`sub.copy()` 那类写法同理取到同一对象 —— 现有
+    代码正好要这个语义，未动。）
+  - 「键在不在」用哨兵 + 一次 `==` 替掉 `int(k in d)`：轮询那处用 `builtins.Ellipsis`（结果值只会是
+    JSON 字符串，`Ellipsis` 绝不可能是真值）；订阅者池那处直接用 `None`，因为池子只有本函数写、只可能
+    是 list。
+  - 变异验证三条各自精准转红：剪枝条件反转 ⇒ 4 条广播相关测试红；轮询永远走「未命中」 ⇒
+    `test_sampling_poll_via_response_frame` 红；订阅者池的存在判断反转 ⇒ 12 条红。
+  - 棘轮 **268 → 250**；`mcp/session.mojo` 的上限同步收紧到 0。零警告 PASS。
 - ⚠️ **钉住一条已知缺口：出站 HTTP 的池化 transport 目前并不复用连接**（文档承诺没做到 ⇒ PATCH）。
   - `request_pooled` 那条断言原本是「第二次调用复用第一次开的连接」，它**从未成立**：直接用 flare 0.3.1 的
     `with_pool()` 裸测（nova 不在调用链里），每次 `send` 都开一条新连接 —— 显式 `Connection: keep-alive`、
