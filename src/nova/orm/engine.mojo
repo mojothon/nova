@@ -57,7 +57,7 @@ struct Engine[
         one connection and one transaction.
         """
         self.driver = driver.copy()
-        self.profiler = Python.evaluate("lambda: None")()
+        self.profiler = PythonObject(None)
         self.profiling = False
 
     @staticmethod
@@ -333,7 +333,7 @@ struct Engine[
 
     def disable_profiling(mut self) raises:
         """Detach the profiler; queries stop being recorded."""
-        self.profiler = Python.evaluate("lambda: None")()
+        self.profiler = PythonObject(None)
         self.profiling = False
 
     def _exec(mut self, sql: String, params: PythonObject) raises -> PythonObject:

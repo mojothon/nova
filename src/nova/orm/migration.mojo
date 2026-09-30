@@ -421,7 +421,7 @@ struct MigrationManager[
         var row = self.engine.driver.fetch_one(sql, Python.list())
         var is_none = Python.evaluate("lambda o: int(o is None)")(row)
         if Int(py=is_none) != 0:
-            return Python.evaluate("lambda: None")()
+            return PythonObject(None)
         return row[0]
 
     # ── V2: Seed data ───────────────────────────────────────────────

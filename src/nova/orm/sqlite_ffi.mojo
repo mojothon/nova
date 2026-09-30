@@ -124,14 +124,16 @@ struct _PyHelpers(Copyable, ImplicitlyCopyable, Movable):
             "lambda a: __import__('ctypes').cast(a, "
             "__import__('ctypes').py_object).value"
         )
-        self.none_addr = Int(py=Python.evaluate("lambda: id(None)")())
+        self.none_addr = Int(
+            py=Python.int(Python.import_module("builtins").id(PythonObject(None)))
+        )
         self.is_int = Python.evaluate("lambda v: isinstance(v, int)")
         self.is_float = Python.evaluate("lambda v: isinstance(v, float)")
         self.is_str = Python.evaluate("lambda v: isinstance(v, str)")
         self.is_bytes = Python.evaluate("lambda v: isinstance(v, bytes)")
         self.to_tuple = Python.evaluate("lambda l: tuple(l)")
         self.to_byte_list = Python.evaluate("lambda b: list(b)")
-        self.none = Python.evaluate("lambda: None")()
+        self.none = PythonObject(None)
         self.len_fn = Python.evaluate("lambda x: len(x)")
         self.classify = Python.evaluate(
             "lambda v: 1 if isinstance(v, int) else "
@@ -203,7 +205,7 @@ def _parse_sqlite_url(url: String) -> String:
 
 def _make_cursor_class() raises -> PythonObject:
     """Python class mimicking the ``rowcount``/``lastrowid`` cursor API."""
-    var ns = Python.evaluate("lambda: dict()")()
+    var ns = Python.dict()
     var _exec = Python.evaluate("lambda c, n: exec(c, n)")
     var src = """class _NovaFFICursor:
     def __init__(self):
@@ -226,7 +228,7 @@ def _make_pack_fn() raises -> PythonObject:
     and blob payloads live in ``tbuf`` addressed by the ``obuf`` table
     of ``(offset, length)`` int64 pairs, one pair per text/blob cell.
     """
-    var ns = Python.evaluate("lambda: dict()")()
+    var ns = Python.dict()
     var _exec = Python.evaluate("lambda c, n: exec(c, n)")
     var src = """def _nova_pack_seq(seq, ncols):
     import ctypes
