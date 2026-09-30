@@ -447,7 +447,7 @@ def _tool_acc_new() raises -> PythonObject:
     merged ``id`` / ``type`` / ``name`` and the concatenated
     ``arguments`` string.
     """
-    return Python.evaluate("lambda: {}")()
+    return Python.dict()
 
 
 def _tool_acc_merge(acc: PythonObject, delta_json: String) raises:
