@@ -451,7 +451,19 @@ struct PerCallTransport(OutboundTransport, Copyable, Movable):
 
 
 struct PooledTransport(OutboundTransport, Copyable, Movable):
-    """Send on a caller-owned keep-alive pool instead of a fresh socket.
+    """Send on a caller-owned pool instead of a fresh socket.
+
+    ⚠️ **Known gap (2026-09-30, flare 0.3.1): this pool does not actually
+    reuse connections.**  Measured straight against flare's own API with
+    no nova in the loop: every ``send`` opened a new connection, whether
+    or not the request carried ``Connection: keep-alive``, whether or not
+    the response body was read, and whatever pool size ``with_pool()``
+    was given.  So what this transport buys today is the *seam* — one
+    client, one set of client-level settings, shared across calls —
+    **not** a saved handshake.  The observation is pinned by
+    ``case_pooled_transport_reuses_its_connection``; when flare starts
+    reusing, that assertion goes red first and both should be updated
+    together.
 
     Held behind an ``ArcPointer`` because that is what a pooled client
     is: shared, long-lived, and created once for the caller's lifetime.
