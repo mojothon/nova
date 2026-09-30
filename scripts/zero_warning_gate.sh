@@ -46,6 +46,19 @@ if [ "$RECIPE_SHAPE_OK" -ne 1 ]; then
 fi
 echo "  recipe source shape OK (nova/ package dir survives rattler flatten)"
 
+# external_call 签名一致性:同一个 libc 符号被两份不同签名的 external_call
+# 绑住时,只有在两处同时落进一个编译单元时才会炸(conflicting signature +
+# failed to legalize),而单独编任何一个单元都绿 —— 所以不能用「编译通过」来
+# 兜住它,只能静态比。nova 的 mmap 就是这样躲了很久(trace/cache 的 arena 写作
+# Int64、graceful 写作指针测试全绿,app.run() 一同时触及两边就失败)。
+echo "--- Checking external_call signatures agree per C symbol ---"
+if ! OUT=$(python3 scripts/check_external_call_signatures.py); then
+    echo "FAIL: conflicting external_call declarations"
+    echo "$OUT"
+    exit 1
+fi
+echo "  $OUT"
+
 echo "--- Compiling application entry (full src dependency closure) ---"
 pixi run mojo build -I src src/main.mojo -o /tmp/nova_gate_bin \
     -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 >>"$LOG" 2>&1

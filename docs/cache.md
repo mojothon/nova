@@ -10,7 +10,7 @@ def main() raises:
     var app = Nova()
     var cache = CacheMiddleware.production(ttl_sec=30)
     app.add_middleware(cache.install())
-    # app.run(port=8080)   ← 真正启动时打开这一行
+    app.run(port=8080)
 ```
 
 ## 三个预设

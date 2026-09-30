@@ -37,11 +37,12 @@ under that mutex, and cached in slot 1.
 """
 
 from std.collections import List
-from std.ffi import c_int, external_call
+from std.ffi import c_int, c_size_t, external_call
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 
 from nova.core.clock import wall_clock_ns
+from nova.core.mmap import map_anonymous, map_failed, ptr_at, raw_msync
 from nova.core.rand import random_bytes
 
 # ── The home ────────────────────────────────────────────────────────────────
@@ -106,15 +107,8 @@ def _arena() raises -> Int:
     unmapped range *without* faulting, unlike a load) only runs on the
     one call that cannot yet recognise the home.
     """
-    var r = external_call["mmap", Int64](
-        UInt64(_ARENA_ADDR),
-        UInt64(_ARENA_LEN),
-        c_int(_PROT_RW),
-        c_int(_MAP_FLAGS),
-        c_int(-1),
-        Int64(0),
-    )
-    if r >= 0:
+    var r = map_anonymous(_ARENA_ADDR, _ARENA_LEN, _PROT_RW, _MAP_FLAGS)
+    if not map_failed(r):
         # Mapped it just now: leave the mark that identifies it later.
         _slot_store(_SLOT_MAGIC, _MAGIC)
         _slot_store(_SLOT_VERIFIED, 1)
@@ -123,9 +117,7 @@ def _arena() raises -> Int:
         return _ARENA_ADDR
     # Not recognisable yet. Is the address mapped at all?
     if (
-        external_call["msync", c_int](
-            UInt64(_ARENA_ADDR), UInt64(_ARENA_LEN), c_int(_MS_ASYNC)
-        )
+        raw_msync(ptr_at(_ARENA_ADDR), c_size_t(_ARENA_LEN), c_int(_MS_ASYNC))
         != 0
     ):
         raise Error(

@@ -404,6 +404,31 @@
     `sqlite3_open` 必崩，而 `strlen` / `strcmp` / `strtoul` / `sqlite3_libversion_number` 全对）
     ⇒ 缺的是「运行时地址 ⇒ 可缓存 C 函数值」的语言支持，**不采纳**。记下来是免得照同一想法重走。
 
+### Fixed
+
+- **修掉 `app.run()` 与缓存/追踪处在同一个编译单元时的编译失败（`mmap` 符号冲突，此前记录为「未修」）**。
+  根因不是 std.ffi —— 是同一个 libc 符号被两份**不同签名**的 `external_call` 绑住：`trace` / `cache`
+  的 arena 把它写成 `Int64`，`graceful` 的 flag page 写成指针。Mojo 按**符号名 + 签名**归档
+  `external_call`，第二份即不兼容 ⇒ `existing function with conflicting signature` +
+  `failed to legalize operation 'pop.external_call'`。
+  - **为什么拖了这么久**：只有两处同时落进一个编译单元才炸，单独编任一侧都绿；而测试走 `TestClient`、
+    从不调 `app.run()` ⇒ **测试天然罩不住**。`docs/cache.md` 那段示例里的 `app.run(port=8080)` 之前
+    是被注释掉的（旁注写着"真正启动时打开这一行"）—— 那是绕开不是修复，**现已还原**。
+  - **修法**：`mmap` / `munmap` / `msync` 收进新模块 `src/nova/core/mmap.mojo`，全仓只剩一个绑定点，
+    三处调用点（`cache/store.mojo`、`observability/trace/native.mojo`、`graceful.mojo`）改成调它。
+    返回按其本来的语义取**指针**（失败是 `MAP_FAILED` = `(void*)-1`，既不是空指针也不是负数）
+    ⇒ 判失败改用 `map_failed()`，不再靠返回值的正负。
+  - **从此不会再发生**：新增 `scripts/check_external_call_signatures.py`，静态比对每个符号的返回类型、
+    显式参数类型与实参个数（别名归一：`c_int`≡`Int32`、`c_size_t`≡`UInt64`、`c_long`≡`Int64`；
+    `Pointer[...]` 一律归一 —— 降层后都是 `pointer<none>`；各文件自己的 `comptime` 别名也会解析）。
+    挂在 `scripts/zero_warning_gate.sh` 上：**这类缺陷编译通过不代表没事，所以只能静态兜**，靠编译
+    或测试都追不到。已按惯例**故意注坏验证它会红**：把旧的 `Int64` 写法塞回 `cache/store.mojo`
+    ⇒ 门禁退出码 1 且列出冲突的两处签名；还原 ⇒ 恢复绿。当前 **107 个符号各绑一次**。
+  - 顺带纠正一处错误归因：`graceful.mojo` 原先的注释说签名必须对齐「flare 的 io_uring 驱动」——
+    flare 的 `.mojoc` 里**没有** `mmap` 字样，不存在那个对手方，注释已改正。
+  - 文档侧：门禁清单（`docs/release.md`）加一条；`docs/cache.md` 还原后的示例现在同时是**活体哨兵**
+    —— `docs-snippet-smoke` 会编这段，一旦 `app.run` + 缓存的组合再炸，文档门禁先红。
+
 ## [4.1.3] - 2026-09-28 — 上行停住会收到 408；CLI 不再自报一个没人有的版本号
 
 ### Fixed

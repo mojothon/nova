@@ -31,11 +31,12 @@ two homes cost exactly one code path.
 """
 
 from std.collections import Dict, List
-from std.ffi import c_int, external_call
+from std.ffi import c_int, c_size_t, external_call
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 
 from nova.core.clock import wall_clock_ns
+from nova.core.mmap import map_anonymous, map_failed, ptr_at, raw_msync
 
 # ── The home ────────────────────────────────────────────────────────────────
 
@@ -89,24 +90,15 @@ def _cache_arena() raises -> Int:
     happened to have at this address. ``msync`` is what reports an
     unmapped range *without* faulting, unlike a plain load.
     """
-    var r = external_call["mmap", Int64](
-        UInt64(_ARENA_ADDR),
-        UInt64(_ARENA_LEN),
-        c_int(_PROT_RW),
-        c_int(_MAP_FLAGS),
-        c_int(-1),
-        Int64(0),
-    )
-    if r >= 0:
+    var r = map_anonymous(_ARENA_ADDR, _ARENA_LEN, _PROT_RW, _MAP_FLAGS)
+    if not map_failed(r):
         _slot_store(_SLOT_MAGIC, _MAGIC)
         _slot_store(_SLOT_VERIFIED, 1)
         return _ARENA_ADDR
     if _slot_load(_SLOT_MAGIC) == _MAGIC and _slot_load(_SLOT_VERIFIED) == 1:
         return _ARENA_ADDR
     if (
-        external_call["msync", c_int](
-            UInt64(_ARENA_ADDR), UInt64(_ARENA_LEN), c_int(_MS_ASYNC)
-        )
+        raw_msync(ptr_at(_ARENA_ADDR), c_size_t(_ARENA_LEN), c_int(_MS_ASYNC))
         != 0
     ):
         raise Error(

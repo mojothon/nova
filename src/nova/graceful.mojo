@@ -57,6 +57,7 @@ from std.memory.alloc import unsafe_alloc
 
 from flare.net import SocketAddr
 from flare.tcp import TcpListener
+from nova.core.mmap import map_anonymous, map_failed, ptr_at, raw_munmap
 from nova.http import HttpServer, ServerConfig
 
 from nova.http.app_handler import SharedNovaHandler
@@ -192,35 +193,28 @@ def _mmap_flag_page() raises:
     ``MAP_FIXED_NOREPLACE`` makes a conflicting address a clean error
     instead of clobbering an existing mapping.
 
-    Note: the ``external_call`` signature for ``mmap``/``munmap`` must
-    match the one registered by flare's io_uring driver (same symbol
-    name — a different signature fails at link time).
+    Note: ``mmap``/``munmap`` are bound once, in ``nova.core.mmap``, not
+    here. Mojo keys an ``external_call`` by symbol name, so a second
+    declaration of ``mmap`` with a different signature — even in another
+    Nova module — fails to compile once both reach one compilation unit.
     """
-    var addr: Int = _FLAG_PAGE
-    var addr_ptr = _OpaquePtr(unsafe_from_address=addr)
-    var rc = external_call["mmap", Pointer[UInt8, MutUntrackedOrigin]](
-        addr_ptr,
-        c_size_t(_PAGE_BYTES),
-        c_int(_PROT_RW),
-        c_int(_MAP_PRIVATE | _MAP_ANONYMOUS | _MAP_FIXED_NOREPLACE),
-        c_int(-1),
-        c_long(0),
+    var rc = map_anonymous(
+        _FLAG_PAGE,
+        _PAGE_BYTES,
+        _PROT_RW,
+        _MAP_PRIVATE | _MAP_ANONYMOUS | _MAP_FIXED_NOREPLACE,
     )
-    if Int(rc) == -1:
+    if map_failed(rc):
         raise Error(
             "nova.graceful: mmap flag page at 0x600000000000 failed"
         )
-    var p = Pointer[UInt8, MutUntrackedOrigin](
-        unsafe_from_address=addr
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    var p = ptr_at(_FLAG_PAGE).unsafe_bitcast[Atomic[DType.uint8]]()
     p[].store[ordering=Ordering.RELEASE](UInt8(0))
 
 
 def _munmap_flag_page():
     """Release the fixed flag page (process is about to exit anyway)."""
-    var addr: Int = _FLAG_PAGE
-    var addr_ptr = _OpaquePtr(unsafe_from_address=addr)
-    _ = external_call["munmap", c_int](addr_ptr, c_size_t(_PAGE_BYTES))
+    _ = raw_munmap(ptr_at(_FLAG_PAGE), c_size_t(_PAGE_BYTES))
 
 
 def _install_handlers() raises:

@@ -42,6 +42,7 @@ Nova 的发布渠道形态：
 - [x] README 徽章 / 版本段与 `VERSION` 一致（1.0.0；1.0 语义化承诺激活注记已加入版本段）。
 - [x] `docs/release.md` 中本次版本说明草案已归档为正式 release notes（见上 1.0.0 段）。
 - [x] `src/recipe.yaml` source/script 有改动时已真跑 `make build` 一次（0.13.0 教训：source 目录 path 收窄为 `- path: nova` 的提交从未真打包——rattler-build 对目录 path 是内容平铺，work/ 丢 nova/ 包目录，`mojo precompile nova` 发布时才炸；已回退 `- path: .`。目录平铺形状现由 `scripts/zero_warning_gate.sh` 静态校验兜底，但打包脚本其他改动仍须发布前本地真打包验证。1.0.0 有 flare run-dep 窗口改动，已本地 rattler 重建验证 depends 含 flare 0.2；发布打包见 1.0.0 流程段）。
+- [x] external_call 签名一致性：同一 libc 符号不允许被两份不同签名的 `external_call` 绑住（否则两处落进同一编译单元时 `existing function with conflicting signature` + `failed to legalize`，单独编任一单元都看不出来）。由 `scripts/check_external_call_signatures.py` 静态兜底，随零警告门禁跑。
 - [x] 含破坏性变更时：教程已复核（`docs/tutorial.md` + `docs/examples/todo-tutorial/` 随新 API 更新，依赖窗口 `>=1.0.0,<1.1`），`pixi run tutorial-smoke` 通过。（1.0.0 为 MAJOR、含两处计划内破坏性变更收口，本条已勾选，复核记录见 1.0.0 Release Notes「流程」段。）
 
 ## 发布流程
