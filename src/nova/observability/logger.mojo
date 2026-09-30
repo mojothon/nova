@@ -351,9 +351,11 @@ def log_error(msg: String, fields: Optional[PythonObject] = None) raises:
 def fields_of(kv_pairs: PythonObject) raises -> PythonObject:
     """Build a Python dict from a Python list of ``(key, value)`` tuples.
 
-    Useful for passing structured fields without **kwargs::
+    Useful for passing structured fields without **kwargs: *kv_pairs* is a
+    Python list of ``(key, value)`` tuples, built by the caller — there is
+    no reason to compile a snippet to produce one::
 
-        var fs = fields_of(Python.evaluate("lambda: [('status', 200), ('ms', 12)]")())
+        var fs = fields_of(kv_pairs)
     """
     var result = Python.dict()
     var n = Int(external_call["PyList_Size", c_int](kv_pairs))

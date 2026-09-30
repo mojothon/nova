@@ -195,7 +195,7 @@ struct AgentStateCell(Movable):
         try:
             return self.objs[key].copy()
         except:
-            return Python.evaluate("lambda: None")()
+            return PythonObject(None)
 
     def obj_set(mut self, key: String, value: PythonObject):
         self.objs[key] = value

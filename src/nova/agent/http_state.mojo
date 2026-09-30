@@ -174,7 +174,7 @@ def _persist_conn() raises -> PythonObject:
     var cell = agent_cell()
     var db = _get_str(cell, "db_path")
     if db == "":
-        return Python.evaluate("lambda: None")()
+        return PythonObject(None)
     var conn = cell[].obj_get("persist_conn")
     if _is_none(conn):
         var p = AgentPersistence(db)

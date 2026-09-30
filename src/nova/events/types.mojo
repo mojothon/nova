@@ -93,7 +93,7 @@ struct EventBus(Movable):
     var _lock: PythonObject
 
     def __init__(out self) raises:
-        self._handlers_dict = Python.evaluate("lambda: {}")()
+        self._handlers_dict = Python.dict()
         var _threading = Python.import_module("threading")
         self._lock = _threading.Lock()
 

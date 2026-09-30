@@ -138,7 +138,7 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         self.orm_logs = Python.list()
         self.mid_history = Python.list()
         self.route_names = Python.dict()
-        self.orm_engine = Python.evaluate("lambda: None")()
+        self.orm_engine = PythonObject(None)
         self.var_max_logs = 1000
 
     # ── Route registration ──────────────────────────────────────────
@@ -220,7 +220,7 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         Note: detaches from the DevTools side; the Engine's profiler
         keeps recording until ``engine.disable_profiling()`` is called.
         """
-        self.orm_engine = Python.evaluate("lambda: None")()
+        self.orm_engine = PythonObject(None)
 
     def log_orm_query(
         mut self,

@@ -146,7 +146,7 @@ def agent_init(
     if on_pause:
         _set(cell, "on_pause", on_pause.value().copy())
     else:
-        _set(cell, "on_pause", Python.evaluate("lambda: None")())
+        _set(cell, "on_pause", PythonObject(None))
     var urls = Python.list()
     for i in range(len(agent.clients)):
         urls.append(PythonObject(agent.clients[i].base_url))
