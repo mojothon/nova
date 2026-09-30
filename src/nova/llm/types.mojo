@@ -9,6 +9,7 @@ avoid synthetic ``__init__`` conflicts in Mojo 1.0b2.
 """
 
 from std.collections import List, Dict, Optional
+from std.ffi import external_call
 from std.python import Python, PythonObject
 from json.prelude import loads, dumps, Value
 from json.value import Value as JsonValue
@@ -471,6 +472,22 @@ struct ChatResponse(Movable, Copyable):
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def _py_dict_contains(d: PythonObject, key: String) raises -> Bool:
+    """``key in d`` in one C call.
+
+    Args:
+        d: A Python dict.
+        key: The key to look for.
+
+    Returns:
+        True when *key* is present. ``PyDict_Contains`` signals error with
+        ``-1``; only a str key is passed here and those always hash, so the
+        error case cannot occur and is folded into True rather than silently
+        treated as "absent".
+    """
+    return external_call["PyDict_Contains", Int32](d, PythonObject(key)) != 0
+
+
 struct StreamChunk(Movable, Copyable):
     """A single chunk from a streaming chat completion.
 
@@ -532,18 +549,18 @@ struct StreamChunk(Movable, Copyable):
         if Int(py=builtins.isinstance(delta, builtins.dict)) == 0:
             return Optional[Self]()
 
-        # ``Ellipsis`` stands in for "no such key". It can never be a real
-        # ``delta["content"]`` value (those are str or null), so a plain
-        # ``==`` recovers both facts we need from the one ``get``: whether to
-        # read the value at all, and whether an empty-content frame carries
-        # real data (``content: ""``) or marks the end of the stream.
-        var missing = builtins.Ellipsis
-        var content_obj = delta.get("content", missing)
+        # The three-way answer this has to give, unchanged from the sentinel
+        # it used to use: key absent ⇒ skip the frame; key present but not a
+        # str (``content: null`` is real traffic) ⇒ carry an empty string;
+        # key present and a str ⇒ carry its value. Note that an empty-content
+        # frame carries real data and must survive — see
+        # ``test_stream_chunk_parse_null_content``.
         var content: String = ""
-        if Int(py=builtins.isinstance(content_obj, builtins.str)) == 1:
-            content = String(content_obj)
-
-        if content == "" and content_obj == missing:
+        if _py_dict_contains(delta, "content"):
+            var content_obj = delta[PythonObject("content")]
+            if Int(py=builtins.isinstance(content_obj, builtins.str)) == 1:
+                content = String(content_obj)
+        else:
             # No content delta — skip
             return Optional[Self]()
 

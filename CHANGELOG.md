@@ -404,6 +404,27 @@
     `sqlite3_open` 必崩，而 `strlen` / `strcmp` / `strtoul` / `sqlite3_libversion_number` 全对）
     ⇒ 缺的是「运行时地址 ⇒ 可缓存 C 函数值」的语言支持，**不采纳**。记下来是免得照同一想法重走。
 
+- **`StreamChunk.from_openai_chunk` 判键存在改走 C 层 `PyDict_Contains`**：每帧一次
+  `delta.get(key, 哨兵) == 哨兵` 换成一次 C 调用 ⇒ 整帧快 **10%~38%**（见下方数字）。
+  - **这条 optimization 当初是被挡着的**：2026-09-29 那轮因为「`std.ffi` 与 trace/cache 的 mmap
+    有未修冲突」而退用 Ellipsis 哨兵，并留下推论「非必需模块别引 `std.ffi`」。冲突已于 `9f98117`
+    修掉（mmap 家族收成单一绑定点），本轮用**探针实证**那个组合（nova 全闭包 + `std.ffi`）现在
+    能编译也能跑 ⇒ 那条推论的前提不成立，`llm/types.mojo` 至此引入 `std.ffi`。
+  - ⚠️ **不要信这里的倍数有多大 —— 要看是单步还是整帧**。单步微基准（只测「判存在+取值」）是
+    **2.85× / 7.2×**（键存在 / 不存在），看着很大；落到整帧只剩 10%~38%，因为每帧还有
+    `Python.import_module("builtins")`、`isinstance`、`String()` 三笔账不被这一步覆盖。整帧实测：
+    `content: ""` 空串真帧 **4.065 → 3.649 µs**（-10.2%）、`content: "Hi"` **4.787 → 3.643 µs**
+    （-23.9%）、role-only 键不存在 **3.902 → 2.412 µs**（-38.2%，skip 分支省掉整段取值为何最快）。
+  - **三分支语义逐条保留**（这是最容易改坏的地方）：键不存在 ⇒ skip；键存在但值非 str
+    （真实流量里有 `content: null`）⇒ 产出 `content == ""` 的帧、**不** skip；存在且是 str ⇒ 取值。
+    `tests/test_llm_provider.mojo::test_stream_chunk_parse_null_content` 正钉着中段。
+    已做**变异验证**：故意把「非 str 也 skip」写进去 ⇒ 该段立刻由绿转红（1 failed）；还原 ⇒ 转绿。
+  - ⚠️ **代价要说清楚**：这是全库第 5 份 `PyDict_Contains` 拷贝（graphql 2 份 / a2a / mcp / 本轮 llm），
+    它们的返回已经漂移过一回（graphql 用 `> 0` 转 Bool，其余原样给 Int32 由调用点 `== 0`）。
+    签名仍一致 ⇒ 编译不冲突、新的一致性静态检查也判合法，**但那是"能共存"不是"该共存"**。
+    收敛需要一个放得下的位置：`nova.core` 的约定是 "no Python interop"（放不得），故本轮**没有**
+    顺手扩范围去做收敛 —— 留给下一次单独一趟。
+
 ### Fixed
 
 - **修掉 `app.run()` 与缓存/追踪处在同一个编译单元时的编译失败（`mmap` 符号冲突，此前记录为「未修」）**。
