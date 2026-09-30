@@ -183,6 +183,17 @@
   - 门禁变异：在 `tasks/history.mojo`（上限 0）注入一处 ⇒ **FAIL 并指明文件与数字**，恢复后 PASS。
   - 棘轮 **297 → 268**；受影响文件的上限按门禁自己的口径重算收紧（`tasks/history` 20→16、
     `tasks/broker` 4→1、`orm/sqlite_ffi` 20→16 等）。
+- ⚠️ **钉住一条已知缺口：出站 HTTP 的池化 transport 目前并不复用连接**（文档承诺没做到 ⇒ PATCH）。
+  - `request_pooled` 那条断言原本是「第二次调用复用第一次开的连接」，它**从未成立**：直接用 flare 0.3.1 的
+    `with_pool()` 裸测（nova 不在调用链里），每次 `send` 都开一条新连接 —— 显式 `Connection: keep-alive`、
+    读完响应 body、给 `with_pool()` 传池大小，三种都试过，都不复用。mock 服务端无责：Python 客户端对它
+    能复用（1 / 2 / 3）。
+  - ⇒ 这条断言**故意反过来**：钉住当前实测到的 `1`，而不是期望的 `>= 2`。上游一旦开始复用，它会**先红**，
+    届时把断言翻回 `>= 2` 并同步 `PooledTransport` 的 docstring（写在断言消息里了）。
+  - `PooledTransport` 的 docstring 不再声称「keep-alive 池省掉握手」：它今天买到的是 transport 这条缝
+    （同一个 client、同一组 client 级设置），**不是**省下来的握手。MCP 的 `use_pool=True` 同理。
+  - 变异验证：把哨兵值改成 99 ⇒ 红，消息写明期望值与翻转方式。全量由此回到 **131 passed / 0 failed**
+    （此前本机是 130/1）。
 - **5.0.0 的破坏面在 README 提前预告**：`### Breaking Changes` 块此前只存在于 CHANGELOG 与迁移指南 ——
   而 README 是升级者看仓库的第一入口，那里一个字都没有。已在「版本与兼容性承诺」章节补上：明确**下一个版本
   是 5.0.0（未发布），不是 4.2.0**，逐条列出删 `ResponseCache.get()`（改用 `lookup()`；⚠️ 它是 `mut` 方法，
