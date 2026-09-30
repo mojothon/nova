@@ -56,11 +56,16 @@ def _gql_error(message: String) raises -> Value:
 
 def _gql_http_cfg() raises -> PythonObject:
     """The mounted subscription tuning dict (poll/max durations in ms)."""
+    var builtins = Python.import_module("builtins")
     var sys_mod = Python.import_module("sys")
-    var _has = Python.evaluate("lambda m: hasattr(m, '_nova_graphql_http')")
-    if Int(py=Python.int(_has(sys_mod))) == 0:
-        return Python.evaluate("lambda: dict(poll_ms=1000, max_ms=0)")()
-    return sys_mod._nova_graphql_http
+    var key = PythonObject("_nova_graphql_http")
+    # Every GraphQL-over-HTTP request reads this, so neither branch compiles.
+    if Int(py=Python.int(builtins.hasattr(sys_mod, key))) == 0:
+        var cfg = Python.dict()
+        cfg["poll_ms"] = PythonObject(1000)
+        cfg["max_ms"] = PythonObject(0)
+        return cfg
+    return builtins.getattr(sys_mod, key)
 
 
 def _subscription_runtime() raises -> PythonObject:
