@@ -80,7 +80,7 @@ struct TaskBroker(Movable):
         :meth:`is_reliable`.
         """
         self._client = RedisClient()
-        self._json = Python.evaluate("lambda: None")()
+        self._json = PythonObject(None)
         self._reliable = reliable
 
     def __init__(out self, *, deinit move: Self):
@@ -168,7 +168,7 @@ struct TaskBroker(Movable):
         created_at: String,
         last_error: String,
     ) raises -> PythonObject:
-        var env = Python.evaluate("lambda: dict()")()
+        var env = Python.dict()
         env["id"] = PythonObject(msg_id)
         env["queue"] = PythonObject(queue)
         env["payload"] = payload
@@ -176,7 +176,7 @@ struct TaskBroker(Movable):
         env["max_attempts"] = PythonObject(max_attempts)
         env["created_at"] = PythonObject(created_at)
         if last_error == "":
-            env["last_error"] = Python.evaluate("lambda: None")()
+            env["last_error"] = PythonObject(None)
         else:
             env["last_error"] = PythonObject(last_error)
         return env

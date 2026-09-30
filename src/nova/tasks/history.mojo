@@ -126,7 +126,7 @@ struct TaskHistory(Movable):
 
     def __init__(out self) raises:
         self._client = RedisClient()
-        self._json = Python.evaluate("lambda: None")()
+        self._json = PythonObject(None)
 
     def __init__(out self, *, deinit move: Self):
         self._client = move._client^
@@ -183,7 +183,7 @@ struct TaskHistory(Movable):
         error: String,
         worker: String,
     ) raises -> PythonObject:
-        var rec = Python.evaluate("lambda: dict()")()
+        var rec = Python.dict()
         rec["id"] = PythonObject(task_id)
         rec["queue"] = PythonObject(queue)
         rec["payload"] = PythonObject(payload)

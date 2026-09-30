@@ -78,7 +78,7 @@ struct TaskScheduler(Movable):
         """
         # Inject the Python scheduling helpers into a fresh namespace.
         # (Sources are local strings: Mojo has no module-level globals.)
-        var ns = Python.evaluate("lambda: dict()")()
+        var ns = Python.dict()
         var _exec = Python.evaluate("lambda c, n: exec(c, n)")
 
         var cron_field_src = """def _nova_cron_field(f, lo, hi):
@@ -155,12 +155,12 @@ struct TaskScheduler(Movable):
 
         var _threading = Python.import_module("threading")
         var _cf = Python.import_module("concurrent.futures")
-        self._jobs = Python.evaluate("lambda: {}")()
+        self._jobs = Python.dict()
         self._lock = _threading.Lock()
         self._running = _threading.Event()
         self._next_id = 0
         self._executor = _cf.ThreadPoolExecutor(max_workers=max_workers)
-        self._thread = Python.evaluate("lambda: None")()
+        self._thread = PythonObject(None)
         self._tick = Float64(tick_ms) / 1000.0
 
     # ── Registration ──────────────────────────────────────────────────
@@ -173,11 +173,11 @@ struct TaskScheduler(Movable):
         """
         var now = Float64(wall_clock_ms()) / 1000.0
 
-        var job = Python.evaluate("lambda: {}")()
+        var job = Python.dict()
         _py_setitem(job, PythonObject("fn"), job_fn)
         var interval_s = PythonObject(Float64(interval_ms) / 1000.0)
         _py_setitem(job, PythonObject("interval"), interval_s)
-        _py_setitem(job, PythonObject("cron"), Python.evaluate("lambda: None")())
+        _py_setitem(job, PythonObject("cron"), PythonObject(None))
         var next_t = PythonObject(now + Float64(interval_ms) / 1000.0)
         _py_setitem(job, PythonObject("next"), next_t)
 
@@ -197,9 +197,9 @@ struct TaskScheduler(Movable):
             "lambda f, e, n: f(e, n)"
         )(self._next_cron_fn, PythonObject(expr), PythonObject(now))
 
-        var job = Python.evaluate("lambda: {}")()
+        var job = Python.dict()
         _py_setitem(job, PythonObject("fn"), job_fn)
-        _py_setitem(job, PythonObject("interval"), Python.evaluate("lambda: None")())
+        _py_setitem(job, PythonObject("interval"), PythonObject(None))
         _py_setitem(job, PythonObject("cron"), PythonObject(expr))
         _py_setitem(job, PythonObject("next"), next_t)
 
@@ -246,7 +246,7 @@ struct TaskScheduler(Movable):
         if is_none == 0:
             var _join = Python.evaluate("lambda t: t.join(2.0)")
             _ = _join(self._thread)
-            self._thread = Python.evaluate("lambda: None")()
+            self._thread = PythonObject(None)
 
     def is_running(self) raises -> Bool:
         """True while the scheduler thread is active."""
