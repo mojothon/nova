@@ -135,7 +135,7 @@ src/nova/middlewares/problem.mojo 0
 src/nova/middlewares/ratelimit.mojo 0
 src/nova/middlewares/recovery.mojo 0
 src/nova/middlewares/requestid.mojo 0
-src/nova/observability/health.mojo 10
+src/nova/observability/health.mojo 7
 src/nova/observability/__init__.mojo 0
 src/nova/observability/logger.mojo 0
 src/nova/observability/metrics.mojo 0
@@ -167,6 +167,7 @@ src/nova/orm/relationships.mojo 4
 src/nova/orm/session.mojo 0
 src/nova/orm/sqlite_ffi.mojo 16
 src/nova/orm/sqlite.mojo 0
+src/nova/py_capi.mojo 0
 src/nova/routing/group.mojo 0
 src/nova/routing/__init__.mojo 0
 src/nova/routing/raw.mojo 0

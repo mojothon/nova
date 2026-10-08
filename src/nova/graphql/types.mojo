@@ -38,6 +38,7 @@ from std.ffi import external_call
 from std.python import Python, PythonObject
 from json.prelude import Value, dumps, loads
 
+from nova.py_capi import py_dict_contains
 from nova.graphql.parser import (
     _parse_document,
     _tokenize,
@@ -74,16 +75,6 @@ def _py_is_dict(obj: PythonObject) raises -> Bool:
 def _py_keys(obj: PythonObject) raises -> PythonObject:
     """The keys of a Python dict, as a Python list."""
     return Python.import_module("builtins").list(obj.keys())
-
-
-def _py_contains(obj: PythonObject, key: String) raises -> Bool:
-    """True when dict *obj* has key *key*."""
-    return external_call["PyDict_Contains", Int32](obj, PythonObject(key)) > 0
-
-
-def _py_contains_key(obj: PythonObject, key: PythonObject) raises -> Bool:
-    """True when dict *obj* has an arbitrary (non-String) key."""
-    return external_call["PyDict_Contains", Int32](obj, key) > 0
 
 
 def _py_get(obj: PythonObject, key: String, default: PythonObject) raises -> PythonObject:
@@ -260,7 +251,7 @@ def _resolve_variables(
             _ = out.append(_resolve_variables(obj[i], variables))
         return out
     if _py_is_dict(obj):
-        if _py_contains(obj, "__nova_var__"):
+        if py_dict_contains(obj, "__nova_var__"):
             return _py_get(
                 variables, String(obj["__nova_var__"]), _py_none()
             )
@@ -305,7 +296,7 @@ def _directives_allow(
     Handlers that raise keep the node (directive errors do not abort a
     query).
     """
-    if not _py_is_dict(node) or not _py_contains(node, "directives"):
+    if not _py_is_dict(node) or not py_dict_contains(node, "directives"):
         return True
     var dirs = node["directives"]
     for i in range(len(dirs)):
@@ -317,7 +308,7 @@ def _directives_allow(
         elif dname == "include":
             if not _py_truthy(_py_get(d["args"], "if", _py_none())):
                 return False
-        elif _py_contains(custom, dname):
+        elif py_dict_contains(custom, dname):
             var entry = custom[dname]
             var handler = entry["handler"]
             try:
@@ -340,7 +331,7 @@ def _filter_directives(
         var node = selections[i]
         if not _directives_allow(node, context, custom):
             continue
-        if _py_is_dict(node) and _py_contains(node, "selections"):
+        if _py_is_dict(node) and py_dict_contains(node, "selections"):
             _ = node.__setitem__(
                 "selections",
                 value=_filter_directives(
@@ -840,7 +831,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         #    short-circuit execution with a null data, per the spec.
         # 3. apply @skip / @include / registered custom directives
         var variables = Python.dict()
-        if _py_contains(context, "variables"):
+        if py_dict_contains(context, "variables"):
             variables = context["variables"]
         var root_type_name = "Query"
         if op_type == "mutation":
@@ -986,7 +977,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             _ = other.__setitem__("type", value=op["type"])
             return other
         var variables = Python.dict()
-        if _py_contains(context, "variables"):
+        if py_dict_contains(context, "variables"):
             variables = context["variables"]
         var fields_map = self._subscription_fields
         var selections = _resolve_variables(op["selections"], variables)
@@ -1068,7 +1059,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
 
     def _type_exists(mut self, tname: String) raises -> Bool:
         """True when *tname* is registered in the schema (any kind)."""
-        return _py_contains(self.types, tname)
+        return py_dict_contains(self.types, tname)
 
 
     def _ctx_type_declares(mut self, ctx_type: String) raises -> Bool:
@@ -1119,7 +1110,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         The built-in ``@skip`` / ``@include`` are always allowed.
         *loc* is ``FIELD``, ``FRAGMENT_SPREAD`` or ``INLINE_FRAGMENT``.
         """
-        if not _py_contains(node, "directives"):
+        if not py_dict_contains(node, "directives"):
             return
         var dirs = node["directives"]
         for i in range(len(dirs)):
@@ -1152,8 +1143,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var out = Python.list()
         for i in range(len(items)):
             var item = items[i]
-            if _py_is_dict(item) and _py_contains(item, "directives") \
-                and _py_contains(node, "directives"):
+            if _py_is_dict(item) and py_dict_contains(item, "directives") \
+                and py_dict_contains(node, "directives"):
                 # The spread's directives come first, then the item's own:
                 # ``list(a) + list(b)`` without the two Python calls.
                 var outer = node["directives"]
@@ -1203,7 +1194,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             if not _py_is_dict(node):
                 _ = out.append(node)
                 continue
-            if _py_contains(node, "spread"):
+            if py_dict_contains(node, "spread"):
                 var spread_name = String(node["spread"])
                 self._validate_directives_node(
                     node, "FRAGMENT_SPREAD", errors
@@ -1241,7 +1232,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 for j in range(len(merged)):
                     _ = out.append(merged[j])
                 continue
-            if _py_contains(node, "inline_on"):
+            if py_dict_contains(node, "inline_on"):
                 self._validate_directives_node(
                     node, "INLINE_FRAGMENT", errors
                 )
@@ -1280,7 +1271,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     continue
                 fdef = fd
             self._validate_directives_node(node, "FIELD", errors)
-            if _py_contains(node, "selections") and len(node["selections"]) > 0:
+            if py_dict_contains(node, "selections") and len(node["selections"]) > 0:
                 var child_ctx = ""
                 if fdef is not None and not _py_is_none(fdef):
                     child_ctx = self._base_type_name(String(fdef["type"]))

@@ -53,9 +53,10 @@ from nova.mcp.resources import (
 )
 
 from nova.mcp.types import (
-    _mcp_store, _py_contains,
+    _mcp_store,
     mcp_set_lookup, mcp_get_lookup, mcp_lookup_resolve,
 )
+from nova.py_capi import py_dict_contains
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -795,7 +796,7 @@ def test_mcp_lookup_resolve_prefix() raises:
     """
     var store = _mcp_store()
     var prev = Python.dict()
-    if _py_contains(store, "lookup") != 0:
+    if py_dict_contains(store, "lookup"):
         prev = store[PythonObject("lookup")]
 
     var mapping = Python.dict()

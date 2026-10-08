@@ -16,6 +16,7 @@ from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
 
 from nova.core.datetime import now_local_isoformat_naive
+from nova.py_capi import py_dict_contains
 from nova.core.rand import random_hex
 from nova.app import Nova
 from json.prelude import Value, dumps, loads
@@ -86,11 +87,6 @@ def _py_is_none(o: PythonObject) raises -> Int32:
 def _py_len(o: PythonObject) raises -> Int:
     """``len(o)`` straight through the C sequence protocol."""
     return Int(external_call["PyObject_Size", Int](o))
-
-
-def _py_contains(d: PythonObject, key: String) raises -> Int32:
-    """``key in d`` — one C call.  Missing keys set no exception."""
-    return external_call["PyDict_Contains", Int32](d, PythonObject(key))
 
 
 def _py_tuple(items: PythonObject) raises -> PythonObject:
@@ -514,7 +510,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         _ = self.card.skills.append(skill.to_py())
         # Keep the handler alongside the card dict (to_py() drops it) so
         # execute_skill can dispatch it.
-        if _py_contains(self._store, "skill_handlers") == 0:
+        if not py_dict_contains(self._store, "skill_handlers"):
             self._store[PythonObject("skill_handlers")] = Python.dict()
         var handlers = self._store[PythonObject("skill_handlers")]
         handlers[PythonObject(skill_id)] = handler
@@ -633,7 +629,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         choose, writing it with no history entry, the way an in-place
         write behaved.
         """
-        if _py_contains(task_py, "status") == 0:
+        if not py_dict_contains(task_py, "status"):
             return
         var written = String(task_py["status"])
         if written == self.get_task_status(task_id):
@@ -670,7 +666,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         # Agent-backed skill (Agent-as-A2A-tool)?  Run the wrapped agent
         # in-process from its config snapshot (see nova.agent.tool).
         var agent_conf: PythonObject = PythonObject(None)
-        if _py_contains(self._store, "agent_skills") != 0:
+        if py_dict_contains(self._store, "agent_skills"):
             agent_conf = self._store[PythonObject("agent_skills")].get(
                 PythonObject(skill_id)
             )
@@ -686,7 +682,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
 
         # Regular skill — handler lives in the store (to_py() drops it)
         var handler: PythonObject = PythonObject(None)
-        if _py_contains(self._store, "skill_handlers") != 0:
+        if py_dict_contains(self._store, "skill_handlers"):
             handler = self._store[PythonObject("skill_handlers")].get(
                 PythonObject(skill_id)
             )

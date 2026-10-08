@@ -13,6 +13,8 @@ from std.collections import List, Dict, Optional
 from std.ffi import external_call
 from std.memory import Pointer, stack_allocation
 from std.python import Python, PythonObject
+
+from nova.py_capi import py_dict_contains
 from json.value import Value
 from json.prelude import loads, dumps
 
@@ -568,11 +570,6 @@ def _py_setattr(o: PythonObject, name: String, value: PythonObject) raises -> In
     )
 
 
-def _py_contains(d: PythonObject, key: String) raises -> Int32:
-    """``key in d`` — one C call.  Missing keys set no exception."""
-    return external_call["PyDict_Contains", Int32](d, PythonObject(key))
-
-
 def _dict_next(
     d: PythonObject,
     pos: Pointer[UInt8, MutUntrackedOrigin],
@@ -642,14 +639,14 @@ def mcp_set_server_info(name: String, version: String, has_tools: Bool,
 
 def mcp_get_server_info() raises -> PythonObject:
     var store = _mcp_store()
-    if _py_contains(store, "server_info") == 0:
+    if not py_dict_contains(store, "server_info"):
         return Python.dict()
     return store[PythonObject("server_info")]
 
 
 def mcp_set_handler(name: String, handler: PythonObject) raises:
     var store = _mcp_store()
-    if _py_contains(store, "handlers") == 0:
+    if not py_dict_contains(store, "handlers"):
         store[PythonObject("handlers")] = Python.dict()
     var handlers = store[PythonObject("handlers")]
     handlers[PythonObject(name)] = handler
@@ -682,7 +679,7 @@ def mcp_set_agent_tool(name: String, conf: PythonObject) raises:
     ``nova.agent.http``).
     """
     var store = _mcp_store()
-    if _py_contains(store, "agent_tools") == 0:
+    if not py_dict_contains(store, "agent_tools"):
         store[PythonObject("agent_tools")] = Python.dict()
     var tools = store[PythonObject("agent_tools")]
     tools[PythonObject(name)] = conf
@@ -748,7 +745,7 @@ def mcp_lookup_resolve(uri: String) raises -> String:
     """
     var store = _mcp_store()
     var mapping = store.get(PythonObject("lookup"), Python.dict())
-    if _py_contains(mapping, uri) != 0:
+    if py_dict_contains(mapping, uri):
         return String(mapping[PythonObject(uri)])
     var best = _lookup_best_key(mapping, uri)
     if not best:

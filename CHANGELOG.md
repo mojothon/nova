@@ -474,6 +474,22 @@
     省掉类型对象而去查"哪些 C 函数自带类型检查"，才测出 `PyDict_Contains` 不带。**换 C
     实现时，先问它做不做类型检查**，别默认它与 Python 层等价。
 
+- **5 份 `PyDict_Contains` 拷贝收敛成 1 份（新模块 `nova/py_capi.mojo`）** —— 上一趟那条崩溃
+  （见下方 Fixed）的同类风险从此**结构上**不可能再犯，而不是靠 5 处调用点各自记得加守卫。
+  - **安放位置这次找到了**：`nova.core` 的 "no Python interop" 是为了**避免 import cycle**
+    （原文："so that anything can depend on it without an import cycle"），不是"core 不许碰
+    Python"。新模块只依赖 `std.ffi` / `std.python`、不依赖任何 nova 模块 ⇒ 同样无环，符合
+    CONTRIBUTING 的单向分层。它不导出公开符号，所以不必登记进 `nova/__init__.mojo`。
+  - **先查了这 4 份是不是活的崩溃 —— 都不是**：graphql 的 3 个调用点都落在 `_py_is_dict`
+    守卫之后；a2a 的 `task_py` 是 nova 自己 `to_py()` 渲染出的 dict（**不是** handler 的返回值）；
+    mcp 的 `mapping` 有 `Python.dict()` 兜底。**所以这一条是技术债而非缺陷** —— 但 llm 那份当初
+    同样是"看起来安全"，漏一个守卫就把进程带走了。
+  - 顺带删掉 graphql 的 `_py_contains_key`（**死代码**，只有定义行、无调用点）；`test_mcp.mojo`
+    原先直接 import 了这个私有 helper，一并切到共享的。
+  - 代价：整帧 0.837 → ~0.85 µs（**+1.5%，噪声量级**），换来一整类崩溃不再可能。
+  - 棘轮基线同步：新增 `py_capi.mojo` 一行；顺带修正 `observability/health.mojo` 的过时上限
+    **10 → 7** —— 那 3 处在文档字符串里，而门禁脚本早已改成忽略注释与 docstring，基线没跟上。
+
 ### Fixed
 
 - **修掉 `_py_dict_contains` 对非 dict 的段错误（上一趟我自己引入的）**。

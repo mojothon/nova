@@ -14,6 +14,8 @@ from std.python import Python, PythonObject
 from json.prelude import loads, dumps, Value
 from json.value import Value as JsonValue
 
+from nova.py_capi import py_dict_contains
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Anthropic helpers
@@ -472,37 +474,6 @@ struct ChatResponse(Movable, Copyable):
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _py_dict_contains(d: PythonObject, key: String) raises -> Bool:
-    """``key in d`` in one C call — safe to hand a non-dict.
-
-    ⚠️ **``PyDict_Contains`` does not type-check.** Given anything that is
-    not a dict it reads those bytes *as* a dict and **segfaults** (CPython
-    3.14, measured: ``_Py_dict_lookup`` → ``dictkeys_get_index``) instead of
-    returning the ``-1`` its name suggests. An earlier version of this
-    helper assumed ``-1`` and passed a non-dict straight in — that turned a
-    malformed frame into a dead process, where the Python-level ``get`` it
-    replaced would merely have raised a catchable ``AttributeError``.
-
-    So dict-ness is established first with ``PyDict_Size``, which *does*
-    check and reports a wrong type as ``-1``. That costs 1.5 ns and removes
-    the need for the ``builtins.dict`` type object entirely (an
-    ``import_module`` at 397 ns plus an attribute lookup at 101 ns).
-
-    Args:
-        d: Candidate Python dict.
-        key: The key to look for.
-
-    Returns:
-        True when *d* is a dict and *key* is present in it. A non-dict
-        answers False — "no such key" — which sends the frame down exactly
-        the skip path an ``isinstance`` guard used to.
-    """
-    if external_call["PyDict_Size", Int64](d) < 0:
-        _ = external_call["PyErr_Clear", NoneType]()
-        return False
-    return external_call["PyDict_Contains", Int32](d, PythonObject(key)) != 0
-
-
 def _py_is_str(obj: PythonObject) raises -> Bool:
     """True when *obj* is a ``str`` (subclasses included).
 
@@ -591,7 +562,7 @@ struct StreamChunk(Movable, Copyable):
         # its own work and reports a wrong type as ``-1``, so the type
         # objects, and the import that fetched them, are gone entirely.
         # See the helper docstrings.
-        if not _py_dict_contains(chunk, "choices"):
+        if not py_dict_contains(chunk, "choices"):
             return Optional[Self]()
         var choices = chunk[PythonObject("choices")]
 
@@ -601,11 +572,11 @@ struct StreamChunk(Movable, Copyable):
             return Optional[Self]()
 
         var choice = choices[PythonObject(0)]
-        if not _py_dict_contains(choice, "delta"):
+        if not py_dict_contains(choice, "delta"):
             return Optional[Self]()
         var delta = choice[PythonObject("delta")]
         # A non-dict ``delta`` used to be caught by an ``isinstance`` guard
-        # here; ``_py_dict_contains`` now rejects it the same way — and,
+        # here; ``py_dict_contains`` now rejects it the same way — and,
         # unlike the first cut of that helper, without segfaulting.
 
         # The three-way answer this has to give, unchanged from the sentinel
@@ -615,7 +586,7 @@ struct StreamChunk(Movable, Copyable):
         # frame carries real data and must survive — see
         # ``test_stream_chunk_parse_null_content``.
         var content: String = ""
-        if _py_dict_contains(delta, "content"):
+        if py_dict_contains(delta, "content"):
             var content_obj = delta[PythonObject("content")]
             if _py_is_str(content_obj):
                 content = String(content_obj)
@@ -627,7 +598,7 @@ struct StreamChunk(Movable, Copyable):
         # ``get``'s default produced. A *present* one, ``None`` included,
         # still goes through ``String()`` as before.
         var finish_reason = ""
-        if _py_dict_contains(choice, "finish_reason"):
+        if py_dict_contains(choice, "finish_reason"):
             finish_reason = String(choice[PythonObject("finish_reason")])
 
         return Optional[Self](Self(
