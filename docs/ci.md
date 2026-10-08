@@ -3,21 +3,33 @@
 这一页回答一个具体问题：**nova 的门禁究竟在哪里被执行过？** 答案曾长期是「只在 maintainer 本机」，
 而这件事本身一度没有第二个人能发现 —— 因为 CI 的红灯在本地是看不见的。
 
-## 一、现状：CI 会触发，但 job 起不来
+## 一、现状：hosted runner 仍起不来，已改走自托管
 
 `.github/workflows/ci.yml` 有 8 个 job（编译门禁、文档严格构建、core / protocol / agent 三组测试、
-教程 smoke、性能回归、夜间下游验证），`docs-pages.yml` 还有 1 个。它们**每次 push 都会被触发**，
-但截至 2026-09-29，每一次都是 `0s` / `not started`，四到六秒内结束。
+教程 smoke、性能回归、夜间下游验证），`docs-pages.yml` 还有 1 个。它们**每次 push 都会被触发**。
 
-失败原因不在配置里。GitHub 给出的 annotation 是：
+**2026-09-29 及之前：每一次都起不来。** 全部是 `0s` / `not started`，四到六秒内结束。
+失败原因不在配置里，GitHub 给出的 annotation 是：
 
 > The job was not started because recent account payments have failed or your spending limit needs to be increased.
 
-即**账号侧的账单/支出限额问题**，GitHub 因此拒绝启动 hosted runner。这意味着：
+即**账号侧的账单/支出限额问题**，GitHub 因此拒绝启动 hosted runner。那段时间意味着：
 
 - 仓库里的门禁写得再严，**没有一处被执行过**；
 - 「项目是否健康」这件事的真相只有一个副本 —— maintainer 的本机；
 - 而这类沉默失败很难被发现：push 不会变红，`gh run list` 才会显示 `failure`。
+
+**2026-10-09 起：job 已经被真正执行。** 装了自托管 runner（`nova-ci-1`，见第三节）后，问题从
+「起不来」变成了「起来了但在跑」。账单问题**本身仍未解决** —— hosted runner 依旧被拒，只是自托管
+不消耗 Actions 计费分钟，绕得过去。
+
+但**至今没有任何一次完整跑绿**。首次真实运行（run 37816868292）里，Compile gate 与 Downstream
+package verify 在 `Set up job` 阶段失败（runner 诊断日志 `SocketException (125): Operation canceled`），
+Docs build 卡在下载超过 20 分钟未结束。瓶颈是**这台机器的出网带宽**（GitHub release 单连接实测仅
+26 KB/s），不是 `ci.yml` 的配置。
+
+⇒ **自托管 runner 解决的是「job 能不能起来」，不解决「job 会不会过」。** 账单修好后删掉
+`CI_RUNNER` 变量即可回到 hosted runner，那才是真正的第二个执行点。
 
 ## 二、三条路（按推荐顺序）
 
@@ -36,15 +48,24 @@
 
 ## 三、装一台自托管 runner
 
-在一台**你自己控制**的 Linux x64 机器上执行（下面命令里的 `v2.337.0` 可以换成最新版，第二条命令会取到它）：
+在一台**你自己控制**的 Linux x64 机器上执行（下面命令里的版本号可以换成最新版，第二条命令会取到它）。
+
+⚠️ **先确认目录里没有别人的 runner。** `~/actions-runner` 在这台机器上**已被另一个项目占用**
+（`nostos` 的 `nostos-dev`，GitHub 上在册 offline）。照旧命令装会**覆盖掉它**，而 `config.sh` 不拦你。
+nova 因此用独立目录 `~/actions-runner-nova`：**一个仓库一个目录，别共用。**
+（判断方法：目标目录里若有 `.runner`，看一眼里面的 `gitHubUrl` 指向哪个仓库。）
+
+⚠️ **单连接下载极慢。** GitHub release 实测只有 **~26 KB/s**（217 MB 要两个多小时）。改用 **16 路
+`curl --range` 分段并行**可到 ~500 KB/s（约 7 分钟），快约 20 倍：按字节区间切成 16 段并发下载，
+文件名零填充（`p00`…`p15`）后 `cat p*` 顺序合并，合完先 `tar tzf` 校验再解包。
 
 ```bash
 # 1) 取最新 runner 版本号(只读命令,可安全执行)
 RUNNER_VER=$(gh api repos/actions/runner/releases/latest --jq .tag_name)
 RUNNER_VER=${RUNNER_VER#v}
 
-# 2) 下载并解包
-mkdir -p ~/actions-runner && cd ~/actions-runner
+# 2) 下载并解包 —— 目录用本项目专属的(别用 ~/actions-runner,见上方警告)
+mkdir -p ~/actions-runner-nova && cd ~/actions-runner-nova
 curl -o runner.tar.gz -L \
   "https://github.com/actions/runner/releases/download/v${RUNNER_VER}/actions-runner-linux-x64-${RUNNER_VER}.tar.gz"
 tar xzf runner.tar.gz
@@ -58,6 +79,21 @@ TOKEN=$(gh api -X POST repos/mojothon/nova/actions/runners/registration-token --
 
 # 5) 装成服务,开机自启
 sudo ./svc.sh install && sudo ./svc.sh start
+```
+
+装服务需要 `sudo`。**若 `sudo` 要密码**（非交互环境拿不到），直接前台跑即可 —— 效果一样，
+而且天然以普通用户身份运行，正是第五节的安全要求，不是妥协：
+
+```bash
+nohup ./run.sh > /tmp/runner.log 2>&1 &
+```
+
+⚠️ 代价是**开机不自启**：机器重启后要手动再跑一次（nova 这台机器就是
+`cd ~/actions-runner-nova && nohup ./run.sh &`）。确认是否上线：
+
+```bash
+gh api repos/mojothon/nova/actions/runners --jq '.runners[] | "\(.name) | status=\(.status)"'
+# 看到 nova-ci-1 | status=online 即可
 ```
 
 `./config.sh` 的注册 token 也能在 GitHub 网页上拿到：Settings → Actions → Runners → New self-hosted runner。
@@ -92,8 +128,16 @@ gh run watch          # 或 gh run list --limit 5
 - 本仓库是私有的，风险主要来自能推送的人 —— 但这条不该被当作「所以无所谓」；
 - 若机器上是 root 跑的 runner，一次恶意 workflow 就是一次整机失守。建议用专用低权限用户跑上文的 `svc.sh`。
 
-## 六、尚未验证的部分
+## 六、已经验证的 / 仍然没验证的
 
-⚠️ `runs-on` 里的 `vars.CI_RUNNER` 表达式**没有经过实跑验证** —— 写下它时，CI 因第一节的账单问题
-根本无法启动任何 job。GitHub 在 `runs-on` 中限制的是 `env` context，`vars` 应当可用，但请以第一次
-实际运行为准。若它不生效，把 `vars.CI_RUNNER || 'ubuntu-latest'` 直接替换成固定标签即可，其余步骤不受影响。
+✅ **`vars.CI_RUNNER` 已实跑验证可用**（2026-10-09，run 37816868292）：设了 `CI_RUNNER=nova-ci` 之后，
+Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runner_name` 都确实是 `nova-ci-1`。
+即 `runs-on` 里可以用 `vars` context —— GitHub 在 `runs-on` 中限制的是 `env`，不是 `vars`。
+
+⚠️ **仍然没验证的是「绿灯」。** 截至同一天，没有任何一次 CI 完整跑绿：首次真实运行里两个 job 在
+`Set up job` 阶段失败（runner 诊断日志 `SocketException (125): Operation canceled`），Docs build 卡在
+下载超过 20 分钟。所以这句依然成立 —— **本仓库的门禁尚未被任何一次成功的 CI 运行证明过。**
+自托管 runner 解决的是「job 能不能起来」，不解决「job 会不会过」。
+
+若 `vars.CI_RUNNER` 在你的环境里不生效，把 `vars.CI_RUNNER || 'ubuntu-latest'` 直接替换成固定标签即可，
+其余步骤不受影响。
