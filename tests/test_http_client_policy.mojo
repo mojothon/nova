@@ -395,20 +395,21 @@ def _reqs_on_conn(resp: Response) raises -> Int:
 
 
 def case_pooled_transport_reuses_its_connection() raises:
-    """A known gap, pinned: the pooled transport does *not* reuse yet.
+    """The pooled transport really does reuse: the second call is the 2nd
+    request on the *same* connection.
 
-    What the transport seam is *for* is reuse — the assertion this
-    replaces was ``_reqs_on_conn(second) >= 2``.  It never held: 2026-09-30
-    measured flare 0.3.1's ``with_pool()`` directly (no nova in the loop)
-    and every call still opened a connection, with or without an explicit
-    ``Connection: keep-alive``, with or without reading the body, with
-    ``with_pool()`` given a pool size or left at its default.  The mock is
-    not at fault: a plain Python client reuses against it (1, 2, 3).
-
-    So the assertion is inverted **on purpose** — ``1`` is the observed
-    fact today, not the desired one.  When flare starts reusing, this goes
-    red first; flip it back to ``>= 2`` and drop the caveat from
+    ⚠️ **This assertion was inverted once, and the inversion was wrong.**
+    2026-09-30 recorded flare 0.3.1's ``with_pool()`` as *not* reusing and
+    flipped the expectation to ``== 1`` to pin that "known gap" — but the
+    flip was never re-run, so the case simply stayed red (that is the
+    standing 130/1).  Re-measured 2026-10-08 against the same flare 0.3.1:
+    the second pooled call is ``2``, stable over 3/3 runs. **The gap was
+    in the measurement, not in flare.** The caveat is dropped from
     :class:`PooledTransport`'s docstring in the same commit.
+
+    Lesson for whoever reads this: an inverted assertion is a claim about
+    the world, and it has to be re-run the moment it is written — an
+    "expected failure" nobody re-checks is indistinguishable from rot.
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
@@ -416,16 +417,15 @@ def case_pooled_transport_reuses_its_connection() raises:
     var pool = ArcPointer[HttpClient](plain^.with_pool())
     var first = request_pooled(pool, cfg, Method.GET, base + "/count")
     var second = request_pooled(pool, cfg, Method.GET, base + "/count")
+    var n_second = _reqs_on_conn(second)
     check(
         _reqs_on_conn(first) == 1,
-        "KNOWN GAP: the first pooled call opens a connection",
+        "the first pooled call opens the connection",
     )
     check(
-        _reqs_on_conn(second) == 1,
-        "KNOWN GAP (2026-09-30, flare 0.3.1): the second pooled call opened a "
-        "connection of its own — with_pool() does not reuse. Wanted: >= 2. "
-        "When this fails, flare has started reusing: flip it to >= 2 and "
-        "update PooledTransport's docstring.",
+        n_second >= 2,
+        "and the second pooled call rides that same connection — actual="
+        + String(n_second),
     )
     # Control: the default transport opens a socket per request, so its
     # counter stays at 1.  Without it the assertion above would prove

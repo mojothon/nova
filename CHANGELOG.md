@@ -463,6 +463,17 @@
 
 ### Fixed
 
+- **`PooledTransport` 的「连接池不复用」是个错误观测 —— 它一直在复用**（修掉全量里唯一的失败，
+  130/1 → 131/0）。2026-09-30 那次测量**直接对 flare 0.3.1 的 `with_pool()`** 下结论说"每次 send
+  都开新连接"，于是把 `case_pooled_transport_reuses_its_connection` 的期望**反写成 `== 1`** 钉住这个
+  "known gap"，并在 `PooledTransport` 的 docstring 挂上同一条 caveat。
+  - **但那次反写从没被复跑** ⇒ 用例改完**立刻就是红的**，之后一直红，还被记成「既有失败，与当轮
+    改动无关」。2026-10-08 在同一份 flare 0.3.1 上重测：**第二次池化调用是同一条连接上的第 2 个请求
+    （`actual=2`，3/3 次稳定）**。错的是测量，不是 flare。
+  - 修法：断言翻回 `>= 2`、docstring 的 caveat 删掉（同一 commit，正如原注释自己交代的）。
+  - ⚠️ **教训**：反写的断言是对世界的一个断言，写完那一刻就必须复跑 —— 一个没人复核的
+    "expected failure" 和腐烂没有区别。这次是「改了没跑」而不是「跑了没改」。
+
 - **修掉 `app.run()` 与缓存/追踪处在同一个编译单元时的编译失败（`mmap` 符号冲突，此前记录为「未修」）**。
   根因不是 std.ffi —— 是同一个 libc 符号被两份**不同签名**的 `external_call` 绑住：`trace` / `cache`
   的 arena 把它写成 `Int64`，`graceful` 的 flag page 写成指针。Mojo 按**符号名 + 签名**归档
