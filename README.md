@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="#"><img src="https://img.shields.io/badge/Mojo-1.0.0%20final-FF4B4B.svg?style=flat-square&logo=mojo" alt="Mojo Version"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Version-4.1.3-blue.svg?style=flat-square" alt="Nova Version"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Version-5.0.0-blue.svg?style=flat-square" alt="Nova Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Engine-Flare-blue.svg?style=flat-square" alt="Engine"></a>
   <a href="docs/benchmarks.md"><img src="https://img.shields.io/badge/Performance-117.6k%20QPS%20%C2%B7%204%20workers%20%C2%B7%20plaintext%20%C2%B7%20with%20middleware%20chain-brightgreen.svg?style=flat-square" alt="Performance: 117.6k QPS · 4 workers · 明文 · 带完整中间件链（裸热路径另有一套 339k 基线，方法学不同，不可互比）"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square" alt="License"></a>
@@ -239,7 +239,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 
 | 项目 | 状态 | 怎么复现 |
 | --- | --- | --- |
-| 全量测试 | 129 passed / 0 failed / 0 skipped（4.1.3） | `pixi run test` |
+| 全量测试 | 131 passed / 0 failed / 0 skipped（5.0.0） | `pixi run test` |
 | 零弃用警告 | src + tests 全库 0 警告 | `bash scripts/zero_warning_gate.sh` |
 | 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive，**带完整中间件链**，0.11.1 基线） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
 | 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发，同上方法学） | 同上（另有一套**裸热路径**基线 92,690 / 339,097，方法学不同，不可与上两行直接比较） |

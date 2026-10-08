@@ -35,7 +35,7 @@ pixi run mojo build -I src src/main.mojo -o nova
 
 ## 测试
 
-全量测试（`tests/run_tests.sh`，覆盖单元 / 集成 / 性能回归；4.1.3 实测 **129 passed / 0 failed / 0 skipped**）：
+全量测试（`tests/run_tests.sh`，覆盖单元 / 集成 / 性能回归；5.0.0 实测 **131 passed / 0 failed / 0 skipped**）：
 
 ```bash
 pixi run test

@@ -35,7 +35,7 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（4.1.3 实测 129 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build --strict` 通过 —— **四项在 `ci.yml` 里都有对应 job**（2026-09-28 起新增 `docs-build`）。
+- **发布门禁**：全量测试（5.0.0 实测 131 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build --strict` 通过 —— **四项在 `ci.yml` 里都有对应 job**（2026-09-28 起新增 `docs-build`）。
 
   ⚠️ **但「CI 绿勾」当前不等于「门禁跑过」**（2026-09-28 核实）：本仓库的 GitHub Actions **从未成功启动过一次 job** —— 最近 200 次 run（2026-08-31 起）结论全是 failure，失败 job 的 `steps` 为 0、3 秒内结束、日志 blob 不存在，annotation 写的是
 

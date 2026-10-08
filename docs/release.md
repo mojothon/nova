@@ -70,6 +70,48 @@ Nova 的发布渠道形态：
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级；1.0 稳定期同理），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
 
+## 5.0 Release Notes（归档）
+
+**2026-10-08 发布 5.0.0**——缓存条目搬离 Python，以及一场全站的 Python 接触面清零。
+
+本次 MAJOR 有两条主线。**一是唯一两处破坏性变更**：`ResponseCache` 的条目载体搬出 CPython 后，`get()`（返回 Python dict）失去存在理由，读接口换成纯 Mojo 的 `lookup()`；零调用点的导出类型 `CacheEntry` 一并删除。**二是顺着这条线索做的一次全站清点** —— 把 `Python.evaluate`（编译 + 调用，编译占大头）从热路径里请出去：trace span 住处搬进进程内 mmap、GraphQL 分词不再逐字符编译 lambda、SSE / A2A / MCP 的每帧读取改走 C 层 `PyDict_Contains`、Gateway 每请求字典与若干「只为造一个常量」的 lambda（28 处）清掉，全站棘轮降至 **250** 处。期间四次较大 washer：cache 命中 99 µs → 1.0 µs、trace 每 span 87 µs → 2.0 µs（带 `TraceMiddleware` 的请求 36 ms → 0.6 ms）、GraphQL 分词 2.8–14 ms/请求 → 直查、LLM 整帧 4.065 → 0.837 µs。
+
+Breaking Changes（两条，迁移见 `docs/migration-guide.md`「5.0.0」）：
+
+- **`ResponseCache.get()` 删除**，读缓存改用 `lookup()`（纯 Mojo，返回 `Optional[CacheEntryData]`；`CacheEntryData` 随之成为导出类型）。`lookup()` 与 `set()` 一样是 `mut` 方法 ⇒ 需要**具名变量**，对临时值调用不合法。`RedisResponseCache.get()` 不受影响（跨进程取条目本来就要碰 Python）。
+- **导出类型 `CacheEntry` 删除**（零调用点，与 `CacheEntryData` 只差一个后缀）。无代码可迁。
+
+Fixed：
+
+- `PyDict_Contains` 对非 dict 的段错误（它不做类型检查，CPython 3.14 实测崩溃于 `_Py_dict_lookup` → `dictkeys_get_index`，不是返回 `-1`）；五份拷贝已收敛为 `nova/py_capi.py_dict_contains` 并内置类型守卫。
+- `_arena()` 把「地址被宿主的别的映射占着」当成住处就绪 ⇒ **每个 span 都写进宿主内存**（静默破坏，不崩溃）。
+- `PyList_Size` 声明宽度（`c_int` → `Py_ssize_t`）。
+- `app.run()` 与缓存/追踪同处一个编译单元时的 `mmap` 符号冲突编译失败。
+- `PooledTransport` 连接池「不复用」确认为**错误观测**（一直在复用，错的是测量），修掉全量里唯一的失败。
+
+Docs：
+
+- 迁移指南新增 5.0.0 小节；`docs/version.md` 当前版本与版本表同步；README 徽章、`CONTRIBUTING.md`、`docs/support.md` 的测试基线（129 → 131 passed）同步刷新。
+- 文档站点 `mkdocs build --strict` 此前**直接失败**（从未被人跑过）；本次连同 25 条静默死锚点一起收进 CI `docs-build` job。
+
+流程：
+
+- 全量测试 **131 passed / 0 failed / 0 skipped**（2026-10-08 实测）；零警告门禁 PASS（109 个 `external_call` 符号各绑一次）；热路径棘轮 PASS（合计 250 处）。
+- 教程复核（MAJOR 强制）：`pixi run tutorial-smoke` 通过 —— todo / bookmarks ch6 / bookmarks 终点态三个 TestClient 冒烟全绿，coverage 0 orphan；`docs-snippet-smoke` 8 个标记块零警告；`mkdocs build --strict` 通过。
+- 打包：`nova-5.0.0-hb0f4dca_0.conda`（7.12 MiB，`number` 归 0）；发行包 `info/index.json` 的 run-deps 已核对为 `flare >=0.3.1,<0.4`（与 recipe 窗口一致）。
+- 上传 mojo-force 成功；`sort -V` 选出 5.0.0 为最高版本，8 个旧产物被正确跳过（channel 版本不可覆盖）。
+- 干净环境冒烟（独立 pixi 项目，仅声明 `mojo>=1.0.0,<1.1` + `nova`）：解析到 mojo 1.0.0 / flare 0.3.1 / **nova 5.0.0**；自包含应用的 `/health` → `{"status":"ok"}`、`/version` → `{"version":"5.0.0"}`、`/` 正常；`lookup()` 的 miss/hit 两分支都通；带缓存 + trace 两个中间件的 `/cached` 首次 `X-Cache: MISS`、二次 `HIT` 且响应带 `traceparent` —— 两条平时照不到的路径因此都跑到了 —— 缓存的新读接口 `lookup()`，以及 trace 的 mmap 路径。后者正是只有包能证伪的那一类：external_call 的符号在 JIT 物化时才解析，源码树里永远绿，4.1.0 就栽在这里。
+- tag `v5.0.0`（仓库私有期 GitHub Release 不对外公开，流程保留）。
+
+兼容性：
+
+- **MAJOR**：含上述两条破坏性变更（`ResponseCache.get()` / `CacheEntry`）。除此之外全部为性能、修复与文档；无依赖窗口变更。
+
+已知未结案（本次发版未处理，非本版引入）：
+
+- CI 的 9 个 job 从未成功启动过（账号 Billing 根因）。
+- `.docs-venv` 未被 `.gitignore` 忽略（`docs-build` job 与本地都会生成它）。
+
 ## 1.0 Release Notes（归档）
 
 **2026-09-07 发布 1.0.0**——首个稳定版本：0.x 阶段收口 + API 冻结。

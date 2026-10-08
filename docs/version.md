@@ -1,9 +1,10 @@
 # 版本记录 (Version History)
 
-当前版本：**4.1.3**（2026-09-28）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
+当前版本：**5.0.0**（2026-10-08）。版本号单一来源为根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段、README 徽章与文档同步维护。
 
 | 版本 | 日期 | 里程碑 |
 |------|------|--------|
+| **5.0.0** | 2026-10-08 | **MAJOR**——主线是「把 Python 从热路径里请出去」：① cache 条目搬离 CPython（`ResponseCache` 每请求命中 99 µs → 1.0 µs，并解锁 `python_free`），`get()` 删除、读走纯 Mojo 的 `lookup()`，导出类型 `CacheEntry` 删除；② trace span 住处改进程内 mmap（每 span 87 µs → 2.0 µs，带 `TraceMiddleware` 的请求 36 ms → 0.6 ms）；③ GraphQL 分词、SSE / A2A / MCP 每帧读取、健康检查、Gateway 每请求字典等十余处接触面收窄，全站棘轮降至 250 处；④ `StreamChunk.from_openai_chunk` 整帧 4.065 → 0.837 µs（−79%）；另修四处缺陷：`PooledTransport` 连接池「不复用」确认为错误观测（一直在复用，错的是测量）、`app.run()` 与缓存/追踪同处一个编译单元时的 `mmap` 符号冲突、`_arena()` 把「地址被占用」当就绪导致每 span 写进宿主内存、`PyList_Size` 声明宽度。含两条 Breaking，迁移见 docs/migration-guide.md |
 | **4.1.3** | 2026-09-28 | **PATCH**：上行 stall 有了答复 —— `Content-Length` 承诺的请求体没发完时，等待到期回 `408 Request Timeout` + `Connection: close`（此前只由空闲计时器无声收走，nova 的窗口是 120 s，客户端一个状态码都拿不到）。判定刻意窄：等请求头、keep-alive 停放仍是无声关闭。修在 flare 0.3.1（依赖收紧到 `>=0.3.1,<0.4`），nova 显式写出 `read_body_timeout_ms=30_000`。另修一处：CLI 的启动横幅与 `--help` 一直自称 `v0.3.0`（落后 11 个 MINOR），改为读 `nova.version`。两面各有钉子（`test_wire_protocol` 翻转 + `test_cli_unit` 新增）。不含任何 Breaking |
 | **4.1.2** | 2026-09-25 | PATCH：`Nova.run` 替带 worker 标记的进程自己打开 `SO_REUSEPORT`（原先只有自带 demo 能多进程跑，第三方 app 的第 2 个 worker 直接 `AddressInUse`）；`nova serve --workers N` 的子进程改用 `NOVA_WORKER=1` 标记。bench 同轮对照：串行车道 1→4 workers 3,612 → 7,636 QPS（2.11×），python lane 18,104 → 25,589（1.41×） | **MAJOR**——V2-17 剩下的那一半：任务队列默认可靠。`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，`enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 同名改走 reserve → ack，worker 中途被杀不再丢任务；代价是 handler 必须幂等（at-least-once）、`pending()` 不再因「被取走」归零（在飞的任务看 `inflight()`）、两条路径键空间不共用（升级前先排空）；退回旧行为传 `reliable=False`。同批修掉 `QueueWorker` 在可靠 broker 上不 ack 的坑（任务会被重投或卡在 in-flight）；迁移见 docs/migration-guide.md |
 | **3.3.0** | 2026-09-24 | MINOR：HTTPS 的并发派发（V2-18）—— `ssl_concurrent=True` 让已建立的连接交给线程，慢 peer 不再拖住后面的客户端（raw lane 实测 2,938 → 127,426 QPS；同一探针在串行服务器上要 11.6s，并发下 212ms）；默认关闭，且只放行全 raw 路由的 app（普通路由会进 Python ⇒ 线程里挂死，故显式拒绝）；不含任何 Breaking |
