@@ -12,7 +12,17 @@
 
 ## [Unreleased]
 
-（本节暂空 —— 下一个版本的条目写在这里。）
+### Fixed
+- **README「诚实的局限性」第 3 条与实现相反**：自 4.0.0 起（[V2-17](docs/plans/roadmap-v2.md) 结算）`TaskBroker` 的 `reliable` 默认已是 `True`，`enqueue` / `consume` 这组朴素 API 由可靠路径提供服务（reserve → ack，租约超时回收重投），而旧文案仍以现在时写着「默认那条路（`consume`）仍然会丢」——读者照它做会以为默认会丢任务。已改为陈述当前语义，并保留「`reliable=False` 那条路仍然会丢」（这才是本条留在清单里的理由）、两条诚实限制（at-least-once、崩溃残留的是租约不是任务）以及「升 4.0.0 前先排空旧队列，两条路径键空间不互通」。代码、测试（`tests/test_broker_reliable_switch.mojo`）与 roadmap 三处原本都已跟上，只有 README 没跟上。
+- **`docs/support.md`「当前已知限制」标着「当前版本（1.0.0）」**，已更正为 5.0.0，并说明该清单自 1.0 起维护、此后每条按当前版本复核。
+- **`docs/support.md` 的 gRPC 条仍写着「按拍板 DS-2 排 1.1」**，该排期已过期——至今（5.0.0）仍是手写 wire codec（`src/nova/grpc/__init__.mojo` 明说本项目无 `.proto` 编译器）。已改为标注排期过期、需要请提 issue 重新排期，避免读成「下一版就有」。
+- **README「演进路线图」把 WASM 技术验证（方向五）与迁移指南与版本化文档（方向六）写成「剩余低优先项」**，而 `PLAN.md` 收尾清单里两项均已结算（WASM 经评估关闭；`docs/migration-guide.md` 与 `docs/version.md` 已交付）。已改为陈述结算结果。
+
+### Added
+- 教程 `docs/examples/bookmarks-tutorial` 的 ch1 / ch2 / ch3 / ch6，`_recovery` 兜底中间件现在打印异常详情（`except e:` + `String(e)`，与框架自带的 `src/nova/middlewares/recovery.mojo` 同法），不再只打印一句固定文案——此前排查教程失败时看不到真正的异常是什么。
+
+### Changed
+- `.gitignore` 忽略 `.docs-venv/`：该目录由 CI `docs-build` 与本地 docs 构建生成，此前未被忽略，每次 `git add` 都要手动绕开。
 
 ## [5.0.0] - 2026-10-08 — 缓存条目搬离 Python，以及一场全站的 Python 接触面清零
 
