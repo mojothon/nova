@@ -358,7 +358,13 @@ def fields_of(kv_pairs: PythonObject) raises -> PythonObject:
         var fs = fields_of(kv_pairs)
     """
     var result = Python.dict()
-    var n = Int(external_call["PyList_Size", c_int](kv_pairs))
+    # ``PyList_Size`` returns ``Py_ssize_t`` — 64-bit here, *not* ``c_int``.
+    # Declaring it narrow happened to read the right low 32 bits, so it was
+    # harmless in practice, but a wrong signature is contagious: Mojo files
+    # ``external_call`` by symbol name *and* signature, so one bad
+    # declaration blocks every correct one the rest of the tree tries to
+    # make (same class of problem as the ``mmap`` conflict).
+    var n = Int(external_call["PyList_Size", Int64](kv_pairs))
     for i in range(n):
         var pair = external_call["PyList_GetItem", UInt64](kv_pairs, Int64(i))
         if pair == 0:

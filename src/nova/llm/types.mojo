@@ -505,6 +505,21 @@ def _py_isinstance(obj: PythonObject, ty: PythonObject) raises -> Bool:
     return external_call["PyObject_IsInstance", Int32](obj, ty) > 0
 
 
+def _py_list_size(lst: PythonObject) raises -> Int:
+    """``len(lst)`` in one C call.
+
+    Args:
+        lst: A Python list.
+
+    Returns:
+        The element count. ``PyList_Size`` reports error as ``-1``; callers
+        here have already established the argument is a list, so that
+        cannot happen — and if it somehow did, ``-1`` is not ``0``, so the
+        emptiness guard this feeds fails safe.
+    """
+    return Int(external_call["PyList_Size", Int64](lst))
+
+
 struct StreamChunk(Movable, Copyable):
     """A single chunk from a streaming chat completion.
 
@@ -571,14 +586,13 @@ struct StreamChunk(Movable, Copyable):
         # The emptiness test below reads oddly placed — it guards the
         # ``choices[0]`` right after it, so it cannot move further down.
         #
-        # ``len()`` stays a Python-level call on purpose. The obvious C entry
-        # is ``PyList_Size``, but ``observability/logger.mojo:361`` already
-        # binds that symbol as returning ``c_int`` when its real return is
-        # ``Py_ssize_t`` (64 bits here) — a wrong declaration there blocks a
-        # correct one anywhere else, since the compiler keys symbols on
-        # signature. Fixing it means touching another module: its own ticket,
-        # not something to sneak into a perf change.
-        if Int(py=choices.__len__()) == 0:
+        # It used to stay a Python-level ``__len__()`` on purpose: the C
+        # entry is ``PyList_Size``, and ``observability/logger.mojo`` bound
+        # that symbol as ``c_int`` when its real return is ``Py_ssize_t``
+        # (64 bits here) — one wrong declaration blocks a correct one
+        # elsewhere, the compiler keying symbols on signature. That is fixed
+        # now, so this takes the C call (1.5 ns vs 37 ns).
+        if _py_list_size(choices) == 0:
             return Optional[Self]()
 
         var choice = choices[PythonObject(0)]
