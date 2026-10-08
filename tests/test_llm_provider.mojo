@@ -270,6 +270,173 @@ def test_stream_chunk_parse_null_content() raises:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# Test 4b: from_openai_chunk 与改动前实现逐帧同解（差分）
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _legacy_openai_chunk(chunk: PythonObject) raises -> String:
+    """``from_openai_chunk`` 在 2026-09-30 那趟优化**之前**的写法。
+
+    保留它当参照实现是有意的：把 6 处 Python 层跨界换成 C 调用（3 处 get、
+    3 处 isinstance、1 处 len）之后，逐个分支写断言既啰嗦又容易漏组合，
+    差分能一次罩住所有分支。返回 ``NONE`` 或 ``SOME|<content>|<finish_reason>``。
+    """
+    var builtins = Python.import_module("builtins")
+
+    var choices = chunk.get("choices", PythonObject())
+    if Int(py=builtins.isinstance(choices, builtins.list)) == 0:
+        return "NONE"
+    if Int(py=choices.__len__()) == 0:
+        return "NONE"
+
+    var choice = choices[PythonObject(0)]
+
+    var delta = choice.get("delta", PythonObject())
+    if Int(py=builtins.isinstance(delta, builtins.dict)) == 0:
+        return "NONE"
+
+    var missing = builtins.Ellipsis
+    var content_obj = delta.get("content", missing)
+    var content: String = ""
+    if Int(py=builtins.isinstance(content_obj, builtins.str)) == 1:
+        content = String(content_obj)
+
+    if content == "" and content_obj == missing:
+        return "NONE"
+
+    var finish_reason = String(choice.get("finish_reason", PythonObject("")))
+
+    return "SOME|" + content + "|" + finish_reason
+
+
+def _assert_frame_same(
+    label: String, payload: String, mut failures: List[String]
+) raises:
+    """一帧上比对新旧两边；不一致就记一笔，不在中途 raise。"""
+    var json = Python.import_module("json")
+    var chunk = json.loads(payload)
+
+    var want = _legacy_openai_chunk(chunk)
+    var parsed = StreamChunk.from_openai_chunk(chunk)
+    var got: String
+    if parsed:
+        var s = parsed.value().copy()
+        got = "SOME|" + s.content + "|" + s.finish_reason
+    else:
+        got = "NONE"
+
+    if want != got:
+        failures.append(label + " want=[" + want + "] got=[" + got + "]")
+
+
+def test_stream_chunk_matches_reference_impl() raises:
+    """换成的 C 调用必须在**每个分支**上给出与旧实现逐字符相同的解。
+
+    用例专挑坐在分支边界上的帧：键不存在／值是 null／值非 str／容器类型不对／
+    空容器／缺 finish_reason。光靠上面几条单帧断言盖不住这些组合，
+    而这类替换最容易在「键存在但值不可读」这一格上出错。
+
+    ⚠️ **参照实现故意维持旧行为**，包括把 ``finish_reason: null`` 读成字符串
+    ``"None"``（``String(PythonObject(None))`` 的老结果）。那是既有怪癖，不是
+    本趟引入的。谁想顺手改掉它，必须先在这里同步改参照实现 —— 差分变红是在提醒
+    你去审视这个行为变了，不是让你把这里的断言摘掉。
+    """
+    var failures = List[String]()
+
+    _assert_frame_same(
+        "content:\"\" 空串真帧",
+        '{"choices":[{"delta":{"content":""},"finish_reason":null}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "content:\"Hi\" 常规帧",
+        '{"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "role-only（content 键不存在）",
+        '{"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "content:null（存在但非 str）",
+        '{"choices":[{"delta":{"content":null},"finish_reason":""}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "content:123（存在且非 str 的数字）",
+        '{"choices":[{"delta":{"content":123},"finish_reason":null}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "delta 为空 dict + finish_reason",
+        '{"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "缺 finish_reason 键",
+        '{"choices":[{"delta":{"content":"x"}}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "choices 为空 list",
+        '{"choices":[]}',
+        failures,
+    )
+    _assert_frame_same(
+        "choices 不是 list",
+        '{"choices":"oops"}',
+        failures,
+    )
+    _assert_frame_same(
+        "缺 choices 键",
+        '{}',
+        failures,
+    )
+    _assert_frame_same(
+        "缺 delta 键",
+        '{"choices":[{"finish_reason":"stop"}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "delta 不是 dict",
+        '{"choices":[{"delta":"oops"}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "content 含换行与引号",
+        '{"choices":[{"delta":{"content":"a\\nb \\"q\\""},"finish_reason":"length"}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "finish_reason 为 null",
+        '{"choices":[{"delta":{"content":"y"},"finish_reason":null}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "choices 有 2 个元素（只取 0）",
+        '{"choices":[{"delta":{"content":"first"}},{"delta":{"content":"second"}}]}',
+        failures,
+    )
+    _assert_frame_same(
+        "[DONE] 哨兵（无 choices）",
+        '{"id":"x","object":"chat.completion.chunk"}',
+        failures,
+    )
+
+    var report = ""
+    for i in range(len(failures)):
+        report += failures[i] + " ; "
+    assert_true(
+        len(failures) == 0,
+        "新实现与参照实现在 "
+        + String(len(failures))
+        + " 帧上不一致 → "
+        + report,
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # Test 5: Message sequence construction
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -421,6 +588,7 @@ def main() raises:
     tests.append("test_stream_chunk_parse_empty_choices")
     tests.append("test_stream_chunk_parse_no_content")
     tests.append("test_stream_chunk_parse_null_content")
+    tests.append("test_stream_chunk_matches_reference_impl")
     tests.append("test_message_sequence")
     tests.append("test_openai_provider_construction")
     tests.append("test_openai_provider_custom")
@@ -460,6 +628,8 @@ def main() raises:
                 test_stream_chunk_parse_no_content()
             if name == "test_stream_chunk_parse_null_content":
                 test_stream_chunk_parse_null_content()
+            if name == "test_stream_chunk_matches_reference_impl":
+                test_stream_chunk_matches_reference_impl()
             if name == "test_message_sequence":
                 test_message_sequence()
             if name == "test_openai_provider_construction":

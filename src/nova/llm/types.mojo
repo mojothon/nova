@@ -488,6 +488,23 @@ def _py_dict_contains(d: PythonObject, key: String) raises -> Bool:
     return external_call["PyDict_Contains", Int32](d, PythonObject(key)) != 0
 
 
+def _py_isinstance(obj: PythonObject, ty: PythonObject) raises -> Bool:
+    """``isinstance(obj, ty)`` in one C call.
+
+    Args:
+        obj: Any Python object.
+        ty: A Python type (or tuple of types) to test against.
+
+    Returns:
+        True when *obj* is an instance of *ty*. This is the very function
+        ``builtins.isinstance`` calls, reached without the Python-level
+        dispatch. Errors are reported as ``-1``; written as ``> 0`` so an
+        errored test reads as "not an instance", which only ever sends the
+        frame down the skip path.
+    """
+    return external_call["PyObject_IsInstance", Int32](obj, ty) > 0
+
+
 struct StreamChunk(Movable, Copyable):
     """A single chunk from a streaming chat completion.
 
@@ -537,16 +554,39 @@ struct StreamChunk(Movable, Copyable):
         # cost ~75 µs. Each one now goes through a direct Python-level call
         # (or pure Mojo) instead.
         var builtins = Python.import_module("builtins")
+        var py_list = builtins.list
+        var py_dict = builtins.dict
+        var py_str = builtins.str
 
-        var choices = chunk.get("choices", PythonObject())
-        if Int(py=builtins.isinstance(choices, builtins.list)) == 0:
+        # ``choices`` and ``delta`` used to be read with ``get(key, 默认值)``
+        # and then type-tested. Both are C calls now (see the helper
+        # docstrings): same answers, without the Python-level dispatch that a
+        # bound ``get`` and ``builtins.isinstance`` each add on top.
+        if not _py_dict_contains(chunk, "choices"):
             return Optional[Self]()
+        var choices = chunk[PythonObject("choices")]
+        if not _py_isinstance(choices, py_list):
+            return Optional[Self]()
+
+        # The emptiness test below reads oddly placed — it guards the
+        # ``choices[0]`` right after it, so it cannot move further down.
+        #
+        # ``len()`` stays a Python-level call on purpose. The obvious C entry
+        # is ``PyList_Size``, but ``observability/logger.mojo:361`` already
+        # binds that symbol as returning ``c_int`` when its real return is
+        # ``Py_ssize_t`` (64 bits here) — a wrong declaration there blocks a
+        # correct one anywhere else, since the compiler keys symbols on
+        # signature. Fixing it means touching another module: its own ticket,
+        # not something to sneak into a perf change.
         if Int(py=choices.__len__()) == 0:
             return Optional[Self]()
 
         var choice = choices[PythonObject(0)]
-        var delta = choice.get("delta", PythonObject())
-        if Int(py=builtins.isinstance(delta, builtins.dict)) == 0:
+
+        if not _py_dict_contains(choice, "delta"):
+            return Optional[Self]()
+        var delta = choice[PythonObject("delta")]
+        if not _py_isinstance(delta, py_dict):
             return Optional[Self]()
 
         # The three-way answer this has to give, unchanged from the sentinel
@@ -558,15 +598,18 @@ struct StreamChunk(Movable, Copyable):
         var content: String = ""
         if _py_dict_contains(delta, "content"):
             var content_obj = delta[PythonObject("content")]
-            if Int(py=builtins.isinstance(content_obj, builtins.str)) == 1:
+            if _py_isinstance(content_obj, py_str):
                 content = String(content_obj)
         else:
             # No content delta — skip
             return Optional[Self]()
 
-        var finish_reason = String(
-            choice.get("finish_reason", PythonObject(""))
-        )
+        # An absent ``finish_reason`` reads as "" — exactly what the old
+        # ``get``'s default produced. A *present* one, ``None`` included,
+        # still goes through ``String()`` as before.
+        var finish_reason = ""
+        if _py_dict_contains(choice, "finish_reason"):
+            finish_reason = String(choice[PythonObject("finish_reason")])
 
         return Optional[Self](Self(
             content=content,

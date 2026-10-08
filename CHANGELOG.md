@@ -425,6 +425,42 @@
     收敛需要一个放得下的位置：`nova.core` 的约定是 "no Python interop"（放不得），故本轮**没有**
     顺手扩范围去做收敛 —— 留给下一次单独一趟。
 
+- **`StreamChunk.from_openai_chunk` 再快一轮：整帧 4.065 → 1.762 µs（两趟合计 −56.7%）**。
+  上一趟只换掉「判键存在」一项，整帧只快 10%~38%，说明剩下的账在别处 ⇒ 本趟先把每帧剩下的
+  **每一笔跨界单独标价**（ns/次，多轮取最小；同一 bench 程序，可互比），再按账改：
+
+  | 跨界点 | ns/次 | 每帧 | 小计 |
+  |---|---|---|---|
+  | `Python.import_module("builtins")` | 397 | 1 | 397 |
+  | `builtins.isinstance(x, t)` | 263 | 3 | **789** |
+  | `builtins.list/.dict/.str` 属性查找 | 101 | 3 | **303** |
+  | `d.get(k, default)` | 307 | 3 | **921** |
+  | `String(pyobj)` | 72 | 1~2 | ~144 |
+  | `lst.__len__()` | 37 | 1 | 37 |
+  | `PyDict_Contains`（上趟换的） | 53 | 1 | 53 |
+
+  三笔最贵的合计约 2 µs，占整帧一大半 ⇒ 改掉它们：
+  3 处 `get(k, 默认)` → `PyDict_Contains + [k]`（307 → 53+20）；3 处 `builtins.isinstance`
+  → `PyObject_IsInstance` C 调用（263 → ~2；**后者就是前者内部调的同一个函数**，只是不再付
+  Python 层派发）。整帧实测：`content: ""` **4.065 → 1.762 µs**（−56.7%）、`content: "Hi"`
+  **4.787 → 1.762 µs**（−63.2%）、role-only **3.902 → 1.167 µs**（−70.1%）；语义黄金（None 次数
+  0 / 0 / 20000）逐一不变。
+  - **新增常驻差分测试** `test_stream_chunk_matches_reference_impl`：把改动前那版（Ellipsis 哨兵 +
+    Python 层 isinstance）**原样留在测试里当参照实现**，对 16 个坐在分支边界上的帧（键不存在／值是
+    null／值非 str／容器类型不对／空容器／缺 `finish_reason`／`[DONE]` 哨兵）比对
+    「是否 None + content + finish_reason」三项。逐个分支写断言既啰嗦又漏组合，差分一次罩住。
+    ⚠️ 参照实现**故意维持旧行为**，包括把 `finish_reason: null` 读成字符串 `"None"`
+    （`String(PythonObject(None))` 的老结果）—— 那是既有怪癖、非本趟引入；想改它得先同步改参照实现。
+  - **变异验证过，且它被我自己真实犯的错检验过**：① 故意去掉 str 类型判定 ⇒ 差分红，精确报出
+    2 帧（`content:null` want `[SOME||]` got `[SOME|None|]`；`content:123` want `[SOME||None]`
+    got `[SOME|123|None]`）；② 我改这段代码时**误删了空 `choices` 的检查**，差分在
+    「choices 为空 list」那一帧直接 `list index out of range` ⇒ 就是这一帧救了我。
+  - ⚠️ **试过并撤回**：`__len__` 想换成 C 的 `PyList_Size`（37 → 1.5 ns），但
+    `observability/logger.mojo:361` 已把该符号绑成返回 `c_int`（32 位），而它的真实返回是
+    `Py_ssize_t`（x86_64 上是 64 位）。**一处不准确的声明会挡住别处的正确声明** —— 编译器按
+    「符号名 + 签名」归档，两处签名不同即 `conflicting signature`（本趟被静态检查当场拦下）。
+    这处只值 35 ns、占本趟收益 1.5%，不值得为此改另一个模块 ⇒ 撤回，改 logger 是另一张票。
+
 ### Fixed
 
 - **修掉 `app.run()` 与缓存/追踪处在同一个编译单元时的编译失败（`mmap` 符号冲突，此前记录为「未修」）**。
