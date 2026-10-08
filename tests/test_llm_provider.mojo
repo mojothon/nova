@@ -329,6 +329,42 @@ def _assert_frame_same(
         failures.append(label + " want=[" + want + "] got=[" + got + "]")
 
 
+def test_stream_chunk_malformed_frames_are_skipped_not_fatal() raises:
+    """畸形帧必须被**跳过**，而不是把进程带走。
+
+    ⚠️ 这两帧**不进**上面的差分测试：参照实现（改动前那版）在这两帧上会抛
+    ``AttributeError`` —— 对非 dict 调 ``.get`` —— 那是旧行为，比不出东西。
+    本用例钉的是新实现**应有**的行为：skip，即返回 None。
+
+    ``{"choices":["oops"]}`` 尤其要紧：``choices`` 是合法的 list，但它的元素
+    不是 dict。判键存在若走裸 ``PyDict_Contains``，这一帧会**段错误** ——
+    CPython 3.14 并不给它做类型检查，它把非 dict 当 dict 读
+    （``_Py_dict_lookup`` → ``dictkeys_get_index``）。旧实现在这里抛可捕获的
+    异常，而 ``_py_dict_contains`` 的第一版把它变成了一个死进程。
+    """
+    var json = Python.import_module("json")
+
+    var elem = json.loads('{"choices":["i am not a dict"]}')
+    var r1 = StreamChunk.from_openai_chunk(elem)
+    assert_true(
+        not r1,
+        "choices[0] 不是 dict ⇒ 跳过该帧（不能崩；裸 PyDict_Contains 会段错误）",
+    )
+
+    # 顶层不是 dict 时同理：旧实现对着 list 调 .get，抛 AttributeError。
+    var top = json.loads("[1, 2, 3]")
+    var r2 = StreamChunk.from_openai_chunk(top)
+    assert_true(not r2, "顶层不是 dict ⇒ 跳过该帧，而不是抛异常")
+
+    # 顺带确认 error 标志没被这些探测留在线程上：紧接其后再做一次
+    # Python 层调用，它不该捡到一个属于探测的异常。
+    var after = json.loads("1")
+    assert_true(
+        Int(py=after.__add__(PythonObject(1))) == 2,
+        "探测留下的 error 标志已清掉：随后的 Python 调用照常",
+    )
+
+
 def test_stream_chunk_matches_reference_impl() raises:
     """换成的 C 调用必须在**每个分支**上给出与旧实现逐字符相同的解。
 
@@ -589,6 +625,7 @@ def main() raises:
     tests.append("test_stream_chunk_parse_no_content")
     tests.append("test_stream_chunk_parse_null_content")
     tests.append("test_stream_chunk_matches_reference_impl")
+    tests.append("test_stream_chunk_malformed_frames_are_skipped_not_fatal")
     tests.append("test_message_sequence")
     tests.append("test_openai_provider_construction")
     tests.append("test_openai_provider_custom")

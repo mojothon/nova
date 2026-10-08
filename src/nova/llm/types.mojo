@@ -473,51 +473,67 @@ struct ChatResponse(Movable, Copyable):
 
 
 def _py_dict_contains(d: PythonObject, key: String) raises -> Bool:
-    """``key in d`` in one C call.
+    """``key in d`` in one C call — safe to hand a non-dict.
+
+    ⚠️ **``PyDict_Contains`` does not type-check.** Given anything that is
+    not a dict it reads those bytes *as* a dict and **segfaults** (CPython
+    3.14, measured: ``_Py_dict_lookup`` → ``dictkeys_get_index``) instead of
+    returning the ``-1`` its name suggests. An earlier version of this
+    helper assumed ``-1`` and passed a non-dict straight in — that turned a
+    malformed frame into a dead process, where the Python-level ``get`` it
+    replaced would merely have raised a catchable ``AttributeError``.
+
+    So dict-ness is established first with ``PyDict_Size``, which *does*
+    check and reports a wrong type as ``-1``. That costs 1.5 ns and removes
+    the need for the ``builtins.dict`` type object entirely (an
+    ``import_module`` at 397 ns plus an attribute lookup at 101 ns).
 
     Args:
-        d: A Python dict.
+        d: Candidate Python dict.
         key: The key to look for.
 
     Returns:
-        True when *key* is present. ``PyDict_Contains`` signals error with
-        ``-1``; only a str key is passed here and those always hash, so the
-        error case cannot occur and is folded into True rather than silently
-        treated as "absent".
+        True when *d* is a dict and *key* is present in it. A non-dict
+        answers False — "no such key" — which sends the frame down exactly
+        the skip path an ``isinstance`` guard used to.
     """
+    if external_call["PyDict_Size", Int64](d) < 0:
+        _ = external_call["PyErr_Clear", NoneType]()
+        return False
     return external_call["PyDict_Contains", Int32](d, PythonObject(key)) != 0
 
 
-def _py_isinstance(obj: PythonObject, ty: PythonObject) raises -> Bool:
-    """``isinstance(obj, ty)`` in one C call.
+def _py_is_str(obj: PythonObject) raises -> Bool:
+    """True when *obj* is a ``str`` (subclasses included).
 
-    Args:
-        obj: Any Python object.
-        ty: A Python type (or tuple of types) to test against.
-
-    Returns:
-        True when *obj* is an instance of *ty*. This is the very function
-        ``builtins.isinstance`` calls, reached without the Python-level
-        dispatch. Errors are reported as ``-1``; written as ``> 0`` so an
-        errored test reads as "not an instance", which only ever sends the
-        frame down the skip path.
+    ``PyUnicode_GetLength`` type-checks as part of its own work and reports
+    anything else as ``-1``, which is what makes the ``builtins.str`` type
+    object unnecessary here. The error flag it sets on a wrong type is
+    dropped before returning — the caller's next Python-level call would
+    otherwise trip over an exception belonging to this probe.
     """
-    return external_call["PyObject_IsInstance", Int32](obj, ty) > 0
+    if external_call["PyUnicode_GetLength", Int64](obj) < 0:
+        _ = external_call["PyErr_Clear", NoneType]()
+        return False
+    return True
 
 
 def _py_list_size(lst: PythonObject) raises -> Int:
-    """``len(lst)`` in one C call.
+    """``len(lst)``, or ``-1`` when *lst* is not a list.
 
     Args:
-        lst: A Python list.
+        lst: Candidate Python object.
 
     Returns:
-        The element count. ``PyList_Size`` reports error as ``-1``; callers
-        here have already established the argument is a list, so that
-        cannot happen — and if it somehow did, ``-1`` is not ``0``, so the
-        emptiness guard this feeds fails safe.
+        The element count, or ``-1`` for a non-list. ``PyList_Size`` does
+        type-check, which is what lets it stand in for an ``isinstance``
+        guard; the error flag it sets on a wrong type is dropped here for
+        the same reason as in :func:`_py_is_str`.
     """
-    return Int(external_call["PyList_Size", Int64](lst))
+    var n = Int(external_call["PyList_Size", Int64](lst))
+    if n < 0:
+        _ = external_call["PyErr_Clear", NoneType]()
+    return n
 
 
 struct StreamChunk(Movable, Copyable):
@@ -563,45 +579,34 @@ struct StreamChunk(Movable, Copyable):
         Returns ``None`` when the chunk has no delta content (e.g.
         the final ``[DONE]`` sentinel or empty deltas).
         """
-        # What follows used to reach for a compiled ``evaluate`` for every type
-        # test and length. It compiles source **per call**, and that compile
-        # dwarfs the call itself (~209x) — which is how a single frame came to
-        # cost ~75 µs. Each one now goes through a direct Python-level call
-        # (or pure Mojo) instead.
-        var builtins = Python.import_module("builtins")
-        var py_list = builtins.list
-        var py_dict = builtins.dict
-        var py_str = builtins.str
-
-        # ``choices`` and ``delta`` used to be read with ``get(key, 默认值)``
-        # and then type-tested. Both are C calls now (see the helper
-        # docstrings): same answers, without the Python-level dispatch that a
-        # bound ``get`` and ``builtins.isinstance`` each add on top.
+        # What follows used to reach for a compiled ``evaluate`` for every
+        # type test and length. It compiles source **per call**, and that
+        # compile dwarfs the call itself (~209x) — which is how a single
+        # frame came to cost ~75 µs.
+        #
+        # The type tests then went through ``builtins.str`` / ``list`` /
+        # ``dict``, which meant an ``import_module`` (397 ns) **plus** an
+        # attribute lookup (101 ns each) every frame — the largest single
+        # item left. Each of the three C calls below type-checks as part of
+        # its own work and reports a wrong type as ``-1``, so the type
+        # objects, and the import that fetched them, are gone entirely.
+        # See the helper docstrings.
         if not _py_dict_contains(chunk, "choices"):
             return Optional[Self]()
         var choices = chunk[PythonObject("choices")]
-        if not _py_isinstance(choices, py_list):
-            return Optional[Self]()
 
-        # The emptiness test below reads oddly placed — it guards the
-        # ``choices[0]`` right after it, so it cannot move further down.
-        #
-        # It used to stay a Python-level ``__len__()`` on purpose: the C
-        # entry is ``PyList_Size``, and ``observability/logger.mojo`` bound
-        # that symbol as ``c_int`` when its real return is ``Py_ssize_t``
-        # (64 bits here) — one wrong declaration blocks a correct one
-        # elsewhere, the compiler keying symbols on signature. That is fixed
-        # now, so this takes the C call (1.5 ns vs 37 ns).
-        if _py_list_size(choices) == 0:
+        # ``-1`` is "not a list", ``0`` is "empty" — both skip, and both
+        # have to be settled before the ``choices[0]`` right below.
+        if _py_list_size(choices) <= 0:
             return Optional[Self]()
 
         var choice = choices[PythonObject(0)]
-
         if not _py_dict_contains(choice, "delta"):
             return Optional[Self]()
         var delta = choice[PythonObject("delta")]
-        if not _py_isinstance(delta, py_dict):
-            return Optional[Self]()
+        # A non-dict ``delta`` used to be caught by an ``isinstance`` guard
+        # here; ``_py_dict_contains`` now rejects it the same way — and,
+        # unlike the first cut of that helper, without segfaulting.
 
         # The three-way answer this has to give, unchanged from the sentinel
         # it used to use: key absent ⇒ skip the frame; key present but not a
@@ -612,7 +617,7 @@ struct StreamChunk(Movable, Copyable):
         var content: String = ""
         if _py_dict_contains(delta, "content"):
             var content_obj = delta[PythonObject("content")]
-            if _py_isinstance(content_obj, py_str):
+            if _py_is_str(content_obj):
                 content = String(content_obj)
         else:
             # No content delta — skip

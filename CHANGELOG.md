@@ -463,7 +463,35 @@
     **该票已于 2026-10-08 完成：** `logger.mojo` 改用 `Int64` 后，`__len__` 随即换过去了，
     见本节下方 Fixed 那一条。
 
+- **`StreamChunk.from_openai_chunk` 再快一倍：整帧 1.695 → 0.837 µs**（三趟累计
+  **4.065 → 0.837 µs，−79.4%**）。机制与上方 Fixed 那条是同一次改动，这里只记数字：
+  - 三个类型判断不再需要类型对象 ⇒ `import_module("builtins")` 与三次属性查找**整帧消失**
+    （397 + 3×101 ≈ 700 ns/帧，是当时最大的单项）。实得 **858 ns**，比预估多 —— 省掉的还有
+    围绕那三处的其它派发。
+  - 实测：`content:""` **1.695 → 0.837 µs**（−50.6%）、`"Hi"` 1.694 → 0.856 µs（−49.5%）、
+    role-only 1.134 → 0.339 µs（−70.1%）；语义黄金（None 次数 0 / 0 / 20000）逐一不变。
+  - ⭐ **顺序值得记一笔**：这次不是"想优化 → 优化"，是**先撞出崩溃**才走到这里的 —— 为了
+    省掉类型对象而去查"哪些 C 函数自带类型检查"，才测出 `PyDict_Contains` 不带。**换 C
+    实现时，先问它做不做类型检查**，别默认它与 Python 层等价。
+
 ### Fixed
+
+- **修掉 `_py_dict_contains` 对非 dict 的段错误（上一趟我自己引入的）**。
+  ⚠️ **`PyDict_Contains` 不做类型检查**：给它一个非 dict，它把那些字节**当 dict 读**然后
+  **段错误**（CPython 3.14 实测：`_Py_dict_lookup` → `dictkeys_get_index`），并不像名字暗示的
+  那样返回 `-1`。
+  - 上一趟按"出错返回 `-1`"来用它 ⇒ `{"choices":["我不是 dict"]}` 这一帧**让进程死掉**；而它
+    替代掉的 Python 层 `.get()` 原本只会抛一个可捕获的 `AttributeError`。**可达性已复现**：
+    该帧的 `choices` 是合法 list（过了 list 检查），但**它的元素**不是 dict。
+  - 修法：先用 `PyDict_Size` 确认是 dict —— **它**做类型检查，非 dict 返回 `-1` —— 1.5 ns
+    换来 `builtins.dict` 这个类型对象彻底不需要了。
+  - ⚠️ **它是被人工复现逮到的，不是被测试逮到的**：差分那 16 帧**没有这一格**（漏了"元素类型
+    不对"）。已补常驻用例 `test_stream_chunk_malformed_frames_are_skipped_not_fatal`，并做了
+    **变异验证**：拆掉守卫 ⇒ 该段**直接段错误**（2 passed / 1 failed）；还原 ⇒ 转绿。
+  - 顺带修掉同源的两点：① 顶层不是 dict 的 chunk（如 `[1,2,3]`）原本抛 `AttributeError`，
+    现在一致地 skip；② `PyList_Size` / `PyDict_Size` / `PyUnicode_GetLength` 判错类型时都会
+    **留下 error 标志**，helper 里已逐一 `PyErr_Clear` —— 否则调用方下一个 Python 层调用会
+    捡到一个属于探测的异常。新用例的第三组断言钉着这一点。
 
 - **修掉 `PyList_Size` 的声明宽度（`c_int` → `Py_ssize_t`，64 位），并把被它挡住的那处 `__len__`
   换过去**。`observability/logger.mojo` 把这个符号绑成返回 `c_int`（32 位），而它的真实返回是
