@@ -42,8 +42,8 @@ def _recovery(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """最外层兜底:未捕获异常变成 500 页面,而不是裸崩溃。"""
     try:
         return pipeline.next(req^)
-    except:
-        print("[bookmarks] 未处理的异常 -> 500")
+    except e:
+        print("[bookmarks] 未处理的异常 -> 500 | " + String(e))
         return text("Something went wrong.", 500)
 
 
