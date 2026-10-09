@@ -29,8 +29,9 @@
 ⇒ **门禁闭环至此已被一次成功的 CI 运行证明**；先前「自托管只解决起得来、不解决会不会过」的判断已被推翻。
 
 ⇒ 账单仍是唯一干净的出路：修好后删掉 `CI_RUNNER` 变量即可回到 hosted runner，那才是真正的第二个执行点。
-⚠️ 唯一仍未被任何一次运行覆盖的是 `downstream-verify` 与 `benchmark` 两个 job（见第六节）：它们在
-push 触发的 run 里**必然**是 skipped，而 **skipped 不等于它们是对的**。
+
+ℹ️ 那 2 个 skipped job 后来也被 `workflow_dispatch` 手动触发过一次（run 37887964422），**两个都是红的**
+—— 都是「从未被执行过」那一类 bug，见第六节。至此 8 个 job 全部被真实执行过至少一次。
 
 **2026-10-09 晚：第一个绿灯出现。** `Docs build gate (mkdocs --strict)` 连续两次 `success`
 （run 37820477272、37867269389）—— 本仓库 CI 史上第一个真正跑完且通过的 job，也说明文档自身在
@@ -144,9 +145,34 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
 ✅ **绿灯已证明**（2026-10-09，run `37875138677`，细节见第一节）：8 个 job 中 6 success / 2 skipped，
 `Compile gate` 七步全绿。
 
-⚠️ **仍然没跑过的只剩两个 job**：`downstream-verify`（要装 mojo-force 的最新构建做干净下游安装，
-耗网络）与 `benchmark`（性能回归，仅手动）。二者只在 `schedule` / `workflow_dispatch` 下执行 ⇒
-push 触发的 run 里必然 skipped，**skipped 不代表它们是对的**。想验它们：`gh workflow run ci.yml`。
+### 那两个「平时 skipped」的 job：首次 dispatch 就各揪出 bug
+
+用 `gh workflow run ci.yml`（run 37887964422）把 `downstream-verify` 与 `benchmark` 拉起来跑了一次 ——
+这是它们**历史上第一次真正执行**，双双失败，且失败原因都不是网络：
+
+**`downstream-verify`**
+1. **lock 校验表达式抓空 ⇒ job 必然 FAIL。** `pixi.lock` 里 nova 那一行实际是
+   `- conda: https://prefix.dev/mojo-force/linux-64/nova-5.0.0-hb0f4dca_0.conda`，而 ci.yml 找的是
+   `url: "https://repo.prefix.dev/mojo-force/..."` —— 宿主少了 `repo.`、字段是 `conda:` 而非 `url:`。
+   装包一直是对的（那次就正确锁到了 nova-5.0.0，与 `VERSION` 一致），错的只是这条校验。已改成不依赖
+   宿主前缀与字段名的写法。
+2. **mojo 没带上界 ⇒ smoke 编译必崩。** 干净下游解析到 `mojo 1.1.0-release`，而 nova 5.0.0 是拿
+   `mojo 1.0.0` 预编译的 ⇒ `Mojo precompiled file is incompatible with the current version of the Mojo
+   compiler`。根因是 nova recipe 的上界写的是 `mojo <2`，拦不住 1.1 —— ⚠️ **真实用户 `pixi add nova`
+   也会踩到**，只能靠文档教的 `mojo>=1.0.0,<1.1` 自救。已在 gate 生成的 `pixi.toml` 里按文档的写法钉住
+   （recipe 上界不动）。
+
+**`benchmark`**
+3. **`sudo apt-get install -y wrk` 无条件执行。** GitHub-hosted 有免密 sudo，自托管这台 **sudo 要密码**
+   ⇒ `sudo: a password is required` 直接 exit 1 —— 而本机 `wrk` 早就装在 `/usr/bin/wrk`。已改成
+   「先 `command -v wrk`；没有且能 `sudo -n` 才装」。
+
+⋆ 三个同属一类：**CI 没跑到过的步骤，其正确性为零。** 修完后按「命令先实测」在本地照抄 ci.yml 的 `run`
+原文重跑：`downstream-verify` 三步全绿（解析出 mojo 1.0.0、`nova smoke test: ok`）；`benchmark`
+raw-connect **9,058 QPS**（门槛 5,000）、wrk keep-alive **156,222 QPS**（门槛 60,000），均通过。
+
+⚠️ **本机限制**：自托管 runner 没有免密 sudo ⇒ 任何依赖 `sudo` 的步骤在 self-hosted 上都会失败，
+且表象伪装成「ci.yml 写错了」。写 workflow 时不能假定两种 runner 能力一致。
 
 若 `vars.CI_RUNNER` 在你的环境里不生效，把 `vars.CI_RUNNER || 'ubuntu-latest'` 直接替换成固定标签即可，
 其余步骤不受影响。
