@@ -51,12 +51,23 @@ jobs:
           pixi-bin-path: "${{ runner.temp }}/pixi-bin"
           post-cleanup: false
       - name: Compile application entry
-        run: pixi run mojo build -I src src/main.mojo -o /tmp/nova
-      - name: Compile representative tests
+        # -Xlinker 三件套不可省:缺了它 ld 报 undefined reference to `PyGILState_Ensure'
+        # / `PyGILState_Release' ⇒ failed to link executable。配方与
+        # scripts/zero_warning_gate.sh:63 一致(python3.14 提供 PyGILState*,sqlite3 给
+        # ORM 默认的 SQLiteFFIDriver)。ci.yml 从未被执行过 ⇒ 这个链接失败一直没暴露:
+        # 本地实测不带三个参数必失败,带上后 16s 编出 1.9M 产物。
         run: |
-          pixi run mojo build -I src tests/test_router.mojo
-          pixi run mojo build -I src tests/test_orm.mojo
-          pixi run mojo build -I src tests/test_middleware.mojo
+          pixi run mojo build -I src src/main.mojo -o /tmp/nova \
+            -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
+      - name: Compile representative tests
+        # 链接参数同上。-o 显式落到 /tmp:不带 -o 时 mojo 会把产物写进工作区根目录
+        # (实测生成 ./test_router),污染 checkout。
+        run: |
+          set -e
+          for t in test_router test_orm test_middleware; do
+            pixi run mojo build -I src "tests/$t.mojo" -o "/tmp/nova-ci-$t" \
+              -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
+          done
       - name: Zero-deprecation-warning gate
         run: bash scripts/zero_warning_gate.sh
       - name: Hot-path Python.evaluate gate
@@ -232,7 +243,10 @@ jobs:
       - name: Install wrk (keep-alive load client)
         run: sudo apt-get update && sudo apt-get install -y wrk
       - name: Build server binary
-        run: pixi run mojo build -I src src/main.mojo -o nova
+        # 同 Compile gate:少了 -Xlinker 三件套会 undefined reference 而链接失败。
+        run: |
+          pixi run mojo build -I src src/main.mojo -o nova \
+            -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
       - name: Multi-worker scalability gate (wrk, min 60k QPS)
         run: |
           export LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib"
