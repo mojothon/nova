@@ -23,13 +23,14 @@
 「起不来」变成了「起来了但在跑」。账单问题**本身仍未解决** —— hosted runner 依旧被拒，只是自托管
 不消耗 Actions 计费分钟，绕得过去。
 
-但**至今没有任何一次完整跑绿**。首次真实运行（run 37816868292）里，Compile gate 与 Downstream
-package verify 在 `Set up job` 阶段失败（runner 诊断日志 `SocketException (125): Operation canceled`），
-Docs build 卡在下载超过 20 分钟未结束。瓶颈是**这台机器的出网带宽**（GitHub release 单连接实测仅
-26 KB/s），不是 `ci.yml` 的配置。
+**2026-10-09 晚：第一次完整跑绿（run 37875138677）。** 8 个 job 中 **6 个 success、2 个 skipped**
+（`downstream-verify` 仅 nightly/manual、`benchmark` 仅 manual）。`Compile gate` 七步全绿，包括最慢的
+`Zero-deprecation-warning gate`（本地冷跑 >10min —— 它要预编译 nova 包并把所有测试文件逐个编一遍）。
+⇒ **门禁闭环至此已被一次成功的 CI 运行证明**；先前「自托管只解决起得来、不解决会不会过」的判断已被推翻。
 
-⇒ **自托管 runner 解决的是「job 能不能起来」，不解决「job 会不会过」。** 账单修好后删掉
-`CI_RUNNER` 变量即可回到 hosted runner，那才是真正的第二个执行点。
+⇒ 账单仍是唯一干净的出路：修好后删掉 `CI_RUNNER` 变量即可回到 hosted runner，那才是真正的第二个执行点。
+⚠️ 唯一仍未被任何一次运行覆盖的是 `downstream-verify` 与 `benchmark` 两个 job（见第六节）：它们在
+push 触发的 run 里**必然**是 skipped，而 **skipped 不等于它们是对的**。
 
 **2026-10-09 晚：第一个绿灯出现。** `Docs build gate (mkdocs --strict)` 连续两次 `success`
 （run 37820477272、37867269389）—— 本仓库 CI 史上第一个真正跑完且通过的 job，也说明文档自身在
@@ -140,10 +141,12 @@ gh run watch          # 或 gh run list --limit 5
 Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runner_name` 都确实是 `nova-ci-1`。
 即 `runs-on` 里可以用 `vars` context —— GitHub 在 `runs-on` 中限制的是 `env`，不是 `vars`。
 
-⚠️ **仍然没验证的是「绿灯」。** 截至同一天，没有任何一次 CI 完整跑绿：首次真实运行里两个 job 在
-`Set up job` 阶段失败（runner 诊断日志 `SocketException (125): Operation canceled`），Docs build 卡在
-下载超过 20 分钟。所以这句依然成立 —— **本仓库的门禁尚未被任何一次成功的 CI 运行证明过。**
-自托管 runner 解决的是「job 能不能起来」，不解决「job 会不会过」。
+✅ **绿灯已证明**（2026-10-09，run `37875138677`，细节见第一节）：8 个 job 中 6 success / 2 skipped，
+`Compile gate` 七步全绿。
+
+⚠️ **仍然没跑过的只剩两个 job**：`downstream-verify`（要装 mojo-force 的最新构建做干净下游安装，
+耗网络）与 `benchmark`（性能回归，仅手动）。二者只在 `schedule` / `workflow_dispatch` 下执行 ⇒
+push 触发的 run 里必然 skipped，**skipped 不代表它们是对的**。想验它们：`gh workflow run ci.yml`。
 
 若 `vars.CI_RUNNER` 在你的环境里不生效，把 `vars.CI_RUNNER || 'ubuntu-latest'` 直接替换成固定标签即可，
 其余步骤不受影响。

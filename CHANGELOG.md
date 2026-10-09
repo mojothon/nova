@@ -26,6 +26,7 @@
 
 ### Changed
 - `.gitignore` 忽略 `.docs-venv/`：该目录由 CI `docs-build` 与本地 docs 构建生成，此前未被忽略，每次 `git add` 都要手动绕开。
+- **CI 第一次完整跑绿（run 37875138677）**：8 个 job 中 6 success、2 skipped（`downstream-verify` 仅 nightly/manual、`benchmark` 仅 manual）；`Compile gate` 七步全绿，含最慢的 `Zero-deprecation-warning gate`。**门禁闭环至此已被证明** —— `docs/ci.md` 里「本仓库的门禁尚未被任何一次成功的 CI 运行证明过」这句已作废并改写。⚠️ 仍未被任何一次运行覆盖的只剩 `downstream-verify` 与 `benchmark` 两个 job：它们只在 `schedule` / `workflow_dispatch` 下执行，push 触发的 run 里**必然** skipped，而 **skipped 不等于它们是对的**；想验它们用 `gh workflow run ci.yml`。
 - `docs/ci.md` 第六节「尚未验证的部分」已不成立：`vars.CI_RUNNER` 于 2026-10-09 **实跑验证可用**（run 37816868292 —— Compile gate / Docs build gate / Downstream package verify 三个 job 的 `runner_name` 均为 `nova-ci-1`，即 `runs-on` 里可以用 `vars` context）。该节改写为「已经验证的 / 仍然没验证的」，并明确区分：**验证的是 job 能起来，不是 job 会过** —— 至今仍无一次完整跑绿（首次真跑两个 job 在 `Set up job` 失败于网络 `SocketException`，Docs build 卡下载 20 分钟以上）。第一节同步更新：自托管 runner 已就位，但 hosted runner 仍因账单被拒，自托管只是绕开计费分钟。第三节补两个实测坑：`~/actions-runner` 已被 nostos 项目的 runner `nostos-dev` 占用（照旧命令装会**覆盖掉它**，且 `config.sh` 不拦），以及 GitHub release 单连接下载仅 26 KB/s（16 路 `curl --range` 分段并行可到 ~500 KB/s）。另补：`sudo ./svc.sh install` 要密码时改用 `nohup ./run.sh`（普通用户运行，符合第五节安全要求），代价是开机不自启。
 
 ## [5.0.0] - 2026-10-08 — 缓存条目搬离 Python，以及一场全站的 Python 接触面清零
