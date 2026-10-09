@@ -148,14 +148,28 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
 若 `vars.CI_RUNNER` 在你的环境里不生效，把 `vars.CI_RUNNER || 'ubuntu-latest'` 直接替换成固定标签即可，
 其余步骤不受影响。
 
-**顺带修掉了 `ci.yml` 里两个从没被执行过、所以从没暴露的 bug**（都在第一次真跑时才现形，细节见 CHANGELOG）：
+**顺带修掉了 `ci.yml` 里三个从没被执行过、所以从没暴露的 bug**（前两个在第一次真跑时现形，第三个
+是本地照抄 ci.yml 的命令行实跑才逼出来的；细节见 CHANGELOG）：
 
 1. `uses: prefix-dev/setup-pixi@v0.8` —— **该版本不存在**（实际有 `v0.8.1`…`v0.8.14`、`v0.11.0`），
    除 `docs-build`（唯一不用 setup-pixi 的 job）外 7 个 job 全部在 `Set up job` 阶段失败。已改 `v0.8.14`。
 2. setup-pixi 默认装到 `~/.pixi/bin/pixi`，而 runner 与开发机同机、那里已经有了一个 ⇒
    `Destination file path ... already exists`。已加 `pixi-bin-path` 指向 runner 专属临时目录，
    并设 `post-cleanup: false`（默认清理会删 `~/.cache/rattler` 上万文件，触发本机批量删除保护并报错）。
+   ✅ **验证到了一半**：加完之后 pixi 确实下载到了新路径（run 37869575357，`_work/_temp/pixi-bin`
+   一路长到 41MB），但随后在 ~26KB/s 的网络下 `aborted`、重试 `ETIMEDOUT` —— **路径修对了，
+   下载本身扛不住**。对策见下。
+3. ⭐ **`Compile gate` 的 `mojo build` 少了必需的链接参数** ⇒ `undefined reference to
+   PyGILState_Ensure'`、`failed to link executable`。**这个 job 从来就没有通过的可能。**
+   CI 从未跑到这一步，所以只有本地照抄命令行才揪得出来（不带这三个参数 = 必失败，带上 = 16s 编出
+   1.9M 产物）。已给三处 `mojo build` 补上 `-Xlinker -L"$PWD/.pixi/envs/default/lib"
+   -lpython3.14 -lsqlite3`（配方同 `scripts/zero_warning_gate.sh:63`）；representative tests 另补
+   `-o /tmp/...`，原先不带 `-o` 时产物会掉在工作区根目录（实测生成 `./test_router`）。
 
-⚠️ 第 2 项**尚未被实跑验证** —— 改完之后 Compile gate 一直没机会跑到 setup-pixi，每次都在前一步
-`checkout` 的 `git fetch` 上被网络掐断。自托管 runner 一次只跑一个 job，所以 `Downstream verify`
-这类耗下载的 job 会把它堵在后面。
+**针对第 2 项的对策：自托管不再走 setup-pixi。** 它内部是 `downloadTool(dest)` —— dest 存在就报错，
+不存在就一定把 ~33MB 二进制重下一次。故 7 个 job 各加一步：设了 `vars.CI_RUNNER` 时把
+`~/.pixi/bin` 放进 PATH、跳过 setup-pixi；没设（GitHub-hosted）时行为与改动前完全一致。
+⚠️ 本机 pixi 曾在回收站里躺着（`~/.local/share/Trash/files/pixi`），于 2026-10-09 恢复到
+`~/.pixi/bin/pixi`（0.81.0）—— 它若再次消失，CI 会用 `::error` 明说，不会退化成莫名的
+`command not found`。自托管 runner 一次只跑一个 job，所以 `Downstream verify` 这类耗下载的 job
+会把后续 job 堵在 queued。
