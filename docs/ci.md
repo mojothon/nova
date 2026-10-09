@@ -31,7 +31,8 @@
 ⇒ 账单仍是唯一干净的出路：修好后删掉 `CI_RUNNER` 变量即可回到 hosted runner，那才是真正的第二个执行点。
 
 ℹ️ 那 2 个 skipped job 后来也被 `workflow_dispatch` 手动触发过一次（run 37887964422），**两个都是红的**
-—— 都是「从未被执行过」那一类 bug，见第六节。至此 8 个 job 全部被真实执行过至少一次。
+—— 都是「从未被执行过」那一类 bug，见第六节。修好后同一天的 run **37894874333** 里
+**8 个 job 全部 success**：这是第一次 8 个 job 都被执行且通过，也是第一次一次 skipped 都没有。
 
 **2026-10-09 晚：第一个绿灯出现。** `Docs build gate (mkdocs --strict)` 连续两次 `success`
 （run 37820477272、37867269389）—— 本仓库 CI 史上第一个真正跑完且通过的 job，也说明文档自身在
@@ -167,9 +168,17 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
    ⇒ `sudo: a password is required` 直接 exit 1 —— 而本机 `wrk` 早就装在 `/usr/bin/wrk`。已改成
    「先 `command -v wrk`；没有且能 `sudo -n` 才装」。
 
-⋆ 三个同属一类：**CI 没跑到过的步骤，其正确性为零。** 修完后按「命令先实测」在本地照抄 ci.yml 的 `run`
-原文重跑：`downstream-verify` 三步全绿（解析出 mojo 1.0.0、`nova smoke test: ok`）；`benchmark`
-raw-connect **9,058 QPS**（门槛 5,000）、wrk keep-alive **156,222 QPS**（门槛 60,000），均通过。
+⋆ 三个同属一类：**CI 没跑到过的步骤，其正确性为零。** 修完后先在本地照抄 ci.yml 的 `run` 原文复跑，
+再用 dispatch 在真实 runner 上复验（run 37894874333）—— **两个 job 均已转绿**：
+
+| 门槛 | CI 实测（run 37894874333） | 本地复跑（同一台机器、交互式负载下） |
+|---|---|---|
+| downstream：锁定 + smoke | 锁到 `nova-5.0.0`（mojo 解析为 1.0.0）、`nova smoke test: ok` | 同 |
+| benchmark raw-connect ≥ 5,000 | **11,506 QPS** | 9,058 QPS |
+| benchmark wrk keep-alive ≥ 60,000 | **283,119 QPS** | 156,222 QPS |
+
+⚠️ 两列**不可互比**：同一台机器不同时刻的负载差异很大（跑 wrk 时本机还有桌面与其他进程），
+各自只用来说明「过了门槛」，不能拿来算差距。
 
 ⚠️ **本机限制**：自托管 runner 没有免密 sudo ⇒ 任何依赖 `sudo` 的步骤在 self-hosted 上都会失败，
 且表象伪装成「ci.yml 写错了」。写 workflow 时不能假定两种 runner 能力一致。
