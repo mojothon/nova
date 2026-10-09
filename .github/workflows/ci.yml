@@ -32,7 +32,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
@@ -99,7 +99,7 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
@@ -132,7 +132,7 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
@@ -146,7 +146,7 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
@@ -170,7 +170,7 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
@@ -201,7 +201,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
@@ -241,7 +241,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8
+      - uses: prefix-dev/setup-pixi@v0.8.14
         with:
           pixi-version: latest
           cache: true
