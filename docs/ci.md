@@ -31,6 +31,12 @@ Docs build 卡在下载超过 20 分钟未结束。瓶颈是**这台机器的出
 ⇒ **自托管 runner 解决的是「job 能不能起来」，不解决「job 会不会过」。** 账单修好后删掉
 `CI_RUNNER` 变量即可回到 hosted runner，那才是真正的第二个执行点。
 
+**2026-10-09 晚：第一个绿灯出现。** `Docs build gate (mkdocs --strict)` 连续两次 `success`
+（run 37820477272、37867269389）—— 本仓库 CI 史上第一个真正跑完且通过的 job，也说明文档自身在
+`--strict` 下是干净的。同一批里 `Compile gate` 仍失败，但**性质已经变了**：不再是「起不来」，
+而是 `actions/checkout` 的 `git fetch` 连不上 github.com（`GnuTLS recv error (-110)` /
+`Failed to connect to github.com port 443`，重试三次均超时）。即**卡在本机出网，不是卡在配置**。
+
 ## 二、三条路（按推荐顺序）
 
 | # | 做法 | 是不是「不在这台开发机上」 | 代价 |
@@ -141,3 +147,15 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
 
 若 `vars.CI_RUNNER` 在你的环境里不生效，把 `vars.CI_RUNNER || 'ubuntu-latest'` 直接替换成固定标签即可，
 其余步骤不受影响。
+
+**顺带修掉了 `ci.yml` 里两个从没被执行过、所以从没暴露的 bug**（都在第一次真跑时才现形，细节见 CHANGELOG）：
+
+1. `uses: prefix-dev/setup-pixi@v0.8` —— **该版本不存在**（实际有 `v0.8.1`…`v0.8.14`、`v0.11.0`），
+   除 `docs-build`（唯一不用 setup-pixi 的 job）外 7 个 job 全部在 `Set up job` 阶段失败。已改 `v0.8.14`。
+2. setup-pixi 默认装到 `~/.pixi/bin/pixi`，而 runner 与开发机同机、那里已经有了一个 ⇒
+   `Destination file path ... already exists`。已加 `pixi-bin-path` 指向 runner 专属临时目录，
+   并设 `post-cleanup: false`（默认清理会删 `~/.cache/rattler` 上万文件，触发本机批量删除保护并报错）。
+
+⚠️ 第 2 项**尚未被实跑验证** —— 改完之后 Compile gate 一直没机会跑到 setup-pixi，每次都在前一步
+`checkout` 的 `git fetch` 上被网络掐断。自托管 runner 一次只跑一个 job，所以 `Downstream verify`
+这类耗下载的 job 会把它堵在后面。

@@ -17,6 +17,7 @@
 - **`docs/support.md`「当前已知限制」标着「当前版本（1.0.0）」**，已更正为 5.0.0，并说明该清单自 1.0 起维护、此后每条按当前版本复核。
 - **`docs/support.md` 的 gRPC 条仍写着「按拍板 DS-2 排 1.1」**，该排期已过期——至今（5.0.0）仍是手写 wire codec（`src/nova/grpc/__init__.mojo` 明说本项目无 `.proto` 编译器）。已改为标注排期过期、需要请提 issue 重新排期，避免读成「下一版就有」。
 - **README「演进路线图」把 WASM 技术验证（方向五）与迁移指南与版本化文档（方向六）写成「剩余低优先项」**，而 `PLAN.md` 收尾清单里两项均已结算（WASM 经评估关闭；`docs/migration-guide.md` 与 `docs/version.md` 已交付）。已改为陈述结算结果。
+- **`.github/workflows/ci.yml` 里两个从未被执行过、因此从未暴露的 bug**（第一次真跑才现形）：① `uses: prefix-dev/setup-pixi@v0.8` —— **该版本不存在**（实际有 `v0.8.1`…`v0.8.14`、`v0.11.0`），GitHub 报 `unable to find version v0.8`，除 `docs-build`（唯一不用 setup-pixi 的 job）外 7 个 job 全部在 `Set up job` 阶段失败；已改 `v0.8.14`（v0.8 系列最新补丁，参数兼容性风险最小）。② setup-pixi 默认把 pixi 装到 `~/.pixi/bin/pixi`，而自托管 runner 与开发机是同一台机器、那里已经有了一个 ⇒ `Destination file path ... already exists` 直接失败；已加 `pixi-bin-path: "${{ runner.temp }}/pixi-bin"` 装到 runner 专属临时目录，并设 `post-cleanup: false`（否则默认清理会删 `~/.cache/rattler` 上万文件，在本机被批量删除保护拦下并报错）。⚠️ ② **尚未被实跑验证**：改完后 Compile gate 每次都在前一步 `checkout` 的 `git fetch` 上被网络掐断。
 
 ### Added
 - 教程 `docs/examples/bookmarks-tutorial` 的 ch1 / ch2 / ch3 / ch6，`_recovery` 兜底中间件现在打印异常详情（`except e:` + `String(e)`，与框架自带的 `src/nova/middlewares/recovery.mojo` 同法），不再只打印一句固定文案——此前排查教程失败时看不到真正的异常是什么。
