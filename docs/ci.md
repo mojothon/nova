@@ -180,6 +180,18 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
 ⚠️ 两列**不可互比**：同一台机器不同时刻的负载差异很大（跑 wrk 时本机还有桌面与其他进程），
 各自只用来说明「过了门槛」，不能拿来算差距。
 
+✅ **2026-10-09 夜间：`downstream-verify` 首次无人值守自动执行即通过**（run `37918721211`，由 cron
+`17 3 * * *` 的 `schedule` 触发，该 run 7 success / 1 skipped）：干净下游 `pixi install` 后锁到
+`nova-5.0.0-hb0f4dca`（来自 `prefix.dev/mojo-force`），smoke 输出 `nova smoke test: ok`，全程 58 秒
+—— 快是因为 pixi 包缓存命中，验证本身一步没少。⇒ 这个 job 现在**两种触发方式各绿一次**
+（dispatch + nightly）。
+
+⚠️ **定时不定点**：cron 写的是 UTC 03:17，但已观察到的三次 `schedule` 运行实际启动于 UTC 10:18–10:38
+（GitHub 侧延迟约 7 小时）。`gh run list --event schedule` 显示的是实际时间，**别按 cron 时间去等**。
+
+⚠️ 至此**只剩 `benchmark` 一个 job 从未在定时路上跑过** —— 它的 `if` 只认 `workflow_dispatch`，
+nightly 里必然 skipped。它只被手动执行过一次且已绿，所以「它是对的」的证据至今只有一次。
+
 ⚠️ **本机限制**：自托管 runner 没有免密 sudo ⇒ 任何依赖 `sudo` 的步骤在 self-hosted 上都会失败，
 且表象伪装成「ci.yml 写错了」。写 workflow 时不能假定两种 runner 能力一致。
 
