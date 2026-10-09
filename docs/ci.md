@@ -159,7 +159,7 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
    宿主前缀与字段名的写法。
 2. **mojo 没带上界 ⇒ smoke 编译必崩。** 干净下游解析到 `mojo 1.1.0-release`，而 nova 5.0.0 是拿
    `mojo 1.0.0` 预编译的 ⇒ `Mojo precompiled file is incompatible with the current version of the Mojo
-   compiler`。根因是 nova recipe 的上界写的是 `mojo <2`，拦不住 1.1 —— ⚠️ **真实用户 `pixi add nova`
+   compiler`。根因是 nova recipe 的约束是 `mojo >=1.0.0,<2,!=1.1.0.dev*` —— 排得掉 `1.1.0.dev*`，却排不掉 1.1.0 final —— ⚠️ **真实用户 `pixi add nova`
    也会踩到**，只能靠文档教的 `mojo>=1.0.0,<1.1` 自救。已在 gate 生成的 `pixi.toml` 里按文档的写法钉住
    （recipe 上界不动）。
 
