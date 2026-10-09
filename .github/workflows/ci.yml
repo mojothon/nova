@@ -23,8 +23,19 @@ concurrency:
 #    or your spending limit needs to be increased."
 # GitHub-hosted 起不来的时候,**自托管 runner 不消耗 Actions 计费分钟**,
 # 是唯一能立刻恢复绿灯的路。怎么起一台:见 docs/ci.md。
-# ⚠️ 该表达式未经 CI 实跑验证 —— CI 当时因上面的账单问题根本无法启动 job。
-#    改回去只需把 vars.CI_RUNNER 换成固定标签。
+# ✅ 2026-10-09 实跑验证:vars 在 runs-on 中可用(run 37816868292,各 job 的
+#    runner_name 均为 nova-ci-1)。改回去只需把 vars.CI_RUNNER 换成固定标签。
+#
+# ── setup-pixi 的两个坑(自托管 runner 与开发机同机时)────────────────────
+# 1) 版本要写全:原先的 @v0.8 **不存在**(实际有 v0.8.1..v0.8.14、v0.11.0),
+#    GitHub 报 "unable to find version v0.8",除 docs-build(唯一不用 setup-pixi
+#    的 job)外 7 个 job 全部在 Set up job 阶段失败。ci.yml 从未被执行过一次,
+#    所以这个 bug 一直没暴露。
+# 2) pixi-bin-path 必须避开 ~/.pixi:runner 与开发机是同一台机器,setup-pixi 默认
+#    下载到 ~/.pixi/bin/pixi,而那里已经有了一个 ⇒ "Destination file path ...
+#    already exists" 直接失败。故装到 runner.temp 下的独立目录。
+#    post-cleanup: false 同理:默认清理会删 ~/.cache/rattler(上万文件),在本机
+#    被批量删除保护拦下并报错。详见 docs/ci.md。
 
 jobs:
   build:
@@ -37,6 +48,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: Compile application entry
         run: pixi run mojo build -I src src/main.mojo -o /tmp/nova
       - name: Compile representative tests
@@ -104,6 +117,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: Core framework tests
         run: |
           set -e
@@ -137,6 +152,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: Per-chapter compile + chapter-6 smoke
         run: bash scripts/tutorial_smoke.sh
 
@@ -151,6 +168,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: Protocol & streaming tests
         run: |
           set -e
@@ -175,6 +194,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: AI agent stack tests
         run: |
           set -e
@@ -206,6 +227,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: Install wrk (keep-alive load client)
         run: sudo apt-get update && sudo apt-get install -y wrk
       - name: Build server binary
@@ -246,6 +269,8 @@ jobs:
           pixi-version: latest
           cache: true
           cache-write: true
+          pixi-bin-path: "${{ runner.temp }}/pixi-bin"
+          post-cleanup: false
       - name: Prepare downstream project (clean pixi env, channels mirror main project)
         run: |
           set -euo pipefail
