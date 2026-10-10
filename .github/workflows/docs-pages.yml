@@ -57,12 +57,22 @@ jobs:
           .docs-venv/bin/pip install --upgrade pip
           .docs-venv/bin/pip install "mkdocs>=1.6,<2" "shadocs>=1.0,<2"
       - name: Build docs (strict, with site_url)
-        # mkdocs.yml 里没有 site_url —— 站点地址还没定,不想先写死一个不存在的。
-        # 这里按 Pages 的实际地址注入,sitemap 与 canonical 才不会指向空处。
+        # ⚠️ mkdocs 没有 --site-url 这个选项 —— 1.6.1 实测:No such option '--site-url'
+        # (Did you mean '--site-dir'?)、exit 2。原写法是照着想象写的,而本 workflow
+        # **从未被触发过**,所以一直没暴露:一旦启用 Pages,第一步就红。
+        # 改法:生成一份只多出 site_url 的覆盖配置。mkdocs.yml 里没有 site_url
+        # (站点地址还没定,不想先写死一个不存在的),这里按 Pages 的实际地址注入,
+        # sitemap 与 canonical 才不会指向空处。
+        # owner / repo 从 GITHUB_REPOSITORY 切,不用 github.event.repository ——
+        # 后者在 workflow_dispatch 下的形状没有实测依据,而本 workflow 只由它触发。
         run: |
-          .docs-venv/bin/mkdocs build --strict \
-            --site-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/" \
-            -d site
+          set -euo pipefail
+          OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          URL="https://${OWNER}.github.io/${REPO}/"
+          { cat mkdocs.yml; printf '\nsite_url: %s\n' "$URL"; } > mkdocs.pages.yml
+          echo "site_url -> $URL"
+          .docs-venv/bin/mkdocs build --strict -f mkdocs.pages.yml -d site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

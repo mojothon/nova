@@ -138,6 +138,8 @@ venv.bak/
 
 # mkdocs documentation
 /site
+# docs-pages workflow 按 Pages 地址现生成的覆盖配置(不是源码)
+/mkdocs.pages.yml
 
 # mypy
 .mypy_cache/
