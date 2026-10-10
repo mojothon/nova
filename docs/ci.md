@@ -213,6 +213,19 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
 ⚠️ 至此**只剩 `benchmark` 一个 job 从未在定时路上跑过** —— 它的 `if` 只认 `workflow_dispatch`，
 nightly 里必然 skipped。它只被手动执行过一次且已绿，所以「它是对的」的证据至今只有一次。
 
+### 另一个 workflow：`docs-pages.yml` 也已执行过一次
+
+✅ **2026-10-10，run `38011902684`（手动 dispatch）**：`Build docs` 那步绿，停在 `configure-pages`
+报 `Get Pages site failed` / `HttpError: Not Found` —— 即 **Pages 未启用**，与该文件头部列出的
+第 2 条前提一致，**不是 workflow 写错**（「暂不公开发布」的决定不变）。
+
+它第一次跑就揪出一个真 bug：**`mkdocs build --site-url` 这个选项根本不存在**（mkdocs 1.6.1 实测
+`No such option '--site-url'. Did you mean '--site-dir'?`，exit 2）。原写法从未被执行过，所以一直
+没暴露 —— 启用 Pages 那天就是它第一次运行时，届时第一步就红。已改为生成一份只多出 `site_url` 的
+覆盖配置（mkdocs.yml 里没有 `site_url`：站点地址还没定，不想先写死一个不存在的）。
+
+⋆ 同一类：**没跑到过的步骤，正确性为零** —— 这次是第 7 个同类 bug。
+
 ⚠️ **本机限制**：自托管 runner 没有免密 sudo ⇒ 任何依赖 `sudo` 的步骤在 self-hosted 上都会失败，
 且表象伪装成「ci.yml 写错了」。写 workflow 时不能假定两种 runner 能力一致。
 

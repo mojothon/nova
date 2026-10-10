@@ -21,6 +21,11 @@ name: Docs site (GitHub Pages)
 #
 # 启用步骤(一次性):Settings → Pages → Source 选 "GitHub Actions",
 # 然后在本页 Actions 里手动 Run workflow。
+#
+# 实测(2026-10-10,run 38011902684,手动 dispatch):本 workflow 有史以来第一次被执行。
+# `Build docs` 那步**绿**;停在 `configure-pages` —— `Get Pages site failed` /
+# `HttpError: Not Found`,即 Pages 未启用,对应上面第 2 条前提,**不是 workflow 写错**。
+# 这一次也揪出一个真 bug:`mkdocs build --site-url` 这个选项**根本不存在**(见下面那步的注释)。
 
 on:
   workflow_dispatch:
