@@ -109,8 +109,10 @@ Docs：
 
 已知未结案（本次发版未处理，非本版引入）：
 
-- CI 的 9 个 job 从未成功启动过（账号 Billing 根因）。
-- `.docs-venv` 未被 `.gitignore` 忽略（`docs-build` job 与本地都会生成它）。
+- ~~CI 的 9 个 job 从未成功启动过（账号 Billing 根因）~~ → **2026-10-09 结案**：自托管 runner `nova-ci-1` 上线后，
+  8 个 job 每次 push 都真跑（run `37894874333` 8/8 success；夜跑 `37918721211` 7 success / 1 skipped）。
+  **仍未结案的一半**：hosted runner 依旧被账单挡着 ⇒ 执行点仍只有这一台机器。详见 [ci.md](ci.md)。
+- ~~`.docs-venv` 未被 `.gitignore` 忽略~~ → **已修**：`.gitignore` 现已忽略它（`docs-build` job 与本地都会生成）。
 
 ## 1.0 Release Notes（归档）
 

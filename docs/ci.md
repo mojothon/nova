@@ -213,6 +213,10 @@ Compile gate、Docs build gate、Downstream package verify 三个 job 的 `runne
 ⚠️ 至此**只剩 `benchmark` 一个 job 从未在定时路上跑过** —— 它的 `if` 只认 `workflow_dispatch`，
 nightly 里必然 skipped。它只被手动执行过一次且已绿，所以「它是对的」的证据至今只有一次。
 
+📌 **2026-10-10 决定：保持手动，不挂进 nightly。** 理由：schedule 实际触发时间是本地 18:18–18:38
+（cron 写 UTC 03:17，GitHub 侧延迟约 7 小时），正是机器上有人的时段；拿忙时负载去撞固定的 QPS 门槛
+（raw-connect ≥ 5,000、wrk ≥ 60,000），等于给夜跑埋一个偶发红灯。要复验就 `gh workflow run ci.yml`。
+
 ### 另一个 workflow：`docs-pages.yml` 也已执行过一次
 
 ✅ **2026-10-10，run `38011902684`（手动 dispatch）**：`Build docs` 那步绿，停在 `configure-pages`

@@ -312,18 +312,20 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
     三条口径写在实现里：`Allow` 同时问 trie 与 raw 两条车道（`app.raw_get` 注册的路径也算存在）、每个动词只出现一次（两条车道都注册同一个 GET 不会列出两个）、顺序是**规范化**的（`GET, POST, DELETE`）而不是注册顺序 —— 同一张路由表必须给出逐字节相同的头部，否则把 `app.post` 挪到 `app.get` 上面就能改变线上响应。洋葱路径上，`Allow` 由管道收尾装上：中间件先看到请求（CORS 预检就靠这个），所以 405 也会被压缩 / 安全头那些部件处理到。断言见 `tests/test_router.mojo`（单元层）与 `tests/test_exception.mojo`（洋葱层，含「有中间件时仍是 405」）。
 12. **四条安全默认值已翻转**（原第 12 条「默认不开」，已随 ✅ [V2-15](docs/plans/roadmap-v2.md) 落地，这里留下的是行为表与退出开关）：会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的 `nbf` 校验 —— 四条现在默认都开，各自的退出开关是 `SessionMiddleware(secure=False)`、`SecurityHeadersConfig.production(csp="")`、`CsrfConfig.constant_time = False`、`jwt_verify(secret, token, verify_nbf=False)`。代价是真实且值得写下来的：纯 HTTP 的开发环境收不到会话 cookie（`localhost` 上表现为登录不上）；`production()` 默认的 CSP 是 `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`，**内联脚本与 CDN 资源会被挡掉**（要放松就传自己的 `csp`）；`nbf` 生效后「明天才生效」的 token 今天不再被接受。CSRF 那一条改的只是比较的**耗时**，两种写法对每个输入给出同样的答案。
 13. **多区间 `Range` 被忽略，回 200 全文**：`Range: bytes=0-9,20-29` 与非字节单位（`items=`）都不实现，客户端拿到完整正文而不是 `multipart/byteranges`。这是**有意如此** —— 只返回第一段等于骗客户端说支持了（见 [docs/static-files.md](docs/static-files.md) 的「字节范围」）。单区间的三种写法与越界时的 `416` 都是完整的。 ⬜ [V2-19](docs/plans/roadmap-v2.md)。
-14. **门禁只在 maintainer 本机被执行过：CI 每次 push 都会触发，但 job 从未真正启动**（2026-09-29 查实）：
-    `ci.yml` 8 个 job + `docs-pages.yml` 1 个，每次都是 `0s` / `not started`，四到六秒内结束，报错来自**账号侧而非配置** ——
-    GitHub 因账单 / 支出限额问题拒绝启动 hosted runner（原文：`The job was not started because recent account
-    payments have failed or your spending limit needs to be increased`）。也就是说：棘轮门禁（385）、零警告门禁、
-    教程逐章 smoke、131 段测试 —— 这些**没有一处被第二个执行点验证过**，「项目是否健康」的真相只有一个副本。
-    ⚠️ 这类失败是**沉默**的：push 本身不会变红，只有 `gh run list` 才显示 `failure`。
-    出路按推荐顺序：① 去 Settings → Billing 处理付费 ⇒ hosted runner 立刻恢复，且这才是真正「不在本机」的机器；
-    ② 自托管 runner 装在**另一台**机器 —— **它不消耗 Actions 计费分钟**，所以账单挡不住它；③ 装在开发本机 ——
-    这会把门禁从「我记得跑一下」变成「push 就跑 + 全新 checkout」（本地没提交的文件与改了一半的依赖进不去），
-    但**不算**第二个执行点：同一台机器上的绿灯证明不了换台机器也能过。
-    两个 workflow 的 `runs-on` 已改成 `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`：不设 `CI_RUNNER` 时行为与以前一致，
-    设了才切自托管（⚠️ 该表达式**未经实跑验证** —— 写下它时 CI 因上述账单问题根本无法启动 job）。
+14. **门禁现在真的在跑，但执行点仍只有这一台机器**（2026-10-10 更新；原第 14 条「job 从未真正启动」已被自托管 runner 推翻）：
+    2026-10-09 起装了自托管 runner `nova-ci-1`（`~/actions-runner-nova`，见 [docs/ci.md](docs/ci.md)），`ci.yml` 的 8 个 job
+    每次 push 都真跑：run `37894874333`（dispatch）**8 个 job 全部 success**；同日夜间 `37918721211`（schedule）
+    7 success / 1 skipped，其中 `downstream-verify` **首次无人值守执行即通过**（干净下游锁到 `nova-5.0.0-hb0f4dca`、
+    smoke 输出 `nova smoke test: ok`）。`docs-pages.yml` 也已执行过一次（run `38011902684`：Build 那步绿，
+    停在 Pages 未启用）。`runs-on` 里那个 `vars.CI_RUNNER` 表达式**已实跑验证** —— 设了它之后 job 确实落在 `nova-ci-1`。
+
+    ⚠️ **但 runner 装在开发本机，严格说仍不算第二个执行点**：同一台机器上的绿灯证明不了换台机器也能过。
+    真正「不在这台机器上」的那条路依然是修好账单、回到 hosted runner（账单修好前它一直被拒）。
+    它能挡住的是「忘了跑」和「脏工作区」—— 每次都是全新 checkout，本地没提交的文件与改了一半的依赖进不去。
+
+    ⭐ 真跑之后从「从未执行过的步骤」里揪出 **7 个 bug**（`setup-pixi@v0.8` 版本不存在、pixi 装到已存在的路径、
+    `mojo build` 缺链接参数、`pixi.lock` 校验表达式抓空、下游 mojo 没上界、`sudo apt-get` 在自托管上要密码、
+    `mkdocs build --site-url` 选项根本不存在），全部已修 —— 教训是：**没跑到过的步骤，正确性为零**。
     注册步骤与安全提醒（runner 能执行仓库内任意代码）见 [docs/ci.md](docs/ci.md)。
 
 ### 🚫 不适合的场景
@@ -356,3 +358,4 @@ PLAN.md 收尾清单里的最后两项均已结算：WASM 技术验证（方向�
 
 ---
 *Built with 🔥 by a System Architect and a Mojo Enthusiast.*
+
