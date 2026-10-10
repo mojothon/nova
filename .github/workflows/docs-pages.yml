@@ -63,8 +63,10 @@ jobs:
         # 改法:生成一份只多出 site_url 的覆盖配置。mkdocs.yml 里没有 site_url
         # (站点地址还没定,不想先写死一个不存在的),这里按 Pages 的实际地址注入,
         # sitemap 与 canonical 才不会指向空处。
-        # owner / repo 从 GITHUB_REPOSITORY 切,不用 github.event.repository ——
-        # 后者在 workflow_dispatch 下的形状没有实测依据,而本 workflow 只由它触发。
+        # owner / repo 从 GITHUB_REPOSITORY 切(任何事件下都有),不用 github.event.repository
+        # —— 后者在 workflow_dispatch 下**实测是有值的**:首次真跑的日志里确实展开成了
+        # mojothon/nova。它是事件载荷的一部分、形状随事件类型而变,而本 workflow 只由
+        # workflow_dispatch 触发,不值得为它多担一份依赖。
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY%%/*}"
