@@ -30,6 +30,7 @@
 ### Added
 - 教程 `docs/examples/bookmarks-tutorial` 的 ch1 / ch2 / ch3 / ch6，`_recovery` 兜底中间件现在打印异常详情（`except e:` + `String(e)`，与框架自带的 `src/nova/middlewares/recovery.mojo` 同法），不再只打印一句固定文案——此前排查教程失败时看不到真正的异常是什么。
 
+- **自托管 runner 保活 cron（`docs/ci.md` 第三节新增「保活」小节）**：前台 `nohup ./run.sh` 停了不会自己回来，而这件事**不会让 push 变红** —— 只有 `gh run list` 看得出夜跑断了（与第一节那种沉默失败同类）。现已加一条每 10 分钟的 cron：`pgrep -f 'Runner[.]Listener'` 没在跑就重新拉起，覆盖重启与崩溃两种情况（不写 `@reboot`，避免开机时两条同时触发、互相抢着启动）。⚠️ 模式必须写成字符类 `Runner[.]Listener`：写成 `Runner.Listener` 会匹配到 cron 自己的 `sh -c`，判定恒为「已在跑」⇒ 保活**永不触发**（已做 A/B 实跑对照：错写法匹配到 `sh -c pgrep -af 'Runner.Listener'` 自身）。实测：杀掉进程后 GitHub 侧转为 `offline`，**5.5 分钟**后被 cron 拉起并 `√ Connected to GitHub`。
 ### Changed
 - `.gitignore` 忽略 `.docs-venv/`：该目录由 CI `docs-build` 与本地 docs 构建生成，此前未被忽略，每次 `git add` 都要手动绕开。
 - **CI 第一次完整跑绿（run 37875138677）**：8 个 job 中 6 success、2 skipped（`downstream-verify` 仅 nightly/manual、`benchmark` 仅 manual）；`Compile gate` 七步全绿，含最慢的 `Zero-deprecation-warning gate`。**门禁闭环至此已被证明** —— `docs/ci.md` 里「本仓库的门禁尚未被任何一次成功的 CI 运行证明过」这句已作废并改写。⚠️ 仍未被任何一次运行覆盖的只剩 `downstream-verify` 与 `benchmark` 两个 job：它们只在 `schedule` / `workflow_dispatch` 下执行，push 触发的 run 里**必然** skipped，而 **skipped 不等于它们是对的**；想验它们用 `gh workflow run ci.yml`。 同一天后续 run **37894874333** 里 **8 个 job 全部 success** —— 第一次 8 个 job 都被执行且通过、一次 skipped 都没有。

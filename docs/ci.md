@@ -97,13 +97,34 @@ sudo ./svc.sh install && sudo ./svc.sh start
 nohup ./run.sh > /tmp/runner.log 2>&1 &
 ```
 
-⚠️ 代价是**开机不自启**：机器重启后要手动再跑一次（nova 这台机器就是
-`cd ~/actions-runner-nova && nohup ./run.sh &`）。确认是否上线：
+⚠️ 代价是**开机不自启**：`nohup` 起来的进程，机器重启或它自己崩掉之后不会回来（对策见下面「保活」）。
+确认是否上线：
 
 ```bash
 gh api repos/mojothon/nova/actions/runners --jq '.runners[] | "\(.name) | status=\(.status)"'
 # 看到 nova-ci-1 | status=online 即可
 ```
+
+### 保活：让 runner 在重启 / 崩溃后自己回来
+
+前台 `nohup` 唯一的洞是**停了没人知道** —— push 不会变红，只有 `gh run list` 才看得出夜跑断了
+（正是第一节里那种沉默失败）。补一条 cron 就够了：每 10 分钟查一次，没在跑就拉起，
+**重启与崩溃两种情况都覆盖**（不写 `@reboot` 是为了避免开机时两条同时触发、互相抢着启动）。
+
+```bash
+crontab -e    # 加这一行，目录换成你自己的 runner 目录
+*/10 * * * * /usr/bin/pgrep -f 'Runner[.]Listener' >/dev/null || (cd $HOME/actions-runner-nova && nohup ./run.sh >> /tmp/runner-cron.log 2>&1 &)
+```
+
+⚠️ **模式别写成 `Runner.Listener`。** `pgrep -f` 会连 cron 自己那条 `sh -c` 一起匹配上 ⇒ 判定永远是
+「已在跑」，保活**永不触发**。实测对照：错写法会匹配到 `sh -c pgrep -af 'Runner.Listener'` 自身。
+用 `Runner[.]Listener` 这种字符类写法规避 —— 正则只匹配真进程，不匹配命令行里那段字面文本。
+
+实测（2026-10-10，nova 这台机器）：`pkill -f 'actions-runner-nova/bin/Runner[.]Listener'` 杀掉后
+GitHub 侧转为 `offline`，**5.5 分钟后**被 cron 拉起并 `√ Connected to GitHub`。中断上限就是一个
+cron 周期（10 分钟），且只在这台机器上验过。
+
+ℹ️ 这条 cron 只保证「进程在」，不保证「job 能过」—— 后者仍然靠 run 变红来暴露。
 
 `./config.sh` 的注册 token 也能在 GitHub 网页上拿到：Settings → Actions → Runners → New self-hosted runner。
 
