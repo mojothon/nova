@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
 # 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
 context:
-  version: "5.0.0"
+  version: "5.0.1"
 
 package:
   name: "nova"
-  version: 5.0.0
+  version: 5.0.1
 
 source:
   # rattler-build 对目录 path 是「内容平铺」到 work 根:仅写 nova 会丢失
@@ -72,12 +72,17 @@ build:
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
 requirements:
   run:
-    # 必须显式排除 max-nightly 的 dev 版:conda 排序会把 1.1.0.dev* 排在
-    # 1.0.0 final 之前;且 conda 版本比较中 1.1.0.dev < 1.1,普通上限 <1.1
-    # 拦不住它(与早期 25.x dev 版被 <2 排除同理,只是现在 dev 落在同 minor)。
-    # 用 != 通配精确剔除 dev 系列,区间内仅剩 1.0.0 / 26.5.0 final
-    # (与 pixi.lock 锁定一致)。
-    - mojo >= 1.0.0,<2,!=1.1.0.dev*
+    # ⚠️ 上界必须是 <1.1 而不是 <2 —— 2026-10-12 实测官方通道 mojo 的版本集合为
+    #   [0.25.6.0, 0.25.6.1, 0.25.7.0, 0.26.1.0, 0.26.2.0, 1.0.0, 1.0.0b1,
+    #    1.0.0b2, 1.1.0, 25.5.0]:1.1.0 final 已经发布,<2 会放行它,而 nova 5.0.x
+    #    是拿 mojo 1.0.0 预编译的 ⇒ 装上 1.1.0 加载即失败("precompiled file ...
+    #    is older than compiler version 1.1.0")。这是 README Install 段那条
+    #    「教用户自己写 mojo>=1.0.0,<1.1」的根因 —— 本条修的是根。
+    #   (旧注释把 26.5.0 当成了 mojo 的版本:那是 max / max-core 的版本,mojo
+    #    没有 26.5.0,与 pixi.lock 锁定的 mojo 1.0.0 并不冲突。)
+    # !=1.1.0.dev* 继续保留:conda 排序把 1.1.0.dev* 排在 1.0.0 final 之前,
+    # 且 1.1.0.dev < 1.1 ⇒ 光有 <1.1 拦不住它,只能通配剔除。
+    - mojo >= 1.0.0,<1.1,!=1.1.0.dev*
     # nova.mojoc 公开闭包经 nova.llm.max_engine 引用 max.pipelines(与 pixi.toml
     # 的 max 依赖一致);缺它时加载 nova.mojoc 报 "unable to locate module 'max'"。
     - max >= 26.5.0,<27,!=26.6.0.dev*

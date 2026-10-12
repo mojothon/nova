@@ -12,7 +12,7 @@ name = "nova"
 # 暂时注释掉 preview，避免触发不稳定的本地源码编译
 # preview = ["pixi-build"]
 platforms = ["linux-64"]
-version = "5.0.0"
+version = "5.0.1"
 
 [tasks]
 test = "bash tests/run_tests.sh"
@@ -93,7 +93,10 @@ publish = { cmd = "bash scripts/publish.sh", env = { PREFIX_API_KEY = "$PREFIX_A
 PYTHONPATH = "../mojo-bcrypt"
 
 [dependencies]
-mojo = ">=1.0.0"
+# ⚠️ 上界必须写:官方通道已有 mojo 1.1.0 final(2026-10-12 实测),而 nova 5.0.x
+# 是拿 mojo 1.0.0 预编译的 —— 解析到 1.1.0 时加载即失败。抬依赖改两处:
+# 这里只管开发树,src/recipe.yaml 的 requirements.run 才决定装出来的 nova 拉谁。
+mojo = ">=1.0.0,<1.1"
 python = ">=3.10,<=3.14"
 max = ">=26.5.0,<27"
 json = ">=0.1.1,<0.2"
