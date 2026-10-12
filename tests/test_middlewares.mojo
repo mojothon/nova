@@ -24,8 +24,10 @@ from nova.middlewares.ratelimit import (
     SLOT_TOKENS,
     RateLimitMiddleware,
     _alloc_cell,
+    _bucket_for,
     _bucket_slot,
     _cell_store_i64,
+    _client_hash,
     _take_token,
 )
 from nova.middlewares.requestid import RequestIDMiddleware
@@ -384,6 +386,44 @@ def test_ratelimit_rate_sets_the_refill_speed() raises:
     print("[PASS] ratelimit_rate_sets_the_refill_speed")
 
 
+def test_ratelimit_per_client_table_outgrows_the_old_64() raises:
+    """Distinct clients keep distinct buckets — the 64-slot table lost that.
+
+    At 64 stripes, past ~64 concurrently active clients a newcomer found
+    every probe taken and was handed the base slot, evicting its tenant —
+    and an eviction *restocks* the bucket, so both clients got a full
+    quota back instead of the one they had just spent. Per-client limiting
+    quietly stopped limiting. This walks 200 synthetic clients through
+    `_bucket_for` and counts how many distinct stripes they occupy; with
+    64 stripes the answer cannot exceed 64, so the bar below fails at the
+    old size and passes at the current one.
+    """
+    var cell = _alloc_cell(STRIPES * CELL_STRIDE)
+    var shared = 0
+    for i in range(200):
+        var key_i = _client_hash("10.0." + String(i // 256) + "." + String(i % 256))
+        var stripe_i = _bucket_for(cell, key_i, Int64(0), 1)
+        var collided = False
+        for j in range(i):
+            var key_j = _client_hash("10.0." + String(j // 256) + "." + String(j % 256))
+            if _bucket_for(cell, key_j, Int64(0), 1) == stripe_i:
+                collided = True
+                break
+        if collided:
+            shared += 1
+    var distinct = 200 - shared
+    assert_true(
+        distinct >= 150,
+        "200 clients occupy >= 150 distinct buckets (a 64-slot table caps at 64): "
+        + String(distinct),
+    )
+    print(
+        "[PASS] ratelimit_per_client_table_outgrows_the_old_64 ("
+        + String(distinct)
+        + "/200 distinct)"
+    )
+
+
 def test_ratelimit_default_is_one_bucket_for_everyone() raises:
     """The default still spends one bucket — per-client is the opt-in."""
     var rl = RateLimitMiddleware(rate=1, burst=1)
@@ -620,6 +660,7 @@ def main() raises:
     test_ratelimit_tight_burst()
     test_ratelimit_rate_sets_the_refill_speed()
     test_ratelimit_default_is_one_bucket_for_everyone()
+    test_ratelimit_per_client_table_outgrows_the_old_64()
     test_ratelimit_per_client_buckets()
 
     # RequestIDMiddleware

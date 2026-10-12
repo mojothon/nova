@@ -105,8 +105,21 @@ Counting tokens in nanoseconds makes the refill a plain multiply —
 path.
 """
 
-comptime STRIPES = 64
-"""Buckets the table holds.  Fixed: no lock, no growth, no eviction pass."""
+comptime STRIPES = 1024
+"""Buckets the table holds.  Fixed: no lock, no growth, no eviction pass.
+
+1024 buckets × 3 cells × 8 B = 24 KiB, allocated once in ``install()`` —
+nothing on the request path scales with this number.
+
+It used to be 64. Past ~64 concurrently active clients, a newcomer found
+every probe taken and was handed the base slot, evicting its tenant — and
+an eviction *restocks* the bucket, so both clients got a full quota back
+instead of the one they had just spent. Per-client limiting quietly
+stopped limiting. 1024 does not remove that ceiling (a fixed table always
+has one), it moves it past the client count one worker realistically
+sees. Counting per API key or per tenant across workers still belongs in
+Redis; see README「已知缺口」第 9 条.
+"""
 
 comptime PROBES = 4
 """How far to look for a client's bucket before the base slot is reused."""

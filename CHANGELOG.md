@@ -23,6 +23,16 @@
   那处是会被下游照抄的坏榜样（对应已知缺口第 10 条）。
 
 ### Fixed
+
+- **per-client 限流在真实客户端规模下形同虚设**（已知缺口第 9 条）：`RateLimitMiddleware(per_client=True)`
+  的桶表固定 **64** 槽，同时活跃的不同客户端超过槽位时，新来的客户端发现 4 步探测全被占，就被塞进 base
+  槽、把原租户挤走 —— 而挤走走的是 `_stock()`，**把桶重新装满**，于是双方都拿回满配额而不是刚花掉的那一个，
+  限流实际失效。槽位抬到 **1024**（24 KiB，`install()` 里一次性分配，不进请求路径 ⇒ 无每请求成本）。
+  新增回归测试 `test_ratelimit_per_client_table_outgrows_the_old_64`（`tests/test_middlewares.mojo`）：断言
+  200 个不同客户端要占 ≥150 条槽位；变异验证 —— 槽位改回 64 时实测只占 80 条，测试如期变红。跨进程配额
+  仍要 Redis（第 2 条不变，本条只修进程内的挤占）。
+
+### Fixed
 - **README「诚实的局限性」第 3 条与实现相反**：自 4.0.0 起（[V2-17](docs/plans/roadmap-v2.md) 结算）`TaskBroker` 的 `reliable` 默认已是 `True`，`enqueue` / `consume` 这组朴素 API 由可靠路径提供服务（reserve → ack，租约超时回收重投），而旧文案仍以现在时写着「默认那条路（`consume`）仍然会丢」——读者照它做会以为默认会丢任务。已改为陈述当前语义，并保留「`reliable=False` 那条路仍然会丢」（这才是本条留在清单里的理由）、两条诚实限制（at-least-once、崩溃残留的是租约不是任务）以及「升 4.0.0 前先排空旧队列，两条路径键空间不互通」。代码、测试（`tests/test_broker_reliable_switch.mojo`）与 roadmap 三处原本都已跟上，只有 README 没跟上。
 - **`docs/support.md`「当前已知限制」标着「当前版本（1.0.0）」**，已更正为 5.0.0，并说明该清单自 1.0 起维护、此后每条按当前版本复核。
 - **`docs/support.md` 的 gRPC 条仍写着「按拍板 DS-2 排 1.1」**，该排期已过期——至今（5.0.0）仍是手写 wire codec（`src/nova/grpc/__init__.mojo` 明说本项目无 `.proto` 编译器）。已改为标注排期过期、需要请提 issue 重新排期，避免读成「下一版就有」。
