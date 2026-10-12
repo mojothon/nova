@@ -12,6 +12,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **裸 `assert` 门禁（`pixi run gate-no-bare-assert`，CI 同名 step）**：`scripts/check_no_bare_assert.py`
+  扫 `src/` 与 `tests/` 下全部 `.mojo`，命中行首 `assert` / `debug_assert` 即红。Mojo 1.0.0 把两者编译成
+  空操作 ⇒ 用 `assert` 写的断言恒过（假绿），Nova 的测试一律 `nova.testing.check`（打印 + `abort()`，
+  exit 132）。匹配刻意收窄（要求同行是调用或比较形式），以免把注释/文档里的英文散文当代码误报；确有
+  非测试用途可在行尾写 `# allow-bare-assert`。已做变异验证：造一个真 `assert` 的文件确认变红，造两行
+  散文确认不误报。顺带把 `src/nova/security/hash.mojo` 的 docstring 示例从 `assert` 改成 `check` ——
+  那处是会被下游照抄的坏榜样（对应已知缺口第 10 条）。
+
 ### Fixed
 - **README「诚实的局限性」第 3 条与实现相反**：自 4.0.0 起（[V2-17](docs/plans/roadmap-v2.md) 结算）`TaskBroker` 的 `reliable` 默认已是 `True`，`enqueue` / `consume` 这组朴素 API 由可靠路径提供服务（reserve → ack，租约超时回收重投），而旧文案仍以现在时写着「默认那条路（`consume`）仍然会丢」——读者照它做会以为默认会丢任务。已改为陈述当前语义，并保留「`reliable=False` 那条路仍然会丢」（这才是本条留在清单里的理由）、两条诚实限制（at-least-once、崩溃残留的是租约不是任务）以及「升 4.0.0 前先排空旧队列，两条路径键空间不互通」。代码、测试（`tests/test_broker_reliable_switch.mojo`）与 roadmap 三处原本都已跟上，只有 README 没跟上。
 - **`docs/support.md`「当前已知限制」标着「当前版本（1.0.0）」**，已更正为 5.0.0，并说明该清单自 1.0 起维护、此后每条按当前版本复核。

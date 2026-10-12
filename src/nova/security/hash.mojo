@@ -23,10 +23,14 @@ the native format.
 Usage::
 
     from nova.security import hash_password, verify_password
+    from nova.testing import check
 
     var hashed = hash_password("s3cret!!")
-    assert verify_password("s3cret!!", hashed)
-    assert not verify_password("wrong", hashed)
+    check(verify_password("s3cret!!", hashed), "correct password verifies")
+    check(not verify_password("wrong", hashed), "wrong password is rejected")
+
+Not ``assert``: Mojo 1.0.0 compiles it to a no-op, so an assertion written
+that way passes whatever the value is. See README「已知缺口」第 10 条.
 """
 
 from std.collections import List

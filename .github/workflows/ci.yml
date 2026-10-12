@@ -88,6 +88,10 @@ jobs:
           done
       - name: Zero-deprecation-warning gate
         run: bash scripts/zero_warning_gate.sh
+      - name: No-bare-assert gate
+        # Mojo 1.0.0 compiles `assert` / `debug_assert` to a no-op, so a test
+        # written with them is a false green (README「已知缺口」第 10 条).
+        run: pixi run gate-no-bare-assert
       - name: Hot-path Python.evaluate gate
         # A single Python.evaluate on the request path costs more than a
         # whole request budget at 31k QPS, so core/ and routing/ are hard
