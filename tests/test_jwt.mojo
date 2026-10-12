@@ -438,6 +438,39 @@ def test_verify_json_native() raises:
 # Runner
 # ═══════════════════════════════════════════════════════════════════════
 
+def test_empty_secret_is_refused() raises:
+    """An empty HMAC key is no key — signing and verifying both refuse it.
+
+    Nothing stopped ``secret=""`` before: the docstring said ">= 32 bytes
+    recommended" and the code checked nothing at all. A token signed with
+    an empty key can be minted by anyone who knows the algorithm, so this
+    is the one key rule worth enforcing in code rather than in prose.
+    """
+    var caught_create = False
+    try:
+        _ = jwt_create("", "1", "admin", "a@b.c", 3600)
+    except e:
+        caught_create = True
+        assert_true("empty" in String(e), "create error should mention empty secret")
+    assert_true(caught_create, "jwt_create with an empty secret should raise")
+
+    var token = jwt_create(
+        "test-secret-32-bytes-xxxxxxxxxxxxx", "1", "user", "e@t.com", 3600
+    )
+    var caught_verify = False
+    try:
+        _ = jwt_verify("", token)
+    except e:
+        caught_verify = True
+        assert_true("empty" in String(e), "verify error should mention empty secret")
+    assert_true(caught_verify, "jwt_verify with an empty secret should raise")
+
+    # A real secret still works — the refusal must not swallow good keys.
+    var claims = jwt_verify("test-secret-32-bytes-xxxxxxxxxxxxx", token)
+    assert_true(String(claims["sub"]) == "1", "a real secret must still verify")
+    print("[PASS] empty_secret_is_refused")
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -456,6 +489,7 @@ def main() raises:
     tests.append("test_special_char_claims_roundtrip")
     tests.append("test_verify_json_native")
     tests.append("test_nbf_is_enforced_by_default")
+    tests.append("test_empty_secret_is_refused")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -487,6 +521,8 @@ def main() raises:
                 test_verify_json_native()
             elif name == "test_nbf_is_enforced_by_default":
                 test_nbf_is_enforced_by_default()
+            elif name == "test_empty_secret_is_refused":
+                test_empty_secret_is_refused()
             passed += 1
             print("  PASS " + name)
         except e:

@@ -104,6 +104,15 @@ def jwt_create(
     and expiration (``exp``) is ``iat + expires_in``.  The header
     is fixed ``{"alg":"HS256","typ":"JWT"}``.
     """
+    # An empty HMAC key is not a weak key, it is no key at all: anyone who
+    # knows the algorithm can mint a token this server will accept. Refuse
+    # it at both ends — signing (here) and verifying (_verified_claims).
+    if secret.byte_length() == 0:
+        raise Error(
+            "jwt_create: secret must not be empty (an empty HMAC key lets"
+            " anyone forge a token)"
+        )
+
     var iat = _now_unix()
     var exp = iat + expires_in
 
@@ -214,6 +223,15 @@ def _verified_claims(
 
     ``nbf`` is checked unless the caller passed ``verify_nbf=False``.
     """
+    # Same refusal as in ``jwt_create``, from the verifying side: without
+    # it a deployment configured with an empty secret accepts tokens that
+    # anyone can forge.
+    if secret.byte_length() == 0:
+        raise Error(
+            "jwt_verify: secret must not be empty (an empty HMAC key lets"
+            " anyone forge a token)"
+        )
+
     # ── Split token into 3 segments ──────────────────────────────
     var dot1 = _find(token, ".", 0)
     var dot2 = _find(token, ".", dot1 + 1)

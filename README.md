@@ -251,6 +251,11 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 - **只有 Linux**。macOS / Windows 从未编译或运行过；`--workers` 依赖读取 `/proc/self/cmdline`，Windows 上必然不可用。
 - **性能数字只来自单机 wrk**：回环网络 + keep-alive + 极小 JSON，无 TLS、无数据库、无跨机。117k 是上界，不是生产吞吐——真实业务请把这些数字当成"框架开销的下界"。
 - **没有第三方安全审计**。JWT / 密码哈希 / CSRF 是自有实现，未经密码学审计；默认配置不等于合规结论。
+  2026-10-12 补了一轮**内部自查** —— 自查不是审计，也不能替代审计，它只能说明「我们查过这几项、结论是这样」：
+  - **JWT**：不读 token 自带的 `alg`，始终按 HS256 重算 HMAC 后比对 ⇒ `alg: none` 与算法混淆都不成立；签名比对是常量时间（先比长度、再逐字节 XOR 累加，无提前退出）；**缺 `exp` 直接拒绝**（不存在「永不过期」的令牌）；`nbf` 默认校验。没做的是 `aud` / `iss` 校验 —— 两者是可选声明，多服务互发令牌时请自己校验。
+  - **CSRF**：`CsrfConfig.constant_time` 默认开，比对走逐字节 XOR 累加；长度比较刻意留在循环外（长度不是秘密）。
+  - **密码哈希**：`$nova-bcrypt$` 自有 KDF（50 rounds）比对走 `constant_time_compare`；legacy `$2a$/$2b$/$2y$` 委托 Python `bcrypt.checkpw`。
+  - ⚠️ 自查**发现并修掉一处**：签发与验证此前都不拒绝空 `secret` —— 空 HMAC 密钥不是弱密钥而是没有密钥，任何知道算法的人都能伪造出会被接受的令牌。现在两侧都直接抛错（`jwt_create` / `jwt_verify`）。**≥32 字节仍是建议而非强制**（RFC 7518 对 HS256 的要求）：强制会打断现有部署，短密钥的风险请自行评估。
 - **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`），没有长时间、高并发或故障注入测试；生产默认仍是 SQLite。
 - **LLM Provider 只有 OpenAI / Anthropic / Ollama 跑过端到端** —— 前两者是公开 API + 本地 mock，**Ollama 是真服务**：2026-09-28 起 `tests/test_llm_ollama_live.mojo` 会在装了 Ollama 的机器上真实完成一次对话，校验非流式响应解析（content / model 回显 / `prompt_tokens` / `completion_tokens`）、`chat()` 对 `stream=True` 的强制关闭（不会吐回 SSE 帧）以及 `chat_stream` 的真流式分块；没装 Ollama 或没有已装模型时该测试**跳过**（打印 `SKIP:` 退出 0），既不红也不假绿。
   ⚠️ 联调实测出一点：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装该模型就直接失败** —— 要显式传 `ChatRequest.model`。

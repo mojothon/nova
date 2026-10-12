@@ -12,6 +12,20 @@
 
 ## [Unreleased]
 
+### Security
+
+- **签发与验证都拒绝空 `secret`**（安全自查发现，README「未验证」段已记结论）：此前 `jwt_create` / `jwt_verify`
+  对 secret 零校验，docstring 里的「>= 32 bytes recommended」只是一句散文 —— 而空 HMAC 密钥不是弱密钥而是
+  **没有密钥**，任何知道算法的人都能伪造出会被接受的令牌。现在两侧都在入口抛错（错误信息里带 `empty`），
+  由 `tests/test_jwt.mojo` 的 `test_empty_secret_is_refused` 钉住（顺带断言真 secret 仍能签发/验证，防止
+  这道闸把正常用法一起挡掉）。≥32 字节仍只是建议：强制会打断现有部署，故不动。
+
+### Added
+
+- **安全自查（不替代审计）**：README「未验证」段补了逐项结论 —— JWT 不读 token 自带 `alg`（`alg: none`
+  与算法混淆不成立）、签名比对常量时间、缺 `exp` 直接拒绝（无永不过期令牌）、`nbf` 默认校验，未做的是
+  `aud` / `iss`；CSRF 常量时间比对默认开；密码哈希比对走 `constant_time_compare`。
+
 ## [5.0.1] - 2026-10-12 — 排掉 mojo 1.1.0(新人第一步的坑),以及 per-client 限流的槽位
 
 ### Added
