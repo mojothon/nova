@@ -2685,6 +2685,29 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 117. DbValue / Row — the native row values the drivers hand back
+#
+# Rows cross the driver boundary as Python tuples today, and building the
+# tuple is where most of the per-row cost sits. DbValue/Row are what
+# replaces them, so they are pinned down directly rather than through the
+# ORM: each kind round-trips, widening works, NULL reads as the empty value
+# instead of raising, the text fallbacks parse signs/fractions/exponents,
+# bool accepts what PostgreSQL ("t"/"f"), SQLite and MySQL (0/1) emit — and
+# every bad read raises rather than turning into a silent zero, which is
+# exactly what a driver refactor would otherwise produce.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 117. DbValue / Row (native row values for DatabaseDriver) ---"
+
+if nova_run "$SCRIPT_DIR/test_rowvalue.mojo" > /tmp/nova_rowvalue.log 2>&1; then
+    log_pass "DbValue/Row: kinds round-trip, widening works, NULL reads empty, text fallbacks parse, bad reads raise"
+else
+    cat /tmp/nova_rowvalue.log
+    log_fail "DbValue/Row (native row values for DatabaseDriver)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
