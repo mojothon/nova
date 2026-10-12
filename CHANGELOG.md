@@ -22,9 +22,30 @@
 
 ### Added
 
+- **PG/MySQL 故障注入套件（`scripts/db_faults.sh` + `tests/test_db_faults.mojo`）**，并接入 CI 新 job
+  `external-db`（该 job 同时跑 `db_smoke.sh` —— 此前 CI 里**没有**任何外部数据库的 job，连 happy path
+  的 docker 冒烟都只在本地跑过，这正是已知缺口第 2 条的前半）。8 条故障：
+  - **PG**：`pg_terminate_backend` 杀掉后端后下一条语句抛错、且服务仍可用；`statement_timeout` 触发后
+    连接未被污染；事务中途被杀不留半提交；端口不可达抛错而非崩溃；池到 `max_size` 后 `acquire()` 抛错
+    而非超发；租借期间死掉的连接不会被池再发出来。
+  - **MySQL**：`KILL CONNECTION` 后抛错且服务仍可用；端口不可达抛错而非崩溃。
+  - 每条故障都对**同一条语句**做前后对照（先成功、再抛错）。少了「先成功」这一半，「它抛错了」与
+    「服务压根没起来」在观测上无法区分 —— 那不是故障注入，只是连通性检查。
+  - 变异验证三个：移除 `pg_terminate_backend` 调用（故障没注入 → 红）、把断言期望取反（红）、
+    把本次的池修复回退（红）。三者都能变红，说明断言不是恒真的摆设。
+
 - **安全自查（不替代审计）**：README「未验证」段补了逐项结论 —— JWT 不读 token 自带 `alg`（`alg: none`
   与算法混淆不成立）、签名比对常量时间、缺 `exp` 直接拒绝（无永不过期令牌）、`nbf` 默认校验，未做的是
   `aud` / `iss`；CSRF 常量时间比对默认开；密码哈希比对走 `constant_time_compare`。
+
+### Fixed
+
+- **`ConnectionPool.release()` 归还一个「租借期间被杀掉」的 PG 连接时会抛异常**（故障注入发现的）：
+  `_release_postgres` 无条件执行 `conn.rollback()`，而死后端上的任何语句都必然失败 ⇒ 请求已经熬过了
+  故障（PG 重启、pgbouncer 驱逐、网络抖动），却在归还连接这一步 500，且错误信息指向 `release()` 而不是
+  故障本身。现在 rollback 失败即视为连接已死：以 `close=True` 归还让 psycopg2 丢弃它、下次借出新建，
+  而不是把异常抛回请求路径 —— 死连接放回池里只会被下一个请求拿到。由 `test_db_faults.mojo` 的两条断言
+  钉住（归还不抛 + 再借出可用）。
 
 ## [5.0.1] - 2026-10-12 — 排掉 mojo 1.1.0(新人第一步的坑),以及 per-client 限流的槽位
 

@@ -256,7 +256,11 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
   - **CSRF**：`CsrfConfig.constant_time` 默认开，比对走逐字节 XOR 累加；长度比较刻意留在循环外（长度不是秘密）。
   - **密码哈希**：`$nova-bcrypt$` 自有 KDF（50 rounds）比对走 `constant_time_compare`；legacy `$2a$/$2b$/$2y$` 委托 Python `bcrypt.checkpw`。
   - ⚠️ 自查**发现并修掉一处**：签发与验证此前都不拒绝空 `secret` —— 空 HMAC 密钥不是弱密钥而是没有密钥，任何知道算法的人都能伪造出会被接受的令牌。现在两侧都直接抛错（`jwt_create` / `jwt_verify`）。**≥32 字节仍是建议而非强制**（RFC 7518 对 HS256 的要求）：强制会打断现有部署，短密钥的风险请自行评估。
-- **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`），没有长时间、高并发或故障注入测试；生产默认仍是 SQLite。
+- **PostgreSQL / MySQL 只跑过 docker 冒烟**（`deploy/` 下的 compose + `db_smoke.sh`）；**故障注入 2026-10-12 起有了**（`scripts/db_faults.sh` + `tests/test_db_faults.mojo`，两者一起进了 CI 新 job `external-db` —— 此前 CI 里**没有任何外部数据库的 job**，连 happy path 都只在本地跑过）。8 条故障，每条都是**同一条语句的前后对照**（先必须成功、再必须抛错）：少了前半，「它抛错了」与「服务压根没起来」在观测上无法区分，那不是故障注入而只是连通性检查。
+  - **PG**：`pg_terminate_backend` 杀掉后端后下一条语句抛错、且服务仍可用；`statement_timeout` 触发后连接未被污染；事务中途被杀不留半提交；端口不可达抛错而非崩溃；池到 `max_size` 后 `acquire()` 抛错而非超发；租借期间死掉的连接不会被池再发出来。
+  - **MySQL**：`KILL CONNECTION` 后抛错、且服务仍可用；端口不可达抛错而非崩溃。
+  - ⚠️ 故障注入**发现并修掉一处**：`ConnectionPool.release()` 归还一个「租借期间被杀掉」的 PG 连接时会**抛异常** —— `_release_postgres` 无条件 `conn.rollback()`，而死后端上任何语句都必然失败。后果是请求已经熬过了故障，却在归还连接这一步 500，且错误信息指向 `release()` 而不是故障本身。现在 rollback 失败即视为连接已死：丢弃它、以 `close=True` 归还，下次借出新建。
+  - **仍未验证的是长时间与高并发**：故障注入是确定性的单条故障，不是压力测试 —— 没有持续负载下的连接泄漏观察，也没有真正的并发压测（`test_pool.mojo` 是单线程借用）。生产默认仍是 SQLite。
 - **LLM Provider 只有 OpenAI / Anthropic / Ollama 跑过端到端** —— 前两者是公开 API + 本地 mock，**Ollama 是真服务**：2026-09-28 起 `tests/test_llm_ollama_live.mojo` 会在装了 Ollama 的机器上真实完成一次对话，校验非流式响应解析（content / model 回显 / `prompt_tokens` / `completion_tokens`）、`chat()` 对 `stream=True` 的强制关闭（不会吐回 SSE 帧）以及 `chat_stream` 的真流式分块；没装 Ollama 或没有已装模型时该测试**跳过**（打印 `SKIP:` 退出 0），既不红也不假绿。
   ⚠️ 联调实测出一点：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装该模型就直接失败** —— 要显式传 `ChatRequest.model`。
   **仍未验证的是 Gemini / DeepSeek / Qwen / Mistral**：这四个在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段，**没有一个与真实服务端点联调过一次**。

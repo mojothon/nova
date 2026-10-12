@@ -291,8 +291,27 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         ``putconn`` does not roll back, so an abandoned transaction would
         ride along into the next borrower's work and hold its locks. Same
         rule as SQLite: the connection goes back clean.
+
+        A backend that died *while it was leased* -- server restart,
+        pgbouncer eviction, a network blip, ``pg_terminate_backend`` --
+        fails that ``rollback()``.  It used to propagate, which meant a
+        request that had already survived the outage then died in
+        ``release()`` with an error pointing at the wrong place.  A dead
+        connection is now discarded instead: the failure belongs to the
+        outage, not to the caller, and putting it back would only hand it
+        to the next request.
         """
-        _ = conn.rollback()
+        try:
+            _ = conn.rollback()
+        except:
+            # Dead.  Hand it back closed so psycopg2 drops it and opens a
+            # fresh one for the next borrower.  A failure here too is the
+            # same dead socket talking, so there is nothing left to report.
+            try:
+                _ = self._pool.putconn(conn, close=True)
+            except:
+                pass
+            return
         _ = self._pool.putconn(conn, close=False)
 
     # ── Lifecycle ──────────────────────────────────────────────────
