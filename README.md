@@ -260,7 +260,10 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
   - **PG**：`pg_terminate_backend` 杀掉后端后下一条语句抛错、且服务仍可用；`statement_timeout` 触发后连接未被污染；事务中途被杀不留半提交；端口不可达抛错而非崩溃；池到 `max_size` 后 `acquire()` 抛错而非超发；租借期间死掉的连接不会被池再发出来。
   - **MySQL**：`KILL CONNECTION` 后抛错、且服务仍可用；端口不可达抛错而非崩溃。
   - ⚠️ 故障注入**发现并修掉一处**：`ConnectionPool.release()` 归还一个「租借期间被杀掉」的 PG 连接时会**抛异常** —— `_release_postgres` 无条件 `conn.rollback()`，而死后端上任何语句都必然失败。后果是请求已经熬过了故障，却在归还连接这一步 500，且错误信息指向 `release()` 而不是故障本身。现在 rollback 失败即视为连接已死：丢弃它、以 `close=True` 归还，下次借出新建。
-  - **仍未验证的是长时间与高并发**：故障注入是确定性的单条故障，不是压力测试 —— 没有持续负载下的连接泄漏观察，也没有真正的并发压测（`test_pool.mojo` 是单线程借用）。生产默认仍是 SQLite。
+  - **长时间与高并发同一天也补上了**（`scripts/db_soak.sh` + `tests/test_db_soak.mojo`，同一个 CI job）：4 个 worker 进程 × 2000 轮借还 × 池上限 4，服务端峰值连接 **16 = 上限**（触到且不越 —— 只断言「不超过」是不够的，一次峰值仅 5 的运行同样会通过，所以下限也一起断言）；最老 backend 的存活时长 ≈ 运行时长（连接是真在复用，不是每轮重建）；fd 全程 61→61。
+    - **并发走多进程而不是多线程**：nova 的 PG 池包的是 psycopg2，而 `run_blocking` 的 offload 线程**不持 GIL** —— 从那里借还在架构上就不支持，这不是「没测」而是「测不了」。多进程本来就是生产模型（`--workers N`，每进程一池）。
+  - **池 acquire 时不探活**（已知行为，已固化成测试）：空闲期间被杀的连接会被原样借出，第一条语句抛 `OperationalError` —— 探活要给每次 acquire 加一次数据库往返，nova 不替调用方付这个代价，而 SQL 失败本来就该由调用方处理。归还时该连接会被丢弃，下一次借出是健康的（租借期间被杀的则由 `release()` 兜住，见上一条修复）。
+  - **仍未验证的**：**MySQL 只有 driver 冒烟** —— nova 的 `ConnectionPool` 只实现了 sqlite 与 postgresql，MySQL 这边没有池，所以 soak 与池相关的一切都只覆盖 PG；网络是回环（无跨机、无真实丢包与重传）；跑的是分钟级，不是小时 / 天级的持续负载。生产默认仍是 SQLite。
 - **LLM Provider 只有 OpenAI / Anthropic / Ollama 跑过端到端** —— 前两者是公开 API + 本地 mock，**Ollama 是真服务**：2026-09-28 起 `tests/test_llm_ollama_live.mojo` 会在装了 Ollama 的机器上真实完成一次对话，校验非流式响应解析（content / model 回显 / `prompt_tokens` / `completion_tokens`）、`chat()` 对 `stream=True` 的强制关闭（不会吐回 SSE 帧）以及 `chat_stream` 的真流式分块；没装 Ollama 或没有已装模型时该测试**跳过**（打印 `SKIP:` 退出 0），既不红也不假绿。
   ⚠️ 联调实测出一点：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装该模型就直接失败** —— 要显式传 `ChatRequest.model`。
   **仍未验证的是 Gemini / DeepSeek / Qwen / Mistral**：这四个在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段，**没有一个与真实服务端点联调过一次**。

@@ -275,6 +275,76 @@ def _pg_fault_dead_conn_in_pool(url: String) raises:
     print("PASS: pg pool does not recycle a connection killed while leased")
 
 
+def _pg_fault_idle_conn_killed_in_pool(url: String) raises:
+    """A connection killed while it sat IDLE in the pool is handed out as-is.
+
+    This pins down current behaviour rather than aspirational behaviour:
+    the pool does not probe on acquire, because a probe costs a round trip
+    on every single borrow and the caller has to handle a failed statement
+    anyway.  So the dead connection reaches the caller and its first
+    statement raises -- an OperationalError the caller can catch, not a
+    crash inside nova.  What must NOT happen is the pool staying poisoned:
+    once that connection is returned it is dropped, and the next borrow is
+    healthy again.
+
+    The contrast with _pg_fault_dead_conn_in_pool is the timing: that one
+    is killed while leased (so release() sees it), this one while idle (so
+    acquire() hands it out).
+    """
+    var pool = ConnectionPool.connect(url, min_size=1, max_size=2, timeout=1.0)
+
+    var leased = pool.acquire()
+    var cur = leased.cursor()
+    cur.execute("SELECT pg_backend_pid()")
+    var pid = _scalar_int(cur.fetchone())
+    pool.release(leased)  # idle in the pool from here on
+
+    var killer = PostgresDriver.connect(url)
+    _ = killer.execute("SELECT pg_terminate_backend(?)", _one_int(pid))
+    killer.commit()
+    killer.close()
+
+    var reacquired = pool.acquire()
+    var probe = reacquired.cursor()
+    var raised = False
+    try:
+        probe.execute("SELECT 1")
+        _ = probe.fetchone()
+    except:
+        raised = True
+    check(
+        raised,
+        "pg: a connection killed while idle is handed out unprobed, so the"
+        " first statement raises -- the pool deliberately does not pay a"
+        " round trip per acquire",
+    )
+
+    var release_raised = False
+    try:
+        pool.release(reacquired)
+    except:
+        release_raised = True
+    check(
+        not release_raised,
+        "pg: returning that dead connection must not raise either",
+    )
+
+    # Dropped on return, so the next borrow is a fresh, healthy one.
+    var again = pool.acquire()
+    var c3 = again.cursor()
+    var ok = False
+    try:
+        c3.execute("SELECT 1")
+        _ = c3.fetchone()
+        ok = True
+    except:
+        ok = False
+    check(ok, "pg: the pool must recover after returning a dead connection")
+    pool.release(again)
+    pool.close()
+    print("PASS: pg idle-killed connection is handed out unprobed, pool recovers")
+
+
 def _pg_faults(url: String) raises:
     if not _reachable(url, "psycopg2"):
         print("SKIP: psycopg2 missing or PostgreSQL unreachable at " + url)
@@ -285,6 +355,7 @@ def _pg_faults(url: String) raises:
     _pg_fault_unreachable(url)
     _pg_fault_pool_exhausted(url)
     _pg_fault_dead_conn_in_pool(url)
+    _pg_fault_idle_conn_killed_in_pool(url)
 
 
 # ── MySQL ───────────────────────────────────────────────────────────

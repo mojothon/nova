@@ -407,6 +407,8 @@ jobs:
         run: bash scripts/db_smoke.sh
       - name: Fault injection (PG + MySQL)
         run: bash scripts/db_faults.sh
+      - name: Soak (long run + concurrent workers)
+        run: bash scripts/db_soak.sh
 
   downstream-verify:
     name: Downstream package verify (nightly release gate)

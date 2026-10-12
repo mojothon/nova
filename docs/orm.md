@@ -233,9 +233,21 @@ engine.close()
 
 依赖（均非 pixi 依赖，测试缺失时自动 SKIP）：SQLite 后端零额外依赖
 （标准库）；PostgreSQL 需 `pip install asyncpg`；MySQL 需
-`pip install mysql-connector-python`。CI 冒烟：`NOVA_TEST_PG_URL` /
-`NOVA_TEST_MYSQL_URL` 指向 docker 化的 PostgreSQL 16 / MySQL 8
-（见 `scripts/db_smoke.sh`），SQLite 后端在本机测试常跑（零外部依赖）。
+`pip install mysql-connector-python`。
+
+外部数据库有三个 docker 化脚本，`NOVA_TEST_PG_URL` / `NOVA_TEST_MYSQL_URL`
+指向 docker 化的 PostgreSQL 16 / MySQL 8，三者都挂在 CI 的 `external-db`
+job 上（此前 CI 里没有这个 job，它们只在本地跑过）：
+
+| 脚本 | 覆盖 |
+|---|---|
+| `scripts/db_smoke.sh` | happy path：连接 / DDL / CRUD / 事务 / close，同步 driver 与 async ORM |
+| `scripts/db_faults.sh` | 故障注入 9 条：后端被杀、`statement_timeout`、事务中途被杀、端口不可达、池耗尽、租借期与空闲期死连接 |
+| `scripts/db_soak.sh` | 长时间 + 高并发：多 worker 进程 × 数千轮借还，断言连接被复用、fd 平稳、服务端连接峰值触到且不越 `workers × max_size` |
+
+SQLite 后端在本机测试常跑（零外部依赖）。注意 soak 与池相关的一切只覆盖
+PostgreSQL —— `ConnectionPool` 目前只实现了 sqlite 与 postgresql 两个方言，
+MySQL 没有池。
 
 ## 迁移
 

@@ -21,6 +21,7 @@ docs-snippet-smoke = "bash scripts/docs_snippet_smoke.sh"
 # 需要 docker（缺 docker 时脚本打印 SKIP 并 exit 0）
 db-smoke = "bash scripts/db_smoke.sh"
 db-faults = "bash scripts/db_faults.sh"
+db-soak = "bash scripts/db_soak.sh"
 bench-slowlane = "bash scripts/bench_slowlane.sh"
 gate-hotpath = "bash scripts/hotpath_evaluate_gate.sh"
 gate-deprecation = "bash scripts/deprecation_ledger_gate.sh"
