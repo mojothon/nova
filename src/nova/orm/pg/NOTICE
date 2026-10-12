@@ -1,0 +1,28 @@
+Copyright 2026 Marius Seritan
+
+This software is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+This repository is a fork of dvirarad/mojo-postgres
+(https://github.com/dvirarad/mojo-postgres), Copyright 2026 Dvir Arad,
+also licensed under the Apache License, Version 2.0. The package layout, the
+connection-string builder and the original libpq symbol inventory come from
+that work.
+
+--- Vendored into nova as src/nova/orm/pg ---
+
+Upstream: https://github.com/magmalake/postgres.mojo
+Nova keeps a subset, and changes it:
+
+  * Removed postgres/pool.mojo (threads.mojo is a Mojo 1.1.0 module; nova
+    ships its own pool in nova.orm.pool), and the COPY helpers
+    (postgres/copy.mojo, postgres/copyfmt.mojo).  The entry points that
+    re-exported them were dropped from postgres/__init__.mojo too.
+  * Ported to Mojo 1.0.0: postgres/_ffi.mojo used std.ffi.CStringSpan, which
+    does not exist in 1.0.0.  _cstr_to_string now measures the NUL-terminated
+    string with external_call["strlen"] and builds the result with
+    String(unsafe_from_utf8=...), the same shape nova's own
+    nova/orm/sqlite_ffi.mojo already uses.
+  * Import path is nova.orm.pg, not postgres.
+
+Everything else is upstream code, unmodified.
