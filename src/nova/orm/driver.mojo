@@ -3,12 +3,14 @@
 # Nova ORM equivalent of SQLAlchemy\'s ``dialect`` / DB‑API 2.0
 # PEP‑249 interface.
 #
-# The row result type is ``PythonObject`` for maximum interop with
-# the existing Python‑heavy Nova codebase.  Once Mojo gains a
-# first‑class ``Row`` type with column‑name mapping, the return
-# types can be tightened without changing the trait contract.
+# Rows cross the boundary as ``Row`` / ``DbValue`` (see rowvalue.mojo)
+# instead of Python objects: each driver decides a cell's kind where it
+# already knows it, so a fetch needs no Python at all on the SQLite and
+# PostgreSQL paths, and a caller never re-parses text to read a number.
 
-from std.python import PythonObject
+from std.collections import List
+
+from nova.orm.rowvalue import DbValue, Row
 
 
 trait DatabaseDriver:
@@ -19,8 +21,10 @@ trait DatabaseDriver:
         - ``SQLiteDriver`` (delegates to the FFI driver; kept as a
           public name — the pool, the AsyncEngine sqlite backend and
           the Agent persistence layer open their own connections)
-        - ``PostgresDriver`` (Python psycopg2 — today)
-        - ``MySQLDriver`` (Python mysql.connector — today)
+        - ``PostgresDriver`` (pure Mojo over libpq — see ``nova.orm.pg``)
+        - ``MySQLDriver`` (Python mysql.connector — the only backend
+          still on the Python side, there being no pure-Mojo MySQL
+          client; it converts to ``Row`` at the boundary like the rest)
     """
 
     # ── Connection lifecycle ──────────────────────────────────────
@@ -46,43 +50,40 @@ trait DatabaseDriver:
         ...
 
     # ── Execution ─────────────────────────────────────────────────
-    def execute(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
-        """Execute a SQL statement and return a Cursor‑like result.
+    def execute(mut self, sql: String, params: List[DbValue]) raises -> Int:
+        """Execute a SQL statement and return the rows it affected.
 
-        Returns:
-            A Python Cursor object whose ``lastrowid``,
-            ``rowcount`` and ``description`` attributes are
-            available for inspection.
+        The inserted row id is not part of the result — `last_row_id`
+        is a separate call, and keeping it out of the return value is
+        what lets the whole path stay off the Python side.
         """
         ...
 
     def executemany(
-        mut self, sql: String, seq_of_params: PythonObject
-    ) raises -> PythonObject:
-        """Execute the same SQL with many parameter sequences.
+        mut self, sql: String, seq_of_params: List[List[DbValue]]
+    ) raises -> Int:
+        """Execute the same SQL once per parameter list.
 
-        Equivalent to Python ``cursor.executemany(sql, seq_of_params)``.
-        More efficient than calling ``execute()`` in a loop — the
-        SQL is parsed only once.
-
-        Returns:
-            The cursor after execution (``rowcount`` reflects
-            total rows inserted).
+        Cheaper than `execute` in a loop: the statement is prepared
+        once and rebound per row.  Returns the total rows affected.
         """
         ...
 
     def fetch_all(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
-        """Execute *sql* and return all rows as a list‑of‑tuples."""
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> List[Row]:
+        """Execute *sql* and return every row, in result order."""
         ...
 
     def fetch_one(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
-        """Execute *sql* and return the first row (or ``None``)."""
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> Row:
+        """Execute *sql* and return the first row.
+
+        A query that matches nothing gives an empty row —
+        ``len(row) == 0`` — rather than a null, so that a caller
+        cannot read a row it did not get.
+        """
         ...
 
     # ── Transaction control ───────────────────────────────────────

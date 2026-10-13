@@ -2,7 +2,9 @@
 # Tests for rollback_to, get_history, seed, generate_create_table,
 # generate_migration_sql.
 
+from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.rowvalue import DbValue
 from nova.orm import (
     NovaModel,
     SQLiteDriver,
@@ -249,8 +251,8 @@ def test_seed_data() raises:
 
     var all_rows = engine.find_all[User]()
     _assert_equal_int(len(all_rows), 2, "users count after seed")
-    _assert_equal_str(String(all_rows[0][1]), "Alice", "first user name")
-    _assert_equal_str(String(all_rows[1][1]), "Bob", "second user name")
+    _assert_equal_str(all_rows[0][1].as_text(), "Alice", "first user name")
+    _assert_equal_str(all_rows[1][1].as_text(), "Bob", "second user name")
 
     engine.close()
     print("[OK] test_seed_data passed")
@@ -272,7 +274,7 @@ def test_generate_create_table() raises:
     _assert_true(has_create != 0, "contains CREATE TABLE")
 
     # Create the table using the generated SQL
-    _ = engine.driver.execute(sql, Python.list())
+    _ = engine.driver.execute(sql, List[DbValue]())
     _assert_true(mgr.table_exists("users"), "table created from SQL")
 
     engine.close()
@@ -311,7 +313,7 @@ def test_generate_migration_sql_with_changes() raises:
     # Create table with manually specified columns (not using model)
     _ = engine.driver.execute(
         "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
-        Python.list(),
+        List[DbValue](),
     )
     var mgr = MigrationManager(engine)
 
@@ -329,7 +331,7 @@ def test_generate_migration_sql_typed_add_column() raises:
     # Older schema: products table without qty/price/active yet.
     _ = engine.driver.execute(
         "CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
-        Python.list(),
+        List[DbValue](),
     )
     var mgr = MigrationManager(engine)
     var sql = mgr.generate_migration_sql[Product]()
@@ -351,29 +353,29 @@ def test_generate_migration_sql_typed_add_column() raises:
     _assert_equal_int(len(executed), 3, "auto_migrate ran 3 ALTERs")
 
     # Round-trip a typed row: sqlite stores BOOLEAN as 0/1; TypedRow reads Bool.
-    var params = Python.list()
-    _ = params.append(PythonObject("widget"))
-    _ = params.append(Python.int(7))
-    _ = params.append(Python.float(3.5))
-    _ = params.append(PythonObject(Bool(True)))
+    var params = List[DbValue]()
+    _ = params.append(DbValue.text("widget"))
+    _ = params.append(DbValue.integer(Int64(7)))
+    _ = params.append(DbValue.real(3.5))
+    _ = params.append(DbValue.integer(Int64(1)))  # BOOLEAN is stored 0/1
     _ = engine.driver.execute(
         "INSERT INTO products (name, qty, price, active) VALUES (?, ?, ?, ?)", params
     )
     # Second row omits active → BOOLEAN DEFAULT 0 → False.
-    var p2 = Python.list()
-    _ = p2.append(PythonObject("plain"))
-    _ = p2.append(Python.int(1))
-    _ = p2.append(Python.float(0.0))
+    var p2 = List[DbValue]()
+    _ = p2.append(DbValue.text("plain"))
+    _ = p2.append(DbValue.integer(Int64(1)))
+    _ = p2.append(DbValue.real(0.0))
     _ = engine.driver.execute(
         "INSERT INTO products (name, qty, price) VALUES (?, ?, ?)", p2
     )
 
     var rows = engine.find_all[Product]()
     _assert_equal_int(len(rows), 2, "two rows after migration")
-    var tr = TypedRow[Product].from_row(rows[0])
+    var tr = TypedRow[Product].from_row(rows[0].copy())
     _assert_true(tr.get_bool("active"), "active round-trip True through BOOLEAN col")
     _assert_equal_int(tr.get_int("qty"), 7, "qty round-trip")
-    var tr2 = TypedRow[Product].from_row(rows[1])
+    var tr2 = TypedRow[Product].from_row(rows[1].copy())
     _assert_true(not tr2.get_bool("active"), "missing active uses DEFAULT 0 → False")
 
     engine.close()

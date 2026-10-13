@@ -18,8 +18,10 @@
 #     var with_posts = load_has_many(users, engine, "posts", "user_id", "id")
 #     # with_posts is a Python dict: parent_id → list_of_children
 
+from std.collections import Dict, List
 from std.python import Python, PythonObject
 from nova.orm.engine import Engine
+from nova.orm.rowvalue import DbValue, Row
 from nova.orm.model import NovaModel
 
 
@@ -91,28 +93,59 @@ struct Relationship(Copyable, ImplicitlyCopyable):
 # to INTEGER in the query so returned values match parent IDs.
 
 
-def _collect_ids(rows: PythonObject) raises -> PythonObject:
-    """Extract unique values from column 0 (by convention: PK/FK)."""
-    var collector = Python.evaluate(
-        "lambda rows: list({row[0] for row in rows})"
-    )
-    return collector(rows)
+def _collect_ids(rows: List[Row]) raises -> List[DbValue]:
+    """Unique values of column 0 (by convention: PK/FK), as parameters.
+
+    Returned ready to bind, so a relationship load hands the driver the
+    values it needs without building a Python list first.
+    """
+    var out = List[DbValue]()
+    var seen = List[Int64]()
+    for i in range(len(rows)):
+        var v = Int64(rows[i][0].as_int())
+        var dup = False
+        for j in range(len(seen)):
+            if seen[j] == v:
+                dup = True
+                break
+        if not dup:
+            _ = seen.append(v)
+            _ = out.append(DbValue.integer(v))
+    return out^
 
 
-def _group_by_fk(child_rows: PythonObject) raises -> PythonObject:
-    """Group rows by column 0. Returns dict: value → list_of_rows."""
-    var grouper = Python.evaluate(
-        "lambda rows: {k: [r for r in rows if r[0] == k] for k in {r[0] for r in rows}}"
-    )
-    return grouper(child_rows)
+def _group_by_fk(child_rows: List[Row]) raises -> Dict[Int64, List[Row]]:
+    """Group rows by column 0: value → list of rows.
+
+    Two passes — collect the distinct keys, then fill one bucket per
+    key — which is what the Python one-liner it replaces did too.
+    """
+    var out = Dict[Int64, List[Row]]()
+    var keys = List[Int64]()
+    for i in range(len(child_rows)):
+        var k = Int64(child_rows[i][0].as_int())
+        var dup = False
+        for j in range(len(keys)):
+            if keys[j] == k:
+                dup = True
+                break
+        if not dup:
+            _ = keys.append(k)
+    for j in range(len(keys)):
+        var bucket = List[Row]()
+        for i in range(len(child_rows)):
+            if Int64(child_rows[i][0].as_int()) == keys[j]:
+                _ = bucket.append(child_rows[i].copy())
+        out[keys[j]] = bucket^
+    return out^
 
 
-def _group_by_pk(parent_rows: PythonObject) raises -> PythonObject:
+def _group_by_pk(parent_rows: List[Row]) raises -> Dict[Int64, Row]:
     """Build dict mapping col 0 → single row."""
-    var builder = Python.evaluate(
-        "lambda rows: {r[0]: r for r in rows}"
-    )
-    return builder(parent_rows)
+    var out = Dict[Int64, Row]()
+    for i in range(len(parent_rows)):
+        out[Int64(parent_rows[i][0].as_int())] = parent_rows[i].copy()
+    return out^
 
 
 def _quote_ident(name: String) raises -> String:
@@ -126,27 +159,27 @@ def _quote_ident(name: String) raises -> String:
 
 def load_has_many(
     mut engine: Engine,
-    parent_rows: PythonObject,
+    parent_rows: List[Row],
     related_table: String,
     foreign_key: String,
     local_key: String,
-) raises -> PythonObject:
+) raises -> Dict[Int64, List[Row]]:
     """Batch-load children for a 1:N relationship.
 
     Args:
         engine:        Database engine.
-        parent_rows:   Python list of parent row tuples (from ``SELECT *``).
+        parent_rows:   Parent rows (from ``SELECT *``).
         related_table: Name of the child table.
         foreign_key:   FK column name on the *child* table.
-        local_key:     PK column name on the *parent* row tuples.
+        local_key:     PK column name on the *parent* rows.
 
     Returns:
-        Python dict mapping local_key_value → Python list of child rows.
+        Mapping of local_key value → the child rows carrying it.
     """
     # 1. Collect parent ids (from index 0 by convention — id column)
     var parent_ids = _collect_ids(parent_rows)
     if len(parent_ids) == 0:
-        return Python.dict()
+        return Dict[Int64, List[Row]]()
 
     # 2. Build IN (?, ?, ...) placeholders
     var ph_list = Python.list()
@@ -170,7 +203,7 @@ def load_has_many(
     var child_rows = engine.driver.fetch_all(sql, parent_ids)
 
     # 4. Group children by FK value (column 0 = _fk alias)
-    return _group_by_fk(child_rows)
+    return _group_by_fk(child_rows)^
 
 
 # ── load_belongs_to — N:1 ──────────────────────────────────────────
@@ -178,22 +211,22 @@ def load_has_many(
 
 def load_belongs_to(
     mut engine: Engine,
-    child_rows: PythonObject,
+    child_rows: List[Row],
     parent_table: String,
     foreign_key: String,
     local_key: String,
-) raises -> PythonObject:
+) raises -> Dict[Int64, Row]:
     """Batch-load parents for an N:1 (belongs_to) relationship.
 
     Args:
         engine:       Database engine.
-        child_rows:   Python list of child row tuples (from ``SELECT *``).
+        child_rows:   Child rows (from ``SELECT *``).
         parent_table: Name of the parent table.
-        foreign_key:  FK column name on the *child* row tuples.
+        foreign_key:  FK column name on the *child* rows.
         local_key:    PK column name on the *parent* table.
 
     Returns:
-        Python dict mapping local_key_value → single parent row.
+        Mapping of local_key value → the parent row it resolves to.
 
     LIMITATION: Currently uses column 0 of child_rows to extract FK
     values (id by convention).  If the FK is not at column 0, use
@@ -202,7 +235,7 @@ def load_belongs_to(
     # 1. Collect FK values from child rows (assumes FK at col 0 or id col)
     var fk_ids = _collect_ids(child_rows)
     if len(fk_ids) == 0:
-        return Python.dict()
+        return Dict[Int64, Row]()
 
     # 2. Build IN (?, ?, ...) query
     var ph_list = Python.list()
@@ -221,7 +254,7 @@ def load_belongs_to(
     )
 
     var parent_rows = engine.driver.fetch_all(sql, fk_ids)
-    return _group_by_pk(parent_rows)
+    return _group_by_pk(parent_rows)^
 
 
 # ── load_has_one — 1:1 ─────────────────────────────────────────────
@@ -229,30 +262,56 @@ def load_belongs_to(
 
 def load_has_one(
     mut engine: Engine,
-    parent_rows: PythonObject,
+    parent_rows: List[Row],
     related_table: String,
     foreign_key: String,
     local_key: String,
-) raises -> PythonObject:
+) raises -> Dict[Int64, Row]:
     """Batch-load the *first* related record for a 1:1 relationship.
 
     Args:
         engine:        Database engine.
-        parent_rows:   Python list of parent row tuples.
+        parent_rows:   Parent rows.
         related_table: Name of the related table.
         foreign_key:   FK column on the *related* table.
-        local_key:     PK column on the *parent* row tuples.
+        local_key:     PK column on the *parent* rows.
 
     Returns:
-        Python dict mapping local_key_value → single related row.
+        Mapping of local_key value → the first related row, if any.
     """
-    # Reuse has_many logic, then pick first
-    var grouped = load_has_many(engine, parent_rows, related_table, foreign_key, local_key)
-    var result = Python.dict()
-    var keys = Python.evaluate("lambda d: list(d.keys())")(grouped)
-    for i in range(len(keys)):
-        var key = keys[i]
-        var rows = grouped[key]
-        if len(rows) > 0:
-            _ = result.__setitem__(key, value=rows[0])
-    return result
+    # Same query as has_many, but a key keeps its first row only, so a
+    # 1:1 relationship cannot grow into a list behind the caller's back.
+    var parent_ids = _collect_ids(parent_rows)
+    if len(parent_ids) == 0:
+        return Dict[Int64, Row]()
+
+    var ph_list = Python.list()
+    for _ in range(len(parent_ids)):
+        _ = ph_list.append("?")
+
+    var sep = PythonObject(", ")
+    var in_str = sep.join(ph_list)
+
+    var qtable = _quote_ident(related_table)
+    var qfk = _quote_ident(foreign_key)
+
+    var sql = (
+        "SELECT CAST(" + String(qfk) + " AS INTEGER) AS _fk, * FROM "
+        + String(qtable) + " WHERE CAST(" + String(qfk)
+        + " AS INTEGER) IN (" + String(in_str) + ")"
+    )
+
+    var child_rows = engine.driver.fetch_all(sql, parent_ids)
+    var out = Dict[Int64, Row]()
+    var seen = List[Int64]()
+    for i in range(len(child_rows)):
+        var k = Int64(child_rows[i][0].as_int())
+        var dup = False
+        for j in range(len(seen)):
+            if seen[j] == k:
+                dup = True
+                break
+        if not dup:
+            _ = seen.append(k)
+            out[k] = child_rows[i].copy()
+    return out^

@@ -20,6 +20,8 @@ from std.python import Python, PythonObject
 from std.time import perf_counter_ns
 from nova.core.datetime import now_local_isoformat_naive
 from nova.orm.driver import DatabaseDriver
+from nova.orm.pyparams import params_to_python, value_to_dbvalue
+from nova.orm.rowvalue import DbValue, Row
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.model import (
     NovaModel,
@@ -116,7 +118,7 @@ struct Engine[
             "CREATE TABLE IF NOT EXISTS " + qtable
             + " (" + col_defs + ")"
         )
-        _ = self._exec(sql, Python.list())
+        _ = self._exec(sql, List[DbValue]())
 
     def create_table_with_fks[T: NovaModel](
         mut self, foreign_keys: PythonObject
@@ -145,7 +147,7 @@ struct Engine[
             "CREATE TABLE IF NOT EXISTS " + qtable
             + " (" + String(full_defs) + ")"
         )
-        _ = self._exec(sql, Python.list())
+        _ = self._exec(sql, List[DbValue]())
 
     def create_all[*Ts: NovaModel](mut self) raises:
         """Create tables for every model listed.
@@ -162,7 +164,7 @@ struct Engine[
         var table = T.table_name()
         var qtable = Engine[Self.D]._quote_ident(table)
         var sql = "DROP TABLE IF EXISTS " + qtable
-        _ = self._exec(sql, Python.list())
+        _ = self._exec(sql, List[DbValue]())
 
     # ── CRUD operations ───────────────────────────────────────────
 
@@ -189,7 +191,12 @@ struct Engine[
         )
         var sql_py = sql_template.format(qtable, cols_str_py, ph_str_py)
 
-        _ = self._exec(String(sql_py), col_values)
+        # A model reports its values as Python objects; the driver wants
+        # DbValue.  Converted once per save, here at the boundary.
+        var params = List[DbValue]()
+        for i in range(len(col_values)):
+            _ = params.append(value_to_dbvalue(col_values[i]))
+        _ = self._exec(String(sql_py), params)
         var last_id = self.driver.last_row_id()
         return last_id
 
@@ -222,18 +229,22 @@ struct Engine[
         )
         var sql_py = sql_template.format(qtable, cols_str_py, ph_str_py)
 
-        # Collect values from each model into a list of tuples
-        var all_values = Python.list()
+        # Collect values from each model into a list of parameter lists
+        var all_values = List[List[DbValue]]()
         for i in range(len(models)):
             var model = models[i]
-            _ = all_values.append(model.values())
+            var values = model.values()
+            var row = List[DbValue]()
+            for j in range(len(values)):
+                _ = row.append(value_to_dbvalue(values[j]))
+            _ = all_values.append(row)
 
         # executemany — single transaction, single SQL parse
         _ = self._exec_many(String(sql_py), all_values)
         return self.driver.row_count()
 
-    def find_all[T: NovaModel](mut self) raises -> PythonObject:
-        """Return all rows as a Python list‑of‑tuples."""
+    def find_all[T: NovaModel](mut self) raises -> List[Row]:
+        """Return every row of the table, in the model's column order."""
         var py_cols = comptime_all_column_names[T]()
         var q_cols = Engine[Self.D]._quote_idents(py_cols)
         var sep = PythonObject(", ")
@@ -244,10 +255,14 @@ struct Engine[
         var sql_template = PythonObject("SELECT {} FROM {}")
         var sql_py = sql_template.format(cols_str_py, qtable)
 
-        return self._fetch_all(String(sql_py), Python.list())
+        return self._fetch_all(String(sql_py), List[DbValue]())
 
-    def find_by_id[T: NovaModel](mut self, id: Int) raises -> PythonObject:
-        """Look up a single row by primary‑key id."""
+    def find_by_id[T: NovaModel](mut self, id: Int) raises -> Row:
+        """Look up a single row by primary‑key id.
+
+        An id with no row behind it gives an empty row — ``len(row) == 0``
+        — so a caller cannot read a row it did not get.
+        """
         var py_cols = comptime_all_column_names[T]()
         var q_cols = Engine[Self.D]._quote_idents(py_cols)
         var sep = PythonObject(", ")
@@ -262,8 +277,8 @@ struct Engine[
         )
         var sql_py = sql_template.format(cols_str_py, qtable, qid_col)
 
-        var params = Python.list()
-        _ = params.append(id)
+        var params = List[DbValue]()
+        _ = params.append(DbValue.integer(Int64(id)))
         return self._fetch_one(String(sql_py), params)
 
     def delete_by_id[T: NovaModel](mut self, id: Int) raises -> Int:
@@ -276,8 +291,8 @@ struct Engine[
         var sql_template = PythonObject("DELETE FROM {} WHERE {} = ?")
         var sql_py = sql_template.format(qtable, qid_col)
 
-        var params = Python.list()
-        _ = params.append(id)
+        var params = List[DbValue]()
+        _ = params.append(DbValue.integer(Int64(id)))
         _ = self._exec(String(sql_py), params)
         return self.driver.row_count()
 
@@ -288,8 +303,8 @@ struct Engine[
         var table = T.table_name()
         var qtable = Engine[Self.D]._quote_ident(table)
         var sql_py = PythonObject("SELECT COUNT(*) FROM {}").format(qtable)
-        var row = self._fetch_one(String(sql_py), Python.list())
-        return Int(py=row[0])
+        var row = self._fetch_one(String(sql_py), List[DbValue]())
+        return row[0].as_int()
 
     # ── Profiling ─────────────────────────────────────────────────
 
@@ -301,20 +316,22 @@ struct Engine[
     def _record_query(
         mut self,
         sql: String,
-        params: PythonObject,
+        params: List[DbValue],
         duration_ms: Float64,
         row_count: Int,
     ) raises:
         """Record one executed SQL statement when profiling is active.
 
         Appends a dict to the shared ``"logs"`` list of the attached
-        profiler sink — the same list the DevTools ORM log reads.
+        profiler sink — the same list the DevTools ORM log reads.  The
+        log is Python, so the parameters are converted here, at the
+        edge; the statement itself got this far as Mojo values.
         """
         if not self.profiling:
             return
         var entry = Python.dict()
         _ = entry.__setitem__("sql", value=PythonObject(sql))
-        _ = entry.__setitem__("params", value=params)
+        _ = entry.__setitem__("params", value=params_to_python(params))
         _ = entry.__setitem__("duration_ms", value=Python.float(duration_ms))
         _ = entry.__setitem__("row_count", value=Python.int(row_count))
         _ = entry.__setitem__(
@@ -336,7 +353,7 @@ struct Engine[
         self.profiler = PythonObject(None)
         self.profiling = False
 
-    def _exec(mut self, sql: String, params: PythonObject) raises -> PythonObject:
+    def _exec(mut self, sql: String, params: List[DbValue]) raises -> Int:
         """Execute a statement, timing and recording it when profiling."""
         var start_ms = Engine._now_ms()
         var result = self.driver.execute(sql, params)
@@ -344,32 +361,38 @@ struct Engine[
         self._record_query(sql, params, dur, self.driver.row_count())
         return result
 
-    def _exec_many(mut self, sql: String, seq: PythonObject) raises -> PythonObject:
+    def _exec_many(
+        mut self, sql: String, seq: List[List[DbValue]]
+    ) raises -> Int:
         """Run ``executemany``, timing and recording it when profiling."""
         var start_ms = Engine._now_ms()
         var result = self.driver.executemany(sql, seq)
         var dur = Engine._now_ms() - start_ms
-        self._record_query(sql, seq, dur, self.driver.row_count())
+        # The log holds one entry per statement, so the first row's
+        # parameters stand in for the batch.
+        var sample = List[DbValue]()
+        if len(seq) > 0:
+            sample = seq[0].copy()
+        self._record_query(sql, sample, dur, self.driver.row_count())
         return result
 
-    def _fetch_all(mut self, sql: String, params: PythonObject) raises -> PythonObject:
+    def _fetch_all(
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> List[Row]:
         """Fetch all rows, timing and recording the query when profiling."""
         var start_ms = Engine._now_ms()
         var rows = self.driver.fetch_all(sql, params)
         var dur = Engine._now_ms() - start_ms
         self._record_query(sql, params, dur, len(rows))
-        return rows
+        return rows^
 
-    def _fetch_one(mut self, sql: String, params: PythonObject) raises -> PythonObject:
+    def _fetch_one(mut self, sql: String, params: List[DbValue]) raises -> Row:
         """Fetch one row, timing and recording the query when profiling."""
         var start_ms = Engine._now_ms()
         var row = self.driver.fetch_one(sql, params)
         var dur = Engine._now_ms() - start_ms
-        var n = Int(py=Python.int(
-            Python.evaluate("lambda r: 0 if r is None else 1")(row)
-        ))
-        self._record_query(sql, params, dur, n)
-        return row
+        self._record_query(sql, params, dur, 0 if len(row) == 0 else 1)
+        return row^
 
     # ── Lifecycle ─────────────────────────────────────────────────
 

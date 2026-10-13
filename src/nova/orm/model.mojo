@@ -10,6 +10,7 @@
 
 from std.python import Python, PythonObject
 from std.collections import List
+from nova.orm.rowvalue import DbValue, Row
 
 
 trait NovaModel:
@@ -269,7 +270,7 @@ def comptime_field_count[T: NovaModel]() -> Int:
 # name-based, type-checked accessors over the same raw cells.
 
 
-struct TypedRow[T: NovaModel](Copyable, ImplicitlyCopyable):
+struct TypedRow[T: NovaModel](Copyable, Movable):
     """One result row with typed, name-based accessors.
 
     Wrap a row returned by ``Engine.find_by_id`` / ``Engine.find_all``
@@ -280,70 +281,59 @@ struct TypedRow[T: NovaModel](Copyable, ImplicitlyCopyable):
         var tr = TypedRow[User].from_row(row)
         check(tr.get_bool("is_active"))
 
-    Accessors convert the raw Python cell to the requested Mojo type —
-    ``get_bool`` accepts Python bool or int 0/1 — so callers never write
-    ``Int(py=...) != 0`` again.  Rows from joins/relationships that
-    prepend extra columns (e.g. ``CAST(...) AS _fk``) are out of scope;
-    use the raw tuple there.
+    Accessors convert the cell to the requested Mojo type — ``get_bool``
+    accepts an integer cell of 0/1 or a bool — so callers never write
+    ``Int(py=...) != 0`` again.  The row brings its own column names,
+    so a misspelled column is an error from `Row.get` rather than a
+    silently wrong cell; this struct no longer keeps a second copy of
+    the name list to drift out of step with it.  Rows from
+    joins/relationships that prepend extra columns (e.g.
+    ``CAST(...) AS _fk``) are out of scope; use the raw row there.
     """
 
-    var row: PythonObject      # raw row cells (tuple/list), column order
-    var col_names: PythonObject  # column-name list in SELECT order
+    var row: Row
 
-    def __init__(out self, row: PythonObject, col_names: PythonObject):
-        """Wrap *row*, using *col_names* to resolve accessor names."""
-        self.row = row
-        self.col_names = col_names
+    def __init__(out self, var row: Row):
+        """Wrap *row*; the row moves into the wrapper."""
+        self.row = row^
 
     @staticmethod
-    def from_row(row: PythonObject) raises -> Self:
+    def from_row(var row: Row) raises -> Self:
         """Wrap an all-column row from ``Engine.find_by_id``/``find_all``."""
-        return Self(row, comptime_all_column_names[Self.T]())
+        return Self(row^)
 
-    def _index_of(self, col_name: String) raises -> Int:
-        """Return the 0-based column index for *col_name* (runtime scan)."""
-        var n = len(self.col_names)
-        for i in range(n):
-            if String(self.col_names[i]) == col_name:
-                return i
-        raise Error(
-            "TypedRow[" + Self.T.table_name() + "]: no such column '"
-            + col_name + "'"
-        )
-
-    def cell(self, col_name: String) raises -> PythonObject:
-        """Return the raw Python cell for *col_name* (no conversion)."""
-        return self.row[self._index_of(col_name)]
+    def cell(self, col_name: String) raises -> DbValue:
+        """Return the raw cell for *col_name* (no conversion)."""
+        return self.row.get(col_name)
 
     def get_bool(self, col_name: String) raises -> Bool:
-        """Read *col_name* as Bool (accepts Python bool or int 0/1)."""
-        return Bool(py=self.cell(col_name))
+        """Read *col_name* as Bool (accepts an integer cell of 0/1)."""
+        return self.cell(col_name).as_bool()
 
     def get_int(self, col_name: String) raises -> Int:
         """Read *col_name* as Int."""
-        return Int(py=self.cell(col_name))
+        return self.cell(col_name).as_int()
 
     def get_float(self, col_name: String) raises -> Float64:
         """Read *col_name* as Float64."""
-        return Float64(py=self.cell(col_name))
+        return self.cell(col_name).as_float()
 
     def get_float32(self, col_name: String) raises -> Float32:
         """Read *col_name* as Float32 (REAL cells from SQLite/PG)."""
-        return Float32(py=self.cell(col_name))
+        return Float32(self.cell(col_name).as_float())
 
     def get_str(self, col_name: String) raises -> String:
         """Read *col_name* as String."""
-        return String(self.cell(col_name))
+        return self.cell(col_name).as_text()
 
 
-def typed_rows[T: NovaModel](rows: PythonObject) raises -> List[TypedRow[T]]:
+def typed_rows[T: NovaModel](rows: List[Row]) raises -> List[TypedRow[T]]:
     """Wrap every row of an ``Engine.find_all`` result into ``TypedRow[T]``.
 
     Rows must be all-column SELECTs (see :meth:`TypedRow.from_row`).
     """
     var out = List[TypedRow[T]]()
-    var n = len(rows)
-    for i in range(n):
-        var tr = TypedRow[T].from_row(rows[i])
-        _ = out.append(tr)
+    for i in range(len(rows)):
+        var tr = TypedRow[T].from_row(rows[i].copy())
+        _ = out.append(tr^)
     return out^

@@ -25,6 +25,8 @@ from std.collections import Optional
 from nova.orm.driver import DatabaseDriver
 from nova.orm.engine import Engine
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
+from nova.orm.pyparams import params_from_python
+from nova.orm.rowvalue import DbValue, Row
 
 
 # ── Identifier quoting helper ────────────────────────────────────────
@@ -281,20 +283,20 @@ struct Query[
 
     # ── Internal execution helpers ──────────────────────────────
 
-    def _exec_all(mut self) raises -> PythonObject:
+    def _exec_all(mut self) raises -> List[Row]:
         """Core SELECT logic — shared by bound and explicit paths."""
         var result = self._build()
         var sql_py = result[0]
-        var params = result[1]
+        var params = params_from_python(result[1])
         return self._engine.value().driver.fetch_all(String(sql_py), params)
 
-    def _exec_first(mut self) raises -> PythonObject:
+    def _exec_first(mut self) raises -> Row:
         """Core single‑row SELECT — shared by bound and explicit paths."""
         if self._limit_value == 0:
             self._limit_value = 1
         var result = self._build()
         var sql_py = result[0]
-        var params = result[1]
+        var params = params_from_python(result[1])
         return self._engine.value().driver.fetch_one(String(sql_py), params)
 
     def _exec_count(mut self) raises -> Int:
@@ -302,7 +304,7 @@ struct Query[
         var table = self._quote_table()
         var where_result = self._build_where()
         var where_py = where_result[0]
-        var where_params = where_result[1]
+        var where_params = params_from_python(where_result[1])
 
         # GROUP BY support for count queries
         var group_sql = self._build_group_by()
@@ -321,13 +323,13 @@ struct Query[
             sql_py = PythonObject(String(sql_py) + " " + String(group_sql))
 
         var row = self._engine.value().driver.fetch_one(String(sql_py), where_params)
-        return Int(py=row[0])
+        return row[0].as_int()
 
     def _exec_update(mut self, data: PythonObject) raises -> Int:
         """Core UPDATE — execute UPDATE ... SET ... [WHERE ...]."""
         var result = self._build_update(data)
         var sql_py = result[0]
-        var params = result[1]
+        var params = params_from_python(result[1])
         _ = self._engine.value().driver.execute(String(sql_py), params)
         return self._engine.value().driver.row_count()
 
@@ -335,18 +337,18 @@ struct Query[
         """Core DELETE — execute DELETE FROM ... [WHERE ...]."""
         var result = self._build_delete()
         var sql_py = result[0]
-        var params = result[1]
+        var params = params_from_python(result[1])
         _ = self._engine.value().driver.execute(String(sql_py), params)
         return self._engine.value().driver.row_count()
 
     # ── Execution: bound (engine‑less) ──────────────────────────
 
-    def all(mut self) raises -> PythonObject:
+    def all(mut self) raises -> List[Row]:
         """Execute with the bound engine — no engine argument needed."""
         _ = self._check_bound()
         return self._exec_all()
 
-    def first(mut self) raises -> PythonObject:
+    def first(mut self) raises -> Row:
         """Return the first matching row using the bound engine."""
         _ = self._check_bound()
         return self._exec_first()
@@ -395,7 +397,7 @@ struct Query[
         var table = self._quote_table()
         var where_result = self._build_where()
         var where_py = where_result[0]
-        var where_params = where_result[1]
+        var where_params = params_from_python(where_result[1])
 
         var sql_py: PythonObject
         if len(where_params) > 0:
@@ -408,23 +410,23 @@ struct Query[
             ).format(table)
 
         var row = self._engine.value().driver.fetch_one(String(sql_py), where_params)
-        return Int(py=row[0]) == 1
+        return row[0].as_int() == 1
 
     # ── Execution: explicit engine (standalone) ───────
 
-    def all_with(mut self, mut engine: Engine[Self.D]) raises -> PythonObject:
+    def all_with(mut self, mut engine: Engine[Self.D]) raises -> List[Row]:
         var saved = self._engine.copy()
         self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_all()
         self._engine = saved
-        return result
+        return result^
 
-    def first_with(mut self, mut engine: Engine[Self.D]) raises -> PythonObject:
+    def first_with(mut self, mut engine: Engine[Self.D]) raises -> Row:
         var saved = self._engine.copy()
         self._engine = Optional[Engine[Self.D]](engine.copy())
         var result = self._exec_first()
         self._engine = saved
-        return result
+        return result^
 
     def count_with(mut self, mut engine: Engine[Self.D]) raises -> Int:
         var saved = self._engine.copy()

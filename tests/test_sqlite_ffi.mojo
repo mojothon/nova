@@ -14,6 +14,8 @@ from std.python import Python, PythonObject
 from std.collections import List
 from std.os import abort
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
+from nova.orm.pyparams import params_from_python, value_to_dbvalue
+from nova.orm.rowvalue import DbValue
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -47,18 +49,23 @@ def _py_float(o: PythonObject) raises -> Float64:
     return Float64(py=Python.evaluate("lambda o: float(o)")(o))
 
 
-def _empty_params() raises -> PythonObject:
-    return Python.evaluate("lambda: ()")()
+def _empty_params() raises -> List[DbValue]:
+    return List[DbValue]()
 
 
-def _params1(a: PythonObject) raises -> PythonObject:
-    """One-element parameter tuple."""
-    return Python.evaluate("lambda a: (a,)")(a)
+def _params1(a: PythonObject) raises -> List[DbValue]:
+    """One-element parameter list."""
+    var out = List[DbValue]()
+    _ = out.append(value_to_dbvalue(a))
+    return out^
 
 
-def _params2(a: PythonObject, b: PythonObject) raises -> PythonObject:
-    """Two-element parameter tuple."""
-    return Python.evaluate("lambda a, b: (a, b)")(a, b)
+def _params2(a: PythonObject, b: PythonObject) raises -> List[DbValue]:
+    """Two-element parameter list."""
+    var out = List[DbValue]()
+    _ = out.append(value_to_dbvalue(a))
+    _ = out.append(value_to_dbvalue(b))
+    return out^
 
 
 def _is_none(o: PythonObject) raises -> Bool:
@@ -76,7 +83,7 @@ def test_basic_crud() raises:
         _ = db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, score REAL)", _empty_params())
         var cur = db.execute(
             "INSERT INTO t (name, score) VALUES (?, ?)",
-            Python.evaluate("lambda: ('alice', 9.5)")(),
+            params_from_python(Python.evaluate("lambda: ('alice', 9.5)")()),
         )
         _assert_true(
             db.last_row_id() == 1, "last_row_id == 1 after first insert"
@@ -85,27 +92,28 @@ def test_basic_crud() raises:
             db.row_count() == 1, "row_count == 1 after insert"
         )
 
-        var row = db.fetch_one("SELECT name, score FROM t WHERE id = ?", Python.evaluate("lambda: (1,)")())
+        var row = db.fetch_one("SELECT name, score FROM t WHERE id = ?", params_from_python(Python.evaluate("lambda: (1,)")()))
         _assert_true(
-            _py_str(_py_get(row, 0)) == "alice", "row[0] == 'alice'"
+            row[0].as_text() == "alice", "row[0] == 'alice'"
         )
         _assert_true(
-            _py_float(_py_get(row, 1)) == 9.5, "row[1] == 9.5"
+            row[1].as_float() == 9.5, "row[1] == 9.5"
         )
 
         var cur2 = db.execute(
             "UPDATE t SET score = ? WHERE id = ?",
-            Python.evaluate("lambda: (10.0, 1)")(),
+            params_from_python(Python.evaluate("lambda: (10.0, 1)")()),
         )
         _assert_true(db.row_count() == 1, "update affected 1 row")
         var r2 = db.fetch_one("SELECT score FROM t", _empty_params())
-        _assert_true(_py_float(_py_get(r2, 0)) == 10.0, "score updated")
+        _assert_true(r2[0].as_float() == 10.0, "score updated")
 
         var cur3 = db.execute("DELETE FROM t", _empty_params())
         _assert_true(db.row_count() == 1, "delete affected 1 row")
         var none = db.fetch_one("SELECT * FROM t", _empty_params())
-        var is_none = Int(py=Python.evaluate("lambda o: int(o is None)")(none))
-        _assert_true(is_none == 1, "empty table fetch_one returns None")
+        _assert_true(
+            len(none) == 0, "empty table fetch_one returns an empty Row"
+        )
     finally:
         db.close()
 
@@ -121,29 +129,29 @@ def test_parameter_types() raises:
         var blob_bytes = Python.evaluate("lambda: b'\\x01\\x02\\xff'" )()
         _ = db.execute(
             "INSERT INTO t VALUES (?, ?, ?, ?, ?)",
-            Python.evaluate("lambda: (42, 3.14, 'h\u00e9llo \u4e2d\u6587', None, b'\\x01\\x02\\xff')")(),
+            params_from_python(Python.evaluate("lambda: (42, 3.14, 'h\u00e9llo \u4e2d\u6587', None, b'\\x01\\x02\\xff')")()),
         )
         var row = db.fetch_one("SELECT * FROM t", _empty_params())
-        _assert_true(_py_int(_py_get(row, 0)) == 42, "INTEGER round-trip")
-        _assert_true(_py_float(_py_get(row, 1)) == 3.14, "REAL round-trip")
+        _assert_true(row[0].as_int() == 42, "INTEGER round-trip")
+        _assert_true(row[1].as_float() == 3.14, "REAL round-trip")
         _assert_true(
-            _py_str(_py_get(row, 2)) == "h\u00e9llo \u4e2d\u6587",
+            row[2].as_text() == "h\u00e9llo \u4e2d\u6587",
             "TEXT UTF-8 round-trip",
         )
         _assert_true(
-            _py_str(_py_get(row, 3)) == "None", "NULL maps to None"
+            row[3].is_null(), "NULL maps to DbValue.null"
         )
-        var b = _py_get(row, 4)
+        var b = row[4].as_text()
         _assert_true(
-            _py_str(_py_get(b, 0)) == "1" if _py_len(b) > 0 else False,
-            "BLOB first byte == 0x01",
+            b == "\u0001\u0002\ufffd",
+            "BLOB bytes survive (0xFF lenient-decodes to U+FFFD)",
         )
         # None parameter binds as NULL
         var r2 = db.fetch_one(
             "SELECT n FROM t WHERE n IS ?",
-            Python.evaluate("lambda: (None,)")(),
+            params_from_python(Python.evaluate("lambda: (None,)")()),
         )
-        _assert_true(_py_str(_py_get(r2, 0)) == "None", "None param binds NULL")
+        _assert_true(r2[0].is_null(), "None param binds NULL")
     finally:
         db.close()
 
@@ -153,21 +161,22 @@ def test_executemany() raises:
     var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
     try:
         _ = db.execute("CREATE TABLE t(x INTEGER, y TEXT)", _empty_params())
-        var seq = Python.evaluate("lambda: []")()
-        var _append = Python.evaluate("lambda l, v: l.append(v)")
-        var _mk = Python.evaluate("lambda i, n: (i, n)")
+        var seq = List[List[DbValue]]()
         for i in range(100):
-            _ = _append(seq, _mk(PythonObject(i), PythonObject("row-" + String(i))))
+            var row = List[DbValue]()
+            _ = row.append(DbValue.integer(Int64(i)))
+            _ = row.append(DbValue.text("row-" + String(i)))
+            _ = seq.append(row^)
         var cur = db.executemany("INSERT INTO t VALUES (?, ?)", seq)
         _assert_true(db.row_count() == 100, "executemany inserted 100 rows")
         var cnt = db.fetch_one("SELECT COUNT(*) FROM t", _empty_params())
-        _assert_true(_py_int(_py_get(cnt, 0)) == 100, "COUNT(*) == 100")
+        _assert_true(cnt[0].as_int() == 100, "COUNT(*) == 100")
         var rows = db.fetch_all("SELECT x, y FROM t WHERE x >= 90 ORDER BY x", _empty_params())
-        _assert_true(_py_len(rows) == 10, "fetch_all returns 10 rows")
-        var first = _py_get(rows, 0)
-        _assert_true(_py_int(_py_get(first, 0)) == 90, "row 0 x == 90")
+        _assert_true(len(rows) == 10, "fetch_all returns 10 rows")
+        ref first = rows[0]
+        _assert_true(first[0].as_int() == 90, "row 0 x == 90")
         _assert_true(
-            _py_str(_py_get(first, 1)) == "row-90", "row 0 y == row-90"
+            first[1].as_text() == "row-90", "row 0 y == row-90"
         )
     finally:
         db.close()
@@ -182,13 +191,13 @@ def test_transactions() raises:
         _ = db.execute("INSERT INTO t VALUES (1)", _empty_params())
         db.rollback()
         var cnt = db.fetch_one("SELECT COUNT(*) FROM t", _empty_params())
-        _assert_true(_py_int(_py_get(cnt, 0)) == 0, "rollback discards insert")
+        _assert_true(cnt[0].as_int() == 0, "rollback discards insert")
 
         db.begin()
         _ = db.execute("INSERT INTO t VALUES (2)", _empty_params())
         db.commit()
         var cnt2 = db.fetch_one("SELECT COUNT(*) FROM t", _empty_params())
-        _assert_true(_py_int(_py_get(cnt2, 0)) == 1, "commit persists insert")
+        _assert_true(cnt2[0].as_int() == 1, "commit persists insert")
     finally:
         db.close()
 
@@ -220,12 +229,13 @@ def test_perf_probe() raises:
     var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
     try:
         _ = db.execute("CREATE TABLE t(x INTEGER, y TEXT)", _empty_params())
-        var seq = Python.evaluate("lambda: []")()
-        var _append = Python.evaluate("lambda l, v: l.append(v)")
-        var _mk = Python.evaluate("lambda i, n: (i, n)")
+        var seq = List[List[DbValue]]()
         var t_prep0 = Float64(py=Python.evaluate("lambda m: m.time()")(time_mod))
         for i in range(10_000):
-            _ = _append(seq, _mk(PythonObject(i), PythonObject("name-" + String(i))))
+            var row = List[DbValue]()
+            _ = row.append(DbValue.integer(Int64(i)))
+            _ = row.append(DbValue.text("name-" + String(i)))
+            _ = seq.append(row^)
         var t_prep1 = Float64(py=Python.evaluate("lambda m: m.time()")(time_mod))
 
         var t0 = Float64(py=Python.evaluate("lambda m: m.time()")(time_mod))
@@ -260,7 +270,7 @@ def test_shared_connection() raises:
     _ = a.execute("INSERT INTO t VALUES (?)", _params1(PythonObject(7)))
     var rows = b.fetch_all("SELECT x FROM t", _empty_params())
     _assert_true(
-        _py_len(rows) == 1 and _py_int(_py_get(_py_get(rows, 0), 0)) == 7,
+        len(rows) == 1 and rows[0][0].as_int() == 7,
         "copy shares the connection: write via one copy, read via the other",
     )
 
@@ -269,7 +279,7 @@ def test_shared_connection() raises:
     _ = a.execute("ROLLBACK", _empty_params())
     var after = b.fetch_all("SELECT x FROM t", _empty_params())
     _assert_true(
-        _py_len(after) == 1,
+        len(after) == 1,
         "BEGIN/ROLLBACK through either copy acts on the shared transaction",
     )
 
@@ -300,24 +310,24 @@ def test_statement_cache_reuse() raises:
         var r3 = db.fetch_one(sel, _params1(PythonObject(3)))
         var miss = db.fetch_one(sel, _params1(PythonObject(99)))
         _assert_true(
-            _py_int(_py_get(r1, 0)) == 1 and _py_str(_py_get(r1, 1)) == "a",
+            r1[0].as_int() == 1 and r1[1].as_text() == "a",
             "cached statement returns row 1 on reuse",
         )
         _assert_true(
-            _py_int(_py_get(r2, 0)) == 2 and _py_str(_py_get(r2, 1)) == "b",
+            r2[0].as_int() == 2 and r2[1].as_text() == "b",
             "cached statement returns row 2 on reuse",
         )
         _assert_true(
-            _py_int(_py_get(r3, 0)) == 3 and _py_str(_py_get(r3, 1)) == "c",
+            r3[0].as_int() == 3 and r3[1].as_text() == "c",
             "cached statement returns row 3 on reuse",
         )
         _assert_true(
-            _is_none(miss), "cached statement returns None when nothing matches"
+            len(miss) == 0, "cached statement returns None when nothing matches"
         )
 
         var all_rows = db.fetch_all("SELECT x FROM t ORDER BY x", _empty_params())
         _assert_true(
-            _py_len(all_rows) == 3, "reused SELECT keeps returning every row"
+            len(all_rows) == 3, "reused SELECT keeps returning every row"
         )
 
         # 超过缓存上限后，最早那条被淘汰，重新 prepare 仍然可用
@@ -326,7 +336,7 @@ def test_statement_cache_reuse() raises:
         var oldest = db.fetch_one("SELECT 0", _empty_params())
         var newest = db.fetch_one("SELECT 69", _empty_params())
         _assert_true(
-            _py_int(_py_get(oldest, 0)) == 0 and _py_int(_py_get(newest, 0)) == 69,
+            oldest[0].as_int() == 0 and newest[0].as_int() == 69,
             "cache eviction re-prepares correctly (70 distinct statements)",
         )
     finally:

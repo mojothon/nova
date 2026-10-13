@@ -104,8 +104,8 @@ def main() raises:
     check(new_id == 6, "Expected id 6, got " + String(new_id))
 
     var row = engine.find_by_id[User](new_id)
-    print("[OK] Found by id:", row[1])
-    check(String(row[1]) == "Frank", "Expected 'Frank', got " + String(row[1]))
+    print("[OK] Found by id:", row[1].as_text())
+    check(row[1].as_text() == "Frank", "Expected 'Frank', got " + row[1].as_text())
 
     # ── 3. select_col() — partial columns ─────────────────────────
     var q = Query[User]()
@@ -174,7 +174,7 @@ def main() raises:
     q.order_by_desc("id")
     q.limit(1)
     var top = q.first_with(engine)
-    var top_name = String(top[1])
+    var top_name = top[1].as_text()
     print("[OK] order_by_desc(id) first:", top_name)
     check(top_name == "Frank", "Expected 'Frank', got " + top_name)
 
@@ -267,8 +267,8 @@ def main() raises:
     check(py_id == 1, "Expected id 1 from the python driver engine")
 
     var py_row = py_engine.find_by_id[User](py_id)
-    print("[OK] Python-driver find_by_id:", py_row[1])
-    check(String(py_row[1]) == "Grace", "Expected 'Grace' from the python driver engine")
+    print("[OK] Python-driver find_by_id:", py_row[1].as_text())
+    check(py_row[1].as_text() == "Grace", "Expected 'Grace' from the python driver engine")
 
     var py_total = py_engine.count[User]()
     check(py_total == 1, "Expected 1 row from the python driver engine")

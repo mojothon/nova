@@ -18,7 +18,9 @@
 #
 # Run: pixi run mojo run -I src tests/test_db_smoke.mojo
 
+from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.rowvalue import DbValue
 
 from nova.orm.postgres import PostgresDriver
 from nova.orm.mysql import MySQLDriver
@@ -75,22 +77,22 @@ def _pg_smoke(url: String) raises -> Bool:
         return True
     var drv = PostgresDriver.connect(url)
     try:
-        _ = drv.execute(_PG_DDL, Python.list())
+        _ = drv.execute(_PG_DDL, List[DbValue]())
         drv.commit()
 
         # INSERT with SQLite-style ? placeholders (translated to %s).
-        var p1 = Python.list()
-        p1.append("ada")
-        p1.append("ada@nova.test")
+        var p1 = List[DbValue]()
+        p1.append(DbValue.text("ada"))
+        p1.append(DbValue.text("ada@nova.test"))
         _ = drv.execute(
             "INSERT INTO " + _TABLE + ' ("name", "email") VALUES (?, ?)', p1
         )
         drv.commit()
         check_eq(drv.row_count(), 1, "pg insert row_count must be 1")
 
-        var p2 = Python.list()
-        p2.append("grace")
-        p2.append("grace@nova.test")
+        var p2 = List[DbValue]()
+        p2.append(DbValue.text("grace"))
+        p2.append(DbValue.text("grace@nova.test"))
         _ = drv.execute(
             "INSERT INTO " + _TABLE + ' ("name", "email") VALUES (?, ?)', p2
         )
@@ -98,25 +100,25 @@ def _pg_smoke(url: String) raises -> Bool:
         check_eq(drv.row_count(), 1, "pg insert #2 row_count must be 1")
 
         var row = drv.fetch_one(
-            "SELECT COUNT(*) FROM " + _TABLE, Python.list()
+            "SELECT COUNT(*) FROM " + _TABLE, List[DbValue]()
         )
-        check_eq(Int(py=row[0]), 2, "pg count after two inserts must be 2")
+        check_eq(row[0].as_int(), 2, "pg count after two inserts must be 2")
 
         # Rollback: the third insert must not survive.
-        var p3 = Python.list()
-        p3.append("ghost")
-        p3.append("ghost@nova.test")
+        var p3 = List[DbValue]()
+        p3.append(DbValue.text("ghost"))
+        p3.append(DbValue.text("ghost@nova.test"))
         _ = drv.execute(
             "INSERT INTO " + _TABLE + ' ("name", "email") VALUES (?, ?)', p3
         )
         drv.rollback()
-        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, Python.list())
-        check_eq(Int(py=row[0]), 2, "pg rollback must undo the insert")
+        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, List[DbValue]())
+        check_eq(row[0].as_int(), 2, "pg rollback must undo the insert")
 
         # UPDATE + verify.
-        var p4 = Python.list()
-        p4.append("ada@nova.dev")
-        p4.append("ada")
+        var p4 = List[DbValue]()
+        p4.append(DbValue.text("ada@nova.dev"))
+        p4.append(DbValue.text("ada"))
         _ = drv.execute(
             'UPDATE ' + _TABLE + ' SET "email" = ? WHERE "name" = ?', p4
         )
@@ -126,23 +128,23 @@ def _pg_smoke(url: String) raises -> Bool:
             'SELECT "email" FROM ' + _TABLE + ' WHERE "name" = ?',
             _one_param("ada"),
         )
-        var email = String(Python.evaluate("lambda r: r[0]")(got))
+        var email = got[0].as_text()
         check(email == "ada@nova.dev", "pg updated email must be readable")
 
         # DELETE + final count.
-        var p5 = Python.list()
-        p5.append("grace")
+        var p5 = List[DbValue]()
+        p5.append(DbValue.text("grace"))
         _ = drv.execute(
             'DELETE FROM ' + _TABLE + ' WHERE "name" = ?', p5
         )
         drv.commit()
         check_eq(drv.row_count(), 1, "pg delete row_count must be 1")
-        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, Python.list())
-        check_eq(Int(py=row[0]), 1, "pg final count must be 1")
+        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, List[DbValue]())
+        check_eq(row[0].as_int(), 1, "pg final count must be 1")
 
         # fetch_all shape.
         var all_rows = drv.fetch_all(
-            "SELECT * FROM " + _TABLE, Python.list()
+            "SELECT * FROM " + _TABLE, List[DbValue]()
         )
         check(Int(py=Python.int(len(all_rows))) == 1,
             "pg fetch_all must return 1 row")
@@ -156,10 +158,10 @@ def _pg_smoke(url: String) raises -> Bool:
         raise e
 
 
-def _one_param(v: String) raises -> PythonObject:
-    var p = Python.list()
-    p.append(v)
-    return p
+def _one_param(v: String) raises -> List[DbValue]:
+    var p = List[DbValue]()
+    _ = p.append(DbValue.text(v))
+    return p^
 
 
 def _mysql_smoke(url: String) raises -> Bool:
@@ -171,50 +173,50 @@ def _mysql_smoke(url: String) raises -> Bool:
     try:
         # Engine/Query/Session emit double-quoted identifiers (SQLite-style);
         # MySQL needs ANSI_QUOTES for that to be valid.
-        _ = drv.execute(_ANSI_QUOTES, Python.list())
+        _ = drv.execute(_ANSI_QUOTES, List[DbValue]())
         drv.commit()
-        _ = drv.execute(_MYSQL_DROP, Python.list())
+        _ = drv.execute(_MYSQL_DROP, List[DbValue]())
         drv.commit()
-        _ = drv.execute(_MYSQL_CREATE, Python.list())
+        _ = drv.execute(_MYSQL_CREATE, List[DbValue]())
         drv.commit()
 
-        var p1 = Python.list()
-        p1.append("ada")
-        p1.append("ada@nova.test")
+        var p1 = List[DbValue]()
+        p1.append(DbValue.text("ada"))
+        p1.append(DbValue.text("ada@nova.test"))
         _ = drv.execute(
             "INSERT INTO " + _TABLE + ' ("name", "email") VALUES (?, ?)', p1
         )
         drv.commit()
         check_eq(drv.row_count(), 1, "mysql insert row_count must be 1")
 
-        var p2 = Python.list()
-        p2.append("grace")
-        p2.append("grace@nova.test")
+        var p2 = List[DbValue]()
+        p2.append(DbValue.text("grace"))
+        p2.append(DbValue.text("grace@nova.test"))
         _ = drv.execute(
             "INSERT INTO " + _TABLE + ' ("name", "email") VALUES (?, ?)', p2
         )
         drv.commit()
 
         var row = drv.fetch_one(
-            "SELECT COUNT(*) FROM " + _TABLE, Python.list()
+            "SELECT COUNT(*) FROM " + _TABLE, List[DbValue]()
         )
-        check_eq(Int(py=row[0]), 2, "mysql count after two inserts must be 2")
+        check_eq(row[0].as_int(), 2, "mysql count after two inserts must be 2")
 
         # Rollback.
-        var p3 = Python.list()
-        p3.append("ghost")
-        p3.append("ghost@nova.test")
+        var p3 = List[DbValue]()
+        p3.append(DbValue.text("ghost"))
+        p3.append(DbValue.text("ghost@nova.test"))
         _ = drv.execute(
             "INSERT INTO " + _TABLE + ' ("name", "email") VALUES (?, ?)', p3
         )
         drv.rollback()
-        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, Python.list())
-        check_eq(Int(py=row[0]), 2, "mysql rollback must undo the insert")
+        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, List[DbValue]())
+        check_eq(row[0].as_int(), 2, "mysql rollback must undo the insert")
 
         # UPDATE + verify.
-        var p4 = Python.list()
-        p4.append("grace@nova.dev")
-        p4.append("grace")
+        var p4 = List[DbValue]()
+        p4.append(DbValue.text("grace@nova.dev"))
+        p4.append(DbValue.text("grace"))
         _ = drv.execute(
             'UPDATE ' + _TABLE + ' SET "email" = ? WHERE "name" = ?', p4
         )
@@ -223,18 +225,18 @@ def _mysql_smoke(url: String) raises -> Bool:
             'SELECT "email" FROM ' + _TABLE + ' WHERE "name" = ?',
             _one_param("grace"),
         )
-        var email = String(Python.evaluate("lambda r: r[0]")(got))
+        var email = got[0].as_text()
         check(email == "grace@nova.dev", "mysql updated email must be readable")
 
         # DELETE.
-        var p5 = Python.list()
-        p5.append("grace")
+        var p5 = List[DbValue]()
+        p5.append(DbValue.text("grace"))
         _ = drv.execute(
             'DELETE FROM ' + _TABLE + ' WHERE "name" = ?', p5
         )
         drv.commit()
-        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, Python.list())
-        check_eq(Int(py=row[0]), 1, "mysql final count must be 1")
+        row = drv.fetch_one("SELECT COUNT(*) FROM " + _TABLE, List[DbValue]())
+        check_eq(row[0].as_int(), 1, "mysql final count must be 1")
 
         drv.close()
         drv.close()  # idempotent

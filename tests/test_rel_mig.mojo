@@ -8,7 +8,9 @@
 #   - Auto-migrate (auto_migrate)
 #   - Foreign key constraints in DDL
 
+from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.rowvalue import DbValue
 from nova.orm import (
     DatabaseDriver,
     NovaModel,
@@ -27,19 +29,6 @@ from nova.orm import (
 from nova.testing.check import check
 
 # ColumnInfo is internal — use dict-based column info via mgr.get_columns()
-
-
-# ── Python lambda helper factories ────────────────────────────────
-# Call these inside main() to get callable lambdas (no globals).
-
-def _makedict_get() raises -> PythonObject:
-    return Python.evaluate("lambda d,k: d.get(k)")
-
-def _makeis_none() raises -> PythonObject:
-    return Python.evaluate("lambda o: int(o is None)")
-
-def _makein_list() raises -> PythonObject:
-    return Python.evaluate("lambda lst, v: int(v in lst)")
 
 
 # ── Test models with relationships ──────────────────────────────────
@@ -203,18 +192,13 @@ def main() raises:
     print("=== Nova ORM V1.1: Relationships + Migrations ===")
     print()
 
-    # Local Python lambda helpers (no globals in Mojo 1.0b2)
-    var dict_get = _makedict_get()
-    var is_none = _makeis_none()
-    var in_list = _makein_list()
-
     # ── PART 1: Relationships ────────────────────────────────────
 
     print("--- 1. Setup ---")
     var engine = Engine.connect("sqlite:///:memory:")
 
     # Enable foreign keys for SQLite
-    _ = engine.driver.execute("PRAGMA foreign_keys = ON", Python.list())
+    _ = engine.driver.execute("PRAGMA foreign_keys = ON", List[DbValue]())
 
     engine.create_table[User]()
 
@@ -238,24 +222,19 @@ def main() raises:
     var posts_by_user = load_has_many(engine, all_users, "posts", "user_id", "id")
 
     # Verify Alice (id=1) has 3 posts (all valid FKs)
-    var alice_posts_raw = dict_get(posts_by_user, 1)
-    var none_check = Int(py=is_none(alice_posts_raw))
-    check(none_check == 0, "Alice should have posts, got None")
-
-    var n_alice_posts = len(alice_posts_raw)
+    check(Int64(1) in posts_by_user, "Alice should have posts")
+    var n_alice_posts = len(posts_by_user[Int64(1)])
     print("[OK] Alice has", n_alice_posts, "post(s)")
     check(n_alice_posts == 3, "Expected 3 posts for Alice, got " + String(n_alice_posts))
 
     # Verify Bob (id=2) has 1 post
-    var bob_posts_raw = dict_get(posts_by_user, 2)
-    none_check = Int(py=is_none(bob_posts_raw))
-    check(none_check == 0, "Bob should have posts, got None")
-    print("[OK] Bob has", len(bob_posts_raw), "post(s)")
-    check(len(bob_posts_raw) == 1, "Expected 1 post for Bob, got " + String(len(bob_posts_raw)))
+    check(Int64(2) in posts_by_user, "Bob should have posts")
+    var n_bob_posts = len(posts_by_user[Int64(2)])
+    print("[OK] Bob has", n_bob_posts, "post(s)")
+    check(n_bob_posts == 1, "Expected 1 post for Bob, got " + String(n_bob_posts))
 
     # Verify nonexistent FK (user_id=999) is NOT in dict
-    var orphan_raw = dict_get(posts_by_user, 999)
-    none_check = Int(py=is_none(orphan_raw))
+    check(not (Int64(999) in posts_by_user), "nonexistent FK must not be a key")
     # Key should not exist (no parent with id=999)
     print("[OK] Nonexistent FK (user_id=999) correctly excluded")
     print()
@@ -269,26 +248,21 @@ def main() raises:
     var users_by_post = load_belongs_to(engine, all_posts, "users", "user_id", "id")
 
     # Post 1 (Alice's First, user_id=1) → Alice
-    var post1_user_raw = dict_get(users_by_post, 1)
-    none_check = Int(py=is_none(post1_user_raw))
-    check(none_check == 0, "Post 1 FK=1 should resolve to Alice")
+    check(Int64(1) in users_by_post, "Post 1 FK=1 should resolve to Alice")
     # User row: (id, name, email) — name at index 1
-    var user_name = String(post1_user_raw[1])
+    var user_name = users_by_post[Int64(1)][1].as_text()
     print("[OK] Post owner (id=1):", user_name)
     check(user_name == "Alice", "Expected Alice, got " + user_name)
 
     # Post 3 (Bob's Post, user_id=2) → Bob
-    var post3_user_raw = dict_get(users_by_post, 2)
-    none_check = Int(py=is_none(post3_user_raw))
-    check(none_check == 0, "Post 3 FK=2 should resolve to Bob")
-    var bob_name = String(post3_user_raw[1])
+    check(Int64(2) in users_by_post, "Post 3 FK=2 should resolve to Bob")
+    var bob_name = users_by_post[Int64(2)][1].as_text()
     print("[OK] Post owner (id=3):", bob_name)
     check(bob_name == "Bob", "Expected Bob, got " + bob_name)
 
     # Nonexistent FK (user_id=999) → should not resolve
-    var orphan_post_raw = dict_get(users_by_post, 999)
-    none_check = Int(py=is_none(orphan_post_raw))
-    # 999 is not a real user — key should be absent or None
+    check(not (Int64(999) in users_by_post), "FK=999 must not resolve to a parent")
+    # 999 is not a real user — key should be absent
     print("[OK] Nonexistent FK=999 correctly has no parent")
     print()
 
@@ -304,19 +278,15 @@ def main() raises:
     var profiles_by_user = load_has_one(engine, all_users, "profiles", "user_id", "id")
 
     # Alice should have a profile
-    var alice_prof_raw = dict_get(profiles_by_user, 1)
-    none_check = Int(py=is_none(alice_prof_raw))
-    check(none_check == 0, "Alice should have a profile")
+    check(Int64(1) in profiles_by_user, "Alice should have a profile")
     # Profile row: (_fk, id, bio, user_id) — bio at index 2 because
     # load_has_many prepends CAST(fk AS INTEGER) AS _fk to the SELECT.
-    var prof_bio = String(alice_prof_raw[2])
+    var prof_bio = profiles_by_user[Int64(1)][2].as_text()
     print("[OK] Alice profile bio:", prof_bio)
     check(prof_bio == "Alice's bio", "Expected Alice's bio, got " + prof_bio)
 
     # Bob should NOT have a profile
-    var bob_prof_raw = dict_get(profiles_by_user, 2)
-    none_check = Int(py=is_none(bob_prof_raw))
-    check(none_check != 0, "Bob should NOT have a profile")
+    check(not (Int64(2) in profiles_by_user), "Bob should NOT have a profile")
     print("[OK] Bob has no profile (correct)")
     print()
 
@@ -388,7 +358,11 @@ def main() raises:
     # Verify version recorded
     var applied = mgr.get_applied()
     print("[OK] Applied versions:", len(applied), "total")
-    var found_001 = Int(py=in_list(applied, "001_test"))
+    var found_001 = 0
+    for i in range(len(applied)):
+        if String(applied[i]) == "001_test":
+            found_001 = 1
+            break
     check(found_001 == 1, "Version 001_test not found in applied list")
     print("[OK] Version 001_test recorded")
     print()
@@ -405,7 +379,11 @@ def main() raises:
 
     # Verify version removed
     applied = mgr.get_applied()
-    found_001 = Int(py=in_list(applied, "001_test"))
+    found_001 = 0
+    for i in range(len(applied)):
+        if String(applied[i]) == "001_test":
+            found_001 = 1
+            break
     check(found_001 != 1, "Version 001_test should be removed after rollback")
     print("[OK] Version 001_test removed")
     print()
@@ -427,7 +405,7 @@ def main() raises:
 
     print("--- 11. Schema diff with extra column ---")
     _ = engine.driver.execute(
-        "ALTER TABLE users ADD COLUMN new_field TEXT", Python.list()
+        "ALTER TABLE users ADD COLUMN new_field TEXT", List[DbValue]()
     )
     d = mgr.diff[User]()
     var n_extra2 = len(d.extra_columns)
@@ -446,7 +424,7 @@ def main() raises:
     # Create a table that's missing a field to test auto_migrate
     _ = engine.driver.execute(
         "CREATE TABLE IF NOT EXISTS minimal_users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
-        Python.list(),
+        List[DbValue](),
     )
     # auto_migrate on tables that exist should be safe (null change)
     var executed = mgr.auto_migrate[User, Post]()

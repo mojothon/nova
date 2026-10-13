@@ -12,6 +12,7 @@ from nova.orm.model import (
     comptime_pg_column_defs,
     comptime_sqlite_type,
 )
+from nova.orm.rowvalue import KIND_INT
 from nova.testing.check import check
 
 # ── Test model with typed fields ─────────────────────────────────────
@@ -138,7 +139,7 @@ def _check_roundtrip() raises:
     # row = [id, name, qty, price, ratio, active, note, tag]
 
     # B2 typed row: name-based, typed accessors — no `Int(py=...) != 0`.
-    var tr = TypedRow[Item].from_row(row)
+    var tr = TypedRow[Item].from_row(row.copy())
     check(tr.get_str("name") == "widget", "typed name roundtrip")
     check(tr.get_int("qty") == 42, "typed qty roundtrip, got " + String(tr.get_int("qty")))
     check(tr.get_float("price") == 19.99, "typed price roundtrip")
@@ -147,7 +148,7 @@ def _check_roundtrip() raises:
     check(tr.get_str("note") == "x", "typed note roundtrip")
     check(tr.get_int("tag") == 9223372036854775807, "typed tag(Int64) roundtrip")
     check(tr.get_int("id") == 1, "typed id accessor")
-    check(String(tr.cell("name")) == "widget", "raw cell accessor")
+    check(tr.cell("name").as_text() == "widget", "raw cell accessor")
 
     # Round-trip False as well (Bool must survive 0 → false).
     item.active = False
@@ -180,17 +181,20 @@ def _check_roundtrip() raises:
         raised = True
     check(raised, "unknown column raises")
 
-    # Raw tuple access stays fully supported (back-compat).
-    var rname = String(row[1])
-    var ractive = Int(py=row[5]) != 0
+    # Raw cell access stays supported (back-compat).
+    var rname = row[1].as_text()
+    var ractive = row[5].as_bool()
     check(rname == "widget", "raw name roundtrip")
     check(ractive, "raw active roundtrip")
 
     # The B1 regression: numeric cells must NOT be strings anymore.
-    var py_row_type = String(Python.evaluate("lambda r: type(r).__name__")(row[2]))
-    check(py_row_type == "int", "qty cell is native int, not str (got " + py_row_type + ")")
-    print("[OK] live round-trip returns native int/float; TypedRow accessors typed")
-    print("[OK] raw tuple path unchanged (back-compat)")
+    # The cell carries its own kind now, so this is a direct assertion
+    # rather than a Python type() probe on a tuple element — and it is
+    # checked on the raw path too, where a string would still sneak in.
+    check(row[2].kind == KIND_INT, "qty cell carries integer kind, not text")
+    check(row[2].as_int() == tr.get_int("qty"), "raw and typed paths agree on qty")
+    print("[OK] live round-trip returns integer/float cells; TypedRow accessors typed")
+    print("[OK] raw cell path unchanged (back-compat)")
 
     engine.drop_table[Item]()
 

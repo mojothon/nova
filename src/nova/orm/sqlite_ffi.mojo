@@ -37,6 +37,14 @@ from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.orm.driver import DatabaseDriver
+from nova.orm.rowvalue import (
+    DbValue,
+    Row,
+    KIND_BLOB,
+    KIND_FLOAT,
+    KIND_INT,
+    KIND_TEXT,
+)
 
 
 # ── SQLite constants ─────────────────────────────────────────────────────
@@ -281,33 +289,38 @@ def _classify(h: _PyHelpers, pv: PythonObject) raises -> Int:
     return Int(py=h.classify(pv))
 
 
-def _bind_params(h: _PyHelpers, stmt: UInt64, db: UInt64, params: PythonObject) raises:
-    """Bind a Python sequence of parameters onto a prepared statement."""
-    var n = Int(py=h.len_fn(params))
-    for i in range(n):
+def _bind_params(stmt: UInt64, db: UInt64, params: List[DbValue]) raises:
+    """Bind a parameter list onto a prepared statement.
+
+    The kind was decided by whoever built the ``DbValue``, so binding is
+    a switch on it — the old version classified a Python object per cell
+    first, which is a round trip this no longer makes.
+    """
+    for i in range(len(params)):
         var pv = params[i]
-        var kind = _classify(h, pv)
         var idx = c_int(i + 1)
-        if kind == 1:
-            var iv = Int64(Int(py=pv))
-            var rc = external_call["sqlite3_bind_int64", c_int](stmt, idx, iv)
+        if pv.kind == KIND_INT:
+            var rc = external_call["sqlite3_bind_int64", c_int](
+                stmt, idx, pv.int_val
+            )
             _check_rc(rc, db, "bind int64")
-        elif kind == 2:
-            var fv = Float64(py=pv)
-            var rc = external_call["sqlite3_bind_double", c_int](stmt, idx, fv)
+        elif pv.kind == KIND_FLOAT:
+            var rc = external_call["sqlite3_bind_double", c_int](
+                stmt, idx, pv.float_val
+            )
             _check_rc(rc, db, "bind double")
-        elif kind == 3:
-            var sv = String(pv)
+        elif pv.kind == KIND_TEXT:
             var rc = external_call["sqlite3_bind_text", c_int](
-                stmt, idx, sv.as_c_string_slice(), c_int(sv.byte_length()),
-                Int64(-1),
+                stmt, idx, pv.text_val.as_c_string_slice(),
+                c_int(pv.text_val.byte_length()), Int64(-1),
             )
             _check_rc(rc, db, "bind text")
-        elif kind == 4:
-            var buf = _py_bytes_to_list(h, pv)
+        elif pv.kind == KIND_BLOB:
+            # The bytes are kept verbatim in the string, so this is the
+            # same pointer/length pair a blob binding wants.
             var rc = external_call["sqlite3_bind_blob", c_int](
-                stmt, idx, buf.unsafe_ptr().unsafe_bitcast[NoneType](),
-                c_int(len(buf)), Int64(-1),
+                stmt, idx, pv.text_val.as_c_string_slice(),
+                c_int(pv.text_val.byte_length()), Int64(-1),
             )
             _check_rc(rc, db, "bind blob")
         else:
@@ -315,83 +328,97 @@ def _bind_params(h: _PyHelpers, stmt: UInt64, db: UInt64, params: PythonObject) 
             _check_rc(rc, db, "bind null")
 
 
-def _cell_value(h: _PyHelpers, stmt: UInt64, ci: c_int) raises -> UInt64:
-    """Build one cell value as a new Python object (GIL held by caller)."""
+def _column_name(stmt: UInt64, ci: c_int) -> String:
+    """``sqlite3_column_name`` read as a string.
+
+    A column the query never named (``SELECT 1``) reports an empty name,
+    and it is kept empty rather than invented — so `Row.get` fails
+    loudly on it instead of answering for a column that isn't there.
+    """
+    var ptr = external_call["sqlite3_column_name", UInt64](stmt, ci)
+    if ptr == 0:
+        return String("")
+    var n = Int(external_call["strlen", c_int](ptr))
+    if n == 0:
+        return String("")
+    var p = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    return String(unsafe_from_utf8=Span[UInt8](unsafe_ptr=p, length=n))
+
+
+def _read_cell(stmt: UInt64, ci: c_int) -> DbValue:
+    """Read one cell as a ``DbValue``, going by the column's storage class.
+
+    SQLite reports the storage class itself, so an integer is read with
+    ``sqlite3_column_int64`` and a float with ``sqlite3_column_double``
+    — neither is round-tripped through text, and no Python object is
+    built.  This is the single place where the old code held the GIL to
+    make a ``PyLong`` / ``PyUnicode`` / ``PyBytes`` per cell.
+    """
     var ctype = Int(external_call["sqlite3_column_type", c_int](stmt, ci))
     if ctype == Int(_C_INTEGER):
-        var iv = Int64(external_call["sqlite3_column_int64", Int64](stmt, ci))
-        return external_call["PyLong_FromLongLong", UInt64](iv)
+        return DbValue.integer(
+            Int64(external_call["sqlite3_column_int64", Int64](stmt, ci))
+        )
     if ctype == Int(_C_FLOAT):
-        var fv = Float64(external_call["sqlite3_column_double", Float64](stmt, ci))
-        return external_call["PyFloat_FromDouble", UInt64](fv)
+        return DbValue.real(
+            Float64(external_call["sqlite3_column_double", Float64](stmt, ci))
+        )
     if ctype == Int(_C_TEXT):
         var ptr = external_call["sqlite3_column_text", UInt64](stmt, ci)
         var nb = Int(external_call["sqlite3_column_bytes", c_int](stmt, ci))
-        if ptr == 0:
-            var empty: String = ""
-            return external_call["PyUnicode_FromStringAndSize", UInt64](
-                empty.as_c_string_slice(), 0
-            )
-        return external_call["PyUnicode_FromStringAndSize", UInt64](
-            Pointer[UInt8, MutUntrackedOrigin](
-                unsafe_from_address=Int(ptr)
-            ).unsafe_bitcast[NoneType](), nb
+        if ptr == 0 or nb == 0:
+            return DbValue.text("")
+        var p = Pointer[UInt8, MutUntrackedOrigin](
+            unsafe_from_address=Int(ptr)
+        )
+        return DbValue.text(
+            String(unsafe_from_utf8=Span[UInt8](unsafe_ptr=p, length=nb))
         )
     if ctype == Int(_C_BLOB):
         var ptr = external_call["sqlite3_column_blob", UInt64](stmt, ci)
         var nb = Int(external_call["sqlite3_column_bytes", c_int](stmt, ci))
-        if ptr == 0:
-            var empty: String = ""
-            return external_call["PyBytes_FromStringAndSize", UInt64](
-                empty.as_c_string_slice(), 0
-            )
-        return external_call["PyBytes_FromStringAndSize", UInt64](
-            Pointer[UInt8, MutUntrackedOrigin](
-                unsafe_from_address=Int(ptr)
-            ).unsafe_bitcast[NoneType](), nb
+        if ptr == 0 or nb == 0:
+            return DbValue.blob("")
+        var p = Pointer[UInt8, MutUntrackedOrigin](
+            unsafe_from_address=Int(ptr)
         )
-    _ = external_call["Py_IncRef", NoneType](h.none_addr)
-    return UInt64(h.none_addr)
+        return DbValue.blob(
+            String(unsafe_from_utf8=Span[UInt8](unsafe_ptr=p, length=nb))
+        )
+    return DbValue.null()
 
 
-def _read_row_raw(h: _PyHelpers, stmt: UInt64) raises -> UInt64:
-    """Build one row as a Python tuple through the CPython C-API.
+def _read_row(stmt: UInt64) -> Row:
+    """Read the current row of *stmt* into a ``Row``.
 
-    Caller must hold the GIL.  Every value is produced by a single C
-    call (``PyLong_FromLongLong``, ``PyUnicode_FromStringAndSize``, …)
-    instead of the two-or-three round trips the ``PythonObject`` route
-    needs per cell — that is what closes the gap with CPython's own
-    sqlite3 module, which builds its rows the same way.
-
-    Returns a *new* reference to the tuple (the caller owns it).
+    The column names come along, so `Row.get` works on whatever the query
+    named — an alias included.
     """
     var ncol = Int(external_call["sqlite3_column_count", c_int](stmt))
-    var row = external_call["PyTuple_New", UInt64](ncol)
+    var row = Row()
     for c in range(ncol):
         var ci = c_int(c)
-        var obj = _cell_value(h, stmt, ci)
-        _ = external_call["PyTuple_SetItem", c_int](row, ci, obj)
-    return row
+        row.append(_column_name(stmt, ci), _read_cell(stmt, ci))
+    return row^
 
 
-def _read_rows_capi(h: _PyHelpers, stmt: UInt64) raises -> PythonObject:
-    """Drain *stmt* into a Python list of tuples with one GIL acquisition."""
-    var gil = external_call["PyGILState_Ensure", c_int]()
-    var lst = external_call["PyList_New", UInt64](0)
-    try:
-        while True:
-            var rc = Int(external_call["sqlite3_step", c_int](stmt))
-            if rc == Int(_ROW):
-                var row = _read_row_raw(h, stmt)
-                _ = external_call["PyList_Append", c_int](lst, row)
-                _ = external_call["Py_DecRef", NoneType](row)  # list owns it now
-            elif rc == Int(_DONE):
-                break
-            else:
-                raise Error("sqlite_ffi: step failed (rc=" + String(rc) + ")")
-    finally:
-        _ = external_call["PyGILState_Release", c_int](gil)
-    return h.cast_fn(PythonObject(Int(lst)))
+def _read_rows(stmt: UInt64) raises -> List[Row]:
+    """Drain *stmt* into rows.
+
+    Where this used to take the GIL and build a list of Python tuples,
+    there is now nothing here for the GIL to protect — the rows are Mojo
+    values, so a fetch is FFI and memory and nothing else.
+    """
+    var out = List[Row]()
+    while True:
+        var rc = Int(external_call["sqlite3_step", c_int](stmt))
+        if rc == Int(_ROW):
+            _ = out.append(_read_row(stmt))
+        elif rc == Int(_DONE):
+            break
+        else:
+            raise Error("sqlite_ffi: step failed (rc=" + String(rc) + ")")
+    return out^
 
 
 # ── Driver ───────────────────────────────────────────────────────────────
@@ -561,13 +588,11 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
 
     # ── DatabaseDriver implementation ────────────────────────────
 
-    def execute(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+    def execute(mut self, sql: String, params: List[DbValue]) raises -> Int:
         var db = self._db()
         var stmt = self._acquire_stmt(sql)
         try:
-            _bind_params(self._helpers, stmt, db, params)
+            _bind_params(stmt, db, params)
             while True:
                 var rc = Int(external_call["sqlite3_step", c_int](stmt))
                 if rc == Int(_DONE):
@@ -579,102 +604,24 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             self._sync_meta(db)
         finally:
             self._release_stmt(stmt)
-        return self._new_cursor()
+        return self._conn[].changes
 
     def executemany(
-        mut self, sql: String, seq_of_params: PythonObject
-    ) raises -> PythonObject:
-        """Batched insert with a single prepare and a pure-FFI bind loop.
+        mut self, sql: String, seq_of_params: List[List[DbValue]]
+    ) raises -> Int:
+        """Batched insert: one prepare, then a bind/step cycle per row.
 
-        The whole parameter sequence is packed once into flat C buffers
-        on the Python side; the per-row bind/step cycle then runs
-        entirely in Mojo without crossing the Python boundary.
+        The parameter lists are Mojo values, so there is nothing to pack
+        into flat C buffers — the loop binds straight from them.  The
+        packer this used to call, and the ctypes address-of it needed to
+        reach the buffers, are gone with it.
         """
         var db = self._db()
         var stmt = self._acquire_stmt(sql)
-        var ncols = Int(
-            external_call["sqlite3_bind_parameter_count", c_int](stmt)
-        )
-        var packed = self._helpers.pack_fn(seq_of_params, PythonObject(ncols))
-        var _get = Python.evaluate("lambda t, i: t[i]")
-        var _addr = Python.evaluate(
-            "lambda b: __import__('ctypes').addressof(b)"
-        )
-
-        var kbuf = _get(packed, PythonObject(0))
-        var ibuf = _get(packed, PythonObject(1))
-        var fbuf = _get(packed, PythonObject(2))
-        var tbuf = _get(packed, PythonObject(3))
-        var obuf = _get(packed, PythonObject(4))
-        var nrows = Int(py=_get(packed, PythonObject(5)))
-
-        var kinds_ptr = Pointer[UInt8, MutUntrackedOrigin](
-            unsafe_from_address=Int(py=_addr(kbuf))
-        )
-        var ints_ptr = Pointer[Int64, MutUntrackedOrigin](
-            unsafe_from_address=Int(py=_addr(ibuf))
-        )
-        var floats_ptr = Pointer[Float64, MutUntrackedOrigin](
-            unsafe_from_address=Int(py=_addr(fbuf))
-        )
-        var blob_ptr = Pointer[UInt8, MutUntrackedOrigin](
-            unsafe_from_address=Int(py=_addr(tbuf))
-        )
-        var off_ptr = Pointer[Int64, MutUntrackedOrigin](
-            unsafe_from_address=Int(py=_addr(obuf))
-        )
-
         var total = 0
-        # The packer stores each type in its own dense array (ints only
-        # contains int cells, floats only float cells, obuf only the
-        # (offset, length) pairs of text/blob cells), so every type gets
-        # its own cursor instead of the row-major cell index.
-        var i_pos = 0
-        var f_pos = 0
-        var o_pos = 0
         try:
-            for r in range(nrows):
-                var base = r * ncols
-                for c in range(ncols):
-                    var idx = base + c
-                    var k = Int(kinds_ptr.unsafe_offset(idx).unsafe_load())
-                    var cidx = c_int(c + 1)
-                    if k == 1:
-                        var iv = ints_ptr.unsafe_offset(i_pos).unsafe_load()
-                        i_pos += 1
-                        var rc = external_call["sqlite3_bind_int64", c_int](
-                            stmt, cidx, iv
-                        )
-                        _check_rc(rc, db, "bind int64")
-                    elif k == 2:
-                        var fv = floats_ptr.unsafe_offset(f_pos).unsafe_load()
-                        f_pos += 1
-                        var rc = external_call["sqlite3_bind_double", c_int](
-                            stmt, cidx, fv
-                        )
-                        _check_rc(rc, db, "bind double")
-                    elif k == 3 or k == 4:
-                        var off = off_ptr.unsafe_offset(o_pos * 2).unsafe_load()
-                        var ln = off_ptr.unsafe_offset(o_pos * 2 + 1).unsafe_load()
-                        o_pos += 1
-                        var data = blob_ptr.unsafe_offset(Int(off))
-                        if k == 3:
-                            var rc = external_call[
-                                "sqlite3_bind_text", c_int
-                            ](stmt, cidx, data.unsafe_bitcast[NoneType](),
-                              c_int(Int(ln)), Int64(-1))
-                            _check_rc(rc, db, "bind text")
-                        else:
-                            var rc = external_call[
-                                "sqlite3_bind_blob", c_int
-                            ](stmt, cidx, data.unsafe_bitcast[NoneType](),
-                              c_int(Int(ln)), Int64(-1))
-                            _check_rc(rc, db, "bind blob")
-                    else:
-                        var rc = external_call["sqlite3_bind_null", c_int](
-                            stmt, cidx
-                        )
-                        _check_rc(rc, db, "bind null")
+            for r in range(len(seq_of_params)):
+                _bind_params(stmt, db, seq_of_params[r])
                 while True:
                     var rc = Int(external_call["sqlite3_step", c_int](stmt))
                     if rc == Int(_DONE):
@@ -693,35 +640,30 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             )
         finally:
             self._release_stmt(stmt)
-        return self._new_cursor()
+        return total
 
     def fetch_all(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> List[Row]:
         var db = self._db()
         var stmt = self._acquire_stmt(sql)
         try:
-            _bind_params(self._helpers, stmt, db, params)
-            return _read_rows_capi(self._helpers, stmt)
+            _bind_params(stmt, db, params)
+            return _read_rows(stmt)
         finally:
             self._release_stmt(stmt)
 
-    def fetch_one(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+    def fetch_one(mut self, sql: String, params: List[DbValue]) raises -> Row:
         var db = self._db()
         var stmt = self._acquire_stmt(sql)
         try:
-            _bind_params(self._helpers, stmt, db, params)
+            _bind_params(stmt, db, params)
             var rc = Int(external_call["sqlite3_step", c_int](stmt))
             if rc != Int(_ROW) and rc != Int(_DONE):
                 _check_rc(c_int(rc), db, "fetch one")
             if rc != Int(_ROW):
-                return self._helpers.none
-            var gil = external_call["PyGILState_Ensure", c_int]()
-            var row = _read_row_raw(self._helpers, stmt)
-            _ = external_call["PyGILState_Release", c_int](gil)
-            return self._helpers.cast_fn(PythonObject(Int(row)))
+                return Row()
+            return _read_row(stmt)
         finally:
             self._release_stmt(stmt)
 

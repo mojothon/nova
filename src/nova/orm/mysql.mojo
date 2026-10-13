@@ -29,9 +29,18 @@
 #     engine.save(user)
 #     driver.close()
 
+from std.collections import List
 from std.python import Python, PythonObject
 from nova.core.optional_deps import require_python_module
 from nova.orm.driver import DatabaseDriver
+from nova.orm.pyparams import params_to_python, rows_from_cursor
+from nova.orm.rowvalue import (
+    DbValue,
+    Row,
+    KIND_FLOAT,
+    KIND_INT,
+    KIND_NULL,
+)
 
 
 struct MySQLDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
@@ -110,47 +119,51 @@ struct MySQLDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
 
     # ── Execution ─────────────────────────────────────────────────
 
-    def execute(
-        mut self, sql: String, params: PythonObject,
-    ) raises -> PythonObject:
-        """Execute SQL and return the cursor.
+    def execute(mut self, sql: String, params: List[DbValue]) raises -> Int:
+        """Execute SQL and return the rows it affected.
 
-        Uses ``%s``‑style placeholders by converting ``?`` → ``%s``
+        Uses ``%s``-style placeholders by converting ``?`` → ``%s``
         so that SQL authored for SQLite works unchanged.
         """
         var mysql_sql = _sqlite_to_mysql_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.execute(mysql_sql, params)
+        _ = cursor.execute(mysql_sql, params_to_python(params))
         self._last_cursor = cursor
-        return cursor
+        return Int(py=cursor.rowcount)
 
     def executemany(
-        mut self, sql: String, seq_of_params: PythonObject,
-    ) raises -> PythonObject:
-        """Execute the same SQL with many parameter sequences."""
+        mut self, sql: String, seq_of_params: List[List[DbValue]]
+    ) raises -> Int:
+        """Execute the same SQL with many parameter lists."""
         var mysql_sql = _sqlite_to_mysql_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.executemany(mysql_sql, seq_of_params)
+        var seq = Python.list()
+        for i in range(len(seq_of_params)):
+            _ = seq.append(params_to_python(seq_of_params[i]))
+        _ = cursor.executemany(mysql_sql, seq)
         self._last_cursor = cursor
-        return cursor
+        return Int(py=cursor.rowcount)
 
     def fetch_all(
-        mut self, sql: String, params: PythonObject,
-    ) raises -> PythonObject:
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> List[Row]:
         """Execute *sql* and return all rows."""
         var mysql_sql = _sqlite_to_mysql_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.execute(mysql_sql, params)
-        return cursor.fetchall()
+        _ = cursor.execute(mysql_sql, params_to_python(params))
+        self._last_cursor = cursor
+        return rows_from_cursor(cursor)
 
-    def fetch_one(
-        mut self, sql: String, params: PythonObject,
-    ) raises -> PythonObject:
-        """Execute *sql* and return one row (or ``None``)."""
+    def fetch_one(mut self, sql: String, params: List[DbValue]) raises -> Row:
+        """Execute *sql* and return the first row (empty if none)."""
         var mysql_sql = _sqlite_to_mysql_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.execute(mysql_sql, params)
-        return cursor.fetchone()
+        _ = cursor.execute(mysql_sql, params_to_python(params))
+        self._last_cursor = cursor
+        var rows = rows_from_cursor(cursor)
+        if len(rows) == 0:
+            return Row()
+        return rows.pop(0)
 
     # ── Transaction control ───────────────────────────────────────
 
@@ -191,8 +204,7 @@ struct MySQLDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         var cursor = self._conn.cursor()
         _ = cursor.execute("SELECT LAST_INSERT_ID()")
         var row = cursor.fetchone()
-        var is_none_check = Python.evaluate("lambda o: o is None")
-        if Int(py=Python.int(is_none_check(row))) == 0:
+        if row != PythonObject(None):
             self._last_row_id = Int(py=row[0])
 
 
@@ -272,3 +284,4 @@ def _sqlite_to_mysql_placeholders(sql: String) raises -> String:
     """
     var mysql_sql = PythonObject(sql).replace("?", "%s")
     return String(mysql_sql)
+

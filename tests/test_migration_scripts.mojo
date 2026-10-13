@@ -5,7 +5,8 @@
 # rollback_dir against a real temp directory.
 
 from std.python import Python, PythonObject
-from std.collections import Optional
+from std.collections import List, Optional
+from nova.orm.rowvalue import DbValue
 from nova.orm import (
     NovaModel,
     SQLiteDriver,
@@ -113,7 +114,7 @@ def _stmt_contains(stmts: PythonObject, needle: String) raises -> Bool:
 
 
 def _apply_sql(mut engine: Engine, sql: String) raises:
-    _ = engine.driver.execute(sql, Python.list())
+    _ = engine.driver.execute(sql, List[DbValue]())
 
 
 # ── Tests ───────────────────────────────────────────────────────────

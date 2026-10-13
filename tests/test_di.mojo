@@ -202,8 +202,8 @@ def main() raises:
 
     # Read back
     var item2 = engine.find_by_id[TestItem](new_id)
-    check(not _is_py_none(item2), "Expected to find item")
-    var name = String(item2[1])
+    check(len(item2) > 0, "Expected to find item")
+    var name = item2[1].as_text()
     print("[OK] Found item: name =", name)
     check(name == "test-item", "Name mismatch")
     print()
@@ -221,7 +221,7 @@ def main() raises:
     engine2.create_table[TestItem]()
     var item3 = engine2.find_by_id[TestItem](1)
     check(
-        _is_py_none(item3),
+        len(item3) == 0,
         "second scope gets its own :memory: database (FFI opens per engine)",
     )
     print("[OK] Second scope opens its own connection (FFI, :memory: per engine)")

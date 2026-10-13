@@ -8,11 +8,11 @@
 
 from std.collections import List
 
-comptime _K_NULL: UInt8 = 0
-comptime _K_INT: UInt8 = 1
-comptime _K_FLOAT: UInt8 = 2
-comptime _K_TEXT: UInt8 = 3
-comptime _K_BLOB: UInt8 = 4
+comptime KIND_NULL: UInt8 = 0
+comptime KIND_INT: UInt8 = 1
+comptime KIND_FLOAT: UInt8 = 2
+comptime KIND_TEXT: UInt8 = 3
+comptime KIND_BLOB: UInt8 = 4
 
 comptime _B_PLUS: Byte = 43
 comptime _B_MINUS: Byte = 45
@@ -45,7 +45,7 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
     var text_val: String
 
     def __init__(out self):
-        self.kind = _K_NULL
+        self.kind = KIND_NULL
         self.int_val = 0
         self.float_val = 0.0
         self.text_val = ""
@@ -56,14 +56,14 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
     def null() -> DbValue:
         """The ``NULL`` cell (also the parameter for SQL ``NULL``)."""
         var v = DbValue()
-        v.kind = _K_NULL
+        v.kind = KIND_NULL
         return v
 
     @staticmethod
     def integer(v: Int64) -> DbValue:
         """An integer cell."""
         var c = DbValue()
-        c.kind = _K_INT
+        c.kind = KIND_INT
         c.int_val = v
         return c
 
@@ -71,7 +71,7 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
     def real(v: Float64) -> DbValue:
         """A floating-point cell."""
         var c = DbValue()
-        c.kind = _K_FLOAT
+        c.kind = KIND_FLOAT
         c.float_val = v
         return c
 
@@ -79,7 +79,7 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
     def text(v: String) -> DbValue:
         """A text cell."""
         var c = DbValue()
-        c.kind = _K_TEXT
+        c.kind = KIND_TEXT
         c.text_val = v
         return c
 
@@ -87,7 +87,7 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
     def blob(v: String) -> DbValue:
         """A binary cell.  The bytes are kept verbatim in the string."""
         var c = DbValue()
-        c.kind = _K_BLOB
+        c.kind = KIND_BLOB
         c.text_val = v
         return c
 
@@ -95,11 +95,11 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
 
     def is_null(self) -> Bool:
         """Whether this cell is ``NULL``."""
-        return self.kind == _K_NULL
+        return self.kind == KIND_NULL
 
     def is_number(self) -> Bool:
         """Whether this cell was stored as an integer or a float."""
-        return self.kind == _K_INT or self.kind == _K_FLOAT
+        return self.kind == KIND_INT or self.kind == KIND_FLOAT
 
     # ── Reads ─────────────────────────────────────────────────────
 
@@ -110,21 +110,21 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
         toward zero); text is parsed, which raises if it is not a
         decimal integer.  ``NULL`` reads as ``0``.
         """
-        if self.kind == _K_INT:
+        if self.kind == KIND_INT:
             return Int(self.int_val)
-        if self.kind == _K_FLOAT:
+        if self.kind == KIND_FLOAT:
             return Int(self.float_val)
-        if self.kind == _K_NULL:
+        if self.kind == KIND_NULL:
             return 0
         return _parse_int(self.text_val)
 
     def as_float(self) raises -> Float64:
         """Read the cell as a float.  ``NULL`` reads as ``0.0``."""
-        if self.kind == _K_FLOAT:
+        if self.kind == KIND_FLOAT:
             return self.float_val
-        if self.kind == _K_INT:
+        if self.kind == KIND_INT:
             return Float64(self.int_val)
-        if self.kind == _K_NULL:
+        if self.kind == KIND_NULL:
             return 0.0
         return _parse_float(self.text_val)
 
@@ -134,11 +134,11 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
         Never raises: a number is rendered in decimal and ``NULL``
         becomes the empty string.
         """
-        if self.kind == _K_TEXT or self.kind == _K_BLOB:
+        if self.kind == KIND_TEXT or self.kind == KIND_BLOB:
             return self.text_val
-        if self.kind == _K_INT:
+        if self.kind == KIND_INT:
             return String(Int(self.int_val))
-        if self.kind == _K_FLOAT:
+        if self.kind == KIND_FLOAT:
             return String(self.float_val)
         return ""
 
@@ -150,11 +150,11 @@ struct DbValue(Copyable, Movable, ImplicitlyCopyable):
         anything else is false.  ``NULL`` is false.  This matches what
         ``TypedRow.get_bool`` accepted when rows were Python tuples.
         """
-        if self.kind == _K_NULL:
+        if self.kind == KIND_NULL:
             return False
-        if self.kind == _K_INT:
+        if self.kind == KIND_INT:
             return self.int_val != 0
-        if self.kind == _K_FLOAT:
+        if self.kind == KIND_FLOAT:
             return self.float_val != 0.0
         # Matched directly rather than lower-cased first: the spellings a
         # database actually produces are few (PostgreSQL renders booleans

@@ -9,8 +9,9 @@
 #
 # Connection URL format: ``sqlite:///path/to/db.sqlite``
 
-from std.python import PythonObject
+from std.collections import List
 from nova.orm.driver import DatabaseDriver
+from nova.orm.rowvalue import DbValue, Row
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
@@ -53,10 +54,8 @@ struct SQLiteDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         self._inner.close()
 
     # ── Execution ─────────────────────────────────────────────────
-    def execute(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
-        """Execute SQL and return the cursor.
+    def execute(mut self, sql: String, params: List[DbValue]) raises -> Int:
+        """Execute SQL and return the rows it affected.
 
         A failed statement rolls the connection back before the error
         propagates, so the caller never gets a dirty connection back —
@@ -73,24 +72,22 @@ struct SQLiteDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
             raise e^
 
     def executemany(
-        mut self, sql: String, seq_of_params: PythonObject
-    ) raises -> PythonObject:
-        """Execute the same SQL with many parameter sequences.
+        mut self, sql: String, seq_of_params: List[List[DbValue]]
+    ) raises -> Int:
+        """Execute the same SQL with many parameter lists.
 
         SQL is prepared once; the bind/step loop runs in Mojo.
         """
         return self._inner.executemany(sql, seq_of_params)
 
     def fetch_all(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> List[Row]:
         """Execute *sql* and return all rows."""
         return self._inner.fetch_all(sql, params)
 
-    def fetch_one(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
-        """Execute *sql* and return one row (or ``None``)."""
+    def fetch_one(mut self, sql: String, params: List[DbValue]) raises -> Row:
+        """Execute *sql* and return the first row (empty if none)."""
         return self._inner.fetch_one(sql, params)
 
     # ── Transaction control ───────────────────────────────────────

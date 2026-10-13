@@ -30,9 +30,12 @@
 #     engine.save(user)
 #     driver.close()
 
+from std.collections import List
 from std.python import Python, PythonObject
 from nova.core.optional_deps import require_python_module
 from nova.orm.driver import DatabaseDriver
+from nova.orm.pyparams import params_to_python, rows_from_cursor
+from nova.orm.rowvalue import DbValue, Row
 
 
 struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
@@ -105,9 +108,7 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
 
     # ── Execution ─────────────────────────────────────────────────
 
-    def execute(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+    def execute(mut self, sql: String, params: List[DbValue]) raises -> Int:
         """Execute SQL and return the cursor.
 
         Uses ``%s``‑style placeholders by converting ``?`` → ``%s``
@@ -117,13 +118,13 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         """
         var pg_sql = _sqlite_to_pg_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.execute(pg_sql, params)
+        _ = cursor.execute(pg_sql, params_to_python(params))
         self._last_cursor = cursor
-        return cursor
+        return Int(py=cursor.rowcount)
 
     def executemany(
-        mut self, sql: String, seq_of_params: PythonObject
-    ) raises -> PythonObject:
+        mut self, sql: String, seq_of_params: List[List[DbValue]]
+    ) raises -> Int:
         """Execute the same SQL with many parameter sequences.
 
         Translates ``?`` → ``%s`` placeholders, then calls
@@ -131,27 +132,35 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         """
         var pg_sql = _sqlite_to_pg_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.executemany(pg_sql, seq_of_params)
+        var seq = Python.list()
+        for i in range(len(seq_of_params)):
+            _ = seq.append(params_to_python(seq_of_params[i]))
+        _ = cursor.executemany(pg_sql, seq)
         self._last_cursor = cursor
-        return cursor
+        return Int(py=cursor.rowcount)
 
     def fetch_all(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> List[Row]:
         """Execute *sql* and return all rows."""
         var pg_sql = _sqlite_to_pg_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.execute(pg_sql, params)
-        return cursor.fetchall()
+        _ = cursor.execute(pg_sql, params_to_python(params))
+        self._last_cursor = cursor
+        return rows_from_cursor(cursor)
 
     def fetch_one(
-        mut self, sql: String, params: PythonObject
-    ) raises -> PythonObject:
+        mut self, sql: String, params: List[DbValue]
+    ) raises -> Row:
         """Execute *sql* and return one row (or ``None``)."""
         var pg_sql = _sqlite_to_pg_placeholders(sql)
         var cursor = self._conn.cursor()
-        _ = cursor.execute(pg_sql, params)
-        return cursor.fetchone()
+        _ = cursor.execute(pg_sql, params_to_python(params))
+        self._last_cursor = cursor
+        var rows = rows_from_cursor(cursor)
+        if len(rows) == 0:
+            return Row()
+        return rows.pop(0)
 
     # ── Transaction control ───────────────────────────────────────
 

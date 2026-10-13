@@ -22,9 +22,11 @@
 #     var rolled = mgr.rollback_dir("migrations", target="001_init")
 
 from std.python import Python, PythonObject
-from std.collections import Optional
+from std.collections import List, Optional
 from nova.orm.model import NovaModel, comptime_field_count, comptime_sqlite_type
 from nova.orm.driver import DatabaseDriver
+from nova.orm.pyparams import value_to_dbvalue
+from nova.orm.rowvalue import DbValue, Row
 from nova.orm.engine import Engine
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.migration_scripts import (
@@ -57,16 +59,18 @@ struct Migration(Copyable, ImplicitlyCopyable):
 # Python lists — Mojo 1.0b2 Python lists only accept PythonObject.
 
 
-def _col_info_from_pragma_row(row: PythonObject) raises -> PythonObject:
+def _col_info_from_pragma_row(row: Row) raises -> PythonObject:
     """Parse a ``PRAGMA table_info`` row into a Python dict.
 
-    Row format: (cid, name, type, notnull, dflt_value, pk)
+    Row format: (cid, name, type, notnull, dflt_value, pk).  The cells
+    are read by the kind the pragma actually reports — name and type as
+    text, the two flags as integers.
     """
     var d = Python.dict()
-    d["name"] = row[1] if len(row) > 1 else ""
-    d["type"] = row[2] if len(row) > 2 else ""
-    d["notnull"] = row[3] if len(row) > 3 else 0
-    d["is_pk"] = row[5] if len(row) > 5 else 0
+    d["name"] = row[1].as_text() if len(row) > 1 else ""
+    d["type"] = row[2].as_text() if len(row) > 2 else ""
+    d["notnull"] = PythonObject(row[3].as_int() if len(row) > 3 else 0)
+    d["is_pk"] = PythonObject(row[5].as_int() if len(row) > 5 else 0)
     return d
 
 
@@ -134,16 +138,16 @@ struct MigrationManager[
             "applied_at TEXT NOT NULL DEFAULT (datetime('now'))"
             ")"
         )
-        _ = self.engine.driver.execute(sql, Python.list())
+        _ = self.engine.driver.execute(sql, List[DbValue]())
 
     def get_applied(mut self) raises -> PythonObject:
         """Return a Python list of already-applied version strings."""
         self.ensure_table()
         var sql = "SELECT version FROM _nova_migrations ORDER BY id"
-        var rows = self.engine.driver.fetch_all(sql, Python.list())
+        var rows = self.engine.driver.fetch_all(sql, List[DbValue]())
         var versions = Python.list()
         for i in range(len(rows)):
-            _ = versions.append(rows[i][0])
+            _ = versions.append(rows[i][0].as_text())
         return versions
 
     # ── Apply / Rollback ──────────────────────────────────────────
@@ -159,12 +163,12 @@ struct MigrationManager[
         try:
             for i in range(len(migration.up_stmts)):
                 var stmt = String(migration.up_stmts[i])
-                _ = self.engine.driver.execute(stmt, Python.list())
+                _ = self.engine.driver.execute(stmt, List[DbValue]())
 
             # Record the migration as applied
-            var params = Python.list()
-            _ = params.append(migration.version)
-            _ = params.append(migration.description)
+            var params = List[DbValue]()
+            _ = params.append(DbValue.text(migration.version))
+            _ = params.append(DbValue.text(migration.description))
             var insert_sql = (
                 "INSERT INTO _nova_migrations (version, description) VALUES (?, ?)"
             )
@@ -182,11 +186,11 @@ struct MigrationManager[
         try:
             for i in range(len(migration.down_stmts)):
                 var stmt = String(migration.down_stmts[i])
-                _ = self.engine.driver.execute(stmt, Python.list())
+                _ = self.engine.driver.execute(stmt, List[DbValue]())
 
             # Remove the version record
-            var params = Python.list()
-            _ = params.append(migration.version)
+            var params = List[DbValue]()
+            _ = params.append(DbValue.text(migration.version))
             _ = self.engine.driver.execute(
                 "DELETE FROM _nova_migrations WHERE version = ?", params
             )
@@ -203,7 +207,7 @@ struct MigrationManager[
         Returns a Python list of column info dicts.
         """
         var sql = "PRAGMA table_info(" + table_name + ")"
-        var rows = self.engine.driver.fetch_all(sql, Python.list())
+        var rows = self.engine.driver.fetch_all(sql, List[DbValue]())
         var cols = Python.list()
         for i in range(len(rows)):
             var ci = _col_info_from_pragma_row(rows[i])
@@ -215,11 +219,11 @@ struct MigrationManager[
         var sql = (
             "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
         )
-        var params = Python.list()
-        _ = params.append(table_name)
+        var params = List[DbValue]()
+        _ = params.append(DbValue.text(table_name))
         var row = self.engine.driver.fetch_one(sql, params)
-        var is_none = Python.evaluate("lambda o: int(o is None)")(row)
-        return Int(py=is_none) == 0
+        # No match is an empty row now, so there is no None to test for.
+        return len(row) > 0
 
     # ── Schema diff ───────────────────────────────────────────────
 
@@ -327,7 +331,7 @@ struct MigrationManager[
                     + " ADD COLUMN " + _quote_ident(col_name)
                     + " " + col_type
                 )
-                _ = self.engine.driver.execute(sql, Python.list())
+                _ = self.engine.driver.execute(sql, List[DbValue]())
                 _ = executed.append(sql)
 
         return executed
@@ -380,10 +384,10 @@ struct MigrationManager[
                         var down = mig["down"]
                         for k in range(len(down)):
                             var stmt = String(down[k])
-                            _ = self.engine.driver.execute(stmt, Python.list())
+                            _ = self.engine.driver.execute(stmt, List[DbValue]())
 
-                        var params = Python.list()
-                        _ = params.append(PythonObject(ver))
+                        var params = List[DbValue]()
+                        _ = params.append(DbValue.text(ver))
                         _ = self.engine.driver.execute(
                             "DELETE FROM _nova_migrations WHERE version = ?", params,
                         )
@@ -403,14 +407,16 @@ struct MigrationManager[
             "SELECT version, description, applied_at "
             "FROM _nova_migrations ORDER BY id"
         )
-        var rows = self.engine.driver.fetch_all(sql, Python.list())
+        var rows = self.engine.driver.fetch_all(sql, List[DbValue]())
         var history = Python.list()
         for i in range(len(rows)):
-            var row = rows[i]
+            var row = rows[i].copy()
             var entry = Python.dict()
-            _ = entry.__setitem__("version", value=row[0])
-            _ = entry.__setitem__("description", value=row[1] if len(row) > 1 else "")
-            _ = entry.__setitem__("applied_at", value=row[2] if len(row) > 2 else "")
+            var desc = row[1].as_text() if len(row) > 1 else String("")
+            var applied = row[2].as_text() if len(row) > 2 else String("")
+            _ = entry.__setitem__("version", value=PythonObject(row[0].as_text()))
+            _ = entry.__setitem__("description", value=PythonObject(desc))
+            _ = entry.__setitem__("applied_at", value=PythonObject(applied))
             _ = history.append(entry)
         return history
 
@@ -418,11 +424,12 @@ struct MigrationManager[
         """Return the most recently applied version string, or Python None."""
         self.ensure_table()
         var sql = "SELECT version FROM _nova_migrations ORDER BY id DESC LIMIT 1"
-        var row = self.engine.driver.fetch_one(sql, Python.list())
-        var is_none = Python.evaluate("lambda o: int(o is None)")(row)
-        if Int(py=is_none) != 0:
+        var row = self.engine.driver.fetch_one(sql, List[DbValue]())
+        # With no migration applied the query matches nothing, which is
+        # an empty row now — there is no Python None left to test for.
+        if len(row) == 0:
             return PythonObject(None)
-        return row[0]
+        return PythonObject(row[0].as_text())
 
     # ── V2: Seed data ───────────────────────────────────────────────
 
@@ -466,10 +473,10 @@ struct MigrationManager[
             var count = 0
             for i in range(len(data)):
                 var row = data[i]
-                var params = Python.list()
+                var params = List[DbValue]()
                 for j in range(len(keys)):
                     var key = keys[j]
-                    _ = params.append(row[key])
+                    _ = params.append(value_to_dbvalue(row[key]))
                 _ = self.engine.driver.execute(sql, params)
                 count += 1
             self.engine.driver.commit()
@@ -699,10 +706,10 @@ struct MigrationManager[
                 var up = mig["up"]
                 for k in range(len(up)):
                     var stmt = String(up[k])
-                    _ = self.engine.driver.execute(stmt, Python.list())
-                var params = Python.list()
-                _ = params.append(PythonObject(ver))
-                _ = params.append(PythonObject(String(mig["description"])))
+                    _ = self.engine.driver.execute(stmt, List[DbValue]())
+                var params = List[DbValue]()
+                _ = params.append(DbValue.text(ver))
+                _ = params.append(DbValue.text(String(mig["description"])))
                 _ = self.engine.driver.execute(
                     "INSERT INTO _nova_migrations (version, description) VALUES (?, ?)",
                     params,
@@ -760,9 +767,9 @@ struct MigrationManager[
                 try:
                     for k in range(len(down)):
                         var stmt = String(down[k])
-                        _ = self.engine.driver.execute(stmt, Python.list())
-                    var params = Python.list()
-                    _ = params.append(PythonObject(ver))
+                        _ = self.engine.driver.execute(stmt, List[DbValue]())
+                    var params = List[DbValue]()
+                    _ = params.append(DbValue.text(ver))
                     _ = self.engine.driver.execute(
                         "DELETE FROM _nova_migrations WHERE version = ?", params,
                     )

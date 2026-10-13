@@ -11,6 +11,7 @@
 
 from std.collections import Dict, List, Optional
 from std.ffi import external_call
+from std.collections import List
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
@@ -20,6 +21,7 @@ from nova.py_capi import py_dict_contains
 from nova.core.rand import random_hex
 from nova.app import Nova
 from json.prelude import Value, dumps, loads
+from nova.orm.rowvalue import DbValue
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 
 
@@ -61,7 +63,7 @@ def _db_connect(db_path: String) raises -> SQLiteFFIDriver:
     return SQLiteFFIDriver.connect("sqlite:///" + db_path)
 
 
-def _db_exec(mut conn: SQLiteFFIDriver, sql: String, params: PythonObject) raises:
+def _db_exec(mut conn: SQLiteFFIDriver, sql: String, params: List[DbValue]) raises:
     """Execute a parameterized statement on *conn*."""
     _ = conn.execute(sql, params)
 
@@ -82,16 +84,6 @@ def _db_commit_close(mut conn: SQLiteFFIDriver) raises:
 def _py_is_none(o: PythonObject) raises -> Int32:
     """``o is None`` — one C call, no source compile."""
     return external_call["Py_IsNone", Int32](o)
-
-
-def _py_len(o: PythonObject) raises -> Int:
-    """``len(o)`` straight through the C sequence protocol."""
-    return Int(external_call["PyObject_Size", Int](o))
-
-
-def _py_tuple(items: PythonObject) raises -> PythonObject:
-    """``tuple(items)`` — the SQLite drivers bind parameters positionally."""
-    return Python.import_module("builtins").tuple(items)
 
 
 def _now_iso() raises -> String:
@@ -732,16 +724,15 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         if self.db_path == "":
             return
         var conn = _db_connect(self.db_path)
-        _db_exec(conn, _a2a_tasks_ddl(), Python.list())
-        var row_items = Python.list()
-        _ = row_items.append(PythonObject(task.id))
-        _ = row_items.append(PythonObject(task.status))
-        _ = row_items.append(PythonObject(_values_json(task.history)))
-        _ = row_items.append(PythonObject(_values_json(task.artifacts)))
-        _ = row_items.append(PythonObject(task.context_id))
-        _ = row_items.append(PythonObject(task.created_at))
-        var row = _py_tuple(row_items)
-        _db_exec(conn, _a2a_tasks_upsert(), row)
+        _db_exec(conn, _a2a_tasks_ddl(), List[DbValue]())
+        var row_items = List[DbValue]()
+        _ = row_items.append(DbValue.text(task.id))
+        _ = row_items.append(DbValue.text(task.status))
+        _ = row_items.append(DbValue.text(_values_json(task.history)))
+        _ = row_items.append(DbValue.text(_values_json(task.artifacts)))
+        _ = row_items.append(DbValue.text(task.context_id))
+        _ = row_items.append(DbValue.text(task.created_at))
+        _db_exec(conn, _a2a_tasks_upsert(), row_items^)
         _db_commit_close(conn)
 
     def load_persisted_tasks(mut self) raises -> Int:
@@ -753,23 +744,23 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         if self.db_path == "":
             return 0
         var conn = _db_connect(self.db_path)
-        _db_exec(conn, _a2a_tasks_ddl(), Python.list())
-        var rows = conn.fetch_all(_a2a_tasks_select(), Python.list())
-        var n = _py_len(rows)
+        _db_exec(conn, _a2a_tasks_ddl(), List[DbValue]())
+        var rows = conn.fetch_all(_a2a_tasks_select(), List[DbValue]())
+        var n = len(rows)
         for i in range(n):
-            var row = rows[PythonObject(i)]
-            var tid = String(row[0])
-            var status = String(row[1])
-            var ctx = String(row[4])
-            var created = String(row[5])
+            ref row = rows[i]
+            var tid = row[0].as_text()
+            var status = row[1].as_text()
+            var ctx = row[4].as_text()
+            var created = row[5].as_text()
             var task = Task(task_id=tid)
             task.status = status
             task.context_id = ctx
             task.created_at = created
-            var history = loads(String(row[2]))
+            var history = loads(row[2].as_text())
             for h in range(history.array_count()):
                 task.history.append(history[h].copy())
-            var artifacts = loads(String(row[3]))
+            var artifacts = loads(row[3].as_text())
             for a in range(artifacts.array_count()):
                 task.artifacts.append(artifacts[a].copy())
             self.tasks.put(task^)
@@ -779,11 +770,11 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
     def persisted_count(self) raises -> Int:
         """Row count in the SQLite store (0 when persistence is disabled)."""
         var conn = _db_connect(self.db_path)
-        _db_exec(conn, _a2a_tasks_ddl(), Python.list())
+        _db_exec(conn, _a2a_tasks_ddl(), List[DbValue]())
         var row = conn.fetch_one(
-            "SELECT COUNT(*) FROM a2a_tasks", Python.list()
+            "SELECT COUNT(*) FROM a2a_tasks", List[DbValue]()
         )
-        var n = Int(py=row[PythonObject(0)])
+        var n = row[0].as_int()
         _db_commit_close(conn)
         return n
 
@@ -794,10 +785,9 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         _ = self.tasks.remove(task_id)
         if self.db_path != "":
             var conn = _db_connect(self.db_path)
-            var del_items = Python.list()
-            _ = del_items.append(PythonObject(task_id))
-            var row = _py_tuple(del_items)
-            _db_exec(conn, "DELETE FROM a2a_tasks WHERE id=?", row)
+            var del_items = List[DbValue]()
+            _ = del_items.append(DbValue.text(task_id))
+            _db_exec(conn, "DELETE FROM a2a_tasks WHERE id=?", del_items^)
             _db_commit_close(conn)
 
     def clear_tasks(mut self) raises -> Int:
@@ -808,7 +798,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         var n = self.tasks.clear()
         if self.db_path != "":
             var conn = _db_connect(self.db_path)
-            _db_exec(conn, "DELETE FROM a2a_tasks", Python.list())
+            _db_exec(conn, "DELETE FROM a2a_tasks", List[DbValue]())
             _db_commit_close(conn)
         return n
 
