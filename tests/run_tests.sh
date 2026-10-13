@@ -1072,7 +1072,6 @@ if [ "$RUN_API" -eq 1 ]; then
         echo "Building Nova server (source changes detected)..."
         if ! nova_build "$PROJECT_ROOT/src/main.mojo" "$PROJECT_ROOT/nova" 2>&1; then
             log_fail "server build"
-            exit 3
         fi
     fi
 
@@ -1203,13 +1202,11 @@ if [ "$RUN_API" -eq 1 ]; then
         -keyout /tmp/nova_tls_key.pem -out /tmp/nova_tls_cert.pem \
         -days 1 -subj "/CN=127.0.0.1" >/dev/null 2>&1; then
         log_fail "https cert generation (openssl)"
-        exit 3
     fi
 
     # Build the dedicated HTTPS test server (blocks, so run as a binary).
     if ! nova_build "$SCRIPT_DIR/https_server.mojo" /tmp/nova_https_test 2>&1; then
         log_fail "https server build"
-        exit 3
     fi
 
     # Start it over TLS on 127.0.0.1:8443.
@@ -1494,7 +1491,6 @@ if [ "$RUN_API" -eq 1 ]; then
            -CAkey /tmp/nova_h3_ca_key.pem -CAcreateserial -days 1 \
            -extfile /tmp/nova_h3_ext.cnf -out /tmp/nova_h3_cert.pem >/dev/null 2>&1; then
         log_fail "http3 cert generation (openssl CA + SAN)"
-        exit 3
     fi
 
     # Build the dedicated HTTP/3 test server (blocks, so run as a binary).
@@ -1502,7 +1498,6 @@ if [ "$RUN_API" -eq 1 ]; then
     # (PyGILState_Ensure) before touching Python objects.
     if ! nova_build "$SCRIPT_DIR/h3_server.mojo" /tmp/nova_h3_test 2>&1; then
         log_fail "http3 server build"
-        exit 3
     fi
 
     # Start it: HTTPS on TCP 8443 + QUIC on UDP 8443, sharing one handler.
@@ -1891,7 +1886,6 @@ if nova_build "$SCRIPT_DIR/demo_graceful.mojo" /tmp/nova_graceful_test 2>&1; the
         /tmp/nova_graceful_curl_code.txt
 else
     log_fail "graceful server build"
-    exit 3
 fi
 
 # ---------------------------------------------------------------------------
@@ -1924,7 +1918,6 @@ if nova_build "$SCRIPT_DIR/nova_a2a_app.mojo" /tmp/nova_a2a_e2e_app 2>&1; then
     rm -f /tmp/nova_a2a_e2e_app /tmp/nova_a2a_e2e_test.log
 else
     log_fail "a2a e2e server build"
-    exit 3
 fi
 
 echo "--- 72. Server-side sessions (signed cookie + memory/Redis stores) ---"
@@ -2091,7 +2084,6 @@ if nova_build "$SCRIPT_DIR/grpc_echo_server.mojo" /tmp/nova_grpc_e2e_srv 2>&1; t
     rm -f /tmp/nova_grpc_e2e_test.log
 else
     log_fail "gRPC e2e server build"
-    exit 3
 fi
 rm -f /tmp/nova_grpc_e2e_srv /tmp/nova_grpc_e2e_server.log
 
@@ -2227,7 +2219,6 @@ if [ "$RUN_API" -eq 1 ]; then
 
     if ! nova_build "$SCRIPT_DIR/h2c_server.mojo" /tmp/nova_h2c_test 2>&1; then
         log_fail "h2c server build"
-        exit 3
     fi
 
     PIXI_LIB="$PROJECT_ROOT/.pixi/envs/default/lib"
@@ -2324,7 +2315,6 @@ if [ "$RUN_API" -eq 1 ]; then
         rm -f /tmp/nova_wire_protocol
     else
         log_fail "wire protocol build"
-        exit 3
     fi
 else
     log_skip "wire protocol (--no-api)"
