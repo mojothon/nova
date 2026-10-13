@@ -280,6 +280,13 @@ struct NovaRequest(Movable):
         """
         if len(self._trusted_proxies) == 0:
             return self._peer_ip
+        # A non-empty trusted list is not permission to believe the header:
+        # the TCP peer must be a trusted proxy *first*.  Without this check
+        # any client that can reach the server directly forges an address,
+        # and every rate limit, audit line and address-based rule keyed off
+        # client_ip() sees the forged one.
+        if not self._is_trusted(self._peer_ip):
+            return self._peer_ip
         var xff = self.header("X-Forwarded-For")
         if xff == "":
             return self._peer_ip

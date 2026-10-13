@@ -126,6 +126,23 @@ def test_peer_ip_is_kernel_addr() raises:
     print("[PASS] peer_ip_is_kernel_addr")
 
 
+def test_untrusted_peer_cannot_forge_xff() raises:
+    """A direct client that is not itself a trusted proxy cannot forge XFF.
+
+    A non-empty trusted-proxy list is *not* permission to believe the
+    header: the TCP peer must be in the list first.  Otherwise any client
+    that can reach the server directly picks an arbitrary address, and
+    every rate limit, audit line and address-based rule keyed off
+    ``client_ip()`` sees the forged one.
+    """
+    var app = Nova()
+    app.set_trusted_proxies(List[String](["10.0.0.1"]))
+    app.get("/ip", _ip_echo)
+    var ip = _query(app, xff="1.2.3.4")
+    _assert_eq(ip, "127.0.0.1", "untrusted peer falls back to kernel address")
+    print("[PASS] untrusted_peer_cannot_forge_xff")
+
+
 # ── Runner ───────────────────────────────────────────────────────────
 
 
@@ -137,4 +154,5 @@ def main() raises:
     test_all_trusted_returns_leftmost()
     test_trusted_no_xff_falls_back_to_peer()
     test_peer_ip_is_kernel_addr()
+    test_untrusted_peer_cannot_forge_xff()
     print("\n=== Trusted Proxy: ALL TESTS PASSED ===")
