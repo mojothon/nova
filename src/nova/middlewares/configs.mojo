@@ -487,6 +487,15 @@ struct CacheConfig(Movable, Copyable):
     var backend: String
     """``"memory"`` (default) / ``"redis"``."""
 
+    var share_authenticated: Bool
+    """Cache responses to requests that carry credentials.
+
+    Default False: a request with an ``Authorization`` or ``Cookie``
+    header is neither served from nor stored in the cache.  There is no
+    safe default key for such a request — the credential is not part of
+    the key, so the first caller's body would be handed to the next.
+    """
+
     var redis_host: String
     var redis_port: Int
     var redis_key_prefix: String
@@ -502,6 +511,7 @@ struct CacheConfig(Movable, Copyable):
         self.exclude_paths = List[String]()
         self.vary_headers = List[String]()
         self.backend = "memory"
+        self.share_authenticated = False
         self.redis_host = "127.0.0.1"
         self.redis_port = 6379
         self.redis_key_prefix = "nova:cache:"

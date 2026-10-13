@@ -16,7 +16,7 @@ from nova.cache.store import CacheEntryData
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
-from nova.http import Response
+from nova.http import Response, HeaderMap
 from nova.http.responses import text
 from nova.testing.client import TestClient, body_text
 
@@ -385,6 +385,85 @@ def test_middleware_copy() raises:
 # ── Test runner ───────────────────────────────────────────────────────
 
 
+def h_private(req: NovaRequest) raises -> Response:
+    """A per-user answer: private directive plus a session cookie.
+
+    The body is the invocation count, so a cache hit is visible in the
+    body itself and not only in the ``X-Cache`` header.
+    """
+    var out = text(_str_int(_next_count()))
+    out.headers.set("Cache-Control", "private, max-age=60")
+    out.headers.set("Set-Cookie", "sid=abc")
+    return out^
+
+
+def h_user(req: NovaRequest) raises -> Response:
+    """Body varies by the caller's credential, with no privacy directive."""
+    var who = String(req.headers.get("Authorization"))
+    if who == "":
+        who = "anonymous"
+    return text("hello " + who)
+
+
+def test_private_response_is_not_cached() raises:
+    """A handler that says private, or sets a cookie, must not be stored.
+
+    The middleware used to overwrite the handler's Cache-Control with
+    ``public, max-age=...`` and store the body anyway, so a per-user
+    response could be served to the next caller.
+    """
+    _reset_count()
+    var mc = _mem_cache()
+    mc.clear()
+    var cfg = CacheConfig()
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+    app.get("/me", h_private)
+    var client = TestClient.from_app(app)
+
+    var r1 = client.get("/me")
+    assert_true(
+        r1.headers.get("Cache-Control") == "private, max-age=60",
+        "handler's Cache-Control is not overwritten",
+    )
+    assert_true(body_text(r1) == "1", "handler ran once")
+
+    var r2 = client.get("/me")
+    assert_true(
+        r2.headers.get("X-Cache") == "BYPASS",
+        "private response is reported as bypassed, not stored",
+    )
+    assert_true(
+        body_text(r2) == "2", "handler ran again — nothing was served from cache"
+    )
+    print("[PASS] private_response_is_not_cached")
+
+
+def test_authenticated_request_is_not_cached() raises:
+    """Two credentials must never share one cached body."""
+    var mc = _mem_cache()
+    mc.clear()
+    var cfg = CacheConfig()
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+    app.get("/who", h_user)
+    var client = TestClient.from_app(app)
+
+    var h1 = HeaderMap()
+    _ = h1.set("Authorization", "Bearer alice")
+    var r1 = client.get("/who", headers=h1^)
+    assert_true(body_text(r1) == "hello Bearer alice", "first caller sees own body")
+
+    var h2 = HeaderMap()
+    _ = h2.set("Authorization", "Bearer bob")
+    var r2 = client.get("/who", headers=h2^)
+    assert_true(
+        body_text(r2) == "hello Bearer bob",
+        "second caller does not receive the first one's body",
+    )
+    print("[PASS] authenticated_request_is_not_cached")
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_etag_generation")
@@ -408,6 +487,8 @@ def main() raises:
     tests.append("test_middleware_create")
     tests.append("test_middleware_production")
     tests.append("test_middleware_copy")
+    tests.append("test_private_response_is_not_cached")
+    tests.append("test_authenticated_request_is_not_cached")
 
     var passed = 0
     var failed = 0
@@ -458,13 +539,19 @@ def main() raises:
                 test_middleware_production()
             if name == "test_middleware_copy":
                 test_middleware_copy()
+            if name == "test_private_response_is_not_cached":
+                test_private_response_is_not_cached()
+            if name == "test_authenticated_request_is_not_cached":
+                test_authenticated_request_is_not_cached()
             passed += 1
             var _out2 = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
             _ = _out2(PythonObject("  PASS: " + name + "\n"))
-        except:
+        except e:
             failed += 1
             var _out2 = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
             _ = _out2(PythonObject("  FAIL: " + name + "\n"))
+            # A bare "FAIL: name" costs a rebuild to diagnose; print why.
+            _ = _out2(PythonObject("    -> " + String(e) + "\n"))
 
     var _py_str = Python.evaluate("lambda v: str(v)")
     var total = passed + failed

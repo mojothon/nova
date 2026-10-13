@@ -271,6 +271,57 @@ def _hit_response(
     return resp^
 
 
+def _lower(s: String) -> String:
+    """ASCII lower-case — header values are ASCII by construction."""
+    var out = List[UInt8]()
+    for b in s.as_bytes():
+        if b >= UInt8(65) and b <= UInt8(90):
+            out.append(b + UInt8(32))
+        else:
+            out.append(b)
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
+
+
+def _cc_forbids_sharing(cc: String) -> Bool:
+    """True when a Cache-Control value asks not to be stored or shared."""
+    var low = _lower(cc)
+    if low.find("no-store") != -1:
+        return True
+    if low.find("private") != -1:
+        return True
+    if low.find("no-cache") != -1:
+        return True
+    return False
+
+
+def _req_header(headers: Dict[String, String], name: String) raises -> String:
+    """Value of a request header, or ``""`` when absent.
+
+    ``NovaRequest.headers`` is a plain ``Dict``, whose ``get`` hands back
+    an ``Optional`` — stringifying that yields the literal ``"None"``, so
+    it cannot be used to test for absence.  ``find`` reports it honestly.
+    """
+    var opt = headers.find(name)
+    return opt.value() if opt else ""
+
+
+def _response_is_per_user(resp: Response) -> Bool:
+    """True when a response must not be handed to a different caller.
+
+    Three signals, all of them the handler speaking: it asked for privacy
+    in Cache-Control, it set a cookie, or it declared ``Vary: *`` — which
+    means the representation depends on something the key does not carry.
+    """
+    # Response headers are a HeaderMap, whose get() yields "" when absent.
+    var cc = String(resp.headers.get("Cache-Control"))
+    if cc != "" and _cc_forbids_sharing(cc):
+        return True
+    if String(resp.headers.get("Set-Cookie")) != "":
+        return True
+    var vary = String(resp.headers.get("Vary"))
+    return vary != "" and _lower(vary).find("*") != -1
+
+
 def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     """Middleware function: check cache → serve / cache miss → store.
 
@@ -296,6 +347,17 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             if req.url.find(config.exclude_paths[i]) != -1:
                 cacheable = False
                 break
+    # A request that carries a credential is not a shared representation,
+    # and the credential is not part of the cache key — so caching it
+    # would hand the first caller's body to the next one.
+    var credential_bypass = False
+    if cacheable and not config.share_authenticated:
+        if _req_header(req.headers, "Authorization") != "":
+            cacheable = False
+            credential_bypass = True
+        elif _req_header(req.headers, "Cookie") != "":
+            cacheable = False
+            credential_bypass = True
 
     # Check If-None-Match / cache hit
     if cacheable:
@@ -346,6 +408,10 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
     # Cache miss — execute handler (req consumed here)
     var resp = pipeline.next(req^)
+    if credential_bypass:
+        # Report it rather than staying silent: a caller debugging a cache
+        # that never hits needs to see why.
+        resp.headers.set("X-Cache", "BYPASS")
 
     # Store in cache if cacheable
     if cacheable:
@@ -356,12 +422,24 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                 should_cache = True
                 break
 
+        if should_cache and _response_is_per_user(resp):
+            # Storable by every other rule, but this response names a
+            # user — say so instead of storing it quietly.
+            should_cache = False
+            resp.headers.set("X-Cache", "BYPASS")
+
         if should_cache:
             var etag = _gen_etag(resp.body)
             var ct = resp.headers.get("Content-Type")
             var content_type = ct if ct != "" else "text/plain"
             resp.headers.set("ETag", etag)
-            resp.headers.set("Cache-Control", "public, max-age=" + String(Int(config.ttl_seconds)))
+            # Never overwrite a directive the handler set on purpose; only
+            # fill in the default when it said nothing.
+            if String(resp.headers.get("Cache-Control")) == "":
+                resp.headers.set(
+                    "Cache-Control",
+                    "public, max-age=" + String(Int(config.ttl_seconds)),
+                )
             resp.headers.set("X-Cache", "MISS")
             if use_redis:
                 _redis_cache(config).set(
