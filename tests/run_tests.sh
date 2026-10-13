@@ -150,20 +150,38 @@ nova_mojo() {
 
 nova_out() { printf '%s/%s' "$CACHE_DIR" "$(basename "$1" .mojo)"; }
 
-# 产物存在,且比所有依赖都新 → 不用重建
-nova_fresh() {                                   # $1=src  $2=out
+# 构建环境指纹:编译器版本 + pixi.lock + 本次额外编译参数。
+# 只比 mtime 是不够的 —— 换编译器、抬 flare/json、改链接参数之后,
+# 产物不会变旧,于是旧二进制被继续当成新的跑,"全绿"就此失真。
+NOVA_STAMP_MOJO=""
+nova_stamp() {                                  # $1=src  $2=out  $3..=额外参数
+    local src="$1" out="$2"; shift 2
+    if [ -z "$NOVA_STAMP_MOJO" ]; then
+        NOVA_STAMP_MOJO=$(nova_mojo --version 2>/dev/null || echo "mojo-unknown")
+    fi
+    {
+        echo "$NOVA_STAMP_MOJO"
+        sha256sum "$PROJECT_ROOT/pixi.lock" 2>/dev/null | cut -d' ' -f1
+        echo "$*"
+    } | sha256sum | cut -d' ' -f1
+}
+
+# 产物存在、比所有依赖都新、且构建环境没变 → 不用重建
+nova_fresh() {                                  # $1=src  $2=out  $3..=额外参数
     [ -f "$2" ] || return 1
+    [ -f "$2.stamp" ] || return 1
     [ "$2" -nt "$1" ] || return 1
     local newer
     newer=$(find "$PROJECT_ROOT/src" -name '*.mojo' -newer "$2" -print -quit)
-    [ -z "$newer" ]
+    [ -z "$newer" ] || return 1
+    [ "$(cat "$2.stamp")" = "$(nova_stamp "$@")" ]
 }
 
 nova_build() {                                   # $1=src  $2=out  ${@:3}=额外参数
     local src="$1" out="$2" log
     shift 2
     log="$out.buildlog"
-    if nova_fresh "$src" "$out"; then return 0; fi
+    if nova_fresh "$src" "$out" "$@"; then return 0; fi
     mkdir -p "$(dirname "$out")"
     if ! nova_mojo build -I src "$@" "$src" -o "$out" \
             -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" \
@@ -176,6 +194,7 @@ nova_build() {                                   # $1=src  $2=out  ${@:3}=额外
         cat "$log" >&2
         return 1
     fi
+    nova_stamp "$src" "$out" "$@" > "$out.stamp"
     rm -f "$log"
     return 0
 }
