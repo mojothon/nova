@@ -157,9 +157,59 @@ def test_agent_policy() raises:
     _assert_true("[REDACTED]" in rr, "post-hook rewrites result")
 
 
+def test_glob_confinement() raises:
+    """glob must not enumerate outside the workspace root.
+
+    ``os.path.join(base, pat)`` discards ``base`` when ``pat`` is absolute,
+    and a ``../`` pattern walks out directly — neither was checked, so both
+    used to return entries from outside the workspace.
+    """
+    var root = _mk_ws()
+    _assert_raises_escape(
+        "glob", '{"pattern":"/etc/*"}', root, "absolute glob pattern escapes"
+    )
+    _assert_raises_escape(
+        "glob", '{"pattern":"../*"}', root, "glob ../ pattern escapes"
+    )
+    print("[PASS] glob_confinement")
+
+
+def test_grep_symlink_confinement() raises:
+    """A file symlinked out of the workspace must not be read through grep.
+
+    grep validates only the directory it starts from; the files that come
+    back out of ``os.walk`` were opened unchecked, so a symlink inside the
+    workspace pointing at an outside file was read.
+    """
+    var root = _mk_ws()
+    var outside = "/tmp/nova_grep_escape_marker.txt"
+    var builtins = Python.import_module("builtins")
+    var fh = builtins.open(PythonObject(outside), PythonObject("w"))
+    _ = fh.write(PythonObject("NOVA_UNIQUE_MARKER_ZZZ"))
+    _ = fh.close()
+    _ = Python.import_module("os").symlink(
+        PythonObject(outside), PythonObject(root + "/link.txt")
+    )
+    var leaked = False
+    try:
+        var out = invoke_builtin(
+            "grep", '{"pattern":"NOVA_UNIQUE_MARKER_ZZZ"}', root
+        )
+        leaked = "NOVA_UNIQUE_MARKER_ZZZ" in out
+    except:
+        # Refused outright is also not a leak.
+        leaked = False
+    _assert_true(
+        not leaked, "grep must not read a file symlinked out of the workspace"
+    )
+    print("[PASS] grep_symlink_confinement")
+
+
 def main() raises:
     test_builtin_specs()
     test_builtin_io()
     test_path_confinement()
+    test_glob_confinement()
+    test_grep_symlink_confinement()
     test_agent_policy()
     print("ALL PASS")
