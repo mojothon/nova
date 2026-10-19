@@ -17,13 +17,18 @@ from nova.http import HeaderMap, Response
 
 from nova.app import Nova
 from nova.cache import CacheMiddleware, RedisResponseCache
+from nova.cache.types import _redis_cache
 from nova.core.request import NovaRequest
+from nova.middlewares.configs import CacheConfig
+from nova.session.store import _redis_client
 from nova.http.responses import text
 from nova.testing.client import TestClient, body_text
 
 
 def _redis_port() raises -> Int:
-    var getenv = Python.evaluate("lambda k, d: __import__('os').environ.get(k, d)")
+    var getenv = Python.evaluate(
+        "lambda k, d: __import__('os').environ.get(k, d)"
+    )
     return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
 
 
@@ -41,7 +46,9 @@ def _bytes_of(chars: String) -> List[UInt8]:
 
 
 def _sleep(secs: Float64) raises:
-    _ = Python.evaluate("lambda s: __import__('time').sleep(s)")(Python.float(secs))
+    _ = Python.evaluate("lambda s: __import__('time').sleep(s)")(
+        Python.float(secs)
+    )
 
 
 def _is_none(obj: PythonObject) raises -> Bool:
@@ -62,7 +69,9 @@ def test_set_get_roundtrip() raises:
     _assert(not _is_none(v), "hit returns an entry dict")
     _assert(String(v["etag"]) == '"etag1"', "etag round-trips")
     _assert(Int(py=Python.int(v["status"])) == 200, "status round-trips")
-    _assert(String(v["content_type"]) == "text/plain", "content_type round-trips")
+    _assert(
+        String(v["content_type"]) == "text/plain", "content_type round-trips"
+    )
     var py_body = v["body"]
     var n = Int(py=Python.int(Python.evaluate("lambda x: len(x)")(py_body)))
     _assert(n == 2, "body length round-trips")
@@ -110,8 +119,7 @@ def test_clear_keys_size() raises:
     var ks = c.keys()
     _assert(len(ks) == 2, "keys() lists both entries")
     _assert(
-        (ks[0] == "k1" and ks[1] == "k2")
-        or (ks[0] == "k2" and ks[1] == "k1"),
+        (ks[0] == "k1" and ks[1] == "k2") or (ks[0] == "k2" and ks[1] == "k1"),
         "keys() strips the namespace prefix",
     )
     _assert(c.size() == 2, "size() counts entries")
@@ -131,13 +139,77 @@ def test_prefix_isolation() raises:
 
 
 def test_fd_reuse() raises:
+    var os = Python.import_module("os")
     var c = RedisResponseCache("127.0.0.1", _redis_port(), "nova:t6:")
     c.set("k", '"v"', _bytes_of("d"), "text/plain", 200, 60.0)
+    var before = len(os.listdir("/proc/self/fd"))
     var c2 = RedisResponseCache.from_fd(c.fd(), "nova:t6:")
+    var after = len(os.listdir("/proc/self/fd"))
     var v = c2.get("k")
     _assert(not _is_none(v), "from_fd reuses the same connection")
+    _assert(after == before, "from_fd opens no additional connection")
     c2.close()
-    c.close()  # second close is a no-op
+
+
+def test_endpoint_slots_do_not_cross_reuse() raises:
+    var sys_mod = Python.import_module("sys")
+    sys_mod._nova_redis_cache_connections = Python.dict()
+    sys_mod._nova_session_redis_connections = Python.dict()
+
+    var cache_config = CacheConfig.redis(port=_redis_port())
+    var cache = _redis_cache(cache_config)
+    _assert(cache.fd() >= 0, "cache slot opens the configured endpoint")
+    var msg = ""
+    try:
+        _ = _redis_cache(CacheConfig.redis(host="not-an-ip", port=6399))
+    except e:
+        msg = String(e)
+    _assert(
+        msg.find("invalid IP") >= 0,
+        "cache slot does not reuse another endpoint",
+    )
+
+    var session = _redis_client("127.0.0.1", _redis_port())
+    _assert(
+        Int(session.fd()) >= 0, "session slot opens the configured endpoint"
+    )
+    msg = ""
+    try:
+        _ = _redis_client("not-an-ip", 6399)
+    except e:
+        msg = String(e)
+    _assert(
+        msg.find("invalid IP") >= 0,
+        "session slot does not reuse another endpoint",
+    )
+
+    var socket = Python.import_module("socket")
+    var os = Python.import_module("os")
+    var before = len(os.listdir("/proc/self/fd"))
+    for _ in range(8):
+        var current_cache = _redis_cache(cache_config)
+        var cache_socket = socket.socket(fileno=current_cache.fd())
+        cache_socket.shutdown(2)
+        _ = cache_socket.detach()
+        var recovered_cache = _redis_cache(cache_config)
+        recovered_cache.set(
+            "recovered", '"r"', _bytes_of("ok"), "text/plain", 200, 60.0
+        )
+        _assert(
+            not _is_none(recovered_cache.get("recovered")),
+            "cache slot reconnects after invalidation",
+        )
+        var current_session = _redis_client("127.0.0.1", _redis_port())
+        var session_socket = socket.socket(fileno=Int(current_session.fd()))
+        session_socket.shutdown(2)
+        _ = session_socket.detach()
+        var recovered_session = _redis_client("127.0.0.1", _redis_port())
+        _assert(
+            recovered_session.ping(),
+            "session slot reconnects after invalidation",
+        )
+    var after = len(os.listdir("/proc/self/fd"))
+    _assert(after == before, "repeated slot recovery does not leak descriptors")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -194,7 +266,9 @@ def test_middleware_redis_flow() raises:
     app2.get("/hello", h_cached)
     var client2 = TestClient.from_app(app2)
     var r4 = client2.get("/hello")
-    _assert(r4.headers.get("X-Cache") == "HIT", "second app reads same Redis entry")
+    _assert(
+        r4.headers.get("X-Cache") == "HIT", "second app reads same Redis entry"
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -211,5 +285,6 @@ def main() raises:
     test_clear_keys_size()
     test_prefix_isolation()
     test_fd_reuse()
+    test_endpoint_slots_do_not_cross_reuse()
     test_middleware_redis_flow()
     print("Nova Redis cache test PASSED.")

@@ -22,6 +22,8 @@ Assertions:
 5. **nested arrays are rejected, not mis-parsed** — a documented limit
 6. malformed input raises instead of desyncing the connection
 7. two replies in one stream read back in order (no swallowed bytes)
+8. a *declared* length is capped before it is acted on (see
+   :func:`test_framing_limits`) — a peer naming 1 TiB used to kill the process
 """
 
 from std.python import Python, PythonObject
@@ -184,7 +186,9 @@ def test_nested_arrays_are_rejected() raises:
     _assert(msg.find("nested") >= 0, "the error says what was wrong")
 
     # And the connection still parses what it does support afterwards.
-    _assert(_feed("*1\r\n$1\r\na\r\n").items[0] == "a", "flat arrays still work")
+    _assert(
+        _feed("*1\r\n$1\r\na\r\n").items[0] == "a", "flat arrays still work"
+    )
 
 
 def test_malformed_input_raises() raises:
@@ -196,9 +200,7 @@ def test_malformed_input_raises() raises:
         _feed_raising("$3\r\nfooX", True) != "",
         "bulk string whose terminator is wrong raises",
     )
-    _assert(
-        _feed_raising("+OK", True) != "", "unterminated simple line raises"
-    )
+    _assert(_feed_raising("+OK", True) != "", "unterminated simple line raises")
     _assert(
         _feed_raising(":42", True) != "", "unterminated integer line raises"
     )
@@ -252,7 +254,182 @@ def test_two_replies_in_one_stream() raises:
     )
 
 
+def test_numeric_boundaries() raises:
+    """Reject missing digits, invalid negative lengths and signed overflow."""
+    var malformed: List[String] = [
+        ":\r\n",
+        ":-\r\n",
+        "$\r\n",
+        "$-\r\n",
+        "*\r\n",
+        "*-\r\n",
+        "$-2\r\n",
+        "*-2\r\n",
+        ":9223372036854775808\r\n",
+        ":-9223372036854775809\r\n",
+        ":18446744073709551616\r\n",
+        "$9223372036854775808\r\n",
+        "*9223372036854775808\r\n",
+    ]
+    for raw in malformed:
+        var msg = _feed_raising(raw)
+        _assert(
+            msg.find("invalid integer") >= 0
+            or msg.find("integer overflow") >= 0
+            or msg.find("invalid bulk length") >= 0
+            or msg.find("invalid array length") >= 0,
+            "reject numeric framing before payload read: " + raw,
+        )
+    _assert(
+        _feed(":-9223372036854775808\r\n").integer == -9223372036854775808,
+        "minimum signed 64-bit integer",
+    )
+
+
+def test_framing_limits() raises:
+    """A peer-declared length is a claim, not a budget — cap it first.
+
+    Reproduced before these limits existed, with the peer end of a socketpair
+    standing in for a broken/ hostile server:
+
+    - ``$1099511627776`` (1 TiB) went straight to the allocator, and the
+      process died inside it — not an ``Error`` a caller could catch, an
+      ``ABORT`` that took the whole worker down.
+    - ``*1000000000`` left the reader waiting for a billion elements that
+      were never going to arrive.
+    - a control line with no CRLF grew its buffer for as long as the peer
+      cared to write.
+
+    All three are now refused before any allocation or loop starts.
+
+    The line case deliberately leaves the peer **open**: without the cap the
+    read blocks instead of raising, so this test hangs rather than passes
+    (run_tests.sh's per-test timeout turns that into a failure).  Closing the
+    peer instead would make it pass for the wrong reason — EOF raises anyway.
+    """
+    var bulk = _feed_raising("$1099511627776\r\n")
+    _assert(bulk != "", "absurd bulk length raises instead of allocating it")
+    _assert(bulk.find("exceeds") >= 0, "the error names the refused length")
+
+    var arr = _feed_raising("*1000000000\r\n")
+    _assert(arr != "", "absurd array length raises instead of looping")
+    _assert(arr.find("exceeds") >= 0, "…same for arrays")
+
+    # 70 KiB: over the cap, but under the ~208 KiB socketpair send buffer —
+    # the peer writes it all before the client reads a byte, so feeding more
+    # would deadlock the *test* (single-threaded sendall) rather than trip
+    # the limit.
+    var long_line = "+"
+    for _ in range(70):
+        long_line += String("A") * 1024
+    var line = _feed_raising(long_line)
+    _assert(line != "", "unterminated control line raises")
+    _assert(line.find("control line") >= 0, "…says which limit tripped")
+
+    # Tripwires: the caps must not eat replies a real server actually sends.
+    _assert(_feed("$5\r\nhello\r\n").text == "hello", "ordinary bulk unaffected")
+    _assert(_feed("$0\r\n\r\n").text == "", "empty bulk unaffected")
+    var payload = String("x") * 4096
+    _assert(
+        _feed("$4096\r\n" + payload + "\r\n").text == payload,
+        "a 4 KiB bulk still round-trips",
+    )
+    _assert(
+        _feed("*2\r\n$1\r\na\r\n$1\r\nb\r\n").items[1] == "b",
+        "ordinary arrays unaffected",
+    )
+
+
+def _check_failed_connection(raw: String, expected_error: String) raises:
+    """A failed frame invalidates all wrappers sharing the socket."""
+    var held = Python.list()
+    var pair = _pair()
+    _ = held.append(pair)
+    var fd = Int32(Int(py=pair[0].fileno()))
+    var client = RedisClient.from_fd(fd)
+    var alias_client = RedisClient.from_fd(fd)
+    _send(pair[1], raw)
+    var msg = ""
+    try:
+        _ = client._read_reply()
+    except e:
+        msg = String(e)
+    _assert(
+        msg.find(expected_error) >= 0, "failed frame reports original error"
+    )
+    msg = ""
+    try:
+        _ = alias_client.ping()
+    except e:
+        msg = String(e)
+    _assert(msg.find("connection") >= 0, "alias cannot accept leftover PONG")
+    msg = ""
+    try:
+        _ = RedisClient.from_fd(fd)._read_reply()
+    except e:
+        msg = String(e)
+    _assert(msg.find("connection") >= 0, "new wrapper cannot read stale bytes")
+    _assert(
+        client.fd() == fd,
+        "failed socket retains descriptor until explicit close",
+    )
+    _ = pair[0].fileno()
+    _ = pair[1].fileno()
+
+
+def test_failed_connection_cannot_reuse_leftovers() raises:
+    _check_failed_connection("*2\r\n*1\r\n+inner\r\n+PONG\r\n", "nested")
+    _check_failed_connection("*2\r\n-ERR element\r\n+PONG\r\n", "server error")
+    _check_failed_connection("$-2\r\n+PONG\r\n", "invalid bulk length")
+    var pair = _pair()
+    var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
+    _assert(
+        not client.read_subscription(0), "idle subscription returns timeout"
+    )
+    _ = pair[1].close()
+    var msg = ""
+    try:
+        _ = client.read_subscription(0)
+    except e:
+        msg = String(e)
+    _assert(msg.find("connection") >= 0, "subscription hangup raises")
+    _ = pair[0].fileno()
+
+
+def test_connect_rejects_invalid_ip_without_fd_leak() raises:
+    var os = Python.import_module("os")
+    var before = len(os.listdir("/proc/self/fd"))
+    for _ in range(32):
+        try:
+            _ = RedisClient.connect("not-an-ip", 6399)
+        except:
+            pass
+    var after = len(os.listdir("/proc/self/fd"))
+    _assert(after <= before + 1, "invalid IP does not leak socket descriptors")
+
+
+def test_server_error_keeps_complete_stream() raises:
+    """A complete top-level server error leaves the next frame usable."""
+    var pair = _pair()
+    var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
+    _send(pair[1], "-ERR wrong type\r\n+PONG\r\n")
+    var msg = ""
+    try:
+        _ = client._read_reply()
+    except e:
+        msg = String(e)
+    _assert(msg.find("redis server error") >= 0, "server error reported")
+    _assert(client.ping(), "complete top-level error preserves framing")
+    _ = pair[0].fileno()
+    _ = pair[1].fileno()
+
+
 def main() raises:
+    test_framing_limits()
+    test_connect_rejects_invalid_ip_without_fd_leak()
+    test_failed_connection_cannot_reuse_leftovers()
+    test_server_error_keeps_complete_stream()
+    test_numeric_boundaries()
     test_scalar_shapes()
     test_bulk_strings()
     test_arrays_and_nil()

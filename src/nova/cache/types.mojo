@@ -17,6 +17,7 @@ Usage::
 
 from nova.http import Response
 from std.collections import List, Dict
+from std.ffi import c_int
 from std.python import Python, PythonObject
 from nova.core.clock import wall_clock_ns
 from nova.security.sha256 import sha256_hex
@@ -32,8 +33,8 @@ from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http.responses import json
 from nova.cache.redis_cache import RedisResponseCache
+from nova.tasks.redis_client import RedisClient
 from nova.middlewares.configs import CacheConfig, middleware_config_cache
-
 
 
 # ``CacheConfig`` lives in ``nova.middlewares.configs`` so the request
@@ -108,7 +109,9 @@ struct ResponseCache(Movable):
     """Cap on live entries; ``0`` means unbounded. Kept per-instance because
     the store itself is process-global (see ``_mem_cache``)."""
 
-    def __init__(out self, max_entries: Int = 1000, shared: Bool = False) raises:
+    def __init__(
+        out self, max_entries: Int = 1000, shared: Bool = False
+    ) raises:
         self._local = CacheStore()
         self._shared = None
         self._shared_mode = shared
@@ -143,8 +146,17 @@ struct ResponseCache(Movable):
     # keeping a dict-building reader meant keeping a reason for this type
     # to touch CPython at all. ``lookup`` is the reader now.
 
-    def set(mut self, key: String, etag: String, body: List[UInt8], content_type: String, status: Int, ttl: Float64) raises:
-        """Store entry in cache, then evict over the cap (least recently used first)."""
+    def set(
+        mut self,
+        key: String,
+        etag: String,
+        body: List[UInt8],
+        content_type: String,
+        status: Int,
+        ttl: Float64,
+    ) raises:
+        """Store entry in cache, then evict over the cap (least recently used first).
+        """
         var entry = CacheEntryData(etag, body.copy(), content_type, status, ttl)
         if not self._shared_mode:
             self._local.set(key, entry^, self._max_entries)
@@ -228,19 +240,35 @@ def _mem_cache(max_entries: Int = 1000) raises -> ResponseCache:
 
 
 def _redis_cache(config: CacheConfig) raises -> RedisResponseCache:
-    """Reuse the process-global Redis connection (fd parked on ``sys``)."""
+    """Borrow the process-global Redis connection for this endpoint.
+
+    The returned wrapper must not close the fd; the process slot owns it.
+    """
     var sys_mod = Python.import_module("sys")
-    var get_fd = Python.evaluate(
-        "lambda s: getattr(s, '_nova_redis_cache_fd', -1)"
+    var key = config.redis_host + ":" + String(config.redis_port)
+    var builtins = Python.import_module("builtins")
+    var connections = builtins.getattr(
+        sys_mod, "_nova_redis_cache_connections", PythonObject()
     )
-    var fd = Int(py=Python.int(get_fd(sys_mod)))
-    if fd >= 0:
+    if connections is None:
+        connections = Python.dict()
+        sys_mod._nova_redis_cache_connections = connections
+    var fd = -1
+    try:
+        fd = Int(py=Python.int(connections[key]))
+        var borrowed = RedisClient.from_fd(c_int(fd))
+        borrowed.validate()
         return RedisResponseCache.from_fd(fd, config.redis_key_prefix)
-    var c = RedisResponseCache(
-        config.redis_host, config.redis_port, config.redis_key_prefix
-    )
-    sys_mod._nova_redis_cache_fd = Python.int(c.fd())
-    return c^
+    except:
+        if fd >= 0:
+            connections[key] = Python.int(-1)
+            var stale = RedisClient.from_fd(c_int(fd))
+            stale.close()
+        var c = RedisResponseCache(
+            config.redis_host, config.redis_port, config.redis_key_prefix
+        )
+        connections[key] = Python.int(c.fd())
+        return c^
 
 
 def _hit_response(
@@ -376,14 +404,17 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                     body.append(
                         UInt8(py=Python.int(py_cached_body[PythonObject(bi)]))
                     )
-                return _hit_response(
-                    String(cached["etag"]),
-                    body,
-                    String(cached["content_type"]),
-                    Int(py=Python.int(cached["status"])),
-                    req_etag,
-                    config.ttl_seconds,
-                )^
+                return (
+                    _hit_response(
+                        String(cached["etag"]),
+                        body,
+                        String(cached["content_type"]),
+                        Int(py=Python.int(cached["status"])),
+                        req_etag,
+                        config.ttl_seconds,
+                    )
+                    ^
+                )
         else:
             # 内存后端:从查找到组响应,全程留在 Mojo 里 —— 这也是
             # python_free 承诺所指的那条路。
@@ -392,14 +423,17 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             if hit:
                 # 只读走到的字段:整个 entry 取出来会连 body 一起复制一遍。
                 var body = hit.value().body.copy()
-                return _hit_response(
-                    hit.value().etag,
-                    body,
-                    hit.value().content_type,
-                    hit.value().status,
-                    req_etag,
-                    config.ttl_seconds,
-                )^
+                return (
+                    _hit_response(
+                        hit.value().etag,
+                        body,
+                        hit.value().content_type,
+                        hit.value().status,
+                        req_etag,
+                        config.ttl_seconds,
+                    )
+                    ^
+                )
 
     # Compute cache key before consuming req
     var cache_key = ""
@@ -443,20 +477,28 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             resp.headers.set("X-Cache", "MISS")
             if use_redis:
                 _redis_cache(config).set(
-                    cache_key, etag, resp.body, content_type,
-                    status, config.ttl_seconds,
+                    cache_key,
+                    etag,
+                    resp.body,
+                    content_type,
+                    status,
+                    config.ttl_seconds,
                 )
             else:
                 var store = _mem_cache(mem_cap)
                 store.set(
-                    cache_key, etag, resp.body, content_type,
-                    status, config.ttl_seconds,
+                    cache_key,
+                    etag,
+                    resp.body,
+                    content_type,
+                    status,
+                    config.ttl_seconds,
                 )
 
     return resp^
 
 
-struct CacheMiddleware(Movable, Copyable):
+struct CacheMiddleware(Copyable, Movable):
     """Response cache middleware with ETag support.
 
     Intercepts GET responses, caches them, and serves 304 on cache hit.
@@ -481,7 +523,8 @@ struct CacheMiddleware(Movable, Copyable):
 
     @staticmethod
     def production(
-        ttl_sec: Float64 = 30.0, max_entries: Int = 5000,
+        ttl_sec: Float64 = 30.0,
+        max_entries: Int = 5000,
     ) raises -> Self:
         return Self(CacheConfig.production(ttl_sec, max_entries))
 

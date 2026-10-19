@@ -68,10 +68,11 @@ struct RedisResponseCache(Movable):
     @staticmethod
     def from_fd(fd: Int, prefix: String = "nova:cache:") raises -> Self:
         """Reuse an already-open Redis connection (parked fd on ``sys``)."""
-        var c = Self()
-        c._client = RedisClient.from_fd(c_int(fd))
-        c._prefix = prefix
-        return c^
+        return Self(fd=fd, prefix=prefix)
+
+    def __init__(out self, *, fd: Int, prefix: String):
+        self._client = RedisClient.from_fd(c_int(fd))
+        self._prefix = prefix
 
     def __init__(out self, *, deinit move: Self):
         self._client = move._client^
@@ -86,9 +87,9 @@ struct RedisResponseCache(Movable):
 
         Covenant: idempotent and never raises (delegates to
         :class:`RedisClient.close`, which has the same contract).
-        Ownership: this object owns its ``RedisClient`` exclusively
-        (``Movable``, not copyable).  Call ``close()`` explicitly — never
-        rely on deinitialization (see :class:`RedisClient`).
+        Ownership: host/port construction owns the connection and must
+        close it explicitly. A ``from_fd`` wrapper shares its caller's fd;
+        only the designated owner may close it.
         """
         self._client.close()
 

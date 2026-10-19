@@ -20,7 +20,7 @@ _ = r.lpush("q", "job-1")
 
 ## 分布式任务队列 + 死信队列（`TaskBroker` / `QueueWorker`）
 
-`TaskBroker` 以 JSON 信封（id / payload / attempts / max_attempts / created_at / last_error）实现跨进程 / 多 worker 分布式队列。**4.0.0 起默认走 reserve → ack**：取任务是 `BRPOPLPUSH`，消息留在服务端直到被 `ack`，并发消费者各取不同消息，worker 中途被杀只损失一个可见性超时：
+`TaskBroker` 以 JSON 信封（id / payload / attempts / max_attempts / created_at / last_error）实现跨进程 / 多 worker 分布式队列。**4.0.0 起默认走 reserve → ack**：取任务、建立租约和投递令牌在 Redis 内原子完成，消息留在服务端直到被 `ack`，并发消费者各取不同消息，worker 中途被杀只损失一个可见性超时：
 
 ```mojo
 from nova.tasks import TaskBroker, QueueWorker, TaskMessage
@@ -81,23 +81,21 @@ if msg is not None:
 
 | 键 | 内容 |
 | :-- | :-- |
-| `<queue>:r` | 待取任务的 **id** 列表（`BRPOPLPUSH` 的源） |
+| `<queue>:r` | 待取任务的 **id** 列表 |
 | `<queue>:r:inflight` | 已取出、未 ack 的 id 列表 |
 | `<queue>:r:msg` | `id → 信封正文` 哈希 |
-| `<queue>:r:lease` | `id → 可见性超时截止时刻`（epoch 秒） |
+| `<queue>:r:lease` | `id → 可见性超时截止时刻`（Redis epoch 秒） |
+| `<queue>:r:delivery` | `id → 当前投递令牌` 哈希，用于隔离过期 worker |
 | `<queue>:dlq` | 死信队列 —— **两条路径共用**，既有运维工具无需改动 |
 
-取任务是 `BRPOPLPUSH`：**弹出与入 processing 是原子的**，不存在「消息已消失但没人处理」的中间态。之后：
+入队也由 Redis Lua 原子完成：正文和 ready id 要么同时可见，要么都不可见。取任务同样原子完成：从 ready 弹出、放入 inflight、建立 lease 并生成 delivery token 之间没有可回收的中间窗口。之后：
 
-- **`ack(msg)`** 先删 lease（停止计时）再移出 flight，保证并发回收不会把正在 ack 的任务判为超时。
-- **`reclaim_expired(queue)`** 把超时未 ack 的 id 放回就绪列表。`ReliableQueueWorker` 每 `reclaim_interval_sec`（默认 10s）自动扫一次；**缺失 lease 的 id 同样视为可回收** —— 那是 worker 死在 `BRPOPLPUSH` 与写 lease 之间的窗口，不回收它就永久卡住。
-- **`fail_reliable(msg, error)`** 处理 handler 失败：`attempts+1`，未耗尽则重回就绪队列，耗尽则进 DLQ（与默认路径的记账规则一致）。
+- **`ack(msg)`** 仅在 `msg.delivery_token` 仍属于当前投递时，原子移除 inflight、正文、lease 和 token。租约已回收后，旧 worker 即使晚到也不能删除新投递。
+- **`reclaim_expired(queue)`** 原子把超时未 ack 的 id 放回就绪列表并使旧 token 失效。`ReliableQueueWorker` 每 `reclaim_interval_sec`（默认 10s）自动扫一次；升级前遗留的缺失 lease id 同样视为可回收。
+- **`fail_reliable(msg, error)`** 同样校验 delivery token，再原子完成 `attempts+1`、重试或转入 DLQ。
 - 观测：`pending_reliable(queue)` / `inflight(queue)`；清理：`flush_reliable(queue)`（**不动 DLQ** —— 它是两条路径共用的）。
 
-两条诚实的限制：
-
-1. **at-least-once，不是 exactly-once。** `reclaim_expired` 是「读一遍 + 逐个 `LREM` 抢占」，多个 worker 同时扫不会重复移动同一个 id（`LREM` 是守卫），但一个跑得特别慢的 handler 可能看到任务被重新投递 —— handler 要保持幂等。
-2. **崩溃残留是 id，不是任务。** `ack` 三步非原子，最坏情况是 flight 里留下一个没有正文的 id（可被观测到，任务本身没有重复投递）。宁可残留不可重复 —— 这是刻意的选择。
+可靠路径保证 **at-least-once，不是 exactly-once**。如果 handler 超过可见性超时，任务仍可能被重新投递；delivery token 只阻止旧 worker 覆盖新投递，不能撤销已经发生的业务副作用，因此 handler 仍须保持幂等。
 
 ## 任务执行历史与状态查询（`TaskHistory`）
 

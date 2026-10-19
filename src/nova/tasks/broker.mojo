@@ -58,6 +58,7 @@ from nova.core.datetime import now_utc_isoformat
 
 # ── Broker ────────────────────────────────────────────────────────────────
 
+
 struct TaskBroker(Movable):
     """A Redis-backed durable queue + dead-letter queue.
 
@@ -147,6 +148,9 @@ struct TaskBroker(Movable):
     def _r_lease_key(self, queue: String) -> String:
         return queue + ":r:lease"
 
+    def _r_delivery_key(self, queue: String) -> String:
+        return queue + ":r:delivery"
+
     def _now_epoch(self) raises -> Int:
         """Whole seconds since the Unix epoch (visibility deadlines use it)."""
         var time_mod = Python.import_module("time")
@@ -181,7 +185,12 @@ struct TaskBroker(Movable):
             env["last_error"] = PythonObject(last_error)
         return env
 
-    def _parse_envelope(self, body: String, queue: String) raises -> TaskMessage:
+    def _parse_envelope(
+        self,
+        body: String,
+        queue: String,
+        delivery_token: String = "",
+    ) raises -> TaskMessage:
         var obj = self._json.loads(PythonObject(body))
         var msg_id = String(obj["id"])
         var payload = String(self._json.dumps(obj["payload"]))
@@ -193,7 +202,14 @@ struct TaskBroker(Movable):
         if not Bool(_is_none(obj["last_error"])):
             last_error = String(obj["last_error"])
         return TaskMessage(
-            msg_id, queue, payload, attempts, max_attempts, created_at, last_error
+            msg_id,
+            queue,
+            payload,
+            attempts,
+            max_attempts,
+            created_at,
+            last_error,
+            delivery_token,
         )
 
     # ── producer API ─────────────────────────────────────────────────────
@@ -237,9 +253,8 @@ struct TaskBroker(Movable):
         On a reliable broker this is :meth:`reserve` instead: the task
         moves to the in-flight list and **stays there** until
         :meth:`ack`, so a worker killed mid-task costs one visibility
-        timeout rather than the task. That difference is exactly why the
-        switch is opt-in — a caller written for pop-and-forget semantics
-        would see the task come back.
+        timeout rather than the task. This is the default since 4.0.0;
+        pass ``reliable=False`` for pop-and-forget semantics.
         """
         if self._reliable:
             return self.reserve(queue, timeout_sec, visibility_timeout_sec)
@@ -313,28 +328,19 @@ struct TaskBroker(Movable):
 
     # ── reliable queue (V2-17) ───────────────────────────────────────────
     #
-    # A parallel API beside enqueue/consume — and, since 3.2.0, the one the
-    # plain API delegates to when the broker was built with reliable=True.
-    #
-    # The default is still the old behaviour: ``consume`` on an ordinary
-    # broker is BRPOP, pop-and-forget, and flipping that by default is the
-    # breaking half of V2-17 (a task that used to vanish on a killed worker
-    # would come back). What the switch buys is a *choice*: one argument at
-    # construction, and every enqueue/consume/retry_or_dlq/pending call
-    # downstream changes path without changing a line. New code should pass
-    # reliable=True and use ReliableQueueWorker; old code is untouched.
+    # A parallel API beside enqueue/consume, used by the plain API by default
+    # since 4.0.0. Pass reliable=False when pop-and-forget is intentional.
     #
     # These methods implement reserve → ack:
     #
-    #   1. ``reserve`` moves an *id* from ``<q>:r`` to ``<q>:r:inflight``
-    #      atomically (BRPOPLPUSH) and stamps a lease deadline;
-    #   2. the handler runs; ``ack`` removes the id from flight;
-    #   3. if nobody acks before the deadline, ``reclaim_expired`` puts the
-    #      id back on the ready list — so a SIGKILLed worker costs one
-    #      visibility timeout, not the task.
+    #   1. ``reserve`` atomically moves an id to ``<q>:r:inflight``, stamps
+    #      its lease, and assigns a unique delivery token;
+    #   2. the handler runs; ``ack`` removes the id only if its token still
+    #      owns the current delivery;
+    #   3. ``reclaim_expired`` atomically returns expired ids to ready and
+    #      invalidates their delivery tokens.
     #
-    # Bodies live in ``<q>:r:msg`` (id → envelope) and never leave Redis
-    # until acked or dead-lettered.
+    # Bodies live in ``<q>:r:msg`` until atomically acked or dead-lettered.
 
     def enqueue_reliable(
         self,
@@ -344,17 +350,25 @@ struct TaskBroker(Movable):
     ) raises -> String:
         """Push a task onto the reliable ``queue``; returns the task id.
 
-        Counterpart of :meth:`enqueue` for the reserve/ack side.  The body
-        is written before the id becomes visible, so there is no window in
-        which a reserved message has no envelope to run.
+        Counterpart of :meth:`enqueue` for the reserve/ack side. The body
+        and ready id are published by one Redis script, so a producer crash
+        cannot leave an unreachable body between two commands.
         """
         var msg_id = uuid_v4()
         var env = self._build_envelope(
             queue, payload, max_attempts, 1, msg_id, self._now_iso(), ""
         )
         var body = self._envelope_to_text(env)
-        _ = self._client.hset(self._r_msgs_key(queue), msg_id, body)
-        _ = self._client.lpush(self._r_ready_key(queue), msg_id)
+        var keys: List[String] = [
+            self._r_msgs_key(queue), self._r_ready_key(queue),
+        ]
+        var arguments: List[String] = [msg_id, body]
+        _ = self._client.eval_int(
+            "redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]); "
+            "return redis.call('LPUSH', KEYS[2], ARGV[1])",
+            keys,
+            arguments,
+        )
         return msg_id
 
     def reserve(
@@ -370,70 +384,98 @@ struct TaskBroker(Movable):
         once the work is done; if you never do, :meth:`reclaim_expired`
         makes it visible again after the timeout.  None on timeout.
         """
-        var ready = self._r_ready_key(queue)
-        var inflight = self._r_inflight_key(queue)
-        var raw = self._client.brpoplpush(ready, inflight, timeout_sec)
-        if raw is None:
-            return None
-        var msg_id = raw.value()
-        var maybe_body = self._client.hget(self._r_msgs_key(queue), msg_id)
-        if maybe_body is None:
-            # Envelope gone (interrupted enqueue): retire the bare id so it
-            # does not occupy a slot in flight forever.
-            _ = self._client.lrem(inflight, 1, msg_id)
-            return None
-        var deadline = self._now_epoch() + visibility_timeout_sec
-        _ = self._client.hset(self._r_lease_key(queue), msg_id, String(deadline))
-        return self._parse_envelope(maybe_body.value(), queue)
+        if timeout_sec < 0:
+            raise Error("reserve: timeout_sec must be non-negative")
+        var time = Python.import_module("time")
+        var stop_at = Float64(py=time.monotonic()) + Float64(timeout_sec)
+        var delivery_token = uuid_v4()
+        var keys: List[String] = [
+            self._r_ready_key(queue),
+            self._r_inflight_key(queue),
+            self._r_msgs_key(queue),
+            self._r_lease_key(queue),
+            self._r_delivery_key(queue),
+        ]
+        while True:
+            var arguments: List[String] = [
+                String(visibility_timeout_sec),
+                delivery_token,
+            ]
+            var body = self._client.eval_optional_text(
+                (
+                    "local id = redis.call('RPOP', KEYS[1]); if id == false"
+                    " then return false end; local body = redis.call('HGET',"
+                    " KEYS[3], id); if body == false then return false end;"
+                    " local now = redis.call('TIME'); redis.call('LPUSH',"
+                    " KEYS[2], id); redis.call('HSET', KEYS[4], id,"
+                    " tonumber(now[1]) + tonumber(ARGV[1])); redis.call('HSET',"
+                    " KEYS[5], id, ARGV[2]); return body"
+                ),
+                keys,
+                arguments,
+            )
+            if body is not None:
+                return self._parse_envelope(body.value(), queue, delivery_token)
+            var remaining = stop_at - Float64(py=time.monotonic())
+            if timeout_sec > 0 and remaining <= 0:
+                return None
+            var delay = 0.05
+            if timeout_sec > 0 and remaining < delay:
+                delay = remaining
+            _ = time.sleep(delay)
 
     def ack(self, msg: TaskMessage) raises -> Bool:
-        """Acknowledge a reserved task; True when it was in flight.
-
-        Order is deliberate: drop the lease **first**, so a reclaim sweep
-        running concurrently cannot classify this task as expired while it
-        is being acknowledged.
-        """
-        _ = self._client.hdel(self._r_lease_key(msg.queue), msg.id)
-        var removed = self._client.lrem(self._r_inflight_key(msg.queue), 1, msg.id)
-        _ = self._client.hdel(self._r_msgs_key(msg.queue), msg.id)
-        return removed > 0
+        """Atomically acknowledge only the delivery represented by ``msg``."""
+        if msg.delivery_token == "":
+            return False
+        var keys: List[String] = [
+            self._r_inflight_key(msg.queue),
+            self._r_msgs_key(msg.queue),
+            self._r_lease_key(msg.queue),
+            self._r_delivery_key(msg.queue),
+        ]
+        var arguments: List[String] = [msg.id, msg.delivery_token]
+        return (
+            self._client.eval_int(
+                (
+                    "if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[2] then"
+                    " return 0 end local removed = redis.call('LREM', KEYS[1],"
+                    " 1, ARGV[1]); if removed == 0 then return 0 end;"
+                    " redis.call('HDEL', KEYS[2], ARGV[1]); redis.call('HDEL',"
+                    " KEYS[3], ARGV[1]); redis.call('HDEL', KEYS[4], ARGV[1]);"
+                    " return 1"
+                ),
+                keys,
+                arguments,
+            )
+            == 1
+        )
 
     def reclaim_expired(self, queue: String, limit: Int = 100) raises -> Int:
-        """Return lease-expired tasks to the ready list; count moved.
-
-        Run this periodically (the reliable worker does it for you).  Two
-        honest caveats:
-
-        - **It is not atomic.** The read-then-move sequence can be
-          interleaved by another worker doing the same sweep; the ``LREM``
-          guard means only one of them moves a given id, but a task already
-          picked up by a slow worker can be re-delivered.  The API is
-          at-least-once by construction, not exactly-once.
-        - **A missing lease counts as expired.** A worker dying between
-          ``BRPOPLPUSH`` and the lease ``HSET`` would otherwise leave that
-          id in flight with no deadline, i.e. stalled forever.
-        """
-        var now = self._now_epoch()
-        var ready = self._r_ready_key(queue)
-        var inflight = self._r_inflight_key(queue)
-        var lease_key = self._r_lease_key(queue)
-        # ``builtins.int`` rather than a compiled lambda: this loop runs on
-        # every sweep, and the hot-path ratchet counts Python.evaluate.
-        var parse_int = Python.import_module("builtins").int
-        var ids = self._client.lrange(inflight, 0, limit - 1)
-        var moved = 0
-        for i in range(len(ids)):
-            var msg_id = ids[i]
-            var deadline = self._client.hget(lease_key, msg_id)
-            if deadline is not None and Int(py=parse_int(deadline.value())) > now:
-                continue  # still freshly leased — leave it alone
-            var removed = self._client.lrem(inflight, 1, msg_id)
-            if removed == 0:
-                continue  # another reclaimer got there first
-            _ = self._client.lpush(ready, msg_id)
-            _ = self._client.hdel(lease_key, msg_id)
-            moved += 1
-        return moved
+        """Atomically return up to ``limit`` lease-expired tasks to ready."""
+        if limit <= 0:
+            return 0
+        var keys: List[String] = [
+            self._r_ready_key(queue),
+            self._r_inflight_key(queue),
+            self._r_lease_key(queue),
+            self._r_delivery_key(queue),
+        ]
+        var arguments: List[String] = [String(limit)]
+        return self._client.eval_int(
+            (
+                "local now = tonumber(redis.call('TIME')[1]); local ids ="
+                " redis.call('LRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1);"
+                " local moved = 0; for _, id in ipairs(ids) do local deadline ="
+                " redis.call('HGET', KEYS[3], id); if deadline == false or"
+                " tonumber(deadline) <= now then if redis.call('LREM', KEYS[2],"
+                " 1, id) > 0 then redis.call('LPUSH', KEYS[1], id);"
+                " redis.call('HDEL', KEYS[3], id); redis.call('HDEL', KEYS[4],"
+                " id); moved = moved + 1 end end end; return moved"
+            ),
+            keys,
+            arguments,
+        )
 
     def fail_reliable(self, msg: TaskMessage, error: String) raises -> Bool:
         """Re-queue a failed reserved task, or move it to the DLQ.
@@ -456,16 +498,38 @@ struct TaskBroker(Movable):
             msg.created_at,
             last_error,
         )
+        if msg.delivery_token == "":
+            return False
         var body = self._envelope_to_text(env)
-        _ = self._client.hdel(self._r_lease_key(msg.queue), msg.id)
-        _ = self._client.lrem(self._r_inflight_key(msg.queue), 1, msg.id)
-        if new_attempts >= msg.max_attempts:
-            _ = self._client.hdel(self._r_msgs_key(msg.queue), msg.id)
-            _ = self._client.lpush(self._dlq_key(msg.queue), body)
-            return True
-        _ = self._client.hset(self._r_msgs_key(msg.queue), msg.id, body)
-        _ = self._client.lpush(self._r_ready_key(msg.queue), msg.id)
-        return False
+        var keys: List[String] = [
+            self._r_inflight_key(msg.queue),
+            self._r_msgs_key(msg.queue),
+            self._r_lease_key(msg.queue),
+            self._r_delivery_key(msg.queue),
+            self._r_ready_key(msg.queue),
+            self._dlq_key(msg.queue),
+        ]
+        var arguments: List[String] = [
+            msg.id,
+            msg.delivery_token,
+            body,
+            String(1 if new_attempts >= msg.max_attempts else 0),
+        ]
+        var result = self._client.eval_int(
+            (
+                "if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[2] then return"
+                " 0 end local removed = redis.call('LREM', KEYS[1], 1,"
+                " ARGV[1]); if removed == 0 then return 0 end;"
+                " redis.call('HDEL', KEYS[3], ARGV[1]); redis.call('HDEL',"
+                " KEYS[4], ARGV[1]); if ARGV[4] == '1' then redis.call('HDEL',"
+                " KEYS[2], ARGV[1]); redis.call('LPUSH', KEYS[6], ARGV[3]);"
+                " return 2 end; redis.call('HSET', KEYS[2], ARGV[1], ARGV[3]);"
+                " redis.call('LPUSH', KEYS[5], ARGV[1]); return 1"
+            ),
+            keys,
+            arguments,
+        )
+        return result == 2
 
     def pending_reliable(self, queue: String) raises -> Int:
         """Tasks waiting on the reliable queue (excludes in-flight ones)."""
@@ -486,9 +550,11 @@ struct TaskBroker(Movable):
         _ = self._client.delete(self._r_inflight_key(queue))
         _ = self._client.delete(self._r_msgs_key(queue))
         _ = self._client.delete(self._r_lease_key(queue))
+        _ = self._client.delete(self._r_delivery_key(queue))
 
 
 # ── Worker ────────────────────────────────────────────────────────────────
+
 
 struct QueueWorker(Movable):
     """Consumes one queue through a handler loop with retry/DLQ semantics.
@@ -579,7 +645,9 @@ struct QueueWorker(Movable):
             err = String(e)
         if ok:
             if self._history is not None:
-                _ = self._history.value().record_succeeded(msg, self._worker_name)
+                _ = self._history.value().record_succeeded(
+                    msg, self._worker_name
+                )
             if self._broker.is_reliable():
                 # On the plain path the task left the queue when it was
                 # consumed. On the reliable one it was only *reserved* —
@@ -596,6 +664,7 @@ struct QueueWorker(Movable):
 
 
 # ── Reliable worker (V2-17) ───────────────────────────────────────────────
+
 
 struct ReliableQueueWorker(Movable):
     """Consume a queue through reserve → ack, so a crash does not eat work.
@@ -659,7 +728,10 @@ struct ReliableQueueWorker(Movable):
                 stop.value()[].load[ordering=Ordering.ACQUIRE]()
             ):
                 break
-            if reclaim_interval_sec > 0 and self._broker._now_epoch() >= next_sweep:
+            if (
+                reclaim_interval_sec > 0
+                and self._broker._now_epoch() >= next_sweep
+            ):
                 _ = self._broker.reclaim_expired(queue)
                 next_sweep = self._broker._now_epoch() + reclaim_interval_sec
             var maybe = self._broker.reserve(
@@ -684,7 +756,9 @@ struct ReliableQueueWorker(Movable):
             err = String(e)
         if ok:
             if self._history is not None:
-                _ = self._history.value().record_succeeded(msg, self._worker_name)
+                _ = self._history.value().record_succeeded(
+                    msg, self._worker_name
+                )
             _ = self._broker.ack(msg)
             return
         if err == "":

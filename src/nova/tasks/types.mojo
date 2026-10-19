@@ -14,13 +14,14 @@ from std.collections import List
 from std.python import Python, PythonObject
 
 
-struct TaskMessage(Movable, Copyable):
+struct TaskMessage(Copyable, Movable):
     """A single dequeued task.
 
     ``payload`` is the JSON text of the original payload (re-serialized by
     the broker), so a message is a self-contained value that can be moved
-    and copied freely.  Use the ``json`` module (or Python) to parse it when
-    structured access is needed.
+    and copied freely. ``delivery_token`` fences reliable acknowledgements:
+    after a lease is reclaimed, an older copy cannot ack or fail the new
+    delivery. Use the ``json`` module (or Python) to parse the payload.
     """
 
     var id: String
@@ -30,6 +31,7 @@ struct TaskMessage(Movable, Copyable):
     var max_attempts: Int
     var created_at: String
     var last_error: String
+    var delivery_token: String
 
     def __init__(
         out self,
@@ -40,6 +42,7 @@ struct TaskMessage(Movable, Copyable):
         max_attempts: Int,
         var created_at: String,
         var last_error: String = "",
+        var delivery_token: String = "",
     ):
         self.id = id^
         self.queue = queue^
@@ -48,6 +51,7 @@ struct TaskMessage(Movable, Copyable):
         self.max_attempts = max_attempts
         self.created_at = created_at^
         self.last_error = last_error^
+        self.delivery_token = delivery_token^
 
 
 struct BackgroundTasks(Movable):
@@ -133,16 +137,19 @@ struct TaskRunner(Movable):
         return self._executor.submit(task_fn)
 
     def submit_with_args(
-        self, task_fn: PythonObject, arg0: PythonObject,
+        self,
+        task_fn: PythonObject,
+        arg0: PythonObject,
     ) raises -> PythonObject:
         """Submit with one positional argument."""
-        var _submit = Python.evaluate(
-            "lambda ex, f, a: ex.submit(f, a)"
-        )
+        var _submit = Python.evaluate("lambda ex, f, a: ex.submit(f, a)")
         return _submit(self._executor, task_fn, arg0)
 
     def submit_with_two_args(
-        self, task_fn: PythonObject, arg0: PythonObject, arg1: PythonObject,
+        self,
+        task_fn: PythonObject,
+        arg0: PythonObject,
+        arg1: PythonObject,
     ) raises -> PythonObject:
         """Submit with two positional arguments."""
         var _submit = Python.evaluate(
@@ -156,7 +163,5 @@ struct TaskRunner(Movable):
         Args:
             wait: If True (default), wait for running futures to complete.
         """
-        var _shutdown = Python.evaluate(
-            "lambda ex, w: ex.shutdown(wait=w)"
-        )
+        var _shutdown = Python.evaluate("lambda ex, w: ex.shutdown(wait=w)")
         _ = _shutdown(self._executor, PythonObject(wait))

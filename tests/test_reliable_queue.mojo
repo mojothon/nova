@@ -36,7 +36,9 @@ def _assert(cond: Bool, msg: String) raises:
 
 
 def _redis_port() raises -> Int:
-    var getenv = Python.evaluate("lambda k, d: __import__('os').environ.get(k, d)")
+    var getenv = Python.evaluate(
+        "lambda k, d: __import__('os').environ.get(k, d)"
+    )
     return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
 
 
@@ -76,7 +78,9 @@ def main() raises:
     var task_id = broker.enqueue_reliable(queue, payload, max_attempts=2)
     _assert(task_id.byte_length() > 0, "enqueue_reliable returns a task id")
     _assert(broker.pending_reliable(queue) == 1, "pending_reliable() == 1")
-    _assert(broker.pending(queue) == 0, "plain queue is untouched (separate keys)")
+    _assert(
+        broker.pending(queue) == 0, "plain queue is untouched (separate keys)"
+    )
     _assert(broker.inflight(queue) == 0, "nothing in flight yet")
 
     # 2. reserve moves it aside instead of deleting it
@@ -89,8 +93,12 @@ def main() raises:
         msg1.payload.find("email") >= 0,
         "envelope body survives the round-trip through <queue>:r:msg",
     )
-    _assert(broker.inflight(queue) == 1, "inflight() == 1 while the handler runs")
-    _assert(broker.pending_reliable(queue) == 0, "reserved task left the ready list")
+    _assert(
+        broker.inflight(queue) == 1, "inflight() == 1 while the handler runs"
+    )
+    _assert(
+        broker.pending_reliable(queue) == 0, "reserved task left the ready list"
+    )
     _assert(
         broker.reserve(queue, timeout_sec=1) is None,
         "a second worker cannot see the reserved task",
@@ -118,7 +126,9 @@ def main() raises:
         broker.reclaim_expired(queue) == 1,
         "reclaim_expired() picks the task back up once its lease expires",
     )
-    _assert(broker.pending_reliable(queue) == 1, "recovered task is visible again")
+    _assert(
+        broker.pending_reliable(queue) == 1, "recovered task is visible again"
+    )
     var r2 = broker.reserve(queue, timeout_sec=2, visibility_timeout_sec=30)
     _assert(r2 is not None, "recovered task can be reserved")
     _assert(
@@ -127,8 +137,8 @@ def main() raises:
     )
     _assert(broker.ack(r2.value()), "ack() works on a redelivered task")
 
-    # 5. the window between BRPOPLPUSH and the lease write: an id sitting in
-    #    flight with no lease would otherwise never be recovered.
+    # 5. Upgrade/repair case: an inflight id from an older worker may lack
+    #    a lease. The current atomic reserve cannot create this state.
     _ = broker.enqueue_reliable(queue, {"n": 2}, max_attempts=2)
     var r3 = broker.reserve(queue, timeout_sec=2, visibility_timeout_sec=300)
     _assert(r3 is not None, "task reserved for the missing-lease case")
@@ -145,14 +155,69 @@ def main() raises:
         broker.ack(orphaned) == False,
         "ack() reports False for a task no longer in flight",
     )
+    _assert(
+        broker.pending_reliable(queue) == 1,
+        "a stale ack leaves the reclaimed task ready",
+    )
+    var recovered = broker.reserve(
+        queue, timeout_sec=2, visibility_timeout_sec=30
+    )
+    _assert(recovered is not None, "stale ack does not delete the task body")
+    _assert(
+        recovered.value().id == orphaned.id, "recovered body keeps the task id"
+    )
+    _assert(
+        broker.ack(orphaned) == False,
+        "an old delivery cannot acknowledge a new reservation",
+    )
+    _assert(broker.inflight(queue) == 1, "new reservation remains in flight")
+    _assert(
+        broker.ack(recovered.value()), "the current delivery can acknowledge"
+    )
+
+    _ = broker.enqueue_reliable(queue, {"n": 21}, max_attempts=2)
+    var stale_failure = broker.reserve(
+        queue, timeout_sec=2, visibility_timeout_sec=300
+    )
+    _assert(
+        stale_failure is not None, "task reserved for stale failure fencing"
+    )
+    var old_delivery = stale_failure.value().copy()
+    var raw_failure = RedisClient.connect(host, port)
+    _ = raw_failure.hdel(queue + ":r:lease", old_delivery.id)
+    raw_failure.close()
+    _assert(
+        broker.reclaim_expired(queue) == 1, "failed delivery can be reclaimed"
+    )
+    var current_delivery = broker.reserve(
+        queue, timeout_sec=2, visibility_timeout_sec=30
+    )
+    _assert(current_delivery is not None, "reclaimed failure can be reserved")
+    _ = broker.fail_reliable(old_delivery, "late failure")
+    _assert(
+        broker.inflight(queue) == 1,
+        "an old failure cannot move the current reservation",
+    )
+    _assert(
+        broker.pending_reliable(queue) == 0,
+        "an old failure cannot create a duplicate retry",
+    )
+    _assert(
+        broker.ack(current_delivery.value()),
+        "current delivery survives the stale failure",
+    )
     broker.flush_reliable(queue)
 
     # 6/7. the reliable worker acks on success and dead-letters on failure
     var worker_broker = TaskBroker.connect(host, port, reliable=False)
     var worker = ReliableQueueWorker(worker_broker^)
     _ = broker.enqueue_reliable(queue, {"n": 3}, max_attempts=2)
-    _assert(worker.process_once(queue, _ok_handler), "worker processed one task")
-    _assert(broker.inflight(queue) == 0, "successful handler acked automatically")
+    _assert(
+        worker.process_once(queue, _ok_handler), "worker processed one task"
+    )
+    _assert(
+        broker.inflight(queue) == 0, "successful handler acked automatically"
+    )
     _assert(broker.pending_reliable(queue) == 0, "nothing left queued")
 
     # max_attempts=3 here so the retry axis is exercised before the DLQ one.
@@ -160,23 +225,35 @@ def main() raises:
     # twice: attempt 2 goes back to ready, attempt 3 lands on the DLQ — the
     # same accounting retry_or_dlq uses on the plain path.
     _ = broker.enqueue_reliable(queue, {"n": 4}, max_attempts=3)
-    _assert(worker.process_once(queue, _fail_handler), "failing handler processed")
-    _assert(broker.pending_reliable(queue) == 1, "failed task went back to ready")
+    _assert(
+        worker.process_once(queue, _fail_handler), "failing handler processed"
+    )
+    _assert(
+        broker.pending_reliable(queue) == 1, "failed task went back to ready"
+    )
     _assert(broker.inflight(queue) == 0, "failed task is not left in flight")
-    var retried = broker.reserve(queue, timeout_sec=2, visibility_timeout_sec=30)
+    var retried = broker.reserve(
+        queue, timeout_sec=2, visibility_timeout_sec=30
+    )
     _assert(retried is not None, "retry is reservable")
     _assert(retried.value().attempts == 2, "attempts bumped to 2")
-    _assert(retried.value().last_error != "", "error text recorded on the envelope")
+    _assert(
+        retried.value().last_error != "", "error text recorded on the envelope"
+    )
     _assert(
         broker.fail_reliable(retried.value(), "second failure"),
         "fail_reliable reports True once attempts are exhausted",
     )
-    _assert(broker.dlq_size(queue) == 1, "attempts exhausted → dead-letter queue")
+    _assert(
+        broker.dlq_size(queue) == 1, "attempts exhausted → dead-letter queue"
+    )
     _assert(
         worker.process_once(queue, _fail_handler, timeout_sec=1) == False,
         "queue is drained after the DLQ move",
     )
-    _assert(broker.pending_reliable(queue) == 0, "DLQed task left the ready list")
+    _assert(
+        broker.pending_reliable(queue) == 0, "DLQed task left the ready list"
+    )
     _assert(broker.inflight(queue) == 0, "DLQed task left the flight list")
 
     # 8. flush_reliable does not eat the shared dead-letter queue

@@ -38,18 +38,37 @@ comptime _AF_INET: c_int = 2
 comptime _SOCK_STREAM: c_int = 1
 comptime _IPPROTO_TCP: c_int = 6
 comptime _MSG_NOSIGNAL: c_int = 0x4000  # suppress SIGPIPE on send()
-comptime _POLLIN: Int = 0x001           # poll(2) POLLIN event bit
+comptime _POLLIN: Int = 0x001  # poll(2) POLLIN event bit
 
-comptime _K_PLUS: Byte = Byte(43)   # b'+'  simple string
+comptime _K_PLUS: Byte = Byte(43)  # b'+'  simple string
 comptime _K_MINUS: Byte = Byte(45)  # b'-'  error
 comptime _K_COLON: Byte = Byte(58)  # b':'  integer
 comptime _K_DOLLAR: Byte = Byte(36)  # b'$'  bulk string
-comptime _K_STAR: Byte = Byte(42)   # b'*'  array
-comptime _K_CR: Byte = Byte(13)     # b'\r'
-comptime _K_LF: Byte = Byte(10)     # b'\n'
+comptime _K_STAR: Byte = Byte(42)  # b'*'  array
+comptime _K_CR: Byte = Byte(13)  # b'\r'
+comptime _K_LF: Byte = Byte(10)  # b'\n'
+
+# ── framing limits ───────────────────────────────────────────────────────
+#
+# Every length below is declared by the peer, and this client acts on it
+# *before* seeing a single payload byte: a bulk length is handed straight to
+# the allocator, an array length straight to a loop.  A peer that is broken
+# (or hostile, or merely out of step with us) can therefore name any number
+# it likes — ``$1099511627776`` made the process abort inside the allocator,
+# and ``*1000000000`` left it reading elements that would never arrive.
+# Neither is an error a caller can catch; both take the worker down.
+#
+# The limits are generous on purpose — Redis' own ``proto-max-bulk-len``
+# default is 512 MiB, and no command here returns a nested array — so a
+# well-behaved server never notices them.
+
+comptime _MAX_BULK_BYTES: Int = 512 * 1024 * 1024  # Redis proto-max-bulk-len
+comptime _MAX_ARRAY_ITEMS: Int = 1 << 20  # 1,048,576 elements
+comptime _MAX_LINE_BYTES: Int = 64 * 1024  # a control line is a tag + digits
 
 
 # ── libc FFI ──────────────────────────────────────────────────────────────
+
 
 def _socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int:
     return external_call["socket", c_int](domain, kind, protocol)
@@ -59,11 +78,15 @@ def _connect(fd: c_int, addr: Pointer[UInt8, _], addrlen: c_uint) -> c_int:
     return external_call["connect", c_int](fd, addr, addrlen)
 
 
-def _send(fd: c_int, buf: Pointer[Byte, _], n: c_size_t, flags: c_int) -> c_ssize_t:
+def _send(
+    fd: c_int, buf: Pointer[Byte, _], n: c_size_t, flags: c_int
+) -> c_ssize_t:
     return external_call["send", c_ssize_t](fd, buf, n, flags)
 
 
-def _recv(fd: c_int, buf: Pointer[Byte, _], n: c_size_t, flags: c_int) -> c_ssize_t:
+def _recv(
+    fd: c_int, buf: Pointer[Byte, _], n: c_size_t, flags: c_int
+) -> c_ssize_t:
     return external_call["recv", c_ssize_t](fd, buf, n, flags)
 
 
@@ -95,7 +118,9 @@ def _poll_readable(fd: c_int, timeout_ms: Int) -> Int:
     return 1 if ((second >> 16) & _POLLIN) == _POLLIN else 0
 
 
-def _inet_pton(family: c_int, src: CStringSlice, dst: Pointer[UInt8, _]) -> c_int:
+def _inet_pton(
+    family: c_int, src: CStringSlice, dst: Pointer[UInt8, _]
+) -> c_int:
     return external_call["inet_pton", c_int](family, src, dst)
 
 
@@ -130,6 +155,7 @@ def _make_sockaddr(var ip: String, port: Int) raises -> List[UInt8]:
 
 
 # ── RESP reply value ──────────────────────────────────────────────────────
+
 
 struct RespValue(Movable):
     """A decoded RESP reply.
@@ -215,6 +241,7 @@ struct SubscriptionMessage(Copyable, Movable):
 
 # ── RESP client ───────────────────────────────────────────────────────────
 
+
 struct RedisClient(Movable):
     """A blocking, connection-oriented Redis client speaking RESP.
 
@@ -251,14 +278,16 @@ struct RedisClient(Movable):
     @staticmethod
     def connect(host: String = "127.0.0.1", port: Int = 6379) raises -> Self:
         """Open a TCP connection to a Redis server."""
+        var addr = _make_sockaddr(host, port)
         var fd = _socket(_AF_INET, _SOCK_STREAM, _IPPROTO_TCP)
         if Int(fd) < 0:
             raise Error("redis: socket() failed")
-        var addr = _make_sockaddr(host, port)
         var rc = _connect(fd, addr.unsafe_ptr(), c_uint(16))
         if Int(rc) != 0:
             _ = _close(fd)
-            raise Error("redis: connect(" + host + ":" + String(port) + ") failed")
+            raise Error(
+                "redis: connect(" + host + ":" + String(port) + ") failed"
+            )
         var c = Self()
         c._fd = fd
         return c^
@@ -272,6 +301,29 @@ struct RedisClient(Movable):
         if Int(self._fd) >= 0:
             _ = _close(self._fd)
             self._fd = c_int(-1)
+
+    def _invalidate(self):
+        """Disable every alias without releasing the descriptor number.
+
+        The owner must still call close(). Shutdown alone does not discard
+        queued bytes, so all public I/O checks poll hangup before reading.
+        """
+        if Int(self._fd) >= 0:
+            _ = external_call["shutdown", c_int](self._fd, c_int(2))
+
+    def validate(self) raises:
+        """Raise when this socket can no longer carry Redis commands."""
+        self._ensure_connected()
+
+    def _ensure_connected(self) raises:
+        var pfd = stack_allocation[2, Int32]()
+        pfd.unsafe_store(0, Int32(self._fd))
+        pfd.unsafe_store(1, Int32(_POLLIN))
+        var rc = _poll(pfd, c_int(1), c_int(0))
+        var events = (Int(pfd.unsafe_load(1)) >> 16) & 0xFFFF
+        if Int(self._fd) < 0 or Int(rc) < 0 or (events & 0x038) != 0:
+            self._invalidate()
+            raise Error("redis: connection unavailable; close and reconnect")
 
     # ── low-level I/O ────────────────────────────────────────────────────
 
@@ -290,18 +342,29 @@ struct RedisClient(Movable):
         var got = 0
         while got < n:
             var r = _recv(
-                self._fd, buf.unsafe_ptr().unsafe_offset(got), c_size_t(n - got), 0
+                self._fd,
+                buf.unsafe_ptr().unsafe_offset(got),
+                c_size_t(n - got),
+                0,
             )
             if Int(r) <= 0:
                 raise Error(
                     "redis: connection lost while reading ("
-                    + String(got) + "/" + String(n) + " bytes)"
+                    + String(got)
+                    + "/"
+                    + String(n)
+                    + " bytes)"
                 )
             got += Int(r)
         return _bytes_to_string(buf)
 
     def _read_line(self) raises -> String:
-        """Read bytes up to (not including) CRLF."""
+        """Read bytes up to (not including) CRLF.
+
+        Bounded by ``_MAX_LINE_BYTES``: a control line carries a tag and a
+        length, and a peer that never sends CRLF would otherwise grow this
+        buffer for as long as it cared to keep writing.
+        """
         var buf = List[Byte]()
         while True:
             var b = self._recv_byte()
@@ -310,10 +373,17 @@ struct RedisClient(Movable):
                 if b2 != _K_LF:
                     raise Error("redis: malformed CRLF terminator")
                 break
+            if len(buf) >= _MAX_LINE_BYTES:
+                raise Error(
+                    "redis: control line exceeds "
+                    + String(_MAX_LINE_BYTES)
+                    + " bytes (no CRLF)"
+                )
             buf.append(b)
         return _bytes_to_string(buf)
 
     def _send_all(self, data: String) raises:
+        self._ensure_connected()
         var total = data.byte_length()
         if total == 0:
             return
@@ -321,9 +391,13 @@ struct RedisClient(Movable):
         var sent = 0
         while sent < total:
             var n = _send(
-                self._fd, ptr.unsafe_offset(sent), c_size_t(total - sent), _MSG_NOSIGNAL
+                self._fd,
+                ptr.unsafe_offset(sent),
+                c_size_t(total - sent),
+                _MSG_NOSIGNAL,
             )
             if Int(n) <= 0:
+                self._invalidate()
                 raise Error("redis: send failed (connection closed?)")
             sent += Int(n)
 
@@ -333,17 +407,43 @@ struct RedisClient(Movable):
         if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:
             neg = True
             start = 1
+        if start == s.byte_length():
+            raise Error("redis: invalid integer in reply: '" + s + "'")
         var v = 0
         var p = s.unsafe_ptr()
+        var last_digit = 8 if neg else 7
         for i in range(start, s.byte_length()):
             var ch = p.unsafe_load(i)
             if ch < Byte(48) or ch > Byte(57):
                 raise Error("redis: invalid integer in reply: '" + s + "'")
-            v = v * 10 + Int(ch) - 48
-        return -v if neg else v
+            var digit = Int(ch) - 48
+            if v < -922337203685477580 or (
+                v == -922337203685477580 and digit > last_digit
+            ):
+                raise Error("redis: integer overflow in reply: '" + s + "'")
+            v = v * 10 - digit
+        return v if neg else -v
 
     def _read_reply(self) raises -> RespValue:
-        var line = self._read_line()
+        self._ensure_connected()
+        var line: String
+        try:
+            line = self._read_line()
+        except e:
+            self._invalidate()
+            raise e
+        if (
+            line.byte_length() > 0
+            and line.unsafe_ptr().unsafe_load() == _K_MINUS
+        ):
+            raise Error("redis server error: " + String(line[byte=1:]))
+        try:
+            return self._decode_reply(line)
+        except e:
+            self._invalidate()
+            raise e
+
+    def _decode_reply(self, line: String) raises -> RespValue:
         if line.byte_length() == 0:
             raise Error("redis: empty reply (connection closed)")
         var tag = line.unsafe_ptr().unsafe_load()
@@ -361,8 +461,18 @@ struct RedisClient(Movable):
 
     def _read_bulk(self, nstr: String) raises -> RespValue:
         var n = self._parse_int(nstr)
-        if n < 0:  # $-1 → nil
+        if n == -1:
             return RespValue(null=True)
+        if n < -1:
+            raise Error("redis: invalid bulk length in reply: '" + nstr + "'")
+        if n > _MAX_BULK_BYTES:
+            raise Error(
+                "redis: bulk length "
+                + String(n)
+                + " exceeds the "
+                + String(_MAX_BULK_BYTES)
+                + "-byte limit"
+            )
         var body = self._read_exact(n)
         var crlf = self._read_exact(2)
         if crlf != "\r\n":
@@ -371,8 +481,18 @@ struct RedisClient(Movable):
 
     def _read_array(self, nstr: String) raises -> RespValue:
         var n = self._parse_int(nstr)
-        if n < 0:  # *-1 → nil array
+        if n == -1:
             return RespValue(null=True)
+        if n < -1:
+            raise Error("redis: invalid array length in reply: '" + nstr + "'")
+        if n > _MAX_ARRAY_ITEMS:
+            raise Error(
+                "redis: array length "
+                + String(n)
+                + " exceeds the "
+                + String(_MAX_ARRAY_ITEMS)
+                + "-element limit"
+            )
         var items = List[String]()
         for _ in range(n):
             var elem = self._read_reply()
@@ -414,9 +534,49 @@ struct RedisClient(Movable):
         var r = self._cmd(args)
         return r.kind == 0 and r.text == "PONG"
 
-    def set(
-        self, key: String, value: String, ttl_sec: Int = -1
-    ) raises -> Bool:
+    def _eval(
+        self,
+        script: String,
+        keys: List[String],
+        arguments: List[String],
+    ) raises -> RespValue:
+        var args = List[String]()
+        args.append("EVAL")
+        args.append(script)
+        args.append(String(len(keys)))
+        for key in keys:
+            args.append(key)
+        for argument in arguments:
+            args.append(argument)
+        return self._cmd(args)
+
+    def eval_int(
+        self,
+        script: String,
+        keys: List[String],
+        arguments: List[String],
+    ) raises -> Int:
+        """Run a Lua script and return its integer result."""
+        var r = self._eval(script, keys, arguments)
+        if r.kind != 1:
+            raise Error("redis: EVAL returned a non-integer reply")
+        return r.integer
+
+    def eval_optional_text(
+        self,
+        script: String,
+        keys: List[String],
+        arguments: List[String],
+    ) raises -> Optional[String]:
+        """Run a Lua script and return its bulk-string result, if present."""
+        var r = self._eval(script, keys, arguments)
+        if r.is_null:
+            return None
+        if r.kind != 0:
+            raise Error("redis: EVAL returned a non-string reply")
+        return r.text
+
+    def set(self, key: String, value: String, ttl_sec: Int = -1) raises -> Bool:
         """Set a key; True on ``+OK``.
 
         With ``ttl_sec >= 0`` the key expires after that many seconds
@@ -496,7 +656,9 @@ struct RedisClient(Movable):
             raise Error("redis: LPUSH returned a non-integer reply")
         return r.integer
 
-    def brpop(self, key: String, timeout_sec: Int = 0) raises -> Optional[String]:
+    def brpop(
+        self, key: String, timeout_sec: Int = 0
+    ) raises -> Optional[String]:
         """Blocking right-pop from a list.
 
         Returns the value (the popped list element), or None when the
@@ -640,7 +802,13 @@ struct RedisClient(Movable):
         in :meth:`_cmd`.  Subscription acknowledgements stay invisible to
         callers (they are not events anybody published).
         """
-        if _poll_readable(self._fd, timeout_ms) != 1:
+        self._ensure_connected()
+        var ready = _poll_readable(self._fd, timeout_ms)
+        self._ensure_connected()
+        if ready < 0:
+            self._invalidate()
+            raise Error("redis: connection poll failed")
+        if ready == 0:
             return None
         var r = self._read_reply()
         if r.kind != 2:
@@ -651,9 +819,13 @@ struct RedisClient(Movable):
         if kind == "message" and len(r.items) >= 3:
             return SubscriptionMessage("message", r.items[1], r.items[2])
         if kind == "subscribe" and len(r.items) >= 3:
-            return SubscriptionMessage("subscribe", r.items[1], "", Int(r.items[2]))
+            return SubscriptionMessage(
+                "subscribe", r.items[1], "", Int(r.items[2])
+            )
         if kind == "unsubscribe" and len(r.items) >= 3:
-            return SubscriptionMessage("unsubscribe", r.items[1], "", Int(r.items[2]))
+            return SubscriptionMessage(
+                "unsubscribe", r.items[1], "", Int(r.items[2])
+            )
         raise Error("redis: unhandled pub/sub push '" + kind + "'")
 
     def subscriber_count(self, channel: String) raises -> Int:
