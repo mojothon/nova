@@ -5,8 +5,10 @@
 #
 # Rows cross the boundary as ``Row`` / ``DbValue`` (see rowvalue.mojo)
 # instead of Python objects: each driver decides a cell's kind where it
-# already knows it, so a fetch needs no Python at all on the SQLite and
-# PostgreSQL paths, and a caller never re-parses text to read a number.
+# already knows it, so a fetch needs no Python at all on the SQLite path,
+# and a caller never re-parses text to read a number. The two backends
+# that still reach Python — PostgreSQL and MySQL — do that conversion
+# once, inside the driver, rather than leaving it to every caller.
 
 from std.collections import List
 
@@ -21,10 +23,14 @@ trait DatabaseDriver:
         - ``SQLiteDriver`` (delegates to the FFI driver; kept as a
           public name — the pool, the AsyncEngine sqlite backend and
           the Agent persistence layer open their own connections)
-        - ``PostgresDriver`` (pure Mojo over libpq — see ``nova.orm.pg``)
-        - ``MySQLDriver`` (Python mysql.connector — the only backend
-          still on the Python side, there being no pure-Mojo MySQL
-          client; it converts to ``Row`` at the boundary like the rest)
+        - ``PostgresDriver`` (Python psycopg2 — converts to ``Row`` at
+          the boundary. The pure-Mojo libpq client in ``nova.orm.pg`` is
+          a separate connection/results layer and does not implement
+          this trait)
+        - ``MySQLDriver`` (Python mysql.connector — converts to ``Row``
+          at the boundary. With ``PostgresDriver`` these are the two
+          backends still on the Python side, there being no pure-Mojo
+          MySQL client)
     """
 
     # ── Connection lifecycle ──────────────────────────────────────

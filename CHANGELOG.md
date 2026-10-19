@@ -140,6 +140,18 @@
 
 ### Fixed
 
+- **`driver.mojo` 把一条没做的规划写成了现状**（`DatabaseDriver` trait 的三处描述）。
+  它声称 `PostgresDriver` 是「pure Mojo over libpq — see `nova.orm.pg`」。实际
+  `PostgresDriver` 是 **psycopg2**（`postgres.mojo:42` 明写，`engine.mojo:42` 也这么写），
+  而 `nova.orm.pg` 虽然确实是 pure libpq，却**根本没有实现 `DatabaseDriver`** —— 它是独立的
+  连接/结果层（`Connection` / `Params` / `Result`）。一句话里错了两件事，且指向的模块
+  与被描述的对象不是同一个。同文件另两处连带错误：顶部说「SQLite 和 PostgreSQL 路径取数据
+  完全不需要 Python」（PostgreSQL 要过 psycopg2）；实现清单说 MySQL 是「唯一还在 Python 侧的
+  后端」（PostgreSQL 同样是）。
+  按 `docs/plans/v2-release-scope.md` 的既定判断，**保留 Python 驱动是决定而非疏漏** ——
+  错的只是文档把未做的 libpq 迁移描述成了已完成。已改为如实描述：哪个后端还在 Python 侧、
+  `nova.orm.pg` 是什么、转换发生在哪里。
+
 - **七个测试套件此前从未在 CI 里跑过**（`tests/run_tests.sh` 新增 119–125 段）。审计热路径时
   用 `--only` 过滤发现 `test_agent_toolkit.mojo` 返回 `FILTER total=117 kept=0` —— 那不是
   「没有匹配的用例」，是「这个文件从来没被登记」。顺着查下去共七个：
