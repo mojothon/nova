@@ -21,9 +21,23 @@ def open_tls(port, timeout=5.0):
     return ctx.wrap_socket(raw, server_hostname="127.0.0.1")
 
 
+def wait_eof(sock, timeout=10.0):
+    """Block until the peer closes; True on EOF, False on timeout."""
+    sock.settimeout(timeout)
+    try:
+        return sock.recv(1) == b""
+    except socket.timeout:
+        return False
+
+
 def send_and_hang(sock, path):
     """Send a request and never read — a peer that occupies its server."""
     sock.sendall(("GET %s HTTP/1.1\r\nHost: t\r\n\r\n" % path).encode())
+
+
+def open_silent(port, timeout=5.0):
+    """Open TCP but never send ClientHello."""
+    return socket.create_connection(("127.0.0.1", port), timeout=timeout)
 
 
 def request(sock, path):

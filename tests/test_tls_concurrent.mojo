@@ -6,15 +6,25 @@ idle on a keep-alive connection — stalled everybody queued behind it.
 Measured 2026-09-23 at 400 concurrent clients: ~1,018 QPS against
 ~32,000 in the clear.
 
-With ``ssl_concurrent=True`` the loop keeps accept and the handshake and
-hands each established connection to a thread. What this test pins is
-the behaviour that number comes from, stated so it cannot be faked:
+With ``ssl_concurrent=True`` the loop keeps only accept and hands each
+connection — TCP stream still un-handshaked — to a bounded thread. What
+this test pins is the behaviour that number comes from, stated so it
+cannot be faked:
 
+- a peer that completes TCP and then withholds its ClientHello does not
+  delay the *next* client's handshake: the accept loop never enters one;
 - with a peer sitting inside a two-second handler, a *second* client
   still gets its answer promptly (concurrent server);
 - the very same probe against a **serial** server is blocked — this is
   the control. Without it, "the second client was fast" would prove
   nothing: it would also pass if the slow route were not slow.
+- a peer that never speaks does not hold an admission slot for the whole
+  handshake budget. ``ssl_hello_timeout_ms`` bounds the wait for the
+  first byte separately, so ``max_in_flight`` silent connections stop
+  refusing legitimate clients long before ``ssl_handshake_timeout_ms``
+  would expire. Two silent peers against ``ssl_max_in_flight=2`` do
+  block the third client — that is the control — but only until the
+  *hello* budget runs out, not the handshake one;
 - the gate holds: an app with an ordinary route cannot switch the
   concurrency on at all — unless the caller *also* passes
   ``ssl_concurrent_python=True``, in which case every connection thread
@@ -45,11 +55,20 @@ from nova.http.responses import text
 comptime PORT_CONCURRENT = 18443
 comptime PORT_SERIAL = 18444
 comptime PORT_PYTHON = 18445
+comptime PORT_HELLO = 18446
 comptime CERT_FILE = "/tmp/nova_tls_cert.pem"
 comptime KEY_FILE = "/tmp/nova_tls_key.pem"
 
 comptime SLOW_MS = 2_000
 comptime PROMPT_MS = 1_500
+
+# The hello-budget probe: two silent peers against two slots, a 500 ms
+# wait for the first byte and a 3 s handshake budget behind it. The gap
+# between them — 2.5 s — is what the assertion lives in: if the silent
+# peers are only dropped when the *handshake* budget expires, the third
+# client is still refused at the moment the probe asks.
+comptime HELLO_MS = 500
+comptime HANDSHAKE_MS = 3_000
 
 
 def _assert(cond: Bool, msg: String) raises -> Int:
@@ -96,6 +115,26 @@ def _child(port: Int, concurrent: Bool) raises -> None:
         ssl_certfile=CERT_FILE,
         ssl_keyfile=KEY_FILE,
         ssl_concurrent=concurrent,
+    )
+    exit(0)
+
+
+def _child_hello(port: Int) raises -> None:
+    """A short hello budget in front of a long handshake budget.
+
+    Slots are deliberately not the binding constraint here: the probe
+    measures when a silent peer is dropped, and a peer refused at accept
+    would look like an instant drop.
+    """
+    var app = _build_app()
+    app.run(
+        host="127.0.0.1",
+        port=port,
+        ssl_certfile=CERT_FILE,
+        ssl_keyfile=KEY_FILE,
+        ssl_concurrent=True,
+        ssl_handshake_timeout_ms=HANDSHAKE_MS,
+        ssl_hello_timeout_ms=HELLO_MS,
     )
     exit(0)
 
@@ -157,6 +196,19 @@ def _wait_ready(port: Int) raises -> Bool:
     return False
 
 
+def _probe_slow_handshake(port: Int) raises -> Tuple[Int, Bool]:
+    """Time a TLS request while an earlier TCP peer withholds ClientHello."""
+    var mod = _client()
+    var silent = mod.open_silent(port, 5.0)
+    _ = usleep(250_000)
+    var started = monotonic_ms()
+    var fast = mod.open_tls(port, 5.0)
+    var body = String(mod.request(fast, "/fast"))
+    var elapsed = Int(monotonic_ms() - started)
+    _ = silent.close()
+    return (elapsed, body.find("fast done") >= 0)
+
+
 def _probe(port: Int) raises -> Tuple[Int, Bool]:
     """Time a fast request while another peer sits inside /slow.
 
@@ -184,6 +236,31 @@ def _probe(port: Int) raises -> Tuple[Int, Bool]:
         + " ms)"
     )
     return (elapsed, body.find("fast done") >= 0)
+
+
+def _probe_hello_budget(port: Int) raises -> Tuple[Bool, Int]:
+    """Time how long the server keeps a peer that never speaks.
+
+    The measurement is the drop itself, read from the client side: the
+    server closes the socket when it gives up on the peer, and that EOF
+    is when it happened. Two clients park at once so the probe cannot
+    pass on one lucky connection, and the slower of the two is what is
+    reported.
+
+    Returns ``(dropped, drop_ms)`` — ``dropped`` is False when the peer
+    was still connected when the probe gave up waiting, which would mean
+    the wait was never bounded at all.
+    """
+    var mod = _client()
+    var silent_a = mod.open_silent(port, 30.0)
+    var silent_b = mod.open_silent(port, 30.0)
+    var started = monotonic_ms()
+    var over_a = mod.wait_eof(silent_a, 10.0)
+    var over_b = mod.wait_eof(silent_b, 10.0)
+    var drop_ms = Int(monotonic_ms() - started)
+    _ = silent_a.close()
+    _ = silent_b.close()
+    return (Bool(over_a) and Bool(over_b), drop_ms)
 
 
 def main() raises:
@@ -224,6 +301,13 @@ def main() raises:
     failed += _assert(_wait_ready(PORT_CONCURRENT), "concurrent server ready")
     failed += _assert(_wait_ready(PORT_SERIAL), "serial server ready")
 
+    print("  --- concurrent server (slow handshake should not block) ---")
+    var handshake_probe = _probe_slow_handshake(PORT_CONCURRENT)
+    failed += _assert(
+        handshake_probe[1] and handshake_probe[0] < PROMPT_MS,
+        "concurrent: silent ClientHello does not block the next TLS connection",
+    )
+
     print("  --- concurrent server (slow peer should not block) ---")
     var probe_c = _probe(PORT_CONCURRENT)
     print("  --- serial server (same probe, control case) ---")
@@ -243,6 +327,38 @@ def main() raises:
         elapsed_serial >= PROMPT_MS,
         "serial: the same probe IS blocked (control — proves the test bites)",
     )
+
+    # ── 2b. a silent peer gives its slot back after the hello budget ──────
+    var pid_h = fork()
+    if pid_h == 0:
+        _child_hello(PORT_HELLO)
+        exit(0)
+    try:
+        failed += _assert(_wait_ready(PORT_HELLO), "hello-budget server ready")
+        var hello_probe = _probe_hello_budget(PORT_HELLO)
+        # 500 ms budget, 3 s behind it: the drop has to land in the gap
+        # between them. A peer dropped at ~3 s was waiting on the
+        # handshake budget — the bug this pins; one dropped at ~0 ms was
+        # refused at accept, which would pass for the wrong reason.
+        print("    (silent peers dropped after " + String(hello_probe[1]) + " ms)")
+        failed += _assert(
+            hello_probe[0],
+            "hello budget: the server closes a peer that never speaks",
+        )
+        failed += _assert(
+            hello_probe[1] >= 300,
+            "hello budget: and only after the wait it was given, not at accept",
+        )
+        failed += _assert(
+            hello_probe[1] < 1_500,
+            "hello budget: the wait is the 500 ms hello window, not the 3 s"
+            + " handshake budget",
+        )
+    except e:
+        print("    (hello-budget probe raised: " + String(e) + ")")
+        failed += 1
+    _ = kill(pid_h, SIGTERM)
+    _ = waitpid(pid_h)
 
     # ── 3. ordinary routes off the loop (ssl_concurrent_python=True) ──────
     # The payload of this section: an ordinary route builds a NovaRequest

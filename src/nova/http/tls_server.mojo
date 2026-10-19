@@ -27,13 +27,17 @@ Protocol dispatch:
 
 Connection lifecycle: HTTP/1.1 keep-alive with ``Connection: close``
 honoured; HTTP/2 exits on EOF, a peer GOAWAY, or a protocol error.
-The *blocking* TLS handshake (``TlsAcceptor.handshake_fd``, monotonic-
-clock deadline) means Flare's reactor-side ``STATE_TLS_HANDSHAKE``
-state machine is not required here. That deadline is Flare's own and is
-not configurable from Nova, so the loop waits for the peer's first byte
-(``_await_client_hello``) *before* handing the socket to the handshake —
-a connection that never speaks is then dropped on our clock instead of
-Flare's.
+The *blocking* TLS handshake is driven by Nova (``_handshake_until``
+over Flare's ``server_ssl_*`` FFI) rather than by
+``TlsAcceptor.handshake_fd``: the latter restarts its own timeout at
+every call, so a peer that trickles bytes could outlive the budget
+promised at accept time, and per-connection budgets would need a
+*shared* config mutated from every thread. Nova's loop keeps one
+absolute deadline from accept, re-arming the socket to whatever is left
+before each drive; Flare's reactor-side ``STATE_TLS_HANDSHAKE`` state
+machine is still not required. The loop also waits for the peer's first
+byte (``_await_client_hello``) *before* handshaking — a connection that
+never speaks is dropped without ever reaching OpenSSL.
 """
 
 from flare.net import SocketAddr
@@ -41,18 +45,26 @@ from flare.tcp import TcpListener, TcpStream
 from flare.http import Request, Response
 from flare.http.handler import Handler
 from flare.tls import TlsAcceptor, TlsServerConfig, TlsStream
+from flare.tls._server_ffi import (
+    server_ssl_new_accept,
+    server_ssl_do_handshake,
+    server_ssl_free,
+)
+from flare.runtime._libc_time import libc_nanosleep_ms
 from flare.runtime.date_cache import DateCache
 from flare.http._server.parse import _parse_http_request_bytes
 from flare.http._reactor.write_path import serialize_response_into, build_error_response
 from flare.http.cancel import Cancel
 from flare.http2 import Http2Connection, Http2Config
 
+from std.atomic import Atomic, Ordering
 from std.collections import List
 from std.ffi import c_int, c_size_t, c_uint, external_call, OwnedDLHandle
 from std.memory import Pointer, stack_allocation
 from std.memory.alloc import unsafe_alloc
 
 from flare.http.wire import HeaderMap
+from nova.core.clock import monotonic_ms
 
 # ── Tunables ────────────────────────────────────────────────────────────────
 
@@ -125,9 +137,9 @@ def _await_client_hello(fd: Int, timeout_ms: Int) -> Bool:
 
     A TLS client always speaks first (ClientHello), so a socket with
     nothing to read is not a TLS client yet. Waiting here rather than
-    inside ``handshake_fd`` is what makes the handshake window ours:
-    Flare's handshake has its own fixed deadline we cannot configure, and
-    a silent peer used to burn all of it before being dropped.
+    inside a handshake call is what makes the handshake window ours: a
+    silent peer is dropped without ever reaching OpenSSL, and the budget
+    it did not spend stays available to the drive that follows.
 
     Returns False when the peer stayed silent (or the socket errored),
     meaning the caller should drop the connection without handshaking.
@@ -167,21 +179,14 @@ def _await_client_hello(fd: Int, timeout_ms: Int) -> Bool:
 # The serial loop below costs ~32x at 400 concurrent clients (measured
 # 2026-09-23: 1,018 QPS against ~32,000 in the clear) because one
 # connection owns the loop from accept to close — a slow peer blocks
-# everyone behind it. Handing the *request handling* of each accepted
-# connection to a thread fixes that.
+# everyone behind it. Handing the handshake and request handling of each
+# accepted connection to a bounded worker thread fixes that.
 #
-# Two deliberate limits:
-#
-#   1. Accept and the TLS handshake stay on the loop: the handshake is
-#      short and already bounded by a deadline, and keeping it serial
-#      means the shared OpenSSL context is only ever touched by one
-#      thread. What this fixes is the queue behind a slow peer, not the
-#      cost of a handshake.
-#   2. This is opt-in. Python interop from a Mojo pthread crashes
-#      CPython 3.14, and Nova cannot prove from here that a handler never
-#      reaches Python — so the caller promises it by passing
-#      concurrent=True. The same promise covers shared mutable state:
-#      one handler object is shared by every connection thread.
+# This remains opt-in. Python interop from a Mojo pthread crashes
+# CPython 3.14, and Nova cannot prove from here that a handler never
+# reaches Python — so the caller promises it by passing concurrent=True.
+# The same promise covers shared mutable state: one handler object is
+# shared by every connection thread.
 #
 # Two shapes here were measured, not assumed (V2-18):
 #
@@ -201,29 +206,146 @@ def _ptr_from_addr[T: AnyType](addr: Int) -> Pointer[T, MutUntrackedOrigin]:
     return Pointer[T, MutUntrackedOrigin](unsafe_from_address=addr)
 
 
-struct _TlsConnCtx(Movable):
-    """What one connection thread needs: the stream, the handler, the peer.
+def _counter_add(addr: Int, delta: Int64) -> Int64:
+    var p = Pointer[Int64, MutUntrackedOrigin](
+        unsafe_from_address=addr
+    ).unsafe_bitcast[Scalar[DType.int64]]()
+    return Atomic[DType.int64].fetch_add[ordering=Ordering.ACQUIRE_RELEASE](
+        p, delta
+    )
 
-    ``take_gil`` says the connection may reach CPython, so the thread has
-    to own the GIL while it serves — see :func:`_tls_work`.
+
+def _hello_budget(handshake_timeout_ms: Int, hello_timeout_ms: Int) -> Int:
+    """How long a peer gets to send its first byte, from accept.
+
+    A TLS client always speaks first, so a connection that has said
+    nothing is not a TLS client yet — but the wait for that first byte
+    costs a thread *and* an admission slot for as long as it runs. Left
+    to the handshake budget (5 s by default) ``max_in_flight`` silent
+    sockets are enough to refuse every legitimate client for that whole
+    window: two silent peers against ``max_in_flight=2`` did exactly
+    that (measured). The wait gets its own much shorter budget, and the
+    rest of the handshake budget is still there for the ``SSL_accept``
+    drive once the peer has spoken.
+
+    ``0`` from either side means "no separate cap" — the wait then
+    shares the handshake budget, which is how this behaved before.
     """
+    if handshake_timeout_ms <= 0 or hello_timeout_ms <= 0:
+        return handshake_timeout_ms
+    if handshake_timeout_ms < hello_timeout_ms:
+        return handshake_timeout_ms
+    return hello_timeout_ms
 
-    var tls_addr: Int
+
+def _remaining_ms(deadline_ms: Int64, disabled_value: Int) -> Int:
+    """Milliseconds left on an absolute deadline; 0 keeps deadlines disabled."""
+    if disabled_value <= 0:
+        return 0
+    var remaining = deadline_ms - Int64(monotonic_ms())
+    if remaining <= 0:
+        return -1
+    return Int(remaining)
+
+
+def _arm_remaining(fd: Int, deadline_ms: Int64, enabled: Int) raises:
+    var remaining = _remaining_ms(deadline_ms, enabled)
+    if remaining < 0:
+        raise Error("TLS connection deadline expired")
+    _arm_fd_deadlines(fd, remaining)
+
+
+def _write_until(mut tls: TlsStream, data: Span[UInt8, _], deadline_ms: Int64, enabled: Int) raises:
+    var sent = 0
+    while sent < len(data):
+        _arm_remaining(tls.raw_fd(), deadline_ms, enabled)
+        var n = tls.write(Span[UInt8, _](
+            unsafe_ptr=data.unsafe_ptr().unsafe_offset(sent), length=len(data) - sent
+        ))
+        if n <= 0:
+            raise Error("TLS write made no progress")
+        sent += n
+
+
+def _handshake_until(mut acceptor: TlsAcceptor, fd: Int, deadline_ms: Int64, enabled: Int) raises -> Int:
+    """Drive SSL_accept against one absolute deadline without mutating config."""
+    var ssl_addr = server_ssl_new_accept(acceptor._ctx, fd)
+    if ssl_addr == 0:
+        raise Error("flare_ssl_new_accept failed")
+    # The loop records *why* it stopped instead of re-raising from an
+    # ``except``: a bare ``raise`` in this function makes `mojo precompile`
+    # segfault (measured, Mojo 1.0.0 — with and without a binding), and
+    # precompile is what a package build runs.  Recording it also keeps one
+    # cleanup path: the fd flags are restored and the SSL object freed on
+    # every exit, not only on the ones that remember to.
+    var failure = ""
+    while True:
+        var remaining = _remaining_ms(deadline_ms, enabled)
+        if remaining < 0:
+            failure = "TLS handshake timed out"
+            break
+        # Blocking drive, bounded by what is left of the deadline: the
+        # socket timeout fires first, OpenSSL reports WANT_READ, and the
+        # loop top then sees an empty budget. Nothing here spins while a
+        # peer stalls — a stalled handshake costs one thread, not CPU.
+        _arm_fd_deadlines(fd, remaining)
+        var rc: Int
+        try:
+            rc = server_ssl_do_handshake(acceptor._ctx, ssl_addr)
+        except e:
+            failure = "TLS handshake error: " + String(e)
+            break
+        if rc == 0:
+            break
+        if rc < 0:
+            failure = "TLS handshake failed"
+            break
+        # WANT_* after the socket timeout fired: yield, then let the loop
+        # top decide whether any budget is left.
+        _ = libc_nanosleep_ms(1)
+    if failure != "":
+        server_ssl_free(acceptor._ctx, ssl_addr)
+        raise Error(failure)
+    return ssl_addr
+
+
+struct _TlsConnCtx(Movable):
+    """One concurrent connection, including its pre-handshake TCP stream."""
+
+    var stream: Optional[TcpStream]
     var handler_addr: Int
+    var acceptor_addr: Int
     var peer: SocketAddr
     var take_gil: Bool
+    var handshake_timeout_ms: Int
+    var hello_budget_ms: Int
+    var io_timeout_ms: Int
+    var accepted_at_ms: Int64
+    var in_flight_addr: Int
 
     def __init__(
         out self,
-        tls_addr: Int,
+        var stream: TcpStream,
         handler_addr: Int,
+        acceptor_addr: Int,
         peer: SocketAddr,
-        take_gil: Bool = False,
+        take_gil: Bool,
+        handshake_timeout_ms: Int,
+        hello_budget_ms: Int,
+        io_timeout_ms: Int,
+        accepted_at_ms: Int64,
+        in_flight_addr: Int,
     ):
-        self.tls_addr = tls_addr
+        self.stream = Optional(stream^)
         self.handler_addr = handler_addr
+        self.acceptor_addr = acceptor_addr
         self.peer = peer
         self.take_gil = take_gil
+        self.handshake_timeout_ms = handshake_timeout_ms
+        self.hello_budget_ms = hello_budget_ms
+        self.io_timeout_ms = io_timeout_ms
+        self.accepted_at_ms = accepted_at_ms
+        self.in_flight_addr = in_flight_addr
 
 
 def _open_libpython() raises -> OwnedDLHandle:
@@ -288,6 +410,8 @@ def _serve_one[
     mut tls: TlsStream,
     mut date_cache: DateCache,
     peer: SocketAddr,
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
 ) raises:
     """Serve one established connection — protocol dispatch only."""
     var proto = String("")
@@ -297,47 +421,78 @@ def _serve_one[
         pass
     if proto == "h2":
         try:
-            _serve_h2_connection(handler, tls, peer)
+            _serve_h2_connection(handler, tls, peer, io_deadline_ms, io_timeout_ms)
         except:
             pass
     else:
         try:
-            _serve_connection(handler, tls, date_cache, peer)
+            _serve_connection(handler, tls, date_cache, peer, io_deadline_ms, io_timeout_ms)
         except:
             pass
 
 
-def _tls_work[
-    H: Handler
-](handler_addr: Int, tls_addr: Int, peer: SocketAddr, take_gil: Bool) -> None:
-    """Serve one established TLS connection — the per-handler body.
+def _tls_work[H: Handler](ctx_addr: Int) -> None:
+    """Handshake and serve one connection entirely off the accept loop."""
+    var ctx = _ptr_from_addr[_TlsConnCtx](ctx_addr)
+    var stream = ctx[].stream.take()
+    var fd = stream.raw_fd()
+    var handshake_deadline = Int64(ctx[].accepted_at_ms) + Int64(ctx[].handshake_timeout_ms)
+    # The wait for the first byte has its own, shorter budget — see
+    # ``_hello_budget``: a peer that never speaks must not hold this
+    # connection's thread (and its admission slot) for the whole
+    # handshake window.
+    var hello_deadline = Int64(ctx[].accepted_at_ms) + Int64(ctx[].hello_budget_ms)
+    var remaining = _remaining_ms(hello_deadline, ctx[].hello_budget_ms)
+    if remaining < 0:
+        return
+    _arm_fd_deadlines(fd, remaining)
+    if not _await_client_hello(fd, remaining):
+        return
 
-    A raw pthread starts with no Python thread state, so touching CPython
-    from one is a segfault rather than an exception — CPython 3.14's
-    per-thread freelists read through that state. Attaching it is skipped
-    entirely for apps that provably never reach Python: taking the GIL
-    would serialise connections that do not need it.
-    """
-    var tls = _ptr_from_addr[TlsStream](tls_addr)
-    var handler = _ptr_from_addr[H](handler_addr)
-    # A DateCache is written on every response: give this thread its own
-    # rather than sharing the accept loop's — that would be exactly the
-    # shared mutable state the flag above disclaims.
-    var date_cache = DateCache()
-    if not take_gil:
+    var acceptor = _ptr_from_addr[TlsAcceptor](ctx[].acceptor_addr)
+    var ssl_addr: Int
+    try:
+        ssl_addr = _handshake_until(
+            acceptor[], fd, handshake_deadline, ctx[].handshake_timeout_ms
+        )
+    except:
+        return
+
+    remaining = _remaining_ms(handshake_deadline, ctx[].handshake_timeout_ms)
+    if remaining < 0:
+        # TlsStream assumes ownership of ssl_addr, guaranteeing SSL_free.
         try:
-            _serve_one(handler[], tls[], date_cache, peer)
+            var expired = TlsStream(
+                stream^, acceptor[].ctx_addr(), ssl_addr, owns_ctx=False
+            )
         except:
             pass
         return
-    # Attaching needs libpython at run time. If it cannot be loaded, this
-    # thread cannot serve a Python route at all — drop the connection
-    # rather than crash the process from a thread nobody can catch from.
+
+    var tls: TlsStream
+    try:
+        tls = TlsStream(stream^, acceptor[].ctx_addr(), ssl_addr, owns_ctx=False)
+    except:
+        return
+    var io_deadline = Int64(monotonic_ms()) + Int64(ctx[].io_timeout_ms)
+    remaining = _remaining_ms(io_deadline, ctx[].io_timeout_ms)
+    if remaining < 0:
+        return
+    _arm_fd_deadlines(fd, remaining)
+
+    var handler = _ptr_from_addr[H](ctx[].handler_addr)
+    var date_cache = DateCache()
+    if not ctx[].take_gil:
+        try:
+            _serve_one(handler[], tls, date_cache, ctx[].peer, io_deadline, ctx[].io_timeout_ms)
+        except:
+            pass
+        return
     try:
         var lib = _open_libpython()
         var state = _gil_ensure(lib)
         try:
-            _serve_one(handler[], tls[], date_cache, peer)
+            _serve_one(handler[], tls, date_cache, ctx[].peer, io_deadline, ctx[].io_timeout_ms)
         except:
             pass
         _gil_release(lib, state)
@@ -349,20 +504,15 @@ def _tls_work[
 
 
 def _tls_trampoline[
-    work: def(Int, Int, SocketAddr, Bool) thin -> None
+    work: def(Int) thin -> None
 ](arg: _OpaquePtr) -> _OpaquePtr:
-    """Non-generic pthread entry: unpack the context, run *work*, free it."""
-    var ctx = _ptr_from_addr[_TlsConnCtx](Int(arg))
-    var handler_addr = ctx[].handler_addr
-    var tls_addr = ctx[].tls_addr
-    var peer = ctx[].peer
-    var take_gil = ctx[].take_gil
-    work(handler_addr, tls_addr, peer, take_gil)
-    var tls_ptr = _ptr_from_addr[TlsStream](tls_addr)
-    tls_ptr.unsafe_deinit_pointee()
-    tls_ptr.unsafe_free()
-    ctx.unsafe_deinit_pointee()
-    ctx.unsafe_free()
+    """Run the heap context, release its admission slot, then destroy it."""
+    var ctx_ptr = _ptr_from_addr[_TlsConnCtx](Int(arg))
+    var in_flight_addr = ctx_ptr[].in_flight_addr
+    work(Int(arg))
+    _ = _counter_add(in_flight_addr, -1)
+    ctx_ptr.unsafe_deinit_pointee()
+    ctx_ptr.unsafe_free()
     return arg
 
 
@@ -423,8 +573,10 @@ def serve_tls[
     reuse_port: Bool = False,
     handshake_timeout_ms: Int = 5_000,
     io_timeout_ms: Int = 10_000,
+    hello_timeout_ms: Int = 1_000,
     concurrent: Bool = False,
     take_gil: Bool = False,
+    max_in_flight: Int = 128,
 ) raises:
     """Serve ``handler`` over HTTPS on ``host:port``, blocking.
 
@@ -435,16 +587,29 @@ def serve_tls[
         cert_file: PEM certificate chain path (leaf first).
         key_file: PEM private-key path.
         reuse_port: Set ``SO_REUSEPORT`` for multi-process scaling.
-        handshake_timeout_ms: Deadline for the TLS handshake, enforced as
-            ``SO_RCVTIMEO``/``SO_SNDTIMEO`` on the accepted socket. This is
-            the window a client gets to prove it speaks TLS; a peer that
-            connects and stays silent is dropped when it expires. ``0``
-            disables the deadline (the pre-1.x always-blocking behaviour).
-        concurrent: Handle each established connection on its own thread
-            instead of inside the accept loop, so a slow or idle peer can
-            no longer stall the clients queued behind it. Accept and the
-            TLS handshake stay on the loop (short, and already bounded by
-            ``handshake_timeout_ms``). **Two promises come with it:** the
+        handshake_timeout_ms: One overall deadline for everything before
+            the first application byte, measured from accept: waiting for
+            the peer's first byte *and* the ``SSL_accept`` drive share it,
+            and the socket timeout is re-armed to whatever is left before
+            every drive. A peer that connects, stays silent, or trickles
+            its ClientHello is dropped when it expires. ``0`` disables the
+            deadline (the pre-1.x always-blocking behaviour).
+        io_timeout_ms: One overall deadline for the connection once the
+            handshake succeeds — request reads, response writes and the
+            keep-alive wait in between all draw on it, and every blocking
+            read/write is re-armed to what is left rather than getting a
+            fresh window. ``0`` disables it.
+        hello_timeout_ms: How long a peer gets, from accept, to send its
+            first byte — the proof that it is a TLS client at all. It is
+            a slice of ``handshake_timeout_ms``, not an addition to it:
+            whatever is left when the first byte arrives is what the
+            ``SSL_accept`` drive still gets. Waiting is what costs a
+            thread and an admission slot, so this window is the one a
+            silent peer can hold them for; ``0`` removes the separate
+            cap and lets the wait share the handshake budget.
+        concurrent: Handle each accepted connection, including its TLS
+            handshake, on its own thread so a silent peer cannot stall
+            clients queued behind it. **Two promises come with it:** the
             handler must never reach Python (interop from a Mojo pthread
             crashes CPython 3.14), and it must not mutate state shared
             between requests without its own locking — one handler object
@@ -460,15 +625,11 @@ def serve_tls[
             connections that never touch Python. The second promise above
             (no unsynchronised shared state) still has to hold; nothing
             here can check it.
-        io_timeout_ms: Same deadline re-armed once the handshake succeeds,
-            covering request reads, response writes and the keep-alive wait
-            for the next request. ``0`` disables it. The default matches
-            the deadline Flare already applies to its own reads (measured
-            at ~10s on 2026-09-18), so the steady-state path behaves as it
-            did before; lower it to shed slow clients sooner, raise it and
-            one slow client owns the loop for that much longer. Note this
-            value *replaces* Flare's read deadline rather than adding to
-            it — 30s here measurably made slow-client recovery worse.
+        max_in_flight: Maximum concurrent accepted TLS connections,
+            counted from accept until the connection closes and shared by
+            the raw and Python lanes through one atomic counter. Excess
+            connections are closed immediately. Must be positive when
+            ``concurrent`` is enabled; defaults to a finite 128.
 
     Note:
         The loop is serial by construction — one connection at a time — so
@@ -484,10 +645,18 @@ def serve_tls[
     var addr = SocketAddr.parse(addr_str)
     var listener = TcpListener.bind_with_options(addr, reuse_port=reuse_port)
 
+    # One budget for the wait, one for the drive — see ``_hello_budget``.
+    var hello_budget_ms = _hello_budget(handshake_timeout_ms, hello_timeout_ms)
+
     var alpn = List[String]()
     alpn.append("h2")
     alpn.append("http/1.1")
-    var cfg = TlsServerConfig(cert_file=cert_file, key_file=key_file, alpn=alpn^)
+    var cfg = TlsServerConfig(
+        cert_file=cert_file,
+        key_file=key_file,
+        alpn=alpn^,
+        handshake_timeout_ms=handshake_timeout_ms,
+    )
     var acceptor = TlsAcceptor(cfg^)
 
     print("Nova Framework is running! (HTTPS/TLS, HTTP/1.1 + HTTP/2)")
@@ -517,54 +686,80 @@ def serve_tls[
         var py_lib = _open_libpython()
         _ = _gil_drop(py_lib)
     var date_cache = DateCache()
+    var in_flight = unsafe_alloc[Int64](1)
+    in_flight[] = Int64(0)
+    var in_flight_addr = Int(in_flight.unsafe_bitcast[UInt8]())
+    if concurrent and max_in_flight <= 0:
+        raise Error("serve_tls: max_in_flight must be positive in concurrent mode")
     while True:
         var stream: TcpStream
         try:
             stream = listener.accept()
         except:
             continue
+        var accepted_at_ms = monotonic_ms()
         var peer = stream.peer_addr()
         var fd = stream.raw_fd()
-        # Bound the handshake first: this is the window a peer gets to
-        # prove it speaks TLS. Without it a client that completes the TCP
-        # handshake and then stays silent parks the entire loop here.
-        _arm_fd_deadlines(fd, handshake_timeout_ms)
-        # A TLS client speaks first. Make it prove that before committing
-        # to a handshake: a silent peer is dropped here after
-        # handshake_timeout_ms, instead of burning Flare's own longer —
-        # and unconfigurable — deadline inside handshake_fd.
-        if not _await_client_hello(fd, handshake_timeout_ms):
-            continue
-        var ssl_addr: Int
-        try:
-            var hk = acceptor.handshake_fd(fd)
-            ssl_addr = hk[0]
-        except:
-            # Handshake failure (bad client, no TLS, deadline expired):
-            # drop the connection. ``stream`` is closed on drop.
-            continue
-        # Past the handshake, re-arm to the steady-state I/O bound. It is
-        # the same fd TlsStream wraps, so this covers request reads,
-        # response writes and the keep-alive wait in between.
-        _arm_fd_deadlines(fd, io_timeout_ms)
-        var tls = TlsStream(
-            stream^, acceptor.ctx_addr(), ssl_addr, owns_ctx=False
-        )
         if concurrent:
-            # Hand the established stream to a thread. The trampoline
-            # frees both the stream and this box when the work returns.
-            var tls_ptr = unsafe_alloc[TlsStream](1)
-            tls_ptr.unsafe_write(tls^)
+            var previous = _counter_add(in_flight_addr, 1)
+            if previous >= Int64(max_in_flight):
+                _ = _counter_add(in_flight_addr, -1)
+                continue
             var ctx = _TlsConnCtx(
-                Int(tls_ptr.unsafe_bitcast[UInt8]()), handler_addr, peer, take_gil
+                stream^,
+                handler_addr,
+                Int(Pointer[TlsAcceptor, _](to=acceptor)),
+                peer,
+                take_gil,
+                handshake_timeout_ms,
+                hello_budget_ms,
+                io_timeout_ms,
+                Int64(accepted_at_ms),
+                in_flight_addr,
             )
             var ctx_ptr = unsafe_alloc[_TlsConnCtx](1)
             ctx_ptr.unsafe_write(ctx^)
             var arg = Pointer[UInt8, MutUntrackedOrigin](
                 unsafe_from_address=Int(ctx_ptr.unsafe_bitcast[UInt8]())
             )
-            _spawn_detached[_tls_trampoline[_tls_work[H]]](arg)
+            try:
+                _spawn_detached[_tls_trampoline[_tls_work[H]]](arg)
+            except:
+                ctx_ptr.unsafe_deinit_pointee()
+                ctx_ptr.unsafe_free()
+                _ = _counter_add(in_flight_addr, -1)
             continue
+        # Bound the handshake first: this is the window a peer gets to
+        # prove it speaks TLS. Without it a client that completes the TCP
+        # handshake and then stays silent parks the entire loop here.
+        _arm_fd_deadlines(fd, handshake_timeout_ms)
+        # Same overall deadline as the concurrent path: one budget from
+        # accept, first byte and SSL_accept drive sharing it.
+        var serial_handshake_deadline = Int64(accepted_at_ms) + Int64(handshake_timeout_ms)
+        # A TLS client speaks first. Make it prove that before committing
+        # to a handshake: a silent peer is dropped here, with whatever is
+        # left of the budget still unspent. The wait runs on its own
+        # shorter budget (``_hello_budget``) — here it also decides how
+        # long one silent peer can park the whole accept loop.
+        var serial_hello_deadline = Int64(accepted_at_ms) + Int64(hello_budget_ms)
+        var serial_remaining = _remaining_ms(serial_hello_deadline, hello_budget_ms)
+        if serial_remaining < 0:
+            continue
+        if not _await_client_hello(fd, serial_remaining):
+            continue
+        var ssl_addr: Int
+        try:
+            ssl_addr = _handshake_until(acceptor, fd, serial_handshake_deadline, handshake_timeout_ms)
+        except:
+            # Handshake failure (bad client, no TLS, deadline expired):
+            # drop the connection. ``stream`` is closed on drop.
+            continue
+        var tls = TlsStream(
+            stream^, acceptor.ctx_addr(), ssl_addr, owns_ctx=False
+        )
+        # One overall deadline for request reads, response writes and the
+        # keep-alive wait; every blocking operation draws on what is left.
+        var serial_io_deadline = Int64(monotonic_ms()) + Int64(io_timeout_ms)
         # Dispatch by the negotiated ALPN protocol (RFC 7301).
         # ``""`` means no ALPN negotiated → fall back to HTTP/1.1.
         var proto = String("")
@@ -574,13 +769,13 @@ def serve_tls[
             pass
         if proto == "h2":
             try:
-                _serve_h2_connection(handler_ptr[], tls, peer)
+                _serve_h2_connection(handler_ptr[], tls, peer, serial_io_deadline, io_timeout_ms)
             except:
                 # Protocol error / socket failure: close and move on.
                 pass
         else:
             try:
-                _serve_connection(handler_ptr[], tls, date_cache, peer)
+                _serve_connection(handler_ptr[], tls, date_cache, peer, serial_io_deadline, io_timeout_ms)
             except:
                 # Per-connection fatal error: close and move on.
                 pass
@@ -593,6 +788,8 @@ def _serve_connection[
     mut tls: TlsStream,
     mut date_cache: DateCache,
     peer: SocketAddr,
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
 ) raises:
     """Serve keep-alive requests on one TLS connection."""
     var read_buf = List[UInt8]()
@@ -600,7 +797,7 @@ def _serve_connection[
     while True:
         read_buf.clear()
         try:
-            _read_full_request(tls, read_buf)
+            _read_full_request(tls, read_buf, io_deadline_ms, io_timeout_ms)
         except:
             # EOF (client closed) or oversized request.
             return
@@ -614,7 +811,8 @@ def _serve_connection[
             try:
                 var bad = build_error_response(400, "Bad Request")
                 serialize_response_into(write_buf, date_cache, bad, False)
-                _ = tls.write_all(Span[UInt8, _](write_buf))
+                _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
+                _write_until(tls, Span[UInt8, _](write_buf), io_deadline_ms, io_timeout_ms)
             except:
                 pass
             return
@@ -622,7 +820,8 @@ def _serve_connection[
         var resp = _safe_serve(handler, req)
         serialize_response_into(write_buf, date_cache, resp, keep_alive)
         try:
-            _ = tls.write_all(Span[UInt8, _](write_buf))
+            _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
+            _write_until(tls, Span[UInt8, _](write_buf), io_deadline_ms, io_timeout_ms)
         except:
             return
         if not keep_alive:
@@ -646,6 +845,8 @@ def _serve_h2_connection[
     handler: H,
     mut tls: TlsStream,
     peer: SocketAddr,
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
 ) raises:
     """Serve one HTTP/2 connection over the accepted TLS stream.
 
@@ -667,11 +868,12 @@ def _serve_h2_connection[
     var tmp = List[UInt8](capacity=_READ_CHUNK)
     tmp.resize(_READ_CHUNK, UInt8(0))
     while True:
+        _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
         var n = tls.read(tmp.unsafe_ptr(), _READ_CHUNK)
         if n <= 0:
             return  # EOF: peer closed the connection
         h2.feed(Span[UInt8, _](unsafe_ptr=tmp.unsafe_ptr(), length=n))
-        _flush_h2(tls, h2)
+        _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
         var ids = h2.take_completed_streams()
         for i in range(len(ids)):
             var sid = ids[i]
@@ -681,10 +883,10 @@ def _serve_h2_connection[
             if resp.body_stream:
                 # Streaming body (SSE / NDJSON / background producer):
                 # serve incrementally — begin → per-chunk DATA → end.
-                _serve_h2_stream_response(h2, tls, sid, resp^, tmp)
+                _serve_h2_stream_response(h2, tls, sid, resp^, tmp, io_deadline_ms, io_timeout_ms)
             else:
                 h2.emit_response(sid, resp^)
-        _flush_h2(tls, h2)
+        _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
         if h2.goaway_received_flag():
             return  # peer asked us to stop; outbound already flushed
 
@@ -695,6 +897,8 @@ def _serve_h2_stream_response(
     sid: Int,
     var resp: Response,
     mut tmp: List[UInt8],
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
 ) raises:
     """Serve one HTTP/2 stream with a streaming (chunked) body.
 
@@ -722,7 +926,7 @@ def _serve_h2_stream_response(
     var cancel = Cancel.never()
 
     h2.begin_stream_response(sid, resp^)
-    _flush_h2(tls, h2)
+    _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
 
     while True:
         var maybe = src.next(cancel)
@@ -740,11 +944,11 @@ def _serve_h2_stream_response(
                     unsafe_ptr=chunk.unsafe_ptr().unsafe_offset(sent), length=total - sent
                 ),
             )
-            _flush_h2(tls, h2)
+            _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
             if n <= 0:
                 # Send window exhausted — read inbound frames
                 # (WINDOW_UPDATE / GOAWAY) before sending more.
-                if not _h2_pump(h2, tls, tmp):
+                if not _h2_pump(h2, tls, tmp, io_deadline_ms, io_timeout_ms):
                     return  # peer closed the connection
                 if h2.goaway_received_flag():
                     return  # peer asked us to stop
@@ -752,39 +956,44 @@ def _serve_h2_stream_response(
             sent += n
 
     h2.end_stream_response(sid, trailers_k, trailers_v)
-    _flush_h2(tls, h2)
+    _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
 
 
 def _h2_pump(
     mut h2: Http2Connection,
     mut tls: TlsStream,
     mut tmp: List[UInt8],
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
 ) raises -> Bool:
     """Read one chunk of TLS input into the h2 driver; False on EOF."""
+    _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
     var n = tls.read(tmp.unsafe_ptr(), len(tmp))
     if n <= 0:
         return False
     h2.feed(Span[UInt8, _](unsafe_ptr=tmp.unsafe_ptr(), length=n))
-    _flush_h2(tls, h2)
+    _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
     return True
 
 
-def _flush_h2(mut tls: TlsStream, mut h2: Http2Connection) raises:
+def _flush_h2(mut tls: TlsStream, mut h2: Http2Connection, io_deadline_ms: Int64 = 0, io_timeout_ms: Int = 0) raises:
     """Write every queued outbound byte of the H2 driver to the wire."""
     var out = h2.drain()
     if len(out) > 0:
-        _ = tls.write_all(Span[UInt8, _](out))
+        _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
+        _write_until(tls, Span[UInt8, _](out), io_deadline_ms, io_timeout_ms)
 
 
 # ── Request accumulation ────────────────────────────────────────────────────
 
 
-def _read_full_request(mut tls: TlsStream, mut buf: List[UInt8]) raises:
+def _read_full_request(mut tls: TlsStream, mut buf: List[UInt8], io_deadline_ms: Int64 = 0, io_timeout_ms: Int = 0) raises:
     """Read until one complete HTTP/1.1 request (headers + body) is
     buffered. Raises on EOF before a full request or on size caps."""
     var tmp = List[UInt8](capacity=_READ_CHUNK)
     tmp.resize(_READ_CHUNK, UInt8(0))
     while True:
+        _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
         var n = tls.read(tmp.unsafe_ptr(), _READ_CHUNK)
         if n <= 0:
             raise Error("TLS read: connection closed")

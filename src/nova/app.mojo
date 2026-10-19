@@ -882,8 +882,10 @@ struct Nova(Movable):
         graceful_shutdown_ms: Int = 0,
         ssl_handshake_timeout_ms: Int = 5_000,
         ssl_io_timeout_ms: Int = 10_000,
+        ssl_hello_timeout_ms: Int = 1_000,
         ssl_concurrent: Bool = False,
         ssl_concurrent_python: Bool = False,
+        ssl_max_in_flight: Int = 128,
     ) raises:
         """Start the HTTP server and block until shutdown.
 
@@ -891,11 +893,16 @@ struct Nova(Movable):
         HTTPS instead of plain HTTP. Both must be provided together.
         The HTTPS loop serves one connection at a time, so two deadlines
         keep a single slow client from stalling everyone else:
-        ``ssl_handshake_timeout_ms`` bounds how long a peer that has
-        completed the TCP handshake may stay silent before it is dropped
-        (it never reaches the TLS handshake), and ``ssl_io_timeout_ms``
+        ``ssl_handshake_timeout_ms`` bounds everything before the first
+        application byte, measured from accept, and ``ssl_io_timeout_ms``
         bounds request reads, response writes and the keep-alive wait.
-        Pass ``0`` for either to disable it.
+        Pass ``0`` for either to disable it. Within the handshake budget
+        ``ssl_hello_timeout_ms`` bounds just the wait for the peer's
+        first byte — a slice of it, not an addition: a peer that never
+        speaks is dropped after that wait instead of after the whole
+        handshake window, which is how long it would otherwise hold a
+        connection thread and an admission slot. ``0`` removes the
+        separate cap.
 
         ``ssl_concurrent=True`` hands each established TLS connection to
         its own thread instead of serving it inside the accept loop. It
@@ -999,8 +1006,10 @@ struct Nova(Movable):
                 bind_reuse_port,
                 ssl_handshake_timeout_ms,
                 ssl_io_timeout_ms,
+                ssl_hello_timeout_ms,
                 ssl_concurrent,
                 ssl_concurrent_python,
+                ssl_max_in_flight,
             )
         elif graceful_shutdown_ms > 0:
             # Serve on the main thread (the proven synchronous path);
@@ -1111,8 +1120,10 @@ def _serve_tls(
     reuse_port: Bool = False,
     handshake_timeout_ms: Int = 5_000,
     io_timeout_ms: Int = 10_000,
+    hello_timeout_ms: Int = 1_000,
     concurrent: Bool = False,
     concurrent_python: Bool = False,
+    max_in_flight: Int = 128,
 ) raises:
     """Free-function bridge: HTTPS serve loop via :func:`serve_tls`."""
     # An all-raw app needs no GIL at all, so it keeps the original path.
@@ -1143,8 +1154,10 @@ def _serve_tls(
         reuse_port,
         handshake_timeout_ms,
         io_timeout_ms,
+        hello_timeout_ms,
         concurrent,
         take_gil,
+        max_in_flight,
     )
 
 
