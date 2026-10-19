@@ -105,7 +105,9 @@ def main() raises:
 
     var row = engine.find_by_id[User](new_id)
     print("[OK] Found by id:", row[1].as_text())
-    check(row[1].as_text() == "Frank", "Expected 'Frank', got " + row[1].as_text())
+    check(
+        row[1].as_text() == "Frank", "Expected 'Frank', got " + row[1].as_text()
+    )
 
     # ── 3. select_col() — partial columns ─────────────────────────
     var q = Query[User]()
@@ -116,7 +118,10 @@ def main() raises:
     var n_rows = len(rows)
     print("[OK] select_col(id,name):", n_rows, "row(s)")
     # Verify only 2 columns returned per row
-    check(len(rows[0]) == 2, "select() should return 2 columns, got " + String(len(rows[0])))
+    check(
+        len(rows[0]) == 2,
+        "select() should return 2 columns, got " + String(len(rows[0])),
+    )
 
     # ── 4. filter_eq + filter_gt chain ───────────────────────────
     q = Query[User]()
@@ -131,7 +136,10 @@ def main() raises:
     q.filter_between("id", 2, 4)
     var between_rows = q.all_with(engine)
     print("[OK] filter_between(2,4):", len(between_rows), "row(s)")
-    check(len(between_rows) == 3, "Expected 3 rows, got " + String(len(between_rows)))
+    check(
+        len(between_rows) == 3,
+        "Expected 3 rows, got " + String(len(between_rows)),
+    )
 
     # ── 6. OR conditions — filter_eq + or_filter_eq ──────────────
     q = Query[User]()
@@ -139,7 +147,10 @@ def main() raises:
     q.or_filter_eq("role", "viewer")
     var admin_or_viewer = q.all_with(engine)
     print("[OK] OR (admin, viewer):", len(admin_or_viewer), "row(s)")
-    check(len(admin_or_viewer) == 4, "Expected 4 rows, got " + String(len(admin_or_viewer)))  # 2 admins (Alice,Diana) + 2 viewers (Charlie,Frank)
+    check(
+        len(admin_or_viewer) == 4,
+        "Expected 4 rows, got " + String(len(admin_or_viewer)),
+    )  # 2 admins (Alice,Diana) + 2 viewers (Charlie,Frank)
 
     # ── 7. OR with three conditions ───────────────────────────────
     q = Query[User]()
@@ -214,10 +225,12 @@ def main() raises:
     # ── 15. update() via Query — bulk update ─────────────────────
     q = Query[User]()
     q.filter_eq("role", "viewer")
-    var py_data = Python.evaluate("lambda: {'role': 'upgraded_viewer'}" )()
+    var py_data = Python.evaluate("lambda: {'role': 'upgraded_viewer'}")()
     var affected = q.update_with(engine, py_data)
     print("[OK] update view→upgraded:", affected, "row(s)")
-    check(affected == 2, "Expected 2 affected, got " + String(affected))  # Frank + Charlie are viewers
+    check(
+        affected == 2, "Expected 2 affected, got " + String(affected)
+    )  # Frank + Charlie are viewers
 
     # Verify the update
     q = Query[User]()
@@ -248,6 +261,25 @@ def main() raises:
     var bound_rows = q_b.all()
     print("[OK] Session.query().all():", len(bound_rows), "row(s)")
 
+    var session_rows = session.find_all[User]()
+    check(len(session_rows) == 4, "Session.find_all returns native rows")
+    var session_row = session.find_by_id[User](1)
+    check(
+        session_row[1].as_text() == "Alice",
+        "Session.find_by_id returns native row",
+    )
+    var missing_row = session.find_by_id[User](999)
+    check(len(missing_row) == 0, "Session.find_by_id missing row is empty")
+    var session_admins = session.query_all[User]("role", PythonObject("admin"))
+    check(
+        len(session_admins) == 2,
+        "Session.query_all returns matching native rows",
+    )
+    var session_missing = session.query_all[User](
+        "role", PythonObject("missing")
+    )
+    check(len(session_missing) == 0, "Session.query_all missing rows are empty")
+
     # Session‑bound exists
     var q_ex = session.query[User]()
     q_ex.filter_eq("name", "Alice")
@@ -268,7 +300,10 @@ def main() raises:
 
     var py_row = py_engine.find_by_id[User](py_id)
     print("[OK] Python-driver find_by_id:", py_row[1].as_text())
-    check(py_row[1].as_text() == "Grace", "Expected 'Grace' from the python driver engine")
+    check(
+        py_row[1].as_text() == "Grace",
+        "Expected 'Grace' from the python driver engine",
+    )
 
     var py_total = py_engine.count[User]()
     check(py_total == 1, "Expected 1 row from the python driver engine")
@@ -279,6 +314,57 @@ def main() raises:
     var py_rows = py_q.all()
     print("[OK] Python-driver session query:", len(py_rows), "row(s)")
     check(len(py_rows) == 1, "Expected 1 admin via the python driver session")
+
+    var batch_engine = Engine.connect("sqlite:///:memory:")
+    batch_engine.create_table[User]()
+    var sink = Python.dict()
+    sink["logs"] = Python.list()
+    batch_engine.enable_profiling(sink)
+    var namespace = Python.import_module("types").SimpleNamespace
+    var batch = Python.list()
+    var first_values = Python.list()
+    _ = first_values.append("Batch A")
+    _ = first_values.append("a@batch.test")
+    _ = first_values.append("user")
+    var second_values = Python.list()
+    _ = second_values.append("Batch B")
+    _ = second_values.append("b@batch.test")
+    _ = second_values.append("user")
+    var builtins = Python.import_module("builtins")
+    _ = batch.append(namespace(values=builtins.getattr(first_values, "copy")))
+    _ = batch.append(namespace(values=builtins.getattr(second_values, "copy")))
+    check(
+        batch_engine.batch_save[User](batch) == 2,
+        "batch_save inserts both rows",
+    )
+    check(len(batch) == 2, "batch_save preserves input models")
+    check(len(sink["logs"]) == 1, "batch_save records one profiler entry")
+    var entry = sink["logs"][PythonObject(0)]
+    check(
+        String(entry["params"][PythonObject(0)]) == "Batch A",
+        "batch profiler samples first row",
+    )
+    check(
+        Int(py=entry["row_count"]) == 2, "batch profiler records affected rows"
+    )
+    var empty_batch = Python.list()
+    check(
+        batch_engine.batch_save[User](empty_batch) == 0,
+        "empty batch inserts no rows",
+    )
+    check(len(sink["logs"]) == 2, "empty batch records one profiler entry")
+    var empty_entry = sink["logs"][PythonObject(1)]
+    check(
+        Int(py=empty_entry["row_count"]) == 0,
+        "empty batch records zero affected rows",
+    )
+    check(
+        len(empty_entry["params"]) == 0, "empty batch records empty parameters"
+    )
+    var batch_rows = batch_engine.find_all[User]()
+    check(len(batch_rows) == 2, "batch rows persisted")
+    check(batch_rows[1][1].as_text() == "Batch B", "second batch row persisted")
+    batch_engine.close()
 
     py_engine.close()
 

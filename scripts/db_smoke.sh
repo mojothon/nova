@@ -24,6 +24,9 @@
 # this from the repo root, which is a pixi project).
 set -u
 
+# CI opts into strict mode; local runs keep graceful SKIP behavior by default.
+STRICT="${NOVA_DB_STRICT:-0}"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/deploy/docker-compose.db.yml"
 DRIVER_LOG=/tmp/nova_db_smoke_driver.log
@@ -33,7 +36,19 @@ ASYNC_MYSQL_LOG=/tmp/nova_db_smoke_async_mysql.log
 PG_URL="${NOVA_TEST_PG_URL:-postgresql://nova:nova@127.0.0.1:15432/nova_db}"
 MYSQL_URL="${NOVA_TEST_MYSQL_URL:-mysql://nova:nova@127.0.0.1:13306/nova_db}"
 
-skip() { echo "SKIP: $1"; exit 0; }
+case "$STRICT" in
+    0|1) ;;
+    *) echo "FAIL: NOVA_DB_STRICT must be 0 or 1"; exit 2 ;;
+esac
+
+skip() {
+    if [ "$STRICT" -eq 1 ]; then
+        echo "FAIL: $1 (NOVA_DB_STRICT=1)"
+        exit 1
+    fi
+    echo "SKIP: $1"
+    exit 0
+}
 
 cd "$ROOT" || exit 2
 
@@ -70,6 +85,7 @@ if ! docker compose -f "$COMPOSE" up -d --wait >/dev/null 2>&1; then
 fi
 
 fail=0
+skipped=0
 
 # 1) Full async-PG ORM suite (nova's real PG ORM path).
 # The suite itself prints "SKIP:" and exits 0 when asyncpg/PG are missing;
@@ -81,6 +97,8 @@ if ! NOVA_TEST_PG_URL="$PG_URL" pixi run mojo run -I src "$ROOT/tests/test_async
     cat "$ASYNC_LOG"
     fail=1
 elif grep -q "SKIP:" "$ASYNC_LOG"; then
+    skipped=1
+    [ "$STRICT" -eq 0 ] || fail=1
     echo "SKIP: async PG ORM suite (asyncpg or PostgreSQL unavailable)"
     cat "$ASYNC_LOG"
 else
@@ -94,6 +112,9 @@ if ! NOVA_TEST_PG_URL="$PG_URL" NOVA_TEST_MYSQL_URL="$MYSQL_URL" \
     echo "FAIL: driver smoke failed"
     cat "$DRIVER_LOG"
     fail=1
+elif grep -q "SKIP:" "$DRIVER_LOG"; then
+    skipped=1
+    [ "$STRICT" -eq 0 ] || fail=1
 fi
 tail -5 "$DRIVER_LOG"
 
@@ -105,6 +126,8 @@ if ! NOVA_TEST_MYSQL_URL="$MYSQL_URL" \
     cat "$ASYNC_MYSQL_LOG"
     fail=1
 elif grep -q "SKIP:" "$ASYNC_MYSQL_LOG"; then
+    skipped=1
+    [ "$STRICT" -eq 0 ] || fail=1
     echo "SKIP: async MySQL ORM suite (mysql.connector or MySQL unavailable)"
     cat "$ASYNC_MYSQL_LOG"
 else
@@ -112,7 +135,9 @@ else
 fi
 
 echo ""
-if [ "$fail" -eq 0 ]; then
+if [ "$fail" -eq 0 ] && [ "$skipped" -eq 1 ]; then
+    skip "dockerized PG/MySQL smoke contains skipped suites"
+elif [ "$fail" -eq 0 ]; then
     echo "PASS: dockerized PG/MySQL smoke (async PG+MySQL ORM + sync drivers)"
 else
     echo "FAIL: see $ASYNC_LOG / $ASYNC_MYSQL_LOG / $DRIVER_LOG"

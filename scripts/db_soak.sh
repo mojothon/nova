@@ -29,6 +29,9 @@
 # images or the Python driver are unavailable.
 set -u
 
+# CI opts into strict mode; local runs keep graceful SKIP behavior by default.
+STRICT="${NOVA_DB_STRICT:-0}"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/deploy/docker-compose.db.yml"
 SAMPLER=/tmp/nova_soak_sampler.py
@@ -45,7 +48,19 @@ MAX="${NOVA_SOAK_MAX:-4}"
 HOLD="${NOVA_SOAK_HOLD_S:-3}"
 PG_URL="${NOVA_TEST_PG_URL:-postgresql://nova:nova@127.0.0.1:15432/nova_db}"
 
-skip() { echo "SKIP: $1"; exit 0; }
+case "$STRICT" in
+    0|1) ;;
+    *) echo "FAIL: NOVA_DB_STRICT must be 0 or 1"; exit 2 ;;
+esac
+
+skip() {
+    if [ "$STRICT" -eq 1 ]; then
+        echo "FAIL: $1 (NOVA_DB_STRICT=1)"
+        exit 1
+    fi
+    echo "SKIP: $1"
+    exit 0
+}
 
 cd "$ROOT" || exit 2
 
@@ -118,18 +133,26 @@ for i in $(seq 0 $((WORKERS - 1))); do
 done
 
 fail=0
+skipped=0
 for i in "${!pids[@]}"; do
     if ! wait "${pids[$i]}"; then
         echo "FAIL: worker w$i exited non-zero"
         cat "/tmp/nova_soak_w$i.log"
         fail=1
+    elif grep -q "SKIP:" "/tmp/nova_soak_w$i.log"; then
+        skipped=1
+        [ "$STRICT" -eq 0 ] || fail=1
+        cat "/tmp/nova_soak_w$i.log"
     else
         tail -1 "/tmp/nova_soak_w$i.log"
     fi
 done
 
 touch "$STOP_FILE"
-wait "$SAMPLER_PID" 2>/dev/null || true
+if ! wait "$SAMPLER_PID"; then
+    echo "FAIL: sampler exited non-zero"
+    fail=1
+fi
 
 if [ ! -s "$PEAK_FILE" ]; then
     echo "FAIL: sampler produced no peak reading"
@@ -156,7 +179,10 @@ else
 fi
 
 echo ""
-if [ "$fail" -eq 0 ]; then
+if [ "$skipped" -eq 1 ]; then
+    [ "$fail" -eq 0 ] || exit "$fail"
+    skip "soak contains skipped workers"
+elif [ "$fail" -eq 0 ]; then
     echo "PASS: soak (long run + $WORKERS concurrent workers, connections bounded and reused)"
 else
     echo "FAIL: see /tmp/nova_soak_w*.log"

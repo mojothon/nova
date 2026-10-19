@@ -259,11 +259,68 @@ def _params(name: String, email: String) raises -> PythonObject:
     return p
 
 
+def test_killed_connection_recovery(url: String) raises:
+    """Kill the sole worker connection and recover on the next operation."""
+    var victim = AsyncEngine.connect(url, min_size=1, max_size=1, timeout=15.0)
+    var killer = AsyncEngine.connect(url, min_size=1, max_size=1, timeout=15.0)
+    try:
+        _ = victim.async_exec("DROP TABLE IF EXISTS amu_recovery")
+        _ = victim.async_exec("CREATE TABLE amu_recovery (id INT PRIMARY KEY)")
+        for mode in range(2):
+            var old_id = Int(py=Python.int(
+                victim.async_fetch_val("SELECT CONNECTION_ID()")
+            ))
+            _ = killer.async_exec("KILL CONNECTION " + String(old_id))
+            var params = Python.list()
+            _ = params.append(PythonObject(mode + 1))
+            var raised = False
+            try:
+                if mode == 0:
+                    _ = victim.async_exec(
+                        "INSERT INTO amu_recovery (id) VALUES (?)", params
+                    )
+                else:
+                    var statements = Python.list()
+                    var statement = Python.list()
+                    _ = statement.append("INSERT INTO amu_recovery (id) VALUES (?)")
+                    _ = statement.append(params)
+                    _ = statements.append(statement)
+                    _ = victim.async_transaction(statements)
+            except:
+                raised = True
+            assert_true(raised, "killed connection must raise without replay")
+            var new_id = Int(py=Python.int(
+                victim.async_fetch_val("SELECT CONNECTION_ID()")
+            ))
+            assert_true(new_id != old_id, "next operation must reconnect")
+            assert_true(
+                Int(py=Python.int(victim.async_fetch_val(
+                    "SELECT COUNT(*) FROM amu_recovery"
+                ))) == mode,
+                "failed write or transaction must not be replayed",
+            )
+            _ = victim.async_exec(
+                "INSERT INTO amu_recovery (id) VALUES (?)", params
+            )
+            assert_true(
+                Int(py=Python.int(victim.async_fetch_val(
+                    "SELECT COUNT(*) FROM amu_recovery"
+                ))) == mode + 1,
+                "recovered connection accepts a new write",
+            )
+        _ = victim.async_exec("DROP TABLE amu_recovery")
+    except:
+        victim.close()
+        killer.close()
+        raise
+    victim.close()
+    killer.close()
+
+
 # ── main ────────────────────────────────────────────────────────────
 
 def main() raises:
     print("=== Nova AsyncEngine Tests (mysql thread-pool backend) ===")
-
     var url = _probe_url()
     if not url:
         print("SKIP: NOVA_TEST_MYSQL_URL not set (docker MySQL smoke only)")
@@ -279,6 +336,7 @@ def main() raises:
         return
 
     var tests = List[String]()
+    tests.append("test_killed_connection_recovery")
     tests.append("test_crud_roundtrip")
     tests.append("test_raw_sql_rowcount")
     tests.append("test_transaction")
@@ -290,7 +348,9 @@ def main() raises:
     for i in range(total):
         var name = tests[i]
         try:
-            if name == "test_crud_roundtrip":
+            if name == "test_killed_connection_recovery":
+                test_killed_connection_recovery(url.value())
+            elif name == "test_crud_roundtrip":
                 test_crud_roundtrip(eng)
             elif name == "test_raw_sql_rowcount":
                 test_raw_sql_rowcount(eng)
@@ -305,10 +365,7 @@ def main() raises:
         except e:
             print("FAIL: " + name + " — " + String(e))
 
-    try:
-        eng.close()
-    except:
-        pass
+    eng.close()
 
     print("")
     print(String(passed) + "/" + String(total) + " tests passed")

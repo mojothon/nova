@@ -9,6 +9,7 @@
 
 from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.async_engine import _py_helpers
 
 from nova.orm import (
     AsyncEngine,
@@ -104,6 +105,25 @@ def _py_is_none(obj: PythonObject) raises -> Bool:
     )) == 1
 
 
+def _py_call(ns: PythonObject, name: String) raises -> PythonObject:
+    """Look up a worker helper by name from the injected namespace."""
+    return Python.evaluate("lambda n, k: n[k]")(ns, PythonObject(name))
+
+
+def _remove_db(path: String) raises:
+    """Delete a SQLite database *and* its WAL/SHM sidecars.
+
+    WAL mode leaves ``<db>-wal`` and ``<db>-shm`` behind; removing only
+    the main file leaves a dangling WAL, and the next open of that path
+    fails with "database is locked".
+    """
+    var os = Python.import_module("os")
+    _ = Python.evaluate(
+        "lambda os_mod, p: [os_mod.remove(s) for s in (p, p + '-wal', p + '-shm')"
+        " if os_mod.path.exists(s)]"
+    )(os, PythonObject(path))
+
+
 # ── Connectivity ─────────────────────────────────────────────────────
 
 def _db_path() raises -> String:
@@ -128,6 +148,111 @@ def _fresh_engine() raises -> AsyncEngine:
 
 
 # ── Tests ────────────────────────────────────────────────────────────
+
+def test_pool_warms_min_size_connections() raises:
+    """``min_size`` connections must exist once ``connect`` returns.
+
+    SQLite and MySQL share this pool: one connection per executor worker
+    thread, opened lazily into that thread.  Warming them one at a time
+    lets ``ThreadPoolExecutor`` hand every warm-up task to the same idle
+    thread, so a pool asked for ``min_size=3`` came back holding a
+    single connection on a single thread — the pool then paid a fresh
+    TCP + handshake (and, for MySQL, a ``SET SESSION sql_mode``) per
+    connection on the first concurrent burst, which is exactly the cost
+    ``min_size`` exists to pay up front.
+
+    Driven through the real worker helpers against a real sqlite file —
+    no fault injection, and no MySQL server needed for the MySQL half of
+    the behaviour.
+    """
+    var ns = _py_helpers()
+    var path = "/tmp/nova_async_orm_warm.db"
+    _remove_db(path)
+
+    var min_size = 3
+    var st = _py_call(ns, "_new_sync")(
+        PythonObject("sqlite"), PythonObject(path),
+        Python.int(min_size), Python.int(min_size), Python.float(10.0),
+    )
+    try:
+        var conns = st["conns"]
+        assert_true(
+            _py_len(conns) == min_size,
+            "min_size connections are open when connect returns: "
+            + String(_py_len(conns)) + " of " + String(min_size),
+        )
+        # Distinct connections, not one connection counted three times.
+        var distinct = Python.evaluate("lambda l: len({id(c) for c in l})")(conns)
+        assert_true(
+            Int(py=Python.int(distinct)) == min_size,
+            "and they are distinct connections: "
+            + String(Int(py=Python.int(distinct))),
+        )
+        # A warmed connection is a usable one.
+        var c0 = _py_idx(conns, 0)
+        _ = c0.execute("CREATE TABLE IF NOT EXISTS warm (id INTEGER PRIMARY KEY)")
+        _ = _py_call(ns, "_close_sync")(st, Python.float(10.0))
+        assert_true(
+            _py_len(st["conns"]) == 0,
+            "close() closes every pooled connection",
+        )
+    except e:
+        _ = _py_call(ns, "_close_sync")(st, Python.float(10.0))
+        _remove_db(path)
+        raise e
+    _remove_db(path)
+
+
+def test_pool_serialises_connection_opening() raises:
+    """Opening a connection must not overlap with another opening.
+
+    A SQLite connection is opened with ``PRAGMA journal_mode=WAL``, and
+    switching journal mode wants the file to itself.  Two openings at
+    the same moment race it and the loser fails with "database is
+    locked" — the pool either loses a warm-up connection or, under a
+    burst, loses a request.  Observed by counting how many openings are
+    in flight at once (the fake sleeps, so an unprotected pool shows
+    ``peak > 1`` deterministically).
+    """
+    var ns = _py_helpers()
+    _ = Python.evaluate("lambda code, ns: exec(code, ns)")(
+        PythonObject("""
+import time
+
+peak = [0, 0]      # [in flight now, highest seen]
+original_open = _open_conn
+
+
+class FakeConn:
+    def close(self):
+        pass
+
+
+def slow_open(st):
+    peak[0] += 1
+    peak[1] = max(peak[1], peak[0])
+    time.sleep(0.05)
+    peak[0] -= 1
+    c = FakeConn()
+    with st['lock']:
+        st['conns'].append(c)
+    return c
+
+
+_open_conn = slow_open
+opened = None
+try:
+    st = _new_sync('sqlite', '/tmp/nova_async_orm_open.db', 3, 3, 10.0)
+    opened = list(st['conns'])
+    _close_sync(st, 10.0)
+finally:
+    _open_conn = original_open
+assert len(opened) == 3, 'three connections opened, got %d' % len(opened)
+assert peak[1] == 1, 'openings must not overlap, peak was %d' % peak[1]
+"""),
+        ns,
+    )
+
 
 def test_create_and_save(mut engine: AsyncEngine) raises:
     engine.async_drop_table[User]()
@@ -312,6 +437,137 @@ def _mk_params(values: PythonObject) raises -> PythonObject:
     return values
 
 
+def test_dead_connection_recovery() raises:
+    """Exercise the real worker helpers with a server-free fault driver."""
+    var ns = _py_helpers()
+    _ = Python.evaluate("lambda code, ns: exec(code, ns)")(
+        PythonObject("""
+class Fault(Exception):
+    def __init__(self, errno):
+        self.errno = errno
+        super().__init__(str(errno))
+
+class Cursor:
+    rowcount = 1
+    def __init__(self, conn):
+        self.conn = conn
+    def execute(self, sql, params=()):
+        self.conn.executions += 1
+        if self.conn.executions == 2:
+            self.conn.fail('second_execute')
+        self.conn.fail('execute')
+    def fetchone(self):
+        self.conn.fail('fetch')
+        return (7,)
+    def fetchall(self):
+        self.conn.fail('fetch')
+        return [(7,)]
+    def close(self):
+        self.conn.cursor_closes += 1
+
+class Connection:
+    def __init__(self, stage=None, errno=2013, rollback_fails=False):
+        self.stage = stage
+        self.errno = errno
+        self.rollback_fails = rollback_fails
+        self.executions = self.commits = self.rollbacks = 0
+        self.closes = self.cursor_closes = 0
+    def fail(self, stage):
+        if self.stage == stage:
+            self.stage = None
+            raise Fault(self.errno)
+    def cursor(self):
+        if self.commits:
+            self.fail('second_cursor')
+        self.fail('cursor')
+        return Cursor(self)
+    def commit(self):
+        self.commits += 1
+        self.fail('commit')
+    def rollback(self):
+        self.rollbacks += 1
+        if self.rollback_fails:
+            raise Fault(2013)
+    def close(self):
+        self.closes += 1
+
+original_open = _open_conn
+try:
+    for operation in ('exec', 'fetch_all', 'fetch_one', 'fetch_val', 'save', 'txn'):
+        for stage in ('cursor', 'execute', 'commit', 'fetch', 'second_cursor', 'second_execute'):
+            if stage.startswith('second_') and operation != 'save':
+                continue
+            if stage == 'fetch' and operation in ('exec', 'txn'):
+                continue
+            dead = Connection(stage)
+            healthy = Connection()
+            opened = []
+            def replacement(st):
+                opened.append(healthy)
+                with st['lock']:
+                    st['conns'].append(healthy)
+                return healthy
+            _open_conn = replacement
+            st = _new_sync('mysql', 'unused', 0, 1, 2)
+            def install():
+                st['local'].conn = dead
+                st['conns'].append(dead)
+            st['executor'].submit(install).result()
+            def invoke():
+                if operation == 'save':
+                    return _run_save(st, 'INSERT x VALUES (?)', [1], 2)
+                if operation == 'txn':
+                    return _txn_sync(st, [('INSERT x VALUES (?)', [1])], 2)
+                return _run_sync(st, operation, 'SELECT ?', [1], 2)
+            try:
+                try:
+                    invoke()
+                except Fault as error:
+                    if error.errno != 2013:
+                        raise AssertionError('original error changed')
+                else:
+                    raise AssertionError('fault must propagate')
+                if dead.closes != 1 or st['conns'] or opened:
+                    raise AssertionError('dead connection retained or operation replayed')
+                if dead.executions > (2 if operation == 'save' else 1):
+                    raise AssertionError('failed write replayed')
+                invoke()
+                if opened != [healthy] or st['conns'] != [healthy]:
+                    raise AssertionError('next operation did not reconnect')
+            finally:
+                _close_sync(st, 2)
+            if dead.closes != 1 or healthy.closes != 1:
+                raise AssertionError('close tracking leaked')
+    for rollback_fails in (False, True):
+        st = _new_sync('mysql', 'unused', 0, 1, 2)
+        conn = Connection('execute', errno=1064, rollback_fails=rollback_fails)
+        def install():
+            st['local'].conn = conn
+            st['conns'].append(conn)
+        st['executor'].submit(install).result()
+        try:
+            try:
+                _run_sync(st, 'exec', 'BAD SQL', [], 2)
+            except Fault as error:
+                if error.errno != 1064:
+                    raise AssertionError('rollback masked SQL error')
+            else:
+                raise AssertionError('SQL error must propagate')
+            if rollback_fails:
+                if st['conns'] or conn.closes != 1:
+                    raise AssertionError('rollback failure retained dirty connection')
+            else:
+                if st['conns'] != [conn] or conn.closes:
+                    raise AssertionError('healthy SQL-error connection evicted')
+                _run_sync(st, 'exec', 'SELECT 1', [], 2)
+        finally:
+            _close_sync(st, 2)
+finally:
+    _open_conn = original_open
+"""), ns,
+    )
+
+
 # ── main ────────────────────────────────────────────────────────────
 
 def main() raises:
@@ -320,6 +576,9 @@ def main() raises:
     var engine = _fresh_engine()
 
     var tests = List[String]()
+    tests.append("test_dead_connection_recovery")
+    tests.append("test_pool_warms_min_size_connections")
+    tests.append("test_pool_serialises_connection_opening")
     tests.append("test_create_and_save")
     tests.append("test_multi_save_and_delete")
     tests.append("test_create_all_two_models")
@@ -332,7 +591,13 @@ def main() raises:
     for i in range(total):
         var name = tests[i]
         try:
-            if name == "test_create_and_save":
+            if name == "test_dead_connection_recovery":
+                test_dead_connection_recovery()
+            elif name == "test_pool_warms_min_size_connections":
+                test_pool_warms_min_size_connections()
+            elif name == "test_pool_serialises_connection_opening":
+                test_pool_serialises_connection_opening()
+            elif name == "test_create_and_save":
                 test_create_and_save(engine)
             elif name == "test_multi_save_and_delete":
                 test_multi_save_and_delete(engine)
@@ -351,10 +616,7 @@ def main() raises:
         except e:
             print("FAIL: " + name + " — " + String(e))
 
-    try:
-        engine.close()
-    except:
-        pass
+    engine.close()
 
     # Remove the backing file, leaving no residue.
     var os = Python.import_module("os")

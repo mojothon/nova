@@ -245,6 +245,13 @@ job 上（此前 CI 里没有这个 job，它们只在本地跑过）：
 | `scripts/db_faults.sh` | 故障注入 9 条：后端被杀、`statement_timeout`、事务中途被杀、端口不可达、池耗尽、租借期与空闲期死连接 |
 | `scripts/db_soak.sh` | 长时间 + 高并发：多 worker 进程 × 数千轮借还，断言连接被复用、fd 平稳、服务端连接峰值触到且不越 `workers × max_size` |
 
+`AsyncEngine` 的 `min_size` 在 SQLite / MySQL 后端按**工作线程**预热（一条连接绑一个线程）：
+预热任务先全部提交、再用 barrier 各自钉住自己的线程，否则 `ThreadPoolExecutor` 会把它们
+依次交给同一个空闲线程，`min_size=3` 实际只开出 1 条连接 —— 首次并发突发时才现开，恰好是
+`min_size` 本来要提前付掉的成本（MySQL 每条都要 TCP 握手 + `SET SESSION sql_mode`）。开连接
+本身串行化：`PRAGMA journal_mode=WAL` 要独占文件，两个线程同时开会让输家报
+"database is locked"。
+
 SQLite 后端在本机测试常跑（零外部依赖）。注意 soak 与池相关的一切只覆盖
 PostgreSQL —— `ConnectionPool` 目前只实现了 sqlite 与 postgresql 两个方言，
 MySQL 没有池。

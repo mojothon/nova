@@ -39,7 +39,9 @@
 #
 # Run: NOVA_SOAK_WORKER=w0 pixi run mojo run -I src tests/test_db_soak.mojo
 
+from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.rowvalue import DbValue
 
 from nova.orm.postgres import PostgresDriver
 from nova.orm.pool import ConnectionPool
@@ -99,12 +101,12 @@ def main() raises:
     var at_ceiling = observer.fetch_one(
         "SELECT count(*) FROM pg_stat_activity WHERE application_name ="
         " 'nova_soak_" + worker + "'",
-        Python.list(),
+        List[DbValue](),
     )
     check(
-        _scalar(at_ceiling[0]) == max_size,
+        at_ceiling[0].as_int() == max_size,
         "soak: " + worker + " borrowed max_size=" + String(max_size)
-        + " but the server sees " + String(_scalar(at_ceiling[0]))
+        + " but the server sees " + String(at_ceiling[0].as_int())
         + " backends -- the pool did not grow to its ceiling",
     )
     # Hold them.  db_soak.sh sets this so that every worker sits at its
@@ -177,10 +179,10 @@ def main() raises:
         " FROM pg_stat_activity WHERE application_name = 'nova_soak_"
         + worker
         + "'",
-        Python.list(),
+        List[DbValue](),
     )
-    var live = _scalar(stats[0])
-    var oldest = Float64(py=stats[1]) if _not_none(stats[1]) else 0.0
+    var live = stats[0].as_int()
+    var oldest = stats[1].as_float() if not stats[1].is_null() else 0.0
     var age = _now() - oldest
 
     check(

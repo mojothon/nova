@@ -25,7 +25,9 @@
 #     var viewers = session.query_all[User]("role", "viewer")
 #
 
+from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.rowvalue import Row
 from nova.orm.model import NovaModel
 from nova.orm.driver import DatabaseDriver
 from nova.orm.engine import Engine
@@ -70,11 +72,11 @@ struct Session[
         """Shortcut: persist *model* and return the new id."""
         return self.engine.save[T](model)
 
-    def find_all[T: NovaModel](mut self) raises -> PythonObject:
+    def find_all[T: NovaModel](mut self) raises -> List[Row]:
         """Shortcut: return all rows for model *T*."""
         return self.engine.find_all[T]()
 
-    def find_by_id[T: NovaModel](mut self, id: Int) raises -> PythonObject:
+    def find_by_id[T: NovaModel](mut self, id: Int) raises -> Row:
         """Shortcut: look up one row by id."""
         return self.engine.find_by_id[T](id)
 
@@ -104,9 +106,9 @@ struct Session[
         q.bind(self.engine)
         return q
 
-    def query_all[T: NovaModel](
-        mut self, column: String, value: PythonObject
-    ) raises -> PythonObject:
+    def query_all[
+        T: NovaModel
+    ](mut self, column: String, value: PythonObject) raises -> List[Row]:
         """Convenience: one‑shot filtered ``SELECT *``.
 
         Equivalent to::
@@ -118,7 +120,7 @@ struct Session[
             value:  Value to match (PythonObject for interop).
 
         Returns:
-            Python list‑of‑tuples of matching rows.
+            Native rows matching the filter.
         """
         var q = self.query[T]()
         q.filter_eq(column, value)

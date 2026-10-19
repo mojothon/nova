@@ -210,6 +210,8 @@ def _new_sync(kind, spec, min_size, max_size, timeout):
         'local': threading.local(),
         'conns': [],
         'lock': threading.Lock(),
+        # Opening is serialised — see _local_conn.
+        'open_lock': threading.Lock(),
         'closed': False,
     }
     st['executor'] = concurrent.futures.ThreadPoolExecutor(
@@ -217,14 +219,47 @@ def _new_sync(kind, spec, min_size, max_size, timeout):
     )
     # Warm min_size worker threads now so that unreachable databases
     # fail loudly at connect() time and min_size connections exist.
+    #
+    # A connection belongs to the worker thread that opened it, so
+    # "min_size connections" means "min_size worker threads" — and
+    # ThreadPoolExecutor hands the next task to whichever thread is
+    # idle.  Submitting the warm-ups one at a time and waiting for each
+    # therefore reuses a single thread and opens a single connection no
+    # matter what min_size asked for: the pool would pay a fresh
+    # handshake per connection on the first concurrent burst instead,
+    # which is the cost min_size exists to pay up front.  Submit them
+    # all first, then park each one on a barrier until the others have
+    # arrived — no thread can go idle and be handed a second warm-up.
+    futs = []
+    barrier = threading.Barrier(min_size) if min_size > 0 else None
     for _ in range(min_size):
-        fut = st['executor'].submit(_warm, st)
+        futs.append(st['executor'].submit(_warm, st, barrier))
+    for fut in futs:
         fut.result(timeout=timeout + 10)
     return st
 
 
-def _warm(st):
-    _local_conn(st)
+def _warm(st, barrier=None):
+    try:
+        conn = _local_conn(st)
+    except BaseException:
+        # Never reaching the barrier would leave the other warm-ups
+        # parked on it until their wait times out; break it so a
+        # half-open pool fails now, at connect() time, as promised.
+        if barrier is not None:
+            try:
+                barrier.abort()
+            except Exception:
+                pass
+        raise
+    if barrier is not None:
+        try:
+            barrier.wait(timeout=10)
+        except Exception:
+            # A broken or timed-out barrier still leaves this thread's
+            # connection open, which is all a warm-up promises.
+            pass
+    return conn
 
 
 def _mysql_params(url):
@@ -272,13 +307,22 @@ def _open_conn(st):
         c = mysql.connector.connect(
             autocommit=False, use_pure=True, **_mysql_params(st['spec'])
         )
-        cur = c.cursor()
-        # Double-quoted identifiers are the nova-wide convention;
-        # MySQL only honours them under ANSI_QUOTES.
-        cur.execute(
-            "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')"
-        )
-        c.commit()
+        cur = None
+        try:
+            cur = c.cursor()
+            # Double-quoted identifiers require ANSI_QUOTES on each new connection.
+            cur.execute(
+                "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')"
+            )
+            c.commit()
+        except BaseException:
+            try:
+                c.close()
+            except Exception:
+                pass
+            raise
+        finally:
+            _close_cursor(cur)
     else:
         raise ValueError('unknown sync dialect: ' + kind)
     with st['lock']:
@@ -289,9 +333,66 @@ def _open_conn(st):
 def _local_conn(st):
     c = getattr(st['local'], 'conn', None)
     if c is None:
-        c = _open_conn(st)
-        st['local'].conn = c
+        # One connection at a time, pool-wide.  A SQLite connection is
+        # opened with ``PRAGMA journal_mode=WAL``, and switching journal
+        # mode wants the file to itself: two threads opening at the same
+        # moment race it, and the loser fails with "database is locked"
+        # — which used to surface as a failed request, or as a warm-up
+        # that could not open min_size connections in parallel.
+        with st['open_lock']:
+            c = getattr(st['local'], 'conn', None)
+            if c is None:
+                c = _open_conn(st)
+                st['local'].conn = c
     return c
+
+
+def _is_connection_error(exc):
+    # mysql.connector exposes errno on operational/interface errors.  Keep
+    # ordinary SQL errors attached to a healthy connection.  The fallback
+    # class-name checks also support compatible DBAPI drivers and test doubles.
+    errno = getattr(exc, 'errno', None)
+    if errno in (2002, 2003, 2006, 2013, 2055):
+        return True
+    name = type(exc).__name__
+    if name in ('ConnectionResetError', 'BrokenPipeError'):
+        return True
+    return errno in (None, -1) and name in ('OperationalError', 'InterfaceError')
+
+
+def _discard_conn(st, conn):
+    # Remove this worker's connection before closing it, so the next task on
+    # the same thread lazily opens a fresh connection.  Never replay the SQL.
+    if getattr(st['local'], 'conn', None) is conn:
+        st['local'].conn = None
+    with st['lock']:
+        try:
+            st['conns'].remove(conn)
+        except ValueError:
+            pass
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _handle_sync_failure(st, conn, exc):
+    if st['kind'] == 'mysql' and _is_connection_error(exc):
+        _discard_conn(st, conn)
+        return
+    try:
+        conn.rollback()
+    except Exception:
+        if st['kind'] == 'mysql':
+            _discard_conn(st, conn)
+
+
+def _close_cursor(cur):
+    if cur is not None:
+        try:
+            cur.close()
+        except Exception:
+            pass
 
 
 def _placeholder(st, sql):
@@ -311,9 +412,10 @@ def _run_sync(st, kind, sql, params, timeout):
 
 def _do_run_sync(st, kind, sql, params):
     conn = _local_conn(st)
-    cur = conn.cursor()
+    cur = None
     csql = _placeholder(st, sql)
     try:
+        cur = conn.cursor()
         if kind == 'exec':
             cur.execute(csql, params)
             conn.commit()
@@ -334,12 +436,11 @@ def _do_run_sync(st, kind, sql, params):
             conn.commit()
             return row[0] if row is not None else None
         raise ValueError('unknown sync kind: ' + kind)
-    except BaseException:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
+    except BaseException as exc:
+        _handle_sync_failure(st, conn, exc)
         raise
+    finally:
+        _close_cursor(cur)
 
 
 def _txn_sync(st, sqls, timeout):
@@ -351,9 +452,10 @@ def _txn_sync(st, sqls, timeout):
 
 def _do_txn_sync(st, sqls):
     conn = _local_conn(st)
-    cur = conn.cursor()
+    cur = None
     out = []
     try:
+        cur = conn.cursor()
         if st['kind'] == 'sqlite':
             # isolation_level=None means no implicit transaction;
             # open one explicitly so multi-statement units are atomic.
@@ -364,12 +466,11 @@ def _do_txn_sync(st, sqls):
             out.append(cur.rowcount)
         conn.commit()
         return out
-    except BaseException:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
+    except BaseException as exc:
+        _handle_sync_failure(st, conn, exc)
         raise
+    finally:
+        _close_cursor(cur)
 
 
 def _run_save(st, sql, params, timeout):
@@ -382,29 +483,31 @@ def _run_save(st, sql, params, timeout):
 
 def _do_save(st, sql, params):
     conn = _local_conn(st)
-    cur = conn.cursor()
+    cur = None
     csql = _placeholder(st, sql)
     try:
+        cur = conn.cursor()
         cur.execute(csql, params)
         if st['kind'] == 'mysql':
             # MySQL has no INSERT ... RETURNING; ask the driver for
             # the id of the row this connection just inserted.
             conn.commit()
-            c2 = conn.cursor()
-            c2.execute('SELECT LAST_INSERT_ID()')
-            row = c2.fetchone()
+            _close_cursor(cur)
+            cur = None
+            cur = conn.cursor()
+            cur.execute('SELECT LAST_INSERT_ID()')
+            row = cur.fetchone()
             return row[0] if row is not None else 0
         # sqlite: the caller's SQL carries RETURNING "<id>", so the
         # id is the single returned row.
         row = cur.fetchone()
         conn.commit()
         return row[0] if row is not None else 0
-    except BaseException:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
+    except BaseException as exc:
+        _handle_sync_failure(st, conn, exc)
         raise
+    finally:
+        _close_cursor(cur)
 
 
 def _close_sync(st, timeout):
@@ -550,8 +653,9 @@ struct AsyncEngine(Movable):
                 pool).  ``sqlite:///:memory:`` is rejected.
             min_size: Minimum pooled connections.  PostgreSQL pools
                 eagerly (asyncpg); SQLite/MySQL warm this many worker
-                threads at connect time, so unreachable databases fail
-                loudly here.
+                threads at connect time — one connection each, opened
+                in parallel — so unreachable databases fail loudly
+                here.
             max_size: Maximum pooled connections / worker threads.
             timeout: Pool-init and per-call timeout in seconds.
 

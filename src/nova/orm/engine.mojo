@@ -48,8 +48,8 @@ struct Engine[
     """
 
     var driver: Self.D
-    var profiler: PythonObject   # profiler sink dict ({"logs": [...], ...}) or None
-    var profiling: Bool          # True while an ORM profiler is attached
+    var profiler: PythonObject  # profiler sink dict ({"logs": [...], ...}) or None
+    var profiling: Bool  # True while an ORM profiler is attached
 
     def __init__(out self, driver: Self.D) raises:
         """Create an Engine with the given driver.
@@ -114,15 +114,12 @@ struct Engine[
         var table = T.table_name()
         var qtable = Engine[Self.D]._quote_ident(table)
         var col_defs = comptime_column_defs[T]()
-        var sql = (
-            "CREATE TABLE IF NOT EXISTS " + qtable
-            + " (" + col_defs + ")"
-        )
+        var sql = "CREATE TABLE IF NOT EXISTS " + qtable + " (" + col_defs + ")"
         _ = self._exec(sql, List[DbValue]())
 
-    def create_table_with_fks[T: NovaModel](
-        mut self, foreign_keys: PythonObject
-    ) raises:
+    def create_table_with_fks[
+        T: NovaModel
+    ](mut self, foreign_keys: PythonObject) raises:
         """Create the table for *T* with explicit foreign-key constraints.
 
         ``foreign_keys`` is a Python list of FK constraint strings::
@@ -144,8 +141,11 @@ struct Engine[
         var full_defs = sep.join(sql_parts)
 
         var sql = (
-            "CREATE TABLE IF NOT EXISTS " + qtable
-            + " (" + String(full_defs) + ")"
+            "CREATE TABLE IF NOT EXISTS "
+            + qtable
+            + " ("
+            + String(full_defs)
+            + ")"
         )
         _ = self._exec(sql, List[DbValue]())
 
@@ -186,9 +186,7 @@ struct Engine[
         var table = T.table_name()
         var qtable = Engine[Self.D]._quote_ident(table)
 
-        var sql_template = PythonObject(
-            "INSERT INTO {} ({}) VALUES ({})"
-        )
+        var sql_template = PythonObject("INSERT INTO {} ({}) VALUES ({})")
         var sql_py = sql_template.format(qtable, cols_str_py, ph_str_py)
 
         # A model reports its values as Python objects; the driver wants
@@ -224,9 +222,7 @@ struct Engine[
         var table = T.table_name()
         var qtable = Engine[Self.D]._quote_ident(table)
 
-        var sql_template = PythonObject(
-            "INSERT INTO {} ({}) VALUES ({})"
-        )
+        var sql_template = PythonObject("INSERT INTO {} ({}) VALUES ({})")
         var sql_py = sql_template.format(qtable, cols_str_py, ph_str_py)
 
         # Collect values from each model into a list of parameter lists
@@ -237,7 +233,7 @@ struct Engine[
             var row = List[DbValue]()
             for j in range(len(values)):
                 _ = row.append(value_to_dbvalue(values[j]))
-            _ = all_values.append(row)
+            _ = all_values.append(row^)
 
         # executemany — single transaction, single SQL parse
         _ = self._exec_many(String(sql_py), all_values)
@@ -272,9 +268,7 @@ struct Engine[
         var id_col = T.id_column()
         var qid_col = Engine[Self.D]._quote_ident(id_col)
 
-        var sql_template = PythonObject(
-            "SELECT {} FROM {} WHERE {} = ?"
-        )
+        var sql_template = PythonObject("SELECT {} FROM {} WHERE {} = ?")
         var sql_py = sql_template.format(cols_str_py, qtable, qid_col)
 
         var params = List[DbValue]()

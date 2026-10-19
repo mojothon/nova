@@ -28,6 +28,9 @@
 #   - containers never become healthy
 set -u
 
+# CI opts into strict mode; local runs keep graceful SKIP behavior by default.
+STRICT="${NOVA_DB_STRICT:-0}"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/deploy/docker-compose.db.yml"
 FAULT_LOG=/tmp/nova_db_faults.log
@@ -35,7 +38,19 @@ FAULT_LOG=/tmp/nova_db_faults.log
 PG_URL="${NOVA_TEST_PG_URL:-postgresql://nova:nova@127.0.0.1:15432/nova_db}"
 MYSQL_URL="${NOVA_TEST_MYSQL_URL:-mysql://nova:nova@127.0.0.1:13306/nova_db}"
 
-skip() { echo "SKIP: $1"; exit 0; }
+case "$STRICT" in
+    0|1) ;;
+    *) echo "FAIL: NOVA_DB_STRICT must be 0 or 1"; exit 2 ;;
+esac
+
+skip() {
+    if [ "$STRICT" -eq 1 ]; then
+        echo "FAIL: $1 (NOVA_DB_STRICT=1)"
+        exit 1
+    fi
+    echo "SKIP: $1"
+    exit 0
+}
 
 cd "$ROOT" || exit 2
 
@@ -74,9 +89,8 @@ if ! NOVA_TEST_PG_URL="$PG_URL" NOVA_TEST_MYSQL_URL="$MYSQL_URL" \
     exit 1
 elif grep -q "SKIP:" "$FAULT_LOG"; then
     # A skipped backend must surface as a skip, never as a pass.
-    echo "SKIP: fault injection suite (a backend was unreachable)"
     cat "$FAULT_LOG"
-    exit 0
+    skip "fault injection suite (a backend was unreachable)"
 fi
 
 cat "$FAULT_LOG"

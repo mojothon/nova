@@ -33,7 +33,9 @@
 #
 # Run: pixi run mojo run -I src tests/test_db_faults.mojo
 
+from std.collections import List
 from std.python import Python, PythonObject
+from nova.orm.rowvalue import DbValue, Row
 
 from nova.orm.postgres import PostgresDriver
 from nova.orm.mysql import MySQLDriver
@@ -48,14 +50,18 @@ def _env_or(key: String, fallback: String) raises -> String:
     return String(s(os.environ.get(key, fallback)))
 
 
-def _empty_params() raises -> PythonObject:
-    return Python.list()
+def _empty_params() -> List[DbValue]:
+    return List[DbValue]()
 
 
-def _one_int(v: Int) raises -> PythonObject:
-    var p = Python.list()
-    p.append(v)
-    return p
+def _one_int(v: Int) -> List[DbValue]:
+    var p = List[DbValue]()
+    p.append(DbValue.integer(Int64(v)))
+    return p^
+
+
+def _scalar_int(row: Row) raises -> Int:
+    return row[0].as_int()
 
 
 def _scalar_int(row: PythonObject) raises -> Int:
@@ -152,9 +158,9 @@ def _pg_fault_killed_mid_transaction(url: String) raises:
     drv.commit()
 
     # Insert and deliberately do NOT commit.
-    var row_params = Python.list()
-    row_params.append(1)
-    row_params.append("never committed")
+    var row_params = List[DbValue]()
+    row_params.append(DbValue.integer(1))
+    row_params.append(DbValue.text("never committed"))
     _ = drv.execute(
         'INSERT INTO "fault_tx" ("id", "note") VALUES (?, ?)'
         ' ON CONFLICT ("id") DO NOTHING',
@@ -332,7 +338,7 @@ def _pg_fault_idle_conn_killed_in_pool(url: String) raises:
     # Dropped on return, so the next borrow is a fresh, healthy one.
     var again = pool.acquire()
     var c3 = again.cursor()
-    var ok = False
+    var ok: Bool
     try:
         c3.execute("SELECT 1")
         _ = c3.fetchone()

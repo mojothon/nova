@@ -86,23 +86,6 @@ except:
 tx.commit()
 ```
 
-``COPY`` is the bulk path -- no per-row parse, plan or round trip.
-`connection.Connection.copy_in` returns a `copy.CopyIn` to write rows into
-(`copyfmt.CopyEncoder` produces the bytes; `copy.CopyIn.finish` returns the
-row count and is where a malformed row is reported), and
-`connection.Connection.copy_out` returns a `copy.CopyOut` to read them back
-(`copy.CopyOut.rows` pairs with `copyfmt.decode_row`).  Both handles clean up
-after themselves if dropped, so an abandoned COPY leaves a usable connection:
-
-```mojo
-var cp = conn.copy_in("COPY t (id, name) FROM STDIN")
-var enc = CopyEncoder()
-enc.row([Optional[String]("1"), Optional[String]("Ada")])
-enc.row([Optional[String]("2"), None])          # None is SQL NULL
-cp.write_rows(enc)
-print(cp.finish(), "rows")                      # 2
-```
-
 **Typed accessors trust you, not the OID.**  `row.int64("n")` parses the
 cell's text as an `int8` whatever the server called the column; a mismatch
 surfaces as the codec's own error, naming the type and the text.

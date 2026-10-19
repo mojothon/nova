@@ -382,9 +382,9 @@ jobs:
     name: External DB smoke + fault injection (PG/MySQL)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build
-    # 这两个脚本都需要 docker 与真实 PG/MySQL 容器:它们自己判断环境,缺 docker 或拉不到
-    # 镜像时打印 SKIP 并 exit 0。此前 CI 里根本没有这个 job —— 连 happy path 的
-    # docker 冒烟都只在本地跑过(已知缺口第 2 条),现在两个脚本都进 CI。
+    # 外部依赖不可用或任何子套件 SKIP 都必须失败，防止覆盖缺失却绿灯。
+    env:
+      NOVA_DB_STRICT: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)

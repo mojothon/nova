@@ -100,7 +100,6 @@ from ._ffi import (
     libpq,
 )
 from .config import ConnectionConfig
-from .copy import CopyIn, CopyOut
 from .params import Params
 from .result import Result
 from .sqlstate import (
@@ -1354,109 +1353,6 @@ struct Connection(Movable):
                 ),
             )
         return Transaction(self._cell)
-
-    # -- COPY ----------------------------------------------------------------
-
-    def copy_in(mut self, sql: String) raises -> CopyIn:
-        """Start a ``COPY ... FROM STDIN`` and return the handle to write to.
-
-        The fast path for bulk loading: one statement, then rows streamed
-        straight into the table with no per-row parse, plan or round trip.
-        Encode the rows with `copyfmt.CopyEncoder` and hand them to
-        `copy.CopyIn.write_rows`, or write already-formatted bytes with
-        `copy.CopyIn.write`.
-
-        Args:
-            sql: The full ``COPY`` statement, for example ``COPY t (a, b)
-                FROM STDIN`` or ``COPY t FROM STDIN (FORMAT csv)``.  It takes
-                no parameters -- ``COPY`` never has -- so this goes through
-                `PQexec`.
-
-        Returns:
-            The open `copy.CopyIn`.
-
-        Raises:
-            Error: A `sqlstate.PostgresError` if the connection is closed, the
-                server rejected the statement (a missing table is ``42P01``),
-                or -- SQLSTATE ``42809`` -- the statement was valid but did
-                not start a ``COPY ... FROM STDIN``.
-        """
-        var conn = _open_conn(self._cell)
-        var res = libpq().PQexec(conn, sql)
-        var status = libpq().PQresultStatus(res)
-        if status != PGRES_COPY_IN:
-            self._copy_mismatch(res, status, sql, "FROM STDIN")
-        libpq().PQclear(res)
-        return CopyIn(self._cell, sql)
-
-    def copy_out(mut self, sql: String) raises -> CopyOut:
-        """Start a ``COPY ... TO STDOUT`` and return the handle to read from.
-
-        Args:
-            sql: The full ``COPY`` statement, for example ``COPY t TO
-                STDOUT`` or ``COPY (SELECT ...) TO STDOUT (FORMAT csv)``.
-
-        Returns:
-            The open `copy.CopyOut`.
-
-        Raises:
-            Error: A `sqlstate.PostgresError` if the connection is closed, the
-                server rejected the statement, or -- SQLSTATE ``42809`` -- the
-                statement did not start a ``COPY ... TO STDOUT``.
-        """
-        var conn = _open_conn(self._cell)
-        var res = libpq().PQexec(conn, sql)
-        var status = libpq().PQresultStatus(res)
-        if status != PGRES_COPY_OUT:
-            self._copy_mismatch(res, status, sql, "TO STDOUT")
-        libpq().PQclear(res)
-        return CopyOut(self._cell, sql)
-
-    def _copy_mismatch(
-        mut self, res: PGresultPtr, status: Int, sql: String, wanted: String
-    ) raises:
-        """Raise for a statement that did not start the COPY it was asked to.
-
-        Args:
-            res: The result handle; cleared here.
-            status: Its `LibpqFFI.PQresultStatus`.
-            sql: The statement text.
-            wanted: ``"FROM STDIN"`` or ``"TO STDOUT"``, for the message.
-
-        Raises:
-            Error: Always -- the server's own error if the statement failed,
-                otherwise a `sqlstate.PostgresError` with SQLSTATE ``42809``.
-        """
-        if (
-            status == PGRES_COMMAND_OK
-            or status == PGRES_TUPLES_OK
-            or status == PGRES_EMPTY_QUERY
-            or status == PGRES_COPY_IN
-            or status == PGRES_COPY_OUT
-            or status == PGRES_COPY_BOTH
-        ):
-            var named = libpq().PQresStatus(status)
-            libpq().PQclear(res)
-            # It ran -- it is simply not the COPY that was asked for.  It may
-            # even be a COPY in the other direction, which is holding the
-            # connection: end it before raising, or every later command fails.
-            discard_copy_quietly(self._cell[].conn, status)
-            _raise_error(
-                self._cell,
-                PostgresError(
-                    severity="ERROR",
-                    sqlstate=String(WRONG_OBJECT_TYPE),
-                    message=(
-                        "the statement did not start a COPY ... "
-                        + wanted
-                        + " (libpq reported "
-                        + named
-                        + ")"
-                    ),
-                    sql=sql,
-                ),
-            )
-        self._raise(res, sql)
 
 
 # ===----------------------------------------------------------------------===#
