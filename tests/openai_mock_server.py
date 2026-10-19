@@ -43,6 +43,8 @@ import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mock_watchdog import start_parent_watchdog
+
 
 class _State:
     mode = "tool"
@@ -388,6 +390,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    start_parent_watchdog()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     if len(sys.argv) > 2:
         _State.mode = sys.argv[2]

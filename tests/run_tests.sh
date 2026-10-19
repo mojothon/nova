@@ -256,7 +256,7 @@ nova_prebuild() {
         echo "LD_LIBRARY_PATH=\"$LD_LIBRARY_PATH\""
         echo "CONDA_PREFIX=\"$CONDA_PREFIX\""
         echo 'cd "$PROJECT_ROOT" || exit 1'
-        declare -f nova_mojo nova_fresh nova_build
+        declare -f nova_mojo nova_stamp nova_fresh nova_build
         echo 'nova_build "$1" "$2" $3'
     } > "$worker"
 
@@ -2714,6 +2714,27 @@ if nova_run "$SCRIPT_DIR/test_rowvalue.mojo" > /tmp/nova_rowvalue.log 2>&1; then
 else
     cat /tmp/nova_rowvalue.log
     log_fail "DbValue/Row (native row values for DatabaseDriver)"
+fi
+
+# ---------------------------------------------------------------------------
+# 118. Test mocks die with the process that spawned them
+#
+# The Mojo tests start the Python mocks under tests/ with subprocess.Popen.
+# Two things must hold or a crashed test wedges the whole suite: the mock
+# must not inherit the runner's stderr (run_tests.sh pipes `nova_run ... 2>&1
+# | tee`, and a held write end means tee never sees EOF), and it must exit
+# when its parent dies — including SIGKILL, where atexit/try-finally never
+# run. mock_watchdog.start_parent_watchdog() provides the second; the check
+# asserts both by SIGKILLing an intermediate spawner and watching the mock.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 118. Test mocks die with their parent (no orphan, no held tee pipe) ---"
+
+if python3 "$SCRIPT_DIR/mock_watchdog_check.py" 2>&1; then
+    log_pass "test mocks: no inherited stderr, exit with the spawning process"
+else
+    log_fail "test mocks die with their parent"
 fi
 
 # ---------------------------------------------------------------------------

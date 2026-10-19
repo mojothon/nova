@@ -78,6 +78,7 @@ def _start_mcp_server() raises:
     var proc = sub.Popen(
         args,
         stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
         universal_newlines=PythonObject(True),
     )
     var line = proc.stdout.readline()
@@ -113,6 +114,7 @@ def _start_llm_server(mode: String, require_tools: Bool = False) raises -> Strin
     var proc = sub.Popen(
         args,
         stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
         universal_newlines=PythonObject(True),
     )
     var line = proc.stdout.readline()
@@ -140,6 +142,7 @@ def _start_slow_mcp_server(sleep_sec: Float64) raises -> Int:
         var proc = sub.Popen(
             args,
             stdout=sub.PIPE,
+            stderr=sub.DEVNULL,
             universal_newlines=PythonObject(True),
         )
         var line = proc.stdout.readline()

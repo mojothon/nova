@@ -23,6 +23,8 @@ import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mock_watchdog import start_parent_watchdog
+
 _API_KEY = "test-key"
 _MODEL = "claude-sonnet-4"
 _TEXT = "Hello from Anthropic mock!"
@@ -122,6 +124,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    start_parent_watchdog()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     print(server.server_address[1], flush=True)

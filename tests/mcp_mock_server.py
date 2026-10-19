@@ -33,6 +33,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mock_watchdog import start_parent_watchdog
+
 _ERR = object()
 
 _PROTO = "2024-11-05"
@@ -288,6 +290,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    start_parent_watchdog()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     if "--flaky" in sys.argv:
         idx = sys.argv.index("--flaky")

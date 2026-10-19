@@ -71,7 +71,10 @@ def _start_server() raises -> String:
     args.append(PythonObject("python"))
     args.append(PythonObject("tests/retry_mock_server.py"))
     var proc = sub.Popen(
-        args, stdout=sub.PIPE, universal_newlines=PythonObject(True)
+        args,
+        stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
+        universal_newlines=PythonObject(True),
     )
     var port = String(proc.stdout.readline()).strip()
     var base = "http://127.0.0.1:" + port

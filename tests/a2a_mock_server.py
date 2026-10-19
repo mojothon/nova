@@ -25,6 +25,8 @@ import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mock_watchdog import start_parent_watchdog
+
 TASKS = {}
 
 
@@ -168,6 +170,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    start_parent_watchdog()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     print(server.server_address[1], flush=True)

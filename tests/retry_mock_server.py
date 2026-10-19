@@ -26,6 +26,8 @@ server can be made to fail a known number of times.
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mock_watchdog import start_parent_watchdog
+
 COUNTED = {"n": 0}
 CONNS = {"n": 0}
 PER_CONN = {}
@@ -93,6 +95,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    start_parent_watchdog()
     srv = CountingServer(("127.0.0.1", 0), Handler)
     print(srv.server_address[1], flush=True)
     try:
