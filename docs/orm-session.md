@@ -59,6 +59,16 @@ var active = session.query[User]() \
     .all()
 ```
 
+## 建表与删表
+
+`create_table[T]()` 建一个模型的表，`create_all[User, Post]()` 一次建多个，
+`drop_table[T]()` 删掉一个模型的表 —— 与 `Engine` 上的同名方法一致。
+
+```mojo
+session.create_all[User, Post]()
+session.drop_table[Post]()
+```
+
 ## 事务
 
 `begin()` 借到连接后**一直持有**，直到 `commit()` 或 `rollback()`：事务

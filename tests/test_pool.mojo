@@ -56,6 +56,44 @@ struct User(NovaModel):
         return v
 
 
+struct Post(NovaModel):
+    """A second model, so ``create_all[*Ts]`` is asked for two tables.
+
+    With one model the variadic call degenerates into ``create_table`` and
+    the comptime loop over the model list is never exercised.
+    """
+
+    var id: Int
+    var title: String
+    var body: String
+
+    def __init__(out self):
+        self.id = 0
+        self.title = ""
+        self.body = ""
+
+    @staticmethod
+    def table_name() -> String:
+        return "pool_posts"
+
+    @staticmethod
+    def columns() raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append("title")
+        _ = v.append("body")
+        return v
+
+    @staticmethod
+    def id_column() -> String:
+        return "id"
+
+    def values(self) raises -> PythonObject:
+        var v = Python.list()
+        _ = v.append(self.title)
+        _ = v.append(self.body)
+        return v
+
+
 # ── Helpers ──────────────────────────────────────────────────────────
 
 
@@ -487,6 +525,79 @@ def test_pooled_session_transaction_fits_a_one_connection_pool() raises:
     print("[PASS] pooled_session_transaction_fits_a_one_connection_pool")
 
 
+def test_pooled_session_create_all() raises:
+    """PooledSession.create_all builds one table per listed model.
+
+    Engine has the same call and it is covered there; PooledSession's had
+    no caller, no test and no doc entry — so nothing was watching the
+    comptime loop that walks the model list.
+    """
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    var sess = PooledSession.from_pool(pool)
+
+    sess.create_all[User, Post]()
+
+    _assert_eq_int(sess.count[User](), 0, "create_all made the users table")
+    _assert_eq_int(sess.count[Post](), 0, "create_all made the posts table")
+
+    var p = Post()
+    p.title = "hello"
+    p.body = "world"
+    _assert_true(sess.save(p) > 0, "save into a create_all table works")
+    _assert_eq_int(sess.count[Post](), 1, "row lands in the posts table")
+
+    pool.close()
+    print("[PASS] pooled_session_create_all")
+
+
+def test_pooled_session_drop_table() raises:
+    """PooledSession.drop_table removes the table for one model.
+
+    File-backed rather than ``:memory:``, and that is the whole trick.
+    Every connection a SQLite pool opens gets its own private in-memory
+    database, so a ``drop_table`` that borrowed a connection and forgot
+    to hand it back would push the next statement onto a *different*,
+    empty database — "the table is gone" would then pass for the wrong
+    reason, and the test could not tell that from a real drop. One file
+    means every connection sees the same tables. (This is what the
+    mutation check caught: the first version of this test passed against
+    a ``drop_table`` reduced to ``return``.)
+    """
+    var db = "/tmp/nova_test_pool_drop.sqlite"
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+
+    var pool = ConnectionPool.connect(
+        "sqlite:///" + db, min_size=1, max_size=3,
+    )
+    var sess = PooledSession.from_pool(pool)
+
+    sess.create_table[User]()
+    var u = User()
+    u.name = "Alice"
+    u.email = "alice@test.com"
+    _ = sess.save(u)
+    _assert_eq_int(sess.count[User](), 1, "row is there before the drop")
+
+    sess.drop_table[User]()
+
+    var raised = False
+    try:
+        _ = sess.count[User]()
+    except e:
+        raised = True
+    _assert_true(raised, "counting a dropped table raises")
+
+    pool.close()
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+    print("[PASS] pooled_session_drop_table")
+
+
 # ── Runner ───────────────────────────────────────────────────────────
 
 
@@ -504,4 +615,6 @@ def main() raises:
     test_pooled_session_transaction_holds_its_connection()
     test_pooled_session_crud_joins_the_open_transaction()
     test_pooled_session_transaction_fits_a_one_connection_pool()
+    test_pooled_session_create_all()
+    test_pooled_session_drop_table()
     print("\n=== Connection Pool: ALL TESTS PASSED ===")

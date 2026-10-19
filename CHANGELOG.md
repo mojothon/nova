@@ -140,6 +140,19 @@
 
 ### Fixed
 
+- **`PooledSession.create_all` / `drop_table` 补上回归与文档**（`tests/test_pool.mojo`）。
+  这两个方法此前**零调用方、零测试、零文档** —— 实现是对的，只是没有任何东西看着它。
+  它们与 `Engine` 的同名方法对齐，属于公开 API，所以不是删掉，而是补测。
+
+  过程里先写出一个**假绿**的版本：`drop_table` 测试跑在 `sqlite:///:memory:` 上，
+  把方法变异成空实现（`return`）后测试**照样通过**。原因是 SQLite 的 `:memory:` 池里
+  **每个连接都是各自独立的内存库**：空实现借走连接后不还，下一次 `count` 落到另一个
+  全新的空库上，于是「表没了」因为错误的原因成立。改成文件型库后（所有连接看同一份数据），
+  两个变异各自变红：`create_all` → `no such table: pool_users`；
+  `drop_table` → `FAIL: counting a dropped table raises`。
+  顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
+  comptime 遍历模型列表那段根本走不到。
+
 - **`driver.mojo` 把一条没做的规划写成了现状**（`DatabaseDriver` trait 的三处描述）。
   它声称 `PostgresDriver` 是「pure Mojo over libpq — see `nova.orm.pg`」。实际
   `PostgresDriver` 是 **psycopg2**（`postgres.mojo:42` 明写，`engine.mojo:42` 也这么写），
