@@ -61,6 +61,7 @@ def _start_mock_server() raises:
     var proc = sub.Popen(
         args,
         stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
         universal_newlines=PythonObject(True),
     )
     var line = proc.stdout.readline()

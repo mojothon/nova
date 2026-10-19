@@ -30,6 +30,12 @@ from flare.net import SocketAddr, IpAddr
 from nova.core.request import NovaRequest
 from nova.http.responses import Response
 
+from nova.mcp.server import mcp_handler
+from nova.app import Nova
+from nova.testing.client import TestClient, body_json
+from nova.mcp.registration import mcp_init_server, McpServer
+from nova.mcp.types import McpServerInfo
+
 from nova.mcp.server import (
     mcp_handler_get,
     mcp_notify,
@@ -39,7 +45,9 @@ from nova.mcp.server import (
     _mcp_subscribers,
     _try_handle_response_frame,
 )
-from nova.mcp.types import McpServerCapabilities
+from nova.mcp.types import McpServerCapabilities, _mcp_store
+from nova.mcp.session import _mcp_sessions
+from nova.mcp.oauth import mcp_set_oauth_required, _oauth_store
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -74,7 +82,13 @@ def _bytes_to_str(bytes: List[UInt8]) raises -> String:
 def _clear_pool() raises:
     """Empty the live SSE subscriber pool (shared sys._nova_mcp state)."""
     var subs = _mcp_subscribers()
-    Python.evaluate("lambda l: l.clear()")(subs)
+    _ = subs.clear()
+    mcp_set_oauth_required(False)
+    _ = _mcp_sessions().clear()
+    var store = _mcp_store()
+    store["sampling_next_id"] = PythonObject(0)
+    _ = store.setdefault(PythonObject("sampling_pending"), Python.dict()).clear()
+    _ = store.setdefault(PythonObject("sampling_results"), Python.dict()).clear()
 
 
 def _pool_len() raises -> Int:
@@ -85,6 +99,7 @@ def _pool_len() raises -> Int:
 def _open_sub(sid: String) raises -> PythonObject:
     """Open an SSE subscriber via ``mcp_handler_get`` and return its sub dict."""
     var h = HeaderMap()
+    _mcp_sessions()[PythonObject(sid)] = PythonObject("")
     h.set("MCP-Session-Id", sid)
     var req = _make_req("/mcp", h^)
     var resp = mcp_handler_get(req)
@@ -152,6 +167,7 @@ def test_get_ok_headers() raises:
     """GET /mcp with MCP-Session-Id → 200 + SSE response headers."""
     _clear_pool()
     var h = HeaderMap()
+    _mcp_sessions()["sess-ok"] = PythonObject("")
     h.set("MCP-Session-Id", "sess-ok")
     var req = _make_req("/mcp", h^)
     var resp = mcp_handler_get(req)
@@ -171,6 +187,7 @@ def test_get_registers_subscriber() raises:
     """Connecting registers a subscriber with session id and a hello frame."""
     _clear_pool()
     var h = HeaderMap()
+    _mcp_sessions()["sess-1"] = PythonObject("")
     h.set("MCP-Session-Id", "sess-1")
     var req = _make_req("/mcp", h^)
     var resp = mcp_handler_get(req)
@@ -349,7 +366,7 @@ def test_full_subscribe_notify_flow() raises:
 
 
 def test_sampling_broadcasts_request_frame() raises:
-    """mcp_request_sampling queues a JSON-RPC request frame on every subscriber.
+    """Queue a JSON-RPC sampling request frame on the active subscriber.
 
     The frame carries an id (so the client can answer it) and the
     ``sampling/createMessage`` method with the messages + maxTokens params.
@@ -392,7 +409,8 @@ def test_sampling_poll_via_response_frame() raises:
     # Client answers: POST-style response frame with the same id.
     var ok = _try_handle_response_frame(
         '{"jsonrpc":"2.0","id":' + String(rid)
-        + ',"result":{"role":"assistant","content":[{"type":"text","text":"pong"}]}}'
+        + ',"result":{"role":"assistant","content":[{"type":"text","text":"pong"}]}}',
+        "sess-sampling",
     )
     assert_true(ok, "response frame should be recognised")
     var result = mcp_poll_sampling_result(rid)
@@ -408,7 +426,8 @@ def test_sampling_poll_via_response_frame() raises:
     var rid2 = mcp_request_sampling('[]', 8)
     var ok2 = _try_handle_response_frame(
         '{"jsonrpc":"2.0","id":' + String(rid2)
-        + ',"error":{"code":-1,"message":"llm down"}}'
+        + ',"error":{"code":-1,"message":"llm down"}}',
+        "sess-sampling",
     )
     assert_true(ok2, "error response frame recognised")
     var err = mcp_poll_sampling_result(rid2)
@@ -446,11 +465,131 @@ def test_sampling_caps_serialize() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_unknown_session_rejected() raises:
+    _clear_pool()
+    var h = HeaderMap()
+    h.set("MCP-Session-Id", "never-issued")
+    var resp = mcp_handler_get(_make_req("/mcp", h^))
+    assert_true(resp.status == 404, "unknown session must not open SSE")
+    assert_true(_pool_len() == 0, "unknown session must not register subscriber")
+
+
+def test_sampling_isolation() raises:
+    _clear_pool()
+    var a = _open_sub("isolate-a")
+    var b = _open_sub("isolate-b")
+    var rejected = False
+    try:
+        _ = mcp_request_sampling('[]', 8)
+    except:
+        rejected = True
+    assert_true(rejected, "ambiguous legacy sampling must fail closed")
+    var rid = mcp_request_sampling('[]', 8, session_id="isolate-a")
+    assert_true(_qlen(a) == 2 and _qlen(b) == 1, "sampling must reach only target session")
+    var frame = '{"jsonrpc":"2.0","id":' + String(rid) + ',"result":{"text":"private"}}'
+    assert_true(not _try_handle_response_frame(frame, "isolate-b"), "other session cannot answer")
+    assert_true(not _try_handle_response_frame(frame), "missing session cannot answer")
+    assert_true(_try_handle_response_frame(frame, "isolate-a"), "target session can answer")
+    assert_true(not _try_handle_response_frame(frame, "isolate-a"), "replayed answer must fail")
+    assert_true(Bool(mcp_poll_sampling_result(rid)), "only target answer is pollable")
+
+
+def test_authenticated_session_isolation() raises:
+    _clear_pool()
+    var server = McpServer(McpServerInfo("IdentityTest", "1"), McpServerCapabilities())
+    mcp_init_server(server^)
+    var oauth = _oauth_store()
+    var tokens = oauth["tokens"]
+    var a = Python.dict()
+    a["subject"] = PythonObject("alice")
+    a["expires_at"] = PythonObject(9999999999.0)
+    tokens["alice-token"] = a
+    var b = Python.dict()
+    b["subject"] = PythonObject("bob")
+    b["expires_at"] = PythonObject(9999999999.0)
+    tokens["bob-token"] = b
+    mcp_set_oauth_required(True)
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+    var h = HeaderMap()
+    h.set("Authorization", "Bearer alice-token")
+    var text = String('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
+    var bytes = List[UInt8]()
+    for byte in text.as_bytes():
+        bytes.append(byte)
+    var initialized = client.post("/mcp", body=bytes^, headers=h^)
+    assert_true(initialized.status == 200, "authenticated initialize succeeds")
+    var sid = initialized.headers.get("MCP-Session-Id")
+    assert_true(sid != "", "initialize issues a session")
+    var absent = HeaderMap()
+    absent.set("MCP-Session-Id", sid)
+    var missing = mcp_handler_get(_make_req("/mcp", absent^))
+    assert_true(missing.status == 401, "GET requires same authentication as POST")
+    var wrong = HeaderMap()
+    wrong.set("MCP-Session-Id", sid)
+    wrong.set("Authorization", "Bearer bob-token")
+    var denied = mcp_handler_get(_make_req("/mcp", wrong.copy()))
+    assert_true(denied.status == 403, "other subject cannot subscribe")
+    var denied_post = client.post("/mcp", headers=wrong^)
+    assert_true(denied_post.status == 403, "other subject cannot POST to session")
+    var own = HeaderMap()
+    own.set("MCP-Session-Id", sid)
+    own.set("Authorization", "Bearer alice-token")
+    var accepted = mcp_handler_get(_make_req("/mcp", own^))
+    assert_true(accepted.status == 200, "owner can subscribe")
+    var unknown = HeaderMap()
+    unknown.set("MCP-Session-Id", "never-issued")
+    unknown.set("Authorization", "Bearer alice-token")
+    var invalid = client.post("/mcp", headers=unknown^)
+    assert_true(invalid.status == 404, "unknown session rejected on POST")
+    mcp_set_oauth_required(False)
+
+
+def test_unprotected_post_unknown_session() raises:
+    _clear_pool()
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("MCP-Session-Id", "never-issued")
+    var response = client.post("/mcp", headers=headers^)
+    assert_true(response.status == 404, "anonymous POST must reject unknown session before dispatch")
+
+
+def test_oauth_mode_change_revokes_streams() raises:
+    _clear_pool()
+    var sub = _open_sub("anonymous-before-oauth")
+    var source = McpEventSource(sub.copy())
+    var rid = mcp_request_sampling('[]', 8, session_id="anonymous-before-oauth")
+    mcp_set_oauth_required(True)
+    assert_true(_is_closed(sub), "enabling OAuth closes anonymous streams")
+    assert_true(_qlen(sub) == 0, "queued frames cannot survive enabling OAuth")
+    var chunk = source.next(Cancel.never())
+    assert_true(not chunk, "old stream must end without draining private frames")
+    mcp_notify("notifications/message", '{"data":"after-auth"}')
+    assert_true(_qlen(sub) == 0, "old stream cannot receive protected broadcasts")
+    var frame = '{"jsonrpc":"2.0","id":' + String(rid) + ',"result":{}}'
+    assert_true(not _try_handle_response_frame(frame, "anonymous-before-oauth"), "old pending sampling is revoked")
+    var rejected = False
+    try:
+        _ = mcp_request_sampling('[]', 8, session_id="anonymous-before-oauth")
+    except:
+        rejected = True
+    assert_true(rejected, "old session cannot be a sampling target")
+    mcp_set_oauth_required(False)
+
+
 def main() raises:
     var total = 0
     var passed = 0
 
     var tests = List[String]()
+    tests.append("test_unknown_session_rejected")
+    tests.append("test_authenticated_session_isolation")
+    tests.append("test_sampling_isolation")
+    tests.append("test_unprotected_post_unknown_session")
+    tests.append("test_oauth_mode_change_revokes_streams")
     tests.append("test_get_missing_session_400")
     tests.append("test_get_ok_headers")
     tests.append("test_get_registers_subscriber")
@@ -470,7 +609,17 @@ def main() raises:
         var name = tests[i]
         total += 1
         try:
-            if name == "test_get_missing_session_400":
+            if name == "test_unknown_session_rejected":
+                test_unknown_session_rejected()
+            elif name == "test_authenticated_session_isolation":
+                test_authenticated_session_isolation()
+            elif name == "test_sampling_isolation":
+                test_sampling_isolation()
+            elif name == "test_unprotected_post_unknown_session":
+                test_unprotected_post_unknown_session()
+            elif name == "test_oauth_mode_change_revokes_streams":
+                test_oauth_mode_change_revokes_streams()
+            elif name == "test_get_missing_session_400":
                 test_get_missing_session_400()
             elif name == "test_get_ok_headers":
                 test_get_ok_headers()

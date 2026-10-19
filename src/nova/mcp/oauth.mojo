@@ -162,8 +162,23 @@ def pkce_pair() raises -> PythonObject:
 
 
 def mcp_set_oauth_required(require: Bool) raises:
-    """Enable/disable the MCP bearer-token gate on :func:`mcp_handler`."""
+    """Set the bearer gate; mode changes revoke existing sessions and streams."""
+    from nova.mcp.session import _mcp_sessions, _mcp_subscribers
+    from nova.mcp.types import _mcp_store
+
     var oauth = _oauth_store()
+    var previous = _py_bool(oauth.get(PythonObject("required"), PythonObject(False)))
+    if previous != require:
+        var subs = _mcp_subscribers()
+        for i in range(Int(py=subs.__len__())):
+            var sub = subs.__getitem__(PythonObject(i))
+            sub["closed"] = PythonObject(True)
+            _ = sub["queue"].clear()
+        _ = subs.clear()
+        _ = _mcp_sessions().clear()
+        var store = _mcp_store()
+        _ = store.setdefault(PythonObject("sampling_pending"), Python.dict()).clear()
+        _ = store.setdefault(PythonObject("sampling_results"), Python.dict()).clear()
     _ = oauth.__setitem__(PythonObject("required"), value=PythonObject(require))
 
 
@@ -172,27 +187,109 @@ def mcp_oauth_required() raises -> Bool:
     return _py_bool(oauth.get(PythonObject("required"), PythonObject(False)))
 
 
-def mcp_oauth_check_auth(auth_header: String) raises -> Bool:
-    """Validate ``Authorization: Bearer <token>`` against issued tokens."""
-    if auth_header == "":
-        return False
-    # "Bearer <token>".  Splitting on the first space is what
-    # ``str.split(' ', 1)`` did — everything after it is the token, spaces
-    # and all — and doing it here costs no Python call at all.
+def mcp_oauth_require_identity() raises -> Bool:
+    """True when a token must carry an authenticated subject (default True).
+
+    PKCE proves the *client* holds a secret; it proves nothing about who
+    consented, so the authorization endpoint fails closed unless the app
+    names an identity provider (:func:`mcp_set_oauth_authorizer`).  An app
+    that has no resource-owner login yet can turn this off to keep the
+    pre-identity behaviour — and with it the old exposure: one anonymous
+    principal for every caller.
+    """
+    var oauth = _oauth_store()
+    return _py_bool(
+        oauth.get(PythonObject("require_identity"), PythonObject(True))
+    )
+
+
+def mcp_set_oauth_require_identity(require: Bool) raises:
+    """Turn subject enforcement off (escape hatch) or back on."""
+    var oauth = _oauth_store()
+    _ = oauth.__setitem__(
+        PythonObject("require_identity"), value=PythonObject(require)
+    )
+
+
+def mcp_set_oauth_authorizer(authorizer: PythonObject) raises:
+    """Set a trusted identity/consent callback or None to disable authorization.
+
+    Called with (Authorization header, client_id, redirect_uri, scope).
+    Return a stable nonempty subject only after authenticating the user and
+    approving this client and scope; return None or an empty string to deny.
+    Request parameters, registration and PKCE are not identity proof.
+    """
+    var oauth = _oauth_store()
+    oauth["authorize"] = authorizer
+
+
+def _oauth_token_entry(auth_header: String) raises -> PythonObject:
+    """The live token entry for ``Authorization: Bearer <token>``, else None.
+
+    One lookup for both the gate and the subject: an expired or unknown
+    token is None, and callers never re-walk the store for the same header.
+    """
     var sp = auth_header.find(" ")
     if sp < 0:
-        return False
+        return PythonObject(None)
     var scheme = String(auth_header[byte=0:sp])
     var token = String(auth_header[byte=sp + 1:])
     if scheme.lower() != "bearer" or token == "":
-        return False
-    var oauth = _oauth_store()
-    var tokens = oauth.get(PythonObject("tokens"), Python.dict())
+        return PythonObject(None)
+    var tokens = _oauth_store()["tokens"]
     var entry = tokens.get(PythonObject(token))
     if _py_is_none(entry) != 0:
-        return False
+        return PythonObject(None)
     var exp = _py_float(entry.get(PythonObject("expires_at"), PythonObject(0)))
-    return _py_now() < exp
+    if _py_now() >= exp:
+        return PythonObject(None)
+    return entry
+
+
+def mcp_oauth_subject(auth_header: String) raises -> String:
+    """The subject the bearer was issued to, or "" when it proves none.
+
+    Empty means "no identity", which is *not* the same as "no token":
+    :func:`mcp_oauth_check_auth` decides whether that is admissible.
+    """
+    var entry = _oauth_token_entry(auth_header)
+    if _py_is_none(entry) != 0:
+        return ""
+    return String(entry.get(PythonObject("subject"), PythonObject("")))
+
+
+def mcp_oauth_scope(auth_header: String) raises -> String:
+    """The scope the bearer was consented for, or "" when it carries none.
+
+    The other half of what an access token says: *who* is
+    :func:`mcp_oauth_subject`, and *what* they agreed to — the scope the
+    authorizer was asked to approve and did not deny. It travels with the
+    code and then with the token, so a token minted for one consent is no
+    longer indistinguishable from one minted for another. Same empty
+    string for "no such token" and "no scope recorded"; the gate is
+    :func:`mcp_oauth_check_auth`, not this.
+    """
+    var entry = _oauth_token_entry(auth_header)
+    if _py_is_none(entry) != 0:
+        return ""
+    return String(entry.get(PythonObject("scope"), PythonObject("")))
+
+
+def mcp_oauth_check_auth(auth_header: String) raises -> Bool:
+    """Accept a live issued bearer — and, by default, one with a subject.
+
+    With identity enforcement on (the default) a token issued without a
+    subject is refused: :func:`mcp_oauth_subject` is what binds a session
+    to a principal, so an anonymous token would leave every session in
+    one shared bucket.  Turn enforcement off and a live token without a
+    subject is accepted again (the pre-identity behaviour).
+    """
+    var entry = _oauth_token_entry(auth_header)
+    if _py_is_none(entry) != 0:
+        return False
+    if not mcp_oauth_require_identity():
+        return True
+    return String(entry.get(PythonObject("subject"), PythonObject(""))) != ""
 
 
 # ── Server endpoints ────────────────────────────────────────────────────
@@ -277,6 +374,10 @@ def _oauth_authorize(req: NovaRequest) raises -> Response:
     if method == "":
         method = "S256"
     var state = req.query("state")
+    # The scope is part of what the code is minted for, so it travels with
+    # it — see ``mcp_oauth_scope``: a token has to say *what* was agreed
+    # to, not only *who* agreed.
+    var scope = req.query("scope")
     if client_id == "" or redirect_uri == "" or challenge == "":
         return nova_json(
             '{"error":"invalid_request","error_description":"missing client_id, redirect_uri or code_challenge"}',
@@ -298,10 +399,56 @@ def _oauth_authorize(req: NovaRequest) raises -> Response:
             '{"error":"invalid_request","error_description":"redirect_uri not registered"}',
             status=400,
         )
+    var authorizer = oauth.get(PythonObject("authorize"))
+    if _py_is_none(authorizer) != 0:
+        if mcp_oauth_require_identity():
+            return nova_json('{"error":"access_denied","error_description":"identity authorizer not configured"}', status=403)
+        # Escape hatch: no identity provider and enforcement off — the
+        # pre-identity flow, which issues a code that proves nothing about
+        # the resource owner.
+        return _oauth_authorize_issue(
+            oauth, client_id, redirect_uri, challenge, method, state, "", scope
+        )
+    var subject = ""
+    try:
+        var identity = authorizer(PythonObject(req.header("Authorization", "")), PythonObject(client_id), PythonObject(redirect_uri), PythonObject(req.query("scope")))
+        if _py_is_none(identity) == 0:
+            var builtins = Python.import_module("builtins")
+            if _py_bool(builtins.isinstance(identity, builtins.str)):
+                subject = String(identity)
+    except:
+        return nova_json('{"error":"access_denied"}', status=403)
+    if subject == "":
+        return nova_json('{"error":"access_denied"}', status=403)
+    return _oauth_authorize_issue(
+        oauth, client_id, redirect_uri, challenge, method, state, subject, scope
+    )
+
+
+def _oauth_authorize_issue(
+    oauth: PythonObject,
+    client_id: String,
+    redirect_uri: String,
+    challenge: String,
+    method: String,
+    state: String,
+    subject: String,
+    scope: String,
+) raises -> Response:
+    """Mint and store one authorization code bound to *subject* and *scope*.
+
+    *subject* is "" only for the unauthenticated escape-hatch flow; every
+    other path reaches this function through an authorizer that returned
+    a stable non-empty principal. *scope* is what the code was minted
+    for: in the identity flow the authorizer was asked to approve it and
+    did not deny; in the escape-hatch flow nobody approved anything.
+    """
     var code = "code-" + random_hex(12)
     var codes = oauth["codes"]
     var entry = Python.dict()
     _ = entry.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
+    _ = entry.__setitem__(PythonObject("subject"), value=PythonObject(subject))
+    _ = entry.__setitem__(PythonObject("scope"), value=PythonObject(scope))
     _ = entry.__setitem__(PythonObject("challenge"), value=PythonObject(challenge))
     _ = entry.__setitem__(PythonObject("method"), value=PythonObject(method))
     _ = entry.__setitem__(PythonObject("redirect_uri"), value=PythonObject(redirect_uri))
@@ -355,7 +502,11 @@ def _oauth_token(req: NovaRequest) raises -> Response:
         )
     var e_client = String(entry.get(PythonObject("client_id"), PythonObject("")))
     var e_uri = String(entry.get(PythonObject("redirect_uri"), PythonObject("")))
-    if e_client != client_id or (redirect_uri != "" and e_uri != redirect_uri):
+    # The authorization request always carries a redirect_uri, so RFC 6749
+    # §4.1.3 makes it REQUIRED here too: comparing only when the caller
+    # bothered to send one let a code be redeemed without proving the
+    # binding it was issued under.
+    if e_client != client_id or e_uri != redirect_uri:
         return nova_json(
             '{"error":"invalid_grant","error_description":"client/redirect mismatch"}',
             status=400,
@@ -372,19 +523,32 @@ def _oauth_token(req: NovaRequest) raises -> Response:
             '{"error":"invalid_grant","error_description":"PKCE verification failed"}',
             status=400,
         )
+    var subject = String(entry.get(PythonObject("subject"), PythonObject("")))
+    if subject == "" and mcp_oauth_require_identity():
+        return nova_json(
+            '{"error":"invalid_grant","error_description":"code carries no subject"}',
+            status=400,
+        )
+    # What was consented travels with the credential, not just with the
+    # exchange that produced it — ``mcp_oauth_scope`` reads it back.
+    var scope = String(entry.get(PythonObject("scope"), PythonObject("")))
     # One-time code — consume it
     _ = codes.pop(PythonObject(code), PythonObject(None))
     var token = "mcp-token-" + random_hex(24)
     var tokens = oauth["tokens"]
     var ttl = Int(py=oauth.get(PythonObject("token_ttl"), PythonObject(3600)))
     var tentry = Python.dict()
+    _ = tentry.__setitem__(PythonObject("subject"), value=PythonObject(subject))
     _ = tentry.__setitem__(PythonObject("client_id"), value=PythonObject(client_id))
+    _ = tentry.__setitem__(PythonObject("scope"), value=PythonObject(scope))
     _ = tentry.__setitem__(PythonObject("expires_at"), value=PythonObject(now + Float64(ttl)))
     _ = tokens.__setitem__(PythonObject(token), value=tentry)
     var resp = _new_object()
     resp.set("access_token", Value(token))
     resp.set("token_type", Value("Bearer"))
     resp.set("expires_in", Value(ttl))
+    if scope != "":
+        resp.set("scope", Value(scope))
     return nova_json(dumps(resp))
 
 

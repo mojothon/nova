@@ -2,7 +2,7 @@
 
 The GET handler mints one subscriber per ``MCP-Session-Id`` header,
 buffering server-initiated notifications; ``mcp_request_sampling``
-broadcasts ``sampling/createMessage`` over the same pool and
+targets ``sampling/createMessage`` over the same pool and
 ``_try_handle_response_frame`` deposits the client's answer for
 ``mcp_poll_sampling_result``.
 
@@ -29,6 +29,28 @@ from nova.mcp.types import (
 )
 
 
+def _mcp_sessions() raises -> PythonObject:
+    return _mcp_store().setdefault(PythonObject("sessions"), Python.dict())
+
+
+def _mcp_issue_session(subject: String) raises -> String:
+    from nova.core.rand import random_hex
+
+    var sid = "mcp-session-" + random_hex(24)
+    _mcp_sessions()[PythonObject(sid)] = PythonObject(subject)
+    return sid
+
+
+def _mcp_session_status(sid: String, subject: String) raises -> Int:
+    """0 admits, 404 unknown, 403 belongs to another subject."""
+    var owner = _mcp_sessions().get(PythonObject(sid))
+    if owner == PythonObject(None):
+        return 404
+    if String(owner) != subject:
+        return 403
+    return 0
+
+
 def mcp_handler_get(req: NovaRequest) raises -> Response:
     """MCP GET handler — long-lived SSE stream for server→client
     notifications.
@@ -40,6 +62,24 @@ def mcp_handler_get(req: NovaRequest) raises -> Response:
     pool.  Subscribers whose client has gone away (cancelled) are marked
     closed and pruned lazily on the next broadcast.
     """
+    from nova.mcp.oauth import (
+        mcp_oauth_required,
+        mcp_oauth_check_auth,
+        mcp_oauth_subject,
+    )
+
+    # The same gate as the POST endpoint, not a paraphrase of it. Asking
+    # ``mcp_oauth_subject(...) != ""`` here agreed with
+    # ``mcp_oauth_check_auth`` while identity enforcement was on and
+    # parted ways with it once the opt-out was used: a live token that
+    # proves no subject was admitted on POST and refused here, so the
+    # escape hatch issued a token that could never open this stream.
+    var subject = ""
+    if mcp_oauth_required():
+        var auth = req.header("Authorization", "")
+        if not mcp_oauth_check_auth(auth):
+            return nova_json('{"error":"unauthorized"}', status=401)
+        subject = mcp_oauth_subject(auth)
     var sid = req.header("MCP-Session-Id", "")
     if sid == "":
         return nova_json(
@@ -47,6 +87,9 @@ def mcp_handler_get(req: NovaRequest) raises -> Response:
             status=400,
         )
 
+    var session_status = _mcp_session_status(sid, subject)
+    if session_status != 0:
+        return nova_json('{"error":"invalid session"}', status=session_status)
     var sub = Python.dict()
     _ = sub.__setitem__("queue", value=Python.list())
     _ = sub.__setitem__("closed", value=PythonObject(False))
@@ -196,11 +239,11 @@ def mcp_request_sampling(
     system_prompt: String = "",
     temperature: Float64 = 1.0,
     stop_sequences: String = "[]",
+    session_id: String = "",
 ) raises -> Int:
     """Issue a server-initiated ``sampling/createMessage`` request.
 
-    The server broadcasts a JSON-RPC *request* (with an id) over the SSE
-    subscriber pool; a connected client answers it by POSTing a JSON-RPC
+    The server sends a JSON-RPC *request* (with an id) to one session; a connected client answers it by POSTing a JSON-RPC
     *response* with the same id back to the MCP endpoint.  This call is
     non-blocking — poll for the answer with
     :func:`mcp_poll_sampling_result`.
@@ -211,10 +254,31 @@ def mcp_request_sampling(
         system_prompt: Optional system prompt.
         temperature: Sampling temperature (default 1.0).
         stop_sequences: Optional JSON array of stop strings.
+        session_id: Issued target session. Omission requires one active session.
 
     Returns:
         The request id used to poll for the result.
     """
+    var target = session_id
+    var subs = _mcp_subscribers()
+    if target == "":
+        for i in range(Int(py=subs.__len__())):
+            var sub = subs.__getitem__(PythonObject(i))
+            if sub.get(PythonObject("closed"), PythonObject(False)) == PythonObject(True):
+                continue
+            var sid = String(sub["session"])
+            if target != "" and target != sid:
+                raise Error("Sampling requires an explicit target session")
+            target = sid
+    if target == "" or _mcp_sessions().get(PythonObject(target)) == PythonObject(None):
+        raise Error("Sampling requires an issued target session")
+    var connected = False
+    for i in range(Int(py=subs.__len__())):
+        var sub = subs.__getitem__(PythonObject(i))
+        if String(sub["session"]) == target and sub.get(PythonObject("closed"), PythonObject(False)) != PythonObject(True):
+            connected = True
+    if not connected:
+        raise Error("Sampling target has no active SSE stream")
     var store = _mcp_store()
     var next_id = Int(
         py=Python.int(store.get(PythonObject("sampling_next_id"), PythonObject(0)))
@@ -238,7 +302,12 @@ def mcp_request_sampling(
         + ',"method":"' + MCP_SAMPLING_CREATE_MESSAGE
         + '","params":' + params_json + "}\n\n"
     )
-    _broadcast_frame(full)
+    var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
+    pending[PythonObject(next_id)] = PythonObject(target)
+    for i in range(Int(py=subs.__len__())):
+        var sub = subs.__getitem__(PythonObject(i))
+        if String(sub["session"]) == target and sub.get(PythonObject("closed"), PythonObject(False)) != PythonObject(True):
+            _ = sub["queue"].append(PythonObject(full))
     return next_id
 
 
@@ -263,7 +332,7 @@ def mcp_poll_sampling_result(request_id: Int) raises -> Optional[String]:
     return Optional[String](text^)
 
 
-def _try_handle_response_frame(body_text: String) raises -> Bool:
+def _try_handle_response_frame(body_text: String, session_id: String = "") raises -> Bool:
     """Store a JSON-RPC response frame as a sampling result.
 
     Response frames carry an id but no method; they arrive on the POST
@@ -296,6 +365,16 @@ def _try_handle_response_frame(body_text: String) raises -> Bool:
         pass
     if not has_id:
         return False
+    var store = _mcp_store()
+    var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
+    var target = pending.get(PythonObject(rid))
+    if target == PythonObject(None) or session_id == "" or String(target) != session_id:
+        return False
+    try:
+        if parsed["jsonrpc"].string_value() != "2.0":
+            return False
+    except:
+        return False
     var result_json = "{}"
     var is_error = False
     try:
@@ -308,8 +387,8 @@ def _try_handle_response_frame(body_text: String) raises -> Bool:
             var ev = parsed["error"]
             result_json = '{"error":' + dumps(ev) + "}"
         except:
-            pass
-    var store = _mcp_store()
+            return False
+    _ = pending.pop(PythonObject(rid))
     var results = store.setdefault(PythonObject("sampling_results"), Python.dict())
     _ = results.__setitem__(PythonObject(rid), value=PythonObject(result_json))
     return True

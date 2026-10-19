@@ -115,16 +115,46 @@ var result = mcp_poll_sampling_result(req_id)
 MCP 端点可叠加 OAuth 2.1 门禁（RFC 7591 动态注册 + PKCE）：
 
 ```mojo
-from nova.mcp import mount_oauth, mcp_set_oauth_required
+from nova.mcp import mount_oauth, mcp_set_oauth_required, mcp_set_oauth_authorizer
 
 # 1) 挂载 /oauth/* 端点（register + authorize + token）
 mount_oauth(mut app)
 
-# 2) 开启 Bearer 校验：无合法 token 的 MCP 请求返回 401
+# 2) 提供身份与授权：返回稳定的非空主体（subject）表示已认证该用户并同意
+#    本次 client_id / redirect_uri / scope；返回 None 或空串表示拒绝。
+#    未配置时 /oauth/authorize 直接 403（PKCE 只证明客户端持有密钥，
+#    不证明“谁”同意了授权），令牌与会话都绑定该主体。
+mcp_set_oauth_authorizer(
+    Python.evaluate("lambda auth, cid, uri, scope: 'user-42'")
+)
+
+# 3) 开启 Bearer 校验：无合法 token（或未携带主体）的 MCP 请求返回 401
 mcp_set_oauth_required(True)
 ```
 
-客户端侧工具：`pkce_pair()` 生成 (verifier, challenge) 对，`pkce_challenge(verifier)` / `pkce_verifier()` 单独生成，`oauth_exchange_code(base_url, client_id, code, verifier, redirect_uri)` 换取访问令牌，`mcp_oauth_check_auth(auth_header)` 手动校验。
+未配置授权器时 `/oauth/authorize` 直接返回 403（fail-closed）。暂无资源所有者登录的应用可显式退回旧行为：
+
+```mojo
+from nova.mcp import mcp_set_oauth_require_identity
+
+# 关闭主体强制：PKCE 流程照旧签发令牌，但令牌不携带主体，
+# 所有会话落在同一个匿名主体下（mcp_oauth_subject 为空串）。
+mcp_set_oauth_require_identity(False)
+```
+
+开启 Bearer 门禁后，除 `initialize` 外的请求必须携带由同一主体签发的 `MCP-Session-Id`：未知会话 404、跨主体访问 403。POST（`mcp_handler`）与 GET 流（`mcp_handler_get`）共用同一道门，退路模式下两处放行规则一致。
+
+**同意了什么也要跟着凭证走**：授权时请求的 `scope` 会随 code 一起签发，兑换时原样进入令牌，`/oauth/token` 响应带 `scope` 字段，服务端可用 `mcp_oauth_scope(auth_header)` 读回（与 `mcp_oauth_subject` 并列：一个说「谁」，一个说「同意了什么」）。未请求 scope 时为空串，响应里不带该字段。兑换时 `redirect_uri` 为**必填**且与 code 签发时完全一致（RFC 6749 §4.1.3：授权请求带了该参数，兑换就必须带且逐字节相同）——省略即 `invalid_grant`。
+
+```mojo
+from nova.mcp import mcp_oauth_scope
+
+# 在业务侧按同意范围收窄能力，而不是拿到 token 就当全权
+if mcp_oauth_scope(auth_header) != "mcp:read":
+    ...
+```
+
+客户端侧工具：`pkce_pair()` 生成 (verifier, challenge) 对，`pkce_challenge(verifier)` / `pkce_verifier()` 单独生成，`oauth_exchange_code(base_url, client_id, code, verifier, redirect_uri)` 换取访问令牌（`redirect_uri` 必填），`mcp_oauth_check_auth(auth_header)` 手动校验。
 
 ## 客户端 McpClient
 

@@ -81,6 +81,11 @@ from nova.mcp.server import (
 from nova.mcp.oauth import (
     mount_oauth,
     mcp_set_oauth_required,
+    mcp_set_oauth_authorizer,
+    mcp_set_oauth_require_identity,
+    mcp_oauth_require_identity,
+    mcp_oauth_subject,
+    mcp_oauth_scope,
     mcp_oauth_required,
     mcp_oauth_check_auth,
     pkce_pair,

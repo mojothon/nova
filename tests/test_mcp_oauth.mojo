@@ -7,13 +7,20 @@ from std.memory import unsafe_memcpy
 from std.python import Python, PythonObject
 
 from nova.http import HeaderMap
+from nova.http.request import Request
+from flare.net import SocketAddr, IpAddr
+from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text, body_json
 from nova.app import Nova
 from nova.mcp.oauth import (
     mount_oauth, pkce_pair, mcp_oauth_check_auth, _oauth_store,
+    mcp_set_oauth_authorizer, mcp_oauth_subject, mcp_oauth_scope,
+    mcp_set_oauth_require_identity, mcp_oauth_require_identity,
+    mcp_set_oauth_required, mcp_oauth_required,
 )
 from nova.mcp.registration import mcp_init_server
-from nova.mcp.server import McpServer
+from nova.mcp.server import McpServer, mcp_handler_get
+from nova.mcp.session import _mcp_issue_session, _mcp_sessions
 from nova.mcp.types import McpServerCapabilities, McpServerInfo
 
 comptime OOB = "urn:ietf:wg:oauth:2.0:oob"
@@ -43,6 +50,7 @@ def _init_store() raises:
     var caps = McpServerCapabilities(tools=True)
     var server = McpServer(McpServerInfo("OauthTestServer", "0.1"), caps)
     mcp_init_server(server^)
+    mcp_set_oauth_authorizer(Python.evaluate("lambda auth, cid, uri, scope: 'test-user'"))
 
 
 def test_dynamic_client_registration_shape() raises:
@@ -194,6 +202,7 @@ def test_full_pkce_exchange_issues_token() raises:
         t["access_token"].string_value().startswith("mcp-token-"),
         "access_token has the mcp-token- prefix",
     )
+    assert_true(mcp_oauth_subject("Bearer " + t["access_token"].string_value()) == "test-user", "issued token binds subject")
     assert_true(t["token_type"].string_value() == "Bearer", "token_type is Bearer")
     assert_true(t["expires_in"].int_value() == 3600, "expires_in defaults to 3600")
     assert_true(
@@ -429,8 +438,260 @@ def test_bearer_gate_header_shapes() raises:
     _ = tokens.pop(PythonObject(token), PythonObject(None))
 
 
+def test_authorize_requires_identity_provider() raises:
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(client.post("/oauth/register", body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'), headers=headers^))["client_id"].string_value()
+    var oauth = _oauth_store()
+    _ = oauth["codes"].clear()
+    _ = oauth.pop(PythonObject("authorize"), PythonObject(None))
+    var resp = client.get("/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB + "&code_challenge=" + String(pkce_pair()["challenge"]))
+    assert_true(resp.status == 403, "PKCE alone must not authorize an identity")
+    assert_true(Int(py=oauth["codes"].__len__()) == 0, "unauthenticated authorize must not issue a code")
+
+
+def test_identity_enforcement_opt_out() raises:
+    """Flipping enforcement off restores the pre-identity flow — and only then.
+
+    The escape hatch is what makes the fail-closed default shippable, so it
+    needs its own test: with enforcement off an app that has no resource-owner
+    login can still complete PKCE, and the token it gets proves no identity
+    (:func:`mcp_oauth_subject` stays empty).  Enforcement is restored at the
+    end, or every later test in this file would run unsecured.
+    """
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(client.post("/oauth/register", body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'), headers=headers^))["client_id"].string_value()
+    var oauth = _oauth_store()
+    _ = oauth.pop(PythonObject("authorize"), PythonObject(None))
+
+    mcp_set_oauth_require_identity(False)
+    assert_true(not mcp_oauth_require_identity(), "opt-out is observable")
+    var pair = pkce_pair()
+    var resp = client.get(
+        "/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB
+        + "&code_challenge=" + String(pair["challenge"])
+    )
+    assert_true(resp.status == 200, "opt-out authorize still issues a code")
+    var code = String(body_json(resp)["code"].string_value())
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&client_id=" + cid
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&redirect_uri=" + OOB
+    )
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var tok = body_json(client.post("/oauth/token", body=_str_to_bytes(form), headers=form_headers^))
+    var access = String(tok["access_token"].string_value())
+    assert_true(mcp_oauth_check_auth("Bearer " + access), "opt-out token is accepted")
+    assert_true(mcp_oauth_subject("Bearer " + access) == "", "opt-out token proves no subject")
+
+    mcp_set_oauth_require_identity(True)
+    assert_true(mcp_oauth_require_identity(), "enforcement restored")
+    assert_true(
+        not mcp_oauth_check_auth("Bearer " + access),
+        "a subjectless token is refused once enforcement is back on",
+    )
+    _init_store()
+
+
+def test_token_carries_the_consent() raises:
+    """What the code was bound to at issue time has to survive redemption.
+
+    Two bindings are made when the code is minted: the scope the
+    authorizer was asked to approve (and did not deny) and the
+    redirect_uri the code was minted for. Both used to be dropped on the
+    way to the token — the scope was never recorded at all, so a token
+    issued for one consent was indistinguishable from one issued for
+    another, and the redirect_uri comparison was skipped whenever the
+    caller left the parameter out, which is exactly the case RFC 6749
+    §4.1.3 says must be checked (the authorization request always carries
+    one).
+    """
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var json_headers = HeaderMap()
+    json_headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=json_headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = String(
+        body_json(
+            client.get(
+                "/oauth/authorize?client_id=" + cid
+                + "&redirect_uri=" + OOB
+                + "&code_challenge=" + String(pair["challenge"])
+                + "&code_challenge_method=S256"
+                + "&scope=mcp:read"
+            )
+        )["code"].string_value()
+    )
+
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var without_uri = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+    )
+    var refused = client.post(
+        "/oauth/token", body=_str_to_bytes(without_uri), headers=form_headers^
+    )
+    assert_true(
+        refused.status == 400,
+        "a redemption that does not prove the redirect_uri is refused",
+    )
+    assert_true(
+        body_text(refused).find("redirect") != -1,
+        "the error names the redirect mismatch",
+    )
+
+    var with_uri = without_uri + "&redirect_uri=" + OOB
+    var granted_headers = HeaderMap()
+    granted_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var granted = client.post(
+        "/oauth/token", body=_str_to_bytes(with_uri), headers=granted_headers^
+    )
+    assert_true(granted.status == 200, "the full redemption succeeds")
+    var issued = body_json(granted)
+    var scope = ""
+    try:
+        scope = issued["scope"].string_value()
+    except:
+        scope = ""
+    assert_true(scope == "mcp:read", "the token response carries the scope")
+    var access = String(issued["access_token"].string_value())
+    assert_true(
+        mcp_oauth_scope("Bearer " + access) == "mcp:read",
+        "and so does the token itself, not just the response",
+    )
+    assert_true(
+        mcp_oauth_check_auth("Bearer " + access), "the token is still usable"
+    )
+
+
+def _sse_status(sid: String, auth: String) raises -> Int:
+    """Status of one ``GET /mcp`` stream request (the SSE entry point)."""
+    var h = HeaderMap()
+    h.set("MCP-Session-Id", sid)
+    if auth != "":
+        h.set("Authorization", auth)
+    var raw = Request(
+        method=String("GET"),
+        url="/mcp",
+        body=List[UInt8](),
+        version=String("HTTP/1.1"),
+        peer=SocketAddr(IpAddr("127.0.0.1", False), UInt16(0)),
+        expose_errors=True,
+    )
+    raw.headers = h^
+    var req = NovaRequest(raw, Dict[String, String]())
+    return mcp_handler_get(req).status
+
+
+def test_sse_gate_is_the_post_gate() raises:
+    """One endpoint, one identity rule.
+
+    POST consults :func:`mcp_oauth_check_auth`; the GET stream asked
+    ``mcp_oauth_subject(...) != ""`` instead. The two agree while
+    enforcement is on and disagree the moment it is off: with the opt-out
+    a live token that proves no subject is admitted on POST and refused
+    on GET, so the escape hatch hands out a token that can never open
+    the stream it was issued to authorize.
+    """
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var json_headers = HeaderMap()
+    json_headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=json_headers^,
+        )
+    )["client_id"].string_value()
+    var oauth = _oauth_store()
+    _ = oauth.pop(PythonObject("authorize"), PythonObject(None))
+    mcp_set_oauth_require_identity(False)
+
+    var pair = pkce_pair()
+    var code = String(
+        body_json(
+            client.get(
+                "/oauth/authorize?client_id=" + cid
+                + "&redirect_uri=" + OOB
+                + "&code_challenge=" + String(pair["challenge"])
+            )
+        )["code"].string_value()
+    )
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var access = String(
+        body_json(
+            client.post(
+                "/oauth/token",
+                body=_str_to_bytes(
+                    "grant_type=authorization_code&code=" + code
+                    + "&code_verifier=" + String(pair["verifier"])
+                    + "&client_id=" + cid
+                    + "&redirect_uri=" + OOB
+                ),
+                headers=form_headers^,
+            )
+        )["access_token"].string_value()
+    )
+    assert_true(
+        mcp_oauth_check_auth("Bearer " + access),
+        "the POST gate admits the opt-out token (control)",
+    )
+    assert_true(
+        mcp_oauth_subject("Bearer " + access) == "",
+        "and it proves no subject (control)",
+    )
+
+    mcp_set_oauth_required(True)
+    var sid = _mcp_issue_session("")
+    assert_true(
+        _sse_status(sid, "Bearer " + access) == 200,
+        "the GET stream admits exactly what the POST gate admits",
+    )
+    assert_true(
+        _sse_status(sid, "") == 401,
+        "and still refuses a caller with no token at all",
+    )
+
+    mcp_set_oauth_require_identity(True)
+    mcp_set_oauth_required(False)
+    _ = _mcp_sessions().clear()
+    _init_store()
+
+
 def main() raises:
     """Run all MCP OAuth tests."""
+    test_token_carries_the_consent()
+    test_sse_gate_is_the_post_gate()
+    test_authorize_requires_identity_provider()
+    test_identity_enforcement_opt_out()
     test_dynamic_client_registration_shape()
     test_register_defaults_without_body()
     test_authorize_oob_returns_code_and_state()

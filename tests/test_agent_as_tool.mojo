@@ -32,6 +32,7 @@ from nova.mcp.server import (
 from nova.mcp.oauth import (
     mount_oauth, pkce_pair, pkce_challenge,
     mcp_set_oauth_required, mcp_oauth_required, mcp_oauth_check_auth,
+    mcp_set_oauth_authorizer,
 )
 
 from nova.agent.agent import Agent
@@ -92,6 +93,7 @@ def _start_llm(mode: String) raises -> String:
     var proc = sub.Popen(
         args,
         stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
         universal_newlines=PythonObject(True),
     )
     var line = proc.stdout.readline()
@@ -104,9 +106,9 @@ def _start_llm(mode: String) raises -> String:
 def _stop_mock_servers() raises:
     """Terminate every spawned mock LLM server.
 
-    The Popen'd mock inherits this process's stdout (the tee pipe in
-    run_tests.sh); leaving it alive would hold the pipe write-end open
-    and stall the harness forever.
+    Belt and braces: the mock already redirects stderr to DEVNULL and runs
+    mock_watchdog, so it dies with this process even on a crash.  Terminating
+    it here keeps the window (and the port) as short as possible.
     """
     var sys = Python.import_module("sys")
     for mode in ["direct", "tools"]:
@@ -220,6 +222,13 @@ def test_mcp_oauth_pkce() raises:
         Python.evaluate("lambda args: [{'type': 'text', 'text': 'hi'}]"),
     )
     mcp_init_server(server^)
+    # PKCE proves the client holds a secret; it proves nothing about *who*
+    # consented.  authorize() fails closed unless the app names an identity
+    # provider, so this flow installs one (see test_mcp_oauth.mojo for the
+    # unconfigured case).
+    mcp_set_oauth_authorizer(
+        Python.evaluate("lambda auth, cid, uri, scope: 'agent-test-user'")
+    )
     app.post("/mcp", mcp_handler)
     var client = TestClient.from_app(app)
 
@@ -285,14 +294,30 @@ def test_mcp_oauth_pkce() raises:
     var auth_headers = HeaderMap()
     auth_headers.set("Content-Type", "application/json")
     auth_headers.set("Authorization", "Bearer " + access_token)
-    var ping2 = _str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"ping"}')
-    var resp_yes = client.post("/mcp", body=ping2^, headers=auth_headers^)
-    _assert_true(resp_yes.status == 200, "200 with bearer token")
+    # The gate is not only "has a token": a session is now bound to the
+    # subject the token proves, so a request that is not `initialize` must
+    # carry a session issued to that same subject.
+    var init = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":2,"method":"initialize","params":'
+        + '{"protocolVersion":"2025-06-18","capabilities":{},'
+        + '"clientInfo":{"name":"t","version":"1"}}}'
+    )
+    var resp_init = client.post("/mcp", body=init^, headers=auth_headers.copy())
+    _assert_true(resp_init.status == 200, "initialize accepted with bearer")
+    var session_id = resp_init.headers.get("MCP-Session-Id")
+    _assert_true(session_id != "", "initialize issues a session id")
+
+    var ping_headers = auth_headers.copy()
+    ping_headers.set("MCP-Session-Id", session_id)
+    var ping2 = _str_to_bytes('{"jsonrpc":"2.0","id":3,"method":"ping"}')
+    var resp_yes = client.post("/mcp", body=ping2^, headers=ping_headers^)
+    _assert_true(resp_yes.status == 200, "200 with bearer token and session")
 
     var bogus_headers = HeaderMap()
     bogus_headers.set("Content-Type", "application/json")
     bogus_headers.set("Authorization", "Bearer bogus")
-    var ping3 = _str_to_bytes('{"jsonrpc":"2.0","id":3,"method":"ping"}')
+    bogus_headers.set("MCP-Session-Id", session_id)
+    var ping3 = _str_to_bytes('{"jsonrpc":"2.0","id":4,"method":"ping"}')
     var resp_bad = client.post("/mcp", body=ping3^, headers=bogus_headers^)
     _assert_true(resp_bad.status == 401, "401 with bogus token")
 

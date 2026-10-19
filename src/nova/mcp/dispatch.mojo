@@ -30,7 +30,7 @@ from nova.mcp.types import (
     MCP_PROMPTS_LIST, MCP_PROMPTS_GET,
     MCP_PING,
 )
-from nova.mcp.session import _try_handle_response_frame
+from nova.mcp.session import _try_handle_response_frame, _mcp_issue_session, _mcp_session_status
 
 
 def mcp_handler(req: NovaRequest) raises -> Response:
@@ -47,14 +47,31 @@ def mcp_handler(req: NovaRequest) raises -> Response:
             '{"jsonrpc":"2.0","error":{"code":-32029,"message":"rate limit exceeded"}}',
             status=429,
         )
-    if _mcp_oauth_required():
+    from nova.mcp.oauth import mcp_oauth_check_auth, mcp_oauth_subject
+
+    var subject = ""
+    var required = _mcp_oauth_required()
+    if required:
         var auth = req.header("Authorization", "")
-        if not _mcp_oauth_check(auth):
+        if not mcp_oauth_check_auth(auth):
             return nova_json(
                 '{"jsonrpc":"2.0","error":{"code":-32001,"message":"unauthorized"}}',
                 status=401,
             )
-    return _dispatch_json_rpc(req)
+        subject = mcp_oauth_subject(auth)
+    var sid = req.header("MCP-Session-Id", "")
+    if sid != "":
+        var session_status = _mcp_session_status(sid, subject)
+        if session_status != 0:
+            return nova_json('{"error":"invalid session"}', status=session_status)
+    elif required:
+        var rpc = JsonRpcRequest.parse(req.body_text())
+        if not rpc:
+            return nova_json('{"error":"Missing MCP-Session-Id"}', status=400)
+        var parsed = rpc.take()
+        if parsed.method != MCP_INITIALIZE or not parsed.has_id:
+            return nova_json('{"error":"Missing MCP-Session-Id"}', status=400)
+    return _dispatch_json_rpc(req, subject)
 
 
 # ── Rate limiting (MCP-level token bucket) ──────────────────────────────
@@ -137,7 +154,7 @@ def _mcp_oauth_check(auth: String) raises -> Bool:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _dispatch_json_rpc(req: NovaRequest) raises -> Response:
+def _dispatch_json_rpc(req: NovaRequest, subject: String = "") raises -> Response:
     """Parse JSON-RPC body and dispatch to the appropriate handler."""
 
     var body_text = req.body_text()
@@ -148,7 +165,7 @@ def _dispatch_json_rpc(req: NovaRequest) raises -> Response:
     # A JSON-RPC response frame (e.g. a client's answer to a server-initiated
     # ``sampling/createMessage`` request) has an id but no method.  Route it
     # before request parsing, which requires a method.
-    if _try_handle_response_frame(body_text):
+    if _try_handle_response_frame(body_text, req.header("MCP-Session-Id", "")):
         return nova_json("", status=202)
 
     var maybe_req = JsonRpcRequest.parse(body_text)
@@ -172,7 +189,10 @@ def _dispatch_json_rpc(req: NovaRequest) raises -> Response:
     try:
         var result = _dispatch_method(rpc_req.method, rpc_req)
         var resp = JsonRpcResponse.new(rid, result)
-        return nova_json(resp.to_json(), 200)
+        var response = nova_json(resp.to_json(), 200)
+        if rpc_req.method == MCP_INITIALIZE:
+            response.headers.set("MCP-Session-Id", _mcp_issue_session(subject))
+        return response^
     except e:
         var err = JsonRpcErrorResponse.internal_error(rid)
         return nova_json(err.to_json(), 500)
