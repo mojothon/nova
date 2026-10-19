@@ -12,6 +12,18 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **MCP OAuth `/oauth/authorize` 改为 fail-closed**（安全修复的代价）：PKCE 只证明*客户端*持有密钥，
+  不证明「谁」同意了授权 —— 此前未配置任何身份提供方也会签发授权码，令牌因此不绑定任何主体，
+  所有会话落在同一个匿名桶里。现在未配置 `mcp_set_oauth_authorizer(lambda auth, cid, uri, scope: subject)`
+  时 authorize 直接 403；令牌携带主体，无主体的令牌被拒。
+  **迁移**：用 `mcp_set_oauth_authorizer` 接入真实登录/同意回调（返回稳定非空主体才通过）；
+  暂无资源所有者登录的应用可 `mcp_set_oauth_require_identity(False)` 退回旧行为，
+  代价是保留「一个匿名主体」的暴露面。
+- **开启 Bearer 门禁后，除 `initialize` 外的 MCP 请求必须携带同一主体签发的 `MCP-Session-Id`**：
+  未知会话 404、跨主体访问 403（此前无 session 也能直接 ping/dispatch）。
+
 ### Security
 
 - **签发与验证都拒绝空 `secret`**（安全自查发现，README「未验证」段已记结论）：此前 `jwt_create` / `jwt_verify`
@@ -19,6 +31,14 @@
   **没有密钥**，任何知道算法的人都能伪造出会被接受的令牌。现在两侧都在入口抛错（错误信息里带 `empty`），
   由 `tests/test_jwt.mojo` 的 `test_empty_secret_is_refused` 钉住（顺带断言真 secret 仍能签发/验证，防止
   这道闸把正常用法一起挡掉）。≥32 字节仍只是建议：强制会打断现有部署，故不动。
+
+- **RESP 客户端：对端声明的长度在上限之内才被采信**（`nova.tasks.redis_client`）。bulk 长度此前直接
+  交给分配器、数组长度直接进循环、控制行没有长度上限 —— 于是 `$1099511627776` 让进程在分配器里
+  `ABORT`（不是可捕获的 `Error`，是整个 worker 没了），`*1000000000` 让读端等一个永不到来的元素，
+  不带 CRLF 的控制行则无限增长缓冲。现在三者都在动手之前拒绝：bulk ≤ 512 MiB（Redis 自己的
+  `proto-max-bulk-len` 默认值）、数组 ≤ 1,048,576 元素、控制行 ≤ 64 KiB。由
+  `tests/test_redis_reply_parsing.mojo::test_framing_limits` 钉住，并带反向 tripwire
+  （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
 ### Added
 
@@ -52,11 +72,142 @@
   - **只覆盖 PG**：MySQL 在 nova 里没有池实现（`ConnectionPool` 只支持 sqlite / postgresql），
     所以 soak 与池相关的一切目前都轮不到 MySQL。
 
+- **MCP 会话与身份隔离**：会话与 SSE 订阅绑定令牌主体（未知/跨主体 session 分别 404/403）；
+  `sampling/createMessage` 应答定向到目标会话而不是广播到整个订阅池，响应帧必须来自发起该请求的
+  会话（此前任意会话都能应答/接收别人的 sampling 结果）。
+
+- **GraphQL 资源预算**（防 DoS）：解析的输入字节 / token / 递归深度、fragment 展开总节点数与
+  resolver 调用总量均有有限默认值且可配；超限在 resolver 产生副作用之前返回明确的 GraphQL 错误，
+  而不是先展开再检查。畸形括号不再能绕过词法深度计数。
+  展开节点在**展开过程中**逐个计费（fragment spread / inline fragment / 子选择各按层级计），
+  resolver 与 batch loader 在**调用前**计费，因此预算耗尽的那次调用不会产生副作用。
+  默认上限（展开节点 10000、resolver 调用 10000）对正常查询无感，只拦异常输入。
+
+- **外部数据库脚本严格模式**：`NOVA_DB_STRICT=1` 下，任何外部依赖不可用或子套件 `SKIP` 都以失败退出
+  （此前缺 docker/镜像/驱动只打印 `SKIP` 并 `exit 0` —— 覆盖缺失也能绿灯）。CI 的 `external-db`
+  job 已开启该模式；本地默认仍保持可选跳过。
+
 - **安全自查（不替代审计）**：README「未验证」段补了逐项结论 —— JWT 不读 token 自带 `alg`（`alg: none`
   与算法混淆不成立）、签名比对常量时间、缺 `exp` 直接拒绝（无永不过期令牌）、`nbf` 默认校验，未做的是
   `aud` / `iss`；CSRF 常量时间比对默认开；密码哈希比对走 `constant_time_compare`。
 
+### Changed
+
+- **热路径 `Python.evaluate` 收紧**（`pixi run gate-hotpath` 由红转绿，src/nova 合计 244 → 230 处）。
+  前几轮改动让 `devtools/types.mojo`（12>10）、`observability/otlp.mojo`（9>7）、
+  `observability/trace/store.mojo`（1>0）超了棘轮上限。本轮用**真减**而不是重定基线：
+  - `devtools/types.mojo` 12→7：5 处剪枝用的 `lambda lst: lst.pop(0) if len(lst)>0 else None`
+    改为直接调 `lst.pop(Python.int(0))` —— `pop` 本来就是列表方法，而剪枝落在每个被记录的请求上。
+  - `otlp.mojo` 9→0：`build_payload` / `post` / `export_background` / `mark_shipped_upto` /
+    `len(l)` / `r[0]` / `r[1]` 全部改为对象上的直接调用（`len` 复用既有 `_py_len`），最后那处
+    `_get_ns()` 的 `exec` 引导也去掉了 —— `types.ModuleType` 建模块、`builtins.exec` 填它、
+    `sys.modules` 是普通 dict，全是直接调用。
+  - `trace/store.mojo` 1→0：`isinstance` 是 builtin，`builtins.isinstance(x, builtins.list)`
+    是一次属性查找 + 一次调用，不必每次读 store 都编译一个 lambda。
+  三个文件的上限同步下调到实测值（10→7、7→0、0→0），把这次下降锁进棘轮；故意插入一处 evaluate
+  验证门禁仍会红（`otlp.mojo: 1 处 > 上限 0`）。
+
 ### Fixed
+
+- **MCP OAuth：签发时绑定的两样东西，兑换时被丢掉了**（`nova.mcp.oauth`，OAuth 身份边界项）。
+  ① **scope 从未被记录**：授权器被问到 `(auth, client_id, redirect_uri, scope)`，但签出的 token
+  只有 `subject` + `client_id` + 过期时间 —— 于是「同意了什么」不构成凭证的一部分，为 `mcp:read`
+  签发的令牌与为任意范围签发的令牌**无法区分**，业务侧也无 API 可读回，身份边界只剩「谁」没有「同意了什么」。
+  现在 scope 随 code 签发、随 token 落地，`/oauth/token` 响应带 `scope`，新增 `mcp_oauth_scope(auth_header)`
+  与 `mcp_oauth_subject` 并列（已加入 `nova.mcp` 导出面）。
+  ② **`redirect_uri` 绑定在省略时不做校验**：`e_uri != redirect_uri` 前有个 `redirect_uri != ""` 的短路，
+  caller 不带该参数即跳过比对 —— 而授权请求**总是**带 redirect_uri，RFC 6749 §4.1.3 要求兑换时必须带且
+  逐字节相同。现在必填且精确比对，省略即 `invalid_grant`。
+  由 `tests/test_mcp_oauth.mojo` 新用例 `test_token_carries_the_consent` 钉住，两个修复各做一次变异均转红：
+  恢复短路 ⇒ 「a redemption that does not prove the redirect_uri is refused」；scope 置空 ⇒
+  「the token response carries the scope」。
+  ③ **同一端点的两道门各说一套**（`nova.mcp.session`）：POST 走 `mcp_oauth_check_auth`，GET 流
+  （`mcp_handler_get`）却问 `mcp_oauth_subject(...) != ""` —— 主体强制开启时两者一致，一旦用了
+  `mcp_set_oauth_require_identity(False)` 退路就分叉：一个「活着但无主体」的令牌在 POST 被放行、
+  在 GET 被 401，退路签出的令牌**永远开不了它本该授权的 SSE 流**。现在 GET 与 POST 用同一道门。
+  新用例 `test_sse_gate_is_the_post_gate` 钉住（先红后绿，变异退回旧判定 ⇒ 转红）。
+
+- **TLS：一个从不发言的连接能占住一个连接线程（和一个准入槽）整整一个握手预算**
+  （`nova.http.tls_server`，TLS 握手调度项）。握手预算是从 accept 起的「一个总期限」：先等客户端
+  首字节（`_await_client_hello`），再做 `SSL_accept`，两者共享它 —— 于是「等待」这一段最长可占满
+  整个预算（默认 5s）。而并发派发下等待**是要占线程 + 占 `ssl_max_in_flight` 槽的**，所以
+  `max_in_flight` 个只完成 TCP、永不发字节的连接就能把合法客户端全部拒掉，且每隔一个握手预算
+  就能再来一轮（实测：`max_in_flight=2` 时 2 条沉默连接即让第三个客户端 `EOF in violation of
+  protocol`）。串行循环同理：一个沉默 peer 能把 accept 循环停满整个预算。
+  修法：给「等首字节」一段**独立的短预算** `ssl_hello_timeout_ms`（默认 1000ms，是握手预算的
+  **一段**而非叠加 —— 首字节到达后剩下的时间仍归 `SSL_accept`）；`0` 表示不要这个单独上限
+  （沿用旧行为）。由 `tests/test_tls_concurrent.mojo` 新用例钉住：**直接测「服务器什么时候关掉
+  沉默连接」**（客户端侧读到 EOF 的时刻），500ms 预算 / 3000ms 握手预算下须落在两者之间
+  —— 实测修复后 501ms（连跑 3 次一致）；变异（让 hello 预算失效）⇒ **3003ms** 转红（连跑 2 次一致）。
+  ⚠️ 同一断言的**第一版**是「两个沉默 peer 占满两个槽 ⇒ 第三个客户端被拒」，实测时通时不通
+  （同一二进制 run1 通 / run2 不通），取决于槽位瞬时占用；已改为直接测量关闭时刻，不再依赖
+  槽位耗尽 —— 写这类「看服务器什么时候放弃」的测试时，测**它放弃的时刻**，别测「它被占住了」。
+
+- **`AsyncEngine` 的 SQLite / MySQL 后端：`min_size` 是空转的，且并发开连接会撞锁**
+  （`nova.orm.async_engine`，MySQL 池）。连接**按工作线程**持有，所以「min_size 条连接」等于
+  「min_size 个工作线程」。预热此前是「提交一个、等它做完、再提交下一个」——`ThreadPoolExecutor`
+  会把每个任务都交给同一个刚空闲的线程 ⇒ `min_size=3, max_size=3` 建出来的池只有 **1** 条连接、
+  1 个工作线程（实测），首次并发突发时才现开，恰好把 `min_size` 本该提前付掉的握手成本
+  （MySQL 每条都要 TCP 握手 + `SET SESSION sql_mode`）推给第一个并发尖峰。现在预热任务先全部
+  提交、再用 barrier 各自钉住自己的线程，线程无法空闲被复用，连接数与线程数确定等于 `min_size`。
+  同时开连接改为池内串行：`PRAGMA journal_mode=WAL` 要独占文件，两条连接同时开会有一条报
+  "database is locked"（突发建连时同样会撞）。由 `tests/test_async_orm_sqlite.mojo` 两条新用例
+  钉住（连接数 + 开连接的并发峰值 == 1，均无需 MySQL 服务器 —— SQLite 与 MySQL 共用这套线程池）；
+  变异验证：去掉 barrier 的**等价旧写法**（逐条顺序预热）两条都红（1 of 3）、去掉串行化则
+  「peak was 3」红。
+
+- **OTLP 导出：重叠的后台导出会让「已发走」的进度倒退，同步导出会丢掉 POST 期间的 span**
+  （`nova.observability.otlp`）。① 每次后台导出完成后把「本次快照最后一条 span 的 id」写进
+  `sys._nova_trace_pending_drain`，写的是单槽位 —— 先开始的导出（快照更短）可能后完成，最后写入者
+  胜出，于是 drain 点**往回退**：另一批导出已经发走的 span 留在 store 里，下一轮再发一次，后端出现
+  重复 span。现在标记以列表累积（加锁的读-改-写），drain 侧逐条丢弃，落在**最靠后**的那条上。
+  ② 同步 `export()` 成功后调用 `native_clear()` 清空整个 store：POST 期间新记录的 span 不在快照里，
+  会被无声丢掉（永远不会导出）。现在与后台路径一致 —— 留下本次快照最后一条的 id 交给下一次读来
+  drain。③ store 为空时 `export_async()` 仍起线程 POST 一个空 payload（该路径常按请求调用，空请求
+  也是一次往返），现在不起线程、不发请求。由 `tests/test_otlp.mojo` 三条新用例钉住（mock collector
+  改为 `ThreadingHTTPServer` 并让先到的请求更慢，从而**确定地**复现「先开始的导出后完成」）；
+  三处变异各自红在对应断言上。
+
+- **DevTools：挂载之后调用 `clear_logs()` / `set_max_logs(n)` / `enable_orm_profiling()` /
+  `disable_orm_profiling()` 只改了实例侧，中间件读到的仍是旧状态**。`install()` 把本实例的
+  Python 集合发布到 `sys._nova_devtools`，中间件每次请求都往**当时读到的对象**里 append —— 于是
+  `clear_logs()`（它换掉列表对象）之后新日志全部落进孤儿列表：日志照记，但实例与
+  `/__nova__/requests` 永远看不到；`set_max_logs(n)` 之后中间件继续按旧上限裁剪；
+  `enable_orm_profiling()` 之后 `/__nova__/status` 的 profiling 徽章仍停在 0。现在这四个改动
+  都会重新发布挂载状态（幂等 `_mount_state`；只有已挂载时才发布，不会把从未 `install()` 的实例
+  意外挂到 `sys` 上），`set_max_logs(n)` 顺带立刻裁剪现有条目。由
+  `tests/test_devtools.mojo::test_mount_mutators_reach_mounted_state` 钉住，三处变异分别红在
+  对应的三条断言上。
+
+- **服务端会话：同一请求内连续 rotate（或 rotate 后 destroy）时，旧 cookie 仍能读到会话**。
+  此前只记录「最近一次 rotate 前的 ID」，于是第二次 rotate 把原 ID 覆盖掉，而之后任何修改都会
+  重新落库该 ID —— 会话固定/旧凭据回收失败。现在首个 rotate 前的 ID 全程保留，destroy 同时清理
+  当前 ID 与原 ID，且 destroy 之后的 touch/rotate 不会把会话复活。
+  由 `tests/test_session.mojo` 钉住（重复 rotate、rotate→destroy→rotate/touch、旧 cookie 重放），
+  修复前重复 rotate 用例明确失败。
+
+- **内存会话后端：被遗弃的会话永不回收**（`nova.session.store`）。过期此前只在该 sid 被**读到**时
+  才删除，而「被遗弃」的定义恰恰是没人再带着这个 cookie 回来 —— 于是每个创建之后又被忘掉的会话
+  （不再回访的访客、不带 cookie 却持续 touch 会话的机器人）都留在进程内的表里直到进程退出：写入
+  1 个存活 + 256 个已过期会话后 `count()` 仍是 257，增长完全由流量驱动，也就是由任何能发请求的
+  一方驱动。现在 `SessionMemory.set()` 顺带清扫：每 64 次写入扫一次，表超过 4096 条时按 1.5 倍
+  几何阈值再扫（摊销 O(1)，表全是活会话也不会每次插入都全表扫）；`SessionMemory.sweep()` 公开，
+  「全部登出」这类场景可以立刻回收。存活会话不受影响（控制断言钉住）。同时过期改用单调时钟
+  （`monotonic_ms`）计量：墙上时钟被回拨（NTP 校正、虚机快照还原、手工改时间）曾让已过期的会话
+  继续有效 —— 过期是安全控制，不该跟着墙上时钟走；Redis 后端继续使用原生 TTL。
+  由 `tests/test_session.mojo` 第 12 节钉住（`ttl_sec=0` 即「落地即过期」，无需 sleep 与时钟注入）；
+  变异验证：去掉自动清扫后断言红（count=257）、清扫无差别删除时「存活会话仍在」断言红。
+
+- **AsyncEngine 同步路径的死连接不会被淘汰**（MySQL `KILL CONNECTION` / PG 后端被杀后）：
+  cursor 创建、执行、commit、事务路径中判定为连接失效的错误现在会关闭该连接并从跟踪列表移除，
+  下一次操作重新连接；**已执行过的写不重放**（它可能已经落库，重放会写两次）。普通 SQL 错误
+  （语法错、约束冲突）不会误淘汰健康连接。本地故障驱动回归无需真库即可执行
+  （`test_async_orm_sqlite.mojo::test_dead_connection_recovery`）。
+
+- **并发 TLS 的握手阻塞在 accept 上**：握手现在整段移到连接工作线程，静默/慢 ClientHello
+  不再拖住后面的连接（此前一个不说话的对端能让 HTTPS 循环停摆）。握手与请求各自受一个绝对
+  截止期限约束，在途连接数上限有限（可配），超限连接直接关闭。回归见
+  `test_tls_concurrent.mojo`（含串行模式对照）与 `test_tls_timeouts.mojo`。
 
 - **`ConnectionPool.release()` 归还一个「租借期间被杀掉」的 PG 连接时会抛异常**（故障注入发现的）：
   `_release_postgres` 无条件执行 `conn.rollback()`，而死后端上的任何语句都必然失败 ⇒ 请求已经熬过了
@@ -65,7 +216,16 @@
   而不是把异常抛回请求路径 —— 死连接放回池里只会被下一个请求拿到。由 `test_db_faults.mojo` 的两条断言
   钉住（归还不抛 + 再借出可用）。
 
-## [5.0.1] - 2026-10-12 — 排掉 mojo 1.1.0(新人第一步的坑),以及 per-client 限流的槽位
+  - **测试套件不再被一个崩溃用例卡死**：Mojo 用例用 `subprocess.Popen` 起的 Python mock
+  （`openai_mock_server.py` / `mcp_mock_server.py` / `anthropic_mock_server.py` /
+  `a2a_mock_server.py` / `retry_mock_server.py`）继承了父进程的 stderr —— 也就是
+  `run_tests.sh` 里 `nova_run ... 2>&1 | tee` 的管道。用例一旦崩溃或触发 `timeout -s KILL`，
+  mock 就变成孤儿并继续持有该管道写端，`tee` 永远等不到 EOF，整个套件挂死（此前只能手动 kill 才继续）。
+  现在 Popen 一律带 `stderr=DEVNULL`，且每个 mock 启动时装入 `tests/mock_watchdog.py` 的父进程看门狗：
+  父进程一死（SIGKILL / SIGSEGV / abort 都算，此时 `atexit`、`try/finally` 都不会执行）mock 自行退出。
+  新增 `tests/mock_watchdog_check.py` 并登记为 `run_tests.sh` 第 118 段，去掉看门狗立即变红（已变异验证）。
+
+  ## [5.0.1] - 2026-10-12 — 排掉 mojo 1.1.0(新人第一步的坑),以及 per-client 限流的槽位
 
 ### Added
 
