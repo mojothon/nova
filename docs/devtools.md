@@ -53,4 +53,12 @@ app.run()
 
 中间件与端点 handler 经 `sys._nova_devtools` 槽位共享同一份 Python 对象（`install()` / `register_routes()` 幂等 `_mount_state()`），中间件 append 与端点读取两端可见。未挂载状态时访问 `/__nova__/*` 端点会得到明确错误提示。
 
-`get_middleware_stats_json()` 聚合逻辑与端点 handler 共用模块级 `_compute_mw_stats`。测试见 `tests/test_devtools.mojo`（16 组，run_tests.sh 节 41/68）。
+`get_middleware_stats_json()` 聚合逻辑与端点 handler 共用模块级 `_compute_mw_stats`。
+
+**改配置要在挂载之后也生效**：`set_max_logs(n)` / `clear_logs()` / `enable_orm_profiling()` /
+`disable_orm_profiling()` 改动的是中间件每次请求都要读的那份挂载状态，所以它们会重新发布该状态
+（幂等 `_mount_state`），否则中间件会继续往旧列表里写（`clear_logs` 换掉列表 = 写入孤儿列表，
+日志照记却不再可见）、继续用旧上限裁剪、或让 `/__nova__/status` 的 profiling 徽章停在旧值上。
+只挂在实例上、从没 `install()` 过的 DevTools 不会被这些调用意外发布到 `sys` 上。
+
+测试见 `tests/test_devtools.mojo`（17 组，run_tests.sh 节 41/68）。

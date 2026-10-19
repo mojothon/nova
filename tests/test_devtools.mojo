@@ -408,6 +408,65 @@ def test_mount_panel_html() raises:
     print("[OK] test_mount_panel_html passed")
 
 
+def test_mount_mutators_reach_mounted_state() raises:
+    """Mutators must reach the collections the middleware is writing into.
+
+    ``install()`` / ``register_routes()`` publish this instance's Python
+    collections on ``sys._nova_devtools`` and the middleware then appends
+    into *those* objects.  A mutator that only touches the instance side
+    (``clear_logs`` replaces the lists, ``set_max_logs`` /
+    ``enable_orm_profiling`` / ``disable_orm_profiling`` change scalars)
+    leaves the middleware writing into an orphaned list, or pruning with
+    the old limit, or reporting a stale profiling flag on /__nova__/status.
+    """
+    _reset_devtools()
+    var app = Nova()
+    var dev = DevTools()
+    app.get("/ping", h_mount_ping)
+    dev.register_routes(app)
+    app.add_middleware(dev.install())
+    var client = TestClient.from_app(app)
+
+    _ = client.get("/ping")
+    _assert_equal_int(dev.get_request_log_count(), 1, "baseline: middleware record visible to the instance")
+
+    # 1. clear_logs() must clear the list the middleware writes into
+    dev.clear_logs()
+    _assert_equal_int(dev.get_request_log_count(), 0, "clear_logs empties the instance view")
+    _ = client.get("/ping")
+    _assert_equal_int(
+        dev.get_request_log_count(),
+        1,
+        "after clear_logs the middleware records into the cleared list, not an orphan",
+    )
+
+    # 2. set_max_logs() after install must reach the middleware's prune
+    dev.set_max_logs(1)
+    _ = client.get("/ping")
+    _ = client.get("/ping")
+    _assert_equal_int(
+        dev.get_request_log_count(),
+        1,
+        "set_max_logs after install prunes the middleware's records",
+    )
+
+    # 3. the profiling flag must be the live one on /__nova__/status
+    var engine = Engine.connect("sqlite:///:memory:")
+    dev.enable_orm_profiling(engine)
+    var r_on = client.get("/__nova__/status")
+    _assert_true(
+        _body_has(r_on, "\"orm_profiling_active\": 1"),
+        "status reports profiling on after enable_orm_profiling",
+    )
+    dev.disable_orm_profiling()
+    var r_off = client.get("/__nova__/status")
+    _assert_true(
+        _body_has(r_off, "\"orm_profiling_active\": 0"),
+        "status reports profiling off after disable_orm_profiling",
+    )
+    print("[OK] test_mount_mutators_reach_mounted_state passed")
+
+
 def test_mount_unmounted_404() raises:
     _reset_devtools()
     var app = Nova()
@@ -439,7 +498,8 @@ def main() raises:
     test_mount_orm_endpoint()
     test_mount_panel_html()
     test_mount_max_logs_prune()
+    test_mount_mutators_reach_mounted_state()
     test_mount_unmounted_404()
     print()
     print("-" * 60)
-    print("ALL DEVTOOLS TESTS PASSED (16/16)")
+    print("ALL DEVTOOLS TESTS PASSED (17/17)")

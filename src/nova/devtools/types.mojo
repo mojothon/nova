@@ -186,9 +186,10 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = self.request_logs.append(entry)
 
         # Prune old logs
-        var _pop = Python.evaluate("lambda lst: lst.pop(0) if len(lst) > 0 else None")
+        # ``pop`` is a list method, so pruning is one call per drop instead
+        # of a compile per prune — this runs on every logged request.
         while len(self.request_logs) > self.var_max_logs:
-            _ = _pop(self.request_logs)
+            _ = self.request_logs.pop(Python.int(0))
 
     def get_request_logs_json(self) raises -> PythonObject:
         """Return recent request logs as a Python list of dicts."""
@@ -213,14 +214,19 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = info.__setitem__("logs", value=self.orm_logs)
         engine.enable_profiling(info)
         self.orm_engine = info
+        self._sync_state()
 
     def disable_orm_profiling(mut self) raises:
         """Disable ORM query profiling and clear recorded metadata.
 
         Note: detaches from the DevTools side; the Engine's profiler
         keeps recording until ``engine.disable_profiling()`` is called.
+        The flag is re-published so /__nova__/status stops reporting
+        profiling as active — it reads the flag from the mounted state,
+        not from this instance.
         """
         self.orm_engine = PythonObject(None)
+        self._sync_state()
 
     def log_orm_query(
         mut self,
@@ -241,9 +247,8 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = self.orm_logs.append(entry)
 
         # Prune old logs
-        var _pop = Python.evaluate("lambda lst: lst.pop(0) if len(lst) > 0 else None")
         while len(self.orm_logs) > self.var_max_logs:
-            _ = _pop(self.orm_logs)
+            _ = self.orm_logs.pop(Python.int(0))
 
     def get_orm_logs_json(self) raises -> PythonObject:
         """Return recent ORM query logs as a Python list of dicts."""
@@ -264,9 +269,8 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         ``entries`` is a Python list of dicts with name, start_ms, end_ms.
         """
         _ = self.mid_history.append(entries)
-        var _pop = Python.evaluate("lambda lst: lst.pop(0) if len(lst) > 0 else None")
         while len(self.mid_history) > self.var_max_logs:
-            _ = _pop(self.mid_history)
+            _ = self.mid_history.pop(Python.int(0))
 
     def get_middleware_stats_json(self) raises -> PythonObject:
         """Compute aggregate middleware timing statistics.
@@ -326,14 +330,57 @@ struct DevTools(Copyable, ImplicitlyCopyable):
     # ── Utility ──────────────────────────────────────────────────────
 
     def set_max_logs(mut self, n: Int) raises:
-        """Set maximum number of log entries to retain."""
+        """Set maximum number of log entries to retain.
+
+        The request-logging middleware prunes against the *mounted*
+        ``max_logs``, so this has to reach the mounted copy as well —
+        a smaller limit set after ``install()`` would otherwise only
+        start biting once something else re-mounts the state.  Existing
+        entries are trimmed right away so the new limit is visible
+        immediately, not after the next request.
+        """
         self.var_max_logs = n
+        while len(self.request_logs) > n:
+            _ = self.request_logs.pop(Python.int(0))
+        while len(self.orm_logs) > n:
+            _ = self.orm_logs.pop(Python.int(0))
+        while len(self.mid_history) > n:
+            _ = self.mid_history.pop(Python.int(0))
+        self._sync_state()
 
     def clear_logs(mut self) raises:
-        """Clear all recorded logs."""
+        """Clear all recorded logs.
+
+        ``clear_logs`` *replaces* the collections, so the mounted state
+        must be re-published: the request-logging middleware appends to
+        the objects it read from ``sys._nova_devtools``, and without the
+        re-publish it would keep filling the old lists — invisible to
+        this instance and to /__nova__/requests, i.e. the logs would
+        silently stop being observable while still being recorded.
+        """
         self.request_logs = Python.list()
         self.orm_logs = Python.list()
         self.mid_history = Python.list()
+        self._sync_state()
+
+    def _sync_state(mut self) raises:
+        """Re-publish this instance's state — but only if it is mounted.
+
+        ``_mount_state`` is what ``install()`` / ``register_routes()``
+        use to share these Python collections with the middleware, and
+        it is idempotent: it re-points ``sys._nova_devtools`` at this
+        instance's *current* values.  The mutators above change exactly
+        what that slot carries (which lists to append to, the prune
+        limit, the profiling flag), so they have to go through the same
+        path or the middleware keeps acting on a stale copy.  A mutator
+        on a DevTools that was never installed must not publish state as
+        a side effect, hence the guard.
+        """
+        var sys_mod = Python.import_module("sys")
+        var _has = Python.evaluate("lambda m: hasattr(m, '_nova_devtools')")(sys_mod)
+        if Int(py=Python.int(_has)) == 0:
+            return
+        self._mount_state()
 
     def status_json(self) raises -> PythonObject:
         """Return a high-level status dict for the dev dashboard."""
@@ -491,10 +538,9 @@ def _devtools_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
 
     # Prune to max_logs
     var max_logs = Int(py=Python.int(st["max_logs"]))
-    var _pop = Python.evaluate("lambda lst: lst.pop(0) if len(lst) > 0 else None")
     while len(st["request_logs"]) > max_logs:
-        _ = _pop(st["request_logs"])
+        _ = st["request_logs"].pop(Python.int(0))
     while len(st["mid_history"]) > max_logs:
-        _ = _pop(st["mid_history"])
+        _ = st["mid_history"].pop(Python.int(0))
 
     return resp^
