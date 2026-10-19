@@ -31,6 +31,7 @@
 #     driver.close()
 
 from std.collections import List
+from std.ffi import external_call
 from std.python import Python, PythonObject
 from nova.core.optional_deps import require_python_module
 from nova.orm.driver import DatabaseDriver
@@ -202,8 +203,7 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         # by a SEQUENCE.
         if hasattr_cursor(self._last_cursor, "lastrowid"):
             var lastrowid = self._last_cursor.lastrowid
-            var is_none_check = Python.evaluate("lambda o: o is None")
-            if Int(py=Python.int(is_none_check(lastrowid))) == 0:
+            if not _is_py_none(lastrowid):
                 return Int(py=lastrowid)
         return 0
 
@@ -229,9 +229,7 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
         _ = params.append(seq_name)
         _ = cursor.execute("SELECT currval(%s)", params)
         var row = cursor.fetchone()
-        var is_none_check = Python.evaluate("lambda o: o is None")
-        var is_none_result = is_none_check(row)
-        if Int(py=Python.int(is_none_result)) == 0:
+        if not _is_py_none(row):
             self._last_row_id = Int(py=row[0])
 
 
@@ -255,7 +253,20 @@ def _sqlite_to_pg_placeholders(sql: String) raises -> String:
 
 
 def hasattr_cursor(cursor: PythonObject, attr: String) raises -> Bool:
-    """Check whether a psycopg2 cursor has a given attribute."""
-    var hasattr_fn = Python.evaluate("lambda obj, attr: hasattr(obj, attr)")
-    var py_has = hasattr_fn(cursor, attr)
-    return Int(py=Python.int(py_has)) == 1
+    """Check whether a psycopg2 cursor has a given attribute.
+
+    ``hasattr`` is a builtin, so asking costs one call on a module we
+    already hold — not a ``Python.evaluate`` source compile per call.
+    """
+    var builtins = Python.import_module("builtins")
+    return Int(py=Python.int(builtins.hasattr(cursor, attr))) == 1
+
+
+def _is_py_none(obj: PythonObject) raises -> Bool:
+    """True when *obj* is Python ``None`` (``Py_IsNone``, no source compile).
+
+    ``None`` is a singleton, so the C API answers by identity. Cheaper
+    than compiling ``lambda o: int(o is None)`` on every call, and it
+    does not depend on what ``bool(obj)`` happens to mean for the object.
+    """
+    return Int(external_call["Py_IsNone", Int32](obj)) != 0

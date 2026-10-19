@@ -126,7 +126,17 @@
 - **上一笔的补充说明**：`pool_session.mojo` 的第 5 处在 `_py_save` 的 `lastrowid` 判空里，
   改用 `builtins.id` 比身份；**该 helper 经查是死代码**
   （`src/` 与 `tests/` 均无调用方，`test_orm` 里也没有 INSERT），所以那一处只是顺手清掉、本身没有
-  性能收益。上限同样锁到 0，插一处 `Python.evaluate("None")` 验证门禁会红。
+  性能收益。  上限同样锁到 0，插一处 `Python.evaluate("None")` 验证门禁会红。
+- **`postgres.mojo` 热路径去掉 3 处 `Python.evaluate`，棘轮锁到 0**（合计 207 → 204）。
+  三处都在判空与 `hasattr` 上：`last_row_id` 的 `lastrowid` 判空与 `_fetch_last_id` 的
+  `fetchone()` 判空改用 `Py_IsNone` C API（各包自建 `_is_py_none` 是既有惯例，无共享位置）；
+  `hasattr_cursor` 从「每次编译 lambda」改成对 `builtins` 的一次调用 —— `hasattr` 本就是内置函数。
+  新增 `tests/test_postgres.mojo`（第 126 段）：`PostgresDriver` 的连接路径需要活的 PostgreSQL
+  服务，此前**零测试**；`hasattr_cursor` 是唯一无需服务即可触达的改动面，变异（恒返回真）验证会红。
+- **棘轮基线此前对 6 个文件记的是过期偏高值**（`cache/types` `engine` `migration` `mysql`
+  `relationships` `sqlite_ffi`，合计 11 处虚高）—— 那些位置即便把 evaluate 加回去也不会红，
+  等于没有棘轮。本次一并收紧，并逐行核对确认无任何上升；顺带删掉 `postgres_ffi.mojo`
+  的僵尸条目（该文件早已不存在且从未入库）。
 
 ### Fixed
 

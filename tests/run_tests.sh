@@ -2853,6 +2853,26 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 126. Postgres driver helpers
+#
+# PostgresDriver needs a live server for its connection path, so it has no
+# end-to-end suite. This covers the one helper that is reachable without
+# one — hasattr_cursor — which is also the piece just moved off
+# Python.evaluate; a rewrite that answers differently would otherwise be
+# invisible to both the compiler and a reader.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 126. Postgres driver helpers (no server needed) ---"
+
+if nova_run "$SCRIPT_DIR/test_postgres.mojo" 2>&1 | tee /tmp/nova_postgres_test.log; then
+    log_pass "postgres-helpers (hasattr_cursor: has / has-not)"
+else
+    log_fail "postgres-helpers (hasattr_cursor: has / has-not)"
+    cat /tmp/nova_postgres_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
