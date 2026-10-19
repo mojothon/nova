@@ -24,6 +24,7 @@ from std.python import Python, PythonObject
 
 from nova.core.clock import wall_clock_ns
 from nova.core.rand import random_hex
+from nova.observability.trace.pyops import _py_len
 from nova.observability.trace.native import (
     native_at,
     native_drain_upto,
@@ -41,13 +42,32 @@ def _drain_pending_export() raises:
     "already shipped" has to be honored, so that is when it is cashed
     in — see :func:`native_drain_upto` for why it is an id and not a
     count.
+
+    The slot holds a *list* of such ids, one per export that finished
+    since the last read: exports overlap and can finish in the other
+    order, so the drain point must not be a single slot that the last
+    (possibly earliest-started) export overwrites.  Draining up to every
+    marker in turn lands on the furthest one still present, and a marker
+    whose span has already gone drops nothing.  A bare id is accepted
+    too — only this process writes the slot, but a marker left by a
+    different version must not be silently dropped either.
     """
     var d = Python.import_module("sys").__getattr__("__dict__")
     var pending = d.get(PythonObject("_nova_trace_pending_drain"))
     if _is_py_none(pending):
         return
     _ = d.pop(PythonObject("_nova_trace_pending_drain"), PythonObject(None))
-    native_drain_upto(String(pending))
+    # ``isinstance`` is a builtin, so the list-or-bare normalization costs
+    # one attribute lookup and a call instead of a compile: this runs at
+    # every read of the store, not once per process.
+    var b = Python.import_module("builtins")
+    var ids = pending
+    if Int(py=Python.int(b.isinstance(ids, b.list))) == 0:
+        var wrapped = Python.list()
+        _ = wrapped.append(ids)
+        ids = wrapped
+    for i in range(_py_len(ids)):
+        native_drain_upto(String(ids.__getitem__(Python.int(i))))
 
 
 def _span_records_to_py() raises -> PythonObject:

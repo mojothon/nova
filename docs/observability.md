@@ -154,6 +154,12 @@ otlp_export_now()
 
 编码要点：`traceId` / `spanId` / `parentSpanId` 为 base64 字节；time 字段为字符串纳秒；`kind=2`（SERVER）；`status.code` 1=OK / 2=ERROR；未闭合 span 导出时以当前时间闭合。
 
+导出成功（2xx）后只丢弃**这次发走的那部分**：留下本次快照最后一条 span 的 id，下一次读 store 时按
+`native_drain_upto` 丢弃到该 id —— 同步 `export()` 走同一套交接（早先它整表清空，会把 POST 期间新
+记录的 span 无声丢掉）。多个后台导出可以重叠，标记以**列表累积**而不是单槽位覆盖：先开始的导出可能
+后完成，单槽位会让「已发走」的进度倒退，下一轮就会把同一批 span 再发一次（后端出现重复 span）。
+store 为空时 `export_async()` 不起线程、不发请求（该路径常按请求调用，空 payload 也是一次往返）。
+
 ## 测试
 
-`pixi run test-observability`、`pixi run test-tracing`、`pixi run test-logfile`、`pixi run test-tracestate`、`pixi run test-otlp`（8 项：payload 结构 / error status / 空 store / parent 省略 / mock collector 200 并清空 / 连接失败保留 / async 后台导出 / 空 store 不发送）。
+`pixi run test-observability`、`pixi run test-tracing`、`pixi run test-logfile`、`pixi run test-tracestate`、`pixi run test-otlp`（11 项：payload 结构 / error status / 空 store / parent 省略 / mock collector 200 后按快照 drain / 连接失败保留 / async 后台导出 / 空 store 不发送 / 空 store 异步也不发送 / 两个重叠导出的 drain 不倒退 / 同步导出按快照 drain）。

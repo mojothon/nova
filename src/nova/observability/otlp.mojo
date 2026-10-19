@@ -41,8 +41,8 @@ from std.collections import Dict
 from std.os import getenv
 from std.python import Python, PythonObject
 
-from nova.observability.trace.native import native_clear
-from nova.observability.trace.store import _span_records_to_py
+from nova.observability.trace.pyops import _py_len
+from nova.observability.trace.store import _is_py_none, _span_records_to_py
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -143,10 +143,43 @@ def post(url, body, headers, timeout):
         return 0, str(e)
 
 
+_PENDING_LOCK = threading.Lock()
+
+
+def mark_shipped_upto(span_id):
+    \"\"\"Leave *span_id* as a drain point for the next read of the store.
+
+    One marker per finished export, accumulated into a list.  Two
+    exports can overlap (``export_async`` is fire-and-forget and is
+    typically called once per request), each owning a snapshot of its
+    own, and the earlier one — the one with the shorter snapshot — can
+    finish last.  A single slot would let it move the drain point
+    backwards, keeping spans another export had already shipped, so the
+    next export ships them again: duplicate spans in the backend.  The
+    drain side walks the list and drops up to the furthest marker it
+    still finds, so accumulating markers is monotonic whatever order the
+    exports finish in.
+
+    Read-modify-write under a lock: the drain side pops the whole slot,
+    so an unlocked ``get``/``set`` pair would drop the marker of an
+    export that finished between them.
+    \"\"\"
+    with _PENDING_LOCK:
+        sysmod = __import__('sys')
+        pending = list(getattr(sysmod, '_nova_trace_pending_drain', None) or [])
+        pending.append(span_id)
+        sysmod._nova_trace_pending_drain = pending
+
+
 def export_background(endpoint, service_name, headers, timeout, store, sdk_version):
-    \"\"\"Fire-and-forget export in a daemon thread; clears store on 2xx.\"\"\"
+    \"\"\"Fire-and-forget export in a daemon thread; drains the store on 2xx.\"\"\"
     def _run():
         try:
+            if not store:
+                # Nothing recorded: there is no span to ship and no drain
+                # point to leave, and an empty ExportTraceServiceRequest
+                # is still a round trip to the collector.
+                return
             body = build_payload(store, service_name, sdk_version)
             hdrs = {"Content-Type": "application/json"}
             hdrs.update(headers or {})
@@ -156,7 +189,7 @@ def export_background(endpoint, service_name, headers, timeout, store, sdk_versi
                 # Mojo, and the snapshot is a copy — clearing it would
                 # clear nothing. Leave the id of the last span shipped;
                 # the next read of the store drops everything up to it.
-                __import__('sys')._nova_trace_pending_drain = store[-1][1]
+                mark_shipped_upto(store[-1][1])
         except Exception:
             pass
 
@@ -171,15 +204,23 @@ def _get_ns() raises -> PythonObject:
     Mojo has no module-level mutable globals; once the helper module is
     registered in ``sys.modules``, its module-level state survives across
     calls (same pattern as :mod:`nova.llm.max_engine`).
+
+    Nothing here needs compiling: ``types.ModuleType`` builds the module,
+    ``builtins.exec`` fills it and ``sys.modules`` is a plain dict. The
+    bootstrap used to be a compiled lambda, which every export paid for.
     """
-    var ensure = Python.evaluate(
-        "lambda code: __import__('sys').modules.get('_nova_otlp_helper')"
-        " or (lambda m: ("
-        "exec(code, m.__dict__),"
-        "__import__('sys').modules.__setitem__('_nova_otlp_helper', m),"
-        "m)[-1])(__import__('types').ModuleType('_nova_otlp_helper'))"
+    var sys = Python.import_module("sys")
+    var mods = sys.modules
+    var ns = mods.get(PythonObject("_nova_otlp_helper"))
+    if not _is_py_none(ns):
+        return ns
+    var types = Python.import_module("types")
+    var m = types.ModuleType(PythonObject("_nova_otlp_helper"))
+    _ = Python.import_module("builtins").exec(
+        PythonObject(_py_helper_code()), m.__dict__
     )
-    return ensure(PythonObject(_py_helper_code()))
+    _ = mods.__setitem__(PythonObject("_nova_otlp_helper"), value=m)
+    return m
 
 
 def _env_or(key: String, default: String) raises -> String:
@@ -262,21 +303,24 @@ struct OtlpExporter(Movable, Copyable):
         with the current time.
         """
         var store = _snapshot_spans()
-        var payload = Python.evaluate(
-            "lambda m, s, n, v: m.build_payload(s, n, v)"
-        )(_get_ns(), store, PythonObject(self.service_name), PythonObject(_sdk_version()))
+        # Method calls on objects we already hold, not compiled lambdas:
+        # ``build_payload`` / ``post`` / ``export_background`` are attributes
+        # of the helper module, and ``len`` / ``[i]`` are list operations.
+        var payload = _get_ns().build_payload(
+            store, PythonObject(self.service_name), PythonObject(_sdk_version())
+        )
         return String(payload)
 
     def export(mut self) raises -> String:
         """POST all recorded spans to the collector endpoint.
 
-        Returns a ``"<status>: <body>"`` summary.  The span store is
-        cleared only after a successful (2xx) export — a failed export
-        keeps the spans so a retry can resend them.  Returns
+        Returns a ``"<status>: <body>"`` summary.  The spans this export
+        shipped are dropped only after a successful (2xx) export — a
+        failed export keeps them so a retry can resend them.  Returns
         ``"(no spans)"`` without sending when the store is empty.
         """
         var store = _snapshot_spans()
-        var n = Int(py=Python.int(Python.evaluate("lambda l: len(l)")(store)))
+        var n = _py_len(store)
         if n == 0:
             return "(no spans)"
         var body = self.build_payload()
@@ -288,19 +332,23 @@ struct OtlpExporter(Movable, Copyable):
             _ = hdrs.__setitem__(
                 PythonObject(kv.key), value=PythonObject(kv.value)
             )
-        var result = Python.evaluate("lambda m, u, b, h, t: m.post(u, b, h, t)")(
-            _get_ns(),
+        var result = _get_ns().post(
             PythonObject(self.endpoint),
             PythonObject(body),
             hdrs,
             Python.float(self.timeout_s),
         )
-        var status = Int(py=Python.int(Python.evaluate("lambda r: r[0]")(result)))
-        var resp_body = String(Python.evaluate("lambda r: r[1]")(result))
+        var status = Int(py=Python.int(result.__getitem__(Python.int(0))))
+        var resp_body = String(result.__getitem__(Python.int(1)))
         if status >= 200 and status < 300:
-            # The snapshot is a copy — draining means clearing the Mojo
-            # store it came from, not the copy.
-            native_clear()
+            # Drain up to the last span *this* export shipped rather than
+            # clearing the store: a span recorded while the POST was in
+            # flight is not in *store*, so clearing would drop it without
+            # it ever being exported.  Same hand-off the background path
+            # uses — the id is cashed in by the next read of the store.
+            _ = _get_ns().mark_shipped_upto(
+                store.__getitem__(Python.int(-1)).__getitem__(Python.int(1))
+            )
         return String(status) + ": " + resp_body
 
     def export_async(mut self) raises:
@@ -308,19 +356,20 @@ struct OtlpExporter(Movable, Copyable):
 
         The store, endpoint, headers and timeout are snapshotted into the
         worker thread, so the calling request handler never blocks on
-        network I/O.  The store is cleared by the worker on a 2xx
-        response.
+        network I/O.  The store is drained by the worker on a 2xx
+        response.  With nothing recorded there is nothing to ship — no
+        thread is started (an app that calls this on every request must
+        not POST an empty payload each time).
         """
         var store = _snapshot_spans()
+        if _py_len(store) == 0:
+            return
         var hdrs = Python.dict()
         for kv in self.headers.items():
             _ = hdrs.__setitem__(
                 PythonObject(kv.key), value=PythonObject(kv.value)
             )
-        _ = Python.evaluate(
-            "lambda m, e, s, h, t, st, v: m.export_background(e, s, h, t, st, v)"
-        )(
-            _get_ns(),
+        _ = _get_ns().export_background(
             PythonObject(self.endpoint),
             PythonObject(self.service_name),
             hdrs,

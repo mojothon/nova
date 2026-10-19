@@ -56,8 +56,15 @@ def _mock_code() -> String:
         """
 import http.server
 import threading
+import time
 
 _REQUESTS = []
+# [first request, every request after it]: a collector that has to work
+# through two overlapping exports may answer them in any order, and the
+# interesting one is "the export that started earlier finishes later".
+# Holding the first request longer than the second forces exactly that,
+# deterministically.  Both are 0.0 for every other test.
+_DELAYS = [0.0, 0.0]
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -71,6 +78,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 "body": body,
             }
         )
+        time.sleep(_DELAYS[0] if len(_REQUESTS) == 1 else _DELAYS[1])
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -80,11 +88,23 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def start_mock():
-    srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+def start_mock(first_delay=0.0, rest_delay=0.0):
+    # ThreadingHTTPServer, not HTTPServer: two overlapping exports must
+    # be able to sit in the collector at the same time — with a serial
+    # server the second export only starts once the first has been
+    # answered, which is exactly the interleaving the drain test needs
+    # to rule out.
+    _DELAYS[0] = first_delay
+    _DELAYS[1] = rest_delay
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     return srv.server_address[1], srv, _REQUESTS
+
+
+def start_mock_held_first():
+    return start_mock(1.2, 0.2)
 
 
 def stop_mock(srv):
@@ -114,6 +134,15 @@ def _py_idx(obj: PythonObject, i: Int) raises -> PythonObject:
 
 def _py_len(obj: PythonObject) raises -> Int:
     return Int(py=Python.int(Python.evaluate("lambda o: len(o)")(obj)))
+
+
+def _is_none(obj: PythonObject) raises -> Bool:
+    return Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(obj))) == 1
+
+
+def _pending_ids(pending: PythonObject) raises -> PythonObject:
+    """The drain markers in *pending*, whether it holds one id or a list."""
+    return Python.evaluate("lambda o: o if isinstance(o, list) else [o]")(pending)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -329,6 +358,136 @@ def test_export_empty_no_send() raises:
     assert_equal(result, "(no spans)", "empty store -> (no spans)")
 
 
+def test_export_async_empty_no_send() raises:
+    """An empty store must not send anything in the background either.
+
+    ``export_async()`` is the fire-and-forget path an app calls on every
+    request; with tracing off it was still spawning a thread that POSTed
+    an empty (but well-formed) ExportTraceServiceRequest.
+    """
+    trace_reset()
+    var ns = _mock_ns()
+    var started = Python.evaluate("lambda n: n['start_mock']()")(ns)
+    var port = Int(py=Python.int(_py_idx(started, 0)))
+    var srv = _py_idx(started, 1)
+    var requests = _py_idx(started, 2)
+
+    try:
+        var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
+        var exp = OtlpExporter(endpoint=endpoint, service_name="nova")
+        exp.export_async()
+        var tm = Python.import_module("time")
+        tm.sleep(1.0)
+        assert_true(
+            _py_len(requests) == 0,
+            "empty store -> no background POST, got " + String(_py_len(requests)),
+        )
+    finally:
+        _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
+
+
+def test_async_exports_do_not_move_the_drain_backwards() raises:
+    """Two overlapping exports must drain to the further of the two.
+
+    Each background export leaves the id of the last span *it* shipped
+    for the next store read to drain.  Written into a single slot, the
+    last writer wins — and the export that started earlier (with the
+    shorter snapshot) can finish later, moving the drain point back and
+    leaving spans that were already shipped in the store, so the next
+    export ships them again: duplicate spans in the backend.
+    """
+    trace_reset()
+    var s1 = trace_span_start("first")
+    trace_span_end(s1)
+
+    var ns = _mock_ns()
+    var started = Python.evaluate("lambda n: n['start_mock_held_first']()")(ns)
+    var port = Int(py=Python.int(_py_idx(started, 0)))
+    var srv = _py_idx(started, 1)
+    var requests = _py_idx(started, 2)
+
+    try:
+        var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
+        var exp = OtlpExporter(endpoint=endpoint, service_name="nova")
+
+        # Export #1 sees only `first`.
+        exp.export_async()
+        var tm = Python.import_module("time")
+        tm.sleep(0.2)
+        # Export #2 sees both, and — because the collector holds the
+        # first request longer — answers first.
+        var s2 = trace_span_start("second")
+        trace_span_end(s2)
+        exp.export_async()
+        tm.sleep(2.5)
+
+        assert_true(_py_len(requests) == 2, "both background exports delivered")
+        var remaining = trace_export_ndjson()
+        assert_true(
+            remaining == "",
+            "the drain point did not move backwards: '" + remaining + "'",
+        )
+    finally:
+        _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
+
+
+def test_export_drains_up_to_what_it_shipped() raises:
+    """A sync export drains its own snapshot; it does not clear the store.
+
+    Draining to the last shipped id instead of clearing is what keeps a
+    span recorded *while the POST was in flight* — it is not in the
+    snapshot, so clearing would drop it without it ever being exported.
+    The background path already works this way; the sync path cleared.
+    """
+    trace_reset()
+    var a = trace_span_start("shipped")
+    trace_span_end(a)
+    var b = trace_span_start("also-shipped")
+    trace_span_end(b)
+
+    # The id of the last span in the store before the export: that is the
+    # id the export has to leave behind as its drain point.
+    var before = trace_export_ndjson()
+    var lines = Python.evaluate("lambda s: s.strip().split(chr(10))")(
+        PythonObject(before)
+    )
+    var last = _py_idx(lines, _py_len(lines) - 1)
+    var last_id = String(
+        Python.evaluate("lambda s: __import__('json').loads(s)['spanId']")(last)
+    )
+
+    var ns = _mock_ns()
+    var started = Python.evaluate("lambda n: n['start_mock']()")(ns)
+    var port = Int(py=Python.int(_py_idx(started, 0)))
+    var srv = _py_idx(started, 1)
+
+    try:
+        var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
+        var exp = OtlpExporter(endpoint=endpoint, service_name="nova")
+        var result = exp.export()
+        assert_true(_contains(result, "200:"), "export succeeded: " + result)
+
+        var pending = Python.evaluate(
+            "lambda: __import__('sys').__dict__.get('_nova_trace_pending_drain')"
+        )()
+        assert_true(
+            not _is_none(pending),
+            "a successful export leaves a drain point, it does not clear the store",
+        )
+        var ids = _pending_ids(pending)
+        assert_true(_py_len(ids) >= 1, "the drain point is a marker, not nothing")
+        var found = False
+        for i in range(_py_len(ids)):
+            if String(_py_idx(ids, i)) == last_id:
+                found = True
+        assert_true(
+            found,
+            "the drain point is the last span it shipped: " + last_id,
+        )
+    finally:
+        _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  main
 # ═══════════════════════════════════════════════════════════════════
@@ -344,6 +503,9 @@ def main() raises:
     tests.append("test_export_conn_failure_keeps_store")
     tests.append("test_export_async")
     tests.append("test_export_empty_no_send")
+    tests.append("test_export_async_empty_no_send")
+    tests.append("test_async_exports_do_not_move_the_drain_backwards")
+    tests.append("test_export_drains_up_to_what_it_shipped")
 
     var passed = 0
     var total = len(tests)
@@ -366,6 +528,12 @@ def main() raises:
                 test_export_async()
             elif name == "test_export_empty_no_send":
                 test_export_empty_no_send()
+            elif name == "test_export_async_empty_no_send":
+                test_export_async_empty_no_send()
+            elif name == "test_async_exports_do_not_move_the_drain_backwards":
+                test_async_exports_do_not_move_the_drain_backwards()
+            elif name == "test_export_drains_up_to_what_it_shipped":
+                test_export_drains_up_to_what_it_shipped()
             else:
                 raise Error("unknown test: " + name)
             print("PASS: " + name)
