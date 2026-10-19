@@ -22,7 +22,11 @@ Run with::
 """
 
 from std.collections import List
+from std.memory import Pointer
+from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
+
+from nova.http.http3 import _flag_load, _flag_store, _thread_join, _thread_spawn
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
@@ -37,7 +41,11 @@ from nova.observability.metrics import (
     metrics_render,
     metrics_reset,
 )
-from nova.observability.registry import parse_decimal
+from nova.observability.registry import (
+    MetricsRegistry,
+    parse_decimal,
+    registry_alloc,
+)
 from nova.testing.check import check
 from nova.testing.client import TestClient, body_text
 
@@ -64,16 +72,22 @@ def _sys_without_metrics_state() raises:
     """
     var sys = Python.import_module("sys")
     _ = Python.evaluate(
-        "lambda s: [s.__dict__.pop(k, None) for k in list(s.__dict__) if k.startswith('_nova_m') and k != '_nova_metrics_registry']"
+        "lambda s: [s.__dict__.pop(k, None) for k in list(s.__dict__) if"
+        " k.startswith('_nova_m') and k != '_nova_metrics_registry']"
     )(sys)
 
 
 def _has_legacy_store() raises -> Bool:
     """Whether the old Python-backed store exists at all."""
     var sys = Python.import_module("sys")
-    return Int(
-        py=Python.evaluate("lambda s: int(hasattr(s, '_nova_metrics'))")(sys)
-    ) == 1
+    return (
+        Int(
+            py=Python.evaluate("lambda s: int(hasattr(s, '_nova_metrics'))")(
+                sys
+            )
+        )
+        == 1
+    )
 
 
 def _request_frames(mut client: TestClient, path: String) raises -> Int:
@@ -88,8 +102,8 @@ def _request_frames(mut client: TestClient, path: String) raises -> Int:
     var sys = Python.import_module("sys")
     _ = Python.evaluate(
         "lambda s: (s.__dict__.__setitem__('_nova_py_frames', []),"
-        " s.settrace(lambda frame, event, arg: (s._nova_py_frames.append(1), None)[1]),"
-        " None)[2]"
+        " s.settrace(lambda frame, event, arg: (s._nova_py_frames.append(1),"
+        " None)[1]), None)[2]"
     )(sys)
     var resp = client.get(path)
     var seen = Int(py=Python.evaluate("lambda s: len(s._nova_py_frames)")(sys))
@@ -130,7 +144,10 @@ def case_metrics_adds_no_python_frames() raises:
 
     # None of the ``sys`` slots the old path leaned on exists to be leaned on.
     _sys_without_metrics_state()
-    check(instrumented_client.get("/hi").status == 200, "清掉 sys 上的 Python 槽之后仍然 200")
+    check(
+        instrumented_client.get("/hi").status == 200,
+        "清掉 sys 上的 Python 槽之后仍然 200",
+    )
     check(instrumented_client.get("/hi").status == 200, "再来一发仍然 200")
 
     var body = metrics_render()
@@ -196,15 +213,15 @@ def case_histogram_boundaries_keep_their_text() raises:
 
     var body = metrics_render()
     check(
-        body.find("nova_test_buckets_bucket{le=\"1e-3\"} 1") >= 0,
+        body.find('nova_test_buckets_bucket{le="1e-3"} 1') >= 0,
         "1e-3 原文出现在 le 里，且 0.0005 落在它里面",
     )
     check(
-        body.find("nova_test_buckets_bucket{le=\"1E2\"} 2") >= 0,
+        body.find('nova_test_buckets_bucket{le="1E2"} 2') >= 0,
         "50 比 100 小，所以两个样本都进 1E2",
     )
     check(
-        body.find("nova_test_buckets_bucket{le=\"+Inf\"} 2") >= 0,
+        body.find('nova_test_buckets_bucket{le="+Inf"} 2') >= 0,
         "+Inf 永远计数",
     )
     check(
@@ -217,10 +234,140 @@ def case_histogram_boundaries_keep_their_text() raises:
     )
 
 
+comptime _ThreadArg = Pointer[UInt8, MutUntrackedOrigin]
+
+
+def _metrics_thread(arg: _ThreadArg) -> _ThreadArg:
+    """Read [registry, gate, iterations, reader, success] from the context."""
+    var ctx = arg.unsafe_bitcast[UInt64]()
+    var reg = Pointer[MetricsRegistry, MutUntrackedOrigin](
+        unsafe_from_address=Int(ctx[unsafe_offset=0])
+    )
+    while not _flag_load(Int(ctx[unsafe_offset=1])):
+        pass
+    try:
+        for _ in range(Int(ctx[unsafe_offset=2])):
+            if ctx[unsafe_offset=3] != 0:
+                var snapshot = reg[].render()
+                var count = _sample(snapshot, "thread_latency_count")
+                check(
+                    _sample(snapshot, 'thread_latency_bucket{le="+Inf"}')
+                    == count,
+                    "scrape observes matching histogram count and +Inf",
+                )
+                check(
+                    _sample(snapshot, "thread_latency_sum") == count * 0.5,
+                    "scrape observes matching histogram count and sum",
+                )
+            else:
+                reg[].inc("thread_total", 1)
+                reg[].gauge_add("thread_balance", 1.0)
+                reg[].observe("thread_latency", 0.5)
+                reg[].gauge_add("thread_balance", -1.0)
+        ctx[unsafe_offset=4] = 1
+    except e:
+        ctx[unsafe_offset=4] = 0
+    var zero = 0
+    return _ThreadArg(unsafe_from_address=zero)
+
+
+def _sample(body: String, name: String) raises -> Float64:
+    """Read an exact sample name rather than matching a numeric prefix."""
+    var prefix = name + " "
+    for line in body.split("\n"):
+        var text_line = String(line)
+        if text_line.startswith(prefix):
+            return parse_decimal(String(text_line.removeprefix(prefix)))
+    raise Error("Missing sample: " + name)
+
+
+def case_threads_share_registry() raises:
+    """Eight writers and a scraper share a registry without Python or GIL."""
+    comptime writers = 8
+    comptime iterations = 10000
+    var reg = registry_alloc()
+    var buckets: List[String] = ["0.5", "1"]
+    reg[].set_buckets("thread_latency", buckets^)
+    var gate = unsafe_alloc[UInt8](1)
+    gate.unsafe_write(UInt8(0))
+    var contexts = List[UInt64]()
+    var tids = List[UInt64]()
+    try:
+        for i in range(writers + 1):
+            var ctx = unsafe_alloc[UInt64](5)
+            ctx[unsafe_offset=0] = UInt64(Int(reg))
+            ctx[unsafe_offset=1] = UInt64(Int(gate))
+            ctx[unsafe_offset=2] = UInt64(iterations if i < writers else 1000)
+            ctx[unsafe_offset=3] = UInt64(0 if i < writers else 1)
+            ctx[unsafe_offset=4] = 0
+            contexts.append(UInt64(Int(ctx)))
+            tids.append(
+                _thread_spawn(_metrics_thread, ctx.unsafe_bitcast[UInt8]())
+            )
+    except e:
+        _flag_store(Int(gate), True)
+        for tid in tids:
+            _thread_join(tid)
+        for address in contexts:
+            Pointer[UInt64, MutUntrackedOrigin](
+                unsafe_from_address=Int(address)
+            ).unsafe_free()
+        gate.unsafe_free()
+        raise Error(String(e))
+    _flag_store(Int(gate), True)
+    for tid in tids:
+        _thread_join(tid)
+    var succeeded = True
+    for address in contexts:
+        var ctx = Pointer[UInt64, MutUntrackedOrigin](
+            unsafe_from_address=Int(address)
+        )
+        succeeded = succeeded and ctx[unsafe_offset=4] == 1
+        ctx.unsafe_free()
+    gate.unsafe_free()
+    check(succeeded, "all nine native threads completed their operations")
+    var body = reg[].render()
+    var expected = Float64(writers * iterations)
+    check(
+        _sample(body, "thread_total") == expected,
+        "concurrent first registration and increments lose no counts",
+    )
+    check(
+        _sample(body, "thread_balance") == 0.0,
+        "concurrent gauge increments and decrements balance",
+    )
+    check(
+        _sample(body, "thread_latency_count") == expected,
+        "histogram count is exact",
+    )
+    check(
+        _sample(body, "thread_latency_sum") == expected * 0.5,
+        "histogram sum is exact",
+    )
+    check(
+        _sample(body, 'thread_latency_bucket{le="0.5"}') == expected,
+        "inclusive boundary count is exact",
+    )
+    check(
+        _sample(body, 'thread_latency_bucket{le="1"}') == expected,
+        "upper bucket count is exact",
+    )
+    check(
+        _sample(body, 'thread_latency_bucket{le="+Inf"}') == expected,
+        "infinite bucket count is exact",
+    )
+    reg[].reset()
+    reg[].inc("after_reset", 1)
+    check(
+        _sample(reg[].render(), "after_reset") == 1.0,
+        "registry remains usable after reset",
+    )
+    print("Native metrics concurrency: 8 x 10000 writes + 1000 scrapes passed")
 
 
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
+    case_threads_share_registry()
     case_metrics_adds_no_python_frames()
     case_two_mounts_share_one_registry()
     case_direct_api_and_middleware_agree()

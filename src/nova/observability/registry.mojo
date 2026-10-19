@@ -174,6 +174,19 @@ def _mutex_alloc() -> UInt64:
     return addr
 
 
+struct _RegistryState(Movable):
+    """Mutable containers loaded through a shared pointer after locking."""
+
+    var order: List[String]
+    var entries: List[MetricEntry]
+    var index: Dict[String, Int]
+
+    def __init__(out self):
+        self.order = List[String]()
+        self.entries = List[MetricEntry]()
+        self.index = Dict[String, Int]()
+
+
 struct MetricsRegistry(Movable):
     """The process-wide counter store.
 
@@ -190,18 +203,21 @@ struct MetricsRegistry(Movable):
     The lock travels inside the struct rather than living beside the cell
     because the request path reaches the registry as a bare pointer
     (``MetricsConfig.reg``) and increments it directly.
+
+    Containers live in ``_state`` and are dereferenced only while locked.
+    Keeping them inline lets Mojo pass container metadata by value before
+    acquiring the mutex, leaving a waiting caller with stale lengths even
+    after it owns the lock.  Both allocations have process lifetime, like
+    the registry cell itself.
     """
 
     var _lock_addr: UInt64
-    var order: List[String]
-    var entries: List[MetricEntry]
-    var index: Dict[String, Int]
+    var _state: Pointer[_RegistryState, MutUntrackedOrigin]
 
     def __init__(out self):
         self._lock_addr = _mutex_alloc()
-        self.order = List[String]()
-        self.entries = List[MetricEntry]()
-        self.index = Dict[String, Int]()
+        self._state = unsafe_alloc[_RegistryState](1)
+        self._state.unsafe_write(_RegistryState())
 
     def _lock(self):
         _ = external_call["pthread_mutex_lock", c_int](self._lock_addr)
@@ -214,7 +230,7 @@ struct MetricsRegistry(Movable):
     def has(self, name: String) -> Bool:
         """Whether *name* is registered (callers hold the lock)."""
         try:
-            _ = self.index[name]
+            _ = self._state[].index[name]
             return True
         except:
             return False
@@ -239,11 +255,11 @@ struct MetricsRegistry(Movable):
         Lock-free on purpose: see :func:`slot`.
         """
         if self.has(name):
-            return self.index[name]
-        self.entries.append(MetricEntry(type_name, help))
-        var i = len(self.entries) - 1
-        self.index[name] = i
-        self.order.append(name)
+            return self._state[].index[name]
+        self._state[].entries.append(MetricEntry(type_name, help))
+        var i = len(self._state[].entries) - 1
+        self._state[].index[name] = i
+        self._state[].order.append(name)
         return i
 
     def set_buckets(mut self, name: String, var buckets: List[String], help: String = "") raises:
@@ -255,7 +271,7 @@ struct MetricsRegistry(Movable):
         self._lock()
         try:
             var i = self._slot_unlocked(name, "histogram", help)
-            self.entries[i].set_buckets(buckets^)
+            self._state[].entries[i].set_buckets(buckets^)
         except e:
             self._unlock()
             raise Error(String(e))
@@ -268,7 +284,7 @@ struct MetricsRegistry(Movable):
         self._lock()
         try:
             var i = self._slot_unlocked(name, type_name, help)
-            self.entries[i].value = self.entries[i].value + Float64(delta)
+            self._state[].entries[i].value = self._state[].entries[i].value + Float64(delta)
         except e:
             self._unlock()
             raise Error(String(e))
@@ -279,8 +295,8 @@ struct MetricsRegistry(Movable):
         self._lock()
         try:
             var i = self._slot_unlocked(name, type_name, help)
-            self.entries[i].value = value
-            self.entries[i].whole = False
+            self._state[].entries[i].value = value
+            self._state[].entries[i].whole = False
         except e:
             self._unlock()
             raise Error(String(e))
@@ -291,8 +307,8 @@ struct MetricsRegistry(Movable):
         self._lock()
         try:
             var i = self._slot_unlocked(name, type_name, help)
-            self.entries[i].value = self.entries[i].value + delta
-            self.entries[i].whole = False
+            self._state[].entries[i].value = self._state[].entries[i].value + delta
+            self._state[].entries[i].whole = False
         except e:
             self._unlock()
             raise Error(String(e))
@@ -309,15 +325,15 @@ struct MetricsRegistry(Movable):
         self._lock()
         try:
             var i = self._slot_unlocked(name, "histogram", help)
-            self.entries[i].sum = self.entries[i].sum + value
-            self.entries[i].count = self.entries[i].count + 1
-            if len(self.entries[i].counts) == 0:
-                self.entries[i].counts.append(0)
-            var last = len(self.entries[i].counts) - 1
-            self.entries[i].counts[last] = self.entries[i].counts[last] + 1
-            for j in range(len(self.entries[i].bounds)):
-                if value <= self.entries[i].bounds[j]:
-                    self.entries[i].counts[j] = self.entries[i].counts[j] + 1
+            self._state[].entries[i].sum = self._state[].entries[i].sum + value
+            self._state[].entries[i].count = self._state[].entries[i].count + 1
+            if len(self._state[].entries[i].counts) == 0:
+                self._state[].entries[i].counts.append(0)
+            var last = len(self._state[].entries[i].counts) - 1
+            self._state[].entries[i].counts[last] = self._state[].entries[i].counts[last] + 1
+            for j in range(len(self._state[].entries[i].bounds)):
+                if value <= self._state[].entries[i].bounds[j]:
+                    self._state[].entries[i].counts[j] = self._state[].entries[i].counts[j] + 1
         except e:
             self._unlock()
             raise Error(String(e))
@@ -330,9 +346,9 @@ struct MetricsRegistry(Movable):
         dropped, so a registry keeps being usable afterwards.
         """
         self._lock()
-        self.order = List[String]()
-        self.entries = List[MetricEntry]()
-        self.index = Dict[String, Int]()
+        self._state[].order = List[String]()
+        self._state[].entries = List[MetricEntry]()
+        self._state[].index = Dict[String, Int]()
         self._unlock()
 
     # ── export ─────────────────────────────────────────────────────
@@ -351,36 +367,36 @@ struct MetricsRegistry(Movable):
     def _render_unlocked(self) raises -> String:
         """Render every metric in Prometheus text exposition format."""
         var out = String("")
-        for i in range(len(self.order)):
-            var name = self.order[i]
+        for i in range(len(self._state[].order)):
+            var name = self._state[].order[i]
             if not self.has(name):
                 continue
-            var idx = self.index[name]
-            out += "# HELP " + name + " " + self.entries[idx].help + "\n"
-            out += "# TYPE " + name + " " + self.entries[idx].type_name + "\n"
+            var idx = self._state[].index[name]
+            out += "# HELP " + name + " " + self._state[].entries[idx].help + "\n"
+            out += "# TYPE " + name + " " + self._state[].entries[idx].type_name + "\n"
 
-            if self.entries[idx].type_name == "histogram":
-                for j in range(len(self.entries[idx].buckets)):
+            if self._state[].entries[idx].type_name == "histogram":
+                for j in range(len(self._state[].entries[idx].buckets)):
                     out += (
                         name
                         + "_bucket{le=\""
-                        + self.entries[idx].buckets[j]
+                        + self._state[].entries[idx].buckets[j]
                         + "\"} "
-                        + String(self.entries[idx].counts[j])
+                        + String(self._state[].entries[idx].counts[j])
                         + "\n"
                     )
-                var n_counts = len(self.entries[idx].counts)
+                var n_counts = len(self._state[].entries[idx].counts)
                 var inf = "0"
                 if n_counts > 0:
-                    inf = String(self.entries[idx].counts[n_counts - 1])
+                    inf = String(self._state[].entries[idx].counts[n_counts - 1])
                 out += name + "_bucket{le=\"+Inf\"} " + inf + "\n"
-                out += name + "_sum " + String(self.entries[idx].sum) + "\n"
-                out += name + "_count " + String(self.entries[idx].count) + "\n"
-            elif self.entries[idx].whole:
+                out += name + "_sum " + String(self._state[].entries[idx].sum) + "\n"
+                out += name + "_count " + String(self._state[].entries[idx].count) + "\n"
+            elif self._state[].entries[idx].whole:
                 # Counters are integral: Python printed ``4``, not ``4.0``.
-                out += name + " " + String(Int(self.entries[idx].value)) + "\n"
+                out += name + " " + String(Int(self._state[].entries[idx].value)) + "\n"
             else:
-                out += name + " " + String(self.entries[idx].value) + "\n"
+                out += name + " " + String(self._state[].entries[idx].value) + "\n"
         return out^
 
 
