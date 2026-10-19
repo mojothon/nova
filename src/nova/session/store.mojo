@@ -3,9 +3,9 @@
 Two backends ship with the session middleware:
 
 * ``memory`` — a Mojo dict behind :class:`SessionMemory`, **one store per
-  middleware install** (not one per process) with lazy TTL expiry.
-  Sessions die with the process and do not span workers; pick this for
-  single-process deployments or tests.
+  middleware install** (not one per process) with lazy TTL expiry that a
+  sweeper backs up.  Sessions die with the process and do not span
+  workers; pick this for single-process deployments or tests.
 * ``redis`` — shared ``nova:session:<sid>`` keys through the pure-Mojo
   :class:`nova.tasks.RedisClient`. A single TCP connection is parked on
   ``sys._nova_session_redis_fd`` and reused across requests (the same
@@ -17,16 +17,42 @@ instead of CPython's ``json``: the memory backend keeps the encoded text
 next to a per-sid expiry, and the redis backend hands the same text to
 Redis with a native TTL.  The redis wire format is unchanged
 (``{"d": {...}}``), so upgrading does not invalidate live sessions.
+
+The memory backend measures lifetimes on the **monotonic** clock
+(:func:`nova.core.clock.monotonic_ms`): a session deadline must not move
+when the wall clock is stepped — an NTP correction, a VM restored from a
+snapshot, an operator setting the date — because a step backwards keeps
+expired sessions alive (the expiry control silently stops working) and a
+step forwards logs every user out at once.  The redis backend keeps using
+native Redis TTLs, which are server-side wall clock by definition.
+
+Expiry is checked whenever a sid is *read*, and an abandoned session is
+never read again — nothing ever comes back to look it up.  So
+:meth:`SessionMemory.set` also sweeps: it drops the expired entries every
+``_SWEEP_EVERY`` writes, and whenever the table grows past
+``_SWEEP_MAX_PENDING``.  Without that, every session that was created and
+then forgotten (a visitor who never returns, a bot that keeps touching
+the session without a cookie) stayed in the dict for the life of the
+process — growth driven by traffic, i.e. by anyone who can send requests.
 """
-from std.collections import Dict, Optional
+from std.collections import Dict, List, Optional
 from std.ffi import c_int
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
 from json.prelude import Value, dumps, loads
 
-from nova.core.clock import wall_clock_s
+from nova.core.clock import monotonic_ms
 from nova.tasks.redis_client import RedisClient
+
+# Sweeping is amortised, not per-write: a full pass over the table on
+# every ``set`` would be quadratic under a write burst.  Every
+# ``_SWEEP_EVERY`` writes is O(1) amortised; the capacity trigger keeps
+# the table bounded when most entries are still live, and ``sweep`` moves
+# its own threshold up geometrically so a table of live sessions is not
+# re-scanned on every insert.
+comptime _SWEEP_EVERY = 64
+comptime _SWEEP_MAX_PENDING = 4096
 
 # --- helpers -------------------------------------------------------------
 
@@ -40,14 +66,14 @@ def _to_int(s: String) raises -> Int:
     var n = s.byte_length()
     if n == 0:
         raise Error("session: expected a number, got an empty string")
-    var out = 0
+    var value = 0
     var p = s.unsafe_ptr()
     for i in range(n):
         var b = Int(p[unsafe_offset=i]) - 48
         if b < 0 or b > 9:
             raise Error("session: '" + s + "' is not a number")
-        out = out * 10 + b
-    return out
+        value = value * 10 + b
+    return value
 
 
 # --- encoding ------------------------------------------------------------
@@ -71,14 +97,14 @@ def _decode_object(obj: Value) raises -> Dict[String, String]:
     Values that are not strings (older payloads written before sessions
     became all-text) keep their JSON spelling rather than being dropped.
     """
-    var out = Dict[String, String]()
+    var data = Dict[String, String]()
     for k in obj.object_keys():
         var v = obj[k]
         if v.is_string():
-            out[k] = v.string_value()
+            data[k] = v.string_value()
         else:
-            out[k] = dumps(v)
-    return out^
+            data[k] = dumps(v)
+    return data^
 
 
 def _decode_data(text: String) raises -> Dict[String, String]:
@@ -90,14 +116,25 @@ def _decode_data(text: String) raises -> Dict[String, String]:
 
 
 struct _MemSlots(Movable):
-    """Entries (sid → JSON payload) plus a parallel expiry table."""
+    """Entries (sid → JSON payload) plus a parallel expiry table.
+
+    ``expiry`` holds monotonic-millisecond deadlines (not wall clock
+    seconds) — see the module docstring.  ``writes`` counts ``set`` calls
+    and ``sweep_at`` is the table size at which the next capacity sweep
+    fires; both belong to the cell so every copy of a
+    :class:`SessionMemory` shares the same sweeping state.
+    """
 
     var entries: Dict[String, String]
-    var expiry: Dict[String, Int]
+    var expiry: Dict[String, Int64]
+    var writes: Int
+    var sweep_at: Int
 
     def __init__(out self):
         self.entries = Dict[String, String]()
-        self.expiry = Dict[String, Int]()
+        self.expiry = Dict[String, Int64]()
+        self.writes = 0
+        self.sweep_at = _SWEEP_MAX_PENDING
 
 
 struct SessionMemory(Copyable, Movable):
@@ -129,10 +166,14 @@ struct SessionMemory(Copyable, Movable):
         cannot import this module without closing an import cycle)."""
         return self._slots.unsafe_bitcast[UInt8]()
 
+    def _now_ms(self) -> Int64:
+        """The monotonic clock, as the deadline table's unit."""
+        return Int64(monotonic_ms())
+
     def has(self, sid: String) -> Bool:
         """Whether ``sid`` is stored right now (expired entries are dropped)."""
         try:
-            if wall_clock_s() >= self._slots[].expiry[sid]:
+            if self._now_ms() >= self._slots[].expiry[sid]:
                 self.delete(sid)
                 return False
             var _ = self._slots[].entries[sid]
@@ -153,9 +194,53 @@ struct SessionMemory(Copyable, Movable):
         return _decode_data(self._slots[].entries[sid])
 
     def set(self, sid: String, data: Dict[String, String], ttl_sec: Int) raises:
-        """Store ``data`` for ``sid`` with a ``ttl_sec`` lifetime."""
+        """Store ``data`` for ``sid`` with a ``ttl_sec`` lifetime.
+
+        The deadline is ``monotonic + ttl``, so a wall-clock step cannot
+        lengthen or shorten a session.  The write may also trigger a
+        sweep: an entry whose cookie is never presented again has no
+        read to expire on, so nothing else would ever free it.
+        """
         self._slots[].entries[sid] = _encode_data(data)
-        self._slots[].expiry[sid] = wall_clock_s() + ttl_sec
+        self._slots[].expiry[sid] = self._now_ms() + Int64(ttl_sec) * 1000
+        self._slots[].writes += 1
+        self._sweep_maybe()
+
+    def sweep(self) -> Int:
+        """Drop every expired entry; return how many went away.
+
+        Public so a caller that knows it just invalidated sessions — a
+        logout-all, a config reload, a test — can reclaim the memory
+        without waiting for the next write.  Entries are collected first
+        and deleted after the scan: mutating a ``Dict`` while iterating
+        its keys is not safe.
+        """
+        var now = self._now_ms()
+        var dead = List[String]()
+        for sid in self._slots[].expiry.keys():
+            try:
+                if now >= self._slots[].expiry[sid]:
+                    dead.append(sid)
+            except:
+                pass
+        for i in range(len(dead)):
+            self.delete(dead[i])
+        var live = len(self._slots[].entries)
+        # Next capacity sweep only once the table has grown again: 1.5x
+        # is enough to keep the total work linear in the number of writes
+        # even when every entry is still live.
+        var next_at = live + live // 2
+        if next_at < _SWEEP_MAX_PENDING:
+            next_at = _SWEEP_MAX_PENDING
+        self._slots[].sweep_at = next_at
+        return len(dead)
+
+    def _sweep_maybe(self):
+        """Sweep on the periodic or the capacity trigger; otherwise no-op."""
+        if self._slots[].writes % _SWEEP_EVERY == 0:
+            _ = self.sweep()
+        elif len(self._slots[].entries) >= self._slots[].sweep_at:
+            _ = self.sweep()
 
     def delete(self, sid: String):
         """Drop ``sid``; absent keys are not an error."""
@@ -169,7 +254,12 @@ struct SessionMemory(Copyable, Movable):
             pass
 
     def count(self) -> Int:
-        """How many sids are currently held (expired ones included)."""
+        """How many sids are currently held (expired ones included).
+
+        "Currently held" is what sweeping bounds: the number is the
+        table's size right now, and a sweep is the only thing that drops
+        an entry nobody has looked up.
+        """
         return len(self._slots[].entries)
 
 
@@ -198,18 +288,36 @@ def _parse_addr(addr: String) raises -> Tuple[String, Int]:
             "session: invalid redis address '" + addr + "' (expected host:port)"
         )
     var host = String(addr[byte=0:colon])
-    return Tuple[String, Int](host, _to_int(String(addr[byte=colon + 1:])))
+    return Tuple[String, Int](host, _to_int(String(addr[byte = colon + 1 :])))
 
 
 def _redis_client(host: String, port: Int) raises -> RedisClient:
-    """Return a ``RedisClient``, reusing the fd parked on ``sys._nova_session_redis_fd``."""
+    """Borrow the process-global Redis connection for this endpoint.
+
+    The returned wrapper must not close the fd; the process slot owns it.
+    """
     var sys_mod = Python.import_module("sys")
+    var key = host + ":" + String(port)
+    var builtins = Python.import_module("builtins")
+    var connections = builtins.getattr(
+        sys_mod, "_nova_session_redis_connections", PythonObject()
+    )
+    if connections is None:
+        connections = Python.dict()
+        sys_mod._nova_session_redis_connections = connections
+    var fd = -1
     try:
-        var fd_py = sys_mod._nova_session_redis_fd
-        return RedisClient.from_fd(c_int(Int(py=Python.int(fd_py))))
+        fd = Int(py=Python.int(connections[key]))
+        var borrowed = RedisClient.from_fd(c_int(fd))
+        borrowed.validate()
+        return borrowed^
     except:
+        if fd >= 0:
+            connections[key] = Python.int(-1)
+            var stale = RedisClient.from_fd(c_int(fd))
+            stale.close()
         var client = RedisClient.connect(host, port)
-        sys_mod._nova_session_redis_fd = Python.int(client.fd())
+        connections[key] = Python.int(client.fd())
         return client^
 
 
@@ -276,7 +384,8 @@ def _store_delete(
 
 
 struct RedisSessionStore(Movable):
-    """Standalone Redis-backed session store (exclusive resource: call ``close``)."""
+    """Standalone Redis-backed session store (exclusive resource: call ``close``).
+    """
 
     var client: RedisClient
 

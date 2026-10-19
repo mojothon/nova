@@ -266,7 +266,7 @@ def session_rotate(req: NovaRequest) raises:
     var old = scope.string_or(_S_ID, "")
     var new = _new_sid()
     scope.set_string(_S_ID, new)
-    if old != "":
+    if old != "" and not scope.bool_or(_S_ROTATE, False):
         scope.set_string(_S_OLD_ID, old)
     scope.set_bool(_S_ROTATE, True)
 
@@ -331,6 +331,9 @@ def _session_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     if destroy:
         if cur_sid != "":
             _store_delete(backend, cur_sid, redis, mem)
+        var old = scope.string_or(_S_OLD_ID, "")
+        if old != "" and old != cur_sid:
+            _store_delete(backend, old, redis, mem)
         set_cookie(
             resp,
             Cookie(

@@ -26,7 +26,7 @@ from nova.session import (
     session_id,
 )
 from nova.session.middleware import _cookie_value, _parse_cookie_value
-from nova.session.store import RedisSessionStore, SessionMemory
+from nova.session.store import RedisSessionStore, SessionMemory, _SWEEP_EVERY
 from nova.tasks.redis_client import RedisClient
 from nova.testing.client import TestClient, body_text
 from nova.testing.check import check
@@ -62,6 +62,21 @@ def _rotate_h(req: NovaRequest) raises -> Response:
     return text("rotated")
 
 
+def _rotate_twice_h(req: NovaRequest) raises -> Response:
+    session_rotate(req)
+    var intermediate = session_id(req)
+    session_rotate(req)
+    return text(intermediate)
+
+
+def _rotate_destroy_h(req: NovaRequest) raises -> Response:
+    session_rotate(req)
+    session_destroy(req)
+    session_rotate(req)
+    session_touch(req)
+    return text(session_id(req))
+
+
 def _id_h(req: NovaRequest) raises -> Response:
     return text(session_id(req))
 
@@ -74,6 +89,8 @@ def _sess_app(secret: String) raises -> TestClient:
     app.get("/touch", _touch_h)
     app.get("/nuke", _nuke_h)
     app.get("/rotate", _rotate_h)
+    app.get("/rotate-twice", _rotate_twice_h)
+    app.get("/rotate-destroy", _rotate_destroy_h)
     app.get("/id", _id_h)
     return TestClient.from_app(app)
 
@@ -188,6 +205,24 @@ def main() raises:
     check(body_text(r8d) == "42", "new id keeps session data")
     print("[PASS] 8. rotate issues new id and keeps data")
 
+    var repeated_cookie = _extract_cookie_value(client.get("/set").headers.get("Set-Cookie"))
+    var repeated = client.get("/rotate-twice", headers=_cookie_headers(repeated_cookie))
+    var final_cookie = _extract_cookie_value(repeated.headers.get("Set-Cookie"))
+    check(body_text(client.get("/get", headers=_cookie_headers(repeated_cookie))) == "none", "repeated rotate invalidates original cookie")
+    var intermediate_cookie = _cookie_value(body_text(repeated), secret)
+    check(body_text(client.get("/get", headers=_cookie_headers(intermediate_cookie))) == "none", "intermediate rotated id is never persisted")
+    check(body_text(client.get("/get", headers=_cookie_headers(final_cookie))) == "42", "final rotated id preserves data")
+
+    var destroyed_cookie = _extract_cookie_value(client.get("/set").headers.get("Set-Cookie"))
+    var destroyed = client.get("/rotate-destroy", headers=_cookie_headers(destroyed_cookie))
+    check(destroyed.headers.get("Set-Cookie").find("Max-Age=0") >= 0, "destroy dominates later rotate and touch")
+    check(body_text(client.get("/get", headers=_cookie_headers(destroyed_cookie))) == "none", "rotate then destroy invalidates original cookie")
+    var destroyed_rotated_cookie = _cookie_value(body_text(destroyed), secret)
+    check(body_text(client.get("/get", headers=_cookie_headers(destroyed_rotated_cookie))) == "none", "destroy never persists rotated id")
+    var fresh_destroyed = client.get("/rotate-destroy")
+    check(fresh_destroyed.headers.get("Set-Cookie").find("Max-Age=0") >= 0, "destroy without an existing session expires cookie")
+    print("[PASS] repeated rotation and rotation/destroy composition")
+
     # 9. lazy TTL expiry in the memory store
     #
     # The store is a Mojo cell owned by the install that created it (it
@@ -203,7 +238,7 @@ def main() raises:
     store.set("sid-9-expired", d9, 0)
     check(
         not store.has("sid-9-expired"),
-        "an expired entry is dropped on read (lazy TTL, no sweeper)",
+        "an expired entry is dropped on read (lazy TTL check)",
     )
     check(
         store.count() == 1,
@@ -270,6 +305,49 @@ def main() raises:
         print("[PASS] 11. Redis store roundtrip")
     else:
         print("[SKIP] 11. Redis store (no Redis on 127.0.0.1:6379)")
+
+    print()
+
+    # 12. abandoned sessions are reclaimed (the memory store sweeps)
+    #
+    # Lazy expiry alone only frees a sid that is *read* again — the exact
+    # thing an abandoned session never does.  Before the sweeper, 257
+    # writes (1 live + 256 already expired) left 257 entries in the table
+    # for the life of the process; traffic alone could grow it without
+    # bound.  ``ttl_sec=0`` writes an entry that is expired the moment it
+    # lands, so this needs no sleeping and no clock seam.
+    var swept = SessionMemory()
+    var d12 = Dict[String, String]()
+    d12["user"] = "7"
+    swept.set("live", d12, 3600)
+    for i in range(4 * _SWEEP_EVERY):
+        var gone = Dict[String, String]()
+        gone["i"] = String(i)
+        swept.set("gone-" + String(i), gone, 0)
+    check(
+        swept.count() <= _SWEEP_EVERY,
+        "expired sessions do not pile up while writes keep coming: count="
+        + String(swept.count()),
+    )
+    check(swept.has("live"), "the live session survives the periodic sweeps")
+    var dropped = swept.sweep()
+    check(dropped >= 1, "an explicit sweep finds the expired remainder")
+    check(
+        swept.count() == 1,
+        "after the sweep only the live session is held: count="
+        + String(swept.count()),
+    )
+    var kept = swept.get("live")
+    check(kept["user"] == "7", "and its payload is intact across the sweep")
+
+    # Control: a sweep over live entries must not drop any of them, or the
+    # test above would pass on a store that simply empties itself.
+    var all_live = SessionMemory()
+    all_live.set("a", d12, 3600)
+    all_live.set("b", d12, 3600)
+    check(all_live.sweep() == 0, "control: sweeping live entries drops nothing")
+    check(all_live.count() == 2, "control: and both are still held")
+    print("[PASS] 12. abandoned sessions are reclaimed by the sweeper")
 
     print()
     print("ALL SESSION TESTS PASSED")
