@@ -121,14 +121,28 @@
     不编译 lambda 也不用切片。
   变异验证：反转 `_is_none` 的相等判断 → 16 个 FAIL；把 `sorted` 的 `reverse` 取反 →
   `test_agent_pipeline_http` 红；把 json 投影的一个字段名改错 → 6 个 FAIL。
-  顺带发现 `tests/test_agent_session.mojo` 与 `tests/test_agent_toolkit.mojo` **从未登记进
-  `tests/run_tests.sh`**（全量 117 段里没有它们），已手编单独跑通（ALL PASS），登记是另一件事。
+  顺带发现并已修：`tests/test_agent_session.mojo` 与 `tests/test_agent_toolkit.mojo` **从未登记进
+  `tests/run_tests.sh`**（全量 117 段里没有它们）。见下面「测试基建」一节。
 - **上一笔的补充说明**：`pool_session.mojo` 的第 5 处在 `_py_save` 的 `lastrowid` 判空里，
   改用 `builtins.id` 比身份；**该 helper 经查是死代码**
   （`src/` 与 `tests/` 均无调用方，`test_orm` 里也没有 INSERT），所以那一处只是顺手清掉、本身没有
   性能收益。上限同样锁到 0，插一处 `Python.evaluate("None")` 验证门禁会红。
 
 ### Fixed
+
+- **七个测试套件此前从未在 CI 里跑过**（`tests/run_tests.sh` 新增 119–125 段）。审计热路径时
+  用 `--only` 过滤发现 `test_agent_toolkit.mojo` 返回 `FILTER total=117 kept=0` —— 那不是
+  「没有匹配的用例」，是「这个文件从来没被登记」。顺着查下去共七个：
+  `test_agent_toolkit`（builtin 工具 + path/glob/grep  confinement）、`test_agent_session`
+  （build / compaction / persistence）、`test_mcp_client_sse`（4 例）、`test_cookie_jar`、
+  `test_typed_columns`、`test_a2a_http`（card/create/get/message/stream/404）、
+  `test_llm_structured`（15 例）。它们存在、能编译、跑得过，但**套件没有通往它们的路径** ——
+  对一个文件来说，跑不到和不存在是一样的。
+  逐个手编跑通确认不依赖网络或外部服务后才登记（在冷 runner 上过不了的套件会把静默缺口
+  变成响亮的失败）。全量 **133 → 140 段**。
+  仍然刻意不登记的：外部 DB 套件由 `scripts/db_*.sh` 驱动；`gpu_smoke` / `llm_engine_server` /
+  `probe_*` / `test_main` / `test_minimal` 是手动驱动与编译探针，不是回归网。
+  注：`test_mcp_client_sse.mojo` 是上一轮 MCP OAuth 那笔提交的回归，登记前它一直没跑过。
 
 - **MCP OAuth：签发时绑定的两样东西，兑换时被丢掉了**（`nova.mcp.oauth`，OAuth 身份边界项）。
   ① **scope 从未被记录**：授权器被问到 `(auth, client_id, redirect_uri, scope)`，但签出的 token

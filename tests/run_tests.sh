@@ -2738,6 +2738,121 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 119. Agent toolkit (builtin tools + path/glob/grep confinement)
+#
+# These two files existed and passed when built by hand, but neither was ever
+# registered here — so not one of their cases has ever run in CI. Found while
+# auditing hot-path coverage: `--only test_agent_toolkit.mojo` answers
+# "FILTER total=117 kept=0", which means "not registered", not "no cases
+# matched". Registering them is the fix; a suite that cannot reach a file is
+# the same as that file not existing.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 119. Agent toolkit (builtin tools, path/glob/grep confinement) ---"
+
+if nova_run "$SCRIPT_DIR/test_agent_toolkit.mojo" 2>&1 | tee /tmp/nova_agent_toolkit_test.log; then
+    log_pass "agent-toolkit (builtin specs + io, path/glob/symlink confinement, policy)"
+else
+    log_fail "agent-toolkit (builtin specs + io, path/glob/symlink confinement, policy)"
+    cat /tmp/nova_agent_toolkit_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 120. Agent session (build, compaction folds, persistence)
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 120. Agent session (build, compaction folds, persistence) ---"
+
+if nova_run "$SCRIPT_DIR/test_agent_session.mojo" 2>&1 | tee /tmp/nova_agent_session_test.log; then
+    log_pass "agent-session (build, compaction folds, persistence)"
+else
+    log_fail "agent-session (build, compaction folds, persistence)"
+    cat /tmp/nova_agent_session_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 121. MCP client over SSE
+#
+# Sections 121-125 come from the same audit as 119/120: real suites that were
+# never registered. Each was built and run by hand before being wired in (all
+# green, none reaches the network or needs a service), because registering a
+# suite that cannot pass on a cold runner turns a silent gap into a loud
+# failure. What stays unregistered is deliberate: the external-DB suites run
+# from scripts/db_*.sh, and gpu_smoke / llm_engine_server / probe_* /
+# test_main / test_minimal are manual drives and compile probes, not
+# regression nets. One delimiter block per section — the filter splits on
+# these, so sharing one would glue them together and break `--only`.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 121. MCP client over SSE ---"
+
+if nova_run "$SCRIPT_DIR/test_mcp_client_sse.mojo" 2>&1 | tee /tmp/nova_mcp_client_sse_test.log; then
+    log_pass "mcp-client-sse (4 cases: transport, streaming, error paths)"
+else
+    log_fail "mcp-client-sse (4 cases: transport, streaming, error paths)"
+    cat /tmp/nova_mcp_client_sse_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 122. Cookie jar
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 122. Cookie jar ---"
+
+if nova_run "$SCRIPT_DIR/test_cookie_jar.mojo" 2>&1 | tee /tmp/nova_cookie_jar_test.log; then
+    log_pass "cookie-jar (set_cookie seeds the jar before the first request)"
+else
+    log_fail "cookie-jar (set_cookie seeds the jar before the first request)"
+    cat /tmp/nova_cookie_jar_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 123. Typed ORM columns
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 123. Typed ORM columns ---"
+
+if nova_run "$SCRIPT_DIR/test_typed_columns.mojo" 2>&1 | tee /tmp/nova_typed_columns_test.log; then
+    log_pass "typed-columns (typed ORM columns, raw cell path unchanged)"
+else
+    log_fail "typed-columns (typed ORM columns, raw cell path unchanged)"
+    cat /tmp/nova_typed_columns_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 124. A2A over HTTP
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 124. A2A over HTTP ---"
+
+if nova_run "$SCRIPT_DIR/test_a2a_http.mojo" 2>&1 | tee /tmp/nova_a2a_http_test.log; then
+    log_pass "a2a-http (card / create / get / message / stream / 404)"
+else
+    log_fail "a2a-http (card / create / get / message / stream / 404)"
+    cat /tmp/nova_a2a_http_test.log
+fi
+
+# ---------------------------------------------------------------------------
+# 125. LLM structured output
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 125. LLM structured output ---"
+
+if nova_run "$SCRIPT_DIR/test_llm_structured.mojo" 2>&1 | tee /tmp/nova_llm_structured_test.log; then
+    log_pass "llm-structured (15 cases, no network: schema + parse paths)"
+else
+    log_fail "llm-structured (15 cases, no network: schema + parse paths)"
+    cat /tmp/nova_llm_structured_test.log
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""
