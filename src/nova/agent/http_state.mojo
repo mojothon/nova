@@ -72,7 +72,13 @@ def _is_configured() raises -> Bool:
 
 
 def _is_none(v: PythonObject) raises -> Bool:
-    return Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(v))) != 0
+    # ``None`` is a singleton, so identity is ``id()`` equality: one builtin
+    # lookup and a call instead of compiling a lambda. This is asked on every
+    # request that touches the agent cell, and 79 call sites go through it.
+    var b = Python.import_module("builtins")
+    return Int(py=Python.int(b.id(v))) == Int(
+        py=Python.int(b.id(PythonObject(None)))
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════

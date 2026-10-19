@@ -89,10 +89,7 @@ def _pipeline_worker_fn() raises -> PythonObject:
     """
     var cell = agent_cell()
     var cached = cell[].obj_get("pipeline_worker")
-    var has_cached = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is not None)")(cached))
-    )
-    if has_cached != 0:
+    if not _is_none(cached):
         return cached
     var code = PythonObject(
         "import concurrent.futures as cf, json as j, sqlite3, datetime\n"
@@ -130,43 +127,59 @@ def _pipeline_worker_fn() raises -> PythonObject:
         "    rec['updated_at'] = now\n"
     )
     var ns = Python.dict()
-    _ = Python.evaluate("lambda c, n: exec(compile(c, '<pipeline>', 'exec'), n)")(
-        code, ns
-    )
+    _ = Python.import_module("builtins").exec(code, ns)
     var worker = ns["_worker"]
     cell[].obj_set("pipeline_worker", worker)
     return worker
 
 
+def _run_record_json(rec: PythonObject) raises -> String:
+    """Render a run record dict as compact JSON, missing keys as ``""``.
+
+    Both the in-memory record and the persisted row are dicts with the same
+    eight keys, and this used to be a compiled comprehension — once per poll
+    of a run, and once per row when listing them. The keys are fixed, so the
+    projection is a loop and ``json.dumps`` is a call on an imported module.
+    """
+    var out = Python.dict()
+    for k in [
+        "run_id",
+        "name",
+        "input",
+        "status",
+        "output",
+        "error",
+        "created_at",
+        "updated_at",
+    ]:
+        _ = out.__setitem__(
+            PythonObject(k), value=rec.get(PythonObject(k), PythonObject(""))
+        )
+    var json = Python.import_module("json")
+    var sep = Python.list()
+    _ = sep.append(PythonObject(","))
+    _ = sep.append(PythonObject(":"))
+    return String(
+        json.dumps(
+            out,
+            ensure_ascii=PythonObject(False),
+            separators=Python.import_module("builtins").tuple(sep),
+        )
+    )
+
+
 def _pipeline_run_json(run_id: String) raises -> String:
     """Render the live (in-memory) run record for *run_id* as JSON."""
     var runs = _pipeline_runs()
-    var rec = Python.evaluate("lambda d, k: d.get(k)")(runs, PythonObject(run_id))
-    var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(rec))
-    )
-    if is_none != 0:
+    var rec = runs.get(PythonObject(run_id))
+    if _is_none(rec):
         return "{}"
-    return String(
-        Python.evaluate(
-            "lambda r: __import__('json').dumps({k: r.get(k, '') for k in "
-            "['run_id','name','input','status','output','error',"
-            "'created_at','updated_at']}, ensure_ascii=False, "
-            "separators=(',', ':'))"
-        )(rec)
-    )
+    return _run_record_json(rec)
 
 
 def _pipeline_run_row_json(row: PythonObject) raises -> String:
     """Render a persisted run row (dict from store.mojo) as JSON."""
-    return String(
-        Python.evaluate(
-            "lambda r: __import__('json').dumps({k: r.get(k, '') for k in "
-            "['run_id','name','input','status','output','error',"
-            "'created_at','updated_at']}, ensure_ascii=False, "
-            "separators=(',', ':'))"
-        )(row)
-    )
+    return _run_record_json(row)
 
 
 def pipeline_run_handler(req: NovaRequest) raises -> Response:
@@ -178,13 +191,8 @@ def pipeline_run_handler(req: NovaRequest) raises -> Response:
     ``GET /agent/pipeline/{name}/runs/{run_id}`` for the result.
     """
     var name = req.param("name")
-    var steps = Python.evaluate("lambda d, k: d.get(k)")(
-        _pipeline_store(), PythonObject(name)
-    )
-    var has_steps = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is not None)")(steps))
-    )
-    if has_steps == 0:
+    var steps = _pipeline_store().get(PythonObject(name))
+    if _is_none(steps):
         return nova_json('{"error":"unknown pipeline name: ' + name + '"}', 404)
 
     var body_text = req.body_text()
@@ -211,9 +219,7 @@ def pipeline_run_handler(req: NovaRequest) raises -> Response:
     _ = rec.__setitem__("error", value=PythonObject(""))
     _ = rec.__setitem__("created_at", value=PythonObject(created_at))
     _ = rec.__setitem__("updated_at", value=PythonObject(created_at))
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        _pipeline_runs(), PythonObject(run_id), rec
-    )
+    _ = _pipeline_runs().__setitem__(PythonObject(run_id), value=rec)
 
     var db_path = _get_str(agent_cell(), "db_path")
     var conn = _persist_conn()
@@ -222,13 +228,17 @@ def pipeline_run_handler(req: NovaRequest) raises -> Response:
 
     var worker = _pipeline_worker_fn()
     var th = Python.import_module("threading")
-    var args = Python.evaluate("lambda r, a, b, c, d, e: (r, a, b, c, d, e)")(
-        _pipeline_runs(), steps, PythonObject(input), PythonObject(run_id),
-        PythonObject(created_at), PythonObject(db_path),
-    )
-    _ = Python.evaluate(
-        "lambda th, w, a: th.Thread(target=w, args=a, daemon=True).start()"
-    )(th, worker, args)
+    # ``Thread.Thread``'s ``args`` is a sequence — a Python list is one, and
+    # ``_worker`` reads them positionally so order matters but the container
+    # type does not.
+    var args = Python.list()
+    _ = args.append(_pipeline_runs())
+    _ = args.append(steps)
+    _ = args.append(PythonObject(input))
+    _ = args.append(PythonObject(run_id))
+    _ = args.append(PythonObject(created_at))
+    _ = args.append(PythonObject(db_path))
+    th.Thread(target=worker, args=args, daemon=PythonObject(True)).start()
 
     return nova_json(
         '{"run_id":"' + run_id + '","status":"running","name":"' + name + '"}', 202
@@ -244,9 +254,7 @@ def pipeline_run_status_handler(req: NovaRequest) raises -> Response:
     var run_id = req.param("run_id")
     var runs = _pipeline_runs()
     var has_rec = Int(
-        py=Python.int(
-            Python.evaluate("lambda d, k: int(k in d)")(runs, PythonObject(run_id))
-        )
+        py=Python.int(runs.__contains__(PythonObject(run_id)))
     )
     if has_rec != 0:
         return nova_json(_pipeline_run_json(run_id), 200)
@@ -275,10 +283,27 @@ def pipeline_runs_handler(req: NovaRequest) raises -> Response:
             arr.append(loads(_pipeline_run_row_json(rows[i])))
         return nova_json(dumps(arr), 200)
     var runs = _pipeline_runs()
-    var matches = Python.evaluate(
-        "lambda d, n: sorted([r for r in d.values() if r['name'] == n], "
-        "key=lambda r: r['created_at'], reverse=True)[:20]"
-    )(runs, PythonObject(name))
+    # Newest first, capped at 20. The comprehension and its ``key=lambda``
+    # used to be compiled here; ``operator.itemgetter`` is the same question
+    # as a call, and the cap is a loop rather than a slice.
+    var b = Python.import_module("builtins")
+    var operator = Python.import_module("operator")
+    var vals = b.list(runs.values())
+    var filtered = Python.list()
+    for i in range(Int(py=vals.__len__())):
+        var r = vals.__getitem__(Python.int(i))
+        if String(r.__getitem__(PythonObject("name"))) == name:
+            _ = filtered.append(r)
+    var ordered = b.sorted(
+        filtered,
+        key=operator.itemgetter(PythonObject("created_at")),
+        reverse=PythonObject(True),
+    )
+    var matches = Python.list()
+    var n_total = Int(py=ordered.__len__())
+    var cap = 20 if n_total > 20 else n_total
+    for i in range(cap):
+        _ = matches.append(ordered.__getitem__(Python.int(i)))
     var arr2 = loads("[]")
     for i in range(len(matches)):
         arr2.append(loads(_pipeline_run_row_json(matches[i])))
@@ -293,8 +318,8 @@ def register_pipeline(mut app: Nova, name: String, pipeline: AgentPipeline) rais
     - ``GET /agent/pipeline/{name}/runs`` — list recent runs
     - ``GET /agent/pipeline/{name}/runs/{run_id}`` — poll a run's state
     """
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(
-        _pipeline_store(), PythonObject(name), pipeline.to_python()
+    _ = _pipeline_store().__setitem__(
+        PythonObject(name), value=pipeline.to_python()
     )
     app.post("/agent/pipeline/{name}/run", pipeline_run_handler)
     app.get("/agent/pipeline/{name}/runs", pipeline_runs_handler)

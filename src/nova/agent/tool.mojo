@@ -49,8 +49,12 @@ from nova.agent.agent import Agent
 
 
 def _is_none(o: PythonObject) raises -> Bool:
-    var n = Python.int(Python.evaluate("lambda o: int(o is None)")(o))
-    return Int(py=n) != 0
+    # ``None`` is a singleton: ``id()`` equality, no compile — see the same
+    # helper in http_state.mojo for why that matters on this path.
+    var b = Python.import_module("builtins")
+    return Int(py=Python.int(b.id(o))) == Int(
+        py=Python.int(b.id(PythonObject(None)))
+    )
 
 
 def _set(d: PythonObject, key: String, value: PythonObject) raises:

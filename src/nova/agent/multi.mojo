@@ -115,7 +115,12 @@ def _aggregate_json(results: PythonObject) raises -> String:
 
 
 def _is_none(v: PythonObject) raises -> Bool:
-    return Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(v))) != 0
+    # ``None`` is a singleton: ``id()`` equality, no compile — see the same
+    # helper in http_state.mojo for why that matters on this path.
+    var b = Python.import_module("builtins")
+    return Int(py=Python.int(b.id(v))) == Int(
+        py=Python.int(b.id(PythonObject(None)))
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════

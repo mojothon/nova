@@ -109,7 +109,22 @@
 - **连接池借还路径去掉 evaluate**（`orm/pool_session.mojo` 5→0，合计 229 → 224）：`commit()` /
   `rollback()` / `__init__()` / `close()` 里 4 处 `Python.evaluate("None")` 就是取 Python 的
   `None` —— `PythonObject(None)` 直接就有（`engine.mojo` 已在用），而借还连接每个事务都走。
-  另 1 处在 `_py_save` 的 `lastrowid` 判空里，改用 `builtins.id` 比身份；**该 helper 经查是死代码**
+- **agent HTTP 面去掉 evaluate**（合计 224 → 207）：
+  - `_is_none` 三份实现（`http_state.mojo` / `tool.mojo` / `multi.mojo`）此前都是
+    `Python.evaluate("lambda o: int(o is None)")` —— 而 `src/` 里 **79 个调用点**都走它，
+    agent 每个请求都要问一次。改成 `builtins.id` 比身份（`None` 是单例）：改 3 处定义，
+    79 个调用点全部受益。
+  - `http_pipeline.mojo` 14→0：启动 / 轮询 / 列 run 三条请求路径上的 `d.get` /
+    `d.__setitem__` / `k in d` / `exec` / 六元组 / `Thread(...)` 全改成直接调用；
+    两处重复的 `json.dumps` 字典推导抽成 `_run_record_json`（字段投影写成循环）；
+    「最新优先取 20 条」的 `sorted` + `key=lambda` 用 `operator.itemgetter` + 循环截断替代，
+    不编译 lambda 也不用切片。
+  变异验证：反转 `_is_none` 的相等判断 → 16 个 FAIL；把 `sorted` 的 `reverse` 取反 →
+  `test_agent_pipeline_http` 红；把 json 投影的一个字段名改错 → 6 个 FAIL。
+  顺带发现 `tests/test_agent_session.mojo` 与 `tests/test_agent_toolkit.mojo` **从未登记进
+  `tests/run_tests.sh`**（全量 117 段里没有它们），已手编单独跑通（ALL PASS），登记是另一件事。
+- **上一笔的补充说明**：`pool_session.mojo` 的第 5 处在 `_py_save` 的 `lastrowid` 判空里，
+  改用 `builtins.id` 比身份；**该 helper 经查是死代码**
   （`src/` 与 `tests/` 均无调用方，`test_orm` 里也没有 INSERT），所以那一处只是顺手清掉、本身没有
   性能收益。上限同样锁到 0，插一处 `Python.evaluate("None")` 验证门禁会红。
 
