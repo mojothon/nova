@@ -49,7 +49,7 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
     def __init__(out self, pool: ConnectionPool) raises:
         self._pool = pool.copy()
         self._dialect = pool.dialect()
-        self._held = Python.evaluate("None")
+        self._held = PythonObject(None)
         self._holding = False
 
     @staticmethod
@@ -216,7 +216,7 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
             var conn = self._held
             _ = conn.commit()
             self._pool.release(conn)
-            self._held = Python.evaluate("None")
+            self._held = PythonObject(None)
             self._holding = False
             return
         var conn = self._pool.acquire()
@@ -233,7 +233,7 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
             var conn = self._held
             _ = conn.rollback()
             self._pool.release(conn)
-            self._held = Python.evaluate("None")
+            self._held = PythonObject(None)
             self._holding = False
             return
         var conn = self._pool.acquire()
@@ -256,7 +256,7 @@ struct PooledSession(Copyable, ImplicitlyCopyable):
                 var conn = self._held
                 _ = conn.rollback()
                 self._pool.release(conn)
-                self._held = Python.evaluate("None")
+                self._held = PythonObject(None)
             except:
                 pass  # pool already gone; nothing left to hand back
             self._holding = False
@@ -301,8 +301,12 @@ def _py_save[T: NovaModel](
     _ = cursor.execute(String(sql), col_values)
     # Get last row id via Python
     var lastid = cursor.lastrowid
-    var is_none_check = Python.evaluate("lambda o: o is None")
-    if Int(py=Python.int(is_none_check(lastid))) == 0:
+    # ``None`` is a singleton, so identity is ``id()`` equality: one builtin
+    # call instead of compiling ``lambda o: o is None`` on every insert.
+    var b = Python.import_module("builtins")
+    if Int(py=Python.int(b.id(lastid))) != Int(
+        py=Python.int(b.id(PythonObject(None)))
+    ):
         return Int(py=lastid)
     return 0
 

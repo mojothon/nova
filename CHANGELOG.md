@@ -106,6 +106,12 @@
     是一次属性查找 + 一次调用，不必每次读 store 都编译一个 lambda。
   三个文件的上限同步下调到实测值（10→7、7→0、0→0），把这次下降锁进棘轮；故意插入一处 evaluate
   验证门禁仍会红（`otlp.mojo: 1 处 > 上限 0`）。
+- **连接池借还路径去掉 evaluate**（`orm/pool_session.mojo` 5→0，合计 229 → 224）：`commit()` /
+  `rollback()` / `__init__()` / `close()` 里 4 处 `Python.evaluate("None")` 就是取 Python 的
+  `None` —— `PythonObject(None)` 直接就有（`engine.mojo` 已在用），而借还连接每个事务都走。
+  另 1 处在 `_py_save` 的 `lastrowid` 判空里，改用 `builtins.id` 比身份；**该 helper 经查是死代码**
+  （`src/` 与 `tests/` 均无调用方，`test_orm` 里也没有 INSERT），所以那一处只是顺手清掉、本身没有
+  性能收益。上限同样锁到 0，插一处 `Python.evaluate("None")` 验证门禁会红。
 
 ### Fixed
 

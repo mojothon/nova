@@ -160,7 +160,7 @@ src/nova/orm/migration_scripts.mojo 5
 src/nova/orm/model.mojo 0
 src/nova/orm/mysql.mojo 2
 src/nova/orm/pool.mojo 5
-src/nova/orm/pool_session.mojo 5
+src/nova/orm/pool_session.mojo 0
 src/nova/orm/pg/__init__.mojo 0
 src/nova/orm/pg/_ffi.mojo 0
 src/nova/orm/pg/config.mojo 0
