@@ -3,6 +3,7 @@
 
 from std.python import Python, PythonObject
 from json.prelude import dumps
+from nova.graphql.parser import GraphQLLimits, _tokenize
 
 from nova.graphql import (
     GraphQLSchema,
@@ -1110,7 +1111,119 @@ def test_batch_loader_missing_key_value() raises:
     print("[OK] test_batch_loader_missing_key_value passed")
 
 
+def _expect_tokenize_error(query: String, message: String, depth: Int = 4) raises:
+    var rejected = False
+    try:
+        _ = _tokenize(query, GraphQLLimits(max_depth=depth))
+    except err:
+        rejected = True
+        _assert_true(String(err).find(message) != -1, "expected tokenizer error: " + String(err))
+    _assert_true(rejected, "tokenizer must reject: " + query)
+
+
+def test_tokenizer_delimiter_budget() raises:
+    var bypass = "{"
+    for _ in range(8):
+        bypass += ") field {"
+    bypass += "leaf"
+    for _ in range(9):
+        bypass += "}"
+    _expect_tokenize_error(bypass, "GraphQL mismatched delimiter")
+    var malformed: List[String] = ["{]", "[)", "(}", "([)]", ")", "]", "}"]
+    for query in malformed:
+        _expect_tokenize_error(query, "GraphQL mismatched delimiter")
+    var unfinished: List[String] = ["{ field", "[1", "(x: 1", "{ field(x: [1])"]
+    for query in unfinished:
+        _expect_tokenize_error(query, "GraphQL unclosed delimiter")
+    _ = _tokenize("{ field(x: [{v: 1}]) }", GraphQLLimits(max_depth=4))
+    _expect_tokenize_error("{ field(x: [{v: 1}]) }", "GraphQL parse depth budget exceeded", 3)
+    _ = _tokenize("{ a { b { c { leaf } } } }", GraphQLLimits(max_depth=4))
+    _expect_tokenize_error("{ a { b { c { d { leaf } } } } }", "GraphQL parse depth budget exceeded")
+    _ = _tokenize("{ a { leaf } b { leaf } }", GraphQLLimits(max_depth=2))
+    _ = _tokenize('{ field(x: ")}][({") }', GraphQLLimits(max_depth=2))
+    print("[OK] test_tokenizer_delimiter_budget passed")
+
+
+def _budget_schema(name: String, limits: GraphQLLimits) raises -> GraphQLSchema:
+    """User list schema carrying *limits* — two users, three selectable fields."""
+    var schema = GraphQLSchema(name, limits)
+    var fields = Python.list()
+    _ = fields.append(FieldDef.id("id").to_py())
+    _ = fields.append(FieldDef.string("name").to_py())
+    _ = fields.append(FieldDef.int("age").to_py())
+    schema.object_type("User", fields)
+    var users_resolver = Python.evaluate(
+        "lambda a,c: [{'id': i, 'name': 'N' + str(i), 'age': 20 + i}"
+        " for i in (1, 2)]"
+    )
+    schema.query("users", "[User]", users_resolver)
+    return schema
+
+
+def test_execution_budget() raises:
+    # 1. Expanded nodes are charged while the selection tree is expanded —
+    #    `{ users { id name age } }` is four nodes — so the limit is what
+    #    stops a fragment graph from expanding without bound, and it stops
+    #    it before any resolver runs.
+    var tight = _budget_schema("tight", GraphQLLimits(max_expanded_nodes=3))
+    var raised = ""
+    try:
+        _ = tight.execute("{ users { id name age } }", Python.dict())
+    except e:
+        raised = String(e)
+    _assert_true(
+        raised.find("expanded node budget exceeded") >= 0,
+        "expansion over the node budget is rejected (got: " + raised + ")",
+    )
+
+    var roomy = _budget_schema("roomy", GraphQLLimits(max_expanded_nodes=5))
+    var ok = roomy.execute("{ users { id name age } }", Python.dict())
+    _assert_equal_int(len(ok["errors"]), 0, "within the node budget it runs")
+
+    # Fragments expand before they are charged too: a spread is not a way
+    # around the budget.
+    var frag = _budget_schema("frag", GraphQLLimits(max_expanded_nodes=3))
+    var frag_raised = ""
+    try:
+        _ = frag.execute(
+            "{ users { ...U } } fragment U on User { id name age }",
+            Python.dict(),
+        )
+    except e:
+        frag_raised = String(e)
+    _assert_true(
+        frag_raised.find("expanded node budget exceeded") >= 0,
+        "fragment expansion is metered (got: " + frag_raised + ")",
+    )
+
+    # 2. Resolver calls: one top-level resolver plus one type resolver per
+    #    user (two users) is three invocations.
+    var calls = _budget_schema("calls", GraphQLLimits(max_resolver_calls=2))
+    var name_resolver = Python.evaluate("lambda a, src: str(src).upper()")
+    calls.resolver("User", "name", name_resolver)
+    var call_raised = ""
+    try:
+        _ = calls.execute("{ users { id name } }", Python.dict())
+    except e:
+        call_raised = String(e)
+    _assert_true(
+        call_raised.find("resolver call budget exceeded") >= 0,
+        "resolver calls over the budget are rejected"
+        + " (got: " + call_raised + ")",
+    )
+
+    var calls_ok = _budget_schema("calls-ok", GraphQLLimits())
+    calls_ok.resolver("User", "name", name_resolver)
+    var ok_result = calls_ok.execute("{ users { id name } }", Python.dict())
+    _assert_equal_int(
+        len(ok_result["errors"]), 0, "within the call budget it runs"
+    )
+    print("[OK] test_execution_budget passed")
+
+
 def main() raises:
+    test_tokenizer_delimiter_budget()
+    test_execution_budget()
     print("=== GraphQL Tests ===")
     print()
     test_type_kind_scalar()

@@ -66,9 +66,39 @@ def _punct(c: Int) -> String:
     return ""
 
 
-def _tokenize(query: String) raises -> PythonObject:
+struct GraphQLLimits(Copyable, ImplicitlyCopyable):
+    """Finite per-request budgets; all limits must be positive."""
+    var max_input_bytes: Int
+    var max_tokens: Int
+    var max_depth: Int
+    var max_expanded_nodes: Int
+    var max_resolver_calls: Int
+
+    def __init__(
+        out self, max_input_bytes: Int = 262144, max_tokens: Int = 32768,
+        max_depth: Int = 64, max_expanded_nodes: Int = 10000,
+        max_resolver_calls: Int = 10000,
+    ):
+        self.max_input_bytes = max_input_bytes
+        self.max_tokens = max_tokens
+        self.max_depth = max_depth
+        self.max_expanded_nodes = max_expanded_nodes
+        self.max_resolver_calls = max_resolver_calls
+
+    def validate(self) raises:
+        if (self.max_input_bytes <= 0 or self.max_tokens <= 0
+            or self.max_depth <= 0 or self.max_expanded_nodes <= 0
+            or self.max_resolver_calls <= 0):
+            raise Error("GraphQL budget limits must be positive")
+
+
+def _tokenize(query: String, limits: GraphQLLimits = GraphQLLimits()) raises -> PythonObject:
     """Tokenize a GraphQL document into a Python list of [kind, value]."""
+    limits.validate()
+    if query.byte_length() > limits.max_input_bytes:
+        raise Error("GraphQL input byte budget exceeded")
     var tokens = Python.list()
+    var closing_delimiters = List[Int]()
     var n = query.byte_length()
     var i = 0
     while i < n:
@@ -76,9 +106,26 @@ def _tokenize(query: String) raises -> PythonObject:
         if _is_ws(c):
             i += 1
             continue
+        if len(tokens) >= limits.max_tokens:
+            raise Error("GraphQL token budget exceeded")
         # Single-character punctuation tokens
         var simple = _punct(c)
         if simple != "":
+            if simple == "{" or simple == "[" or simple == "(":
+                if len(closing_delimiters) >= limits.max_depth:
+                    raise Error("GraphQL parse depth budget exceeded")
+                if c == 123:
+                    closing_delimiters.append(125)
+                elif c == 91:
+                    closing_delimiters.append(93)
+                else:
+                    closing_delimiters.append(41)
+            elif simple == "}" or simple == "]" or simple == ")":
+                if len(closing_delimiters) == 0:
+                    raise Error("GraphQL mismatched delimiter")
+                if closing_delimiters[len(closing_delimiters) - 1] != c:
+                    raise Error("GraphQL mismatched delimiter")
+                _ = closing_delimiters.pop()
             var t = Python.list()
             _ = t.append(PythonObject(String(simple)))
             _ = t.append(PythonObject(String(simple)))
@@ -158,6 +205,8 @@ def _tokenize(query: String) raises -> PythonObject:
             continue
         # Unknown character — skip
         i += 1
+    if len(closing_delimiters) != 0:
+        raise Error("GraphQL unclosed delimiter")
     return tokens
 
 

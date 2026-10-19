@@ -35,11 +35,14 @@
 # node at runtime through a Python handler.
 
 from std.ffi import external_call
+from std.memory import Pointer
+from std.memory.alloc import unsafe_alloc
 from std.python import Python, PythonObject
 from json.prelude import Value, dumps, loads
 
 from nova.py_capi import py_dict_contains
 from nova.graphql.parser import (
+    GraphQLLimits,
     _parse_document,
     _tokenize,
 )
@@ -342,6 +345,130 @@ def _filter_directives(
     return out
 
 
+struct _ExecutionBudget(Copyable, ImplicitlyCopyable):
+    var limits: GraphQLLimits
+    var nodes: Int
+    var planned_calls: Int
+    var calls: Int
+
+    def __init__(out self, limits: GraphQLLimits):
+        self.limits = limits
+        self.nodes = 0
+        self.planned_calls = 0
+        self.calls = 0
+
+    def node(mut self, depth: Int) raises:
+        if depth > self.limits.max_depth:
+            raise Error("GraphQL expansion depth budget exceeded")
+        if self.nodes >= self.limits.max_expanded_nodes:
+            raise Error("GraphQL expanded node budget exceeded")
+        self.nodes += 1
+
+    def plan_call(mut self) raises:
+        if self.planned_calls >= self.limits.max_resolver_calls:
+            raise Error("GraphQL resolver call budget exceeded during preflight")
+        self.planned_calls += 1
+
+    def call(mut self) raises:
+        if self.calls >= self.limits.max_resolver_calls:
+            raise Error("GraphQL resolver call budget exceeded")
+        self.calls += 1
+
+
+def _budget_at(addr: Int) raises -> Pointer[_ExecutionBudget, MutUntrackedOrigin]:
+    """Rebuild the per-execution budget pointer threaded through execution.
+
+    The budget is a stack local of the execution entry point, and the
+    recursion that spends it — fragment expansion, per-item filtering —
+    passes its address rather than a copy so every layer sees one
+    counter.  ``addr == 0`` means "no budget": callers that do not
+    thread one keep the unmetered behaviour.
+    """
+    return Pointer[_ExecutionBudget, MutUntrackedOrigin](
+        unsafe_from_address=addr
+    )
+
+
+def _budget_new(limits: GraphQLLimits) raises -> Int:
+    """Allocate one per-execution budget and return its address.
+
+    Heap-allocated on purpose: the budget is charged by recursion the
+    execution entry point cannot see, and a stack local whose address is
+    only ever carried as an ``Int`` gets its writes optimised away — the
+    counters then silently never move.  Heap memory has no such alias
+    story, so a charge is always a charge.
+    """
+    var p = unsafe_alloc[_ExecutionBudget](1)
+    p.unsafe_write(_ExecutionBudget(limits))
+    return Int(p.unsafe_bitcast[UInt8]())
+
+
+def _budget_free(addr: Int) raises:
+    """Release a budget allocated by :func:`_budget_new`."""
+    if addr == 0:
+        return
+    var p = Pointer[_ExecutionBudget, MutUntrackedOrigin](
+        unsafe_from_address=addr
+    )
+    p.unsafe_free()
+
+
+def _budget_node(addr: Int, depth: Int) raises:
+    """Charge one expanded selection node at *depth* — no-op when unmetered."""
+    if addr == 0:
+        return
+    var budget = _budget_at(addr)
+    budget[].node(depth)
+
+
+def _budget_call(addr: Int) raises:
+    """Charge one resolver / loader invocation — no-op when unmetered.
+
+    Charged *before* the call, so a budget that is already spent costs
+    no resolver side effect at all.
+    """
+    if addr == 0:
+        return
+    var budget = _budget_at(addr)
+    budget[].call()
+
+
+def _validate_input(variables: PythonObject, limits: GraphQLLimits, query_bytes: Int) raises:
+    """Bound traversal before substitution, including cyclic Python values."""
+    var pending = Python.list()
+    _ = pending.append(variables)
+    var depths = List[Int]()
+    depths.append(0)
+    var nodes = 0
+    var total_bytes = query_bytes
+    while len(depths) > 0:
+        var depth = depths.pop()
+        var obj = pending.pop()
+        nodes += 1
+        if nodes > limits.max_expanded_nodes:
+            raise Error("GraphQL input node budget exceeded")
+        if depth > limits.max_depth:
+            raise Error("GraphQL input depth budget exceeded")
+        if _py_is_dict(obj):
+            var keys = _py_keys(obj)
+            if len(keys) > limits.max_expanded_nodes - nodes - len(depths):
+                raise Error("GraphQL input node budget exceeded")
+            for i in range(len(keys)):
+                total_bytes += String(keys[i]).byte_length()
+                _ = pending.append(obj[keys[i]])
+                depths.append(depth + 1)
+        elif _py_is_list(obj):
+            if len(obj) > limits.max_expanded_nodes - nodes - len(depths):
+                raise Error("GraphQL input node budget exceeded")
+            for i in range(len(obj)):
+                _ = pending.append(obj[i])
+                depths.append(depth + 1)
+        else:
+            total_bytes += String(obj).byte_length()
+        if total_bytes > limits.max_input_bytes:
+            raise Error("GraphQL input byte budget exceeded")
+
+
 # ── Type kind enum ──────────────────────────────────────────────────
 
 
@@ -517,6 +644,7 @@ struct InputType(Copyable, ImplicitlyCopyable):
 struct GraphQLSchema(Copyable, ImplicitlyCopyable):
     """A GraphQL schema with types and resolver map."""
 
+    var limits: GraphQLLimits
     var name: String
     var types: PythonObject           # dict: type_name → type_def
     var _query_fields: PythonObject   # dict: field_name → field def
@@ -528,7 +656,9 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
     var _input_defs: PythonObject     # dict: input_name → fields
     var _custom_directives: PythonObject  # dict: name → {locations, handler}
 
-    def __init__(out self, name: String = "") raises:
+    def __init__(out self, name: String = "", limits: GraphQLLimits = GraphQLLimits()) raises:
+        limits.validate()
+        self.limits = limits
         self.name = name
         self.types = Python.dict()
         self._query_fields = Python.dict()
@@ -784,6 +914,23 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
     def execute_document(
         mut self, query: String, operation_name: String, context: PythonObject,
     ) raises -> Value:
+        """Own the per-execution budget around :meth:`_execute_document_inner`."""
+        var addr = _budget_new(self.limits)
+        var out = loads("null")
+        try:
+            out = self._execute_document_inner(
+                query, operation_name, context, addr
+            )
+        except e:
+            _budget_free(addr)
+            raise Error(String(e))
+        _budget_free(addr)
+        return out^
+
+    def _execute_document_inner(
+        mut self, query: String, operation_name: String, context: PythonObject,
+        budget_addr: Int = 0,
+    ) raises -> Value:
         """Execute the (named) operation of a GraphQL document.
 
         When *operation_name* is empty the first operation is used.
@@ -803,7 +950,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         field is known.
         """
         var errors = Python.list()
-        var tokens = _tokenize(query)
+        var tokens = _tokenize(query, self.limits)
         var doc = _parse_document(tokens)
         var ops = doc["operations"]
         var fragments = _index_fragments(doc)
@@ -844,6 +991,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             fragments,
             Python.import_module("builtins").set(),
             errors,
+            budget_addr,
         )
         if len(errors) > 0:
             return self._envelope_invalid(errors)
@@ -876,6 +1024,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             try:
                 var resolver_fn = field_def["resolver"]
                 var args = sel["args"]
+                _budget_call(budget_addr)
                 raw_data = resolver_fn(args, context)
             except:
                 var failed = _gql_error_obj(
@@ -889,6 +1038,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 sel["selections"],
                 return_type,
                 context,
+                budget_addr,
             )
             data.set(field_name, filtered)
 
@@ -922,6 +1072,24 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         operation_name: String,
         context: PythonObject,
     ) raises -> PythonObject:
+        """Own the per-execution budget around :meth:`_subscribe_inner`."""
+        var addr = _budget_new(self.limits)
+        var out = Python.dict()
+        try:
+            out = self._subscribe_inner(query, operation_name, context, addr)
+        except e:
+            _budget_free(addr)
+            raise Error(String(e))
+        _budget_free(addr)
+        return out^
+
+    def _subscribe_inner(
+        mut self,
+        query: String,
+        operation_name: String,
+        context: PythonObject,
+        budget_addr: Int = 0,
+    ) raises -> PythonObject:
         """Prepare a subscription operation for an SSE event stream.
 
         This is the subscription half of :meth:`execute_operation`.  It
@@ -949,7 +1117,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         returns an error directing callers here.
         """
         var errors = Python.list()
-        var tokens = _tokenize(query)
+        var tokens = _tokenize(query, self.limits)
         var doc = _parse_document(tokens)
         var ops = doc["operations"]
         var fragments = _index_fragments(doc)
@@ -981,6 +1149,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             variables = context["variables"]
         var fields_map = self._subscription_fields
         var selections = _resolve_variables(op["selections"], variables)
+        # Expansion is metered here too; the poller itself runs once per event
+        # later, so it is deliberately *not* charged against this budget.
         selections = self._collect_group(
             selections,
             "Subscription",
@@ -988,6 +1158,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             fragments,
             Python.import_module("builtins").set(),
             errors,
+            budget_addr,
         )
         if len(errors) > 0:
             var invalid = Python.dict()
@@ -1167,8 +1338,17 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         fragments: PythonObject,
         active: PythonObject,
         errors: PythonObject,
+        budget_addr: Int = 0,
+        depth: Int = 1,
     ) raises -> PythonObject:
         """Expand + validate one selection group under object type *ctx_type*.
+
+        *budget_addr* addresses the per-execution :struct:`_ExecutionBudget`
+        (0 = unmetered).  Every node visited is charged against
+        ``max_expanded_nodes`` / ``max_depth`` *while* it is expanded, so a
+        fragment graph that expands to more nodes than the budget allows is
+        rejected before any resolver runs — the cost of the expansion is
+        bounded by the budget rather than paid first and checked after.
 
         Returns a Python list of pure field nodes (every fragment has
         been expanded or dropped):
@@ -1191,6 +1371,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var out = Python.list()
         for i in range(len(selections)):
             var node = selections[i]
+            _budget_node(budget_addr, depth)
             if not _py_is_dict(node):
                 _ = out.append(node)
                 continue
@@ -1226,6 +1407,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     fragments,
                     active,
                     errors,
+                    budget_addr,
+                    depth + 1,
                 )
                 _ = active.discard(PythonObject(spread_name))
                 var merged = self._merge_node_directives(node, expanded)
@@ -1251,6 +1434,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     fragments,
                     active,
                     errors,
+                    budget_addr,
+                    depth + 1,
                 )
                 var merged = self._merge_node_directives(node, expanded)
                 for j in range(len(merged)):
@@ -1288,6 +1473,8 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                         fragments,
                         active,
                         errors,
+                        budget_addr,
+                        depth + 1,
                     )
                     _ = node.__setitem__("selections", value=sub)
             _ = out.append(node)
@@ -1327,6 +1514,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         selection: PythonObject,
         type_name: String,
         context: PythonObject,
+        budget_addr: Int = 0,
     ) raises -> Value:
         """Two-phase batch resolution for one object layer.
 
@@ -1373,6 +1561,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 continue
             var values = Python.dict()
             try:
+                _budget_call(budget_addr)
                 values = loader(keys, context)
             except:
                 continue  # whole-batch failure drops the field
@@ -1388,6 +1577,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         type_name: String,
         batch: Value,
         context: PythonObject,
+        budget_addr: Int = 0,
     ) raises -> Value:
         """Filter one object against a nested selection, applying type resolvers.
 
@@ -1429,10 +1619,13 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 var res_fn = tr.get(PythonObject(fname))
                 if not _py_is_none(res_fn):
                     var node_args = _py_get(node, "args", Python.dict())
+                    _budget_call(budget_addr)
                     val = _resolver_value(res_fn(node_args, _value_to_py(val)))
             if len(sub) > 0:
                 var child_type = self._field_type_name(type_name, fname)
-                val = self._filter_value(val, sub, child_type, context)
+                val = self._filter_value(
+                    val, sub, child_type, context, budget_addr
+                )
             out.set(fname, val)
         return out^
 
@@ -1442,6 +1635,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         selection: PythonObject,
         type_name: String,
         context: PythonObject,
+        budget_addr: Int = 0,
     ) raises -> Value:
         """Recursively filter *data* down to the requested fields.
 
@@ -1462,12 +1656,14 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var base = self._base_type_name(type_name)
         if data.is_array():
             var batch = self._resolve_layer_batch(
-                data, selection, base, context
+                data, selection, base, context, budget_addr
             )
             var out = loads("[]")
             for i in range(data.array_count()):
                 out.append(
-                    self._filter_item(data[i], selection, base, batch, context)
+                    self._filter_item(
+                        data[i], selection, base, batch, context, budget_addr
+                    )
                 )
             return out^
         # The single-object path still runs the layer once — with the object
@@ -1475,10 +1671,10 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var single = loads("[]")
         single.append(data.copy())
         var batch_single = self._resolve_layer_batch(
-            single, selection, base, context
+            single, selection, base, context, budget_addr
         )
         return self._filter_item(
-            data, selection, base, batch_single, context
+            data, selection, base, batch_single, context, budget_addr
         )
 
     def _introspect_schema_data(mut self) raises -> PythonObject:
