@@ -791,16 +791,6 @@ def _quote_ident(name: String) raises -> String:
     var escaped = PythonObject(name).replace('"', '""')
     return '"' + String(escaped) + '"'
 
-def _mig_to_py_dict(mig: PythonObject) raises -> PythonObject:
-    """Convert a Migration to a Python dict (for rollback_to tracking)."""
-    var d = Python.dict()
-    _ = d.__setitem__("version", value=Python.evaluate("lambda m: m.version")(mig))
-    _ = d.__setitem__("description", value=Python.evaluate("lambda m: m.description")(mig))
-    _ = d.__setitem__("up", value=Python.evaluate("lambda m: m.up_stmts")(mig))
-    _ = d.__setitem__("down", value=Python.evaluate("lambda m: m.down_stmts")(mig))
-    return d
-
-
 def _column_sql_type(
     col_name: String,
     model_type: String,

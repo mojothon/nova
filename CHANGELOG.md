@@ -153,6 +153,16 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`orm/migration.mojo` 删掉死代码 `_mig_to_py_dict`（4 处）**（合计 174 → 170）
+  全仓库零调用：它曾被 `nova.orm.__init__` 导出、后来刻意移回子模块，`test_migration_v2`
+  也已删过它的未使用 import；它注释里提到的用途 `rollback_to` 要求调用方自己传 dict 列表，
+  并不经过它 —— 重构残留。
+  **⚠️ 这一笔没有性能收益**：migration.mojo 剩下的 14 处全在 `diff` / `seed` /
+  `generate_*` / `migrate_dir` / `rollback_dir` 等开发期与启动期操作上，请求路径上一处都没有
+  （CLI 对 migration 零引用，源码里唯一的"调用"是 `migration_scripts.mojo` 注释里的示例）。
+  删它是因为**永不执行的 4 处计数会一直把后续归因引到这个冷文件上**。
+  回归：`test_migration_scripts` 与 `test_migration_v2` 均通过。
+
 - **`agent/tool.mojo` 去掉每次工具调用的 14 次 evaluate：181,012 ns → 9,910 ns（18×）**
   （合计 183 → 174）。这是 MCP `tools/call` / A2A skill 调用路径：
   `run_agent_tool` 会走 `_build_agent`，而 `_build_agent` 的前 9 行全是
