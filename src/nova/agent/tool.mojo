@@ -58,29 +58,24 @@ def _is_none(o: PythonObject) raises -> Bool:
 
 
 def _set(d: PythonObject, key: String, value: PythonObject) raises:
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        d, PythonObject(key), value
-    )
+    _ = d.__setitem__(PythonObject(key), value=value)
 
 
 def _get_str(d: PythonObject, key: String, default: String = "") raises -> String:
-    var v = Python.evaluate("lambda d,k,v: d.get(k, v)")(
-        d, PythonObject(key), PythonObject(default)
-    )
-    return String(v)
+    return String(d.get(PythonObject(key), PythonObject(default)))
 
 
 def _get_int(d: PythonObject, key: String, default: Int = 0) raises -> Int:
-    var v = Python.evaluate("lambda d,k,v: int(d.get(k, v))")(
-        d, PythonObject(key), PythonObject(default)
-    )
+    # Keep the original ``int(...)`` coercion: config coming from JSON may
+    # hold these as strings, and the old lambda coerced them.
+    var b = Python.import_module("builtins")
+    var v = b.int(d.get(PythonObject(key), PythonObject(default)))
     return Int(py=Python.int(v))
 
 
 def _get_bool(d: PythonObject, key: String, default: Bool = False) raises -> Bool:
-    var v = Python.evaluate("lambda d,k,v: bool(d.get(k, v))")(
-        d, PythonObject(key), PythonObject(default)
-    )
+    var b = Python.import_module("builtins")
+    var v = b.bool(d.get(PythonObject(key), PythonObject(default)))
     return Bool(py=Python.int(v))
 
 
@@ -133,13 +128,13 @@ def _build_agent(conf: PythonObject) raises -> Agent:
         llm_vendor=_get_str(conf, "llm_vendor"),
         parallel_tools=_get_bool(conf, "parallel_tools"),
     )
-    var urls = Python.evaluate("lambda d: d.get('mcp_urls', [])")(conf)
-    var n = Int(py=Python.evaluate("lambda u: len(u)")(urls))
+    var urls = conf.get(PythonObject("mcp_urls"), Python.list())
+    var n = Int(py=Python.int(urls.__len__()))
     for i in range(n):
         var url = String(urls.__getitem__(PythonObject(i)))
         agent.add_mcp(McpClient(url))
-    var peer_list = Python.evaluate("lambda d: d.get('peers', [])")(conf)
-    var pn = Int(py=Python.evaluate("lambda u: len(u)")(peer_list))
+    var peer_list = conf.get(PythonObject("peers"), Python.list())
+    var pn = Int(py=Python.int(peer_list.__len__()))
     for i in range(pn):
         var pname = String(
             peer_list.__getitem__(PythonObject(i)).get(
@@ -239,9 +234,12 @@ def run_agent_tool(conf: PythonObject, args_py: PythonObject) raises -> String:
     plain string (A2A skill params); the agent runs to completion and its
     final answer text is returned.
     """
-    var msg_py = Python.evaluate(
-        "lambda a: a.get('message', '') if isinstance(a, dict) else str(a)"
-    )(args_py)
+    var b = Python.import_module("builtins")
+    var msg_py: PythonObject
+    if Int(py=Python.int(b.isinstance(args_py, b.dict))) != 0:
+        msg_py = args_py.get(PythonObject("message"), PythonObject(""))
+    else:
+        msg_py = b.str(args_py)
     var message = String(msg_py)
     var agent = _build_agent(conf)
     var result = agent.run(message)

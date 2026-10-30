@@ -153,6 +153,19 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`agent/tool.mojo` 去掉每次工具调用的 14 次 evaluate：181,012 ns → 9,910 ns（18×）**
+  （合计 183 → 174）。这是 MCP `tools/call` / A2A skill 调用路径：
+  `run_agent_tool` 会走 `_build_agent`，而 `_build_agent` 的前 9 行全是
+  `_get_str` / `_get_int` / `_get_bool` —— 这三个访问器的**整个函数体就是一次 `Python.evaluate`**，
+  于是每次调用被放大成 9 次编译；再往上 `_build_agent` 自己还有 4 次
+  （`d.get('mcp_urls', [])` / `len(u)` × 2），`run_agent_tool` 取入参还有 1 次。
+  改为直接 `d.get(...)` / `d.__setitem__(...)` / `.__len__()`；`_get_int` 保留了原来的
+  `int(...)` 强制转换（JSON 进来的配置可能是字符串），`_get_bool` 同理保留 `bool(...)`。
+  分项：9 次访问器 124,386 → 7,221 ns；4 处直接取值 39,632 → 987 ns；入参提取 16,994 → 1,702 ns。
+  回归保护是 `test_agent_as_tool` 与 `test_agent_persist`（各 5 项，均通过）。
+
+  剩下的 5 处在 `register_agent_tool` / `register_as_a2a_skill`，是注册期一次性开销，不动。
+
 - **`agent/store.mojo` 三个「行 → dict」转换器去掉 evaluate，`persist_load_*` 48,832 ns → 11,991 ns（4.1×）**
   （合计 186 → 183）。`_approval_row_to_dict` / `_task_row_to_dict` /
   `_pipeline_run_row_to_dict` 的**整个函数体**就是一次 `Python.evaluate`，

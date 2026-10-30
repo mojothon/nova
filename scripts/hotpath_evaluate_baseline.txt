@@ -19,7 +19,7 @@ src/nova/agent/session.mojo 0
 src/nova/agent/state_cell.mojo 3
 src/nova/agent/store.mojo 6
 src/nova/agent/toolkit.mojo 4
-src/nova/agent/tool.mojo 14
+src/nova/agent/tool.mojo 5
 src/nova/agent/types.mojo 0
 src/nova/agent/vendor.mojo 1
 src/nova/app.mojo 2
