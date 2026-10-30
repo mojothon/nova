@@ -93,17 +93,11 @@ struct BackgroundTasks(Movable):
         """
         var errors = List[PythonObject]()
         for i in range(len(self._tasks)):
-            var _try_call = Python.evaluate(
-                "lambda fn, errs: (fn(), True)"
-                " if not __import__('traceback').print_exc() else None"
-            )
             try:
                 _ = self._tasks[i]()
             except:
-                var _exc = Python.evaluate(
-                    "lambda: __import__('traceback').format_exc()"
-                )()
-                errors.append(_exc)
+                var tb = Python.import_module("traceback")
+                errors.append(tb.format_exc())
 
     def is_empty(self) -> Bool:
         return len(self._tasks) == 0
@@ -142,8 +136,7 @@ struct TaskRunner(Movable):
         arg0: PythonObject,
     ) raises -> PythonObject:
         """Submit with one positional argument."""
-        var _submit = Python.evaluate("lambda ex, f, a: ex.submit(f, a)")
-        return _submit(self._executor, task_fn, arg0)
+        return self._executor.submit(task_fn, arg0)
 
     def submit_with_two_args(
         self,
@@ -152,10 +145,7 @@ struct TaskRunner(Movable):
         arg1: PythonObject,
     ) raises -> PythonObject:
         """Submit with two positional arguments."""
-        var _submit = Python.evaluate(
-            "lambda ex, f, a0, a1: ex.submit(f, a0, a1)"
-        )
-        return _submit(self._executor, task_fn, arg0, arg1)
+        return self._executor.submit(task_fn, arg0, arg1)
 
     def shutdown(self, wait: Bool = True) raises:
         """Shut down the executor.
@@ -163,5 +153,4 @@ struct TaskRunner(Movable):
         Args:
             wait: If True (default), wait for running futures to complete.
         """
-        var _shutdown = Python.evaluate("lambda ex, w: ex.shutdown(wait=w)")
-        _ = _shutdown(self._executor, PythonObject(wait))
+        _ = self._executor.shutdown(wait=wait)

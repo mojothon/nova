@@ -153,6 +153,19 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`tasks/types.mojo` 5→0：每响应 68,522 ns → 717 ns（95×）**（合计 154 → 149）
+  本轮最大倍数的来源不是优化，而是**删掉一个造了却从不调用的 lambda**：
+  `run_all` 的循环体第一行 `var _try_call = Python.evaluate("lambda fn, errs: ...")`
+  编译完就丢掉，后面两行根本没用它 —— 每注册一个任务就白编译一次。
+  ⭐ `run_all` 是**每响应后**执行的（`tasks/__init__.mojo` 注释写着
+  "framework runs bg.run_all() after response"），所以这是每请求 3 任务 = 3 次白编译。
+  删掉它（连同 `format_exc` 的那次）后：`run_all` 68,522 → 717 ns。
+  另外 `submit_with_args` / `submit_with_two_args` / `shutdown` 各 1 处改为直接
+  `self._executor.submit(...)` / `.shutdown(wait=)`：`submit_with_args` 23,066 → 7,122 ns（3×）。
+  ⚠️ **判定死代码的方法**：`grep -n "_try_call" <file>` 若只有定义行，就是永不执行。
+  这已是本项目里第二个（第一个是 `_mig_to_py_dict`），两者都占着棘轮计数。
+  回归：`test_background_tasks` 全项通过。
+
 - **`agent/multi.mojo` 11→6：每编排运行 512,425 ns → 172,899 ns（省 340 µs）**（合计 159 → 154）
   这次的重点不是「删掉 evaluate」，而是**「把编译缓存起来」**：`_execute_plan` 每次调用
   都 `exec` 一段 11 行源码（含一个完整函数定义 + 函数内的 import），实测独占 **313 µs** ——
