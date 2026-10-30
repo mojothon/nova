@@ -153,6 +153,19 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`agent/multi.mojo` 11→6：每编排运行 512,425 ns → 172,899 ns（省 340 µs）**（合计 159 → 154）
+  这次的重点不是「删掉 evaluate」，而是**「把编译缓存起来」**：`_execute_plan` 每次调用
+  都 `exec` 一段 11 行源码（含一个完整函数定义 + 函数内的 import），实测独占 **313 µs** ——
+  比一行 lambda 贵一个量级。改为**编译一次**后缓存在 `sys._nova_multi_plan_ns`
+  （与 `sys._nova_health`、`sqlite_ffi._PyHelpers` 同款），此后每次只做一次 `.__getitem__('_go')`。
+  另外两条每运行路径一并直调：`subagent_names` 的 `list(d.keys())`（11,170 → 1,689 ns）、
+  `_aggregate_json` 的 `json.dumps(..., separators=)`（22,859 → 5,817 ns）。
+  ⚠️ **这类「整段源码 exec」的目标，正确做法是缓存，不是搬到 Mojo 侧**：源码是一整个函数
+  定义，逐行搬过去会把「一次编译」变成「N 次跨界调用」，反而更慢。
+  （`json.dumps` 的 `separators` 是元组关键字参数，Mojo 侧要先用 `builtins.tuple(list)` 造出来。）
+  三处合计：512,425 → 172,899 ns。剩下的 6 处是工厂与访问器，不在编排运行路径上。
+  回归：`test_agent_multi` 通过。
+
 - **`graphql/http.mojo` 5→1：每请求 46,098 ns → 5,405 ns（8×）**（合计 163 → 159）
   每请求 3 处：`_gql_state()` 里的 `hasattr`、`__import__('json').loads(b)`，
   以及一个 `d.get(k, dv=None)` 的 lambda。

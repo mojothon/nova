@@ -80,12 +80,19 @@ def text_concat_aggregator(sep: String = "\n") raises -> PythonObject:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _execute_plan(subagents: PythonObject, plan: PythonObject, max_workers: Int) raises -> PythonObject:
-    """Run ``{name: input}`` concurrently; return ``{name: output}``.
+def _plan_ns() raises -> PythonObject:
+    """The namespace holding the compiled ``_go`` executor.
 
-    One worker per plan entry (or *max_workers* when > 0).  A raising
-    handler propagates through ``future.result()``, aborting the group.
+    Compiled **once** and cached on ``sys._nova_multi_plan_ns``.  This is a
+    whole function definition, not a one-line lambda, so re-exec'ing it on
+    every orchestration run costs far more than the calls it replaces;
+    caching is the fix, not deleting it.  Same shape as ``sys._nova_health``
+    and ``sqlite_ffi``'s ``_PyHelpers``.
     """
+    var sys = Python.import_module("sys")
+    var b = Python.import_module("builtins")
+    if Int(py=Python.int(b.hasattr(sys, "_nova_multi_plan_ns"))) != 0:
+        return sys.__getattribute__("_nova_multi_plan_ns")
     var code = String(
         "def _go(subagents, plan, max_workers):\n"
         "    from concurrent.futures import ThreadPoolExecutor\n"
@@ -100,17 +107,31 @@ def _execute_plan(subagents: PythonObject, plan: PythonObject, max_workers: Int)
         "        ex.shutdown(wait=True)\n"
     )
     var ns = Python.dict()
-    _ = Python.evaluate("lambda ns, c: exec(c, ns)")(ns, PythonObject(code))
-    return Python.evaluate("lambda ns: ns['_go']")(ns)(subagents, plan, PythonObject(max_workers))
+    _ = b.exec(PythonObject(code), ns)
+    _ = sys.__setattr__("_nova_multi_plan_ns", ns)
+    return ns
+
+
+def _execute_plan(subagents: PythonObject, plan: PythonObject, max_workers: Int) raises -> PythonObject:
+    """Run ``{name: input}`` concurrently; return ``{name: output}``.
+
+    One worker per plan entry (or *max_workers* when > 0).  A raising
+    handler propagates through ``future.result()``, aborting the group.
+    """
+    return _plan_ns().__getitem__(PythonObject("_go"))(
+        subagents, plan, PythonObject(max_workers)
+    )
 
 
 def _aggregate_json(results: PythonObject) raises -> String:
     """Default aggregator: compact JSON object ``{name: output}``."""
     var json_mod = Python.import_module("json")
+    var b = Python.import_module("builtins")
+    var seps = Python.list()
+    _ = seps.append(PythonObject(","))
+    _ = seps.append(PythonObject(":"))
     return String(
-        Python.evaluate(
-            "lambda j, r: j.dumps(r, ensure_ascii=False, separators=(',', ':'))"
-        )(json_mod, results)
+        json_mod.dumps(results, ensure_ascii=False, separators=b.tuple(seps))
     )
 
 
@@ -200,7 +221,8 @@ struct MultiAgentOrchestrator(Movable):
 
     def subagent_names(mut self) raises -> PythonObject:
         """Return a Python list of sub-agent names in registration order."""
-        return Python.evaluate("lambda d: list(d.keys())")(self._subagents)
+        var b = Python.import_module("builtins")
+        return b.list(self._subagents.keys())
 
     def to_python(mut self) raises -> PythonObject:
         """Return ``{name: {handler, description}}`` (keep-alive for stores)."""
@@ -221,9 +243,10 @@ struct MultiAgentOrchestrator(Movable):
         if not _is_none(self._planner):
             var parts = self._planner(PythonObject(task))
             var names = self.subagent_names()
+            var bmin = Python.import_module("builtins")
             var n = Int(
                 py=Python.int(
-                    Python.evaluate("lambda a, b: int(min(len(a), len(b)))")(parts, names)
+                    bmin.min(parts.__len__(), names.__len__())
                 )
             )
             var plan = Python.dict()
