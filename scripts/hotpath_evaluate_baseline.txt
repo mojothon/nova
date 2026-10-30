@@ -17,7 +17,7 @@ src/nova/agent/parallel.mojo 2
 src/nova/agent/pipeline.mojo 6
 src/nova/agent/session.mojo 0
 src/nova/agent/state_cell.mojo 3
-src/nova/agent/store.mojo 9
+src/nova/agent/store.mojo 6
 src/nova/agent/toolkit.mojo 4
 src/nova/agent/tool.mojo 14
 src/nova/agent/types.mojo 0

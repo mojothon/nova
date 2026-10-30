@@ -153,7 +153,26 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
-- **`events/types.moji` 去掉 18 处 `Python.evaluate`，`emit()` 单次 80,792 ns → 3,623 ns（22×）**
+- **`agent/store.mojo` 三个「行 → dict」转换器去掉 evaluate，`persist_load_*` 48,832 ns → 11,991 ns（4.1×）**
+  （合计 186 → 183）。`_approval_row_to_dict` / `_task_row_to_dict` /
+  `_pipeline_run_row_to_dict` 的**整个函数体**就是一次 `Python.evaluate`，
+  而它们恰好被 `persist_load_approval` / `persist_load_task` /
+  `persist_load_pipeline_run` 逐命中调用 —— 每请求/每次加载一次编译（15 µs 量级）。
+  改为直接用 `__getitem__` 取值、`__setitem__` 建 dict。`fetchone()` 落空时返回
+  Python `None`，这里用一次 `isinstance(row, tuple)` 区分两种情况（`sqlite3` 的行就是
+  tuple），不引入新的 C 符号声明。
+  **这三个函数此前没有任何测试覆盖**，所以另外手写程序验证了：命中时九列/八列字段逐个比对、
+  落空时三者都返回 None（新旧一致）；上面 ns/op 含 SQLite SELECT 本身的开销。
+
+  **没动同文件另外 6 处**（`persist_load_pending`、`persist_list_tasks`、`persist_load_events`、
+  `persist_list_pipeline_runs`、`persist_load_session`、`persist_list_sessions`）——
+  它们是「一个 lambda 在 Python 侧把整个结果集编成列表」：**每次调用只编译一次，与行数无关**，
+  把循环搬到 Mojo 侧会让跨界调用变成「每行 × 每列」，`persist_list_tasks(limit=100)` 这类
+  多行结果反而更慢。要消掉它们的编译开销，正确的做法是**编译一次后缓存**（门禁脚本自己注着
+  「缓存一次的 lambda ~200 ns/次，约 70–90×」，本仓库 `orm/sqlite_ffi.mojo` 的 `_PyHelpers`
+  与 `observability/health.mojo` 的 `sys._nova_health` 都是这个套路），留待下一次。
+
+- **`events/types.mojo` 去掉 18 处 `Python.evaluate`，`emit()` 单次 80,792 ns → 3,623 ns（22×）**
   （合计 204 → 186）。
   `EventBus` 的 `emit` 是每事件调用的真热路径：旧写法每调一次就编译 4 个 lambda（取/放锁、
   `list(d.keys())`、`d.get(k)`），而这几件事**本来就能直接做** —— 锁就存在 `self._lock` 里，

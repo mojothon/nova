@@ -199,13 +199,27 @@ def persist_update_approval(
 
 
 def _approval_row_to_dict(row: PythonObject) raises -> PythonObject:
-    """Convert one approval tuple row to a dict (or Python None)."""
-    return Python.evaluate(
-        "lambda r: None if r is None else {"
-        "'approval_id': r[0], 'message': r[1], 'tool_name': r[2],"
-        "'tool_args': r[3], 'tool_call_id': r[4], 'task_id': r[5],"
-        "'status': r[6], 'decided': r[7], 'created_at': r[8]}"
-    )(row)
+    """Convert one approval tuple row to a dict (or Python None).
+
+    ``fetchone()`` yields ``None`` when nothing matched, so the two cases
+    have to be told apart; ``sqlite3`` hands rows back as tuples, so
+    ``isinstance`` does it in one builtins call.
+    """
+    var builtins = Python.import_module("builtins")
+    if Int(py=Python.int(builtins.isinstance(row, builtins.tuple))) == 0:
+        return PythonObject(None)
+
+    var d = Python.dict()
+    _ = d.__setitem__("approval_id", value=row.__getitem__(Python.int(0)))
+    _ = d.__setitem__("message", value=row.__getitem__(Python.int(1)))
+    _ = d.__setitem__("tool_name", value=row.__getitem__(Python.int(2)))
+    _ = d.__setitem__("tool_args", value=row.__getitem__(Python.int(3)))
+    _ = d.__setitem__("tool_call_id", value=row.__getitem__(Python.int(4)))
+    _ = d.__setitem__("task_id", value=row.__getitem__(Python.int(5)))
+    _ = d.__setitem__("status", value=row.__getitem__(Python.int(6)))
+    _ = d.__setitem__("decided", value=row.__getitem__(Python.int(7)))
+    _ = d.__setitem__("created_at", value=row.__getitem__(Python.int(8)))
+    return d
 
 
 def persist_load_approval(
@@ -322,12 +336,20 @@ def persist_link_task_approval(
 
 def _task_row_to_dict(row: PythonObject) raises -> PythonObject:
     """Convert one task tuple row to a dict (or Python None)."""
-    return Python.evaluate(
-        "lambda r: None if r is None else {"
-        "'task_id': r[0], 'message': r[1], 'status': r[2],"
-        "'approval_id': r[3], 'content': r[4], 'error': r[5],"
-        "'created_at': r[6], 'updated_at': r[7]}"
-    )(row)
+    var builtins = Python.import_module("builtins")
+    if Int(py=Python.int(builtins.isinstance(row, builtins.tuple))) == 0:
+        return PythonObject(None)
+
+    var d = Python.dict()
+    _ = d.__setitem__("task_id", value=row.__getitem__(Python.int(0)))
+    _ = d.__setitem__("message", value=row.__getitem__(Python.int(1)))
+    _ = d.__setitem__("status", value=row.__getitem__(Python.int(2)))
+    _ = d.__setitem__("approval_id", value=row.__getitem__(Python.int(3)))
+    _ = d.__setitem__("content", value=row.__getitem__(Python.int(4)))
+    _ = d.__setitem__("error", value=row.__getitem__(Python.int(5)))
+    _ = d.__setitem__("created_at", value=row.__getitem__(Python.int(6)))
+    _ = d.__setitem__("updated_at", value=row.__getitem__(Python.int(7)))
+    return d
 
 
 def persist_load_task(
@@ -394,12 +416,20 @@ def _pipeline_run_cols() -> String:
 
 def _pipeline_run_row_to_dict(row: PythonObject) raises -> PythonObject:
     """Convert one pipeline-run tuple row to a dict (or Python None)."""
-    return Python.evaluate(
-        "lambda r: None if r is None else {"
-        "'run_id': r[0], 'name': r[1], 'input': r[2], 'status': r[3],"
-        "'output': r[4], 'error': r[5],"
-        "'created_at': r[6], 'updated_at': r[7]}"
-    )(row)
+    var builtins = Python.import_module("builtins")
+    if Int(py=Python.int(builtins.isinstance(row, builtins.tuple))) == 0:
+        return PythonObject(None)
+
+    var d = Python.dict()
+    _ = d.__setitem__("run_id", value=row.__getitem__(Python.int(0)))
+    _ = d.__setitem__("name", value=row.__getitem__(Python.int(1)))
+    _ = d.__setitem__("input", value=row.__getitem__(Python.int(2)))
+    _ = d.__setitem__("status", value=row.__getitem__(Python.int(3)))
+    _ = d.__setitem__("output", value=row.__getitem__(Python.int(4)))
+    _ = d.__setitem__("error", value=row.__getitem__(Python.int(5)))
+    _ = d.__setitem__("created_at", value=row.__getitem__(Python.int(6)))
+    _ = d.__setitem__("updated_at", value=row.__getitem__(Python.int(7)))
+    return d
 
 
 def persist_save_pipeline_run(
