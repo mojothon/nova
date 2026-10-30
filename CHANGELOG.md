@@ -153,6 +153,16 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`a2a/http.mojo` 7→0：A2A 每请求 66,826 ns → 6,596 ns（GET card，10×）**（合计 170 → 163）
+  又是「访问器被热路径放大」，但这回放大的**是缓存查找本身**：`_a2a_store()` 每次调用
+  都要跑一遍 `hasattr` + `setattr` + `getattribute`（3 次），而 `_a2a_inst()` 套着它、
+  `_a2a_table()` 又套着 `_a2a_inst()`。于是
+  · GET card = `_a2a_inst()`(3+1) + 取 card(1) + `json.dumps`(1) = **6 次**
+  · GET task = `_a2a_table()`(3+1+1) = **5 次**（POST create / POST message 同样走 `_a2a_table()`）
+  改为直接 `hasattr` / `__setattr__` / `__getattribute__` / `d.get(...)` / `j.dumps(o)`。
+  实测：GET card 66,826 → 6,596 ns；GET task 51,605 → 3,413 ns（15×）。该文件现已零 evaluate。
+  回归：A2A 全部测试（test_a2a / test_a2a_http / test_a2a_e2e / test_a2a_client）通过。
+
 - **`orm/migration.mojo` 删掉死代码 `_mig_to_py_dict`（4 处）**（合计 174 → 170）
   全仓库零调用：它曾被 `nova.orm.__init__` 导出、后来刻意移回子模块，`test_migration_v2`
   也已删过它的未使用 import；它注释里提到的用途 `rollback_to` 要求调用方自己传 dict 列表，

@@ -33,27 +33,21 @@ from nova.http.responses import text as _text_response
 def _a2a_store() raises -> PythonObject:
     """Global Python dict holding the mounted agent's state."""
     var sys = Python.import_module("sys")
-    var has = Python.evaluate("lambda s: int(hasattr(s, '_nova_a2a_http'))")(
-        sys
-    )
-    if Int(py=has) == 0:
-        Python.evaluate("lambda s: s.__setattr__('_nova_a2a_http', {})")(
-            sys
-        )
-    return Python.evaluate(
-        "lambda s: s.__getattribute__('_nova_a2a_http')"
-    )(sys)
+    var b = Python.import_module("builtins")
+    if Int(py=Python.int(b.hasattr(sys, "_nova_a2a_http"))) == 0:
+        _ = sys.__setattr__("_nova_a2a_http", Python.dict())
+    return sys.__getattribute__("_nova_a2a_http")
 
 
 def _a2a_inst() raises -> PythonObject:
     """The mounted agent state dict (``{}`` before any mount)."""
-    return Python.evaluate("lambda s: s.get('instance', {})")(_a2a_store())
+    return _a2a_store().get(PythonObject("instance"), Python.dict())
 
 
 def _a2a_dumps(obj: PythonObject) raises -> String:
     """Serialize a Python object to a JSON string."""
     var py_json = Python.import_module("json")
-    return String(Python.evaluate("lambda j,o: j.dumps(o)")(py_json, obj))
+    return String(py_json.dumps(obj))
 
 
 def _a2a_table() raises -> TaskTable:
@@ -66,7 +60,7 @@ def _a2a_table() raises -> TaskTable:
     """
     var inst = _a2a_inst()
     var address = Int(
-        py=Python.evaluate("lambda i: i.get('tasks_ptr', 0)")(inst)
+        py=Python.int(inst.get(PythonObject("tasks_ptr"), PythonObject(0)))
     )
     if address == 0:
         var fresh = TaskTable()
@@ -136,7 +130,7 @@ def _a2a_complete(mut table: TaskTable, task_id: String, message: String) raises
 def _a2a_handler_card(req: NovaRequest) raises -> Response:
     """GET {path}/card -> AgentCard JSON."""
     var inst = _a2a_inst()
-    var card = Python.evaluate("lambda i: i.get('card', {})")(inst)
+    var card = inst.get(PythonObject("card"), Python.dict())
     return _json_response(_a2a_dumps(card), 200)
 
 
