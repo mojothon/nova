@@ -153,6 +153,18 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`graphql/http.mojo` 5→1：每请求 46,098 ns → 5,405 ns（8×）**（合计 163 → 159）
+  每请求 3 处：`_gql_state()` 里的 `hasattr`、`__import__('json').loads(b)`，
+  以及一个 `d.get(k, dv=None)` 的 lambda。
+  ⭐ **注意那个 `get` lambda 是「造一次、用三次」**（取 `query` / `operationName` / `variables`）——
+  它占 1 行却服务 3 次取值。这说明计数会**低估**这类 lambda 的价值（看起来只有 1 处，
+  实际替你省了 3 次跨界）；反之若只改掉两个 `.get` 而留着 lambda，代价仍是 1 次编译、不是 3 次。
+  改为直接 `hasattr` / `json.loads` / `payload.get(...)`。
+  subscription 路径另 1 处一并改掉（`_nova_graphql_sub` 缓存命中时也要每次重编那个 lambda）：
+  13,226 → 2,214 ns（5×）。
+  剩下的 1 处是 `_subscription_runtime` 里首次使用时的 exec，只跑一次，不动。
+  回归：`test_graphql` 与 `test_graphql_http` 通过。
+
 - **`a2a/http.mojo` 7→0：A2A 每请求 66,826 ns → 6,596 ns（GET card，10×）**（合计 170 → 163）
   又是「访问器被热路径放大」，但这回放大的**是缓存查找本身**：`_a2a_store()` 每次调用
   都要跑一遍 `hasattr` + `setattr` + `getattribute`（3 次），而 `_a2a_inst()` 套着它、

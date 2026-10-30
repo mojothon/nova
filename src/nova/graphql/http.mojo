@@ -24,8 +24,8 @@ from nova.http.responses import json as _json_response
 def _gql_state() raises -> PythonObject:
     """Return the mounted GraphQL state dict from ``sys._nova_graphql``."""
     var sys_mod = Python.import_module("sys")
-    var _has = Python.evaluate("lambda m: hasattr(m, '_nova_graphql')")(sys_mod)
-    if Int(py=Python.int(_has)) == 0:
+    var b = Python.import_module("builtins")
+    if Int(py=Python.int(b.hasattr(sys_mod, "_nova_graphql"))) == 0:
         raise Error(
             "GraphQL state not mounted: call GraphQLHandler.register_routes(app) first"
         )
@@ -78,8 +78,8 @@ def _subscription_runtime() raises -> PythonObject:
     callable handed to ``background_stream_response``.
     """
     var sys_mod = Python.import_module("sys")
-    var _has = Python.evaluate("lambda m: hasattr(m, '_nova_graphql_sub')")
-    if Int(py=Python.int(_has(sys_mod))) != 0:
+    var b = Python.import_module("builtins")
+    if Int(py=Python.int(b.hasattr(sys_mod, "_nova_graphql_sub"))) != 0:
         return sys_mod._nova_graphql_sub
     var src = String()
     src += "import json, queue, time\n"
@@ -163,24 +163,22 @@ def _gql_handler(req: NovaRequest) raises -> Response:
         )
 
     var payload: PythonObject = Python.dict()
+    var py_json = Python.import_module("json")
     try:
-        payload = Python.evaluate(
-            "lambda b: __import__('json').loads(b)"
-        )(PythonObject(body))
+        payload = py_json.loads(PythonObject(body))
     except:
         return _json_response(
             dumps(_gql_error("Invalid JSON body")), status=400
         )
 
-    var get = Python.evaluate("lambda d, k, dv=None: d.get(k, dv)")
-    var query = get(payload, PythonObject("query"))
+    var query = payload.get(PythonObject("query"))
     if query is None:
         return _json_response(
             dumps(_gql_error("Missing 'query' field")), status=400
         )
 
-    var op_name = get(payload, PythonObject("operationName"), PythonObject(""))
-    var variables = get(payload, PythonObject("variables"))
+    var op_name = payload.get(PythonObject("operationName"), PythonObject(""))
+    var variables = payload.get(PythonObject("variables"))
 
     var schema = GraphQLSchema.from_state(st)
     var context = Python.dict()
