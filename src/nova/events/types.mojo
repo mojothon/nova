@@ -9,8 +9,15 @@ wildcard (glob-style) matching::
     bus.emit("user.created", user_data)  # fan-out to matching handlers
 """
 
-from std.collections import List, Dict, Optional
+from std.collections import List
 from std.python import Python, PythonObject
+
+from nova.events.bus import (
+    _py_addr,
+    _py_dict_get,
+    _py_is_none,
+    _py_list_len,
+)
 
 
 # ── Handler tracking helpers ────────────────────────────────────────────
@@ -54,25 +61,12 @@ def _glob_match(pattern: String, value: String) raises -> Bool:
     return pi == len(p)
 
 
-# ── Python dict helpers (to work around Mojo Dict.get() Optional) ──────
-
-
-def _py_dict_get(d: PythonObject, key: String) raises -> PythonObject:
-    """Get value from Python dict, returning None if missing."""
-    var _get = Python.evaluate(
-        "lambda d,k: d.get(k)"
-    )
-    return _get(d, PythonObject(key))
-
-
-def _py_dict_len(d: PythonObject) raises -> Int:
-    var _len = Python.evaluate("lambda d: len(d)")
-    return Int(py=_len(d))
-
-
-def _py_list_len(lst: PythonObject) raises -> Int:
-    var _len = Python.evaluate("lambda x: len(x)")
-    return Int(py=_len(lst))
+# ── Python dict helpers ──────────────────────────────────────────────
+#
+# ``_py_dict_get`` / ``_py_list_len`` / ``_py_is_none`` / ``_py_addr`` are
+# imported from ``nova.events.bus`` rather than re-derived here: that
+# module already carries the measured versions (evaluate + call 15,747 ns,
+# ``PyObject_Size`` 2 ns), and ``redis_bus.mojo`` imports the same four.
 
 
 # ── Event bus ───────────────────────────────────────────────────────────
@@ -102,68 +96,49 @@ struct EventBus(Movable):
 
         *event_pat* may include ``*`` as a wildcard (e.g. ``"user.*"``).
         """
-        var _acquire = Python.evaluate("lambda lk: lk.acquire()")
-        var _release = Python.evaluate("lambda lk: lk.release()")
-        _ = _acquire(self._lock)
+        var _release = self._lock.release
+        _ = self._lock.acquire()
 
         var existing = _py_dict_get(self._handlers_dict, event_pat)
-        var is_none = Int(py=Python.evaluate("lambda o: int(o is None)")(existing))
 
-        var _setitem = Python.evaluate("lambda d,k,v: d.__setitem__(k,v)")
-        if is_none == 1:
+        if _py_is_none(existing) == 1:
             var new_list = Python.list()
             _ = new_list.append(handler)
-            _ = _setitem(
-                self._handlers_dict,
-                PythonObject(event_pat),
-                new_list,
-            )
+            self._handlers_dict[PythonObject(event_pat)] = new_list
         else:
             _ = existing.append(handler)
-            _ = _setitem(
-                self._handlers_dict,
-                PythonObject(event_pat),
-                existing,
-            )
+            self._handlers_dict[PythonObject(event_pat)] = existing
 
-        _ = _release(self._lock)
+        _ = _release()
 
     def off(mut self, event_pat: String, handler: PythonObject) raises:
         """Remove a previously registered handler.
 
         If *handler* is not found for *event_pat*, this is a no-op.
         """
-        var _acquire = Python.evaluate("lambda lk: lk.acquire()")
-        var _release = Python.evaluate("lambda lk: lk.release()")
-        _ = _acquire(self._lock)
+        var _release = self._lock.release
+        _ = self._lock.acquire()
 
         var existing = _py_dict_get(self._handlers_dict, event_pat)
-        var is_none = Int(py=Python.evaluate("lambda o: int(o is None)")(existing))
-        if is_none == 1:
-            _ = _release(self._lock)
+        if _py_is_none(existing) == 1:
+            _ = _release()
             return
 
         var remaining = Python.list()
-        var n = _py_list_len(existing)
-        var _is_same = Python.evaluate("lambda a,b: int(a is b)")
-        for i in range(n):
-            var idx = PythonObject(i)
-            var h = existing[idx]
-            if Int(py=_is_same(h, handler)) == 0:
+        var handler_addr = _py_addr(handler)
+        for i in range(_py_list_len(existing)):
+            var h = existing[PythonObject(i)]
+            if _py_addr(h) != handler_addr:
                 _ = remaining.append(h)
 
-        var _setitem = Python.evaluate("lambda d,k,v: d.__setitem__(k,v)")
         if _py_list_len(remaining) == 0:
-            var _pop = Python.evaluate("lambda d,k: d.pop(k, None)")
-            _ = _pop(self._handlers_dict, PythonObject(event_pat))
-        else:
-            _ = _setitem(
-                self._handlers_dict,
-                PythonObject(event_pat),
-                remaining,
+            _ = self._handlers_dict.pop(
+                PythonObject(event_pat), PythonObject(None)
             )
+        else:
+            self._handlers_dict[PythonObject(event_pat)] = remaining
 
-        _ = _release(self._lock)
+        _ = _release()
 
     def emit(self, event_name: String, data: PythonObject) raises:
         """Deliver *event_name* with *data* to every matching handler.
@@ -173,14 +148,13 @@ struct EventBus(Movable):
         handlers are caught and collected; they do not prevent other
         handlers from running.
         """
-        var _acquire = Python.evaluate("lambda lk: lk.acquire()")
-        var _release = Python.evaluate("lambda lk: lk.release()")
-        _ = _acquire(self._lock)
+        var _release = self._lock.release
+        _ = self._lock.acquire()
 
         # Collect matching keys and their handler lists (snapshot)
-        var _keys = Python.evaluate("lambda d: list(d.keys())")
-        var _get = Python.evaluate("lambda d,k: d.get(k)")
-        var py_keys = _keys(self._handlers_dict)
+        var py_keys = Python.import_module("builtins").list(
+            self._handlers_dict.keys()
+        )
         var n_keys = _py_list_len(py_keys)
 
         var matching_patterns = List[String]()
@@ -190,12 +164,11 @@ struct EventBus(Movable):
             var key_str = String(py_keys[PythonObject(i)])
             if _glob_match(key_str, event_name):
                 matching_patterns.append(key_str)
-                var handlers = _get(
-                    self._handlers_dict, PythonObject(key_str),
+                handler_snapshots.append(
+                    _py_dict_get(self._handlers_dict, key_str)
                 )
-                handler_snapshots.append(handlers)
 
-        _ = _release(self._lock)
+        _ = _release()
 
         # Execute handlers outside the lock
         for i in range(len(matching_patterns)):
@@ -213,8 +186,9 @@ struct EventBus(Movable):
     def handler_count(self) raises -> Int:
         """Return the total number of registered handlers."""
         var total: Int = 0
-        var _values = Python.evaluate("lambda d: list(d.values())")
-        var py_vals = _values(self._handlers_dict)
+        var py_vals = Python.import_module("builtins").list(
+            self._handlers_dict.values()
+        )
         var n_vals = _py_list_len(py_vals)
         for i in range(n_vals):
             var handlers = py_vals[PythonObject(i)]

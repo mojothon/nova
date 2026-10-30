@@ -153,6 +153,19 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`events/types.moji` 去掉 18 处 `Python.evaluate`，`emit()` 单次 80,792 ns → 3,623 ns（22×）**
+  （合计 204 → 186）。
+  `EventBus` 的 `emit` 是每事件调用的真热路径：旧写法每调一次就编译 4 个 lambda（取/放锁、
+  `list(d.keys())`、`d.get(k)`），而这几件事**本来就能直接做** —— 锁就存在 `self._lock` 里，
+  `dict.get` 是绑定内建方法。
+  改法不是另写一套 helper，而是**复用同包已有的**：`nova.events.bus` 早就有实测版
+  `_py_dict_get` / `_py_list_len`（`PyObject_Size`）/ `_py_is_none` / `_py_addr`，
+  `redis_bus.mojo` 一直在 import 这四个 —— `types.mojo` 是唯一还自带 evaluate 副本的文件。
+  顺带删掉 `_py_dict_len`（**零调用方**，本轮第二处死 helper）与未使用的 `Dict` / `Optional` 导入。
+  过程里 `_release` 从「吃参数的 lambda」变成绑定方法后，`emit()` 末尾一处 `_release(self._lock)`
+  漏改，测试以 `lock.release() takes no arguments (1 given)` 报出 —— 现有 `test_event_bus.mojo`
+  10/10 覆盖到了（不过它用裸 `except:` 吞异常，排查时看不到原因，靠单独复现才定位）。
+
 - **`driver.mojo` 把一条没做的规划写成了现状**（`DatabaseDriver` trait 的三处描述）。
   它声称 `PostgresDriver` 是「pure Mojo over libpq — see `nova.orm.pg`」。实际
   `PostgresDriver` 是 **psycopg2**（`postgres.mojo:42` 明写，`engine.mojo:42` 也这么写），
