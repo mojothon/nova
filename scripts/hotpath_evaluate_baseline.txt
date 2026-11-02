@@ -55,7 +55,7 @@ src/nova/core/uuid.mojo 0
 src/nova/datastar.mojo 0
 src/nova/devtools/__init__.mojo 0
 src/nova/devtools/panel.mojo 0
-src/nova/devtools/types.mojo 7
+src/nova/devtools/types.mojo 0
 src/nova/di/container.mojo 0
 src/nova/di/__init__.mojo 0
 src/nova/events/bus.mojo 0

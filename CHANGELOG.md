@@ -153,6 +153,19 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`devtools/types.mojo` 7→0：端点请求 51,265 ns → 14,629 ns（3.5×）**（合计 149 → 142）
+  这 4 个 `_dt_*` 不是死代码（查过：`_dt_state` + `_dt_json` + `_dt_make_status` / `_compute_mw_stats`
+  正是 `/__nova__/status`、`/routes`、`/requests`、`/orm`、`/middleware` 五个端点 handler 的组成，
+  每个端点请求都走一遍）。7 处全部改为直接调用：
+  - `hasattr(m,'_nova_devtools')` → `builtins.hasattr`；
+  - `__import__('json').dumps(...)` → `json.dumps(obj, ensure_ascii=False, default=builtins.str)`；
+  - `setdefault(k,[])` / `list(d.keys())` → 直接方法调用；
+  - ⚠️ `lambda e: int(e is not None)` → `builtins.id(x) != builtins.id(Python.none())`。
+    **Mojo 里 `PythonObject` 没有 `is not None` 的等价写法**，`none()` + `id()` 比较是零 evaluate 的替代表达。
+  实测：`/__nova__/status` 51,265 → 14,629 ns（3.5×，省 36.6 µs）；
+  `/__nova__/middleware` 70,929 → 16,810 ns（4.2×，省 54.1 µs）。
+  回归：`test_devtools` 4 项全通过。
+
 - **`tasks/types.mojo` 5→0：每响应 68,522 ns → 717 ns（95×）**（合计 154 → 149）
   本轮最大倍数的来源不是优化，而是**删掉一个造了却从不调用的 lambda**：
   `run_all` 的循环体第一行 `var _try_call = Python.evaluate("lambda fn, errs: ...")`

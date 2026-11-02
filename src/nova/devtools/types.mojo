@@ -377,7 +377,9 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         a side effect, hence the guard.
         """
         var sys_mod = Python.import_module("sys")
-        var _has = Python.evaluate("lambda m: hasattr(m, '_nova_devtools')")(sys_mod)
+        var _has = Python.import_module("builtins").hasattr(
+            sys_mod, PythonObject("_nova_devtools")
+        )
         if Int(py=Python.int(_has)) == 0:
             return
         self._mount_state()
@@ -390,9 +392,10 @@ struct DevTools(Copyable, ImplicitlyCopyable):
         _ = status.__setitem__("orm_logs_count", value=Python.int(self.get_orm_log_count()))
         _ = status.__setitem__("middleware_timelines_count", value=Python.int(len(self.mid_history)))
         # Check if ORM profiling is active
-        var _is_active = Python.evaluate(
-            "lambda e: int(e is not None)"
-        )(self.orm_engine)
+        var _is_active = Python.import_module("builtins").int(
+            Python.import_module("builtins").id(self.orm_engine)
+            != Python.import_module("builtins").id(Python.none())
+        )
         _ = status.__setitem__("orm_profiling_active", value=Python.int(Int(py=Python.int(_is_active))),
         )
         return status
@@ -404,7 +407,9 @@ struct DevTools(Copyable, ImplicitlyCopyable):
 def _dt_state() raises -> PythonObject:
     """Return the mounted DevTools state dict from ``sys._nova_devtools``."""
     var sys_mod = Python.import_module("sys")
-    var _has = Python.evaluate("lambda m: hasattr(m, '_nova_devtools')")(sys_mod)
+    var _has = Python.import_module("builtins").hasattr(
+        sys_mod, PythonObject("_nova_devtools")
+    )
     if Int(py=Python.int(_has)) == 0:
         raise Error(
             "DevTools state not mounted: call DevTools.install() or "
@@ -415,10 +420,9 @@ def _dt_state() raises -> PythonObject:
 
 def _dt_json(obj: PythonObject) raises -> String:
     """Serialize a Python object to a JSON string."""
-    var s = Python.evaluate(
-        "lambda o: __import__('json').dumps(o, ensure_ascii=False, default=str)"
-    )(obj)
-    return String(s)
+    var json_mod = Python.import_module("json")
+    var b = Python.import_module("builtins")
+    return String(json_mod.dumps(obj, ensure_ascii=False, default=b.str))
 
 
 def _dt_make_status(st: PythonObject) raises -> PythonObject:
@@ -428,7 +432,10 @@ def _dt_make_status(st: PythonObject) raises -> PythonObject:
     _ = status.__setitem__("request_logs_count", value=Python.int(len(st["request_logs"])))
     _ = status.__setitem__("orm_logs_count", value=Python.int(len(st["orm_logs"])))
     _ = status.__setitem__("middleware_timelines_count", value=Python.int(len(st["mid_history"])))
-    var _is_active = Python.evaluate("lambda e: int(e is not None)")(st["orm_engine"])
+    var _is_active = Python.import_module("builtins").int(
+        Python.import_module("builtins").id(st["orm_engine"])
+        != Python.import_module("builtins").id(Python.none())
+    )
     _ = status.__setitem__(
         "orm_profiling_active", value=Python.int(Int(py=Python.int(_is_active)))
     )
@@ -438,7 +445,6 @@ def _dt_make_status(st: PythonObject) raises -> PythonObject:
 def _compute_mw_stats(mid_history: PythonObject) raises -> PythonObject:
     """Aggregate middleware timing statistics from recorded timelines."""
     var stats = Python.dict()
-    var _sf = Python.evaluate("lambda d,k,v: d.setdefault(k,[])")
 
     for i in range(len(mid_history)):
         var timeline = mid_history[i]
@@ -446,11 +452,11 @@ def _compute_mw_stats(mid_history: PythonObject) raises -> PythonObject:
             var entry = timeline[j]
             var name = entry["name"]
             var dur = Float64(py=Python.float(entry["duration_ms"]))
-            var _ = _sf(stats, name, Python.list())
+            _ = stats.setdefault(name, Python.list())
             _ = stats[name].append(Python.float(dur))
 
     var result = Python.list()
-    var keys = Python.evaluate("lambda d: list(d.keys())")(stats)
+    var keys = Python.import_module("builtins").list(stats.keys())
     for i in range(len(keys)):
         var name = keys[i]
         var durations = stats[name]
