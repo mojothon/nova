@@ -153,6 +153,31 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **批量 5 文件 24→2：A2A 注册 33,155 ns → 470 ns（70×）**（合计 75 → 51）
+  `mcp/resources.mojo` 5→0、`orm/migration_scripts.mojo` 5→0、`orm/pool.mojo` 5→0、
+  `agent/tool.mojo` 5→0、`agent/multi.mojo` 6→2。
+  （注：`orm/sqlite.mojo` 基线本来就是 0，上一轮清单里的"5"是我记错。）
+  ⭐ **两个"造占位 callable"的零 evaluate 写法**（这类没有原生内建可替换）：
+  - `lambda p, t: ''` → `functools.partial(builtins.str.format, "")`。
+    **`"".format(p, t)` 恒为 `''`** —— `str.format` 会忽略多余的位置参数。
+  - `lambda args: [{'type':'text','text':''}]` → `functools.partial(builtins.next, builtins.iter([ph]))`。
+    `next(iter([ph]), args)` 返回 `ph`，**多余实参恰好落在 `next` 的 default 位**被吞掉。
+  ⭐ **闭包工厂的正确替身是 `functools.partial` 绑关键字**：
+  `lambda path: sqlite3.connect(path, timeout=5.0, isolation_level=None)`
+  → `partial(sqlite3.connect, timeout=5.0, isolation_level=None)`，仍是单参 callable
+  （pool 的 helpers 源码里是按 `factory(path)` 调的，直接存 `sqlite3.connect` 会丢 kwargs）。
+  其余：`exec(src, ns)` 后**保留 ns 本身**即可（`(exec(src,g), g)[1]` 的语义）；
+  `d.__setitem__` / `__getitem__` / `__contains__` / `__len__` / `sorted` / `str.join` /
+  `os.path.isdir` / `setattr` 全直接调用；两个列表推导式（`_text_to_stmts`、
+  `_close_sqlite` 的 drainer）改写成 Mojo 循环。
+  ⚠️ **`multi.mojo` 剩 2 处不动**：`split_task_planner` / `text_concat_aggregator` 是
+  **闭包工厂**（`lambda d: (lambda t: ...)`），注释已写明 `functools.partial` 会把捕获值
+  绑到第一个位置参数上而搞坏签名；Python 标准库**没有 compose**，无法零源码表达。
+  且它们是构造时调用一次（docstring 示例 `planner=split_task_planner("\\\\n")`），冷路径。
+  实测：`register_as_a2a_skill` 33,155 → 470 ns；`_stmts_to_text`+`_text_to_stmts`
+  42,294 → 6,068 ns。输出逐一比对一致。
+  回归：测试 #15（连接池）/ #22（MCP）/ #43（A2A）/ #52（Multi-Agent）/ #75 全通过。
+
 - **`observability/health.mojo` 7→0，另附全局死字段扫描的**阴性结果**（合计 82 → 75）
   7 处全机械：`d.__setitem__(k,v)` ×2、`len(d)` → `__len__`、`int(k in d)` → `__contains__`、
   `hasattr`/`setattr`。唯一需要想的是 `health_register_from_bool` 的 `lambda: True/False` ——

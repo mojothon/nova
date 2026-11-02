@@ -216,8 +216,7 @@ struct MultiAgentOrchestrator(Movable):
 
     def subagent_count(mut self) raises -> Int:
         """Return the number of registered sub-agents."""
-        var n = Python.evaluate("lambda d: int(len(d))")(self._subagents)
-        return Int(py=n)
+        return Int(py=Python.int(self._subagents.__len__()))
 
     def subagent_names(mut self) raises -> PythonObject:
         """Return a Python list of sub-agent names in registration order."""
@@ -226,10 +225,21 @@ struct MultiAgentOrchestrator(Movable):
 
     def to_python(mut self) raises -> PythonObject:
         """Return ``{name: {handler, description}}`` (keep-alive for stores)."""
-        return Python.evaluate(
-            "lambda s, d: {n: {'handler': h, 'description': d.get(n, '')} "
-            "for n, h in s.items()}"
-        )(self._subagents, self._descriptions)
+        var b = Python.import_module("builtins")
+        var names = b.list(self._subagents.keys())
+        var out = Python.dict()
+        for i in range(len(names)):
+            var n = names[i]
+            var entry = Python.dict()
+            _ = entry.__setitem__(
+                PythonObject("handler"), value=self._subagents[n]
+            )
+            _ = entry.__setitem__(
+                PythonObject("description"),
+                value=self._descriptions.get(n, PythonObject("")),
+            )
+            _ = out.__setitem__(n, value=entry)
+        return out
 
     # ── orchestration ───────────────────────────────────────────────────────
 
@@ -303,8 +313,8 @@ struct MultiAgentOrchestrator(Movable):
 
     def decomposed(mut self) raises -> PythonObject:
         """Return the most recent ``{name: sub-input}`` plan (copy)."""
-        return Python.evaluate("lambda d: dict(d)")(self._last_plan)
+        return Python.import_module("builtins").dict(self._last_plan)
 
     def sub_results(mut self) raises -> PythonObject:
         """Return the most recent ``{name: output}`` results (copy)."""
-        return Python.evaluate("lambda d: dict(d)")(self._last_results)
+        return Python.import_module("builtins").dict(self._last_results)

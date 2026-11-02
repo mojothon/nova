@@ -193,8 +193,17 @@ def register_agent_tool(
         handler_name=name,
     )
     # Never invoked — the dispatcher intercepts agent-backed tools before
-    # reaching the Python handler path.
-    var dummy = Python.evaluate("lambda args: [{'type': 'text', 'text': ''}]")
+    # reaching the Python handler path.  ``partial(next, iter([ph]))``
+    # returns *ph* and swallows the call argument as ``next``'s default,
+    # so no source string is compiled for a body that never runs.
+    var b = Python.import_module("builtins")
+    var functools = Python.import_module("functools")
+    var block = Python.dict()
+    _ = block.__setitem__(PythonObject("type"), value=PythonObject("text"))
+    _ = block.__setitem__(PythonObject("text"), value=PythonObject(""))
+    var holder = Python.list()
+    _ = holder.append(block)
+    var dummy = functools.partial(b.next, b.iter(holder))
     server.register_tool(tool, dummy)
     return tool^
 
@@ -211,16 +220,20 @@ def register_as_a2a_skill(
     The skill executes ``agent.run(params["message"])`` and returns the
     final answer text.  ``name`` defaults to ``skill_id`` when empty.
     """
+    var b = Python.import_module("builtins")
+    var functools = Python.import_module("functools")
     var conf = _agent_conf(agent)
-    var has = Python.evaluate("lambda s: int('agent_skills' in s)")(a2a._store)
-    if Int(py=has) == 0:
-        _set(a2a._store, "agent_skills", Python.dict())
-    var skills2 = Python.evaluate("lambda s: s['agent_skills']")(a2a._store)
-    Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        skills2, PythonObject(skill_id), conf
+    var has = Int(
+        py=Python.int(a2a._store.__contains__(PythonObject("agent_skills")))
     )
+    if has == 0:
+        _set(a2a._store, "agent_skills", Python.dict())
+    var skills2 = a2a._store.__getitem__(PythonObject("agent_skills"))
+    _ = skills2.__setitem__(PythonObject(skill_id), value=conf)
     var display = name if name != "" else skill_id
-    var dummy = Python.evaluate("lambda p, t: ''")
+    # '' .format(p, t) is always '' — a placeholder skill body that takes
+    # any arguments without compiling a source string.
+    var dummy = functools.partial(b.str.format, PythonObject(""))
     a2a.add_skill(skill_id, display, dummy, description)
 
 

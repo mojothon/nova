@@ -137,11 +137,15 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         var py_max = PythonObject(max_size)
         var q = queue_mod.Queue(maxsize=py_max)
 
-        # Factory lambda: creates a new SQLite connection
-        var factory = Python.evaluate(
-            "lambda path: __import__('sqlite3').connect("
-            "path, timeout=5.0, isolation_level=None"
-            ")"
+        # Factory: creates a new SQLite connection.  ``partial`` binds the
+        # keyword arguments so the stored factory is still a one-arg
+        # callable (the helpers call it as ``factory(path)``).
+        var sqlite3 = Python.import_module("sqlite3")
+        var functools = Python.import_module("functools")
+        var factory = functools.partial(
+            sqlite3.connect,
+            timeout=PythonObject(5.0),
+            isolation_level=Python.none(),
         )
         # Seed the pool with min_size connections
         for _ in range(min_size):
@@ -152,23 +156,36 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
 
         # Store everything in a Python dict for the pool
         var pool_info = Python.dict()
-        var store = Python.evaluate(
-            "lambda d,k,v: d.__setitem__(k, v)"
+        _ = pool_info.__setitem__(PythonObject("queue"), value=q)
+        _ = pool_info.__setitem__(PythonObject("factory"), value=factory)
+        _ = pool_info.__setitem__(
+            PythonObject("db_path"), value=PythonObject(db_path)
         )
-        _ = store(pool_info, "queue", q)
-        _ = store(pool_info, "factory", factory)
-        _ = store(pool_info, "db_path", PythonObject(db_path))
-        _ = store(pool_info, "timeout", PythonObject(timeout))
-        _ = store(pool_info, "max_size", PythonObject(max_size))
-        _ = store(pool_info, "dialect", PythonObject("sqlite"))
-        _ = store(pool_info, "created", PythonObject(min_size))
+        _ = pool_info.__setitem__(
+            PythonObject("timeout"), value=PythonObject(timeout)
+        )
+        _ = pool_info.__setitem__(
+            PythonObject("max_size"), value=PythonObject(max_size)
+        )
+        _ = pool_info.__setitem__(
+            PythonObject("dialect"), value=PythonObject("sqlite")
+        )
+        _ = pool_info.__setitem__(
+            PythonObject("created"), value=PythonObject(min_size)
+        )
 
-        var injector = Python.evaluate(
-            "lambda src: (lambda g: (exec(src, g), g)[1])({})"
+        # Compile the pool helpers into a fresh namespace and keep the
+        # namespace itself (that is what ``(exec(src, g), g)[1]`` did).
+        var helpers = Python.dict()
+        _ = Python.import_module("builtins").exec(
+            _SQLITE_POOL_HELPERS, helpers
         )
-        var helpers = injector(_SQLITE_POOL_HELPERS)
-        _ = store(pool_info, "acquire_fn", helpers["acquire_fn"])
-        _ = store(pool_info, "release_fn", helpers["release_fn"])
+        _ = pool_info.__setitem__(
+            PythonObject("acquire_fn"), value=helpers["acquire_fn"]
+        )
+        _ = pool_info.__setitem__(
+            PythonObject("release_fn"), value=helpers["release_fn"]
+        )
 
         return ConnectionPool(pool_info, "sqlite", url)
 
@@ -202,12 +219,12 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         )
 
         # Pre‑seed: open min_size connections with autocommit=False
-        var set_autocommit = Python.evaluate(
-            "lambda c, v: c.__setattr__('autocommit', v)"
-        )
+        var setattr_fn = Python.import_module("builtins").setattr
         for _ in range(min_size):
             var conn = pool.getconn()
-            _ = set_autocommit(conn, False)
+            _ = setattr_fn(
+                conn, PythonObject("autocommit"), PythonObject(False)
+            )
             _ = pool.putconn(conn, close=False)
 
         return ConnectionPool(pool, "postgresql", url)
@@ -345,12 +362,12 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
 
     def _close_sqlite(self) raises:
         """Drain and close all SQLite connections in the queue."""
-        var drainer = Python.evaluate(
-            "lambda d: [d['queue'].get_nowait() for _ in "
-            "range(d['queue'].qsize())]"
-        )
+        var queue = self._pool.__getitem__(PythonObject("queue"))
+        var idle_conns = Python.list()
         try:
-            var idle_conns = drainer(self._pool)
+            var pending = Int(py=Python.int(queue.qsize()))
+            for _ in range(pending):
+                _ = idle_conns.append(queue.get_nowait())
             for i in range(len(idle_conns)):
                 var conn = idle_conns[i]
                 _ = conn.close()

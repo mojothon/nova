@@ -42,8 +42,9 @@ def _exec_provider(code: String, config: PythonObject) raises -> PythonObject:
     *config* is a Python dict whose keys are visible as globals to the
     compiled function (used to inject root/db/timeout settings).
     """
-    _ = Python.evaluate("lambda n, c: exec(c, n)")(config, PythonObject(code))
-    return Python.evaluate("lambda n: n['_handler']")(config)
+    var b = Python.import_module("builtins")
+    _ = b.exec(PythonObject(code), config)
+    return config.__getitem__(PythonObject("_handler"))
 
 
 def file_resource_handler(root: String) raises -> PythonObject:
@@ -54,8 +55,7 @@ def file_resource_handler(root: String) raises -> PythonObject:
     root (realpath prefix check).  Returns a single text content block.
     """
     var cfg = Python.dict()
-    var set_kv = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-    set_kv(cfg, PythonObject("_root"), PythonObject(root))
+    _ = cfg.__setitem__(PythonObject("_root"), value=PythonObject(root))
 
     var code = String(
         "def _handler(params):\n"
@@ -87,8 +87,7 @@ def sqlite_resource_handler(db_path: String) raises -> PythonObject:
     block (an array of row objects).
     """
     var cfg = Python.dict()
-    var set_kv = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-    set_kv(cfg, PythonObject("_db"), PythonObject(db_path))
+    _ = cfg.__setitem__(PythonObject("_db"), value=PythonObject(db_path))
 
     var code = String(
         "def _handler(params):\n"
@@ -126,9 +125,8 @@ def http_resource_handler(timeout_ms: Int = 10000) raises -> PythonObject:
     the MIME type.
     """
     var cfg = Python.dict()
-    var set_kv = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
     var timeout_s = Float64(timeout_ms) / 1000.0
-    set_kv(cfg, PythonObject("_timeout"), PythonObject(timeout_s))
+    _ = cfg.__setitem__(PythonObject("_timeout"), value=PythonObject(timeout_s))
 
     var code = String(
         "def _handler(params):\n"

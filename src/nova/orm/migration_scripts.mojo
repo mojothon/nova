@@ -126,15 +126,15 @@ def load_migration_dir(dir_path: String) raises -> PythonObject:
     var versions = Python.list()
     for i in range(len(scripts)):
         _ = versions.append(scripts[i]["version"])
-    var ordered = Python.evaluate("lambda l: sorted(l)")(versions)
+    var b = Python.import_module("builtins")
+    var ordered = b.sorted(versions)
     var result = Python.list()
-    var _by_version = Python.evaluate(
-        "lambda lst, v: next((d for d in lst if d['version'] == v), None)"
-    )
     for i in range(len(ordered)):
-        var item = _by_version(scripts, ordered[i])
-        if item is not None:
-            _ = result.append(item)
+        var ver = String(ordered[i])
+        for j in range(len(scripts)):
+            if String(scripts[j]["version"]) == ver:
+                _ = result.append(scripts[j])
+                break
     return result
 
 
@@ -144,11 +144,8 @@ def next_migration_number(dir_path: String) raises -> Int:
     Scans existing ``*.up.sql`` files and returns ``max(NNN) + 1``,
     or ``1`` when the directory has no scripts (or does not exist).
     """
-    var exists = Int(py=Python.int(
-        Python.evaluate("lambda d: int(__import__('os').path.isdir(d))")(
-            PythonObject(dir_path)
-        )
-    ))
+    var os_path = Python.import_module("os").path
+    var exists = Int(py=Python.int(os_path.isdir(PythonObject(dir_path))))
     if exists == 0:
         return 1
     var names = _fs_listdir(dir_path)
@@ -205,13 +202,20 @@ def _fs_read_text(path: String) raises -> String:
 
 def _stmts_to_text(stmts: PythonObject) raises -> String:
     """Join a Python list of SQL statements into file text (``;`` per line)."""
-    return String(
-        Python.evaluate("lambda l: ';\\n'.join(str(s) for s in l)")(stmts)
-    ) + ";"
+    var b = Python.import_module("builtins")
+    var strs = Python.list()
+    for i in range(len(stmts)):
+        _ = strs.append(b.str(stmts[i]))
+    return String(PythonObject(";\n").join(strs)) + ";"
 
 
 def _text_to_stmts(text: String) raises -> PythonObject:
     """Split file text back into a Python list of non-empty SQL statements."""
-    return Python.evaluate(
-        "lambda t: [s.strip() for s in t.split(';') if s.strip()]"
-    )(PythonObject(text))
+    var b = Python.import_module("builtins")
+    var parts = PythonObject(text).split(PythonObject(";"))
+    var out = Python.list()
+    for i in range(len(parts)):
+        var s = parts[i].strip()
+        if Int(py=Python.int(b.len(s))) > 0:
+            _ = out.append(s)
+    return out
