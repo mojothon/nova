@@ -204,7 +204,7 @@ src/nova/tasks/broker.mojo 1
 src/nova/tasks/history.mojo 0
 src/nova/tasks/__init__.mojo 0
 src/nova/tasks/redis_client.mojo 0
-src/nova/tasks/scheduler.mojo 12
+src/nova/tasks/scheduler.mojo 0
 src/nova/tasks/types.mojo 0
 src/nova/testing/check.mojo 0
 src/nova/testing/client.mojo 0

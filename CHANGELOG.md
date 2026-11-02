@@ -153,6 +153,20 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`tasks/scheduler.mojo` 12→0：注册一个任务 67,535 ns → 954 ns（70×）**（合计 122 → 110）
+  本轮最大的一块，且**全 12 处都是机械替换**（无一需要换 API）。找到的第三处死代码：
+  **`_py_get`(L49) 在整个文件里只有定义、零调用**（同名函数存在于 graphql/types.mojo
+  和 tests 里，是不同文件 —— 所以 `grep` 必须带上文件范围才不会误判）。
+  另 11 处：`_py_setitem` 的 `d.__setitem__(k,v)`、`exec(c,n)` → `builtins.exec`、
+  `d[k]` → `__getitem__`、`f(e,n)` → 直接调用、`d.pop(k,None)` → 直接方法、
+  `threading.Thread(target=, args=, daemon=)`（args 用 `builtins.tuple(list)` 构造）、
+  `int(o is None)` → `builtins.id` 身份比较、`t.join(2.0)`、`int(e.is_set())`、`len(d)`
+  → 全部直接调用。
+  ⭐ 这个文件的路径是**注册期 + 生命周期**（`add_every`/`add_cron`/`start`/`stop`），
+  不是每请求；但 12 处全是无风险一行替换，且其中 `_py_setitem` 每次注册被调 5 次。
+  实测：`add_every` 67,535 → 954 ns，`is_running`+`job_count` 25,113 → 288 ns（校验 `2 == 2`）。
+  回归：`test_task_scheduler`（含真实线程启动）、`test_background_tasks` 全通过。
+
 - **`agent/toolkit.mojo` 4→0 附带发现：每次内置工具调用 717,059 ns → 36,569 ns（19.6×）**（合计 130 → 122，含 `http_approval.mojo` 4→0）
   本轮 4 个 evaluate 只是引子，真正的问题是 **`_toolkit_ns()` 完全没有缓存**：
   它每次都重建 ~90 行 Python 源码字符串（90 次 `String` 拼接）再 `exec` 一遍，

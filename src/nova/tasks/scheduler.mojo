@@ -43,11 +43,7 @@ from nova.core.clock import wall_clock_ms
 
 
 def _py_setitem(d: PythonObject, key: PythonObject, val: PythonObject) raises:
-    _ = Python.evaluate("lambda d, k, v: d.__setitem__(k, v)")(d, key, val)
-
-
-def _py_get(d: PythonObject, key: PythonObject) raises -> PythonObject:
-    return Python.evaluate("lambda d, k: d[k]")(d, key)
+    _ = d.__setitem__(key, value=val)
 
 
 # ── Scheduler ─────────────────────────────────────────────────────────────
@@ -79,7 +75,7 @@ struct TaskScheduler(Movable):
         # Inject the Python scheduling helpers into a fresh namespace.
         # (Sources are local strings: Mojo has no module-level globals.)
         var ns = Python.dict()
-        var _exec = Python.evaluate("lambda c, n: exec(c, n)")
+        var _exec = Python.import_module("builtins").exec
 
         var cron_field_src = """def _nova_cron_field(f, lo, hi):
     out = set()
@@ -149,9 +145,8 @@ struct TaskScheduler(Movable):
 """
         _ = _exec(PythonObject(sched_loop_src), ns)
 
-        var _get = Python.evaluate("lambda d, k: d[k]")
-        self._loop_fn = _get(ns, PythonObject("_nova_sched_loop"))
-        self._next_cron_fn = _get(ns, PythonObject("_nova_next_cron"))
+        self._loop_fn = ns.__getitem__(PythonObject("_nova_sched_loop"))
+        self._next_cron_fn = ns.__getitem__(PythonObject("_nova_next_cron"))
 
         var _threading = Python.import_module("threading")
         var _cf = Python.import_module("concurrent.futures")
@@ -193,9 +188,7 @@ struct TaskScheduler(Movable):
         job id.
         """
         var now = Float64(wall_clock_ms()) / 1000.0
-        var next_t = Python.evaluate(
-            "lambda f, e, n: f(e, n)"
-        )(self._next_cron_fn, PythonObject(expr), PythonObject(now))
+        var next_t = self._next_cron_fn(PythonObject(expr), PythonObject(now))
 
         var job = Python.dict()
         _py_setitem(job, PythonObject("fn"), job_fn)
@@ -210,8 +203,7 @@ struct TaskScheduler(Movable):
 
     def remove(mut self, job_id: Int) raises:
         """Remove a job by id (no-op if absent)."""
-        var _pop = Python.evaluate("lambda d, k: d.pop(k, None)")
-        _ = _pop(self._jobs, PythonObject(job_id))
+        _ = self._jobs.pop(PythonObject(job_id), Python.none())
 
     # ── Lifecycle ─────────────────────────────────────────────────────
 
@@ -220,18 +212,16 @@ struct TaskScheduler(Movable):
         if self.is_running():
             return
         _ = self._running.set()
-        var _spawn = Python.evaluate(
-            "lambda f, j, l, r, e, t: "
-            "__import__('threading').Thread("
-            "target=f, args=(j, l, r, e, t), daemon=True)"
-        )
-        self._thread = _spawn(
-            self._loop_fn,
-            self._jobs,
-            self._lock,
-            self._running,
-            self._executor,
-            PythonObject(self._tick),
+        var threading = Python.import_module("threading")
+        var b = Python.import_module("builtins")
+        var args = Python.list()
+        _ = args.append(self._jobs)
+        _ = args.append(self._lock)
+        _ = args.append(self._running)
+        _ = args.append(self._executor)
+        _ = args.append(PythonObject(self._tick))
+        self._thread = threading.Thread(
+            target=self._loop_fn, args=b.tuple(args), daemon=PythonObject(True)
         )
         _ = self._thread.start()
 
@@ -240,31 +230,28 @@ struct TaskScheduler(Movable):
         if not self.is_running():
             return
         _ = self._running.clear()
+        var b = Python.import_module("builtins")
         var is_none = Int(
-            py=Python.evaluate("lambda o: int(o is None)")(self._thread),
+            py=Python.int(b.id(self._thread) == b.id(Python.none()))
         )
         if is_none == 0:
-            var _join = Python.evaluate("lambda t: t.join(2.0)")
-            _ = _join(self._thread)
+            _ = self._thread.join(PythonObject(2.0))
             self._thread = PythonObject(None)
 
     def is_running(self) raises -> Bool:
         """True while the scheduler thread is active."""
-        var _is_set = Python.evaluate("lambda e: int(e.is_set())")
-        return Int(py=_is_set(self._running)) == 1
+        return Int(py=Python.int(self._running.is_set())) == 1
 
     def job_count(self) raises -> Int:
         """Number of registered jobs."""
-        var _len = Python.evaluate("lambda d: len(d)")
-        return Int(py=_len(self._jobs))
+        return Int(py=Python.int(self._jobs.__len__()))
 
     # ── Teardown ──────────────────────────────────────────────────────
 
     def __deinit__(deinit self):
         """Best-effort stop (no exceptions)."""
         try:
-            var _is_set = Python.evaluate("lambda e: int(e.is_set())")
-            if Int(py=_is_set(self._running)) == 1:
+            if Int(py=Python.int(self._running.is_set())) == 1:
                 _ = self._running.clear()
         except:
             pass
