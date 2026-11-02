@@ -243,11 +243,11 @@ def persist_load_pending(conn: PythonObject) raises -> PythonObject:
     )
     var cursor = conn.execute(sql, Python.list())
     var rows = cursor.fetchall()
-    return Python.evaluate(
-        "lambda rs: [{'approval_id': r[0], 'message': r[1], 'tool_name': r[2],"
-        "'tool_args': r[3], 'tool_call_id': r[4], 'task_id': r[5],"
-        "'status': r[6], 'decided': r[7], 'created_at': r[8]} for r in rs]"
-    )(rows)
+    var out = Python.list()
+    var n = Int(py=Python.int(rows.__len__()))
+    for i in range(n):
+        _ = out.append(_approval_row_to_dict(rows.__getitem__(Python.int(i))))
+    return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -374,11 +374,11 @@ def persist_list_tasks(conn: PythonObject, limit: Int) raises -> PythonObject:
     params.append(PythonObject(String(limit)))
     var cursor = conn.execute(sql, _params(params))
     var rows = cursor.fetchall()
-    return Python.evaluate(
-        "lambda rs: [{'task_id': r[0], 'message': r[1], 'status': r[2],"
-        "'approval_id': r[3], 'content': r[4], 'error': r[5],"
-        "'created_at': r[6], 'updated_at': r[7]} for r in rs]"
-    )(rows)
+    var out = Python.list()
+    var n = Int(py=Python.int(rows.__len__()))
+    for i in range(n):
+        _ = out.append(_task_row_to_dict(rows.__getitem__(Python.int(i))))
+    return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -401,7 +401,13 @@ def persist_load_events(conn: PythonObject) raises -> PythonObject:
     var sql = "SELECT event FROM agent_events ORDER BY seq"
     var cursor = conn.execute(sql, Python.list())
     var rows = cursor.fetchall()
-    return Python.evaluate("lambda rs: [r[0] for r in rs]")(rows)
+    var out = Python.list()
+    var n = Int(py=Python.int(rows.__len__()))
+    for i in range(n):
+        _ = out.append(
+            rows.__getitem__(Python.int(i)).__getitem__(Python.int(0))
+        )
+    return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -507,11 +513,11 @@ def persist_list_pipeline_runs(
     params.append(PythonObject(String(limit)))
     var cursor = conn.execute(sql, _params(params))
     var rows = cursor.fetchall()
-    return Python.evaluate(
-        "lambda rs: [{'run_id': r[0], 'name': r[1], 'input': r[2],"
-        "'status': r[3], 'output': r[4], 'error': r[5],"
-        "'created_at': r[6], 'updated_at': r[7]} for r in rs]"
-    )(rows)
+    var out = Python.list()
+    var n = Int(py=Python.int(rows.__len__()))
+    for i in range(n):
+        _ = out.append(_pipeline_run_row_to_dict(rows.__getitem__(Python.int(i))))
+    return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -547,6 +553,22 @@ def persist_save_session(
     _ = cursor
 
 
+def _session_row_to_dict(row: PythonObject) raises -> PythonObject:
+    """Convert one session tuple row to a dict (or Python None)."""
+    var builtins = Python.import_module("builtins")
+    if Int(py=Python.int(builtins.isinstance(row, builtins.tuple))) == 0:
+        return PythonObject(None)
+
+    var d = Python.dict()
+    _ = d.__setitem__("session_id", value=row.__getitem__(Python.int(0)))
+    _ = d.__setitem__("title", value=row.__getitem__(Python.int(1)))
+    _ = d.__setitem__("messages", value=row.__getitem__(Python.int(2)))
+    _ = d.__setitem__("token_budget", value=row.__getitem__(Python.int(3)))
+    _ = d.__setitem__("created_at", value=row.__getitem__(Python.int(4)))
+    _ = d.__setitem__("updated_at", value=row.__getitem__(Python.int(5)))
+    return d
+
+
 def persist_load_session(
     conn: PythonObject, session_id: String
 ) raises -> PythonObject:
@@ -559,11 +581,7 @@ def persist_load_session(
     params.append(PythonObject(session_id))
     var cursor = conn.execute(sql, _params(params))
     var row = cursor.fetchone()
-    return Python.evaluate(
-        "lambda r: None if r is None else {"
-        "'session_id': r[0], 'title': r[1], 'messages': r[2],"
-        "'token_budget': r[3], 'created_at': r[4], 'updated_at': r[5]}"
-    )(row)
+    return _session_row_to_dict(row)
 
 
 def persist_list_sessions(conn: PythonObject, limit: Int) raises -> PythonObject:
@@ -576,11 +594,11 @@ def persist_list_sessions(conn: PythonObject, limit: Int) raises -> PythonObject
     params.append(PythonObject(String(limit)))
     var cursor = conn.execute(sql, _params(params))
     var rows = cursor.fetchall()
-    return Python.evaluate(
-        "lambda rs: [{'session_id': r[0], 'title': r[1], 'messages': r[2],"
-        "'token_budget': r[3], 'created_at': r[4], 'updated_at': r[5]} "
-        "for r in rs]"
-    )(rows)
+    var out = Python.list()
+    var n = Int(py=Python.int(rows.__len__()))
+    for i in range(n):
+        _ = out.append(_session_row_to_dict(rows.__getitem__(Python.int(i))))
+    return out
 
 
 def persist_delete_session(conn: PythonObject, session_id: String) raises:

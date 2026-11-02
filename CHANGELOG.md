@@ -153,6 +153,22 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`agent/store.mojo` 收尾 6→0：六个持久化查询转换器**（合计 142 → 136）
+  上一轮只清了 3 个「行 → dict」转换器，这轮把剩下的 6 个全部清完，该文件归零。
+  手法相同：把 `[{...} for r in rs]` 换成 Mojo 循环 + 已有的 `_*_row_to_dict` helper
+  （`_approval_row_to_dict` / `_task_row_to_dict` / `_pipeline_run_row_to_dict`），
+  并补上缺的 `_session_row_to_dict`（`persist_load_session` 的 `None if r is None else {...}`
+  正好就是它的 `isinstance(row, tuple)` 判空语义）。
+  ⭐ 这 6 个里有 4 个是**每 HTTP 请求**的端点路径（不是冷路径）：
+  `persist_load_pending`（被 http / http_approval / http_state 三个模块 import）、
+  `persist_list_tasks`（http:365）、`persist_load_events`（http_events:258）、
+  `persist_list_pipeline_runs`（http_pipeline:280）；另两个是会话读写。
+  实测（5 行）：pending 42,103 → 16,233；list_tasks 38,847 → 8,426；
+  load_events 16,246 → 1,486（11×）；list_pipeline_runs 38,961 → 9,112；
+  list_sessions 33,836 → 14,538；load_session 27,632 → 2,393（11.5×）。
+  合计 197,625 → 52,188 ns。
+  回归：`test_agent_persist`、`test_agent_session`、`test_agent_as_tool` 全通过。
+
 - **`devtools/types.mojo` 7→0：端点请求 51,265 ns → 14,629 ns（3.5×）**（合计 149 → 142）
   这 4 个 `_dt_*` 不是死代码（查过：`_dt_state` + `_dt_json` + `_dt_make_status` / `_compute_mw_stats`
   正是 `/__nova__/status`、`/routes`、`/requests`、`/orm`、`/middleware` 五个端点 handler 的组成，
