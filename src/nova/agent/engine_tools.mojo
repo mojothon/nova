@@ -498,15 +498,14 @@ def _invoke_parallel(
             approved.append(i)
 
     # 3) Dispatch approved calls concurrently via Python threads.
-    var py_reqs = Python.evaluate("[]")
+    var py_reqs = Python.list()
     for ai in range(len(approved)):
         var i = approved[ai]
-        var item = Python.evaluate("lambda a, b, c, d: [a, b, c, d]")(
-            PythonObject(ids[i]),
-            PythonObject(names[i]),
-            PythonObject(args[i]),
-            PythonObject(eps[i]),
-        )
+        var item = Python.list()
+        _ = item.append(PythonObject(ids[i]))
+        _ = item.append(PythonObject(names[i]))
+        _ = item.append(PythonObject(args[i]))
+        _ = item.append(PythonObject(eps[i]))
         _ = py_reqs.append(item)
     var py_results = _parallel_call_tools(py_reqs, "2024-11-05")
     # py_results[i] = [id, ok, text, duration_ms] aligned with `approved`.

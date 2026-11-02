@@ -40,17 +40,40 @@ def trace_export_ndjson() raises -> String:
     _ = keys.append(PythonObject("status"))
     _ = keys.append(PythonObject("parentIdx"))
     _ = keys.append(PythonObject("attrs"))
-    var fmt = Python.evaluate(
-        "lambda r, j, k: j.dumps(dict("
-        "{a: b for a, b in zip(k, r) if a not in ('endNs', 'parentIdx', 'attrs')},"
-        " attrs=dict(zip(r[8][::2], r[8][1::2])),"
-        " durationMs=(None if r[5] == 0 else round((r[5] - r[4]) / 1e6, 3))),"
-        " separators=(',', ':'))"
-    )
+    var b = Python.import_module("builtins")
+    var seps = Python.list()
+    _ = seps.append(PythonObject(","))
+    _ = seps.append(PythonObject(":"))
+    var sep_tuple = b.tuple(seps)
     var out = String("")
     for i in range(n):
         var rec = store.__getitem__(Python.int(i))
-        out += String(fmt(rec, json_mod, keys)) + "\n"
+        # dict(zip(keys, rec)) minus the bookkeeping slots, then attrs and
+        # durationMs — in that order, because dict(mapping, **kwargs) puts
+        # the mapping's keys first and the kwargs after them.
+        var d = Python.dict()
+        for j in range(len(keys)):
+            var name = String(keys[j])
+            if name == "endNs" or name == "parentIdx" or name == "attrs":
+                continue
+            _ = d.__setitem__(keys[j], value=rec.__getitem__(Python.int(j)))
+        var flat = rec.__getitem__(Python.int(8))
+        var n_flat = Int(py=Python.int(flat.__len__()))
+        var attrs = Python.dict()
+        for j in range(0, n_flat, 2):
+            _ = attrs.__setitem__(
+                flat.__getitem__(Python.int(j)),
+                value=flat.__getitem__(Python.int(j + 1)),
+            )
+        _ = d.__setitem__(PythonObject("attrs"), value=attrs)
+        var end_ns = Int(py=rec.__getitem__(Python.int(5)))
+        var dur = Python.none()
+        if end_ns != 0:
+            var start_ns = Int(py=rec.__getitem__(Python.int(4)))
+            var ms = Float64(end_ns - start_ns) / 1e6
+            dur = b.round(PythonObject(ms), PythonObject(3))
+        _ = d.__setitem__(PythonObject("durationMs"), value=dur)
+        out += String(json_mod.dumps(d, separators=sep_tuple)) + "\n"
     return out^
 
 

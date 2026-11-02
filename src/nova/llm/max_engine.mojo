@@ -167,20 +167,24 @@ def _get_ns() raises -> PythonObject:
     registered in ``sys.modules``, Python-side module state (the model
     singleton) survives across calls.
     """
-    var ensure = Python.evaluate(
-        "lambda code: __import__('sys').modules.get('_nova_max_engine_helper')"
-        " or (lambda m: ("
-        "exec(code, m.__dict__),"
-        "__import__('sys').modules.__setitem__('_nova_max_engine_helper', m),"
-        "m)[-1])(__import__('types').ModuleType('_nova_max_engine_helper'))"
-    )
-    return ensure(PythonObject(_py_helper_code()))
+    # ``modules.get(name) or <build-and-register it>``: a module object is
+    # always truthy, so the short-circuit is just a None check.
+    var sys = Python.import_module("sys")
+    var b = Python.import_module("builtins")
+    var name = PythonObject("_nova_max_engine_helper")
+    var existing = sys.modules.get(name)
+    var is_none = b.id(existing) == b.id(Python.none())
+    if Int(py=Python.int(is_none)) == 0:
+        return existing
+    var mod = Python.import_module("types").ModuleType(name)
+    _ = b.exec(PythonObject(_py_helper_code()), mod.__dict__)
+    _ = sys.modules.__setitem__(name, value=mod)
+    return mod
 
 
 def _helper_attr(ns: PythonObject, name: String) raises -> PythonObject:
     """Fetch a callable from the helper module by attribute (getattr)."""
-    var getter = Python.evaluate("lambda m, n: getattr(m, n)")
-    return getter(ns, PythonObject(name))
+    return Python.import_module("builtins").getattr(ns, PythonObject(name))
 
 
 def _get_pipeline(
@@ -292,8 +296,7 @@ struct MaxEngineProvider(ChatProvider, Fallbackable, Movable, Copyable):
         var gen = _helper_attr(ns, "generate_stream")
         var res = gen(pipeline, request.model, prompt, request.max_tokens)
         var chunks = List[StreamChunk]()
-        var py_len = Python.evaluate("lambda x: len(x)")
-        var n = Int(py=py_len(res))
+        var n = Int(py=Python.int(res.__len__()))
         for i in range(n):
             var item = res[PythonObject(i)]
             var text = String(item["text"])

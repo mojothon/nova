@@ -140,7 +140,9 @@ struct OpenAIProvider(Movable):
             msgs_json += msg_parts[i]
 
         var temp_str = String(
-            py=Python.evaluate("lambda f: str(f)")(PythonObject(request.temperature))
+            py=Python.import_module("builtins").str(
+                PythonObject(request.temperature)
+            )
         )
         var out = '{"model":"' + _json_escape(model) + '"'
         out += ',"temperature":' + temp_str

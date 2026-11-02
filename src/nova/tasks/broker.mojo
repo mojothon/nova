@@ -198,8 +198,9 @@ struct TaskBroker(Movable):
         var max_attempts = Int(py=obj["max_attempts"])
         var created_at = String(obj["created_at"])
         var last_error = String()
-        var _is_none = Python.evaluate("lambda v: v is None")
-        if not Bool(_is_none(obj["last_error"])):
+        var b = Python.import_module("builtins")
+        var is_none = b.id(obj["last_error"]) == b.id(Python.none())
+        if not Bool(is_none):
             last_error = String(obj["last_error"])
         return TaskMessage(
             msg_id,

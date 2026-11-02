@@ -148,7 +148,9 @@ struct AnthropicProvider(Movable):
             msgs_json += msg_parts[i]
 
         var temp_str = String(
-            py=Python.evaluate("lambda f: str(f)")(PythonObject(request.temperature))
+            py=Python.import_module("builtins").str(
+                PythonObject(request.temperature)
+            )
         )
 
         # Structured output: Anthropic has no native ``response_format``; a

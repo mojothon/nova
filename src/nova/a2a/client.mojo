@@ -102,8 +102,7 @@ def _split_lines(s: String) raises -> List[String]:
 
 def _trim_ws(s: String) raises -> String:
     """Strip leading/trailing ASCII whitespace from *s*."""
-    var py_trim = Python.evaluate("lambda x: x.strip(' \\r\\t')")
-    return String(py_trim(PythonObject(s)))
+    return String(PythonObject(s).strip(PythonObject(" \r\t")))
 
 
 # ══════════════════════════════════════════════════════════════════════════════

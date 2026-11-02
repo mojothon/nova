@@ -1171,20 +1171,18 @@ def _serve_tls(
 
 def _openapi_docs_store_get(key: String) raises -> String:
     """Read a snapshot from the process-global ``nova_openapi_docs`` slot."""
-    var getter = Python.evaluate(
-        "lambda key: __import__('sys').modules"
-        ".setdefault('nova_openapi_docs', {}).get(key, '')"
+    var store = Python.import_module("sys").modules.setdefault(
+        PythonObject("nova_openapi_docs"), Python.dict()
     )
-    return String(getter(PythonObject(key)))
+    return String(store.get(PythonObject(key), PythonObject("")))
 
 
 def _openapi_docs_store_set(key: String, value: String) raises:
     """Write a snapshot into the process-global ``nova_openapi_docs`` slot."""
-    var setter = Python.evaluate(
-        "lambda key, value: __import__('sys').modules"
-        ".setdefault('nova_openapi_docs', {}).__setitem__(key, value)"
+    var store = Python.import_module("sys").modules.setdefault(
+        PythonObject("nova_openapi_docs"), Python.dict()
     )
-    _ = setter(PythonObject(key), PythonObject(value))
+    _ = store.__setitem__(PythonObject(key), value=PythonObject(value))
 
 
 def _serve_openapi_spec(req: NovaRequest) raises -> Response:

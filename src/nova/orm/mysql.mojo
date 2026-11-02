@@ -263,12 +263,12 @@ def _parse_mysql_url(after_scheme: String) raises -> PythonObject:
         port_str = String("3306")
 
     var params = Python.dict()
-    var store = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
-    _ = store(params, "host", hostname)
-    _ = store(params, "port", Int(py=Python.int(PythonObject(port_str))))
-    _ = store(params, "user", username)
-    _ = store(params, "password", password)
-    _ = store(params, "database", dbname)
+    var port = Int(py=Python.int(PythonObject(port_str)))
+    _ = params.__setitem__(PythonObject("host"), value=PythonObject(hostname))
+    _ = params.__setitem__(PythonObject("port"), value=PythonObject(port))
+    _ = params.__setitem__(PythonObject("user"), value=PythonObject(username))
+    _ = params.__setitem__(PythonObject("password"), value=PythonObject(password))
+    _ = params.__setitem__(PythonObject("database"), value=PythonObject(dbname))
     return params
 
 

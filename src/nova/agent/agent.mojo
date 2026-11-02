@@ -192,7 +192,11 @@ struct Agent(Movable):
         self.backup_llm_url = backup_llm_url
         self.backup_api_key = backup_api_key
         self.llm_vendor = llm_vendor
-        self.approval = Python.evaluate("lambda name, args, cid: 'approve'")
+        # ''approve''.format(...) is always 'approve': a constant callable
+        # that swallows its three arguments without compiling source.
+        self.approval = Python.import_module("functools").partial(
+            Python.import_module("builtins").str.format, PythonObject("approve")
+        )
         self.approval_gate = ApprovalGate(agent_state_global(), False)
         self.clients = List[McpClient]()
         self.peers = List[PeerAgent]()

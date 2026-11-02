@@ -134,15 +134,18 @@ def mcp_init_server(var server: McpServer) raises:
     # uri/name → handler-name lookup so resources/read and prompts/get
     # can resolve the handler from the request payload.
     var lookup = Python.dict()
-    var set_kv = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")
     for i in range(len(server.resources)):
         var res = server.resources[i].copy()
         var rname = res.handler_name if res.handler_name != "" else res.uri
-        set_kv(lookup, PythonObject(res.uri), PythonObject(rname))
+        _ = lookup.__setitem__(
+            PythonObject(res.uri), value=PythonObject(rname)
+        )
     for i in range(len(server.prompts)):
         var pr = server.prompts[i].copy()
         var pname = pr.handler_name if pr.handler_name != "" else pr.name
-        set_kv(lookup, PythonObject(pr.name), PythonObject(pname))
+        _ = lookup.__setitem__(
+            PythonObject(pr.name), value=PythonObject(pname)
+        )
     mcp_set_lookup(lookup)
 
     mcp_set_timeout_ms(server.tool_timeout_ms)

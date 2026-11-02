@@ -459,20 +459,39 @@ def _tool_acc_merge(acc: PythonObject, delta_json: String) raises:
     fragment keep the accumulated value and ``arguments`` fragments are
     concatenated in order (OpenAI splits them across frames).
     """
-    var discard = Python.evaluate(
-        "lambda a, dj: ["
-        "  ("
-        "    a.setdefault(int(f.get('index', 0)), "
-        "       {'id': '', 'type': '', 'name': '', 'arguments': ''}),"
-        "    f.get('id') and a[int(f.get('index', 0))].__setitem__('id', f['id']),"
-        "    f.get('type') and a[int(f.get('index', 0))].__setitem__('type', f['type']),"
-        "    (fn := f.get('function', {})) and fn.get('name') and "
-        "      a[int(f.get('index', 0))].__setitem__('name', fn['name']),"
-        "    fn.get('arguments') and a[int(f.get('index', 0))].__setitem__("
-        "      'arguments', a[int(f.get('index', 0))]['arguments'] + fn['arguments']),"
-        "  ) for f in __import__('json').loads(dj)]"
-    )(acc, PythonObject(delta_json))
-    _ = discard  # suppress unused-result warning
+    # The comprehension's value was discarded — the whole point was the
+    # mutation of *acc* — so this is a plain loop over the parsed frames.
+    var b = Python.import_module("builtins")
+    var frames = Python.import_module("json").loads(PythonObject(delta_json))
+    for i in range(len(frames)):
+        var f = frames[i]
+        var idx = Python.int(f.get(PythonObject("index"), PythonObject(0)))
+        if Int(py=Python.int(acc.__contains__(idx))) == 0:
+            var blank = Python.dict()
+            _ = blank.__setitem__(PythonObject("id"), value=PythonObject(""))
+            _ = blank.__setitem__(PythonObject("type"), value=PythonObject(""))
+            _ = blank.__setitem__(PythonObject("name"), value=PythonObject(""))
+            _ = blank.__setitem__(
+                PythonObject("arguments"), value=PythonObject("")
+            )
+            _ = acc.__setitem__(idx, value=blank)
+        var e = acc.__getitem__(idx)
+        # ``f.get(k) and <set>``: only overwrite when the fragment
+        # actually carries a truthy value.
+        var fid = f.get(PythonObject("id"))
+        if Int(py=Python.int(b.bool(fid))) == 1:
+            _ = e.__setitem__(PythonObject("id"), value=fid)
+        var ftype = f.get(PythonObject("type"))
+        if Int(py=Python.int(b.bool(ftype))) == 1:
+            _ = e.__setitem__(PythonObject("type"), value=ftype)
+        var func = f.get(PythonObject("function"), Python.dict())
+        var fname = func.get(PythonObject("name"))
+        if Int(py=Python.int(b.bool(fname))) == 1:
+            _ = e.__setitem__(PythonObject("name"), value=fname)
+        var fargs = func.get(PythonObject("arguments"))
+        if Int(py=Python.int(b.bool(fargs))) == 1:
+            var prev = e.__getitem__(PythonObject("arguments"))
+            _ = e.__setitem__(PythonObject("arguments"), value=prev + fargs)
 
 
 def _tool_acc_serialize(acc: PythonObject) raises -> String:
@@ -482,14 +501,37 @@ def _tool_acc_serialize(acc: PythonObject) raises -> String:
     ``[{id, type, function: {name, arguments}}]`` ordered by fragment
     index, or ``""`` when nothing was accumulated.
     """
+    if Int(py=Python.int(acc.__len__())) == 0:
+        return String("")
+    var b = Python.import_module("builtins")
+    var keys = b.sorted(acc)
+    var out = Python.list()
+    for i in range(len(keys)):
+        var e = acc.__getitem__(keys[i])
+        var function = Python.dict()
+        _ = function.__setitem__(
+            PythonObject("name"), value=e.__getitem__(PythonObject("name"))
+        )
+        _ = function.__setitem__(
+            PythonObject("arguments"),
+            value=e.__getitem__(PythonObject("arguments")),
+        )
+        var entry = Python.dict()
+        _ = entry.__setitem__(
+            PythonObject("id"), value=e.__getitem__(PythonObject("id"))
+        )
+        _ = entry.__setitem__(
+            PythonObject("type"), value=e.__getitem__(PythonObject("type"))
+        )
+        _ = entry.__setitem__(PythonObject("function"), value=function)
+        _ = out.append(entry)
+    var seps = Python.list()
+    _ = seps.append(PythonObject(","))
+    _ = seps.append(PythonObject(":"))
     return String(
-        Python.evaluate(
-            "lambda a: __import__('json').dumps("
-            "[{'id': e['id'], 'type': e['type'], "
-            "  'function': {'name': e['name'], 'arguments': e['arguments']}}"
-            " for e in (a[k] for k in sorted(a))], "
-            "ensure_ascii=False, separators=(',', ':')) if a else ''"
-        )(acc)
+        Python.import_module("json").dumps(
+            out, ensure_ascii=PythonObject(False), separators=b.tuple(seps)
+        )
     )
 
 

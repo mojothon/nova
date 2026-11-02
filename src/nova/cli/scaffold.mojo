@@ -188,7 +188,7 @@ def _generate_model_code(
         lines.append('        _ = v.append("' + String(fields[i][0]) + '")')
     lines.append('        return v')
 
-    return String(Python.evaluate('"\\n".join')(lines))
+    return String(PythonObject("\n").join(lines))
 
 
 # ── Helpers ────────────────────────────────────────────────────────────
@@ -223,10 +223,11 @@ def _py_write(path: String, content: String) raises:
 
 def _tmpl_replace(template: StringLiteral, name: String) raises -> String:
     """Replace ``%NAME%`` placeholder using Python string replace."""
-    var result = Python.evaluate(
-        "lambda t, n: t.replace('%NAME%', n)"
-    )(template, name)
-    return String(result)
+    return String(
+        PythonObject(String(template)).replace(
+            PythonObject("%NAME%"), PythonObject(name)
+        )
+    )
 
 
 # ── Templates ──────────────────────────────────────────────────────────

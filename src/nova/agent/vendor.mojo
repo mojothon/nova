@@ -144,9 +144,9 @@ def _stream_reply(
     var chunks = provider.chat_stream(request)
     var tjs = ""
     for i in range(len(chunks)):
-        if chunks[i].content != "" and not Python.evaluate(
-            "lambda o: int(o is None)"
-        )(on_delta):
+        var b = Python.import_module("builtins")
+        var is_none = b.id(on_delta) == b.id(Python.none())
+        if chunks[i].content != "" and not Bool(is_none):
             var discard = on_delta(PythonObject(chunks[i].content))
             _ = discard  # suppress unused-result warning
         if chunks[i].tool_calls_json != "":

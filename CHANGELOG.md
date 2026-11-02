@@ -153,6 +153,47 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **收官：余下 51 处 → 4 处（24 个文件，全量 141 passed 双跑一致）**
+  先跑了一次全量测试确认前两轮大改无隐性回归（**141 passed / 0 failed / 0 skipped**，
+  与改动前一致），再按大小扫完余下 51 处 —— 此时已全部碎成 1–4 处的小块。
+  | 文件 | 变化 | 文件 | 变化 |
+  |---|---|---|---|
+  | `worker.mojo` | 4→0 | `orm/query.mojo` | 1→0 |
+  | `observability/registry.mojo` | 3→0 | `orm/mysql.mojo` | 1→0 |
+  | `llm/max_engine.mojo` | 3→0 | `observability/trace/export.mojo` | 1→0 |
+  | `agent/state_cell.mojo` | 3→0 | `observability/sampler.mojo` | 2→0 |
+  | `orm/async_engine.mojo` | 2→0 | `graphql/http.mojo` | 1→0 |
+  | `agent/http_state.mojo` | 2→0 | `a2a/client.mojo` | 1→0 |
+  | `agent/metrics.mojo` | 2→0 | `agent/agent.mojo` | 1→0 |
+  | `agent/engine_tools.mojo` | 2→0 | `agent/vendor.mojo` | 1→0 |
+  | `agent/parallel.mojo` | 2→0 | `cache/types.mojo` | 1→0 |
+  | `llm/extra.mojo` | 2→0 | `cli/runner.mojo` | 1→0 |
+  | `llm/provider/sse.mojo` | 2→0 | `cli/scaffold.mojo` | 2→0 |
+  | `app.mojo` | 2→0 | `mcp/registration.mojo` | 1→0 |
+  | `tasks/broker.mojo` | 1→0 | `security/hash.mojo` | 1→0 |
+  | `llm/provider/openai.mojo` | 1→0 | `llm/provider/anthropic.mojo` | 1→0 |
+  ⭐ **本轮最有价值的一条：闭包工厂的通用解法 —— 编译一次「两参函数」，再用
+  `functools.partial` 绑第一个参数**。`agent/http.mojo` 的 `on_delta` 是
+  `lambda f: (lambda d: ...)`，**每请求编译一次**（~19 µs 纯解析）。改为进程级缓存一个
+  `(frames, d) -> ...` 的两参 helper（挂在 `sys` 上，照 i18n 的先例），然后
+  `partial(helper, frames)` —— 语义完全等价（`partial(h, f)(d)` == `h(f, d)`），
+  请求路径上零编译。**这是 multi.mojo 那 2 处闭包工厂也能用的解法**（它们没做是因为
+  冷路径 + 需要额外造缓存点，收益不抵复杂度）。
+  ⭐ **两个"每帧"热块**：`llm/provider/sse.mojo` 的 `_tool_acc_merge` / `_tool_acc_serialize`
+  是每个 SSE 帧都跑的。前者的列表推导式**返回值被丢弃**（纯副作用改 `acc`），
+  所以直接改写成 Mojo 循环；注意 `f.get(k) and <set>` 的语义是**只在真值时覆盖**，
+  用 `builtins.bool()` 判定。后者按 `sorted(acc)` 重建列表再 `json.dumps`。
+  ⭐ `builtins.round(x, 3)` 可以替代 `round((a-b)/1e6, 3)`（直接调用，不编译源码），
+  这让 `trace/export.mojo` 那个复杂的 `fmt` lambda 也能拆掉 —— 注意
+  **`dict(mapping, **kwargs)` 的键序是 mapping 在前、kwargs 在后**，新写法必须复现这个顺序。
+  ⚠️ 两个 Mojo 语法坑：① **`fn` 是已移除的关键字，不能当变量名**（原本想叫 `fn` 表示
+  function 字段，编译报 "'fn' has been removed"）；② `printf` 里含 `%NAME%` 会被当格式符。
+  实测（两个热路径）：`v is None` 8,224 → 378 ns（22×）；`monotonic_ms` 8,168 → 814 ns（10×）。
+  正确性：`tool_calls` 的 arguments 正确拼接成 `{"a":1}`、ndjson 键序与 durationMs 一致、
+  helper 两次取到同一对象、wall_clock 与 Python 口径一致。
+  **剩 4 处**：`multi.mojo` 2 处闭包工厂（冷路径，已论证）+ `i18n/middleware.mojo` 与
+  `agent/http.mojo` 各 1 处已缓存到 `sys` 的（编译一次，不在任何热路径）。
+
 - **修复：`CacheConfig.etag_algorithm` 配置被完全忽略（文档化了却不生效）**
   上一轮全局死字段扫描发现：该字段有 docstring 文档化 `"sha256"`/`"md5"`/`"body_hash"`
   三个取值，但 `_gen_etag` 硬编码 SHA-256，**字段从头到尾没人读**。

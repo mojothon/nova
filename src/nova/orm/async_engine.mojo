@@ -93,9 +93,7 @@ def _py_helpers() raises -> PythonObject:
     ``_new_sync()`` return a fresh per-engine state dict each time.
     """
     var ns = Python.dict()
-    _ = Python.evaluate(
-        "lambda c, n: exec(c, n)"
-    )(
+    _ = Python.import_module("builtins").exec(
         PythonObject(
             """
 import asyncio
@@ -538,7 +536,7 @@ def _close_sync(st, timeout):
 
 def _py_call(ns: PythonObject, name: String) raises -> PythonObject:
     """Look up a helper by name from the injected namespace."""
-    return Python.evaluate("lambda n, k: n[k]")(ns, PythonObject(name))
+    return ns.__getitem__(PythonObject(name))
 
 
 def _unwrap_params(params: Optional[PythonObject]) raises -> PythonObject:

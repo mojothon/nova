@@ -222,6 +222,25 @@ def agent_handler(req: NovaRequest) raises -> Response:
         return nova_json('{"error":"' + em + '"}', 502)
 
 
+def _sse_frame_helper() raises -> PythonObject:
+    """Return ``(frames, delta) -> frames.append(<one SSE frame>)`.
+
+    Compiled once per process and cached on ``sys``; :func:`functools.partial`
+    then turns it into the per-request ``on_delta`` closure without
+    compiling any source on the request path.
+    """
+    var sys_mod = Python.import_module("sys")
+    try:
+        return sys_mod._nova_sse_frame_helper
+    except:
+        pass
+    var helper = Python.evaluate(
+        "lambda f, d: f.append('data: ' + d.replace('\\n', '\\ndata: ') + '\\n\\n')"
+    )
+    sys_mod._nova_sse_frame_helper = helper
+    return helper
+
+
 def agent_stream_handler(req: NovaRequest) raises -> Response:
     """Answer ``POST /agent/stream`` — stream a run as Server-Sent Events.
 
@@ -280,14 +299,15 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     # then surfaced as an ``approval.paused`` SSE event instead of a
     # ``202``.
     var frames = Python.list()
-    # The one place here that still compiles a snippet: on_delta has to be a
-    # **Python callable** (that is what run_stream takes), and no builtin
-    # builds this closure — it formats one SSE frame per delta. It runs once
-    # per request, not once per frame: the frame itself is then a plain
-    # Python call into the closure.
-    var on_delta = Python.evaluate(
-        "lambda f: (lambda d: f.append('data: ' + d.replace('\\n', '\\ndata: ') + '\\n\\n'))"
-    )(frames)
+    # on_delta has to be a **Python callable** (that is what run_stream
+    # takes) capturing *frames*.  Compiling that closure per request costs
+    # ~19 µs of pure parsing, so: compile a two-argument helper **once per
+    # process** (cached on ``sys``) and bind *frames* with
+    # ``functools.partial`` — ``partial(helper, frames)(d)`` is exactly
+    # ``helper(frames, d)``, and no source is compiled on the request path.
+    var on_delta = Python.import_module("functools").partial(
+        _sse_frame_helper(), frames
+    )
     var sub = Python.dict()
     _ = sub.__setitem__("queue", value=frames)
     _ = sub.__setitem__("closed", value=PythonObject(False))

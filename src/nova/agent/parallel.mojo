@@ -73,8 +73,8 @@ def _parallel_call_tools(requests: PythonObject, proto: String) raises -> Python
         "        ex.shutdown(wait=True)\n"
     )
     var ns = Python.dict()
-    _ = Python.evaluate("lambda ns, c: exec(c, ns)")(ns, PythonObject(code))
-    return Python.evaluate("lambda ns: ns['_go']")(ns)(requests, PythonObject(proto))
+    _ = Python.import_module("builtins").exec(PythonObject(code), ns)
+    return ns.__getitem__(PythonObject("_go"))(requests, PythonObject(proto))
 
 
 def _str_to_bytes(s: String) raises -> List[UInt8]:

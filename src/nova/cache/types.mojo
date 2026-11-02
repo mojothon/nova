@@ -438,7 +438,8 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             # Redis 后端:条目住在别的进程里,取出来必然要说 Python ——
             # 这条路径不参与 python_free 的承诺(见 ``install``)。
             var cached = _redis_cache(config).get(cache_key)
-            var is_miss = Python.evaluate("lambda v: v is None")(cached)
+            var b = Python.import_module("builtins")
+            var is_miss = b.id(cached) == b.id(Python.none())
             if Int(py=Python.int(is_miss)) == 0:
                 var body = List[UInt8]()
                 var py_cached_body = cached["body"]

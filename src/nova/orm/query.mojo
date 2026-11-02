@@ -648,11 +648,10 @@ struct Query[
         var table = self._quote_table()
         var params = Python.list()
 
-        # Build SET clause via Python for reliable dict iteration
-        var _py_list = Python.evaluate("lambda d: (list(d.keys()), list(d.values()))")
-        var kv = _py_list(data)
-        var py_keys = kv[0]
-        var py_values = kv[1]
+        # Build SET clause from the dict's keys and values (both in dict order)
+        var b = Python.import_module("builtins")
+        var py_keys = b.list(data.keys())
+        var py_values = b.list(data.values())
         var set_parts = Python.list()
         for i in range(len(py_keys)):
             var key = py_keys[i]

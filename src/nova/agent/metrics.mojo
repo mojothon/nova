@@ -38,8 +38,8 @@ def _wall_clock_ms() raises -> Int:
     Used for audit timestamps; the audit trail timestamps every tool call
     even when the agent is later rebuilt per-request.
     """
-    var v = Python.evaluate("int(__import__('time').time() * 1000)")
-    return Int(py=v)
+    var t = Float64(py=Python.float(Python.import_module("time").time()))
+    return Int(t * 1000.0)
 
 
 def _register_agent_metrics() raises:
@@ -78,5 +78,5 @@ def _monotonic_ms() raises -> Int:
     Unlike the wall clock, ``time.monotonic`` is immune to NTP/clock
     adjustments, so durations stay meaningful across a long agent run.
     """
-    var v = Python.evaluate("int(__import__('time').monotonic() * 1000)")
-    return Int(py=v)
+    var t = Float64(py=Python.float(Python.import_module("time").monotonic()))
+    return Int(t * 1000.0)

@@ -119,9 +119,7 @@ def _approval_get(approval_id: String) raises -> ApprovalEntry:
 
 
 def _row_get(row: PythonObject, key: String) raises -> String:
-    return String(
-        Python.evaluate("lambda e, k: e.get(k, '')")(row, PythonObject(key))
-    )
+    return String(row.get(PythonObject(key), PythonObject("")))
 
 
 def _approval_put(approval_id: String, entry: ApprovalEntry) raises:
@@ -151,12 +149,10 @@ def _approval_id_for_message(message: String) raises -> String:
     var conn = _persist_conn()
     if not _is_none(conn):
         var pending = persist_load_pending(conn)
-        return String(
-            Python.evaluate(
-                "lambda rs, m: next("
-                "(r['approval_id'] for r in rs if r['message'] == m), '')"
-            )(pending, PythonObject(message))
-        )
+        for i in range(len(pending)):
+            if String(pending[i]["message"]) == message:
+                return String(pending[i]["approval_id"])
+        return String("")
     return String("")
 
 

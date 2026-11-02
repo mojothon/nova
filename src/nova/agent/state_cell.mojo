@@ -350,18 +350,14 @@ def agent_state_global() raises -> Pointer[AgentStateCell, MutUntrackedOrigin]:
     """
     var slot = String(_ADDR_SLOT)
     var sys = Python.import_module("sys")
-    var have = Python.evaluate("lambda s, n: int(hasattr(s, n))")(
-        sys, PythonObject(slot)
-    )
-    if Int(py=have) == 0:
+    var b = Python.import_module("builtins")
+    var slot_obj = PythonObject(slot)
+    var have = Int(py=Python.int(b.hasattr(sys, slot_obj)))
+    if have == 0:
         var cell = agent_state_alloc()
-        _ = Python.evaluate("lambda s, n, v: setattr(s, n, v)")(
-            sys, PythonObject(slot), Python.int(Int(cell))
-        )
+        _ = b.setattr(sys, slot_obj, Python.int(Int(cell)))
         return cell
-    var address = Python.evaluate("lambda s, n: getattr(s, n)")(
-        sys, PythonObject(slot)
-    )
+    var address = b.getattr(sys, slot_obj)
     return Pointer[AgentStateCell, MutUntrackedOrigin](
         unsafe_from_address=Int(py=address)
     )

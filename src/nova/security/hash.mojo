@@ -156,7 +156,13 @@ def _legacy_bcrypt() raises -> PythonObject:
     requirement nobody asked for.
     """
     var s = Python.import_module("sys")
-    if Python.evaluate("lambda s: hasattr(s, '_nova_bcrypt')")(s):
+    if Int(
+        py=Python.int(
+            Python.import_module("builtins").hasattr(
+                s, PythonObject("_nova_bcrypt")
+            )
+        )
+    ) == 1:
         return s._nova_bcrypt
     var bcrypt = require_python_module(
         "bcrypt",

@@ -42,8 +42,10 @@ def _exit_code_or_minus_one(poll_result: PythonObject) raises -> Int:
     exit status.  ``0`` is *not* treated as "running" — a worker that
     already exited successfully during startup is a failure here.
     """
-    var to_int = Python.evaluate("lambda p: -1 if p is None else int(p)")
-    return Int(py=to_int(poll_result))
+    var b = Python.import_module("builtins")
+    if b.id(poll_result) == b.id(Python.none()):
+        return -1
+    return Int(py=Python.int(poll_result))
 
 
 def _system(cmd: String) -> Int:

@@ -140,10 +140,11 @@ def sampler_decide(
 
 
 def _env_get(name: String, default: String) raises -> String:
-    var v = Python.evaluate(
-        "lambda n, d: __import__('os').environ.get(n, d)"
-    )(PythonObject(name), PythonObject(default))
-    return String(v)
+    return String(
+        Python.import_module("os").environ.get(
+            PythonObject(name), PythonObject(default)
+        )
+    )
 
 
 def sampler_from_env() raises -> TraceSampler:
@@ -159,6 +160,5 @@ def sampler_from_env() raises -> TraceSampler:
     var ratio = 1.0
     var raw = _env_get("NOVA_TRACE_SAMPLER_ARG", "")
     if raw != "":
-        var parsed = Python.evaluate("lambda s: float(s)")(PythonObject(raw))
-        ratio = Float64(py=Python.float(parsed))
+        ratio = Float64(py=Python.float(PythonObject(raw)))
     return TraceSampler(kind, ratio)

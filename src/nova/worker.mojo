@@ -63,8 +63,7 @@ def _read_arg_list() raises -> List[String]:
 
 def _inherit_env() raises -> PythonObject:
     """Return a copy of current process environment as Python dict."""
-    var copy_env = Python.evaluate("lambda e: dict(e)")
-    return copy_env(_os().environ)
+    return Python.import_module("builtins").dict(_os().environ)
 
 
 # ── CLI helpers ──────────────────────────────────────────────
@@ -130,8 +129,11 @@ def _binary_path() raises -> String:
 
 def cpu_count() raises -> Int:
     """Return the number of logical CPU cores."""
+    var b = Python.import_module("builtins")
     var count = _os().cpu_count()
-    var is_none = Python.evaluate("lambda o: o is None")(count)
+    # ``o is None`` has no source-free form, so compare identities: the
+    # result is a Python bool, which Python.int turns into 1 / 0.
+    var is_none = b.id(count) == b.id(Python.none())
     if Int(py=Python.int(is_none)) == 1:
         try:
             var psutil = _psutil()
@@ -209,8 +211,7 @@ def master_monitor(workers: PythonObject) raises:
     """
     var subprocess = _subprocess()
     var env = _inherit_env()
-    var get_len = Python.evaluate("lambda w: len(w)")
-    var num_workers = Int(py=Python.int(get_len(workers)))
+    var num_workers = Int(py=Python.int(workers.__len__()))
 
     print("[Master] Monitoring", num_workers, "workers... (Ctrl+C to stop)")
 
@@ -263,8 +264,7 @@ def master_monitor(workers: PythonObject) raises:
 
 def _shutdown_workers(workers: PythonObject) raises:
     """Send SIGTERM to all workers and wait up to 10 seconds."""
-    var get_len = Python.evaluate("lambda w: len(w)")
-    var count = Int(py=Python.int(get_len(workers)))
+    var count = Int(py=Python.int(workers.__len__()))
 
     for i in range(count):
         try:

@@ -461,7 +461,9 @@ struct CostLedger(Movable):
             var e = self._entries[i].copy()
             total += e.cost
             var cost_str = String(
-                Python.evaluate("lambda f: format(f, '.6f')")(PythonObject(e.cost))
+                Python.import_module("builtins").format(
+                    PythonObject(e.cost), PythonObject(".6f")
+                )
             )
             parts.append(
                 e.model
@@ -478,7 +480,9 @@ struct CostLedger(Movable):
                 line += "; "
             line += parts[i]
         var total_str = String(
-            Python.evaluate("lambda f: format(f, '.6f')")(PythonObject(total))
+            Python.import_module("builtins").format(
+                PythonObject(total), PythonObject(".6f")
+            )
         )
         line += "; total $" + total_str + " (" + String(len(self._entries)) + " calls)"
         return line^

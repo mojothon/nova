@@ -136,9 +136,7 @@ def _subscription_runtime() raises -> PythonObject:
     src += "            pass\n"
     src += "    return producer\n"
     var env = Python.dict()
-    _ = Python.evaluate("lambda code, g: exec(code, g)")(
-        PythonObject(src), env
-    )
+    _ = Python.import_module("builtins").exec(PythonObject(src), env)
     var runtime = Python.dict()
     _ = runtime.__setitem__("run", value=env["_run"])
     sys_mod._nova_graphql_sub = runtime
