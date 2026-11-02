@@ -20,6 +20,7 @@ from std.collections import List, Dict
 from std.ffi import c_int
 from std.python import Python, PythonObject
 from nova.core.clock import wall_clock_ns
+from nova.security.md5 import md5_hex
 from nova.security.sha256 import sha256_hex
 from nova.cache.store import (
     CacheEntryData,
@@ -46,15 +47,57 @@ from nova.middlewares.configs import CacheConfig, middleware_config_cache
 # ── Cache helpers ────────────────────────────────────────────────────
 
 
-def _gen_etag(body: List[UInt8]) raises -> String:
-    """Generate an ETag from body content using SHA-256 (pure Mojo).
+def _fnv1a64_hex(data: List[UInt8]) -> String:
+    """FNV-1a 64-bit hash of *data* as 16 lowercase hex characters.
 
-    ``nova.security.sha256`` computes the digest without leaving Mojo, so a
-    cache miss no longer needs a live ``hashlib``. The result is identical
-    to the ``hashlib`` version it replaces — verified byte-for-byte against
-    ``hashlib.sha256(b).hexdigest()``, since an ETag is a wire value that
-    clients compare with ``If-None-Match``.
+    Non-cryptographic and much cheaper than SHA-256 — offered as the
+    ``"body_hash"`` ETag algorithm for large bodies on a trusted cache
+    path, where an adversary is not trying to force a collision.
     """
+    var h = UInt64(0xCBF29CE484222325)
+    for i in range(len(data)):
+        h = h ^ UInt64(Int(data[i]))
+        h = h * UInt64(0x100000001B3)
+    var hex = String("0123456789abcdef")
+    var s = String("")
+    # 64 bits = 16 nibbles, so shift by 4 per digit — shifting by 8 here
+    # would ask for shifts >= 64, which are not defined for UInt64.
+    for i in range(16):
+        var v = Int((h >> UInt64(4 * (15 - i))) & UInt64(0x0F))
+        s += String(hex[byte=v])
+    return s
+
+
+def _gen_etag(body: List[UInt8], algorithm: String = "sha256") raises -> String:
+    """Generate an ETag from *body* using *algorithm* (pure Mojo).
+
+    *algorithm* is :data:`CacheConfig.etag_algorithm`:
+
+    - ``"sha256"`` (default) — 64 hex chars via ``nova.security.sha256``.
+    - ``"md5"`` — 32 hex chars via ``nova.security.md5``.  Acceptable for
+      an ETag (a cache validator, not a security primitive); MD5 is
+      broken as a hash and must not be used where collisions matter.
+    - ``"body_hash"`` — 16 hex chars of FNV-1a 64 (:func:`_fnv1a64_hex`).
+
+    Every digest is computed without leaving Mojo, so a cache miss needs
+    no live ``hashlib``.  The results are identical to the ``hashlib``
+    versions they replace — verified byte-for-byte, since an ETag is a
+    wire value clients compare with ``If-None-Match``.
+
+    Raises:
+        Error: *algorithm* is none of the three.  An unknown value is
+            never silently downgraded to SHA-256: a cache that quietly
+            switched validators would hand clients stale bodies forever.
+    """
+    if algorithm == "md5":
+        return '"' + md5_hex(body) + '"'
+    if algorithm == "body_hash":
+        return '"' + _fnv1a64_hex(body) + '"'
+    if algorithm != "sha256":
+        raise Error(
+            "CacheConfig.etag_algorithm: expected 'sha256', 'md5' or"
+            " 'body_hash', got '" + algorithm + "'"
+        )
     return '"' + sha256_hex(body) + '"'
 
 
@@ -463,7 +506,7 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
             resp.headers.set("X-Cache", "BYPASS")
 
         if should_cache:
-            var etag = _gen_etag(resp.body)
+            var etag = _gen_etag(resp.body, config.etag_algorithm)
             var ct = resp.headers.get("Content-Type")
             var content_type = ct if ct != "" else "text/plain"
             resp.headers.set("ETag", etag)

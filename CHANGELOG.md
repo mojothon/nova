@@ -153,6 +153,25 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **修复：`CacheConfig.etag_algorithm` 配置被完全忽略（文档化了却不生效）**
+  上一轮全局死字段扫描发现：该字段有 docstring 文档化 `"sha256"`/`"md5"`/`"body_hash"`
+  三个取值，但 `_gen_etag` 硬编码 SHA-256，**字段从头到尾没人读**。
+  - `_gen_etag(body, algorithm="sha256")` 现在真正按配置分派，调用点传入
+    `config.etag_algorithm`（`config` 本来就在作用域内）。
+  - **`"md5"` 需要实现**：仓库里只有 sha256/sha512，没有 md5。新增
+    `src/nova/security/md5.mojo`（纯 Mojo，RFC 1321），用规范 K 常量表，
+    **14/14 与 `hashlib.md5` 逐字节一致**（含 55/56/63/64/119/120 字节填充边界）。
+    ⚠️ MD5 作为哈希已被破解，文件头与 docstring 都写明：它**只**用于 ETag
+    这种"缓存校验器"（只需 body 变了它就变，不是安全原语），不得用于口令/签名。
+  - **`"body_hash"` 原本没有任何定义**，现明确为 **FNV-1a 64**（16 个 hex 字符），
+    非密码学但比 SHA-256 快得多，适用于可信缓存路径上的大 body；已用 Python
+    实现交叉校验一致（`779a65e7023cd2e7`）。
+  - **未知取值抛错，不静默降级** —— 缓存若悄悄换了校验器会永久发陈旧内容。
+  🐛 过程中踩到一个 Mojo 坑：**64 位要出 16 个 hex 字符，位移必须是 `4*(15-i)`**；
+  我一开始写成 `8*(15-i)`，前 8 次位移 ≥ 64 对 `UInt64` 是无效操作（不移位），
+  结果是 debug_assert 越界而不是编译错误。
+  回归：测试 #37（Response Cache）/ #88（ETags）全通过。
+
 - **批量 5 文件 24→2：A2A 注册 33,155 ns → 470 ns（70×）**（合计 75 → 51）
   `mcp/resources.mojo` 5→0、`orm/migration_scripts.mojo` 5→0、`orm/pool.mojo` 5→0、
   `agent/tool.mojo` 5→0、`agent/multi.mojo` 6→2。

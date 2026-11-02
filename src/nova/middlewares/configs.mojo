@@ -480,7 +480,18 @@ struct CacheConfig(Movable, Copyable):
     var cacheable_methods: List[String]
     var cacheable_statuses: List[Int]
     var etag_algorithm: String
-    """``"sha256"`` / ``"md5"`` / ``"body_hash"``."""
+    """Which digest the cache ETag is built from.
+
+    - ``"sha256"`` (default) — 64 hex chars, safest.
+    - ``"md5"`` — 32 hex chars.  Fine as an ETag (a cache validator, not
+      a security primitive) but MD5 is broken as a hash.
+    - ``"body_hash"`` — 16 hex chars of FNV-1a 64; non-cryptographic and
+      much faster, for large bodies on a trusted cache path.
+
+    Any other value raises when the ETag is generated rather than
+    silently falling back — a cache that quietly changed validators
+    would serve stale bodies.
+    """
 
     var exclude_paths: List[String]
     var vary_headers: List[String]
