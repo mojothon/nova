@@ -268,11 +268,12 @@ struct MigrationManager[
             _ = db_col_names.append(ci["name"])
 
         # 1. Find new columns: in model but not in DB
-        # Use Python for membership test (Mojo can't call len on PythonObject easily in conditions)
-        var _in_list = Python.evaluate("lambda lst, v: int(v in lst)")
+        # Membership test goes through __contains__ (no Python source needed).
         for i in range(len(model_fields)):
             var fname = String(model_fields[i])
-            var found = Int(py=_in_list(db_col_names, PythonObject(fname)))
+            var found = Int(
+                py=Python.int(db_col_names.__contains__(PythonObject(fname)))
+            )
             if found == 0:
                 # Skip id column — it's auto-created by DDL
                 if fname != String(id_col):
@@ -287,7 +288,9 @@ struct MigrationManager[
         for i in range(len(db_cols)):
             var ci = db_cols[i]
             var ci_name = String(ci["name"])
-            var found = Int(py=_in_list(model_fields, PythonObject(ci_name)))
+            var found = Int(
+                py=Python.int(model_fields.__contains__(PythonObject(ci_name)))
+            )
             if found == 0:
                 _ = diff_result.extra_columns.append(ci)
 
@@ -372,7 +375,8 @@ struct MigrationManager[
                 _ = to_rollback.append(PythonObject(String(applied[i])))
 
         # Roll back from newest to oldest
-        var _reversed = Python.evaluate("lambda lst: list(reversed(lst))")(to_rollback)
+        var _b = Python.import_module("builtins")
+        var _reversed = _b.list(_b.reversed(to_rollback))
         for i in range(len(_reversed)):
             var ver = String(_reversed[i])
             # Find migration with this version
@@ -447,7 +451,7 @@ struct MigrationManager[
 
         # Build INSERT from first row's keys
         var first_row = data[0]
-        var keys = Python.evaluate("lambda d: list(d.keys())")(first_row)
+        var keys = Python.import_module("builtins").list(first_row.keys())
         var n_keys = len(keys)
 
         # Column list
@@ -460,8 +464,8 @@ struct MigrationManager[
         for _ in range(n_keys):
             _ = placeholders.append("?")
 
-        var cols_joined = Python.evaluate("lambda lst: ','.join(lst)")(col_names)
-        var ph_joined = Python.evaluate("lambda lst: ','.join(lst)")(placeholders)
+        var cols_joined = PythonObject(",").join(col_names)
+        var ph_joined = PythonObject(",").join(placeholders)
 
         var sql = (
             "INSERT INTO " + String(table_name)
@@ -523,7 +527,7 @@ struct MigrationManager[
             if len(has_type) > 0 and String(has_type) != "":
                 col_type = String(has_type)
 
-            var type_upper = String(Python.evaluate("lambda s: str(s).upper()")(has_type.copy()))
+            var type_upper = String(has_type.upper())
             var notnull = "" if type_upper.endswith("NULL") else " NOT NULL"
             sql += ",\n    " + String(fname) + " " + col_type + notnull
 
@@ -558,7 +562,7 @@ struct MigrationManager[
             )
             _ = sql_lines.append(stmt)
 
-        var joined = Python.evaluate("lambda lst: (chr(59)+chr(10)).join(lst)")(sql_lines)
+        var joined = PythonObject(";\n").join(sql_lines)
         return String(joined) + ";"
 
 
@@ -692,13 +696,14 @@ struct MigrationManager[
         self.ensure_table()
         var scripts = load_migration_dir(dir_path)
         var applied = self.get_applied()
-        var _in_list = Python.evaluate("lambda lst, v: int(v in lst)")
         var count = 0
 
         for i in range(len(scripts)):
             var mig = scripts[i]
             var ver = String(mig["version"])
-            var is_applied = Int(py=_in_list(applied, PythonObject(ver)))
+            var is_applied = Int(
+                py=Python.int(applied.__contains__(PythonObject(ver)))
+            )
             if is_applied != 0:
                 continue
             self.engine.driver.begin()
@@ -752,7 +757,8 @@ struct MigrationManager[
             if i > target_idx:
                 _ = to_rollback.append(PythonObject(String(applied[i])))
 
-        var _reversed = Python.evaluate("lambda lst: list(reversed(lst))")(to_rollback)
+        var _b = Python.import_module("builtins")
+        var _reversed = _b.list(_b.reversed(to_rollback))
         var count = 0
         for i in range(len(_reversed)):
             var ver = String(_reversed[i])
@@ -806,9 +812,7 @@ def _column_sql_type(
     """
     if column_types is not None:
         var ct = column_types.value()
-        var has = Int(py=Python.evaluate("lambda d, k: int(k in d)")(
-            ct, PythonObject(col_name)
-        ))
+        var has = Int(py=Python.int(ct.__contains__(PythonObject(col_name))))
         if has != 0:
             return String(ct[PythonObject(col_name)])
     return (
@@ -825,9 +829,7 @@ def _sql_default_for_type(sql_type: String) raises -> String:
     ``0.0``, and everything else (TEXT et al.) to ``''`` — matching
     what sqlite3 would otherwise coerce under the column affinity.
     """
-    var upper = String(Python.evaluate("lambda s: str(s).upper()")(
-        PythonObject(sql_type)
-    ))
+    var upper = String(PythonObject(sql_type).upper())
     if upper.find("INT") != -1 or upper.find("BOOL") != -1:
         return "0"
     if (
@@ -843,18 +845,23 @@ def _sql_default_for_type(sql_type: String) raises -> String:
 
 def _migration_slug(version: String) raises -> String:
     """Derive a safe file slug from an ``auto_<table>`` version."""
-    var stripped = String(
-        Python.evaluate("lambda v: v[5:] if v.startswith('auto_') else v")(
-            PythonObject(version)
-        )
+    var stripped = (
+        String(version[byte=5:]) if version.startswith("auto_") else version
     )
-    return String(
-        Python.evaluate(
-            "lambda s: ''.join(c if c.isalnum() else '_' for c in s.lower())"
-        )(PythonObject(stripped))
-    )
+    var low = PythonObject(stripped).lower()
+    var out = String("")
+    for i in range(len(low)):
+        var c = String(low[i])
+        var o = ord(c[byte=0]) if c.byte_length() > 0 else 0
+        # alnum == [a-z0-9] after lower(); everything else becomes '_'.
+        var keep = (o >= 97 and o <= 122) or (o >= 48 and o <= 57)
+        out += c if keep else "_"
+    return out
 
 
 def _pad_number(n: Int) raises -> String:
     """Zero‑pad a migration number to three digits (``7`` → ``007``)."""
-    return String(Python.evaluate("lambda n: f'{n:03d}'")(PythonObject(n)))
+    var s = String(n)
+    while s.byte_length() < 3:
+        s = "0" + s
+    return s

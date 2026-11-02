@@ -153,6 +153,26 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`orm/migration.mojo` 14→0：slug+pad 50,756 ns → 1,645 ns（31×）**（合计 110 → 96）
+  与 scheduler 那轮同形：**14 处全是机械替换**，但这一轮多了一类新目标 —— **可以彻底搬回 Mojo 的
+  纯字符串逻辑**，而不是换成别的内建调用：
+  - `f'{n:03d}'` → 纯 Mojo 补零（不再碰 Python）；
+  - `v[5:] if v.startswith('auto_') else v` + `''.join(c if c.isalnum() else '_' ...)`
+    → 纯 Mojo 切片 + `builtins.lower()` 后逐字符 `[a-z0-9]` 判定。
+  ⚠️ **Mojo 字符串没有 `len(s)` / `s[i]` / `s[a:b]`**（编译器明确报错，因为 UTF-8 长度有歧义），
+  必须用 `s.byte_length()` / `s[byte=i]` / `String(s[byte=5:])`（切片返回 StringSlice，要包 `String()`）。
+  其余 12 处：`int(v in lst)` / `int(k in d)` → `.__contains__()`（仓库既有惯用法，4 处已在用）；
+  `list(reversed(lst))` → `builtins.list(builtins.reversed(lst))`；`list(d.keys())`；
+  `','.join(lst)` / `(chr(59)+chr(10)).join(lst)` → `PythonObject(",").join(lst)`；
+  `str(s).upper()` → `PythonObject(s).upper()`。
+  🐛 顺带修掉一个潜在 `AttributeError`：L526 原写 `has_type.copy().upper()`，
+  而 `has_type` 是 `dict.get(k, "")` 的结果 —— **Python 的 `str` 没有 `.copy()`**，
+  只要走到"列不在 pragma 里"的分支就会抛。改为 `has_type.upper()`（Python str 有 `upper`）。
+  实测：`seed` 前缀 34,673 → 4,195 ns；`_sql_default_for_type`+`k in d` 24,295 → 453 ns（53×）；
+  `_migration_slug`+`_pad_number` 50,756 → 1,645 ns（31×）。全部输出逐一比对一致
+  （`slug: user_tbl_2 == user_tbl_2`、`pad: 007/012/1234`、`k in d: 1/1 0/0`）。
+  回归：测试 #3 / #40 / #75（ORM 迁移、Migration V2、migration scripts）全通过。
+
 - **`tasks/scheduler.mojo` 12→0：注册一个任务 67,535 ns → 954 ns（70×）**（合计 122 → 110）
   本轮最大的一块，且**全 12 处都是机械替换**（无一需要换 API）。找到的第三处死代码：
   **`_py_get`(L49) 在整个文件里只有定义、零调用**（同名函数存在于 graphql/types.mojo

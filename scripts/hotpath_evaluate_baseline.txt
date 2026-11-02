@@ -155,7 +155,7 @@ src/nova/orm/async_engine.mojo 2
 src/nova/orm/driver.mojo 0
 src/nova/orm/engine.mojo 0
 src/nova/orm/__init__.mojo 0
-src/nova/orm/migration.mojo 14
+src/nova/orm/migration.mojo 0
 src/nova/orm/migration_scripts.mojo 5
 src/nova/orm/model.mojo 0
 src/nova/orm/mysql.mojo 1
