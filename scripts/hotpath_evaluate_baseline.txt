@@ -135,7 +135,7 @@ src/nova/middlewares/problem.mojo 0
 src/nova/middlewares/ratelimit.mojo 0
 src/nova/middlewares/recovery.mojo 0
 src/nova/middlewares/requestid.mojo 0
-src/nova/observability/health.mojo 7
+src/nova/observability/health.mojo 0
 src/nova/observability/__init__.mojo 0
 src/nova/observability/logger.mojo 0
 src/nova/observability/metrics.mojo 0

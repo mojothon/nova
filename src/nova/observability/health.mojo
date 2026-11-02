@@ -48,9 +48,7 @@ def _health_store() raises -> PythonObject:
 
 def _set_dict(entry: PythonObject, key: String, value: PythonObject) raises:
     """``entry[key] = value`` via Python."""
-    _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        entry, PythonObject(key), value
-    )
+    _ = entry.__setitem__(PythonObject(key), value=value)
 
 
 def _checks() raises -> PythonObject:
@@ -72,37 +70,39 @@ def health_register(name: String, check: PythonObject) raises:
             exceptions are treated as unhealthy.
     """
     var checks = _checks()
-    _ = Python.evaluate("lambda d,k,v: d.__setitem__(k, v)")(
-        checks, PythonObject(name), check
-    )
+    _ = checks.__setitem__(PythonObject(name), value=check)
 
 
 def health_register_from_bool(name: String, is_healthy: Bool) raises:
     """Register a static health check from a Mojo ``Bool``."""
-    var flag_str = "True" if is_healthy else "False"
-    var check = Python.evaluate("lambda: " + flag_str)
+    var b = Python.import_module("builtins")
+    var functools = Python.import_module("functools")
+    # partial(bool, flag)() returns the flag: a constant callable that
+    # needs no source compiled (``evaluate("lambda: True")`` would
+    # recompile that string on every registration).
+    var check = functools.partial(b.bool, PythonObject(is_healthy))
     health_register(name, check)
 
 
 def health_clear() raises:
     """Remove all registered checks (mainly for tests)."""
     var sys = Python.import_module("sys")
-    var has_it = Python.evaluate("lambda s: int(hasattr(s, '_nova_health'))")(sys)
-    if Int(py=has_it) == 1:
-        Python.evaluate("lambda s: setattr(s, '_nova_health', {})")(sys)
+    var b = Python.import_module("builtins")
+    var key = PythonObject("_nova_health")
+    if Int(py=Python.int(b.hasattr(sys, key))) == 1:
+        _ = b.setattr(sys, key, Python.dict())
 
 
 def health_check_count() raises -> Int:
     """Number of registered health checks."""
     var checks = _checks()
-    return Int(py=Python.int(Python.evaluate("lambda d: len(d)")(checks)))
+    return Int(py=Python.int(checks.__len__()))
 
 
 def health_has_check(name: String) raises -> Bool:
     """Whether a check with the given name is registered."""
     var checks = _checks()
-    var has = Python.evaluate("lambda d,k: int(k in d)")(checks, PythonObject(name))
-    return Int(py=has) == 1
+    return Int(py=Python.int(checks.__contains__(PythonObject(name)))) == 1
 
 
 # ══════════════════════════════════════════════════════════════════════════════

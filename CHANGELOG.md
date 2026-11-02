@@ -153,6 +153,27 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`observability/health.mojo` 7→0，另附全局死字段扫描的**阴性结果**（合计 82 → 75）
+  7 处全机械：`d.__setitem__(k,v)` ×2、`len(d)` → `__len__`、`int(k in d)` → `__contains__`、
+  `hasattr`/`setattr`。唯一需要想的是 `health_register_from_bool` 的 `lambda: True/False` ——
+  **造一个常量 callable 的零 evaluate 写法**：`functools.partial(builtins.bool, flag)()`
+  返回该 flag（`bool(True)` = True），且 `functools` 在本仓库已有 3 处先例。
+  剩余 3 处 `Python.evaluate` 全在 **docstring 的用法示例里**（L18-19、L245），不是真调用。
+  ⚠️ 顺带发现：这些示例正好在教用户写 `Python.evaluate("lambda: True")` —— 即本次治理的反模式。
+  
+  **全局死字段扫描（阴性结果，值得记录）**：把 sqlite_ffi 那轮的方法推广到全部 47 个仍有
+  `evaluate` 的文件后，**只找到 1 个真死字段**，而且不能删：
+  `CacheConfig.etag_algorithm`（docstring 文档化了 `"sha256"`/`"md5"`/`"body_hash"` 三个取值，
+  但 `generate_etag` 根本不读它）。这是**"文档化了却没实现"的产品问题**，不是死代码 ——
+  删掉会破坏公开 API。
+  ⚠️ **扫描法必须加两道过滤，否则全是噪声**：
+  1. 只取 `struct` 块内、第一个 `def` 之前的 `var x:` —— 否则会把模块级函数里的
+     局部变量（`var v:` / `var attr:` / `var slot:`）当成字段；
+  2. 计数要跨 `src` + `tests` 全仓库 —— `agent.mojo`/`configs.mojo`/`vendor.mojo` 是**配置
+     struct**，字段都在别的文件里读（`model` 全仓库 58 次、`timeout_ms` 36 次）。
+  ⇒ 结论："死字段"是 `_PyHelpers` 那种**文件内私有的 helper struct** 特有的病，不普遍。
+  回归：`test_observability`（含 `test_health_register_from_bool`）全项通过。
+
 - **`orm/sqlite_ffi.mojo` 14→0：每次 connect 省 234 µs（272,024 ns → 38,074 ns，7×）**（合计 96 → 82）
   ⭐ 这一轮砍掉的 14 处里，**9 处是死代码**，只有 5 处是真替换 —— 而且死代码的形态升级了：
   不再是"造了不用的 lambda"，而是 **"重构后残留的 struct 字段"**。
