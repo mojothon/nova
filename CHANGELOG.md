@@ -153,6 +153,25 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`orm/sqlite_ffi.mojo` 14→0：每次 connect 省 234 µs（272,024 ns → 38,074 ns，7×）**（合计 96 → 82）
+  ⭐ 这一轮砍掉的 14 处里，**9 处是死代码**，只有 5 处是真替换 —— 而且死代码的形态升级了：
+  不再是"造了不用的 lambda"，而是 **"重构后残留的 struct 字段"**。
+  `_PyHelpers` 有 14 个字段，逐个 `grep -n "\.<field>\b"` 后只有 4 个有真实使用点：
+  `cursor_cls`(L580)、`to_byte_list`(L194)、`len_fn`(L195)、`set_attr`(L581/584)。
+  其余 10 个 —— `pack_fn` / `cast_fn` / `none_addr` / `is_int` / `is_float` / `is_str` /
+  `is_bytes` / `to_tuple` / `none` / `classify` —— **只有 `__init__` 里的赋值行，零调用**。
+  连带两个整个函数也是死的：
+  - `_make_pack_fn()`：`executemany` 的 docstring 自己写着
+    "The packer this used to call ... are gone with it" —— 重构后的遗留物；
+  - `_classify()`：唯一用了 `h.classify` 的地方，而它自己没人调。
+  ⚠️ **新扫描法**：`grep -c "\.$field\b" <file>` 结果为 **1** = 只有赋值行 = 死字段。
+  活下来的 4 个字段改为直接引用 `builtins`（`b.list` / `b.len` / `b.setattr`），
+  不再编译任何源码 —— connect 时**唯一还在编译**的是 `_make_cursor_class` 的
+  `exec`（它要定义一个 Python 类，没有非源码的等价物），但 `exec` 本身改成了 `builtins.exec`。
+  实测：每次 connect 建 helpers 272,024 → 38,074 ns（省 234 µs）。
+  回归：测试 #63（SQLite FFI Driver）/ #2 / #123 / #80 全通过；
+  `cursor.rowcount=42`、`lastrowid=0`、`to_byte_list` 长度 3 校验一致。
+
 - **`orm/migration.mojo` 14→0：slug+pad 50,756 ns → 1,645 ns（31×）**（合计 110 → 96）
   与 scheduler 那轮同形：**14 处全是机械替换**，但这一轮多了一类新目标 —— **可以彻底搬回 Mojo 的
   纯字符串逻辑**，而不是换成别的内建调用：

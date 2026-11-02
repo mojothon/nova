@@ -103,53 +103,26 @@ struct _SqliteConn(Movable):
 
 
 struct _PyHelpers(Copyable, ImplicitlyCopyable, Movable):
-    """Python callables/objects compiled once per driver instance.
+    """Python callables/objects resolved once per driver instance.
 
-    ``Python.evaluate`` compiles its source string on every call, so
-    anything sitting inside a per-row / per-parameter loop is built
-    here at connect time and then merely *invoked* in the loop.
+    Every field is a *reference to an object that already exists* in
+    ``builtins``, so nothing is compiled — not even at connect time.
+    The only place Python source is still built is
+    :func:`_make_cursor_class`, which defines a class and therefore has
+    no source-free equivalent.
     """
 
-    var cursor_cls: PythonObject   # rowcount/lastrowid carrier class
-    var pack_fn: PythonObject      # executemany parameter packer
-    var cast_fn: PythonObject      # ctypes.cast(addr, py_object).value
-    var none_addr: Int             # id(None) — 取 None 时复用的地址
-    var is_int: PythonObject
-    var is_float: PythonObject
-    var is_str: PythonObject
-    var is_bytes: PythonObject
-    var to_tuple: PythonObject
-    var to_byte_list: PythonObject
-    var none: PythonObject
-    var len_fn: PythonObject    # len(x) — 循环里不再现编译源码
-    var classify: PythonObject  # 一次调用给出绑定种类
-    var set_attr: PythonObject  # setattr(obj, name, value)
+    var cursor_cls: PythonObject    # rowcount/lastrowid carrier class
+    var to_byte_list: PythonObject  # list(b) — bytes -> list of ints
+    var len_fn: PythonObject        # len(x)
+    var set_attr: PythonObject      # setattr(obj, name, value)
 
     def __init__(out self) raises:
+        var b = Python.import_module("builtins")
         self.cursor_cls = _make_cursor_class()
-        self.pack_fn = _make_pack_fn()
-        self.cast_fn = Python.evaluate(
-            "lambda a: __import__('ctypes').cast(a, "
-            "__import__('ctypes').py_object).value"
-        )
-        self.none_addr = Int(
-            py=Python.int(Python.import_module("builtins").id(PythonObject(None)))
-        )
-        self.is_int = Python.evaluate("lambda v: isinstance(v, int)")
-        self.is_float = Python.evaluate("lambda v: isinstance(v, float)")
-        self.is_str = Python.evaluate("lambda v: isinstance(v, str)")
-        self.is_bytes = Python.evaluate("lambda v: isinstance(v, bytes)")
-        self.to_tuple = Python.evaluate("lambda l: tuple(l)")
-        self.to_byte_list = Python.evaluate("lambda b: list(b)")
-        self.none = PythonObject(None)
-        self.len_fn = Python.evaluate("lambda x: len(x)")
-        self.classify = Python.evaluate(
-            "lambda v: 1 if isinstance(v, int) else "
-            "(2 if isinstance(v, float) else "
-            "(3 if isinstance(v, str) else "
-            "(4 if isinstance(v, bytes) else 5)))"
-        )
-        self.set_attr = Python.evaluate("lambda o, n, v: setattr(o, n, v)")
+        self.to_byte_list = b.list
+        self.len_fn = b.len
+        self.set_attr = b.setattr
 
 
 # ── Low-level helpers ────────────────────────────────────────────────────
@@ -214,7 +187,7 @@ def _parse_sqlite_url(url: String) -> String:
 def _make_cursor_class() raises -> PythonObject:
     """Python class mimicking the ``rowcount``/``lastrowid`` cursor API."""
     var ns = Python.dict()
-    var _exec = Python.evaluate("lambda c, n: exec(c, n)")
+    var _exec = Python.import_module("builtins").exec
     var src = """class _NovaFFICursor:
     def __init__(self):
         self.rowcount = -1
@@ -222,71 +195,7 @@ def _make_cursor_class() raises -> PythonObject:
         self.description = None
 """
     _ = _exec(PythonObject(src), ns)
-    return Python.evaluate("lambda d, k: d[k]")(ns, PythonObject("_NovaFFICursor"))
-
-
-def _make_pack_fn() raises -> PythonObject:
-    """Python helper that packs a parameter sequence into flat C buffers.
-
-    Returns ``(kbuf, ibuf, fbuf, tbuf, obuf, nrows, ncols)`` where each
-    buffer is a ``ctypes`` byte buffer Mojo can read through a raw
-    pointer — enabling a zero-Python-call bind loop for ``executemany``.
-
-    ``kinds`` codes: 1=int64, 2=float64, 3=text, 4=blob, 5=null.  Text
-    and blob payloads live in ``tbuf`` addressed by the ``obuf`` table
-    of ``(offset, length)`` int64 pairs, one pair per text/blob cell.
-    """
-    var ns = Python.dict()
-    var _exec = Python.evaluate("lambda c, n: exec(c, n)")
-    var src = """def _nova_pack_seq(seq, ncols):
-    import ctypes
-    from array import array
-    kinds = bytearray()
-    ints = []
-    floats = []
-    tbuf = bytearray()
-    obuf = []
-    for row in seq:
-        for v in row:
-            t = v.__class__
-            if t is int:
-                kinds.append(1); ints.append(v)
-            elif t is float:
-                kinds.append(2); floats.append(v)
-            elif t is str:
-                kinds.append(3)
-                b = v.encode('utf-8')
-                obuf.append(len(tbuf)); obuf.append(len(b))
-                tbuf += b
-            elif v is None:
-                kinds.append(5)
-            else:
-                kinds.append(4)
-                b = bytes(v)
-                obuf.append(len(tbuf)); obuf.append(len(b))
-                tbuf += b
-    ib = array('q', ints).tobytes() if ints else b''
-    fb = array('d', floats).tobytes() if floats else b''
-    ob = array('q', obuf).tobytes() if obuf else b''
-    return (ctypes.create_string_buffer(bytes(kinds), max(len(kinds), 1)),
-            ctypes.create_string_buffer(ib, max(len(ib), 1)),
-            ctypes.create_string_buffer(fb, max(len(fb), 1)),
-            ctypes.create_string_buffer(bytes(tbuf), max(len(tbuf), 1)),
-            ctypes.create_string_buffer(ob, max(len(ob), 1)),
-            len(seq), ncols)
-"""
-    _ = _exec(PythonObject(src), ns)
-    return Python.evaluate("lambda d, k: d[k]")(ns, PythonObject("_nova_pack_seq"))
-
-
-def _classify(h: _PyHelpers, pv: PythonObject) raises -> Int:
-    """Bind kind of *pv*: 1=int, 2=float, 3=text, 4=blob, 5=null.
-
-    One Python call (a helper compiled once per driver) instead of up to
-    four ``Python.evaluate`` round trips — ``evaluate`` recompiles its
-    source string every time, which dominated the cost of point selects.
-    """
-    return Int(py=h.classify(pv))
+    return ns.__getitem__(PythonObject("_NovaFFICursor"))
 
 
 def _bind_params(stmt: UInt64, db: UInt64, params: List[DbValue]) raises:

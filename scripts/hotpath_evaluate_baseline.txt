@@ -175,7 +175,7 @@ src/nova/orm/query.mojo 1
 src/nova/orm/relationships.mojo 0
 src/nova/orm/rowvalue.mojo 0
 src/nova/orm/session.mojo 0
-src/nova/orm/sqlite_ffi.mojo 14
+src/nova/orm/sqlite_ffi.mojo 0
 src/nova/orm/sqlite.mojo 0
 src/nova/py_capi.mojo 0
 src/nova/routing/group.mojo 0
