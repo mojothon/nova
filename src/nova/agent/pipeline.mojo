@@ -110,9 +110,11 @@ struct AgentPipeline(Movable):
         var step = Python.dict()
         _ = step.__setitem__("name", value=PythonObject(name))
         _ = step.__setitem__("mode", value=PythonObject(mode))
-        if not Python.int(Python.evaluate("lambda h: int(h is None)")(handler)) == 1:
+        var b = Python.import_module("builtins")
+        var none = Python.none()
+        if Int(py=Python.int(b.id(handler) != b.id(none))) != 0:
             _ = step.__setitem__("handler", value=handler)
-        if not Python.int(Python.evaluate("lambda h: int(h is None)")(handlers)) == 1:
+        if Int(py=Python.int(b.id(handlers) != b.id(none))) != 0:
             _ = step.__setitem__("handlers", value=handlers)
         _ = step.__setitem__("description", value=PythonObject(description))
         _ = self._steps.append(step)
@@ -152,19 +154,21 @@ struct AgentPipeline(Movable):
 
     def output(mut self, name: String) raises -> String:
         """Return the recorded output of step *name* ("" if unknown)."""
-        var v = Python.evaluate("lambda d, k: d.get(k, '')")(
-            self._outputs, PythonObject(name)
-        )
+        var v = self._outputs.get(PythonObject(name), PythonObject(""))
         return String(v)
 
     def step_count(mut self) raises -> Int:
         """Return the number of registered steps."""
-        var n = Python.evaluate("lambda l: int(len(l))")(self._steps)
-        return Int(py=n)
+        return Int(py=Python.int(self._steps.__len__()))
 
     def names(mut self) raises -> PythonObject:
         """Return a Python list of step names in registration order."""
-        return Python.evaluate("lambda l: [s['name'] for s in l]")(self._steps)
+        var out = Python.list()
+        var n = Int(py=Python.int(self._steps.__len__()))
+        for i in range(n):
+            var step = self._steps.__getitem__(Python.int(i))
+            _ = out.append(step.__getitem__(PythonObject("name")))
+        return out
 
     def to_python(self) raises -> PythonObject:
         """Return the registered step definitions as a Python object.
@@ -194,11 +198,25 @@ def _run_parallel(handlers: PythonObject, input: String) raises -> PythonObject:
     """
     var cf = Python.import_module("concurrent.futures")
     var json_mod = Python.import_module("json")
-    var exec_fn = Python.evaluate(
-        "lambda d, inp, cf, j: (lambda ex: ("
-        "j.dumps(dict(zip(d.keys(), list(ex.map(lambda h: h(inp), d.values())))),"
-        "ensure_ascii=False, separators=(',', ':')),"
-        "ex.shutdown(wait=True))[0])"
-        "(cf.ThreadPoolExecutor(max_workers=len(d)))"
-    )
-    return exec_fn(handlers, PythonObject(input), cf, json_mod)
+    var b = Python.import_module("builtins")
+    var keys = b.list(handlers.keys())
+    var values = b.list(handlers.values())
+    var n = Int(py=Python.int(keys.__len__()))
+    var ex = cf.ThreadPoolExecutor(max_workers=Python.int(handlers.__len__()))
+    var futures = Python.list()
+    for i in range(n):
+        _ = futures.append(
+            ex.submit(values.__getitem__(Python.int(i)), PythonObject(input))
+        )
+    var out = Python.dict()
+    for i in range(n):
+        _ = out.__setitem__(
+            keys.__getitem__(Python.int(i)),
+            value=futures.__getitem__(Python.int(i)).result(),
+        )
+    var seps = Python.list()
+    _ = seps.append(PythonObject(","))
+    _ = seps.append(PythonObject(":"))
+    var text = json_mod.dumps(out, ensure_ascii=False, separators=b.tuple(seps))
+    _ = ex.shutdown(wait=True)
+    return text

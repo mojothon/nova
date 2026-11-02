@@ -153,6 +153,21 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`agent/pipeline.mojo` 6→0：并行步骤 361,087 ns → 223,102 ns**（合计 136 → 130）
+  关键一处是 `_run_parallel` —— 它被 `run()` 调用，**每编排运行一次**（并行步骤）。
+  原来是个三层嵌套 lambda：`ex.map(lambda h: h(inp), d.values())` 外面再套
+  `zip` / `dict` / `json.dumps(..., separators=(',',':'))` / `ex.shutdown`。
+  拆成直接调用：**难点是 `lambda h: h(inp)` 这个内层 lambda** —— 用
+  `ex.submit(handler, input)` 逐个提交即可完全避开（不需要构造 Python 侧的可调用对象），
+  再按序 `future.result()` 收集、`separators` 用 `builtins.tuple([',', ':'])`。
+  ✅ **已校验新旧输出逐字节一致**：`{"a":"Xa","b":"Xb","c":"Xc"}`（含紧凑分隔符）。
+  另 5 处：`_append` 的 `int(h is None)` × 2 改用上一轮验证过的 `builtins.id` 身份比较；
+  `output` / `step_count` / `names` 改为直接 `dict.get` / `.__len__()` / Mojo 循环。
+  实测：并行步骤（3 handler）361,087 → 223,102 ns，省 138 µs
+  （绝对值以线程池创建为主，故倍数只有 1.6×，但省下的是实打实的 138 µs）。
+  回归：`test_agent_pipeline`、`test_agent_pipeline_http`、`test_package_facade`、
+  `test_agent` 全通过。
+
 - **`agent/store.mojo` 收尾 6→0：六个持久化查询转换器**（合计 142 → 136）
   上一轮只清了 3 个「行 → dict」转换器，这轮把剩下的 6 个全部清完，该文件归零。
   手法相同：把 `[{...} for r in rs]` 换成 Mojo 循环 + 已有的 `_*_row_to_dict` helper

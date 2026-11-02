@@ -14,7 +14,7 @@ src/nova/agent/__init__.mojo 0
 src/nova/agent/metrics.mojo 2
 src/nova/agent/multi.mojo 6
 src/nova/agent/parallel.mojo 2
-src/nova/agent/pipeline.mojo 6
+src/nova/agent/pipeline.mojo 0
 src/nova/agent/session.mojo 0
 src/nova/agent/state_cell.mojo 3
 src/nova/agent/store.mojo 0
