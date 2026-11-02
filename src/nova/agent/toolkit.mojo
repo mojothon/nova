@@ -340,6 +340,15 @@ def permission_level(p: ToolPermission) -> Int:
 # Python executor: filesystem/network/shell I/O delegated to stdlib.  A
 # single ``exec`` keeps one code object and one namespace per process.
 def _toolkit_ns() raises -> PythonObject:
+    # The namespace is a constant: every tool receives ``root``/``args`` as
+    # parameters rather than closing over them, so one compiled copy per
+    # process is enough.  Re-``exec``ing the source string on every tool
+    # call used to dominate the per-call cost.
+    var sys = Python.import_module("sys")
+    var b = Python.import_module("builtins")
+    var slot = PythonObject("_nova_toolkit_ns")
+    if Int(py=Python.int(b.hasattr(sys, slot))) != 0:
+        return b.getattr(sys, slot)
     var code = String(
         "import glob as _glob, json, os, re, subprocess, urllib.request\n"
         "\n"
@@ -433,7 +442,8 @@ def _toolkit_ns() raises -> PythonObject:
         "}\n"
     )
     var ns = Python.dict()
-    Python.evaluate("exec")(code, ns)
+    _ = b.exec(code, ns)
+    _ = b.setattr(sys, slot, ns)
     return ns
 
 
@@ -445,11 +455,11 @@ def invoke_builtin(name: String, arguments: String, root: String) raises -> Stri
     """
     var ns = _toolkit_ns()
     var py_tools = ns["TOOLS"]
-    var has = Python.evaluate("lambda d, k: int(k in d)")(py_tools, PythonObject(name))
-    if Int(py=has) == 0:
+    var has = py_tools.__contains__(PythonObject(name))
+    if Int(py=Python.int(has)) == 0:
         raise Error("Unknown built-in tool '" + name + "'")
     var py_json = Python.import_module("json")
     var args = py_json.loads(PythonObject(arguments))
-    var py_fn = Python.evaluate("lambda d, k: d[k]")(py_tools, PythonObject(name))
-    var result = Python.evaluate("lambda f, r, a: f(r, a)")(py_fn, PythonObject(root), args)
+    var py_fn = py_tools.__getitem__(PythonObject(name))
+    var result = py_fn(PythonObject(root), args)
     return String(result)

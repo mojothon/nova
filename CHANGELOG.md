@@ -153,6 +153,23 @@
   顺带补了一个 `Post` 模型 —— 只有一个模型时 `create_all[*Ts]` 退化成 `create_table`，
   comptime 遍历模型列表那段根本走不到。
 
+- **`agent/toolkit.mojo` 4→0 附带发现：每次内置工具调用 717,059 ns → 36,569 ns（19.6×）**（合计 130 → 122，含 `http_approval.mojo` 4→0）
+  本轮 4 个 evaluate 只是引子，真正的问题是 **`_toolkit_ns()` 完全没有缓存**：
+  它每次都重建 ~90 行 Python 源码字符串（90 次 `String` 拼接）再 `exec` 一遍，
+  而 `invoke_builtin` 每次都先调它 —— 即**每个内置工具调用都重新编译整个工具集**
+  （`engine_tools.mojo:142` 的调用点）。加上 3 处 `evaluate`
+  （`k in d` / `d[k]` / `f(r, a)`），每工具调用 **717 µs**。
+  修法：按本项目既有模式加 `sys._nova_toolkit_ns` 槽位缓存（同 `sys._nova_health`
+  / `sys._nova_devtools` / metrics 的 `_ADDR_SLOT`）；命名空间是常量，
+  因为每个工具都通过参数接收 `root`/`args`，不闭包捕获它们。
+  `Python.evaluate("exec")` → `builtins.exec`（已验证可调用）；其余 3 处改为
+  `__contains__` / `__getitem__` / 直接调用 `py_fn(root, args)`。
+  实测：**717,059 → 36,569 ns（19.6×，省 680 µs/次工具调用）**，新旧结果逐字一致（`hi`）。
+  同轮 `http_approval.mojo` 4→0：`len(u)` × 2、`int(o is None)`、
+  `format(f, '.6f')` → 直接方法 / `builtins.id` 身份比较 / `builtins.format`
+  （cost_usd 格式化 11,525 → 1,460 ns，校验 `0.000048` 一致）。
+  回归：`test_agent_toolkit`、`test_agent_hitl` 全通过。
+
 - **`agent/pipeline.mojo` 6→0：并行步骤 361,087 ns → 223,102 ns**（合计 136 → 130）
   关键一处是 `_run_parallel` —— 它被 `run()` 调用，**每编排运行一次**（并行步骤）。
   原来是个三层嵌套 lambda：`ex.map(lambda h: h(inp), d.values())` 外面再套

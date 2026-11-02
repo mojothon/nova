@@ -66,12 +66,12 @@ def _build_agent(
         timeout_ms=_get_int(cell, "timeout_ms", 30_000),
     )
     var urls = cell[].obj_get("mcp_urls")
-    var n = Int(py=Python.evaluate("lambda u: len(u)")(urls))
+    var n = Int(py=Python.int(urls.__len__()))
     for i in range(n):
         var url = String(urls.__getitem__(PythonObject(i)))
         agent.add_mcp(McpClient(url))
     var peer_list = cell[].obj_get("peers")
-    var pn = Int(py=Python.evaluate("lambda u: len(u)")(peer_list))
+    var pn = Int(py=Python.int(peer_list.__len__()))
     for i in range(pn):
         var pname = String(
             peer_list.__getitem__(PythonObject(i)).get(
@@ -295,8 +295,9 @@ def _notify_on_pause(
     response is never affected.
     """
     var on_pause = agent_cell()[].obj_get("on_pause")
+    var b = Python.import_module("builtins")
     var is_none = Int(
-        py=Python.int(Python.evaluate("lambda o: int(o is None)")(on_pause))
+        py=Python.int(b.id(on_pause) == b.id(Python.none()))
     )
     if is_none != 0:
         return
@@ -333,7 +334,9 @@ def _result_to_json(result: AgentResult, task_id: String) raises -> String:
     obj.set("completion_tokens", Value(result.completion_tokens))
     obj.set("fallbacks", Value(result.fallbacks))
     var cost_str = String(
-        Python.evaluate("lambda f: format(f, '.6f')")(PythonObject(result.cost))
+        Python.import_module("builtins").format(
+            PythonObject(result.cost), PythonObject(".6f")
+        )
     )
     obj.set("cost_usd", Value(cost_str))
     var trace = loads("[]")
