@@ -187,6 +187,27 @@
 
 ### Fixed
 
+- **教程示例在 ORM「原生行」改造后全线编译不过**（CI `tutorial-smoke` 因此红着）：`find_all` 早已返回
+  `List[Row]`，而五份 todos 快照仍把行当 Python 元组传给 `Python.evaluate` 的 lambda，`find_by_id` 的
+  「查不到」也还在用 Python 的 `None` 判断。现在按原生 API 重写：`row.get(name).as_int()/.as_text()/.as_bool()`
+  显式取值，空行用 `len(row) == 0` 判，输出交给 `json_response` / `json_response_list`（转义归框架）。
+  顺带把每个请求里的 2 次 `Python.evaluate` 清零 —— 教程示例也是要示范正确做法的。`docs/tutorial.md`
+  的三处内联代码块与两段解释同步重写（`"id": 1` 的宽松断言随序列化改为 `"id":1`）。
+- **书签教程同一病因，一并迁移**（`docs/examples/bookmarks-tutorial/` 10 份快照）：`find_by_id` / `q.first()`
+  返回 `Row`，而快照仍在比 Python 的 `None`（`is_some`）、取 `String(row[1])`、把行列表塞进
+  `Python.evaluate` 的 lambda 过滤。现在「找到没」一律 `len(row) == 0`，取值走
+  `row.get(name).as_int()/.as_text()`，按用户/按 id 的筛选从「全表读进内存再 Python 过滤」改成
+  `Query.filter_eq`（真的走 `WHERE` 与 `users(username)` 唯一索引 —— 第七章本来就是这么讲的，
+  只是代码没跟上），`driver.execute` 的空参数从 `Python.list()` 改成 `List[DbValue]()`。
+  `docs/tutorial-bookmarks.md` 的代码块与说明同步（`is_some` 一节改写为「空行」判据）。
+
+- **外部数据库作业永久红：驱动不在环境里，`python -m pip` 也不存在**（`pixi.toml`）：CI 日志是
+  `No module named pip` → `FAIL: cannot install psycopg2-binary (no PyPI access?) (NOVA_DB_STRICT=1)`，
+  即 10-14 新加的严格模式把一个「装不上依赖」变成了硬失败，而默认环境里既没有 psycopg2 也没有
+  `mysql-connector-python`。现在两者都是 conda 依赖（psycopg2 2.9.13 / mysql-connector-python 9.7.0），
+  脚本里的 pip 回退保留但不再被依赖。本机 `NOVA_DB_STRICT=1 bash scripts/db_smoke.sh` 实跑通过
+  （PG + MySQL 容器、同步驱动与异步 ORM 全绿）。
+
 - **`gate-no-bare-assert` 不再误报三引号字符串里的 Python `assert`**（`scripts/check_no_bare_assert.py`）：
   扫描器是逐行正则，分不清「Mojo 的裸 assert」和「嵌在 Mojo 源码里的 Python 程序」。`tests/test_async_orm_sqlite.mojo`
   用 `PythonObject("""...""")` 把一段 Python 交给 `exec`（伪造慢 `sqlite3.connect` 来验证池的建连串行化），
