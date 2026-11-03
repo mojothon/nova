@@ -98,6 +98,15 @@ MOJO="$ROOT/.pixi/envs/default/bin/mojo"
 WORKER_BIN=/tmp/nova_soak_worker
 [ -x "$MOJO" ] || skip "mojo not found at $MOJO"
 
+# 直接跑二进制（而不是 `pixi run`）就必须自己把它放进 env 的 PATH —— 这一点
+# 不直观：Mojo 的内嵌解释器**按 PATH 找 python**，找不到 env 的就把自己挂到系统
+# python 上（实测干净环境下落到 /usr/lib/python3.10，sys.path 里当然没有
+# psycopg2）。其余数据库脚本都经 `pixi run mojo run`，pixi 顺手把 env 的 bin 放到
+# PATH 首位，所以从来没人踩到；只有这里直跑二进制，CI 上于是四个 worker 全部
+# `psycopg2 is not importable inside the mojo runtime`（2026-11-03，peak 0）。
+export PATH="$ROOT/.pixi/envs/default/bin:$PATH"
+export LD_LIBRARY_PATH="$ROOT/.pixi/envs/default/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 echo "--- building soak worker (once for all $WORKERS processes) ---"
 if ! pixi run mojo build -I "$ROOT/src" "$ROOT/tests/test_db_soak.mojo" -o "$WORKER_BIN" \
     -Xlinker -L"$ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 >/tmp/nova_soak_build.log 2>&1; then

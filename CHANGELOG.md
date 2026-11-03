@@ -192,8 +192,11 @@
   2026-11-03 的 CI 里 4 个 worker 全部走到 `SKIP: psycopg2 missing or PostgreSQL unreachable`，
   sampler 于是读到 `peak connections: 0`，而下界断言只报「below 12」—— 看起来像基础设施问题。
   现在**编译一次、跑四个进程**；判定也拆成两条（`psycopg2 is not importable inside the mojo runtime`
-  / `PostgreSQL not reachable at <url>`），不再把两种修法完全不同的原因塞进一句话。
-  本机 `NOVA_DB_STRICT=1 bash scripts/db_soak.sh` 实测 4 worker × 4 backends、`peak connections: 16`。
+  / `PostgreSQL not reachable at <url>`），不再把两种修法完全不同的原因塞进一句话 —— 拆完一条就定位到了：
+  **Mojo 的内嵌解释器按 `PATH` 找 python**，直跑二进制时找不到 env 的 python，就挂到系统 `python3.10`
+  上（`sys.path` 里当然没有 psycopg2）；`pixi run` 会把 env 的 `bin` 放到 PATH 首位，所以经 pixi 的
+  其余数据库脚本从未踩到。脚本现在自己把 `.pixi/envs/default/bin` 与 `lib` 放进 `PATH` / `LD_LIBRARY_PATH`。
+  本机在 `env -i` 的干净环境（复现 CI 的无激活 shell）下实测 4 worker × 4 backends、`peak connections: 16`。
 
 - **`gates-full` 进 CI 第一次真跑就超时（红的是超时，不是警告）**：零警告在本机 621 s，在 CI 却
   1800 s 用尽 —— `actions/checkout` 默认 `clean: true`（`git clean -ffdx`）每次运行都删掉整个
