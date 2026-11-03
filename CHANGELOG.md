@@ -169,6 +169,19 @@
 
 ### Fixed
 
+- **`docs/cache.md` 里那块示例此前编译不过**（`nova.tasks.redis_client`）：nova 自己声明了 `poll(2)`，
+  而 `std.ffi` 已经用另一种拼写声明了同一个 C 符号（`pointer, uindex, si32`）—— Mojo 不允许一个符号
+  带着两套签名被 lower，于是任何同时拉起两者的程序都编译失败，而 `CacheMiddleware` + `app.run()` 正好
+  是 `# nova-smoke` 里那一块，`docs-snippet-smoke` 因此长期红着（8 块里 1 块）。现在改用 `select(2)`，
+  不再绑定 `poll`。
+  选 `select` 而不是「把签名对齐 stdlib」：flare 也绑了 `poll` 的老式 `int` 拼写，对齐 stdlib 会让
+  `nova.ws` + Redis 的图（`tests/test_wsroombus_e2e.mojo`）反过来编译失败 —— 两个方向各修好一个就
+  拆掉另一个，只有第三个符号能同时满足。
+  存活检查随之从 `POLLHUP` 位换成零长度 `send`（写端关闭后返回 `EPIPE`）：`_invalidate()` 之后所有
+  别名依旧立刻报 `connection unavailable`，`tests/test_redis_reply_parsing.mojo` 里那条「新包装器不得
+  读到陈旧字节」正是钉这个的。全量 142 passed / 0 failed，三道门禁（zero-warning、precompile、
+  docs-snippet-smoke）全绿。
+
 - **`req.header("content-type")` 不再返回空串**（`nova.core.request`）：`docs/requests.md` 承诺
   「大小写不敏感的查找」，但实现只在**包头存成小写**时才折 —— 内核把常用头按规范大小写存
   （`Content-Type` / `Accept-Encoding`），于是文档里那个示例恰好是最不成立的方向。

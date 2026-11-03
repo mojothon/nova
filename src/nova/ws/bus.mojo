@@ -65,7 +65,7 @@ from json.prelude import Value, dumps, loads
 
 from flare.ws import WsHubRef
 
-from nova.tasks.redis_client import RedisClient, _poll_readable
+from nova.tasks.redis_client import RedisClient, _wait_readable
 
 from .room import WsRoom
 
@@ -241,7 +241,7 @@ struct WsRoomBus(Copyable, Movable):
         while scanned < _MAX_PER_PUMP:
             # Poll first: read_subscription() would block on an empty
             # socket, and a tick is not allowed to wait.
-            if _poll_readable(self.sub_fd, 0) != 1:
+            if _wait_readable(self.sub_fd, 0) != 1:
                 break
             var push = sub.read_subscription(0)
             scanned += 1

@@ -38,7 +38,10 @@ comptime _AF_INET: c_int = 2
 comptime _SOCK_STREAM: c_int = 1
 comptime _IPPROTO_TCP: c_int = 6
 comptime _MSG_NOSIGNAL: c_int = 0x4000  # suppress SIGPIPE on send()
-comptime _POLLIN: Int = 0x001  # poll(2) POLLIN event bit
+comptime _FD_SET_BITS = 1024
+"""``select(2)``'s ``fd_set`` size, in bits — see ``_wait_readable``."""
+
+comptime _FD_SET_BYTES = _FD_SET_BITS // 8
 
 comptime _K_PLUS: Byte = Byte(43)  # b'+'  simple string
 comptime _K_MINUS: Byte = Byte(45)  # b'-'  error
@@ -84,6 +87,20 @@ def _send(
     return external_call["send", c_ssize_t](fd, buf, n, flags)
 
 
+def _socket_usable(fd: c_int) -> Bool:
+    """False once the descriptor has been shut down or reset.
+
+    A zero-length ``send`` is the cheapest question a socket will answer
+    about its own state: it writes nothing, cannot block, and returns
+    ``EPIPE`` as soon as the descriptor no longer carries data — which is
+    exactly what ``_invalidate()`` makes true.  It replaces the ``POLLHUP``
+    bit ``poll`` used to report, without binding ``poll`` at all (see
+    ``_wait_readable`` for why that symbol is off limits).
+    """
+    var empty = stack_allocation[1, Byte]()
+    return Int(_send(fd, empty, c_size_t(0), _MSG_NOSIGNAL)) >= 0
+
+
 def _recv(
     fd: c_int, buf: Pointer[Byte, _], n: c_size_t, flags: c_int
 ) -> c_ssize_t:
@@ -94,28 +111,57 @@ def _close(fd: c_int) -> c_int:
     return external_call["close", c_int](fd)
 
 
-def _poll(fds: Pointer[Int32, _], nfds: c_int, timeout_ms: c_int) -> c_int:
-    """poll(2) — wait for readability on one fd without blocking forever.
+def _null_ptr() -> Optional[Pointer[NoneType, MutUntrackedOrigin]]:
+    """NULL, for the fd_set arguments ``select`` does not need.
 
-    ``struct pollfd`` is ``{int fd; short events; short revents;}``, i.e.
-    two 32-bit words on little-endian Linux: ``events`` occupies the low
-    16 bits of the second word, ``revents`` the high 16.  Pub/Sub needs
-    this because pushes arrive unasked — unlike an ordinary command reply
-    there is no request whose latency we could bound.
+    ``Pointer`` is non-nullable in Mojo, so NULL has to be spelled as an
+    empty ``Optional`` — which is how the type system models "maybe no
+    pointer" in the first place.
     """
-    return external_call["poll", c_int](fds, nfds, timeout_ms)
+    return Optional[Pointer[NoneType, MutUntrackedOrigin]]()
 
 
-def _poll_readable(fd: c_int, timeout_ms: Int) -> Int:
-    """1 when *fd* has bytes waiting, 0 on timeout, negative on error."""
-    var pfd = stack_allocation[2, Int32]()
-    pfd.unsafe_store(0, Int32(fd))
-    pfd.unsafe_store(1, Int32(_POLLIN))
-    var rc = _poll(pfd, c_int(1), c_int(timeout_ms))
-    if Int(rc) <= 0:
+def _wait_readable(fd: c_int, timeout_ms: Int) -> Int:
+    """1 when *fd* has bytes waiting, 0 on timeout, negative on error.
+
+    ``select(2)`` rather than ``poll(2)`` on purpose: Mojo refuses to lower
+    a module where one C symbol carries two signatures, and ``poll`` is
+    already bound by both ``std.ffi`` (``pointer, uindex, si32``) and flare
+    (the older ``int`` spelling).  Nova cannot match both, and matching one
+    breaks the other's users — a doc snippet that imports the cache
+    middleware *and* runs a server hit the stdlib clash, ``nova.ws`` over
+    Redis hit the flare one.  Neither binds ``select``, and one fd plus a
+    timeout is all this needs.
+
+    A closed or hung-up peer reads as readable here, so the caller's
+    ``_read_reply`` sees EOF and errors — which is what we want anyway.
+    ``poll``'s ``POLLHUP`` check was there to avoid blocking on a dead
+    socket; EOF from the read does the same job.
+    """
+    # fd_set is 1024 bits on Linux. A descriptor outside it cannot be
+    # represented at all, and saying so beats a silent "no data".
+    if fd < 0 or Int(fd) >= _FD_SET_BITS:
+        return -1
+    var rset = stack_allocation[_FD_SET_BYTES, UInt8]()
+    for i in range(_FD_SET_BYTES):
+        rset.unsafe_offset(i).unsafe_write(UInt8(0))
+    var bit = Int(fd)
+    rset.unsafe_offset(bit // 8).unsafe_write(UInt8(1) << UInt8(bit % 8))
+    # struct timeval { time_t tv_sec; suseconds_t tv_usec; }
+    var tv = stack_allocation[2, Int]()
+    tv.unsafe_store(0, timeout_ms // 1000)
+    tv.unsafe_store(1, (timeout_ms % 1000) * 1000)
+    var rc = external_call["select", c_int](
+        c_int(bit + 1),
+        rset.unsafe_bitcast[NoneType](),
+        _null_ptr(),
+        _null_ptr(),
+        tv.unsafe_bitcast[NoneType](),
+    )
+    if rc <= 0:
         return Int(rc)
-    var second = Int(pfd.unsafe_load(1))
-    return 1 if ((second >> 16) & _POLLIN) == _POLLIN else 0
+    var word = Int(rset.unsafe_offset(bit // 8).unsafe_load())
+    return 1 if (word >> (bit % 8)) & 1 == 1 else 0
 
 
 def _inet_pton(
@@ -316,12 +362,7 @@ struct RedisClient(Movable):
         self._ensure_connected()
 
     def _ensure_connected(self) raises:
-        var pfd = stack_allocation[2, Int32]()
-        pfd.unsafe_store(0, Int32(self._fd))
-        pfd.unsafe_store(1, Int32(_POLLIN))
-        var rc = _poll(pfd, c_int(1), c_int(0))
-        var events = (Int(pfd.unsafe_load(1)) >> 16) & 0xFFFF
-        if Int(self._fd) < 0 or Int(rc) < 0 or (events & 0x038) != 0:
+        if Int(self._fd) < 0 or not _socket_usable(self._fd):
             self._invalidate()
             raise Error("redis: connection unavailable; close and reconnect")
 
@@ -803,7 +844,7 @@ struct RedisClient(Movable):
         callers (they are not events anybody published).
         """
         self._ensure_connected()
-        var ready = _poll_readable(self._fd, timeout_ms)
+        var ready = _wait_readable(self._fd, timeout_ms)
         self._ensure_connected()
         if ready < 0:
             self._invalidate()
