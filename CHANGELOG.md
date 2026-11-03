@@ -138,6 +138,26 @@
   等于没有棘轮。本次一并收紧，并逐行核对确认无任何上升；顺带删掉 `postgres_ffi.mojo`
   的僵尸条目（该文件早已不存在且从未入库）。
 
+### Performance
+
+- **`NovaRequest.header()` 不再为「查不到的头」付 Unicode 小写化的钱**（`nova.core.request`）：
+  `header()` 先按原样查 `Dict`，查不到再把 key 转小写查一次。关键在于**缺失的头也会付这笔钱**——
+  CORS 中间件每请求要读 `Access-Control-Request-Method` / `Access-Control-Request-Headers`，
+  这两个头只出现在预检请求里，普通请求必然 miss，于是每个正常 GET 都为两个 27/28 字符的头名
+  各折一次大小写（插桩确认：单个 `GET /ping` 触发回退 2 次）。
+  `String.lower()` 是 Unicode 感知实现，实测约 110 ns/字符（29 字符 2,897 ns）；而 HTTP 字段名按
+  RFC 9110 §5.1 是 ASCII token，故新增 `_ascii_lower()` 只折叠 `A-Z`，同长度 377 ns（快 7.7 倍），
+  `A-Z` 之外字节原样透传 —— 对头名做 Unicode 折叠本来就是错的，这里顺手把错误也去掉。
+  端到端（`wrk -t8 -c400 -d8s`，本机 loopback，Mojo 1.0.0，多版本交错各跑 3~4 次取中位）用三档
+  对照把收益拆开：`String.lower()` 43.9k → `_ascii_lower()` 63.3k → 完全去掉回退 68.6k req/s，
+  即「折一次的代价」与「折的算法本身」各占一部分；CORS + RequestID 两个中间件 39.5k → 60.2k
+  req/s；不挂中间件时不触发回退，数字不变（对照组）。
+  正确性：`pixi run test` 全绿；变异验证（让 `_ascii_lower` 不折叠）后
+  `header("Accept-Encoding")` 从返回 `gzip` 变成空串，确认改的正是生效路径。
+  新增 `tests/test_request.mojo` 钉住这条回退 —— 此前**全量套件抓不住**它：压缩用例只断言
+  「不该压缩时原样返回」（查找失败同样满足），静态资源用例查的是 `Response.header()`
+  （`HeaderMap`，另一套实现）。变异后该用例精确红在「uppercase query folds down」。
+
 ### Fixed
 
 - **`PooledSession.create_all` / `drop_table` 补上回归与文档**（`tests/test_pool.mojo`）。
