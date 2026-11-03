@@ -187,6 +187,14 @@
 
 ### Fixed
 
+- **数据库 soak 的 4 个 worker 在 CI 里从未真的连上过**（`scripts/db_soak.sh`、`tests/test_db_soak.mojo`）：
+  每个 worker 都用 `"$MOJO" run` 单跑（JIT），既是四份编译开销，也和本套件其它测试走的代码路径不同；
+  2026-11-03 的 CI 里 4 个 worker 全部走到 `SKIP: psycopg2 missing or PostgreSQL unreachable`，
+  sampler 于是读到 `peak connections: 0`，而下界断言只报「below 12」—— 看起来像基础设施问题。
+  现在**编译一次、跑四个进程**；判定也拆成两条（`psycopg2 is not importable inside the mojo runtime`
+  / `PostgreSQL not reachable at <url>`），不再把两种修法完全不同的原因塞进一句话。
+  本机 `NOVA_DB_STRICT=1 bash scripts/db_soak.sh` 实测 4 worker × 4 backends、`peak connections: 16`。
+
 - **`gates-full` 进 CI 第一次真跑就超时（红的是超时，不是警告）**：零警告在本机 621 s，在 CI 却
   1800 s 用尽 —— `actions/checkout` 默认 `clean: true`（`git clean -ffdx`）每次运行都删掉整个
   `.pixi`，连同其中的 Mojo 编译缓存 `share/max/cache`，于是 148 个测试文件全量冷编译。现在 9 处

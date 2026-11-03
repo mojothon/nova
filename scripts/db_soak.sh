@@ -88,12 +88,23 @@ if ! docker compose -f "$COMPOSE" up -d --wait >/dev/null 2>&1; then
     healthy nova_db_pg || skip "postgres container not healthy"
 fi
 
-# mojo is invoked directly rather than through `pixi run`: four concurrent
-# `pixi run` calls queue behind each other, and pixi run does not execute
-# activate.d, so MODULAR_HOME has to point at the env's std either way.
+# The worker is compiled ONCE and the binary is run W times.  The previous
+# shape (`"$MOJO" run ...` per worker) paid a JIT compile per process, which
+# is both slower and a different code path from every other test in this
+# suite -- on 2026-11-03 it crashed inside the compiler runtime locally and
+# reported the CI workers as "unreachable" (peak connections: 0), i.e. the
+# soak asserted nothing at all while looking like an infrastructure problem.
 MOJO="$ROOT/.pixi/envs/default/bin/mojo"
-export MODULAR_HOME="$ROOT/.pixi/envs/default/share/max"
+WORKER_BIN=/tmp/nova_soak_worker
 [ -x "$MOJO" ] || skip "mojo not found at $MOJO"
+
+echo "--- building soak worker (once for all $WORKERS processes) ---"
+if ! pixi run mojo build -I "$ROOT/src" "$ROOT/tests/test_db_soak.mojo" -o "$WORKER_BIN" \
+    -Xlinker -L"$ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 >/tmp/nova_soak_build.log 2>&1; then
+    echo "FAIL: soak worker failed to build"
+    tail -20 /tmp/nova_soak_build.log
+    exit 1
+fi
 
 # Sampler: peak connection count across every worker.  The workers are
 # identified by application_name, so the server's own background
@@ -127,8 +138,7 @@ pids=()
 for i in $(seq 0 $((WORKERS - 1))); do
     NOVA_TEST_PG_URL="$PG_URL" NOVA_SOAK_WORKER="w$i" \
     NOVA_SOAK_ROUNDS="$ROUNDS" NOVA_SOAK_MAX="$MAX" NOVA_SOAK_HOLD_S="$HOLD" \
-        "$MOJO" run -I "$ROOT/src" "$ROOT/tests/test_db_soak.mojo" \
-        >"/tmp/nova_soak_w$i.log" 2>&1 &
+        "$WORKER_BIN" >"/tmp/nova_soak_w$i.log" 2>&1 &
     pids+=($!)
 done
 

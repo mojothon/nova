@@ -228,13 +228,21 @@ def main() raises:
 
 
 def _reachable(url: String) raises -> Bool:
+    # 两个失败原因分开报。合并成一句「psycopg2 missing or unreachable」时,
+    # 2026-11-03 的 CI 只给出「peak 0」—— 既看不出是驱动没导入,还是容器没起,
+    # 两者要修的完全是不同的东西。
     try:
         _ = Python.import_module("psycopg2")
+    except:
+        print("SKIP: psycopg2 is not importable inside the mojo runtime")
+        return False
+    try:
         var probe = PostgresDriver.connect(url)
         probe.close()
-        return True
     except:
+        print("SKIP: PostgreSQL not reachable at " + url)
         return False
+    return True
 
 
 def _scalar(v: PythonObject) raises -> Int:
