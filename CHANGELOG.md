@@ -93,6 +93,15 @@
 
 ### Changed
 
+- **`docs/rate-limiting.md` 与实现对齐**：文档此前把默认 `message` 写成
+  `{"error":"Too Many Requests"}`、把 `Content-Type` 写成 `application/json; charset=utf-8`，
+  两处都与代码不符 —— 默认 body 是一张 429 的 problem 文档（`application/problem+json`），
+  只有**自定义** `message` 才按普通 JSON 发。顺带补上两处漏写的现实：抢令牌连输 4 次
+  （`CAS_RETRIES`）即使桶里还有令牌也会 429（并发尖峰下的假阳性，全局模式最坏）；
+  worker 是 `subprocess` 拉起的独立进程、各自 install，不是 `fork` 后的地址继承。
+  默认与自定义两种响应现在由 `tests/test_middlewares.mojo` 的两个新用例钉住
+  （变异 `is_problem` 恒假 → 1 failed）。
+
 - **热路径 `Python.evaluate` 收紧**（`pixi run gate-hotpath` 由红转绿，src/nova 合计 244 → 230 处）。
   前几轮改动让 `devtools/types.mojo`（12>10）、`observability/otlp.mojo`（9>7）、
   `observability/trace/store.mojo`（1>0）超了棘轮上限。本轮用**真减**而不是重定基线：

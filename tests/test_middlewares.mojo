@@ -386,6 +386,77 @@ def test_ratelimit_rate_sets_the_refill_speed() raises:
     print("[PASS] ratelimit_rate_sets_the_refill_speed")
 
 
+def test_ratelimit_default_429_is_a_problem_document() raises:
+    """The default body is a problem document, and Content-Type says so.
+
+    ``docs/rate-limiting.md`` used to describe the default body as
+    ``{"error":"Too Many Requests"}`` served as ``application/json`` —
+    neither was true. Both halves are pinned here so the doc and the code
+    cannot drift apart again silently.
+    """
+    var rl = RateLimitMiddleware(rate=1, burst=1)
+    var app = Nova()
+    app.add_middleware(rl.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var seen = False
+    for _ in range(10):
+        var resp = client.get("/hi")
+        if resp.status != 429:
+            continue
+        seen = True
+        assert_true(
+            String(resp.headers.get("Content-Type")) == "application/problem+json",
+            "default body is a problem document: "
+            + String(resp.headers.get("Content-Type")),
+        )
+        assert_true(
+            _body_str(resp).find('"status":429') != -1,
+            "body carries the status: " + _body_str(resp),
+        )
+        assert_true(
+            String(resp.headers.get("Retry-After")) == "1",
+            "Retry-After rides along",
+        )
+        break
+    assert_true(seen, "burst=1 must block within ten requests")
+    print("[PASS] ratelimit_default_429_is_a_problem_document")
+
+
+def test_ratelimit_custom_message_stays_plain_json() raises:
+    """A caller-supplied body is not a problem document, and is not typed as one.
+
+    The middleware decides by comparing the body against the default, so a
+    custom ``message`` must come out verbatim as ``application/json`` —
+    never as ``application/problem+json``.
+    """
+    var rl = RateLimitMiddleware(rate=1, burst=1, message='{"error":"slow down"}')
+    var app = Nova()
+    app.add_middleware(rl.install())
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var seen = False
+    for _ in range(10):
+        var resp = client.get("/hi")
+        if resp.status != 429:
+            continue
+        seen = True
+        assert_true(
+            String(resp.headers.get("Content-Type"))
+            == "application/json; charset=utf-8",
+            "custom body is plain JSON: " + String(resp.headers.get("Content-Type")),
+        )
+        assert_true(
+            _body_str(resp) == '{"error":"slow down"}',
+            "custom body is sent verbatim: " + _body_str(resp),
+        )
+        break
+    assert_true(seen, "burst=1 must block within ten requests")
+    print("[PASS] ratelimit_custom_message_stays_plain_json")
+
+
 def test_ratelimit_per_client_table_outgrows_the_old_64() raises:
     """Distinct clients keep distinct buckets — the 64-slot table lost that.
 
@@ -659,6 +730,8 @@ def main() raises:
     test_ratelimit_allows()
     test_ratelimit_tight_burst()
     test_ratelimit_rate_sets_the_refill_speed()
+    test_ratelimit_default_429_is_a_problem_document()
+    test_ratelimit_custom_message_stays_plain_json()
     test_ratelimit_default_is_one_bucket_for_everyone()
     test_ratelimit_per_client_table_outgrows_the_old_64()
     test_ratelimit_per_client_buckets()
