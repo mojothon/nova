@@ -42,6 +42,24 @@
 
 ### Added
 
+- **门禁单一入口 + 推送前闸门**（`scripts/gates.sh` / `pixi run gates` / `pixi run gates-full` /
+  `.githooks/pre-push` / `scripts/install_hooks.sh`）。起因是一次真事故：`gate-no-bare-assert`
+  从 10-19 起在 CI 里红了**整整两周**无人发现（它 10-12 就挂进了 `ci.yml`），`docs-snippet-smoke`
+  则压根不在 CI 里 —— 门禁本身都对，坏的是「跑哪些门禁」散落在五个 step 与各自的命令行里，
+  而红灯只出现在没人会打开的地方。
+  - `gates.sh` 是唯一门禁清单：fast 档 5 道静态（实测 4.5 s），full 档再加零警告与文档片段
+    （实测 621 s + 21 s，同时有 CI 作业抢核）。CI 调 full、钩子调 fast，CI 那五个独立 step
+    合成一步 —— 少一个失败粒度，换「CI 与本地跑的是同一组」和一张 `$GITHUB_STEP_SUMMARY` 摘要表。
+    某道红不中断其余门禁，一轮看完所有问题。
+  - `install_hooks.sh` 把 `.githooks/pre-push` **复制**进 `.git/hooks/`，**不写 `core.hooksPath`**
+    （改 git config 是隐式的、会影响所有分支），绕过开关 `--no-verify` / `NOVA_SKIP_GATES=1`。
+  - 变异验证：插入一行裸 `assert` 后，`gates.sh` 精确报红并继续跑完其余四道；`git push`
+    到临时远端被钩子拦截，`rev-list --all` 为 0（确实没推出去）；绕过开关与修好后的正常推送
+    各验一次。
+  - ⚠️ 仍未解决、也不假装解决：自托管 runner 是单点（机器关着，定时任务连「红」都不存在），
+    钩子只保护本机工作区、可被绕过，私有仓库的外部通道只剩 GitHub 失败邮件。见
+    [docs/ci.md](docs/ci.md) 第七节。
+
 - **PG/MySQL 故障注入套件（`scripts/db_faults.sh` + `tests/test_db_faults.mojo`）**，并接入 CI 新 job
   `external-db`（该 job 同时跑 `db_smoke.sh` —— 此前 CI 里**没有**任何外部数据库的 job，连 happy path
   的 docker 冒烟都只在本地跑过，这正是已知缺口第 2 条的前半）。9 条故障：

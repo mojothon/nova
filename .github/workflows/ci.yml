@@ -86,28 +86,15 @@ jobs:
             pixi run mojo build -I src "tests/$t.mojo" -o "/tmp/nova-ci-$t" \
               -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
           done
-      - name: Zero-deprecation-warning gate
-        run: bash scripts/zero_warning_gate.sh
-      - name: No-bare-assert gate
-        # Mojo 1.0.0 compiles `assert` / `debug_assert` to a no-op, so a test
-        # written with them is a false green (README「已知缺口」第 10 条).
-        run: pixi run gate-no-bare-assert
-      - name: Hot-path Python.evaluate gate
-        # A single Python.evaluate on the request path costs more than a
-        # whole request budget at 31k QPS, so core/ and routing/ are hard
-        # zero and everything else is ratcheted against a baseline file.
-        run: pixi run gate-hotpath
-      - name: Deprecation-ledger gate (V2-11)
-        # A deprecated surface must be recorded in source, CHANGELOG and
-        # the V2-11 ledger at once; a ledger entry whose mark is gone is
-        # equally a failure.
-        run: pixi run gate-deprecation
-      - name: Docs snippet gate
-        # API pages have no snapshot counterpart, so a page can drift from the
-        # code and stay green. This gate compiles the blocks marked
-        # `# nova-smoke` in docs/*.md — and it was red for a while precisely
-        # because nothing here ran it (poll(2) signature clash, fixed 35caec4).
-        run: pixi run docs-snippet-smoke
+      - name: Gates (single entry point)
+        # 一次跑完全部门禁，定义在 scripts/gates.sh —— CI 与本地 pre-push 用同一份，
+        # 不再各写一套。2026-10-19 到 11-03 `gate-no-bare-assert` 红了整整两周没人
+        # 发现，就是因为「跑什么」散落在五个 step 里、谁也没在本地跑同一组。
+        # 逐道结果会写进 $GITHUB_STEP_SUMMARY，红在运行页首屏就看得见。
+        #
+        # 七道：裸 assert / external_call 签名 / 热路径 evaluate / 弃用账本 /
+        # 版本号同步（静态，秒级）＋ 零警告 / 文档片段（要过编译器，分钟级）。
+        run: pixi run gates-full
 
   docs-build:
     name: Docs build gate (mkdocs --strict)

@@ -261,3 +261,48 @@ nightly 里必然 skipped。它只被手动执行过一次且已绿，所以「�
 `~/.pixi/bin/pixi`（0.81.0）—— 它若再次消失，CI 会用 `::error` 明说，不会退化成莫名的
 `command not found`。自托管 runner 一次只跑一个 job，所以 `Downstream verify` 这类耗下载的 job
 会把后续 job 堵在 queued。
+
+## 七、红灯怎么被发现（2026-11-03，起因是一次两周的红灯）
+
+**事故**：`gate-no-bare-assert` 从 10-19 起一直是红的（它 10-12 就挂进了 `ci.yml`），到 11-03
+才被发现；`docs-snippet-smoke` 更久 —— 它压根不在 CI 里。两个门禁本身都是对的，坏的是**流程**：
+「跑哪些门禁」散落在五个 step 和开发者各自的命令行里（本地跑的那组和 CI 跑的那组从来不是同一组），
+而红灯只出现在一个没有人会主动打开的地方。
+
+**现在的三处改动**
+
+1. **一份定义**：`scripts/gates.sh` 是唯一门禁清单，`pixi run gates`（5 道静态）/ `pixi run gates-full`
+   （+ 零警告 + 文档片段）。CI 调 `gates-full`，本地钩子调 fast 档 —— 同一份定义，不再各写一套。
+   中途某道红不会中断其余门禁（一轮就能看到所有问题），退出码非零，逐道结果同时写进
+   `$GITHUB_STEP_SUMMARY`，红灯在运行页首屏可见。
+
+2. **推送前先红**：`bash scripts/install_hooks.sh` 把 `.githooks/pre-push` 复制进 `.git/hooks/`
+   （**不写 `core.hooksPath`** —— 改 git config 是隐式的、会影响所有分支和工具；复制是显式的，
+   `ls .git/hooks/pre-push` 一眼可见）。钩子只跑 fast 档，实测 4.5 s；`git push --no-verify`
+   或 `NOVA_SKIP_GATES=1 git push` 可绕过。
+
+   > 为什么钩子只跑静态门禁：零警告在抢核时实测 621 s。推送前卡十分钟的检查，第二天就会被
+   > `--no-verify` 掉，而一个被习惯性绕过的钩子比没有钩子更糟 —— 它让人以为自己有保护。
+
+3. **CI 一步**：build job 原来那五个独立 step 合成一步 `pixi run gates-full`。少了个 step 的
+   失败粒度，但换到「CI 与本地跑的是同一组」和一张摘要表 —— 这一权衡在 11-03 的红灯里被证明值得。
+
+**实测（2026-11-03，本机 8 核，同时有一个 CI 作业在抢核）**
+
+| 档 | 门禁 | 耗时 |
+| :--- | :--- | ---: |
+| fast | bare-assert / ffi-signature / hotpath / deprecation / version-sync | 4.5 s |
+| full | 以上 5 道 | 23 s |
+| full | zero-warning | 621 s |
+| full | doc-snippets | 21 s |
+
+单道超时 `GATE_TIMEOUT` 默认 1800 s。按「机器永远空闲」设 900 s 的话，这次 621 s 已经贴着上限 ——
+紧凑的超时只会换来假红。
+
+**仍然没解决的（写在这里，不假装解决）**
+
+- **自托管 runner 是单点**：机器关着，定时任务就不会跑，红灯连「存在」都没有。这是本项目
+  最大的流程风险，不是代码问题。
+- 钩子只保护**本机当前工作区**，且可被 `--no-verify` 绕过；它把红灯提前，不替代 CI。
+- 私有仓库、单作者：外部通道只剩 GitHub 的失败邮件通知。**如果你 fork 了这个仓库，第一件事是
+  确认自己的通知没被关掉。**

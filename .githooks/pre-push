@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# ── pre-push：红灯不出本机 ────────────────────────────────────────────
+#
+# 装法：bash scripts/install_hooks.sh（复制进 .git/hooks，不改 git config）
+# 绕过：git push --no-verify，或 NOVA_SKIP_GATES=1 git push
+#
+# 只跑 fast 档（5 道静态门禁，~7 秒）。超过十几秒的检查会被直接 --no-verify
+# 掉，那等于没有钩子；需要过编译的两道（零警告 / 文档片段）留给 CI 的 full 档，
+# 以及手动 `pixi run gates-full`。
+#
+# 2026-11-03 的教训：`gate-no-bare-assert` 在 CI 里红了两周没人发现。门禁再准，
+# 只要红灯只出现在「别人不会去看的地方」就等于没有门禁 —— 这道钩子把红灯
+# 挪到推送那一刻、挡住手的那一下。
+set -uo pipefail
+
+if [ "${NOVA_SKIP_GATES:-}" = "1" ]; then
+  echo "pre-push：NOVA_SKIP_GATES=1，跳过门禁" >&2
+  exit 0
+fi
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if ! bash scripts/gates.sh; then
+  cat >&2 <<'EOF'
+
+推送已中止：上面有门禁未通过。
+
+  · 修掉再推；只想看全量（含编译）用  pixi run gates-full
+  · 确知无关、要硬推：git push --no-verify（或 NOVA_SKIP_GATES=1 git push）
+
+不要养成 --no-verify 的习惯 —— 2026-10-19 起那道裸 assert 门禁红了整整两周，
+正是因为它只在 CI 里响、而没人看。
+EOF
+  exit 1
+fi

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# ── 门禁单一入口 ──────────────────────────────────────────────────────
+#
+# 为什么要有这个脚本：门禁本身是可用的，但**没有人负责跑全**。2026-10-19
+# 到 11-03 期间 `gate-no-bare-assert` 一直是红的（它 10-12 就挂进了 ci.yml），
+# 两周无人发现 —— 不是门禁失效，是没有一个「一次跑完、红了一眼看见」的入口。
+#
+# 两种模式：
+#   bash scripts/gates.sh          # fast：5 道静态门禁，~4–10s，挂在 pre-push 上
+#   bash scripts/gates.sh --full   # full：fast + 零警告 + 文档片段，CI 跑这一档
+#
+# 实测（2026-11-03，本机 8 核，且同时有一个 CI 作业在抢核）：
+#   fast  4.5 s（bare-assert 0.1 / ffi 0.1 / hotpath 2.5 / deprecation 0.05 / version 0.06）
+#   full  644 s（+ zero-warning 621 s / doc-snippets 21 s）
+# 零警告要真编，是 full 档的全部成本 —— 也是它必须待在 CI 而不在 pre-push 的原因：
+# 推送前卡十分钟的钩子，第二天就会被 `--no-verify` 掉。
+#
+# 一处定义，两处使用：CI 调 `pixi run gates-full`，钩子调 `bash scripts/gates.sh`。
+# 谁都不再手写第二份门禁清单 —— 2026-11-03 之前 CI 里那 5 个 step 和开发者
+# 本地跑的从来不是同一组，正是「红了没人知道」的一半原因。
+set -uo pipefail
+
+cd "$(dirname "$0")/.." || exit 2
+
+MODE="fast"
+case "${1:-}" in
+  "") ;;
+  --full) MODE="full" ;;
+  -h | --help)
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  *)
+    echo "未知参数：$1（只接受 --full）" >&2
+    exit 2
+    ;;
+esac
+
+# 单道门禁的上限。取 1800 s 而不是 900 s：零警告在抢核时会跑到 620 s（实测 2026-11-03），
+# 按「CI 机器永远空闲」设超时，只会换来一次假红。
+GATE_TIMEOUT="${GATE_TIMEOUT:-1800}"
+
+keys=()
+names=()
+cmds=()
+add() {
+  keys+=("$1")
+  names+=("$2")
+  cmds+=("$3")
+}
+
+# ── fast：纯静态，不编译 ───────────────────────────────────────────────
+add "bare-assert" "裸 assert" "python3 scripts/check_no_bare_assert.py"
+add "ffi-signature" "external_call 签名" "python3 scripts/check_external_call_signatures.py"
+add "hotpath" "热路径 evaluate" "bash scripts/hotpath_evaluate_gate.sh"
+add "deprecation" "弃用账本" "bash scripts/deprecation_ledger_gate.sh"
+add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
+
+# ── full：多出来的两道都要过编译器 ─────────────────────────────────────
+if [ "$MODE" = "full" ]; then
+  add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh"
+  add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
+fi
+
+echo "门禁（$MODE）：${#names[@]} 道"
+echo
+
+fail=0
+results=()
+durations=()
+
+for i in "${!names[@]}"; do
+  key="${keys[$i]}"
+  label="${names[$i]}"
+  start=$(date +%s%N)
+  out=$(timeout "$GATE_TIMEOUT" bash -c "${cmds[$i]}" 2>&1)
+  rc=$?
+  elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+  durations+=("$elapsed")
+
+  if [ $rc -eq 0 ]; then
+    printf '  ✅ %-14s %6d ms   %s\n' "$key" "$elapsed" "$label"
+    results+=("pass")
+  else
+    fail=1
+    if [ $rc -eq 124 ]; then
+      printf '  ⏱️  %-14s %6d ms   %s（超时 >%ss）\n' "$key" "$elapsed" "$label" "$GATE_TIMEOUT"
+      results+=("timeout")
+    else
+      printf '  ❌ %-14s %6d ms   %s\n' "$key" "$elapsed" "$label"
+      results+=("fail")
+    fi
+    # 只留尾部：编译器报错的关键行在最后，全量刷屏会把下一道门禁挤没
+    printf '%s\n' "$out" | tail -n 25 | sed 's/^/     │ /'
+    echo
+  fi
+done
+
+total=0
+for d in "${durations[@]}"; do total=$((total + d)); done
+
+echo
+if [ $fail -eq 0 ]; then
+  echo "全部通过（$MODE，${#names[@]} 道，${total} ms）"
+else
+  echo "有门禁未通过 —— 先修再推（$MODE，${#names[@]} 道，${total} ms）"
+fi
+
+# GitHub Actions 的作业摘要：红灯在运行页首屏就能看见，不用翻日志
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### 门禁（$MODE）"
+    echo
+    echo "| 门禁 | 结果 | 耗时 |"
+    echo "| :--- | :--- | ---: |"
+    for i in "${!names[@]}"; do
+      case "${results[$i]}" in
+        pass) mark="✅" ;;
+        timeout) mark="⏱️ 超时" ;;
+        *) mark="❌" ;;
+      esac
+      echo "| ${keys[$i]}（${names[$i]}） | $mark | ${durations[$i]} ms |"
+    done
+    echo
+    echo "合计 ${total} ms"
+  } >>"$GITHUB_STEP_SUMMARY"
+fi
+
+exit $fail
