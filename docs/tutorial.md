@@ -533,80 +533,40 @@ close —— 所以把它当局部变量用完即弃即可。反过来这也解�
 
 
 ```mojo
-
 """``/api/todos`` 资源的路由处理器(第 2 章:只有列表)."""
 
-from std.python import Python, PythonObject
-
-
+from std.collections import List
 
 from nova.core.request import NovaRequest
-
 from nova.http import Response
-
-from nova.http.responses import json
-
-
+from nova.http.responses import json_response_list
 
 from app.db import get_engine
-
 from app.models import Todo
 
 
-
-
-
-def _to_list(rows: PythonObject) raises -> PythonObject:
-
-    """把 SQLite 的行(元组)变成带列名的 dict 列表.
-
-
-
-    整个转换交给 Python 一行 lambda:干净、避免手写 JSON 转义。
-
-    """
-
-    var convert = Python.evaluate(
-
-        "lambda rows: [{'id': r[0], 'title': r[1], 'done': bool(r[2])} for r in rows]"
-
-    )
-
-    return convert(rows)
-
-
-
-
-
-def _dumps(v: PythonObject) raises -> String:
-
-    """Python json.dumps:自动处理转义与 Unicode."""
-
-    return String(Python.import_module("json").dumps(v, ensure_ascii=False))
-
-
-
-
-
 def list_todos(req: NovaRequest) raises -> Response:
-
     """GET /api/todos —— 返回全部待办."""
-
     var engine = get_engine()
-
     var rows = engine.find_all[Todo]()
-
-    return json(_dumps(_to_list(rows)) + "\n")
-
+    var todos = List[Todo]()
+    for i in range(len(rows)):
+        var row = rows[i].copy()
+        var todo = Todo()
+        todo.id = row.get("id").as_int()
+        todo.title = row.get("title").as_text()
+        todo.done = row.get("done").as_bool()
+        todos.append(todo^)
+    return json_response_list(todos)
 ```
 
 
 
-**`engine.find_all[Todo]()` 返回什么?** 返回一个 Python 对象:SQLite 行列表,每行是元组,列序就是建表顺序 `(id, title, done)`。第 4 章的"按 id 查单条"同理会返回一行或 `None`。
+**`engine.find_all[Todo]()` 返回什么?** 返回 `List[Row]` —— **原生行**,不是 Python 元组。`row.get("id")` 按列名取值,`as_int()` / `as_text()` / `as_bool()` 是三种显式读取(NULL 与空串在这里是两件事,不会被悄悄混为一谈)。第 4 章的"按 id 查单条"同理,只是查不到时给你一个**空行**(`len(row) == 0`),而不是 `None`。
 
 
 
-**为什么用 Python 一行 lambda 转 dict?** 你的 API 要输出带字段名的 JSON。手动拼字符串就得自己处理转义、Unicode,而 `json.dumps` 替你做完了。这里顺便展示了 nova 的一个核心设计:框架运行时本来就是 Python 桥,把这类"数据整形"交给 Python 标准库,干净、零依赖,而且快得可以忽略。
+**为什么要手写这段循环?** 因为 API 的输出形状由你决定:把行搬进 `Todo`,再交给 `json_response_list` 按结构体字段序列化。转义、Unicode 都归框架管 —— 手拼 JSON 是这类泄露最常见的来源。顺带一提,这条路**没有 Python**:请求路径上少一次跨语言调用,这是 nova 在热路径上的基本取向。
 
 
 
@@ -847,131 +807,52 @@ from nova.serialization.body import Validatable
 
 
 ```mojo
-
 """``/api/todos`` 资源的路由处理器(第 3 章:列表 + 创建)."""
 
-from std.python import Python, PythonObject
-
-
+from std.collections import List
 
 from nova.core.request import NovaRequest
-
 from nova.http import Response
-
-from nova.http.responses import json
-
+from nova.http.responses import json_response, json_response_list
 from nova.serialization.body import parse_body
 
-
-
 from app.db import get_engine
-
 from app.models import Todo, TodoIn
 
 
-
-
-
-def _py_json() raises -> PythonObject:
-
-    """获取 Python json 模块(import_module 本身有缓存,开销可忽略)."""
-
-    return Python.import_module("json")
-
-
-
-
-
-def _to_list(rows: PythonObject) raises -> PythonObject:
-
-    """把 SQLite 的行(元组)变成带列名的 dict 列表.
-
-
-
-    整个转换交给 Python 一行 lambda:干净、避免手写 JSON 转义。
-
-    """
-
-    var convert = Python.evaluate(
-
-        "lambda rows: [{'id': r[0], 'title': r[1], 'done': bool(r[2])} for r in rows]"
-
-    )
-
-    return convert(rows)
-
-
-
-
-
-def _dumps(v: PythonObject) raises -> String:
-
-    """Python json.dumps:自动处理转义与 Unicode."""
-
-    return String(_py_json().dumps(v, ensure_ascii=False))
-
-
-
-
-
 def list_todos(req: NovaRequest) raises -> Response:
+    """GET /api/todos —— 返回全部待办.
 
-    """GET /api/todos —— 返回全部待办."""
-
+    ``find_all`` 给的是**原生行**(``List[Row]``),不是 Python 元组:按列名取值,
+    再由 ``json_response_list`` 按结构体字段序列化 —— 转义交给框架,不手拼字符串。
+    """
     var engine = get_engine()
-
     var rows = engine.find_all[Todo]()
-
-    return json(_dumps(_to_list(rows)) + "\n")
-
-
-
+    var todos = List[Todo]()
+    for i in range(len(rows)):
+        var row = rows[i].copy()
+        var todo = Todo()
+        todo.id = row.get("id").as_int()
+        todo.title = row.get("title").as_text()
+        todo.done = row.get("done").as_bool()
+        todos.append(todo^)
+    return json_response_list(todos)
 
 
 def create_todo(req: NovaRequest) raises -> Response:
-
     """POST /api/todos —— 新建一条待办.
 
-
-
     请求体经 ``TodoIn`` 校验;不合规则自动返回 422。
-
     """
-
     var result = parse_body[TodoIn](req)
-
     if result.is_err():
-
         return result.error_response()
-
-
-
     var input = result.unwrap()
-
     var todo = Todo()
-
     todo.title = input.title  # done 保持默认 False
-
-
-
     var engine = get_engine()
-
-    var new_id = engine.save[Todo](todo)
-
-
-
-    var body = (
-
-        '{"id": ' + String(new_id)
-
-        + ', "title": ' + String(_py_json().dumps(PythonObject(todo.title), ensure_ascii=False))
-
-        + ', "done": false}\n'
-
-    )
-
-    return json(body, 201)
-
+    todo.id = engine.save[Todo](todo)
+    return json_response(todo, 201)
 ```
 
 
@@ -988,7 +869,7 @@ def create_todo(req: NovaRequest) raises -> Response:
 
 
 
-最后拼 201 响应。为什么手工拼而不是复用 `_dumps`?因为新 `id` 在 Mojo 侧、是整数,而拼 JSON 时只需要 `title` 走 `dumps`(它会处理引号与转义),数字直接 `String(new_id)` 是安全的。
+最后返回 201。注意这里**不拼字符串**:把自增 `id` 写回 `todo` 之后交给 `json_response(todo, 201)`,按结构体字段序列化 —— 引号与转义交给框架。凡是手拼 JSON 的地方,迟早会漏掉某个该转义的字符。
 
 
 
@@ -1201,217 +1082,97 @@ curl -X POST http://127.0.0.1:8000/api/todos \
 
 
 ```mojo
+"""``/api/todos`` 资源的路由处理器.
 
-"""``/api/todos`` 资源的路由处理器(第 4 章:完整 CRUD-读删)."""
+每个处理器是一个普通函数:接收 ``NovaRequest``,返回 ``Response``。
+"""
 
-from std.python import Python, PythonObject
-
-
+from std.collections import List
+from std.python import Python
 
 from nova.core.request import NovaRequest
-
 from nova.http import Response
-
-from nova.http.responses import json
-
+from nova.http.responses import json, json_response, json_response_list
 from nova.serialization.body import parse_body
 
-
-
 from app.db import get_engine
-
 from app.models import Todo, TodoIn
 
 
-
-
-
-def _py_json() raises -> PythonObject:
-
-    """获取 Python json 模块(import_module 本身有缓存,开销可忽略)."""
-
-    return Python.import_module("json")
-
-
-
-
-
-def _is_none(obj: PythonObject) raises -> Bool:
-
-    """Python 侧判 None:``obj is None``."""
-
-    var r = Python.evaluate("lambda v: v is None")(obj)
-
-    return Int(py=Python.int(r)) != 0
-
-
-
-
-
-def _to_list(rows: PythonObject) raises -> PythonObject:
-
-    """把 SQLite 的行(元组)变成带列名的 dict 列表."""
-
-    var convert = Python.evaluate(
-
-        "lambda rows: [{'id': r[0], 'title': r[1], 'done': bool(r[2])} for r in rows]"
-
-    )
-
-    return convert(rows)
-
-
-
-
-
-def _to_item(row: PythonObject) raises -> PythonObject:
-
-    """把单行变成 dict."""
-
-    var convert = Python.evaluate(
-
-        "lambda r: {'id': r[0], 'title': r[1], 'done': bool(r[2])}"
-
-    )
-
-    return convert(row)
-
-
-
-
-
-def _dumps(v: PythonObject) raises -> String:
-
-    """Python json.dumps:自动处理转义与 Unicode."""
-
-    return String(_py_json().dumps(v, ensure_ascii=False))
-
-
-
-
-
 def list_todos(req: NovaRequest) raises -> Response:
+    """GET /api/todos —— 返回全部待办.
 
-    """GET /api/todos —— 返回全部待办."""
-
+    ``find_all`` 给的是**原生行**(``List[Row]``),不是 Python 元组:按列名取值,
+    再由 ``json_response_list`` 按结构体字段序列化 —— 转义交给框架,不手拼字符串。
+    """
     var engine = get_engine()
-
     var rows = engine.find_all[Todo]()
-
-    return json(_dumps(_to_list(rows)) + "\n")
-
-
-
+    var todos = List[Todo]()
+    for i in range(len(rows)):
+        var row = rows[i].copy()
+        var todo = Todo()
+        todo.id = row.get("id").as_int()
+        todo.title = row.get("title").as_text()
+        todo.done = row.get("done").as_bool()
+        todos.append(todo^)
+    return json_response_list(todos)
 
 
 def create_todo(req: NovaRequest) raises -> Response:
+    """POST /api/todos —— 新建一条待办.
 
-    """POST /api/todos —— 新建一条待办."""
-
+    请求体经 ``TodoIn`` 校验;不合规则自动返回 422。
+    """
     var result = parse_body[TodoIn](req)
-
     if result.is_err():
-
         return result.error_response()
-
-
-
     var input = result.unwrap()
-
     var todo = Todo()
-
-    todo.title = input.title
-
-
-
+    todo.title = input.title  # done 保持默认 False
     var engine = get_engine()
-
-    var new_id = engine.save[Todo](todo)
-
-
-
-    var body = (
-
-        '{"id": ' + String(new_id)
-
-        + ', "title": ' + String(_py_json().dumps(PythonObject(todo.title), ensure_ascii=False))
-
-        + ', "done": false}\n'
-
-    )
-
-    return json(body, 201)
-
-
-
+    todo.id = engine.save[Todo](todo)
+    return json_response(todo, 201)
 
 
 def _parse_id(raw: String) raises -> Int:
-
     """把路径参数转成 Int;不是整数时抛错(handler 转 400)."""
-
     return Int(py=Python.int(raw))
 
 
-
-
-
 def get_todo(req: NovaRequest) raises -> Response:
+    """GET /api/todos/{id} —— 返回单条待办或 404.
 
-    """GET /api/todos/{id} —— 返回单条待办或 404."""
-
+    查不到时 ``find_by_id`` 返回**空行**(``len(row) == 0``),不是 Python 的
+    ``None`` —— 「没有这一行」与「行里字段是空」因此不会被混为一谈。
+    """
     var tid: Int
-
     try:
-
         tid = _parse_id(req.param("id"))
-
     except:
-
         return json('{"error": "id must be an integer"}', 400)
-
-
-
     var engine = get_engine()
-
     var row = engine.find_by_id[Todo](tid)
-
-    if _is_none(row):
-
+    if len(row) == 0:
         return json('{"error": "todo not found"}', 404)
-
-    return json(_dumps(_to_item(row)) + "\n")
-
-
-
+    var todo = Todo()
+    todo.id = row.get("id").as_int()
+    todo.title = row.get("title").as_text()
+    todo.done = row.get("done").as_bool()
+    return json_response(todo)
 
 
 def delete_todo(req: NovaRequest) raises -> Response:
-
     """DELETE /api/todos/{id} —— 删除一条待办."""
-
     var tid: Int
-
     try:
-
         tid = _parse_id(req.param("id"))
-
     except:
-
         return json('{"error": "id must be an integer"}', 400)
-
-
-
     var engine = get_engine()
-
     var deleted = engine.delete_by_id[Todo](tid)
-
     if deleted == 0:
-
         return json('{"error": "todo not found"}', 404)
-
     return json('{"ok": true}\n')
-
 ```
 
 
@@ -1424,7 +1185,7 @@ def delete_todo(req: NovaRequest) raises -> Response:
 
 
 
-**"不存在"怎么表达**。`find_by_id` 查不到时返回 Python 的 `None`(不是空对象),用 `_is_none(...)` 判断后回 404。`delete_by_id` 返回受影响行数,`0` 行意味着本来就不存在,同样回 404。这里的三条规则请记牢:**请求格式坏 = 400,资源不存在 = 404,数据语义不合规 = 422**(第 3 章)。一个 API 把这三个表达清楚,调用方就不用猜。
+**"不存在"怎么表达**。`find_by_id` 查不到时返回**空行**(`len(row) == 0`),不是 Python 的 `None` —— 用 `len(row) == 0` 判断后回 404;行里字段为空是另一回事,两者不会被混为一谈。`delete_by_id` 返回受影响行数,`0` 行意味着本来就不存在,同样回 404。这里的三条规则请记牢:**请求格式坏 = 400,资源不存在 = 404,数据语义不合规 = 422**(第 3 章)。一个 API 把这三个表达清楚,调用方就不用猜。
 
 
 

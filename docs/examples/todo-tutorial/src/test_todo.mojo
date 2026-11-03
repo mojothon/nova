@@ -96,9 +96,9 @@ def main() raises:
 
     var b2 = body_text(r2)
 
-    check(b2.find('"id": 1') >= 0, "创建结果带自增 id=1")
+    check(b2.find('"id":1') >= 0, "创建结果带自增 id=1")
 
-    check(b2.find('"title": "buy milk"') >= 0, "创建结果回显 title")
+    check(b2.find('"title":"buy milk"') >= 0, "创建结果回显 title")
 
 
 
@@ -106,7 +106,7 @@ def main() raises:
 
     var r3 = client.get("/api/todos")
 
-    check(body_text(r3).find('"title": "buy milk"') >= 0, "列表包含新创建的待办")
+    check(body_text(r3).find('"title":"buy milk"') >= 0, "列表包含新创建的待办")
 
 
 
@@ -116,7 +116,7 @@ def main() raises:
 
     check(r4.status == 200, "GET /api/todos/1 应该 200")
 
-    check(body_text(r4).find('"done": false') >= 0, "done 默认是 false")
+    check(body_text(r4).find('"done":false') >= 0, "done 默认是 false")
 
 
 
