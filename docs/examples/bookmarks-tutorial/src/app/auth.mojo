@@ -15,6 +15,7 @@ from nova.core.rand import constant_time_compare, random_hex
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.orm import Query
+from nova.orm.rowvalue import Row
 from nova.security import jwt_create, jwt_verify
 from nova.session import session_destroy, session_get, session_rotate, session_set
 
@@ -74,8 +75,8 @@ def logout_user(req: NovaRequest) raises:
 # ── 用户查询 ─────────────────────────────────────────────
 
 
-def find_user_by_username(name: String) raises -> PythonObject:
-    """按用户名查用户;命中返回 (id, username, email, password_hash),否则 None.
+def find_user_by_username(name: String) raises -> Row:
+    """按用户名查用户;命中返回整行,查不到返回空行(``len(row) == 0``).
 
     第七章之前这里用 find_all + Python 全表过滤;现在改成 WHERE 查询,
     走 users(username) 唯一索引,而不是把所有行读进内存再筛。
@@ -122,9 +123,9 @@ def _remembered_username(sub: String) raises -> String:
     """
     var engine = get_engine()
     var row = engine.find_by_id[User](Int(sub))
-    if not is_some(row):
+    if len(row) == 0:
         return ""
-    return String(row[1])
+    return row.get("username").as_text()
 
 
 def remember_me_auto(var req: NovaRequest, pipeline: Pipeline) raises -> Response:

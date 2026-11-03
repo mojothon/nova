@@ -8,9 +8,11 @@ WAL 模式与外键由 ``Engine.connect()`` 自动开启。bookmarks 表带
 显式外键约束:先建 users 表,再以 ``create_table_with_fks`` 建 bookmarks。
 """
 
+from std.collections import List
 from std.python import Python, PythonObject
 
 from nova.orm import Engine, SQLiteFFIDriver
+from nova.orm.rowvalue import DbValue
 
 from app.models import User, Bookmark
 
@@ -27,7 +29,7 @@ def init_db(dsn: String = "sqlite:///bookmarks.db") raises:
     # 「用户名不重复」这种业务规则用原生 SQL 声明(幂等:IF NOT EXISTS)。
     _ = engine.driver.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)",
-        Python.list(),
+        List[DbValue](),
     )
 
     var fks = Python.list()

@@ -103,7 +103,7 @@ def register_post(req: NovaRequest) raises -> Response:
     var errors = Python.list()
     if username == "":
         _ = errors.append(PythonObject("err.username_required"))
-    elif is_some(find_user_by_username(username)):
+    elif len(find_user_by_username(username)) > 0:
         _ = errors.append(PythonObject("err.username_taken"))
     if not _valid_email(email):
         _ = errors.append(PythonObject("err.email_invalid"))
@@ -165,11 +165,10 @@ def login_post(req: NovaRequest) raises -> Response:
     var ok = False
     var uid = 0
     var email = ""
-    if is_some(row):
-        var uid_py = Python.int(row[0])
-        uid = Int(py=uid_py)
-        email = String(row[2])
-        ok = verify_password(password, String(row[3]))
+    if len(row) > 0:
+        uid = row.get("id").as_int()
+        email = row.get("email").as_text()
+        ok = verify_password(password, row.get("password_hash").as_text())
 
     if not ok:
         var d = _ctx(req, "login")
@@ -235,11 +234,11 @@ def bookmarks_page(req: NovaRequest) raises -> Response:
     var mine = q.all()
     var items = Python.list()
     for i in range(len(mine)):
-        var r = mine[i]
+        var r = mine[i].copy()
         var dd = Python.dict()
-        _dict_set(dd, "id", r[0])
-        _dict_set(dd, "title", r[2])
-        _dict_set(dd, "url", r[3])
+        _dict_set(dd, "id", PythonObject(r[0].as_text()))
+        _dict_set(dd, "title", PythonObject(r[2].as_text()))
+        _dict_set(dd, "url", PythonObject(r[3].as_text()))
         _ = items.append(dd)
     _dict_set(d, "bookmarks", items)
     return _render("templates/bookmarks.html", d)

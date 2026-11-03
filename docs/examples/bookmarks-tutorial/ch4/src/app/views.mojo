@@ -14,6 +14,7 @@ from nova.core.request import NovaRequest
 from nova.http import FormData, Response
 from nova.http.responses import redirect, text
 from nova.http.template import TemplateResponse
+from nova.orm import Query
 from nova.security import hash_password, verify_password
 
 from app.auth import (
@@ -67,17 +68,17 @@ def _valid_email(email: String) -> Bool:
 def _bookmarks_for(uid: String) raises -> PythonObject:
     """取出属于 uid 的书签,包成模板可遍历的 dict 列表。"""
     var engine = get_engine()
-    var rows = engine.find_all[Bookmark]()
-    var mine = Python.evaluate(
-        "lambda rows, u: [r for r in rows if r[1] == u]"
-    )(rows, PythonObject(Int(uid)))
+    var q = Query[Bookmark]()
+    q.bind(engine)
+    q.filter_eq("user_id", PythonObject(Int(uid)))
+    var mine = q.all()
     var items = Python.list()
     for i in range(len(mine)):
-        var r = mine[i]
+        var r = mine[i].copy()
         var dd = Python.dict()
-        _dict_set(dd, "id", r[0])
-        _dict_set(dd, "title", r[2])
-        _dict_set(dd, "url", r[3])
+        _dict_set(dd, "id", PythonObject(r[0].as_text()))
+        _dict_set(dd, "title", PythonObject(r[2].as_text()))
+        _dict_set(dd, "url", PythonObject(r[3].as_text()))
         _ = items.append(dd)
     return items
 
@@ -111,7 +112,7 @@ def register_post(req: NovaRequest) raises -> Response:
     var errors = Python.list()
     if username == "":
         _ = errors.append(PythonObject("Username is required."))
-    elif is_some(find_user_by_username(username)):
+    elif len(find_user_by_username(username)) > 0:
         _ = errors.append(PythonObject("That username is already taken."))
     if not _valid_email(email):
         _ = errors.append(PythonObject("Please enter a valid email address."))
@@ -151,10 +152,9 @@ def login_post(req: NovaRequest) raises -> Response:
 
     var ok = False
     var uid = 0
-    if is_some(row):
-        var uid_py = Python.int(row[0])
-        uid = Int(py=uid_py)
-        ok = verify_password(password, String(row[3]))
+    if len(row) > 0:
+        uid = row.get("id").as_int()
+        ok = verify_password(password, row.get("password_hash").as_text())
 
     if not ok:
         var d = _ctx(req, "login")
@@ -231,11 +231,11 @@ def delete_bookmark_post(req: NovaRequest) raises -> Response:
     var fd = req.form()
     var id_s = _field(fd, "bookmark_id")
     var engine = get_engine()
-    var rows = engine.find_all[Bookmark]()
-    var mine = Python.evaluate(
-        "lambda rows, i, u: any(r[0] == int(i) and r[1] == int(u) for r in rows)"
-    )(rows, PythonObject(id_s), PythonObject(current_user_id(req)))
-    if Int(py=Python.int(mine)) == 0:
+    var q = Query[Bookmark]()
+    q.bind(engine)
+    q.filter_eq("id", PythonObject(Int(id_s)))
+    q.filter_eq("user_id", PythonObject(Int(current_user_id(req))))
+    if len(q.all()) == 0:
         return text("Not found", 404)
     _ = engine.delete_by_id[Bookmark](Int(id_s))
     return redirect("/bookmarks", 303)

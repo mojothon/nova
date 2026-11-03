@@ -94,7 +94,7 @@ def register_post(req: NovaRequest) raises -> Response:
     var errors = Python.list()
     if username == "":
         _ = errors.append(PythonObject("Username is required."))
-    elif is_some(find_user_by_username(username)):
+    elif len(find_user_by_username(username)) > 0:
         _ = errors.append(PythonObject("That username is already taken."))
     if not _valid_email(email):
         _ = errors.append(PythonObject("Please enter a valid email address."))
@@ -134,10 +134,9 @@ def login_post(req: NovaRequest) raises -> Response:
 
     var ok = False
     var uid = 0
-    if is_some(row):
-        var uid_py = Python.int(row[0])
-        uid = Int(py=uid_py)
-        ok = verify_password(password, String(row[3]))
+    if len(row) > 0:
+        uid = row.get("id").as_int()
+        ok = verify_password(password, row.get("password_hash").as_text())
 
     if not ok:
         var d = _ctx(req, "login")

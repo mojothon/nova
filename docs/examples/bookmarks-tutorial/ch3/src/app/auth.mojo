@@ -10,6 +10,8 @@
 from std.python import Python, PythonObject
 
 from nova.core.request import NovaRequest
+from nova.orm import Query
+from nova.orm.rowvalue import Row
 from nova.session import session_destroy, session_get, session_rotate, session_set
 
 from app.db import get_engine
@@ -51,10 +53,10 @@ def logout_user(req: NovaRequest) raises:
     session_destroy(req)
 
 
-def find_user_by_username(name: String) raises -> PythonObject:
-    """按用户名找用户;命中返回 (id, username, email, password_hash)。"""
+def find_user_by_username(name: String) raises -> Row:
+    """按用户名找用户;命中返回整行,查不到返回空行(``len(row) == 0``)。"""
     var engine = get_engine()
-    var rows = engine.find_all[User]()
-    return Python.evaluate(
-        "lambda rows, n: next((r for r in rows if r[1] == n), None)"
-    )(rows, PythonObject(name))
+    var q = Query[User]()
+    q.bind(engine)
+    q.filter_eq("username", PythonObject(name))
+    return q.first()

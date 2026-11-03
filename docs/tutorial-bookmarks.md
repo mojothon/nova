@@ -642,26 +642,22 @@ session_destroy(req)     # 登出:删掉服务端会话
 ```mojo
 """第三章:会话基础 —— 登录态读写与用户查询.
 
-会话数据由 mount_session(main.mojo)挂载的签名 Cookie + 服务端存储
+会话数据由 ``mount_session``(main.mojo)挂载的签名 Cookie + 服务端存储
 提供。本模块把「当前用户是谁」封装成几个原语,页面视图直接调用。
 
-模块级可变状态在 Mojo 1.0 里不可行,因此会话状态全部挂在 req 上,
-通过 nova.session 的 session_get / session_set 读写。
+模块级可变状态在 Mojo 1.0 里不可行,因此会话状态全部挂在 ``req`` 上,
+通过 ``nova.session`` 的 ``session_get`` / ``session_set`` 读写。
 """
 
 from std.python import Python, PythonObject
 
 from nova.core.request import NovaRequest
+from nova.orm import Query
+from nova.orm.rowvalue import Row
 from nova.session import session_destroy, session_get, session_rotate, session_set
 
 from app.db import get_engine
 from app.models import User
-
-
-def is_some(v: PythonObject) raises -> Bool:
-    """判断 Python 对象不是 None。"""
-    var hit = Python.evaluate("lambda x: x is not None")(v)
-    return Int(py=Python.int(hit)) != 0
 
 
 def session_str(req: NovaRequest, key: String) raises -> String:
@@ -693,23 +689,23 @@ def logout_user(req: NovaRequest) raises:
     session_destroy(req)
 
 
-def find_user_by_username(name: String) raises -> PythonObject:
-    """按用户名找用户;命中返回 (id, username, email, password_hash)。"""
+def find_user_by_username(name: String) raises -> Row:
+    """按用户名找用户;命中返回整行,查不到返回空行(``len(row) == 0``)。"""
     var engine = get_engine()
-    var rows = engine.find_all[User]()
-    return Python.evaluate(
-        "lambda rows, n: next((r for r in rows if r[1] == n), None)"
-    )(rows, PythonObject(name))
+    var q = Query[User]()
+    q.bind(engine)
+    q.filter_eq("username", PythonObject(name))
+    return q.first()
 ```
 
 三个细节值得展开:
 
-- **`is_some`**:`find_user_by_username` 用 `next(..., None)` 返回「命中或
-  None」。判断「找到没」不能直接 `== None`(PythonObject 比较的坑),所以
-  用 lambda 问 `x is not None`,再转 Int 判断。
-- **`find_user_by_username` 为什么扫全表**:这是教程的诚实之处——没有教
-  你假装写了索引。真实工程里这行应该换成按 username 的索引查询;
-  Nova ORM 查询器(`q.filter_eq`)可以做到,后续教程会讲。
+- **「找到没」怎么判**:`find_by_id` / `q.first()` 查不到时返回**空行**,
+  用 `len(row) == 0` 判断。行本身永远是行,不需要为「可能是 None」再写一层
+  Python 判定 —— 第三章早期的 `is_some` 因此被删掉了。
+- **`find_user_by_username` 走索引**:`q.filter_eq("username", ...)` 生成
+  `WHERE username = ?`,命中 `users(username)` 唯一索引,而不是把整张表读进
+  内存再筛。第二章的版本是扫全表的,第七章把它换掉时顺手把这段也升了级。
 - **`login_user` 里 `session_rotate`**:登录成功(身份边界变化)时换掉
   session id,防会话固定攻击。这是教程里第一个「看起来多余但必须做」的安全
   动作,第五章的 CSRF 是第二个。
@@ -732,7 +728,7 @@ def register_post(req: NovaRequest) raises -> Response:
     var errors = Python.list()
     if username == "":
         _ = errors.append(PythonObject("Username is required."))
-    elif is_some(find_user_by_username(username)):
+    elif len(find_user_by_username(username)) > 0:
         _ = errors.append(PythonObject("That username is already taken."))
     if not _valid_email(email):
         _ = errors.append(PythonObject("Please enter a valid email address."))
@@ -786,10 +782,9 @@ def login_post(req: NovaRequest) raises -> Response:
 
     var ok = False
     var uid = 0
-    if is_some(row):
-        var uid_py = Python.int(row[0])
-        uid = Int(py=uid_py)
-        ok = verify_password(password, String(row[3]))
+    if len(row) > 0:
+        uid = row.get("id").as_int()
+        ok = verify_password(password, row.get("password_hash").as_text())
 
     if not ok:
         var d = _ctx(req, "login")
@@ -1027,17 +1022,17 @@ def bookmarks_page(req: NovaRequest) raises -> Response:
 def _bookmarks_for(uid: String) raises -> PythonObject:
     """取出属于 uid 的书签,包成模板可遍历的 dict 列表。"""
     var engine = get_engine()
-    var rows = engine.find_all[Bookmark]()
-    var mine = Python.evaluate(
-        "lambda rows, u: [r for r in rows if r[1] == u]"
-    )(rows, PythonObject(Int(uid)))
+    var q = Query[Bookmark]()
+    q.bind(engine)
+    q.filter_eq("user_id", PythonObject(Int(uid)))
+    var mine = q.all()
     var items = Python.list()
     for i in range(len(mine)):
-        var r = mine[i]
+        var r = mine[i].copy()
         var dd = Python.dict()
-        _dict_set(dd, "id", r[0])
-        _dict_set(dd, "title", r[2])
-        _dict_set(dd, "url", r[3])
+        _dict_set(dd, "id", PythonObject(r[0].as_text()))
+        _dict_set(dd, "title", PythonObject(r[2].as_text()))
+        _dict_set(dd, "url", PythonObject(r[3].as_text()))
         _ = items.append(dd)
     return items
 ```
@@ -1105,11 +1100,11 @@ def delete_bookmark_post(req: NovaRequest) raises -> Response:
     var fd = req.form()
     var id_s = _field(fd, "bookmark_id")
     var engine = get_engine()
-    var rows = engine.find_all[Bookmark]()
-    var mine = Python.evaluate(
-        "lambda rows, i, u: any(r[0] == int(i) and r[1] == int(u) for r in rows)"
-    )(rows, PythonObject(id_s), PythonObject(current_user_id(req)))
-    if Int(py=Python.int(mine)) == 0:
+    var q = Query[Bookmark]()
+    q.bind(engine)
+    q.filter_eq("id", PythonObject(Int(id_s)))
+    q.filter_eq("user_id", PythonObject(Int(current_user_id(req))))
+    if len(q.all()) == 0:
         return text("Not found", 404)
     _ = engine.delete_by_id[Bookmark](Int(id_s))
     return redirect("/bookmarks", 303)
@@ -1346,13 +1341,10 @@ def remember_me_auto(var req: NovaRequest, pipeline: Pipeline) raises -> Respons
         var claims = jwt_verify(app_secret(), cookie)
         var uid = String(claims["sub"])
         var engine = get_engine()
-        var rows = engine.find_all[User]()
-        var u = Python.evaluate(
-            "lambda rows, i: next((r for r in rows if str(r[0]) == i), None)"
-        )(rows, PythonObject(uid))
-        if Int(py=Python.evaluate("lambda x: x is not None")(u)) == 0:
+        var u = engine.find_by_id[User](Int(uid))
+        if len(u) == 0:
             return pipeline.next(req^)  # 用户已被删除
-        var username = String(u[1])
+        var username = u.get("username").as_text()
         session_set(req, "user_id", PythonObject(uid))
         session_set(req, "username", PythonObject(username))
         session_rotate(req)
@@ -1860,9 +1852,9 @@ def _remembered_username(sub: String) raises -> String:
     """
     var engine = get_engine()
     var row = engine.find_by_id[User](Int(sub))
-    if not is_some(row):
+    if len(row) == 0:
         return ""
-    return String(row[1])
+    return row.get("username").as_text()
 ```
 
 `find_by_id` 是主键的直接通道:按用户 id 取一行,比 `filter_eq("id", …)`
@@ -2066,8 +2058,8 @@ sqlite3 bookmarks.db "PRAGMA index_list('users');"
 - **`filter_eq` 列名拼错**:列名是运行时字符串,拼错不会编译报错,而是
   运行时 `no such column`。跟 6.5 的词条 key 一样,是字符串型错误——
   端到端测试(第 12、13 条)是它们的第一道哨兵。
-- **`first()` 没命中返回 `None`**:还记得第三章的 `is_some` 吗?查询
-  空结果在 Mojo 里是 Python `None`,别对空行直接下标。
+- **`first()` 没命中返回空行**:行对象永远存在,只是 `len(row) == 0`;
+  先判空再取值,别对空行直接下标(空行下标会抛错,不是给你一个 `None`)。
 
 第七章结束——终点态 `src/` 现在带着唯一索引、按列查询和 13 条断言。
 往下翻,看看七章下来你手里攥着的东西。
