@@ -46,7 +46,13 @@ jobs:
     name: Compile gate
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
+      # clean: false —— 让 .pixi 活过 checkout。self-hosted runner 与开发机同机，
+      # 工作区目录在两次运行之间是同一个，而默认的 git clean -ffdx 会在每次运行开始时
+      # 删掉整个 .pixi（含 Mojo 编译器缓存 share/max/cache）⇒ 148 个测试全量冷编译，
+      # 零警告门禁实测 >1800 s（热缓存 621 s），2026-11-03 就是这样超时红的。
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -104,6 +110,8 @@ jobs:
     # (主题 shadocs 只有 PyPI 有;两个都放 [pypi-dependencies],别混装 conda 版 mkdocs)。
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -138,6 +146,8 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -187,6 +197,8 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -217,6 +229,8 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -257,6 +271,8 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -304,6 +320,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -380,6 +398,8 @@ jobs:
       NOVA_DB_STRICT: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |
@@ -411,6 +431,8 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
         if: vars.CI_RUNNER != ''
         run: |

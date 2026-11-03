@@ -36,17 +36,25 @@ case "${1:-}" in
     ;;
 esac
 
-# 单道门禁的上限。取 1800 s 而不是 900 s：零警告在抢核时会跑到 620 s（实测 2026-11-03），
-# 按「CI 机器永远空闲」设超时，只会换来一次假红。
+# 单道门禁的默认上限。静态门禁是秒级，1800 s 对它们只是「卡死兜底」。
 GATE_TIMEOUT="${GATE_TIMEOUT:-1800}"
+
+# 零警告单独给更宽的预算，因为它的成本取决于缓存冷热而不是代码规模：
+#   热缓存（.pixi/envs/default/share/max/cache 还在）  621 s
+#   冷缓存（actions/checkout 的 git clean -ffdx 把 .pixi 删了，148 个测试全量重编）>1800 s
+# 2026-11-03 的 CI 就是这样超时红了一次 —— 红的是超时，不是警告。两个都修：
+# 这里给足预算，ci.yml 那边让 .pixi 活过 checkout（clean: false），恢复热缓存。
+ZERO_WARNING_TIMEOUT="${ZERO_WARNING_TIMEOUT:-3600}"
 
 keys=()
 names=()
 cmds=()
+budgets=()
 add() {
   keys+=("$1")
   names+=("$2")
   cmds+=("$3")
+  budgets+=("${4:-$GATE_TIMEOUT}")
 }
 
 # ── fast：纯静态，不编译 ───────────────────────────────────────────────
@@ -58,7 +66,7 @@ add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
 
 # ── full：多出来的两道都要过编译器 ─────────────────────────────────────
 if [ "$MODE" = "full" ]; then
-  add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh"
+  add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh" "$ZERO_WARNING_TIMEOUT"
   add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
 fi
 
@@ -72,8 +80,9 @@ durations=()
 for i in "${!names[@]}"; do
   key="${keys[$i]}"
   label="${names[$i]}"
+  budget="${budgets[$i]}"
   start=$(date +%s%N)
-  out=$(timeout "$GATE_TIMEOUT" bash -c "${cmds[$i]}" 2>&1)
+  out=$(timeout "$budget" bash -c "${cmds[$i]}" 2>&1)
   rc=$?
   elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
   durations+=("$elapsed")
@@ -84,7 +93,7 @@ for i in "${!names[@]}"; do
   else
     fail=1
     if [ $rc -eq 124 ]; then
-      printf '  ⏱️  %-14s %6d ms   %s（超时 >%ss）\n' "$key" "$elapsed" "$label" "$GATE_TIMEOUT"
+      printf '  ⏱️  %-14s %6d ms   %s（超时 >%ss）\n' "$key" "$elapsed" "$label" "$budget"
       results+=("timeout")
     else
       printf '  ❌ %-14s %6d ms   %s\n' "$key" "$elapsed" "$label"

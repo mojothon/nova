@@ -187,6 +187,13 @@
 
 ### Fixed
 
+- **`gates-full` 进 CI 第一次真跑就超时（红的是超时，不是警告）**：零警告在本机 621 s，在 CI 却
+  1800 s 用尽 —— `actions/checkout` 默认 `clean: true`（`git clean -ffdx`）每次运行都删掉整个
+  `.pixi`，连同其中的 Mojo 编译缓存 `share/max/cache`，于是 148 个测试文件全量冷编译。现在 9 处
+  checkout 全部 `clean: false`（runner 与开发机同机，工作区复用；已跟踪文件仍由 `git checkout --force`
+  更新），并给编译型门禁单独的 `ZERO_WARNING_TIMEOUT`（默认 3600 s，静态门禁仍用 `GATE_TIMEOUT`）。
+  逐道结果表里超时与断言失败分开标记。
+
 - **教程示例在 ORM「原生行」改造后全线编译不过**（CI `tutorial-smoke` 因此红着）：`find_all` 早已返回
   `List[Row]`，而五份 todos 快照仍把行当 Python 元组传给 `Python.evaluate` 的 lambda，`find_by_id` 的
   「查不到」也还在用 Python 的 `None` 判断。现在按原生 API 重写：`row.get(name).as_int()/.as_text()/.as_bool()`
