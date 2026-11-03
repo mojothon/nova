@@ -160,6 +160,15 @@
 
 ### Fixed
 
+- **`req.header("content-type")` 不再返回空串**（`nova.core.request`）：`docs/requests.md` 承诺
+  「大小写不敏感的查找」，但实现只在**包头存成小写**时才折 —— 内核把常用头按规范大小写存
+  （`Content-Type` / `Accept-Encoding`），于是文档里那个示例恰好是最不成立的方向。
+  现在补上第三步：前两步（原样查、把查询词折成小写再查）都落空时，把**存储键**折成小写逐条比对
+  （`_ascii_lower_eq`，零分配，避免为每个存储键建一个 String）。仅在 miss 时执行，命中路径零开销；
+  CORS 每请求读的两个预检头实测与上一版无可分辨差异（交错三轮中位 64.1k vs 64.3k req/s）。
+  `tests/test_request.mojo` 覆盖三个方向与「前缀不误匹配」，变异（让第三步恒不匹配）后精确红在
+  「lowercase query」。
+
 - **`PooledSession.create_all` / `drop_table` 补上回归与文档**（`tests/test_pool.mojo`）。
   这两个方法此前**零调用方、零测试、零文档** —— 实现是对的，只是没有任何东西看着它。
   它们与 `Engine` 的同名方法对齐，属于公开 API，所以不是删掉，而是补测。

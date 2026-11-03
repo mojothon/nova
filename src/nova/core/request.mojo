@@ -37,6 +37,26 @@ def _ascii_lower(s: String) -> String:
     return String(unsafe_from_utf8=Span[UInt8, _](buf))
 
 
+def _ascii_lower_eq(s: String, folded: String) -> Bool:
+    """True when ``s`` folds to ``folded`` — ``folded`` must already be lowercase.
+
+    The allocation-free counterpart of ``_ascii_lower(s) == folded``: only used
+    by the last-ditch scan in ``header()``, where allocating a String per stored
+    key would cost more than the comparison it feeds.
+    """
+    var a = s.as_bytes()
+    var b = folded.as_bytes()
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        var c = a[i]
+        if c >= UInt8(65) and c <= UInt8(90):
+            c += UInt8(32)
+        if c != b[i]:
+            return False
+    return True
+
+
 struct NovaRequest(Movable):
     """Nova request: copies key fields from flare ``Request`` + route params.
 
@@ -272,7 +292,22 @@ struct NovaRequest(Movable):
         return String(unsafe_from_utf8=Span[UInt8, _](acc))
     
     def header(self, key: String, default: String = "") -> String:
-        """Get an HTTP request header (case-insensitive)."""
+        """Get an HTTP request header, ignoring case.
+
+        The kernel stores headers under their canonical spelling
+        (``Accept-Encoding``) while ``traceparent`` / ``tracestate`` are
+        deliberately lowercase, so no single spelling is universal and the
+        lookup tries all of them:
+
+        1. the key verbatim — the common case, one dict probe;
+        2. the key folded to lowercase — covers a lowercase-stored header
+           queried in any casing, and any key already all-lowercase;
+        3. a scan folding *what is stored* — the only way to reach a header
+           stored canonically (``Content-Type``) from a lowercase query.
+
+        Step 3 is allocation-free but linear, so it only runs on a miss;
+        a hit at step 1 or 2 never pays it.
+        """
         # Try exact match first
         var opt_val = self.headers.find(key)
         if opt_val:
@@ -283,6 +318,11 @@ struct NovaRequest(Movable):
             var opt_val2 = self.headers.find(lower_key)
             if opt_val2:
                 return opt_val2.value()
+        # Last resort: the stored spelling may be canonical. Compare folded
+        # forms so an all-caps query reaches it too.
+        for kv in self.headers.items():
+            if _ascii_lower_eq(kv.key, lower_key):
+                return kv.value
         return default
 
     def peer_ip(self) -> String:

@@ -1,19 +1,20 @@
-"""``NovaRequest.header()`` 的大小写回退（性能改动的护栏）。
+"""``NovaRequest.header()`` 的大小写语义。
 
-内核把常用头按**规范大小写**存进 ``req.headers``（``Origin`` / ``Accept-Encoding`` …），
-``traceparent`` / ``tracestate`` 则刻意存小写。``header()`` 的做法是：先按原样查，
-查不到再把 **key** 折成小写查一次。
+``docs/requests.md`` 承诺「大小写不敏感的查找」，但内核把常用头按**规范大小写**存进
+``req.headers``（``Origin`` / ``Accept-Encoding`` …），而 ``traceparent`` / ``tracestate``
+刻意存小写 —— 没有哪一种拼写是通用的。``header()`` 因此要走三步：
 
-这条回退现在用 ``_ascii_lower``（只折 ``A-Z``，29 字符约 377 ns）代替
-``String.lower()``（Unicode 感知，同长度约 2,897 ns，实测）。纯性能改动，语义必须一字不变。
+1. 原样查（常见路径，一次 dict 探测）；
+2. 查询词折成小写再查（覆盖「存小写」的头，以及本来就全小写的查询）；
+3. 把**存储键**折成小写逐条比对（唯一能从小写查询够到规范大小写的路）。
 
-为什么需要这个文件：把 ``_ascii_lower`` 改坏（例如不再折叠）时，全量套件**不会红** ——
-压缩用例只断言「不该压缩时原样返回」，查找失败同样满足；静态资源用例查的是
-``Response.header()``（``HeaderMap``，另一套实现）。这条回退原先没有任何守卫。
+三步都不带 Unicode 折叠：HTTP 字段名按 RFC 9110 §5.1 是 ASCII token，所以第 2、3 步都用
+``_ascii_lower`` / ``_ascii_lower_eq``（只折 ``A-Z``）而不是 ``String.lower()``（Unicode 感知，
+29 字符约 2,897 ns vs 377 ns，实测）。第 3 步是 O(n) 但零分配，且只在 miss 时才跑。
 
-已知缺口（不属本文件范围，另行处理）：折叠只作用于查询词，因此
-「存规范大小写 + 用小写查」（``headers["Content-Type"]`` 后查 ``header("content-type")``）
-查不到。断言只覆盖当前实现真正成立的方向，不把缺口写成预期。
+这个文件补的是原先的空白：把折叠改坏时，全量套件**不会红** —— 压缩用例只断言「不该压缩时
+原样返回」，查找失败同样满足；静态资源用例查的是 ``Response.header()``（``HeaderMap``，
+另一套实现）。
 """
 
 from std.collections import Dict, List
@@ -34,18 +35,27 @@ def _req() raises -> NovaRequest:
 
 
 def test_exact_spelling_answers() raises:
-    """The direct hit — no folding involved, and the value comes back as-is."""
+    """Step 1 — the direct hit, no folding involved."""
     var req = _req()
     req.headers["Accept-Encoding"] = "gzip"
     check(req.header("Accept-Encoding") == "gzip", "exact spelling answers")
 
 
-def test_folding_reaches_lowercase_stored_headers() raises:
-    """A canonically-spelled query reaches a lowercase-stored header.
+def test_canonically_stored_header_is_reachable_from_lowercase() raises:
+    """Step 3 — the documented promise, and the case that used to return "".
 
-    This is the direction the fold can serve: ``traceparent`` / ``tracestate``
-    are stored lowercase precisely so that either spelling works.
+    ``headers["Content-Type"]`` is how the kernel stores it; a handler asking
+    for ``"content-type"`` must still find it.
     """
+    var req = _req()
+    req.headers["Content-Type"] = "application/json"
+    check(req.header("content-type") == "application/json", "lowercase query")
+    check(req.header("CONTENT-TYPE") == "application/json", "uppercase query")
+    check(req.header("Content-Type") == "application/json", "canonical query")
+
+
+def test_lowercase_stored_header_is_reachable_from_any_case() raises:
+    """Step 2 — ``traceparent`` / ``tracestate`` are stored lowercase on purpose."""
     var req = _req()
     req.headers["traceparent"] = "00-abc-def-01"
     check(req.header("traceparent") == "00-abc-def-01", "lowercase query answers")
@@ -56,10 +66,11 @@ def test_folding_reaches_lowercase_stored_headers() raises:
 
 
 def test_hyphens_and_digits_survive_folding() raises:
-    """``_ascii_lower`` must leave ``-`` and ``0-9`` alone — only ``A-Z`` folds."""
+    """Folding must touch ``A-Z`` only — ``-`` and digits are part of the name."""
     var req = _req()
-    req.headers["x-request-id-2"] = "abc"
-    check(req.header("X-Request-ID-2") == "abc", "uppercase query reaches it")
+    req.headers["X-Request-ID-2"] = "abc"
+    check(req.header("x-request-id-2") == "abc", "lowercase query reaches it")
+    check(req.header("X-REQUEST-ID-2") == "abc", "uppercase query reaches it")
 
 
 def test_absent_header_returns_default() raises:
@@ -74,7 +85,7 @@ def test_absent_header_returns_default() raises:
 
 
 def test_empty_value_is_not_a_miss() raises:
-    """A stored empty string still exists — ``find`` answers, folding is skipped."""
+    """A stored empty string still exists — ``find`` answers, nothing folds."""
     var req = _req()
     req.headers["X-Blank"] = ""
     check(
@@ -83,10 +94,20 @@ def test_empty_value_is_not_a_miss() raises:
     )
 
 
+def test_scan_does_not_confuse_prefixes() raises:
+    """A folded comparison must match whole names, not prefixes."""
+    var req = _req()
+    req.headers["Content-Type-Extra"] = "wrong"
+    check(req.header("content-type", "none") == "none", "shorter key does not match")
+    check(req.header("content-type-extra") == "wrong", "the whole name does match")
+
+
 def main() raises:
     test_exact_spelling_answers()
-    test_folding_reaches_lowercase_stored_headers()
+    test_canonically_stored_header_is_reachable_from_lowercase()
+    test_lowercase_stored_header_is_reachable_from_any_case()
     test_hyphens_and_digits_survive_folding()
     test_absent_header_returns_default()
     test_empty_value_is_not_a_miss()
-    print("\n=== ALL REQUEST TESTS PASSED (5 tests) ===")
+    test_scan_does_not_confuse_prefixes()
+    print("\n=== ALL REQUEST TESTS PASSED (7 tests) ===")
