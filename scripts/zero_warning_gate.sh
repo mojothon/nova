@@ -23,7 +23,16 @@ export CONDA_PREFIX="$PROJECT_ROOT/.pixi/envs/default"
 export PYTHONPATH="$PROJECT_ROOT/../mojo-bcrypt"
 
 LOG="$(mktemp)"
-trap 'rm -f "$LOG"' EXIT
+TEST_LOG_DIR="$(mktemp -d)"
+trap 'rm -f "$LOG"; rm -rf "$TEST_LOG_DIR"' EXIT
+
+# 测试文件的编译并行度。139 个文件串行要 448 s(热缓存,8 核实测 2026-11-04),
+# 是整道门禁里最贵的一段;8 路并行 114 s、139/139 全绿且警告零丢失。
+# 默认按核数,封顶 8:每个 mojo 编译进程峰值内存不小,核多的机器上开满反而会换页。
+# 想复现串行行为(排查并行相关的假绿)用 GATE_JOBS=1。
+GATE_JOBS="${GATE_JOBS:-$(nproc)}"
+[ "$GATE_JOBS" -gt 8 ] && GATE_JOBS=8
+[ "$GATE_JOBS" -lt 1 ] && GATE_JOBS=1
 
 # recipe source 形状校验:rattler-build 把目录 path「内容平铺」到 work 根,
 # 若 source 收窄成 `- path: nova`,work/ 将丢失 nova/ 包目录,打包脚本里的
@@ -82,20 +91,60 @@ if ! pixi run mojo build -I src scripts/gate_probe.mojo -o /tmp/nova_gate_probe 
 fi
 rm -f /tmp/nova_gate_probe
 
-echo "--- Compiling all test files ---"
-FAILED_TESTS=0
+echo "--- Compiling all test files ($GATE_JOBS 路并行) ---"
+
+# 单个测试文件的编译:一次一个,由下面那个 pixi 会话批量拉起来。
 # test_sqlite_ffi instantiates SQLiteFFIDriver bodies (-lsqlite3) and any
 # test that pulls in nova.app instantiates the HTTP/3 thread entry
 # (-lpython3.14 for PyGILState).  Harmless when a test needs neither.
-for t in tests/test_*.mojo; do
-    if ! pixi run mojo build -I src "$t" -o /tmp/nova_gate_test_bin \
-        -Xlinker -L"$PROJECT_ROOT/.pixi/envs/default/lib" -Xlinker -lpython3.14 \
-        -Xlinker -lsqlite3 >>"$LOG" 2>&1; then
-        echo "  [FAIL] compile $t"
-        FAILED_TESTS=$((FAILED_TESTS + 1))
-    fi
+#
+# 失败写 .fail 标记而不是靠退出码:并行下父进程只 wait -n 收一个,
+# 逐个对账容易漏。产物落在本次运行的临时目录里(而不是固定的 /tmp/nova_gate_test_bin),
+# 因为并行时同一个输出路径会被多个 mojo 进程抢着写。
+cat > "$TEST_LOG_DIR/worker.sh" <<'WORKER'
+#!/usr/bin/env bash
+set -uo pipefail
+f="$1"; logdir="$2"; libdir="$3"
+b="$(basename "$f" .mojo)"
+if mojo build -I src "$f" -o "$logdir/$b.bin" \
+        -Xlinker -L"$libdir" -Xlinker -lpython3.14 -Xlinker -lsqlite3 \
+        >"$logdir/$b.log" 2>&1; then
+    rm -f "$logdir/$b.bin"
+    exit 0
+fi
+rm -f "$logdir/$b.bin"
+: >"$logdir/$b.fail"
+exit 1
+WORKER
+
+# 整段放进「一次」pixi run:并发的是 mojo 而不是 pixi ——
+# 多个 pixi run 同时激活同一个环境会互相抢锁,而且每个都带一份启动开销。
+# 编译缓存(share/max/cache)由并发进程共享,这与 tests/run_tests.sh 的
+# 并行预编译是同一个前提;实测 8 路 139/139 全绿。
+pixi run bash -c '
+set -uo pipefail
+worker="$1"; logdir="$2"; libdir="$3"; jobs="$4"; shift 4
+running=0
+for f in "$@"; do
+    bash "$worker" "$f" "$logdir" "$libdir" &
+    running=$((running + 1))
+    if [ "$running" -ge "$jobs" ]; then wait -n || true; running=$((running - 1)); fi
 done
-rm -f /tmp/nova_gate_bin /tmp/nova_gate_test_bin
+wait || true
+' _ "$TEST_LOG_DIR/worker.sh" "$TEST_LOG_DIR" "$PROJECT_ROOT/.pixi/envs/default/lib" \
+    "$GATE_JOBS" tests/test_*.mojo
+
+FAILED_TESTS=0
+for m in "$TEST_LOG_DIR"/*.fail; do
+    [ -e "$m" ] || continue
+    echo "  [FAIL] compile tests/$(basename "$m" .fail).mojo"
+    FAILED_TESTS=$((FAILED_TESTS + 1))
+done
+
+# 逐文件日志汇总再扫:并行写同一个文件会让行互相穿插甚至截断,
+# 弃用警告就在那堆输出里,丢一行就是一次假绿。
+cat "$TEST_LOG_DIR"/*.log >>"$LOG" 2>/dev/null || true
+rm -f /tmp/nova_gate_bin
 
 if [ "$FAILED_TESTS" -gt 0 ]; then
     echo "FAIL: $FAILED_TESTS test file(s) failed to compile"

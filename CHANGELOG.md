@@ -111,6 +111,17 @@
 
 ### Changed
 
+- **零警告门禁里最贵的「编译全部测试」改成并行**（621 s → 203 s，本机 8 核、热缓存实测）：139 个测试文件
+  此前逐个 `pixi run mojo build`，448 s 全花在等编译器，8 核只用满 1 核。现在整段包在**一次**
+  `pixi run bash -c` 里并发拉起 `mojo build` —— 并发的是 mojo 不是 pixi（多个 `pixi run` 同时激活同一个
+  env 会抢锁），测试段 448 s → 114 s。有 CI 作业抢核时整道门禁 284 s，空闲时 203 s（同一台机器）。
+  两处防假绿的细节：每个文件写**自己的**日志、最后 `cat` 汇总再扫
+  `deprecat`（并行写同一个文件会让行穿插甚至截断，而弃用警告就在那堆输出里，丢一行就是假绿）；编译产物
+  `-o` 指向本次运行的临时目录，不再共用一个 `/tmp/nova_gate_test_bin`（并行时多个进程会抢着写同一路径）。
+  默认 `GATE_JOBS=$(nproc)`、封顶 8，`GATE_JOBS=1` 可复现串行行为。变异验证：一个能编译通过、但用了
+  `init_pointee_copy` 与位置索引 `p[0]` 的测试文件 ⇒ 两条弃用警告都被列出来并退出 1；一个语法错误的文件
+  ⇒ `[FAIL] compile tests/…`；删掉后 139 个文件并行全绿。
+
 - **`docs/rate-limiting.md` 与实现对齐**：文档此前把默认 `message` 写成
   `{"error":"Too Many Requests"}`、把 `Content-Type` 写成 `application/json; charset=utf-8`，
   两处都与代码不符 —— 默认 body 是一张 429 的 problem 文档（`application/problem+json`），
