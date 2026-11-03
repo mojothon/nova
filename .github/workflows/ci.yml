@@ -102,6 +102,12 @@ jobs:
         # the V2-11 ledger at once; a ledger entry whose mark is gone is
         # equally a failure.
         run: pixi run gate-deprecation
+      - name: Docs snippet gate
+        # API pages have no snapshot counterpart, so a page can drift from the
+        # code and stay green. This gate compiles the blocks marked
+        # `# nova-smoke` in docs/*.md — and it was red for a while precisely
+        # because nothing here ran it (poll(2) signature clash, fixed 35caec4).
+        run: pixi run docs-snippet-smoke
 
   docs-build:
     name: Docs build gate (mkdocs --strict)

@@ -169,6 +169,15 @@
 
 ### Fixed
 
+- **`gate-no-bare-assert` 不再误报三引号字符串里的 Python `assert`**（`scripts/check_no_bare_assert.py`）：
+  扫描器是逐行正则，分不清「Mojo 的裸 assert」和「嵌在 Mojo 源码里的 Python 程序」。`tests/test_async_orm_sqlite.mojo`
+  用 `PythonObject("""...""")` 把一段 Python 交给 `exec`（伪造慢 `sqlite3.connect` 来验证池的建连串行化），
+  其中两行 `assert` 是**真的会抛的 Python 断言**，不是 Mojo 1.0.0 编译成空操作的那种 —— 门禁却因此长期红着。
+  现在整段跳过三引号字符串；变异验证（在真实 Mojo 代码里插一行裸 `assert`）仍精确报红，说明放宽的是误报而非漏报。
+  ⚠️ 顺带暴露的是流程问题，不是代码问题：这道门禁 2026-10-12 就挂进了 `ci.yml`，而误报是 10-19 引入的 ——
+  也就是说 build job **红了近两周没人发现**。同一个盲区里还有 `docs-snippet-smoke`：它压根不在 CI 里，
+  长期红着（见上一条）。后者已补进 `ci.yml` 的 build job。
+
 - **`docs/cache.md` 里那块示例此前编译不过**（`nova.tasks.redis_client`）：nova 自己声明了 `poll(2)`，
   而 `std.ffi` 已经用另一种拼写声明了同一个 C 符号（`pointer, uindex, si32`）—— Mojo 不允许一个符号
   带着两套签名被 lower，于是任何同时拉起两者的程序都编译失败，而 `CacheMiddleware` + `app.run()` 正好
