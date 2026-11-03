@@ -571,7 +571,7 @@ def test_token_carries_the_consent() raises:
     )
     assert_true(granted.status == 200, "the full redemption succeeds")
     var issued = body_json(granted)
-    var scope = ""
+    var scope: String
     try:
         scope = issued["scope"].string_value()
     except:

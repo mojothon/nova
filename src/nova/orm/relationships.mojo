@@ -203,7 +203,8 @@ def load_has_many(
     var child_rows = engine.driver.fetch_all(sql, parent_ids)
 
     # 4. Group children by FK value (column 0 = _fk alias)
-    return _group_by_fk(child_rows)^
+    # 调用结果已是 owned 右值,后缀 ^ 无作用(编译器会告警)。
+    return _group_by_fk(child_rows)
 
 
 # ── load_belongs_to — N:1 ──────────────────────────────────────────
@@ -254,7 +255,7 @@ def load_belongs_to(
     )
 
     var parent_rows = engine.driver.fetch_all(sql, fk_ids)
-    return _group_by_pk(parent_rows)^
+    return _group_by_pk(parent_rows)
 
 
 # ── load_has_one — 1:1 ─────────────────────────────────────────────

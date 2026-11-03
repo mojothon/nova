@@ -111,10 +111,10 @@
 
 ### Changed
 
-- **零警告门禁里最贵的「编译全部测试」改成并行**（621 s → 203 s，本机 8 核、热缓存实测）：139 个测试文件
+- **零警告门禁里最贵的「编译全部测试」改成并行**（621 s → 175 s，CI 同机实测）：139 个测试文件
   此前逐个 `pixi run mojo build`，448 s 全花在等编译器，8 核只用满 1 核。现在整段包在**一次**
   `pixi run bash -c` 里并发拉起 `mojo build` —— 并发的是 mojo 不是 pixi（多个 `pixi run` 同时激活同一个
-  env 会抢锁），测试段 448 s → 114 s。有 CI 作业抢核时整道门禁 284 s，空闲时 203 s（同一台机器）。
+  env 会抢锁），测试段 448 s → 114 s。整道门禁本地空闲 203 s、有作业抢核 284 s，CI 里实测 175 s。
   两处防假绿的细节：每个文件写**自己的**日志、最后 `cat` 汇总再扫
   `deprecat`（并行写同一个文件会让行穿插甚至截断，而弃用警告就在那堆输出里，丢一行就是假绿）；编译产物
   `-o` 指向本次运行的临时目录，不再共用一个 `/tmp/nova_gate_test_bin`（并行时多个进程会抢着写同一路径）。
@@ -801,6 +801,20 @@
 - `.gitignore` 忽略 `.docs-venv/`：该目录由 CI `docs-build` 与本地 docs 构建生成，此前未被忽略，每次 `git add` 都要手动绕开。
 - **CI 第一次完整跑绿（run 37875138677）**：8 个 job 中 6 success、2 skipped（`downstream-verify` 仅 nightly/manual、`benchmark` 仅 manual）；`Compile gate` 七步全绿，含最慢的 `Zero-deprecation-warning gate`。**门禁闭环至此已被证明** —— `docs/ci.md` 里「本仓库的门禁尚未被任何一次成功的 CI 运行证明过」这句已作废并改写。⚠️ 仍未被任何一次运行覆盖的只剩 `downstream-verify` 与 `benchmark` 两个 job：它们只在 `schedule` / `workflow_dispatch` 下执行，push 触发的 run 里**必然** skipped，而 **skipped 不等于它们是对的**；想验它们用 `gh workflow run ci.yml`。 同一天后续 run **37894874333** 里 **8 个 job 全部 success** —— 第一次 8 个 job 都被执行且通过、一次 skipped 都没有。
 - `docs/ci.md` 第六节「尚未验证的部分」已不成立：`vars.CI_RUNNER` 于 2026-10-09 **实跑验证可用**（run 37816868292 —— Compile gate / Docs build gate / Downstream package verify 三个 job 的 `runner_name` 均为 `nova-ci-1`，即 `runs-on` 里可以用 `vars` context）。该节改写为「已经验证的 / 仍然没验证的」，并明确区分：**验证的是 job 能起来，不是 job 会过** —— 至今仍无一次完整跑绿（首次真跑两个 job 在 `Set up job` 失败于网络 `SocketException`，Docs build 卡下载 20 分钟以上）。第一节同步更新：自托管 runner 已就位，但 hosted runner 仍因账单被拒，自托管只是绕开计费分钟。第三节补两个实测坑：`~/actions-runner` 已被 nostos 项目的 runner `nostos-dev` 占用（照旧命令装会**覆盖掉它**，且 `config.sh` 不拦），以及 GitHub release 单连接下载仅 26 KB/s（16 路 `curl --range` 分段并行可到 ~500 KB/s）。另补：`sudo ./svc.sh install` 要密码时改用 `nohup ./run.sh`（普通用户运行，符合第五节安全要求），代价是开机不自启。
+
+### Fixed
+
+- **10 条非弃用编译告警清零**（`src` 5 条 + `tests` 5 条）。零警告门禁只扫 `deprecat`，这些告警一直没被看见：
+  - `cache/types.mojo`（3 处）、`orm/relationships.mojo`（2 处）的 `^` 后缀落在一个**已经是 owned 右值**的调用
+    结果上（`return self._local.live_keys()^`、`return _group_by_fk(rows)^`），编译器明说 transfer 没有作用 ——
+    删掉，语义不变。
+  - `tests/test_multiworker.mojo` 的 `_stop()`、`tests/test_async_orm.mojo` 的 `eng.close()` 都包了
+    `try: … except: pass`，而两处调用的签名里**没有 `raises`** ⇒ except 分支永远走不到（编译器原话：try body
+    doesn't raise an exception）。这种兜底比不兜更坏 —— 它让人以为关闭/回收失败已经被处理了。已改为直接调用。
+  - `tests/test_agent_toolkit.mojo` / `test_mcp_oauth.mojo` / `test_multiworker.mojo` 三处 `var x = <初始值>`
+    在 try / except 两条分支里都被覆盖 ⇒ 改为声明不初始化（如 `var leaked: Bool`），否则编译器报「赋值未使用」。
+- 另有 **32 条 docstring 风格告警**（摘要首字母小写 19 条、摘要以中文句号结尾 13 条）**本轮未动**：改法（改文案
+  还是放宽编译器规则）与「门禁要不要从『零弃用』扩到『零告警』」是同一个决策，留给下一轮定。
 
 ## [5.0.0] - 2026-10-08 — 缓存条目搬离 Python，以及一场全站的 Python 接触面清零
 

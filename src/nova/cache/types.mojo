@@ -256,7 +256,8 @@ struct ResponseCache(Movable):
     def keys(mut self) raises -> List[String]:
         """Keys of the **live** entries — expired ones are dropped first."""
         if not self._shared_mode:
-            return self._local.live_keys()^
+            # 调用结果本来就是 owned 右值,后缀 ^ 在这里没有作用(编译器会告警)。
+            return self._local.live_keys()
         cache_store_lock()
         var out = self._shared.value()[].live_keys()
         cache_store_unlock()
@@ -457,7 +458,6 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                         req_etag,
                         config.ttl_seconds,
                     )
-                    ^
                 )
         else:
             # 内存后端:从查找到组响应,全程留在 Mojo 里 —— 这也是
@@ -476,7 +476,6 @@ def _cache_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
                         req_etag,
                         config.ttl_seconds,
                     )
-                    ^
                 )
 
     # Compute cache key before consuming req

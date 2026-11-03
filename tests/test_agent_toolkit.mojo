@@ -190,7 +190,8 @@ def test_grep_symlink_confinement() raises:
     _ = Python.import_module("os").symlink(
         PythonObject(outside), PythonObject(root + "/link.txt")
     )
-    var leaked = False
+    # 两条分支都会赋值,初始化值不会被读 —— 声明不初始化(否则编译器报「赋值未使用」)。
+    var leaked: Bool
     try:
         var out = invoke_builtin(
             "grep", '{"pattern":"NOVA_UNIQUE_MARKER_ZZZ"}', root

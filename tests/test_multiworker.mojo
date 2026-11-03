@@ -125,7 +125,8 @@ def _spawn_control(port: Int) raises -> Int:
     """
     var pid = fork()
     if pid == 0:
-        var outcome = "REFUSED"
+        # 两条分支都会赋值,初始化值不会被读。
+        var outcome: String
         try:
             var app = _app()
             app.run(host="127.0.0.1", port=port)
@@ -139,12 +140,14 @@ def _spawn_control(port: Int) raises -> Int:
 
 
 def _stop(pid: Int) raises:
-    """Terminate a child and reap it."""
-    try:
-        _ = kill(pid, SIGTERM)
-        _ = waitpid(pid)
-    except:
-        pass
+    """Terminate a child and reap it.
+
+    ``kill`` / ``waitpid`` 都不抛异常(失败只体现在返回值里,进程已退出时同样如此),
+    所以这里没有 except 可写 —— 包一层 try 得到的只是编译器「try body doesn't raise」
+    告警和一条永远走不到的分支。
+    """
+    _ = kill(pid, SIGTERM)
+    _ = waitpid(pid)
 
 
 def _get(port: Int, path: String) raises -> String:

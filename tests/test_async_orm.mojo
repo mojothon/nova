@@ -355,10 +355,9 @@ def main() raises:
         except e:
             print("FAIL: " + name + " — " + String(e))
 
-    try:
-        eng.close()
-    except:
-        pass
+    # close() 不抛异常(签名里没有 raises),包 try 只会得到一条「try body doesn't
+    # raise」告警和一个走不到的分支 —— 掩盖它反而会让人以为关闭失败被兜住了。
+    eng.close()
 
     print("")
     print(String(passed) + "/" + String(total) + " tests passed")
