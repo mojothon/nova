@@ -115,7 +115,7 @@ def test_wsgi_get() raises:
 
 
 def test_wsgi_post_body() raises:
-    """wsgi.input carries the request body bytes."""
+    """`wsgi.input` carries the request body bytes."""
     var ns = _inject(_wsgi_source())
     var gw = WSGIApp(_get(ns, "_test_wsgi_app"))
 
@@ -186,7 +186,7 @@ def test_asgi_get() raises:
 
 
 def test_asgi_post_body() raises:
-    """receive() delivers the request body across the bridge."""
+    """`receive()` delivers the request body across the bridge."""
     var ns = _inject(_asgi_source())
     var gw = ASGIApp(_get(ns, "_test_asgi_app"))
 
@@ -269,7 +269,7 @@ def _two_params(req: NovaRequest) raises -> Response:
 
 
 def test_wsgi_mounted_on_any_method() raises:
-    """app.any 之后，GET 之外的方法也进得了 WSGI 应用（此前一律 404）。"""
+    """`app.any` 之后，GET 之外的方法也进得了 WSGI 应用（此前一律 404）."""
     var ns = _inject(_wsgi_method_source())
     _park("_nova_gw_wsgi", _get(ns, "_test_wsgi_method"))
 
@@ -288,7 +288,7 @@ def test_wsgi_mounted_on_any_method() raises:
 
 
 def test_asgi_mounted_on_any_method() raises:
-    """ASGI 侧同样：方法与请求体都送到 scope / receive()。"""
+    """ASGI 侧同样：方法与请求体都送到 scope / receive()."""
     var ns = _inject(_asgi_method_source())
     _park("_nova_gw_asgi", _get(ns, "_test_asgi_method"))
 
@@ -306,7 +306,7 @@ def test_asgi_mounted_on_any_method() raises:
 
 
 def test_any_yields_to_exact_method() raises:
-    """具体方法优先 —— 同一路径上 app.get 盖住 app.any，而不是相反。"""
+    """具体方法优先 —— 同一路径上 app.get 盖住 app.any，而不是相反."""
     var ns = _inject(_wsgi_method_source())
     _park("_nova_gw_wsgi", _get(ns, "_test_wsgi_method"))
 
@@ -328,7 +328,7 @@ def test_any_yields_to_exact_method() raises:
 
 
 def test_any_keeps_path_params() raises:
-    """回退到通配那一次匹配，路径参数照样要对 —— 回退前会清掉半途写进去的。"""
+    """回退到通配那一次匹配，路径参数照样要对 —— 回退前会清掉半途写进去的."""
     var app = Nova()
     app.any("/items/{id}", _param)
 
@@ -350,7 +350,7 @@ def test_any_keeps_path_params() raises:
 
 
 def test_group_any_under_prefix() raises:
-    """RouterGroup 也有 any —— 前缀照常带上。"""
+    """RouterGroup 也有 any —— 前缀照常带上."""
     var ns = _inject(_wsgi_method_source())
     _park("_nova_gw_wsgi", _get(ns, "_test_wsgi_method"))
 
@@ -368,7 +368,7 @@ def test_group_any_under_prefix() raises:
 
 
 def test_any_stays_out_of_introspection() raises:
-    """通配路由不进 walk_routes —— OpenAPI 里没有「任意方法」这个操作。"""
+    """通配路由不进 walk_routes —— OpenAPI 里没有「任意方法」这个操作."""
     var app = Nova()
     app.any("/legacy", _exact)
     app.get("/documented", _exact)

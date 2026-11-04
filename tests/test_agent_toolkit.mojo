@@ -158,7 +158,7 @@ def test_agent_policy() raises:
 
 
 def test_glob_confinement() raises:
-    """glob must not enumerate outside the workspace root.
+    """`glob` must not enumerate outside the workspace root.
 
     ``os.path.join(base, pat)`` discards ``base`` when ``pat`` is absolute,
     and a ``../`` pattern walks out directly — neither was checked, so both

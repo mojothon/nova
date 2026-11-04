@@ -38,7 +38,7 @@ from nova.http.httpdate import parse_http_date
 
 
 comptime Q_MAX = 1000
-"""q=1.0, as thousandths."""
+"""Q values as thousandths: ``q=1.0`` is ``1000``."""
 
 comptime _HEX = "0123456789abcdef"
 """Lower-case hex digits, shared by the two hex helpers."""

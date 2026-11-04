@@ -1,4 +1,4 @@
-"""Trace 的 Mojo 原生载体 —— 进程级 span store 与每线程当前上下文。
+"""Trace 的 Mojo 原生载体 —— 进程级 span store 与每线程当前上下文.
 
 Fifth layer of the ``nova.observability.trace`` package: where recorded
 spans and the current span *live*. Consumed by ``span`` (which writes

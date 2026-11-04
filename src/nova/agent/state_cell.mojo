@@ -124,7 +124,7 @@ struct AgentStateCell(Movable):
     """
 
     var cfg: Dict[String, String]
-    """Text/int config: ``llm_url``, ``model``, ``db_path``, …"""
+    """Text/int config: ``llm_url``, ``model``, ``db_path`` and friends."""
 
     var objs: Dict[String, PythonObject]
     """The things that are genuinely Python: callbacks, peers, the connection."""

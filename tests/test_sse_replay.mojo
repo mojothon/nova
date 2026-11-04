@@ -50,7 +50,7 @@ def _make_request(url: String, last_event_id: String = "") raises -> NovaRequest
 
 
 def test_sse_event_with_id_formats_id_line() raises:
-    """sse_event_with_id produces an event whose wire form carries id:."""
+    """`sse_event_with_id` produces an event whose wire form carries id:."""
     var ev = sse_event_with_id("42", "payload")
     var wire = _bytes_to_str(format_sse_event(ev))
     assert_contains(wire, "id: 42", "wire should carry id: 42")
@@ -58,28 +58,28 @@ def test_sse_event_with_id_formats_id_line() raises:
 
 
 def test_sse_resume_id_from_header() raises:
-    """sse_resume_id reads the Last-Event-ID header."""
+    """`sse_resume_id` reads the Last-Event-ID header."""
     var nova_req = _make_request("/events", last_event_id="7")
     var resume = sse_resume_id(nova_req)
     assert_true(resume == "7", "should read header resume id, got '" + resume + "'")
 
 
 def test_sse_resume_id_fallback_query() raises:
-    """sse_resume_id falls back to the lastEventId query param."""
+    """`sse_resume_id` falls back to the lastEventId query param."""
     var nova_req = _make_request("/events?lastEventId=99")
     var resume = sse_resume_id(nova_req)
     assert_true(resume == "99", "should read query resume id, got '" + resume + "'")
 
 
 def test_sse_resume_id_empty_when_absent() raises:
-    """sse_resume_id is empty on a fresh connection."""
+    """`sse_resume_id` is empty on a fresh connection."""
     var nova_req = _make_request("/events")
     var resume = sse_resume_id(nova_req)
     assert_true(resume == "", "fresh connection should have empty resume id")
 
 
 def test_replay_buffer_basic() raises:
-    """replay_after(id) replays events after that id, in order."""
+    """`replay_after(id)` replays events after that id, in order."""
     var buf = SseReplayBuffer(capacity=10)
     buf.push(sse_event_with_id("1", "a"))
     buf.push(sse_event_with_id("2", "b"))

@@ -279,7 +279,7 @@ def test_purge_expired_reports_count() raises:
 
 
 def test_middleware_ttl_expires_then_recomputes() raises:
-    """端到端：TTL 之内复用旧答案，TTL 一过就真的重跑 handler。
+    """端到端：TTL 之内复用旧答案，TTL 一过就真的重跑 handler.
 
     body 是「handler 被调用了几次」的计数，所以命中与否直接看得见 ——
     修好之前，第三步读到的仍是旧 body，计数不会增加。
@@ -309,7 +309,7 @@ def test_middleware_ttl_expires_then_recomputes() raises:
 
 
 def test_middleware_cap_bounds_live_entries() raises:
-    """端到端：max_entries 真的限制住了进程内的条目数。"""
+    """端到端：max_entries 真的限制住了进程内的条目数."""
     _reset_count()
     var mc = _mem_cache()
     mc.clear()

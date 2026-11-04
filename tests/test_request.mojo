@@ -1,4 +1,4 @@
-"""``NovaRequest.header()`` 的大小写语义。
+"""``NovaRequest.header()`` 的大小写语义.
 
 ``docs/requests.md`` 承诺「大小写不敏感的查找」，但内核把常用头按**规范大小写**存进
 ``req.headers``（``Origin`` / ``Accept-Encoding`` …），而 ``traceparent`` / ``tracestate``

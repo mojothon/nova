@@ -330,7 +330,7 @@ def _assert_frame_same(
 
 
 def test_stream_chunk_malformed_frames_are_skipped_not_fatal() raises:
-    """畸形帧必须被**跳过**，而不是把进程带走。
+    """畸形帧必须被**跳过**，而不是把进程带走.
 
     ⚠️ 这两帧**不进**上面的差分测试：参照实现（改动前那版）在这两帧上会抛
     ``AttributeError`` —— 对非 dict 调 ``.get`` —— 那是旧行为，比不出东西。
@@ -366,7 +366,7 @@ def test_stream_chunk_malformed_frames_are_skipped_not_fatal() raises:
 
 
 def test_stream_chunk_matches_reference_impl() raises:
-    """换成的 C 调用必须在**每个分支**上给出与旧实现逐字符相同的解。
+    """换成的 C 调用必须在**每个分支**上给出与旧实现逐字符相同的解.
 
     用例专挑坐在分支边界上的帧：键不存在／值是 null／值非 str／容器类型不对／
     空容器／缺 finish_reason。光靠上面几条单帧断言盖不住这些组合，

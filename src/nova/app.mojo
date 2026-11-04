@@ -417,6 +417,9 @@ struct Nova(Movable):
             handler: Route handler.
             max_concurrent: Admission cap (``0`` = unlimited).
             name: Optional name for :meth:`url_for`.
+            python_free: Promise that this route never reaches CPython
+                (see :meth:`Router.add_route`); the request can then be
+                served without holding the GIL.
 
         Note:
             A catch-all cannot be expressed in OpenAPI, so it is left out
@@ -702,7 +705,7 @@ struct Nova(Movable):
 
             app.get("/users/{id}/posts/{slug}", show_post, name="post")
             app.url_for("post", {"id": "42", "slug": "hello"})
-            # -> /users/42/posts/hello
+            # -> /users/42/posts/hello.
         """
         return self.router.value().url_for(name, params)
 

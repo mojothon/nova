@@ -623,7 +623,7 @@ def _csp_config(csp: String) raises -> SecurityHeadersConfig:
 
 
 def test_sec_headers_stamps_when_not_last() raises:
-    """安全头中间件**后面还挂着别的中间件**时也必须盖章。
+    """安全头中间件**后面还挂着别的中间件**时也必须盖章.
 
     pipeline 是游标不是调用栈(见 ``Pipeline.cfg``):实现若在 ``next()`` 之后才读
     ``cfg()``,拿到的会是**后一个**中间件的配置 —— 而它的 CSP 默认空,于是整组
@@ -657,7 +657,7 @@ def test_sec_headers_stamps_when_not_last() raises:
 
 
 def test_sec_headers_default_csp_is_opt_in() raises:
-    """默认不写 CSP(严格 CSP 是 opt-in),但其余基线头照旧。"""
+    """默认不写 CSP(严格 CSP 是 opt-in),但其余基线头照旧."""
     var app = Nova()
 
     var sh = SecurityHeadersMiddleware()

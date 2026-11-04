@@ -131,6 +131,10 @@ struct McpClient(Movable, Copyable):
             client_name: Client name sent in ``initialize``.
             client_version: Client version sent in ``initialize``.
             timeout_ms: Per-RPC HTTP timeout in milliseconds.
+            use_pool: Use one keep-alive-pooled ``HttpClient`` held for
+                the client's lifetime (RPCs reuse a warm connection)
+                instead of a one-shot connection per RPC.  The pooled
+                transport is allocated lazily on the first RPC.
             retry: Retry policy for the RPC's HTTP exchange.  Defaults to
                 ``RetryPolicy()`` — no retries, which is what every
                 version before this did.  Note that an RPC **is** a POST,
@@ -138,10 +142,6 @@ struct McpClient(Movable, Copyable):
                 ``retry_non_idempotent = True``: this client does not flip
                 that for you, because ``tools/call`` can have side
                 effects and repeating one is the caller's call.
-            use_pool: Use one keep-alive-pooled ``HttpClient`` held for
-                the client's lifetime (RPCs reuse a warm connection)
-                instead of a one-shot connection per RPC.  The pooled
-                transport is allocated lazily on the first RPC.
 
         Does not touch the network — call ``connect()`` first.
         """

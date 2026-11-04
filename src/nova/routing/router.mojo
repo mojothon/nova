@@ -335,7 +335,7 @@ struct Router(Movable, Handler):
             app.get("/users/{id}", show_user, name="user")
             app.url_for("user", {"id": "42"})      # /users/42
             app.url_for("user", {"id": "42", "tab": "posts"})
-            # /users/42?tab=posts
+            # /users/42?tab=posts.
         """
         var template = self.named.find(name)
         if not template:

@@ -41,7 +41,7 @@ def assert_true(cond: Bool, msg: String) raises:
 
 
 def test_interval_runs_periodically() raises:
-    """add_every(120ms) fires multiple times over ~1.2s."""
+    """`add_every(120ms)` fires multiple times over ~1.2s."""
     var sched = TaskScheduler(max_workers=2, tick_ms=50)
     var pair = _make_counter()
     var counter = pair[PythonObject(0)]
@@ -78,7 +78,7 @@ def test_remove_stops_job() raises:
 
 
 def test_cron_next_time_computation() raises:
-    """cron next-time: 5 fields, wildcards, steps."""
+    """`cron` next-time: 5 fields, wildcards, steps."""
     var sched = TaskScheduler()
     var time_mod = Python.import_module("time")
     var now = Float64(py=Python.float(

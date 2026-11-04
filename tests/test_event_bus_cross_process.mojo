@@ -52,7 +52,7 @@ def assert_true(cond: Bool, msg: String) raises:
 
 
 def test_self_publish_delivers() raises:
-    """publish() on a running bus delivers to local handlers (loopback)."""
+    """`publish()` on a running bus delivers to local handlers (loopback)."""
     var bus = CrossProcessBus(port=47357)
     var pair = _make_recorder()
     var rec = pair[PythonObject(0)]
@@ -94,7 +94,7 @@ def test_wildcard_and_specific_matching() raises:
 
 
 def test_off_removes_handler() raises:
-    """off() stops delivery to a handler."""
+    """`off()` stops delivery to a handler."""
     var bus = CrossProcessBus(port=47359)
     var pair = _make_recorder()
     var rec = pair[PythonObject(0)]
@@ -111,7 +111,7 @@ def test_off_removes_handler() raises:
 
 
 def test_off_keeps_sibling_handlers() raises:
-    """off() removes *only* the handler it is given.
+    """`off()` removes *only* the handler it is given.
 
     Two handlers share one pattern, so they live in the same list and
     ``off`` has to rebuild it by identity.  ``test_off_removes_handler``
@@ -187,7 +187,7 @@ def test_handler_exception_isolated() raises:
 
 
 def test_lifecycle_idempotent() raises:
-    """start/stop are idempotent; is_running tracks state."""
+    """`start`/`stop` are idempotent; is_running tracks state."""
     var bus = CrossProcessBus(port=47362)
     bus.start()
     bus.start()

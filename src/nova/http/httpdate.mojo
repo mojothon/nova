@@ -65,7 +65,9 @@ def _four_digits(n: Int) -> String:
 
 
 def http_date(seconds: Int) -> String:
-    """Format Unix *seconds* as an IMF-fixdate (RFC 9110 §5.6.7)::
+    """Format Unix *seconds* as an IMF-fixdate (RFC 9110 §5.6.7).
+
+    For example::
 
         Sun, 06 Nov 1994 08:49:37 GMT
 

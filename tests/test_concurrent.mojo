@@ -55,13 +55,13 @@ def assert_eq(actual: Int, expected: Int, msg: String) raises:
 
 
 def test_block_result() raises:
-    """run_blocking returns the work() value."""
+    """`run_blocking` returns the work() value."""
     var v = run_blocking[Int](_work_add)
     assert_eq(v, 5, "run_blocking should return work result")
 
 
 def test_block_with_never_cancel() raises:
-    """run_blocking with Cancel.never() behaves like the no-cancel form."""
+    """`run_blocking` with Cancel.never() behaves like the no-cancel form."""
     var v = run_blocking[Int](_work_mul, Cancel.never())
     assert_eq(v, 42, "should compute 7*6 on the offload thread")
 

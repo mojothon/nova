@@ -813,8 +813,16 @@
     doesn't raise an exception）。这种兜底比不兜更坏 —— 它让人以为关闭/回收失败已经被处理了。已改为直接调用。
   - `tests/test_agent_toolkit.mojo` / `test_mcp_oauth.mojo` / `test_multiworker.mojo` 三处 `var x = <初始值>`
     在 try / except 两条分支里都被覆盖 ⇒ 改为声明不初始化（如 `var leaked: Bool`），否则编译器报「赋值未使用」。
-- 另有 **32 条 docstring 风格告警**（摘要首字母小写 19 条、摘要以中文句号结尾 13 条）**本轮未动**：改法（改文案
-  还是放宽编译器规则）与「门禁要不要从『零弃用』扩到『零告警』」是同一个决策，留给下一轮定。
+- **docstring 告警与文档失配全部清零（43 条）**，`mojo precompile nova` 与 139 个测试文件的全量编译
+  现在都是 **0 warning**：
+  - tests 32 条风格告警：摘要以标识符开头 19 条 ⇒ 标识符包反引号（反引号算「非字母字符」，能过编译器的
+    summary 规则）；摘要以中文句号 `。` 结尾 13 条 ⇒ 换 ASCII 句号 —— 编译器只认 `.` `!` `?` 反引号。
+  - src 11 条里藏着三处**文档与签名失配**的真问题：`app.any` 路由的 `python_free` 参数从未写进 Args；
+    `McpClient.__init__` 的 Args 顺序与签名相反（`retry` 文档在第 4 位、签名在第 5 位，编译器逐条点名）；
+    `schema_json_fragment` 把 comptime 参数 `T` 写在 `Args:` 下（应为 `Parameters:`，`orm/pg/_ffi.mojo`
+    已有先例）。另有 `http/client.mojo` 一处 no-op `^`（只在 precompile 现形，测试编译不触发）。
+  - 顺带一条实证：反引号能过「首字符须大写或非字母」的检查，但**只包标识符不够时编译器看的是第一个
+    字母**——第一轮脚本漏写 12 处，重编立刻现形。
 
 ## [5.0.0] - 2026-10-08 — 缓存条目搬离 Python，以及一场全站的 Python 接触面清零
 

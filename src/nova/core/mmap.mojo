@@ -29,7 +29,7 @@ from std.memory import Pointer
 
 
 comptime MMapBytes = Pointer[UInt8, MutUntrackedOrigin]
-"""returned like the addresses it hands out: no lifetime tracking."""
+"""Untracked bytes, returned like the addresses it hands out: no lifetime tracking."""
 
 
 @always_inline

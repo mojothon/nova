@@ -864,7 +864,7 @@ def struct_json_schema[T: Movable]() raises -> String:
     hand-written fragment with :meth:`RouteDesc.set_request_schema` /
     :meth:`RouteDesc.set_response_schema` instead.
 
-    Args:
+    Parameters:
         T: A plain Mojo struct with ``var`` fields (must be ``Movable``).
 
     Returns:

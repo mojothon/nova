@@ -160,7 +160,7 @@ def test_sse_long_stream_timeout() raises:
 
 
 def test_sse_not_connected_guard() raises:
-    """open_notification_stream before connect() raises a clear error."""
+    """`open_notification_stream` before connect() raises a clear error."""
     var client = McpClient("http://127.0.0.1:1/mcp")
     var raised = False
     try:
@@ -175,7 +175,7 @@ def test_sse_not_connected_guard() raises:
 
 
 def test_sse_reply_to_sampling_wire() raises:
-    """reply_to_sampling POSTs a JSON-RPC response the mock can parse.
+    """`reply_to_sampling` POSTs a JSON-RPC response the mock can parse.
 
     The mock's ``test/sampling`` method returns the client's response frame
     back to us, proving the wire body matches the id + result envelope.

@@ -675,4 +675,4 @@ def request_json(
     var json_cfg = cfg.copy()
     json_cfg.set_header("Content-Type", "application/json")
     json_cfg.set_header("Accept", "application/json")
-    return request(json_cfg, method, url, body)^
+    return request(json_cfg, method, url, body)
