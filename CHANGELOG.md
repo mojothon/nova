@@ -111,6 +111,15 @@
 
 ### Changed
 
+- **零警告门禁从「零弃用」扩成「零告警」**：`scripts/zero_warning_gate.sh` 过去只 `grep deprecat`，
+  而 CONTRIBUTING 写的一直是「lint 0」—— 两者之间躺了 48 条告警（no-op 的 `return f()^`、包住没有
+  `raises` 的调用的 `except`、try/except 双分支都覆盖的初始化、以及三处文档与签名失配）。存货已于
+  同日清零，门禁现在把**任何** `warning:` 都算失败。**没有**给 docstring 散文规则开「只通报」的口子：
+  门禁的用处在于规则只有一条（编译器说了 warning 就修），分成两类后下一个人要判断「这算散文还是算
+  契约」，判错的代价是又一批告警静默入库。代价是两条硬规则，已写进 CONTRIBUTING：中文摘要以 ASCII
+  句号收尾（编译器不认 `。`）、标识符开头的摘要要包反引号（编译器看的是第一个**字母**）。
+  变异验证：只触发散文规则的文件 ⇒ FAIL；no-op `transfer` 的文件 ⇒ FAIL；删掉后 139 个并行全绿。
+
 - **零警告门禁里最贵的「编译全部测试」改成并行**（621 s → 175 s，CI 同机实测）：139 个测试文件
   此前逐个 `pixi run mojo build`，448 s 全花在等编译器，8 核只用满 1 核。现在整段包在**一次**
   `pixi run bash -c` 里并发拉起 `mojo build` —— 并发的是 mojo 不是 pixi（多个 `pixi run` 同时激活同一个

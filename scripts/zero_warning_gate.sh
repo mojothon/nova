@@ -160,4 +160,20 @@ if [ -n "$DEPRECATED" ]; then
     exit 1
 fi
 
-echo "PASS: zero deprecation warnings (src + tests)"
+# 弃用之外的一切警告同样致命 —— CONTRIBUTING 的「零警告门禁」本来就写着「lint 0」,
+# 只是这道门过去只 grep 了 deprecat,于是另外 48 条告警在仓里躺了很久:no-op `transfer`、
+# 走不到的 except、从未被读的初始化,以及三处**文档与签名失配**(参数没写进 Args、
+# Args 顺序与签名相反、comptime 参数写进了 Args)。它们都是「写了但没作用」或「文档在说谎」,
+# 修法确定 —— 与弃用警告同属一个抽屉,没有道理只拦其中一类。
+#
+# 唯一会咬人的是 docstring 散文规则:编译器只认 ASCII 的 `.` `!` `?` 与反引号,
+# 中文句号 `。` 会让一句完全正常的中文摘要报错;摘要以标识符开头时,编译器看的是第一个
+# **字母**(包个反引号才过)。这两条已写进 CONTRIBUTING,存量在 2026-11-04 清零。
+WARNINGS=$(grep -a "warning:" "$LOG" | grep -av '^$' || true)
+if [ -n "$WARNINGS" ]; then
+    echo "FAIL: non-deprecation warnings found:"
+    printf '%s\n' "$WARNINGS" | head -20
+    exit 1
+fi
+
+echo "PASS: zero warnings (deprecation + everything else), src + tests"

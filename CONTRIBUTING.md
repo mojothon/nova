@@ -73,8 +73,10 @@ CI 门禁（`.github/workflows/ci.yml`）：
 
 ## 编码规范
 
-- **零警告门禁**：新增 / 修改的 `.mojo` 文件必须保持 lint 0（编译器弃用警告与 docstring 警告都算）。提交前用 `mojo build` / IDE lint 确认。
-- **docstring**：首字母大写；`Args` / `Returns` 参数名与签名完全一致；索引参数用 `index` 而非 `i`。
+- **零警告门禁**：新增 / 修改的 `.mojo` 文件必须保持 lint 0。`scripts/zero_warning_gate.sh`（CI `Compile gate`）把**任何** `warning:` 都算失败，不再只认 `deprecat`。提交前用 `mojo build` / IDE lint 确认。
+- **docstring**：首字母大写；`Args` / `Returns` 参数名与签名完全一致、**顺序也一致**（编译器会逐条点名「定义的索引是 5、文档写在 4」）；comptime 参数写 `Parameters:` 而不是 `Args:`；索引参数用 `index` 而非 `i`。
+- **docstring 摘要的两条硬规则**（编译器直接判，写错就是红灯）：① 摘要首字符必须是**大写字母或非字母字符**——以标识符开头时给标识符加反引号（`` `run_blocking` returns … ``），因为编译器看的是第一个**字母**；② 摘要结尾必须是 `.` `!` `?` 或反引号，**中文句号 `。` 不算**——中文摘要请以 ASCII 句号收尾。
+- 示例段的最后一行（例如 `# -> /users/42`）也要以 `.` 收尾，否则报 `section body should end with …`。
 - **包结构**：每个包必须有 `__init__.mojo`（0 字节也是必需包标记，删除即编译失败）；公开 API 一律经 subpackage `__init__.mojo` re-export。
 - **版本单一来源**：根目录 `VERSION` 文件；`pixi.toml` 的 `version` 字段与之同步；变更记录遵循 Keep a Changelog（`CHANGELOG.md`）。
 - **零 SDK 哲学**：新增能力优先用 Mojo 原生实现或 Python 标准库；确需第三方 Python 包时，在文档中注明安装方式（如 asyncpg），不加入 pixi 默认依赖。

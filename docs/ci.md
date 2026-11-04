@@ -331,6 +331,22 @@ nightly 里必然 skipped。它只被手动执行过一次且已绿，所以「�
 验证（热缓存、故意破坏确认会红）：一个能编译通过但用了 `init_pointee_copy` + 位置索引 `p[0]` 的测试
 文件 ⇒ 报出两条弃用警告、退出 1；一个语法错误的文件 ⇒ `[FAIL] compile tests/…`；删掉后 139 个并行全绿。
 
+**2026-11-04：从「零弃用」扩成「零告警」。** CONTRIBUTING 一直写着「lint 0」，而这道门只 grep 了
+`deprecat` —— 两者之间躺着 48 条告警：no-op 的 `transfer`（`return f()^`）、包住没有 `raises` 的调用的
+`except`（永远走不到）、try/except 双分支都覆盖的初始化（值从不被读），以及三处**文档与签名失配**
+（`app.any` 的 `python_free` 没写进 Args、`McpClient.__init__` 的 Args 顺序与签名相反、
+`schema_json_fragment` 把 comptime 参数 `T` 放进 `Args:`）。存货当天清零（tests 32 条 + src 11 条），
+门禁随之把 `grep -iE deprecat` 换成「任何 `warning:` 都失败」。
+
+刻意没有给 docstring **散文**规则开口子（曾考虑过「这类只通报不拦」）：`。` 那一类确实是排版问题，
+但门禁的用处在于**规则只有一条**——「编译器说了 warning，就修」。分成两类之后，下一个人要判断
+「这条算散文还是算契约」，而判错的代价是又一批告警静默入库。代价写进 CONTRIBUTING 了：中文摘要
+以 ASCII 句号收尾、标识符开头的摘要要包反引号。
+
+验证（同一支 gate、故意破坏确认会红）：一个只触发散文规则的文件（摘要以 `。` 结尾）⇒ FAIL；
+一个 no-op `transfer` 的文件 ⇒ FAIL，两条同时在场时一次报全；删掉后 139 个并行全绿、
+`PASS: zero warnings (deprecation + everything else)`。
+
 **仍然没解决的（写在这里，不假装解决）**
 
 - **自托管 runner 是单点**：机器关着，定时任务就不会跑，红灯连「存在」都没有。这是本项目
