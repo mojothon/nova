@@ -21,6 +21,8 @@
 #               不发布、不覆盖频道）
 #   C5 源构建   仅 --build-flare 且 flare 仓库在场时，真构建一次（S2 彩排）；
 #               json 产物取 C4 本地 output 当频道——发布前唯一的 osx 来源
+#   C6 源构建   仅 --build-nova 且 nova 仓库在场时，真构建一次（S3 前哨）；
+#               json+flare 产物取 C4/C5 本地 output 当频道
 #
 # PENDING 不计通过：工具不可得 / 上游阻塞只是"这次探不到"。报告必须落到
 # research/platform-probe/ 并提交，才算证据（与 plinthos 同一规矩）。
@@ -42,13 +44,15 @@ OUT=""
 INSTALL_MOJO=0
 BUILD_JSON_DIR=""
 BUILD_FLARE_DIR=""
+BUILD_NOVA_DIR=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --out) OUT="$2"; shift 2 ;;
     --install-mojo) INSTALL_MOJO=1; shift ;;
     --build-json) BUILD_JSON_DIR="$2"; shift 2 ;;
     --build-flare) BUILD_FLARE_DIR="$2"; shift 2 ;;
-    *) echo "用法: $0 [--out <报告>] [--install-mojo] [--build-json <路径>] [--build-flare <路径>]" >&2; exit 2 ;;
+    --build-nova) BUILD_NOVA_DIR="$2"; shift 2 ;;
+    *) echo "用法: $0 [--out <报告>] [--install-mojo] [--build-json <路径>] [--build-flare <路径>] [--build-nova <路径>]" >&2; exit 2 ;;
     esac
 done
 
@@ -309,6 +313,57 @@ else
             tail -40 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
             verdict_fail "C5 构建失败(日志尾部已录入——这就是 S2 的真机卡点)"
         fi
+    fi
+fi
+say ""
+
+# ── C6 nova 源构建彩排(S3 前哨) ──────────────────────────────────────
+# nova recipe 已是直调 mojo 形态(无 pixi run 坑),但预编译解析 json/flare
+# 靠"mojo 与 json/flare 同 env"(发布 CI 的 pixi env 形态)——这里镜像之:
+# env 里装 mojo/max/json/flare,json/flare 来自 C4/C5 本地产物频道。
+# ⚠️ 已知 S3 前置:nova recipe 的 run pin 全部过期(mojo<1.1 / json<0.2 /
+# flare<0.4),与 json 0.2.1 的 mojo>=1.2 冲突,发布前必须 bump 对齐;
+# 本彩排只验构建,不受 run pin 影响(无 tests 段)。
+say "== C6 nova 源构建彩排(S3 前哨) =="
+if [ -z "$BUILD_NOVA_DIR" ]; then
+    verdict_pending "C6 未跑(未给 --build-nova;需同时带 --build-json 与 --build-flare)"
+elif [ "$OS" != "Darwin" ]; then
+    verdict_pending "C6 仅真机(rattler-build 按 host 出包)"
+elif [ ! -d "$BUILD_NOVA_DIR" ] || [ ! -f "$BUILD_NOVA_DIR/src/recipe.yaml" ]; then
+    verdict_fail "C6 $BUILD_NOVA_DIR 不是 nova 仓库布局(缺 src/recipe.yaml)"
+elif ! command -v rattler-build >/dev/null 2>&1; then
+    verdict_pending "C6 rattler-build 不在 PATH"
+elif [ -z "$BUILD_JSON_DIR" ] || [ -z "$BUILD_FLARE_DIR" ] || [ ! -d "$BUILD_JSON_DIR/src/output" ] || [ ! -d "$BUILD_FLARE_DIR/src/output" ]; then
+    verdict_pending "C6 缺 C4/C5 本地产物目录——nova 预编译需要 json+flare 的 osx mojoc"
+elif [ ! -x "$(command -v pixi)" ]; then
+    verdict_pending "C6 pixi 不在 PATH(起 env 装依赖用)"
+else
+    _nova_out_json="$BUILD_JSON_DIR/src/output"
+    _nova_out_flare="$BUILD_FLARE_DIR/src/output"
+    _nt="$(mktemp -d)"
+    write_probe_project "$_nt" "osx-arm64" "$CHANNELS $_nova_out_json $_nova_out_flare" "mojo = \">=1.2.0,<2\"
+max = \">=26.7.0,<27\"
+json = \">=0.2.1,<0.3\"
+flare = \">=0.4.1,<0.5\""
+    if (cd "$_nt" && pixi install >/dev/null 2>&1); then
+        NOVA_ENV_BIN="$_nt/.pixi/envs/default/bin"
+        say "C6 env 就绪: $(PATH="$NOVA_ENV_BIN:$PATH" mojo --version 2>&1 | head -1) + json/flare 本地产物"
+        say "C6 进入 $BUILD_NOVA_DIR/src 构建(rattler-build build)……"
+        _rb_ch=""
+        for c in $CHANNELS; do
+            _rb_ch="$_rb_ch -c $c"
+        done
+        _rb_log="$OUT.build6.log"
+        if (cd "$BUILD_NOVA_DIR/src" && PATH="$NOVA_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml $_rb_ch -c "$_nova_out_json" -c "$_nova_out_flare") > "$_rb_log" 2>&1; then
+            verdict_pass "C6 nova osx-arm64 构建成功(S3 前哨通过;run pin 过期是发布前必办,见段首注释)"
+        else
+            say "C6 完整构建日志: $_rb_log"
+            tail -40 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
+            verdict_fail "C6 构建失败(日志尾部已录入——这就是 S3 的真机卡点)"
+        fi
+        rm -rf "$_nt"
+    else
+        verdict_pending "C6 env 起不来(mojo/max/json/flare @ osx-arm64 解算失败,日志在 $_nt)"
     fi
 fi
 say ""

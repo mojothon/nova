@@ -23,6 +23,10 @@ on:
         description: "probe-osx: 检出 mojothon/flare 并彩排 osx-arm64 构建 (C5, 需先勾 build_json)"
         type: boolean
         default: false
+      build_nova:
+        description: "probe-osx: nova 本仓源构建彩排 (C6, 需先勾 build_json+build_flare)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -603,6 +607,9 @@ jobs:
           fi
           if [ "${{ inputs.build_flare }}" = "true" ]; then
             ARGS="$ARGS --build-flare $GITHUB_WORKSPACE/flare-src"
+          fi
+          if [ "${{ inputs.build_nova }}" = "true" ]; then
+            ARGS="$ARGS --build-nova $GITHUB_WORKSPACE"
           fi
           bash scripts/probe_osx_chain.sh $ARGS \
             --out "$RUNNER_TEMP/osx-arm64-chain.txt" || true
