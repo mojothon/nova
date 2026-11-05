@@ -321,9 +321,9 @@ say ""
 # nova recipe 已是直调 mojo 形态(无 pixi run 坑),但预编译解析 json/flare
 # 靠"mojo 与 json/flare 同 env"(发布 CI 的 pixi env 形态)——这里镜像之:
 # env 里装 mojo/max/json/flare,json/flare 来自 C4/C5 本地产物频道。
-# ⚠️ 已知 S3 前置:nova recipe 的 run pin 全部过期(mojo<1.1 / json<0.2 /
-# flare<0.4),与 json 0.2.1 的 mojo>=1.2 冲突,发布前必须 bump 对齐;
-# 本彩排只验构建,不受 run pin 影响(无 tests 段)。
+# 2026-11-06:recipe 的 run pin 已对齐 dev 树(mojo>=1.2.0,<2 / json
+# >=0.2.1 / flare>=0.4.2)——旧 pin 与 json 0.2.1 的 mojo>=1.2 冲突,曾
+# 是 S3 发布前置;本彩排只验构建(无 tests 段)。
 say "== C6 nova 源构建彩排(S3 前哨) =="
 if [ -z "$BUILD_NOVA_DIR" ]; then
     verdict_pending "C6 未跑(未给 --build-nova;需同时带 --build-json 与 --build-flare)"
@@ -355,7 +355,7 @@ flare = \">=0.4.1,<0.5\""
         done
         _rb_log="$OUT.build6.log"
         if (cd "$BUILD_NOVA_DIR/src" && PATH="$NOVA_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml $_rb_ch -c "$_nova_out_json" -c "$_nova_out_flare") > "$_rb_log" 2>&1; then
-            verdict_pass "C6 nova osx-arm64 构建成功(S3 前哨通过;run pin 过期是发布前必办,见段首注释)"
+            verdict_pass "C6 nova osx-arm64 构建成功(S3 前哨通过;run pin 已对齐)"
         else
             say "C6 完整构建日志: $_rb_log"
             tail -40 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null

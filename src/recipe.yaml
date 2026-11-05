@@ -59,35 +59,45 @@ build:
   number: 0
   script:
     - mkdir -p ${PREFIX}/lib/mojo
-    # nova.mojoc 惰性引用 flare/json 顶层包,但 .mojoc 不内嵌源码依赖:
-    # flare/json 均已独立发布(pixi.toml 依赖 flare>=0.1.0 / json>=0.1.0),
-    # 其 flare.mojoc/json.mojoc 由各自包安装到 ${PREFIX}/lib/mojo/,
-    # 加载时与 std.mojoc 同目录解析。这里只需 precompile nova。
-    # 直接调用 PATH 中的 mojo(宿主 .pixi/envs/default/bin),避免 pixi run 在
-    # work 目录用本地 pixi.toml 触发联网环境同步(pixi 优先本地 manifest,
-    # 会尝试重建 .pixi 环境导致构建挂起)。
+    # nova.mojoc 的 file-scope `from flare import` / `from json import` 是
+    # 预编译期真依赖(Mojo 对文本 import 的解析与 comptime 可达性无关——
+    # 2026-11-05 json 侧八轮实录,旧注释"惰性引用"是错的):flare/json 的
+    # mojoc 由 host 依赖装到 ${PREFIX}/lib/mojo/,-I 显式指给 precompile;
+    # max/std 走 MODULAR_HOME。这样构建对调用方 env 自包含——不再要求
+    # "mojo 恰好与 flare/json 同 env"(旧形态)。
+    # 直接调用 PATH 中的 mojo,避免 pixi run 在 work 目录用本地 pixi.toml
+    # 触发联网环境同步(pixi 优先本地 manifest,会尝试重建 .pixi 环境导致
+    # 构建挂起;mac 上更是直接拒跑——pixi.toml 平台不含 darwin)。
     # 宿主 mojo 需 MODULAR_HOME 才能定位 std.mojoc:由 mojo 二进制路径
     # (…/env/bin/mojo)向上两级推导 env 根,拼接 …/env/share/max,通用自洽。
-    - MODULAR_HOME=$(dirname $(dirname $(realpath $(which mojo))))/share/max mojo precompile nova
+    - MODULAR_HOME=$(dirname $(dirname $(realpath $(which mojo))))/share/max mojo precompile nova -I ${PREFIX}/lib/mojo
     - cp nova.mojoc ${PREFIX}/lib/mojo/nova.mojoc
 requirements:
+  host:
+    # 预编译期真依赖(见 script 段注释):flare/json 的 mojoc 要装进
+    # ${PREFIX}/lib/mojo 供 -I 解析。与 run pin 成套同版本。
+    - json >=0.2.1,<0.3
+    - flare >=0.4.2,<0.5
   run:
-    # ⚠️ 上界必须是 <1.1 而不是 <2 —— 2026-10-12 实测官方通道 mojo 的版本集合为
-    #   [0.25.6.0, 0.25.6.1, 0.25.7.0, 0.26.1.0, 0.26.2.0, 1.0.0, 1.0.0b1,
-    #    1.0.0b2, 1.1.0, 25.5.0]:1.1.0 final 已经发布,<2 会放行它,而 nova 5.0.x
-    #    是拿 mojo 1.0.0 预编译的 ⇒ 装上 1.1.0 加载即失败("precompiled file ...
-    #    is older than compiler version 1.1.0")。这是 README Install 段那条
-    #    「教用户自己写 mojo>=1.0.0,<1.1」的根因 —— 本条修的是根。
-    #   (旧注释把 26.5.0 当成了 mojo 的版本:那是 max / max-core 的版本,mojo
-    #    没有 26.5.0,与 pixi.lock 锁定的 mojo 1.0.0 并不冲突。)
-    # !=1.1.0.dev* 继续保留:conda 排序把 1.1.0.dev* 排在 1.0.0 final 之前,
-    # 且 1.1.0.dev < 1.1 ⇒ 光有 <1.1 拦不住它,只能通配剔除。
-    - mojo >= 1.0.0,<1.1,!=1.1.0.dev*
+    # ⚠️ 下界 1.2.0 —— 6.0.0 起(2026-11-06,S3 发布前置):json 0.2.1 的 run pin
+    #   是 mojo>=1.2.0,<2,nova 作为其消费者,自己的 mojo pin 必须兼容;且
+    #   nova.mojoc 已改拿 mojo 1.2.0 预编译(linux 回归 + 第十二轮真机彩排
+    #   双验证),1.1.0 的"older than compiler"坑被 1.2 下界自然排除。
+    #   旧 pin(<1.1)与此冲突 ⇒ 解算必炸(json 拉不进来)。对消费方是破坏性
+    #   变更:env 里的 mojo 必须升到 1.2,故落 CHANGELOG Breaking。
+    #   (2026-10-12 的旧注释针对的是 1.1.0:<2 当时放行它;1.2 下界同时解决
+    #    上界焦虑与下界冲突。dev 树 pixi.toml 用 <1.3 收得更紧,是开发树
+    #    自主权,不随 recipe。)
+    - mojo >= 1.2.0,<2
     # nova.mojoc 公开闭包经 nova.llm.max_engine 引用 max.pipelines(与 pixi.toml
     # 的 max 依赖一致);缺它时加载 nova.mojoc 报 "unable to locate module 'max'"。
     - max >= 26.5.0,<27,!=26.6.0.dev*
-    # nova.mojoc 惰性引用 json 顶层包:json.mojoc 由独立发布的 json 包提供。
-    - json >= 0.1.0,<0.2
+    # nova.mojoc 的 file-scope `from json import` 是预编译期真依赖(Mojo 对
+    # 文本 import 的解析与 comptime 可达性无关——2026-11-05 侧八轮实录,
+    # 旧注释"惰性引用"是错的):json.mojoc 由独立发布的 json 包提供。
+    # 6.0.0 收紧到 >= 0.2.1:osx-arm64 链的锚点版本(darwin 构建排除
+    # gpu 子包后的首发,真机彩排验证);0.2.0 之前无 osx 构建。
+    - json >= 0.2.1,<0.3
     # nova.mojoc 惰性引用 flare 顶层包:flare.mojoc 由独立发布的 flare 包提供。
     # 0.5.4 起依赖 flare.post_streaming(真流式),需要 flare >= 0.1.5;
     # 0.13.0 收紧到 >= 0.1.6(代理池化客户端挂起修复,见 CHANGELOG 0.13.0 Fixed)。
@@ -111,7 +121,10 @@ requirements:
     # 存在但没人读 —— 等的是 120 s 的空闲计时器,<｜hy_place▁holder▁no▁813｜> 4.1.3 承诺的行为
     # 全部缺席。⚠️ 教训:改依赖必须两处都改 —— pixi.toml 只管开发树,
     # recipe 的这段才决定装出来的 nova 拉到谁。第一次改就漏了这里。
-    - flare >= 0.3.1,<0.4
+    # 6.0.0 收紧到 >= 0.4.2:osx-arm64 链(S2 彩排验证版,kqueue reactor 在
+    # 0.4.x 落地);0.4.2 的 run pin 已要求 mojo>=1.2 / json>=0.2.1,与上面
+    # 两条新 pin 成套。0.3.1 旧 pin 与 osx 解算冲突(flare 0.3.x 无 osx 构建)。
+    - flare >= 0.4.2,<0.5
     # 注:jinja2 / bcrypt 于 2026-09-20 从 run 依赖降为 run_constraints —— 见
     # 下方同名小节与 V2-12。它们是「用到才 import」的可选能力,缺失时由
     # nova.core.optional_deps 的闸门给出安装提示,不再是认不出原因的 500。

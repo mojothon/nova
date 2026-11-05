@@ -23,6 +23,12 @@
   代价是保留「一个匿名主体」的暴露面。
 - **开启 Bearer 门禁后，除 `initialize` 外的 MCP 请求必须携带同一主体签发的 `MCP-Session-Id`**：
   未知会话 404、跨主体访问 403（此前无 session 也能直接 ping/dispatch）。
+- **run 依赖三连升：`mojo >=1.2.0,<2`、`json >=0.2.1,<0.3`、`flare >=0.4.2,<0.5`**（S3/osx-arm64 发布前置）：
+  json 0.2.1 的 run pin 要求 `mojo>=1.2.0,<2`，nova 的旧 pin（`mojo <1.1` / `json <0.2` / `flare <0.4`）与之冲突，
+  解算必炸——json 根本拉不进来。nova.mojoc 已改拿 mojo 1.2.0 预编译（linux 回归 + 第十二轮 macos-14 真机彩排
+  双验证），1.1.0 的 "older than compiler" 坑被 1.2 下界自然排除。
+  **迁移**：环境里的 mojo 升到 1.2+（`pixi add "mojo>=1.2.0,<2"` 或等价）；`json`/`flare` 由解算器自动升。
+  自建脚本里手写 `mojo>=1.0.0,<1.1` 的（README Install 段同款写法）一并改上界。
 
 ### Security
 
