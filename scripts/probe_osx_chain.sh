@@ -19,6 +19,8 @@
 #               若不同即为新情报）
 #   C4 源构建   仅 --build-json 且 json 仓库在场时，真构建一次（S1 彩排；
 #               不发布、不覆盖频道）
+#   C5 源构建   仅 --build-flare 且 flare 仓库在场时，真构建一次（S2 彩排）；
+#               json 产物取 C4 本地 output 当频道——发布前唯一的 osx 来源
 #
 # PENDING 不计通过：工具不可得 / 上游阻塞只是"这次探不到"。报告必须落到
 # research/platform-probe/ 并提交，才算证据（与 plinthos 同一规矩）。
@@ -39,12 +41,14 @@ set -u
 OUT=""
 INSTALL_MOJO=0
 BUILD_JSON_DIR=""
+BUILD_FLARE_DIR=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --out) OUT="$2"; shift 2 ;;
     --install-mojo) INSTALL_MOJO=1; shift ;;
     --build-json) BUILD_JSON_DIR="$2"; shift 2 ;;
-    *) echo "用法: $0 [--out <报告>] [--install-mojo] [--build-json <路径>]" >&2; exit 2 ;;
+    --build-flare) BUILD_FLARE_DIR="$2"; shift 2 ;;
+    *) echo "用法: $0 [--out <报告>] [--install-mojo] [--build-json <路径>] [--build-flare <路径>]" >&2; exit 2 ;;
     esac
 done
 
@@ -265,6 +269,47 @@ max = \">=26.7.0,<27\""
     fi
 else
     verdict_pending "C4 未跑(未给 --build-json;S1 启动时务必带此参数彩排一次)"
+fi
+say ""
+
+# ── C5 flare 源构建彩排(S2) ──────────────────────────────────────────
+# flare 的 mac 卡点在 2026-11-05 已预修三处(recipe: gcc 条件化 / 预编译
+# 弃 pixi run / host 加 json——file-scope `from json import` 是预编译期
+# 真依赖,旧注释"惰性引用"是错的)。彩排的意义剩:clang+rust 在 mac 上
+# 真编 5 个 FFI shim、MODULAR_HOME/-I 在真机的解析行为。json 产物来自
+# C4 的本地 output(当频道喂给 rattler-build)——发布前的唯一 osx 来源。
+say "== C5 flare 源构建彩排(S2) =="
+if [ -z "$BUILD_FLARE_DIR" ]; then
+    verdict_pending "C5 未跑(未给 --build-flare;S2 启动时带此参数,且需先给 --build-json)"
+elif [ "$OS" != "Darwin" ]; then
+    verdict_pending "C5 仅真机(rattler-build 按 host 出包)"
+elif [ ! -d "$BUILD_FLARE_DIR" ] || [ ! -f "$BUILD_FLARE_DIR/src/recipe.yaml" ]; then
+    verdict_fail "C5 $BUILD_FLARE_DIR 不是 flare 仓库布局(缺 src/recipe.yaml)"
+elif ! command -v rattler-build >/dev/null 2>&1; then
+    verdict_pending "C5 rattler-build 不在 PATH"
+elif [ -z "${MOJO_ENV_BIN:-}" ] || [ -z "$BUILD_JSON_DIR" ]; then
+    verdict_pending "C5 需要 C4 先行(--build-json):mojo 构建环境与本地 json 产物都由 C4 产出"
+else
+    _json_out="$BUILD_JSON_DIR/src/output"
+    _json_con="$(ls "$_json_out"/*/*.conda "$_json_out"/*.conda 2>/dev/null | head -1)"
+    if [ -z "$_json_con" ]; then
+        verdict_pending "C5 缺本地 json 产物(C4 构建失败或 output 为空)——flare 预编译需要 json.mojoc"
+    else
+        say "C5 使用本地 json 产物: $_json_con"
+        say "C5 进入 $BUILD_FLARE_DIR/src 构建(rattler-build build)……"
+        _rb_ch=""
+        for c in $CHANNELS; do
+            _rb_ch="$_rb_ch -c $c"
+        done
+        _rb_log="$OUT.build5.log"
+        if (cd "$BUILD_FLARE_DIR/src" && PATH="$MOJO_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml $_rb_ch -c "$_json_out") > "$_rb_log" 2>&1; then
+            verdict_pass "C5 flare osx-arm64 构建+发布门全绿(S2 彩排完成)"
+        else
+            say "C5 完整构建日志: $_rb_log"
+            tail -40 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
+            verdict_fail "C5 构建失败(日志尾部已录入——这就是 S2 的真机卡点)"
+        fi
+    fi
 fi
 say ""
 
