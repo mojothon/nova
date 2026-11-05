@@ -89,16 +89,16 @@ def _bus_with(raw: String, held: PythonObject) raises -> WsRoomBus:
     that writes to it and it is checked by reading the peer end back.
     """
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var fd = Int32(Int(py=pair[0].fileno()))
     var bus = WsRoomBus(WsRoom(_ROOM), _CHANNEL, _MINE, fd, fd)
     _send(pair[1], raw)
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     return bus^
 
 
 def test_delivers_another_workers_message() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var bus = _bus_with(_push(_body(_ROOM, _THEIRS, "hello")), held)
     var out = bus.drain()
     _assert(len(out) == 1, "another worker's message for this room arrives")
@@ -106,19 +106,19 @@ def test_delivers_another_workers_message() raises:
 
 
 def test_drops_its_own_echo() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var bus = _bus_with(_push(_body(_ROOM, _MINE, "hello")), held)
     _assert(len(bus.drain()) == 0, "our own echo is dropped, not doubled")
 
 
 def test_drops_another_room() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var bus = _bus_with(_push(_body("other", _THEIRS, "hello")), held)
     _assert(len(bus.drain()) == 0, "another room's message is dropped")
 
 
 def test_drops_bad_payloads() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var not_json = _bus_with(_push("not json at all"), held)
     _assert(len(not_json.drain()) == 0, "a push that is not JSON is dropped")
     var empty = _bus_with(_push("{}"), held)
@@ -133,7 +133,7 @@ def test_drops_bad_payloads() raises:
 
 
 def test_keeps_order() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var raw = (
         _push(_body(_ROOM, _THEIRS, "one"))
         + _push(_body(_ROOM, "44", "two"))
@@ -149,13 +149,13 @@ def test_keeps_order() raises:
 
 
 def test_empty_socket_returns_immediately() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var bus = _bus_with("", held)
     _assert(len(bus.drain()) == 0, "an idle socket drains to nothing (no block)")
 
 
 def test_backlog_is_bounded() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var raw = ""
     for i in range(80):
         raw += _push(_body(_ROOM, _THEIRS, String(i)))
@@ -167,9 +167,9 @@ def test_backlog_is_bounded() raises:
 
 
 def test_say_publishes_one_document() raises:
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var fd = Int32(Int(py=pair[0].fileno()))
     var bus = WsRoomBus(WsRoom(_ROOM), _CHANNEL, _MINE, fd, fd)
     # PUBLISH is a command: it writes and then waits for the reply, so a

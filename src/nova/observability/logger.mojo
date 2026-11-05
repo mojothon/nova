@@ -89,7 +89,7 @@ def _json_str(s: String) -> String:
     ``chr(byte)`` (that re-encodes a UTF-8 byte as a code point and
     double-encodes the text, the exact bug fixed repo-wide in 2026-08).
     """
-    var out = String(capacity=s.byte_length() + 8)
+    var out = String(capacity_bytes=s.byte_length() + 8)
     out += '"'
     var n = s.byte_length()
     var p = s.unsafe_ptr()
@@ -200,13 +200,13 @@ def _py_json_dumps(obj: UInt64) raises -> String:
     """
     var mod_name: String = "json"
     var json_mod = external_call["PyImport_ImportModule", UInt64](
-        mod_name.as_c_string_slice()
+        mod_name.as_c_string_span()
     )
     if json_mod == 0:
         raise Error("logger: cannot import json for a nested log field")
     var attr: String = "dumps"
     var dumps = external_call["PyObject_GetAttrString", UInt64](
-        json_mod, attr.as_c_string_slice()
+        json_mod, attr.as_c_string_span()
     )
     if dumps == 0:
         _ = external_call["Py_DecRef", NoneType](json_mod)
@@ -218,7 +218,7 @@ def _py_json_dumps(obj: UInt64) raises -> String:
     var flag = external_call["PyBool_FromLong", UInt64](0)
     var kw_name: String = "ensure_ascii"
     _ = external_call["PyDict_SetItemString", c_int](
-        kw, kw_name.as_c_string_slice(), flag
+        kw, kw_name.as_c_string_span(), flag
     )
     _ = external_call["Py_DecRef", NoneType](flag)  # kw owns it now
     var out = external_call["PyObject_Call", UInt64](dumps, args, kw)
@@ -292,7 +292,7 @@ def _build_ndjson_line(
     ``PyDict_Next`` walks the dict in place: no ``list(d.keys())``
     allocation, no ``len()``, no per-key ``d[k]`` lookup.
     """
-    var out = String(capacity=msg.byte_length() + 64)
+    var out = String(capacity_bytes=msg.byte_length() + 64)
     var ts = iso8601_utc_ms(wall_clock_ns())
     if ts.endswith("Z"):
         ts = String(ts[byte=0:ts.byte_length() - 1]) + "+00:00"
@@ -576,12 +576,12 @@ def _sink_addr() raises -> Int:
     var slot: String = _SINK_SLOT
     if Int(
         external_call["PyObject_HasAttrString", c_int](
-            sys, slot.as_c_string_slice()
+            sys, slot.as_c_string_span()
         )
     ) == 0:
         return 0
     var raw = external_call["PyObject_GetAttrString", UInt64](
-        sys, slot.as_c_string_slice()
+        sys, slot.as_c_string_span()
     )
     if raw == 0:
         return 0
@@ -629,7 +629,7 @@ def log_configure_file(
     var sys = Python.import_module("sys")
     var slot: String = _SINK_SLOT
     _ = external_call["PyObject_SetAttrString", c_int](
-        sys, slot.as_c_string_slice(), Python.int(Int(cell))
+        sys, slot.as_c_string_span(), Python.int(Int(cell))
     )
 
 
@@ -652,5 +652,5 @@ def log_close_file() raises:
     var sys = Python.import_module("sys")
     var slot: String = _SINK_SLOT
     _ = external_call["PyObject_SetAttrString", c_int](
-        sys, slot.as_c_string_slice(), PythonObject()
+        sys, slot.as_c_string_span(), PythonObject()
     )

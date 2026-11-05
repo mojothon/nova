@@ -92,7 +92,7 @@ def _test_for_loop() raises:
     items.append("a")
     items.append("b")
     items.append("c")
-    ctx.set_list("items", items^)
+    ctx.set_list("items", items)
     var resp = reg.render_response("t6", ctx)
     _assert_status("for:status", resp.status, 200)
 

@@ -31,7 +31,7 @@ def _fopen(path: String, mode: String) -> UInt64:
     var p_ = path.copy()
     var m_ = mode.copy()
     return external_call["fopen", UInt64](
-        p_.as_c_string_slice(), m_.as_c_string_slice()
+        p_.as_c_string_span(), m_.as_c_string_span()
     )
 
 
@@ -209,7 +209,7 @@ def write_file_text(path: String, content: String) raises:
     var c_ = content.copy()
     var n = c_.byte_length()
     var written = external_call["fwrite", c_int](
-        c_.as_c_string_slice(), c_int(1), c_int(n), f
+        c_.as_c_string_span(), c_int(1), c_int(n), f
     )
     _ = external_call["fclose", c_int](f)
     if Int(written) != n:
@@ -254,7 +254,7 @@ def rename_file(old_path: String, new_path: String) raises:
     var n = new_path.copy()
     var rc = Int(
         external_call["rename", c_int](
-            o.as_c_string_slice(), n.as_c_string_slice()
+            o.as_c_string_span(), n.as_c_string_span()
         )
     )
     if rc != 0:
@@ -271,7 +271,7 @@ def remove_file(path: String) raises:
     never fail a write because a cleanup target was already gone.
     """
     var p = path.copy()
-    _ = external_call["remove", c_int](p.as_c_string_slice())
+    _ = external_call["remove", c_int](p.as_c_string_span())
 
 
 # ── Handle-based appending ───────────────────────────────────────────────────
@@ -304,7 +304,7 @@ def write_handle(fp: UInt64, text: String) raises -> Int:
         return 0
     var written = Int(
         external_call["fwrite", c_int](
-            t.as_c_string_slice(), c_int(1), c_int(n), fp
+            t.as_c_string_span(), c_int(1), c_int(n), fp
         )
     )
     if written != n:

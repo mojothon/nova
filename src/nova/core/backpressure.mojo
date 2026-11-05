@@ -85,12 +85,12 @@ struct ConcurrencyGate(Copyable, ImplicitlyCopyable, Movable):
             return 0
         return Int(self.counter[])
 
-    def _ptr(self) -> Pointer[Scalar[DType.int64], MutUntrackedOrigin]:
+    def _ptr(self) -> Pointer[Int, MutUntrackedOrigin]:
         """The counter as an atomic-accessible pointer."""
-        return self.counter.unsafe_bitcast[Scalar[DType.int64]]()
+        return self.counter.unsafe_bitcast[Int]()
 
     def _add(self, delta: Int) -> Int64:
         """fetch_add delta and return the previous value."""
-        return Atomic[DType.int64].fetch_add[ordering=Ordering.RELAXED](
-            self._ptr(), Int64(delta)
+        return Int64(
+            Atomic[Int].fetch_add[ordering=Ordering.RELAXED](self._ptr(), delta)
         )

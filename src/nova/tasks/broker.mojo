@@ -613,7 +613,7 @@ struct QueueWorker(Movable):
         queue: String,
         handler: def(TaskMessage) raises thin -> Bool,
         timeout_sec: Int = 1,
-        stop: Optional[Pointer[Atomic[DType.uint8], MutUntrackedOrigin]] = None,
+        stop: Optional[Pointer[Atomic[UInt8], MutUntrackedOrigin]] = None,
     ) raises:
         """Consume ``queue`` forever until the stop flag is raised.
 
@@ -720,7 +720,7 @@ struct ReliableQueueWorker(Movable):
         timeout_sec: Int = 1,
         visibility_timeout_sec: Int = 30,
         reclaim_interval_sec: Int = 10,
-        stop: Optional[Pointer[Atomic[DType.uint8], MutUntrackedOrigin]] = None,
+        stop: Optional[Pointer[Atomic[UInt8], MutUntrackedOrigin]] = None,
     ) raises:
         """Reserve and handle messages until the stop flag is raised."""
         var next_sweep = self._broker._now_epoch() + reclaim_interval_sec

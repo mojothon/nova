@@ -98,7 +98,7 @@ def _short_id() -> String:
     """Generate a short unique-ish id from perf_counter_ns."""
     var ns = perf_counter_ns()
     # Format as hex
-    var out = String(capacity=16)
+    var out = String(capacity_bytes=16)
     var hex_chars = "0123456789abcdef"
     for i in range(15, -1, -1):
         var nibble = hex_chars.unsafe_ptr().unsafe_offset(UInt((UInt64(ns) >> UInt64(i * 4)) & 0xF))[]
@@ -107,7 +107,7 @@ def _short_id() -> String:
     var start = 0
     while start < 15 and out.unsafe_ptr().unsafe_offset(start)[] == 48:
         start += 1
-    var result = String(capacity=16 - start)
+    var result = String(capacity_bytes=16 - start)
     for i in range(start, 16):
         result += chr(Int(out.unsafe_ptr().unsafe_offset(i)[]))
     return result^

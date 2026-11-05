@@ -223,19 +223,45 @@ if [ -n "$BUILD_JSON_DIR" ]; then
         verdict_fail "C4 $BUILD_JSON_DIR 不是 json 仓库布局(缺 src/recipe.yaml)"
     elif ! command -v rattler-build >/dev/null 2>&1; then
         verdict_pending "C4 rattler-build 不在 PATH(pixi global install rattler-build 后重跑)"
-    elif [ -z "$MOJO_ENV_BIN" ] || [ ! -x "$MOJO_ENV_BIN/mojo" ]; then
+    elif [ ! -x "$(command -v mojo)" ] && [ -z "$MOJO_ENV_BIN" ]; then
         verdict_pending "C4 需要 --install-mojo 先行(recipe 的 mojo precompile 步要用 mojo)"
     else
-        # S1 彩排:真构建,不发布。构建脚本要求 mojo 在 PATH。
-        say "C4 进入 $BUILD_JSON_DIR/src 构建(rattler-build build)……"
-        _rb_log="$(mktemp)"
-        if (cd "$BUILD_JSON_DIR/src" && PATH="$MOJO_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml) > "$_rb_log" 2>&1; then
-            verdict_pass "C4 json osx-arm64 构建成功(产物在 output/,未发布)"
+        # S1 彩排:真构建,不发布。
+        # ⚠️ env 必须对齐 json recipe 的 build/run pin(mojo>=1.2.0,<2 与
+        # max>=26.7.0,<27):mojoc 与编译器版本绑定,1.0.0 预编译的包装进
+        # mojo>=1.2 即 older-than-compiler;且 json.gpu eager import max.gpu,
+        # precompile 时 lib/mojo 里必须有 max.mojoc。第二轮真机已证。
+        _jt="$(mktemp -d)"
+        write_probe_project "$_jt" "osx-arm64" "$CHANNELS" "mojo = \">=1.2.0,<2\"
+max = \">=26.7.0,<27\""
+        if (cd "$_jt" && "$PIXI_BIN" install >/dev/null 2>&1); then
+            MOJO_ENV_BIN="$_jt/.pixi/envs/default/bin"
+            say "C4 使用 json pin 的 mojo: $(PATH="$MOJO_ENV_BIN:$PATH" mojo --version 2>&1 | head -1)"
         else
-            tail -20 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
-            verdict_fail "C4 构建失败(日志尾部已录入——这就是 S1 的真机卡点)"
+            verdict_fail "C4 json pin 的 mojo(>=1.2.0,<2)在 osx-arm64 装不上——上游通道缺口,先于构建问题"
+            rm -rf "$_jt"
+            _rb_log=""
+            FAIL_NOTE="C4 未到构建步"
         fi
-        rm -f "$_rb_log"
+        if [ -n "${MOJO_ENV_BIN:-}" ]; then
+            say "C4 进入 $BUILD_JSON_DIR/src 构建(rattler-build build)……"
+            # rattler-build 的 build/test env 默认只看 conda-forge + 本地
+            # output,mojo/max 根本不在 conda-forge——必须显式传频道
+            # (第三轮真机实录:No candidates for mojo >=1.2.0,<2)。与 json
+            # dev 树 `pixi run build` 的 -c 参数同源。
+            _rb_ch=""
+            for c in $CHANNELS; do
+                _rb_ch="$_rb_ch -c $c"
+            done
+            _rb_log="$OUT.build.log"
+            if (cd "$BUILD_JSON_DIR/src" && PATH="$MOJO_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml $_rb_ch) > "$_rb_log" 2>&1; then
+                verdict_pass "C4 json osx-arm64 构建成功(产物在 output/,未发布)"
+            else
+                say "C4 完整构建日志: $_rb_log"
+                tail -40 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
+                verdict_fail "C4 构建失败(日志尾部已录入——这就是 S1 的真机卡点)"
+            fi
+        fi
     fi
 else
     verdict_pending "C4 未跑(未给 --build-json;S1 启动时务必带此参数彩排一次)"

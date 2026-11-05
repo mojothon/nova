@@ -116,13 +116,17 @@ def _cache_arena() raises -> Int:
 
 def _lock():
     _ = external_call["pthread_mutex_lock", c_int](
-        UInt64(_ARENA_ADDR + _MUTEX_OFF)
+        Pointer[UInt8, MutUntrackedOrigin](
+            unsafe_from_address=Int(_ARENA_ADDR + _MUTEX_OFF)
+        )
     )
 
 
 def _unlock():
     _ = external_call["pthread_mutex_unlock", c_int](
-        UInt64(_ARENA_ADDR + _MUTEX_OFF)
+        Pointer[UInt8, MutUntrackedOrigin](
+            unsafe_from_address=Int(_ARENA_ADDR + _MUTEX_OFF)
+        )
     )
 
 

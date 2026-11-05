@@ -37,7 +37,7 @@ def _json_list_echo(req: NovaRequest) raises -> Response:
     var items = List[_Item]()
     items.append(_Item(1, "alpha"))
     items.append(_Item(2, "beta"))
-    return json_response_list(items^)
+    return json_response_list(items)
 
 
 def _assert_nosniff(mut app: Nova, path: String, msg: String) raises:

@@ -151,4 +151,4 @@ def _stream_reply(
             _ = discard  # suppress unused-result warning
         if chunks[i].tool_calls_json != "":
             tjs = chunks[i].tool_calls_json
-    return _LlmReply.from_stream_chunks(chunks^, tjs)
+    return _LlmReply.from_stream_chunks(chunks, tjs)

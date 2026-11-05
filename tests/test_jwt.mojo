@@ -121,7 +121,7 @@ def test_tampered_signature() raises:
     # Tamper: flip first char of signature (XOR 1 guarantees a byte change —
     # a fixed "X" would collide with a signature whose first base64url char
     # happens to be "X", making the "tamper" a no-op ~1/64 of the time).
-    var tampered = String(capacity=token.byte_length())
+    var tampered = String(capacity_bytes=token.byte_length())
     for i in range(token.byte_length()):
         if i == dot2 + 1:
             tampered += chr(Int(tp.unsafe_offset(i)[]) ^ 1)  # flip signature byte
@@ -158,7 +158,7 @@ def test_tampered_payload() raises:
                 dot2 = i
     
     # Flip a byte in the payload (between first and second dot)
-    var tampered = String(capacity=token.byte_length())
+    var tampered = String(capacity_bytes=token.byte_length())
     for i in range(token.byte_length()):
         if i == dot1 + 3:  # somewhere in payload
             # XOR with 1 to flip one bit

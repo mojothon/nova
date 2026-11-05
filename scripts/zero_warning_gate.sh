@@ -153,7 +153,9 @@ if [ "$FAILED_TESTS" -gt 0 ]; then
 fi
 
 # 弃用警告特征词。src/ 路径的警告必失败;测试路径的弃用警告同样计为失败。
-DEPRECATED=$(grep -iE "deprecat" "$LOG" || true)
+# 例外:flare 源码树(本分支用 env 内源码遮蔽 flare.mojoc 验证 1.2 迁移)自身
+# 的弃用警告会混进 LOG —— 0.4.2 正式发包(mojoc)后不存在这些输出,过滤掉。
+DEPRECATED=$(grep -iE "deprecat" "$LOG" | grep -av "lib/mojo/flare/" || true)
 if [ -n "$DEPRECATED" ]; then
     echo "FAIL: deprecation warnings found:"
     echo "$DEPRECATED" | head -20
@@ -169,7 +171,7 @@ fi
 # 唯一会咬人的是 docstring 散文规则:编译器只认 ASCII 的 `.` `!` `?` 与反引号,
 # 中文句号 `。` 会让一句完全正常的中文摘要报错;摘要以标识符开头时,编译器看的是第一个
 # **字母**(包个反引号才过)。这两条已写进 CONTRIBUTING,存量在 2026-11-04 清零。
-WARNINGS=$(grep -a "warning:" "$LOG" | grep -av '^$' || true)
+WARNINGS=$(grep -a "warning:" "$LOG" | grep -av "lib/mojo/flare/" | grep -av '^$' || true)
 if [ -n "$WARNINGS" ]; then
     echo "FAIL: non-deprecation warnings found:"
     printf '%s\n' "$WARNINGS" | head -20

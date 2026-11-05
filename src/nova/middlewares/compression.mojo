@@ -120,7 +120,7 @@ def negotiate_encoding(accept: String, brotli_ok: Bool, gzip_ok: Bool) -> String
 
         # Read name (pos .. semi)
         var name_len = semi - pos
-        var lower = String(capacity=name_len + 1)
+        var lower = String(capacity_bytes=name_len + 1)
         for i in range(pos, semi):
             var c = src.unsafe_offset(i)[]
             if c >= 65 and c <= 90:  # A-Z → a-z

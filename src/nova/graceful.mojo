@@ -143,7 +143,7 @@ def _flag_store(addr: Int, value: Bool):
     """Release-store a stop flag into the heap Atomic cell at *addr*."""
     var p = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=addr
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    ).unsafe_bitcast[Atomic[UInt8]]()
     p[].store[ordering=Ordering.RELEASE](UInt8(1) if value else UInt8(0))
 
 
@@ -151,7 +151,7 @@ def _flag_load(addr: Int) -> Bool:
     """Acquire-load the stop flag from the heap Atomic cell at *addr*."""
     var p = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=addr
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    ).unsafe_bitcast[Atomic[UInt8]]()
     return p[].load[ordering=Ordering.ACQUIRE]() != UInt8(0)
 
 
@@ -163,7 +163,7 @@ def _sig_flag_store():
     var a: Int = _FLAG_PAGE
     var p = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=a
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    ).unsafe_bitcast[Atomic[UInt8]]()
     p[].store[ordering=Ordering.RELEASE](UInt8(1))
 
 
@@ -172,7 +172,7 @@ def _sig_flag_load() -> Bool:
     var a: Int = _FLAG_PAGE
     var p = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=a
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    ).unsafe_bitcast[Atomic[UInt8]]()
     return p[].load[ordering=Ordering.ACQUIRE]() != UInt8(0)
 
 
@@ -208,7 +208,7 @@ def _mmap_flag_page() raises:
         raise Error(
             "nova.graceful: mmap flag page at 0x600000000000 failed"
         )
-    var p = ptr_at(_FLAG_PAGE).unsafe_bitcast[Atomic[DType.uint8]]()
+    var p = ptr_at(_FLAG_PAGE).unsafe_bitcast[Atomic[UInt8]]()
     p[].store[ordering=Ordering.RELEASE](UInt8(0))
 
 

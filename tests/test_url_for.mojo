@@ -96,7 +96,7 @@ def _test_two_params() raises:
     var both = _add(p^, "slug", "hello")
     _assert_url(
         "url_for: two parameters",
-        app.url_for("post", both^),
+        app.url_for("post", both),
         "/users/42/posts/hello",
     )
 
@@ -169,7 +169,7 @@ def _test_leftovers_become_a_sorted_query() raises:
     var with_tab = _add(p^, "tab", "posts")
     _assert_url(
         "url_for: one leftover value",
-        app.url_for("user", with_tab^),
+        app.url_for("user", with_tab),
         "/users/42?tab=posts",
     )
     var two = _p("id", "42")
@@ -177,7 +177,7 @@ def _test_leftovers_become_a_sorted_query() raises:
     var q2 = _add(q^, "a", "1")
     _assert_url(
         "url_for: two leftovers, sorted by key",
-        app.url_for("user", q2^),
+        app.url_for("user", q2),
         "/users/42?a=1&b=2",
     )
 

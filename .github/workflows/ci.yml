@@ -8,6 +8,17 @@ on:
     # 夜间发布门禁(UTC 03:17):downstream-verify 验证 mojo-force 最新构建可被干净下游安装/锁定/smoke
     - cron: "17 3 * * *"
   workflow_dispatch:
+    # probe-osx 的输入(对其他 job 无效):S1 启动日勾选两个开关,即可在
+    # macos-14 上完成 mojo 真装验证 + json osx-arm64 构建彩排(不发布)。
+    inputs:
+      install_mojo:
+        description: "probe-osx: 真装 mojo>=1.0.0,<1.1 并验证 --version (C1)"
+        type: boolean
+        default: false
+      build_json:
+        description: "probe-osx: 检出 mojothon/json 并彩排 osx-arm64 构建 (C4)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -542,6 +553,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout json (C4 彩排用)
+        if: github.event_name == 'workflow_dispatch' && inputs.build_json
+        uses: actions/checkout@v4
+        with:
+          repository: mojothon/json
+          path: json-src
+
       - name: Install pixi
         shell: bash
         run: |
@@ -550,12 +568,29 @@ jobs:
           export PATH="$HOME/.pixi/bin:$PATH"
           pixi --version || echo "PIXI_UNAVAILABLE"
 
+      - name: Install rattler-build (C4 彩排需要)
+        # 首跑真机报告点名:runner 镜像没有 rattler-build(probe C4 PENDING 的
+        # 就是它)。仅 C4 时装,避免无谓拉包。
+        if: github.event_name == 'workflow_dispatch' && inputs.build_json
+        shell: bash
+        run: |
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi global install rattler-build
+          echo "$HOME/.pixi/bin" >> "$GITHUB_PATH"
+          rattler-build --version || echo "RATTLER_UNAVAILABLE"
+
       - name: Probe osx-arm64 chain on real macOS
         shell: bash
         run: |
           export PATH="$HOME/.pixi/bin:$PATH"
-          # S1 启动时改为: --install-mojo --build-json <json 仓库路径>
-          bash scripts/probe_osx_chain.sh \
+          ARGS=""
+          if [ "${{ inputs.install_mojo }}" = "true" ]; then
+            ARGS="$ARGS --install-mojo"
+          fi
+          if [ "${{ inputs.build_json }}" = "true" ]; then
+            ARGS="$ARGS --build-json $GITHUB_WORKSPACE/json-src"
+          fi
+          bash scripts/probe_osx_chain.sh $ARGS \
             --out "$RUNNER_TEMP/osx-arm64-chain.txt" || true
 
       - name: Publish report
@@ -569,5 +604,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: osx-arm64-chain-probe
-          path: ${{ runner.temp }}/osx-arm64-chain.txt
+          # glob 连 C4 的全量构建日志(.build.log)一起收——parse 类错误的位置
+          # 经常超出报告的 tail 窗口,全量日志才是判读依据。
+          path: ${{ runner.temp }}/osx-arm64-chain*.txt*
           if-no-files-found: warn

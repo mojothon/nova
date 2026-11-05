@@ -150,7 +150,7 @@ def _gql_error_obj(message: String, path: String = "") raises -> Value:
     if path != "":
         var arr = loads("[]")
         var seg = Value(path)
-        arr.append(seg^)
+        arr.append(seg)
         err.set("path", arr)
     return err^
 
@@ -1011,14 +1011,14 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 continue
             if field_name == "__typename":
                 var tname = Value(self.name)
-                data.set("__typename", tname^)
+                data.set("__typename", tname)
                 continue
             var field_def = fields_map.get(PythonObject(field_name))
             if _py_is_none(field_def):
                 var unknown = _gql_error_obj(
                     "Unknown field: " + field_name, field_name
                 )
-                out_errors.append(unknown^)
+                out_errors.append(unknown)
                 continue
             var raw_data = _py_none()
             try:
@@ -1030,7 +1030,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 var failed = _gql_error_obj(
                     "Resolver error for field: " + field_name, field_name
                 )
-                out_errors.append(failed^)
+                out_errors.append(failed)
                 continue
             var return_type = String(field_def["type"])
             var filtered = self._filter_value(
@@ -1054,7 +1054,7 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         var errors = loads("[]")
         for i in range(len(str_errors)):
             var e = _gql_error_obj(String(str_errors[i]))
-            errors.append(e^)
+            errors.append(e)
         result.set("errors", errors)
         return result^
 

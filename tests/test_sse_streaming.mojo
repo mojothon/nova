@@ -51,7 +51,7 @@ def test_from_iterable_basic() raises:
     chunks.append("line2")
     chunks.append("line3")
 
-    var resp = StreamingResponse.from_iterable(chunks^, content_type="text/csv")
+    var resp = StreamingResponse.from_iterable(chunks, content_type="text/csv")
     assert_true(resp.status == 200, "Streaming response should return 200")
     var ct = resp.headers.get("content-type")
     assert_true("text/csv" in ct, "Content-Type should be text/csv")
@@ -60,7 +60,7 @@ def test_from_iterable_basic() raises:
 def test_from_iterable_empty() raises:
     """From_iterable with empty list produces empty response."""
     var chunks = List[String]()
-    var resp = StreamingResponse.from_iterable(chunks^, content_type="text/plain")
+    var resp = StreamingResponse.from_iterable(chunks, content_type="text/plain")
     assert_true(resp.status == 200, "Empty streaming response should return 200")
 
 
@@ -68,7 +68,7 @@ def test_from_iterable_sse_default() raises:
     """From_iterable defaults to text/plain content type."""
     var chunks = List[String]()
     chunks.append("data: hello")
-    var resp = StreamingResponse.from_iterable(chunks^)
+    var resp = StreamingResponse.from_iterable(chunks)
     var ct = resp.headers.get("content-type")
     assert_true("text/plain" in ct, "Default should be text/plain")
 
@@ -79,7 +79,7 @@ def test_from_iterable_large() raises:
     for i in range(100):
         var s = "chunk " + String(i)
         chunks.append(s)
-    var resp = StreamingResponse.from_iterable(chunks^, content_type="text/plain")
+    var resp = StreamingResponse.from_iterable(chunks, content_type="text/plain")
     assert_true(resp.status == 200, "Large streaming response should return 200")
 
 

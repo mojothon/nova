@@ -54,9 +54,9 @@ def _feed(raw: String) raises -> RespValue:
     sockets first, their fds would close and the read would fail for a
     reason that has nothing to do with parsing.
     """
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
     _send(pair[1], raw)
     return client._read_reply()
@@ -72,9 +72,9 @@ def _feed_raising(raw: String, close_after: Bool = False) raises -> String:
     that hangs.  Framing that is already wrong (a non-numeric length, an
     unknown tag) fails before any read and needs no hang-up.
     """
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
     _send(pair[1], raw)
     if close_after:
@@ -216,9 +216,9 @@ def test_truncated_stream_raises_not_hangs() raises:
     Reads are blocking, so this is the one case that could hang a worker
     instead of failing it: the server promises 100 bytes and dies after 3.
     """
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
     _send(pair[1], "$100\r\nabc")
     _ = pair[1].close()  # hang up mid-payload → recv sees EOF
@@ -232,9 +232,9 @@ def test_truncated_stream_raises_not_hangs() raises:
 
 def test_two_replies_in_one_stream() raises:
     """Back-to-back replies read in order — no byte is swallowed."""
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var client = RedisClient.from_fd(Int32(Int(py=pair[0].fileno())))
     _send(pair[1], "+first\r\n+second\r\n")
     _assert(client._read_reply().text == "first", "first reply in order")
@@ -342,9 +342,9 @@ def test_framing_limits() raises:
 
 def _check_failed_connection(raw: String, expected_error: String) raises:
     """A failed frame invalidates all wrappers sharing the socket."""
-    var held = Python.list()
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
     var pair = _pair()
-    _ = held.append(pair)
+    held._nova_test_pair = pair
     var fd = Int32(Int(py=pair[0].fileno()))
     var client = RedisClient.from_fd(fd)
     var alias_client = RedisClient.from_fd(fd)

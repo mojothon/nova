@@ -326,7 +326,7 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
         agent_block.set("text", Value(reply))
         var agent_content = _new_array()
         agent_content.append(agent_block)
-        agent_result.set("content", agent_content^)
+        agent_result.set("content", agent_content)
         return agent_result^
 
     var handler = mcp_get_handler(tool_name)
@@ -344,7 +344,7 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
         err_block.set("text", Value(error_text))
         var err_content = _new_array()
         err_content.append(err_block)
-        call_result.set("content", err_content^)
+        call_result.set("content", err_content)
         call_result.set("isError", Value(True))
     else:
         call_result.set("content", _py_to_array(result_py))

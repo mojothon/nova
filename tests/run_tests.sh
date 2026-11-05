@@ -1290,13 +1290,13 @@ c.close()
     # and nghttp (the nghttp2 reference client). Both are optional — a
     # machine without them skips rather than fails.
     #
-    # The last case is a *known gap*, not a pass and not a silent skip:
+    # The last case *was* a known gap (2026-11-05, closed with flare 0.4.1):
     # HEADERS carrying the PRIORITY flag (RFC 7540 §6.2 — nghttp2's default
-    # framing for a request with a body) kills the connection because the
-    # released flare 0.3.1 package decodes the 5-byte priority prefix as
-    # HPACK ("hpack: index 0"). flare's own source tree handles it, so a
-    # re-release fixes it; until then this case reports SKIP with the
-    # reason, and flips to PASS by itself once the dependency is fixed.
+    # framing for a request with a body) killed the connection because the
+    # released flare 0.3.1 package decoded the 5-byte priority prefix as
+    # HPACK ("hpack: index 0"). The SKIP branch below is kept as a safety
+    # net for regression bisects against old flare builds; it flips to
+    # PASS by itself on fixed dependencies.
     if command -v curl >/dev/null 2>&1 && curl --version 2>/dev/null | grep -q HTTP2; then
         CURL_GET=$(curl -sk --http2 --noproxy '*' -w '\n__%{http_code} %{http_version}' \
             https://127.0.0.1:8443/ 2>/dev/null || true)
@@ -1348,7 +1348,7 @@ c.close()
         if printf '%s' "$NG_POST" | grep -q '"length": 10'; then
             log_pass "h2 interop: nghttp POST /echo (PRIORITY-flagged HEADERS + DATA)"
         elif printf '%s' "$NG_POST" | grep -q "not processed"; then
-            log_skip "h2 interop: nghttp POST (known gap — flare 0.3.1 decodes the PRIORITY prefix as HPACK; fixed in flare source, needs a re-release)"
+            log_skip "h2 interop: nghttp POST (known gap — flare ≤0.3.1 decoded the PRIORITY prefix as HPACK; fixed since flare 0.4.1 — check the pinned dependency)"
         else
             log_fail "h2 interop: nghttp POST /echo"
             printf '%s\n' "$NG_POST" | tail -5

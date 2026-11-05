@@ -1,0 +1,76 @@
+NOVA OSX-ARM64 CHAIN PROBE — 2026-11-05
+nova 版本: 5.0.1
+
+== C0 平台事实 ==
+uname: Darwin / arm64 / bash 3
+PASS    C0 darwin/arm64 真机
+
+PASS    pixi: pixi 0.84.1
+
+== C1 mojo 工具链(osx-arm64) ==
+PASS    C1 mojo(osx-arm64) 真装可用: Mojo 1.0.0 (ed45d567)
+C1 mojo env 保留于: /var/folders/s6/5hzmn6lx4dz5nxs7k_0slzph0000gn/T/tmp.ZWeliZ30lL/.pixi/envs/default(C4 构建用)
+
+== C2 链条各级在 osx-arm64 的可得性 ==
+PASS    C2 mojo: osx-arm64 有候选
+PASS    C2 max: osx-arm64 有候选
+PENDING C2 json: mojo-force osx-arm64 无候选(已知缺口)
+PENDING C2 flare: mojo-force osx-arm64 无候选(已知缺口)
+PENDING C2 nova: mojo-force osx-arm64 无候选(已知缺口)
+
+== C3 lock 门(nova 依赖集 @ osx-arm64) ==
+        Error:   × failed to solve requirements of environment 'default' for platform 'osx-arm64'
+          ├─▶   × failed to solve the environment
+        
+          ╰─▶ Cannot solve the request because of: No candidates were found for json >=0.2.1,<0.3.
+PENDING C3 第一张多米诺: No candidates were found for json
+
+== C4 json 源构建彩排(S1) ==
+C4 使用 json pin 的 mojo: Mojo 1.2.0 (2016d0cd)
+C4 进入 /Users/runner/work/nova/nova/json-src/src 构建(rattler-build build)……
+C4 完整构建日志: /Users/runner/work/_temp/osx-arm64-chain.txt.build.log
+         json/value/owned.mojo:296:72: warning: this value is borrowed here, so the transfer has no effect and can be removed
+                 return OwnedValue.make_string(String(unsafe_from_utf8=unescaped^))
+                                                                                ^
+                                                                                
+         json/cpu/simdjson_ffi.mojo:117:30: warning: 'as_c_string_slice' is deprecated, use 'as_c_string_span' instead
+                 var c_str = json_copy.as_c_string_slice()
+                             ~~~~~~~~~^~~~~~~~~~~~~~~~~~
+                                       as_c_string_span
+         <unknown>:0: note: 'as_c_string_slice' declared here
+         json/cpu/simdjson_ffi.mojo:118:28: warning: 'unsafe_ptr' is deprecated, use 'ptr' instead
+                 var ptr = Int(c_str.unsafe_ptr())
+                               ~~~~~^~~~~~~~~~~
+                                     ptr
+         <unknown>:0: note: 'unsafe_ptr' declared here
+         json/cpu/simdjson_ffi.mojo:216:45: warning: this value is borrowed here, so the transfer has no effect and can be removed
+                 return String(unsafe_from_utf8=bytes^)
+                                                     ^
+                                                     
+         json/cpu/simdjson_ffi.mojo:288:45: warning: this value is borrowed here, so the transfer has no effect and can be removed
+                 return String(unsafe_from_utf8=bytes^)
+                                                     ^
+                                                     
+         mojo: error: failed to parse the provided Mojo source module
+         × error Script failed with status 1
+         × error 
+         × error Script execution failed.
+         × error 
+         × error   Work directory: /Users/runner/work/nova/nova/json-src/src/output/bld/rattler-build_json_h60d57d3_1793884897/work
+         × error   Prefix: /Users/runner/work/nova/nova/json-src/src/output/bld/rattler-build_json_h60d57d3_1793884897/host_env_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_placehold_plac
+         × error   Build prefix: /Users/runner/work/nova/nova/json-src/src/output/bld/rattler-build_json_h60d57d3_1793884897/build_env
+         × error 
+         × error To run the script manually, use the following command:
+         × error 
+         × error   cd "/Users/runner/work/nova/nova/json-src/src/output/bld/rattler-build_json_h60d57d3_1793884897/work" && ./conda_build.sh
+         × error 
+         × error To run commands interactively in the build environment:
+         × error 
+         × error   cd "/Users/runner/work/nova/nova/json-src/src/output/bld/rattler-build_json_h60d57d3_1793884897/work" && source build_env.sh
+        Error:   × Script failed to execute
+        
+FAIL    C4 构建失败(日志尾部已录入——这就是 S1 的真机卡点)
+
+== 汇总 ==
+PASS=5 PENDING=4 FAIL=1
+OSX_CHAIN_PROBE_FAIL —— 探出真机可行动问题(见上)

@@ -17,7 +17,7 @@ from std.python import Python, PythonObject
 
 from nova.http import Cancel, ChunkSource
 from flare.io.buf_reader import Readable
-from flare.tls import TlsStream
+from flare.http import ClientStream
 from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import StreamChunk, _object_has, _object_string
 from json.prelude import loads, Value
@@ -240,7 +240,7 @@ def _usage_wire(
     return Optional[List[UInt8]](_str_to_bytes(wire))
 
 
-struct ContentDeltaSseSource[R: Readable = TlsStream](ChunkSource, Movable):
+struct ContentDeltaSseSource[R: Readable = ClientStream](ChunkSource, Movable):
     """Re-frame OpenAI ``chat.completion.chunk`` deltas.
 
     The upstream frames are OpenAI ``chat.completion.chunk`` JSON
@@ -324,7 +324,7 @@ def _anthropic_delta_text(payload: String) raises -> String:
     return _object_string(val["delta"], "text")
 
 
-struct AnthropicContentDeltaSseSource[R: Readable = TlsStream](
+struct AnthropicContentDeltaSseSource[R: Readable = ClientStream](
     ChunkSource, Movable
 ):
     """Re-frame Anthropic ``content_block_delta`` events.

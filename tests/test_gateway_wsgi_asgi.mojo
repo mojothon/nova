@@ -24,7 +24,7 @@ from nova.testing.client import TestClient
 
 
 def _bytes_to_str(bytes: List[UInt8]) -> String:
-    var s = String(capacity=len(bytes) + 1)
+    var s = String(capacity_bytes=len(bytes) + 1)
     var p = bytes.unsafe_ptr()
     for i in range(len(bytes)):
         s += chr(Int(p[unsafe_offset=i]))
@@ -94,7 +94,7 @@ def test_wsgi_get() raises:
 
     var req = _make_request("GET", "/hello?q=1")
     req.headers["X-Custom"] = "hi"
-    var resp = gw.handle(req^)
+    var resp = gw.handle(req)
 
     _assert_true(
         _status(resp) == 201, "WSGI status 201 mapped back"
@@ -122,7 +122,7 @@ def test_wsgi_post_body() raises:
     var body_bytes = _string_to_bytes("payload-123")
     var req = _make_request("POST", "/ingest", body_bytes)
     req.headers["Content-Type"] = "application/octet-stream"
-    var resp = gw.handle(req^)
+    var resp = gw.handle(req)
 
     var body = _bytes_to_str(resp.body)
     _assert_true(
@@ -165,7 +165,7 @@ def test_asgi_get() raises:
     var gw = ASGIApp(asgi_app)
 
     var req = _make_request("GET", "/api/items?page=2")
-    var resp = gw.handle(req^)
+    var resp = gw.handle(req)
 
     _assert_true(
         _status(resp) == 202, "ASGI status 202 mapped back"
@@ -192,7 +192,7 @@ def test_asgi_post_body() raises:
 
     var body_bytes = _string_to_bytes("JSON-DATA")
     var req = _make_request("POST", "/submit", body_bytes)
-    var resp = gw.handle(req^)
+    var resp = gw.handle(req)
 
     var body = _bytes_to_str(resp.body)
     _assert_true(

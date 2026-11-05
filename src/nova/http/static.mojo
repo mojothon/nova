@@ -175,7 +175,7 @@ def _path_ext(path: String) -> String:
         return ""
     var ext = String(path[byte=dot + 1:n])
     # Lowercase
-    var out = String(capacity=ext.byte_length())
+    var out = String(capacity_bytes=ext.byte_length())
     var p = ext.unsafe_ptr()
     for i in range(ext.byte_length()):
         var c = Int(p[unsafe_offset=i])
@@ -462,7 +462,7 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
                 if _native_file_exists(idx_path):
                     return _head_is_headers_only(
                         self._serve_file(
-                            idx_path^,
+                            idx_path,
                             if_none_match,
                             if_modified_since,
                             range_header,
@@ -478,7 +478,7 @@ struct StaticFiles(Copyable, ImplicitlyCopyable, Movable):
 
         return _head_is_headers_only(
             self._serve_file(
-                fs_path^,
+                fs_path,
                 if_none_match,
                 if_modified_since,
                 range_header,

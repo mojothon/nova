@@ -207,11 +207,9 @@ def _ptr_from_addr[T: AnyType](addr: Int) -> Pointer[T, MutUntrackedOrigin]:
 
 
 def _counter_add(addr: Int, delta: Int64) -> Int64:
-    var p = Pointer[Int64, MutUntrackedOrigin](
-        unsafe_from_address=addr
-    ).unsafe_bitcast[Scalar[DType.int64]]()
-    return Atomic[DType.int64].fetch_add[ordering=Ordering.ACQUIRE_RELEASE](
-        p, delta
+    var p = Pointer[Int, MutUntrackedOrigin](unsafe_from_address=addr)
+    return Int64(
+        Atomic[Int].fetch_add[ordering=Ordering.ACQUIRE_RELEASE](p, Int(delta))
     )
 
 
@@ -1090,7 +1088,7 @@ def _keep_alive(headers: HeaderMap, version: String) -> Bool:
 
 def _lower(s: String) -> String:
     """Lowercase ASCII copy (header values are ASCII in practice)."""
-    var out = String(capacity=s.byte_length())
+    var out = String(capacity_bytes=s.byte_length())
     for b in s.as_bytes():
         var c = Int(b)
         if c >= 65 and c <= 90:

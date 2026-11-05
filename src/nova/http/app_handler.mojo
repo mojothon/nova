@@ -294,7 +294,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
         if not handler_idx_opt:
             var allowed = self.router.allowed_methods(req)
             if len(allowed) > 0:
-                miss_allow = allow_header(allowed^)
+                miss_allow = allow_header(allowed)
 
         # 2. Clone middleware list for request-local state.
         var mw_clone = List[MiddlewareHandler]()

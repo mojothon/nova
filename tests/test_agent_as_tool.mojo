@@ -142,7 +142,7 @@ def test_agent_as_mcp_tool() raises:
     var server = McpServer(McpServerInfo("ToolAgents", "1.0"), caps)
     var agent = Agent(llm_url=llm_url, model="mock-gpt")
     var tool = register_agent_tool(
-        server, agent^, "research", "Run a research agent"
+        server, agent, "research", "Run a research agent"
     )
     _assert_true(tool.name == "research", "registered tool name")
     _assert_true(tool.description == "Run a research agent", "tool description")
@@ -189,7 +189,7 @@ def test_agent_as_a2a_skill() raises:
     var a2a = A2AAgent(name="nova", url="http://localhost/a2a")
     var agent = Agent(llm_url=llm_url, model="mock-gpt")
     register_as_a2a_skill(
-        a2a, agent^, "research", "Research", "Run a research agent"
+        a2a, agent, "research", "Research", "Run a research agent"
     )
     _assert_true(len(a2a.card.skills) == 1, "1 skill registered")
     _assert_true(

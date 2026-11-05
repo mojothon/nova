@@ -96,7 +96,7 @@ def _flag_store(addr: Int, value: Bool):
     """Release-store a stop flag into the heap Atomic cell at *addr*."""
     var p = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=addr
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    ).unsafe_bitcast[Atomic[UInt8]]()
     p[].store[ordering=Ordering.RELEASE](UInt8(1) if value else UInt8(0))
 
 
@@ -104,7 +104,7 @@ def _flag_load(addr: Int) -> Bool:
     """Acquire-load the stop flag from the heap Atomic cell at *addr*."""
     var p = Pointer[UInt8, MutUntrackedOrigin](
         unsafe_from_address=addr
-    ).unsafe_bitcast[Atomic[DType.uint8]]()
+    ).unsafe_bitcast[Atomic[UInt8]]()
     return p[].load[ordering=Ordering.ACQUIRE]() != UInt8(0)
 
 
@@ -237,7 +237,7 @@ def _h3_entry(arg: _OpaquePtr) -> _OpaquePtr:
                     ):
                         gil_state = Optional(_gil_enter())
                     try:
-                        var resp = arc[].serve(req^)
+                        var resp = arc[].serve(req)
                         _ = listener.emit_http3_response(
                             slot, stream_id, resp^
                         )
@@ -307,7 +307,7 @@ struct H3Server:
         cfg.host = host
         cfg.port = UInt16(port)
         cfg.rustls_config = tls^
-        var listener = QuicListener.bind(cfg^)
+        var listener = QuicListener.bind(cfg)
         var bound_port = Int(listener.local_addr().port)
 
         var stop_ptr = unsafe_alloc[UInt8](1)

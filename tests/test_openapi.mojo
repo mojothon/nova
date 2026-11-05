@@ -49,7 +49,7 @@ def assert_false(condition: Bool, msg: String = "") raises:
 
 def test_basic_structure() raises:
     var routes = List[RouteDesc]()
-    var json_str = emit_openapi_json(routes^, "Test API", "1.0.0", "A test API")
+    var json_str = emit_openapi_json(routes, "Test API", "1.0.0", "A test API")
 
     assert_true('"openapi"' in json_str, "should have openapi version field")
     assert_true('"3.0.3"' in json_str, "should be OpenAPI 3.0.3")
@@ -72,7 +72,7 @@ def test_single_route() raises:
     var desc = RouteDesc.new("get", "/users", "List all users", "users")
     routes.append(desc^)
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     assert_true('"/users"' in json_str, "should contain /users path")
     assert_true('"get"' in json_str, "should have get method")
@@ -90,7 +90,7 @@ def test_route_tags() raises:
     routes.append(RouteDesc.new("post", "/items", "Create item", "items"))
     routes.append(RouteDesc.new("get", "/users", "List users", "users"))
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     # tags array should appear and have items and users (deduplicated)
     assert_true('"tags"' in json_str, "should have tags array")
@@ -125,7 +125,7 @@ def test_path_params() raises:
     var routes = List[RouteDesc]()
     routes.append(RouteDesc.new("get", "/users/{id}", "Get user", "users"))
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     assert_true('"parameters"' in json_str, "should have parameters for path params")
     assert_true('"id"' in json_str, "should have id parameter name")
@@ -144,7 +144,7 @@ def test_public_route() raises:
     desc.public()
     routes.append(desc^)
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     # Public route should override security to empty array
     assert_true('"security":[]' in json_str, "public route should have security: []")
@@ -177,7 +177,7 @@ def test_request_body_schema() raises:
     desc.body_schema(fields^)
     routes.append(desc^)
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     assert_true('"requestBody"' in json_str, "should have requestBody")
     assert_true('"application/json"' in json_str, "should have application/json content type")
@@ -200,7 +200,7 @@ def test_multiple_routes() raises:
     routes.append(RouteDesc.new("post", "/users", "Create user", "users"))
     routes.append(RouteDesc.new("get", "/health", "Health check", "system"))
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     # Both methods should be under /users path
     assert_true('"/users"' in json_str, "should have /users")
@@ -217,7 +217,7 @@ def test_operation_id() raises:
     var routes = List[RouteDesc]()
     routes.append(RouteDesc.new("get", "/api/v1/users/{id}", "Get user", "users"))
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     # OperationId should be something like "get_api_v1_users_id"
     assert_true('"operationId"' in json_str, "should have operationId")
@@ -230,7 +230,7 @@ def test_operation_id() raises:
 
 def test_empty_routes() raises:
     var routes = List[RouteDesc]()
-    var json_str = emit_openapi_json(routes^, "Empty API", "0.1.0")
+    var json_str = emit_openapi_json(routes, "Empty API", "0.1.0")
 
     # Should have valid JSON structure even with no routes
     assert_true('"openapi"' in json_str, "should have openapi field")
@@ -249,7 +249,7 @@ def test_required_auth_default() raises:
     # RouteDesc defaults to requires_auth=True
     routes.append(RouteDesc.new("get", "/private", "Private endpoint", "private"))
 
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
 
     # The route should NOT have security: [] override
     # (security key should only appear once for the global, not per-operation override)
@@ -353,7 +353,7 @@ def main() raises:
 def test_custom_server_url() raises:
     var routes = List[RouteDesc]()
     var json_str = emit_openapi_json(
-        routes^, "API", "1.0.0", server_url="https://api.example.com/v1"
+        routes, "API", "1.0.0", server_url="https://api.example.com/v1"
     )
     assert_true('"servers"' in json_str, "should have servers array")
     assert_true(
@@ -393,7 +393,7 @@ def test_extra_schemes_and_route_auth() raises:
     extra.append(cookie^)
 
     var json_str = emit_openapi_json(
-        routes^, "API", "1.0.0", extra_schemes=Optional(extra^)
+        routes, "API", "1.0.0", extra_schemes=Optional(extra^)
     )
 
     # components/securitySchemes carries both extra declarations.
@@ -417,7 +417,7 @@ def test_route_auth_empty_is_public() raises:
     var empty = List[String]()
     r.auth(empty^)
     routes.append(r^)
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
     assert_true('"security":[]' in json_str, "empty scheme list → public")
 
 
@@ -477,7 +477,7 @@ def test_response_schema_binding() raises:
     var get = RouteDesc.new("get", "/users/{id}", "get one", "users")
     get.set_response_schema(struct_json_schema[UserModel]())
     routes.append(get^)
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
     assert_true('"name"' in json_str, "response schema has name field")
     assert_true('"type":"array"' in json_str, "response schema has tags array")
     assert_true('"type":"integer"' in json_str, "response schema has integer age")
@@ -495,7 +495,7 @@ def test_request_schema_override() raises:
         + '"required":["name"]}'
     )
     routes.append(post^)
-    var json_str = emit_openapi_json(routes^, "API", "1.0.0")
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
     assert_true('"requestBody"' in json_str, "requestBody present")
     assert_true('"name"' in json_str, "override schema field present")
 
@@ -543,7 +543,7 @@ def test_schema_components_emit() raises:
     var comps = List[SchemaComponent]()
     comps.append(schema_component[NestedItem]())
     var json_str = emit_openapi_json(
-        routes^, "API", "1.0.0",
+        routes, "API", "1.0.0",
         component_schemas=Optional(comps^),
     )
     assert_true('"schemas"' in json_str, "components/schemas present")
@@ -558,7 +558,7 @@ def test_missing_component_rejected() raises:
     routes.append(get^)
     var raised = False
     try:
-        _ = emit_openapi_json(routes^, "API", "1.0.0")
+        _ = emit_openapi_json(routes, "API", "1.0.0")
     except:
         raised = True
     assert_true(
@@ -574,7 +574,7 @@ def test_missing_component_rejected() raises:
 def test_spec_parses_as_json() raises:
     # Plain skeleton — no extras, no component schemas.
     var plain_routes = List[RouteDesc]()
-    var plain = emit_openapi_json(plain_routes^, "API", "1.0.0")
+    var plain = emit_openapi_json(plain_routes, "API", "1.0.0")
     var d0 = loads(plain)
     assert_true(d0.is_object(), "plain spec parses to a JSON object")
     assert_true(d0["openapi"].string_value() == "3.0.3", "openapi version")
@@ -593,7 +593,7 @@ def test_spec_parses_as_json() raises:
     param_routes.append(
         RouteDesc.new("get", "/users/{id}", "get user", "users")
     )
-    var with_params = emit_openapi_json(param_routes^, "API", "1.0.0")
+    var with_params = emit_openapi_json(param_routes, "API", "1.0.0")
     var d1 = loads(with_params)
     assert_true(
         d1["paths"]["/users/{id}"].is_object(),
@@ -608,7 +608,7 @@ def test_spec_parses_as_json() raises:
     var comps = List[SchemaComponent]()
     comps.append(schema_component[NestedItem]())
     var spec_c = emit_openapi_json(
-        comp_routes^,
+        comp_routes,
         "API",
         "1.0.0",
         component_schemas=Optional(comps^),
@@ -625,7 +625,7 @@ def test_spec_parses_as_json() raises:
     var stats_routes = List[RouteDesc]()
     stats_routes.append(RouteDesc.new("get", "/stats", "stats", "system"))
     var spec_e = emit_openapi_json(
-        stats_routes^,
+        stats_routes,
         "API",
         "1.0.0",
         extra_schemes=Optional(extra^),
@@ -657,7 +657,7 @@ def test_component_and_scheme_nesting() raises:
     extra.append(api_key^)
 
     var spec = emit_openapi_json(
-        descs^,
+        descs,
         "API",
         "1.0.0",
         extra_schemes=Optional(extra^),

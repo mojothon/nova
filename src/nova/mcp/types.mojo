@@ -558,7 +558,7 @@ def _py_hasattr(o: PythonObject, name: String) raises -> Int32:
     """``hasattr(o, name)`` — one C call, no source compile."""
     var attr = name
     return external_call["PyObject_HasAttrString", Int32](
-        o, attr.as_c_string_slice()
+        o, attr.as_c_string_span()
     )
 
 
@@ -566,7 +566,7 @@ def _py_setattr(o: PythonObject, name: String, value: PythonObject) raises -> In
     """``setattr(o, name, value)`` — one C call."""
     var attr = name
     return external_call["PyObject_SetAttrString", Int32](
-        o, attr.as_c_string_slice(), value
+        o, attr.as_c_string_span(), value
     )
 
 

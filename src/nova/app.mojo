@@ -788,7 +788,7 @@ struct Nova(Movable):
                 d.tag = tag
             descs.append(d^)
         var spec = emit_openapi_json(
-            descs^,
+            descs,
             self.openapi_title,
             self.openapi_version,
             self.openapi_description,

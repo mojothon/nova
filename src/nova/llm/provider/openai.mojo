@@ -19,8 +19,7 @@ from nova.http.sse import stream_response, SseChannel, SseEvent
 from nova.llm.structured import render_response_format
 from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
-from flare.tcp import TcpStream
-from flare.tls import TlsStream
+from flare.http import ClientStream
 
 from nova.llm.provider.wire import _json_escape, _str_to_bytes
 from nova.llm.provider.sse import _parse_openai_sse, ContentDeltaSseSource
@@ -267,7 +266,7 @@ struct OpenAIProvider(Movable):
 
     def stream_source_tls(
         self, request: ChatRequest, want_usage: Bool = False
-    ) raises -> ContentDeltaSseSource[TlsStream]:
+    ) raises -> ContentDeltaSseSource[ClientStream]:
         """An incremental content source over a TLS upstream download.
 
         Each ``next()`` yields one ``data: {"content":...}`` SSE event as
@@ -284,13 +283,13 @@ struct OpenAIProvider(Movable):
             raise Error(
                 "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
             )
-        return ContentDeltaSseSource[TlsStream](
-            OpenAISseSource[TlsStream](dl^), want_usage
+        return ContentDeltaSseSource[ClientStream](
+            OpenAISseSource[ClientStream](dl^), want_usage
         )
 
     def stream_source_clear(
         self, request: ChatRequest, want_usage: Bool = False
-    ) raises -> ContentDeltaSseSource[TcpStream]:
+    ) raises -> ContentDeltaSseSource[ClientStream]:
         """Cleartext twin of :meth:`stream_source_tls`.
 
         Used when ``base_url`` is ``http://`` — Flare's
@@ -305,8 +304,8 @@ struct OpenAIProvider(Movable):
             raise Error(
                 "OpenAI HTTP " + String(dl.status) + ": streaming rejected"
             )
-        return ContentDeltaSseSource[TcpStream](
-            OpenAISseSource[TcpStream](dl^), want_usage
+        return ContentDeltaSseSource[ClientStream](
+            OpenAISseSource[ClientStream](dl^), want_usage
         )
 
     def chat_to_sse_stream(self, request: ChatRequest) raises -> Response:
