@@ -227,12 +227,13 @@ if [ -n "$BUILD_JSON_DIR" ]; then
         verdict_pending "C4 需要 --install-mojo 先行(recipe 的 mojo precompile 步要用 mojo)"
     else
         # S1 彩排:真构建,不发布。
-        # ⚠️ mojo 版本必须对齐 json recipe 的 run 约束(0.2.1 = >=1.2.0,<2),
-        # 不能复用 C1 的 1.0.0 env:mojoc 与编译器版本绑定,拿 1.0.0 预编译
-        # 出的包装到 mojo>=1.2 环境即报 "older than compiler"(nova recipe
-        # 注释记过的同一坑)。这里给 C4 单独建一个对齐 pin 的 env。
+        # ⚠️ env 必须对齐 json recipe 的 build/run pin(mojo>=1.2.0,<2 与
+        # max>=26.7.0,<27):mojoc 与编译器版本绑定,1.0.0 预编译的包装进
+        # mojo>=1.2 即 older-than-compiler;且 json.gpu eager import max.gpu,
+        # precompile 时 lib/mojo 里必须有 max.mojoc。第二轮真机已证。
         _jt="$(mktemp -d)"
-        write_probe_project "$_jt" "osx-arm64" "$CHANNELS" "mojo = \">=1.2.0,<2\""
+        write_probe_project "$_jt" "osx-arm64" "$CHANNELS" "mojo = \">=1.2.0,<2\"
+max = \">=26.7.0,<27\""
         if (cd "$_jt" && "$PIXI_BIN" install >/dev/null 2>&1); then
             MOJO_ENV_BIN="$_jt/.pixi/envs/default/bin"
             say "C4 使用 json pin 的 mojo: $(PATH="$MOJO_ENV_BIN:$PATH" mojo --version 2>&1 | head -1)"
