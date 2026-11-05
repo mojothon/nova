@@ -42,6 +42,17 @@
 
 ### Added
 
+- **HTTP/2 第三方互通测试**（run_tests.sh 节 53）：此前 h2 只有 Python `h2` 包的端到端 —— 客户端
+  与服务端同一个作者写，共享同一个对 RFC 9113 的误读就两边都看不见。新增三家独立实现：**curl**
+  （libcurl/nghttp2）GET + POST（请求 DATA 帧）+ **nghttp**（nghttp2 参考客户端）GET + 同端口
+  HTTP/1.1 回退。首跑 4 绿 1 命中真 bug。
+  - **命中**：nghttp 的 POST 挂住 —— 它的 HEADERS 带 PRIORITY 标志（RFC 7540 §6.2），而**已发布的
+    flare 0.3.1 包**把这 5 字节前缀当 HPACK 解（`hpack: index 0`），连接被丢弃；flare 源码树里
+    这段是对的 ⇒ 依赖发包与源码树不一致，等 re-release。该用例报 `SKIP ... known gap`，依赖修好
+    后自动转 PASS，不需要谁记得回来删。
+  - 定位过程本身也修了一处**可观测性**：`_serve_one` 的 h2 分支原为 `except: pass`，于是客户端
+    看到挂起、服务端什么也不记，两侧都没有证据。现在打一行 `[nova] h2 connection error: …`。
+
 - **厂商 LLM 工厂真机联调测试**（`tests/test_llm_extra_live.mojo`，run_tests.sh 节 127）：
   DeepSeek / Qwen / Gemini / Mistral 四个带 key 的工厂此前只有字段级单测（base_url / 默认模型 /
   环境变量名），从没跟真实端点说过话。测试对四厂通用：环境里有哪家的 key 就真跑哪家 —— 非流式补全

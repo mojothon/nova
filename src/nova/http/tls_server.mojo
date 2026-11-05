@@ -422,8 +422,16 @@ def _serve_one[
     if proto == "h2":
         try:
             _serve_h2_connection(handler, tls, peer, io_deadline_ms, io_timeout_ms)
-        except:
-            pass
+        except e:
+            # One diagnostic line, not silence. This arm used to be
+            # ``except: pass``, and that hid a real interop bug for as long
+            # as it existed: a client whose HEADERS frame carried the
+            # PRIORITY flag got its connection dropped with zero bytes back
+            # and nothing in the log (flare 0.3.1 decodes the 5-byte
+            # priority prefix as HPACK). The client sees a hang, the server
+            # sees nothing — undebuggable from either side. Serving still
+            # stops for this connection; only the trace is new.
+            print("[nova] h2 connection error: " + String(e))
     else:
         try:
             _serve_connection(handler, tls, date_cache, peer, io_deadline_ms, io_timeout_ms)

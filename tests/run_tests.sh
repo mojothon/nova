@@ -1283,6 +1283,80 @@ c.close()
         log_skip "HTTP/2 end-to-end (python 'h2' package not installed)"
     fi
 
+    # ── HTTP/2 interop with third-party stacks (2026-11-05) ──
+    # The python ``h2`` client above is written by the same author as the
+    # server, so a shared misreading of RFC 9113 stays invisible to both.
+    # These clients are independent implementations: curl (libcurl/nghttp2)
+    # and nghttp (the nghttp2 reference client). Both are optional — a
+    # machine without them skips rather than fails.
+    #
+    # The last case is a *known gap*, not a pass and not a silent skip:
+    # HEADERS carrying the PRIORITY flag (RFC 7540 §6.2 — nghttp2's default
+    # framing for a request with a body) kills the connection because the
+    # released flare 0.3.1 package decodes the 5-byte priority prefix as
+    # HPACK ("hpack: index 0"). flare's own source tree handles it, so a
+    # re-release fixes it; until then this case reports SKIP with the
+    # reason, and flips to PASS by itself once the dependency is fixed.
+    if command -v curl >/dev/null 2>&1 && curl --version 2>/dev/null | grep -q HTTP2; then
+        CURL_GET=$(curl -sk --http2 --noproxy '*' -w '\n__%{http_code} %{http_version}' \
+            https://127.0.0.1:8443/ 2>/dev/null || true)
+        if printf '%s' "$CURL_GET" | grep -q "Hello, Nova!" \
+           && printf '%s' "$CURL_GET" | grep -q "__200 2"; then
+            log_pass "h2 interop: curl GET / over ALPN h2 (:status 200, body intact)"
+        else
+            log_fail "h2 interop: curl GET / over ALPN h2"
+            printf '%s\n' "$CURL_GET" | head -4
+        fi
+
+        CURL_POST=$(curl -sk --http2 --noproxy '*' \
+            -d '{"ping":1}' -H 'Content-Type: application/json' \
+            -w '\n__%{http_code} %{http_version}' \
+            https://127.0.0.1:8443/echo 2>/dev/null || true)
+        if printf '%s' "$CURL_POST" | grep -q '"length": 10' \
+           && printf '%s' "$CURL_POST" | grep -q "__200 2"; then
+            log_pass "h2 interop: curl POST /echo (request DATA frame, body length echoed)"
+        else
+            log_fail "h2 interop: curl POST /echo"
+            printf '%s\n' "$CURL_POST" | head -4
+        fi
+
+        # Same port, downgraded by ALPN: HTTP/1.1 must still work.
+        CURL_H1=$(curl -sk --http1.1 --noproxy '*' -w '\n__%{http_code} %{http_version}' \
+            https://127.0.0.1:8443/ 2>/dev/null || true)
+        if printf '%s' "$CURL_H1" | grep -q "__200 1.1"; then
+            log_pass "h2 interop: HTTP/1.1 still negotiates on the same TLS port"
+        else
+            log_fail "h2 interop: HTTP/1.1 fallback on the h2 port"
+        fi
+    else
+        log_skip "h2 interop: curl (no HTTP/2 support in this curl)"
+    fi
+
+    NGHTTP_BIN=$(command -v nghttp 2>/dev/null || true)
+    if [ -n "$NGHTTP_BIN" ]; then
+        NG_GET=$("$NGHTTP_BIN" -v --no-verify-peer -t 8 https://127.0.0.1:8443/ 2>&1 || true)
+        if printf '%s' "$NG_GET" | grep -q ":status: 200" \
+           && printf '%s' "$NG_GET" | grep -q "Hello, Nova!"; then
+            log_pass "h2 interop: nghttp (reference client) GET / (h2 negotiated, :status 200)"
+        else
+            log_fail "h2 interop: nghttp GET /"
+            printf '%s\n' "$NG_GET" | tail -5
+        fi
+
+        NG_POST=$(printf '{"ping":1}' | "$NGHTTP_BIN" --no-verify-peer -t 6 -d - \
+            https://127.0.0.1:8443/echo 2>&1 || true)
+        if printf '%s' "$NG_POST" | grep -q '"length": 10'; then
+            log_pass "h2 interop: nghttp POST /echo (PRIORITY-flagged HEADERS + DATA)"
+        elif printf '%s' "$NG_POST" | grep -q "not processed"; then
+            log_skip "h2 interop: nghttp POST (known gap — flare 0.3.1 decodes the PRIORITY prefix as HPACK; fixed in flare source, needs a re-release)"
+        else
+            log_fail "h2 interop: nghttp POST /echo"
+            printf '%s\n' "$NG_POST" | tail -5
+        fi
+    else
+        log_skip "h2 interop: nghttp (reference client not installed)"
+    fi
+
     kill $SERVER_PID 2>/dev/null || true
     wait $SERVER_PID 2>/dev/null || true
     rm -f /tmp/nova_https_test /tmp/nova_tls_cert.pem /tmp/nova_tls_key.pem

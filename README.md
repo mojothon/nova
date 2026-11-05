@@ -269,7 +269,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
   ⚠️ 联调实测出一点：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装该模型就直接失败** —— 要显式传 `ChatRequest.model`。
   **仍未验证的是 Gemini / Qwen / Mistral**：这三个在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段。**DeepSeek 已于 2026-11-05 真机联调**（`tests/test_llm_extra_live.mojo`，run_tests.sh 节 127：真实补全 + 真流式 + usage 解析，并当场揪出 `ChatRequest.model` 默认 `"gpt-4o"` 盖掉所有厂商默认的 bug）；该测试对四厂通用——环境里有哪家的 key 就真跑哪家，缺 key 的打印小写 `skip:` 跳过，设了 key 再跑即验，不再需要写新测试。
 - **HTTP/3 用 flare 原生客户端验证**，未与浏览器或第三方 QUIC 栈做互通测试。
-- **HTTP/2 的互通只跑过 Python `h2` 包**：`tests/test_h2.py` 在同一 TLS 端口上做 ALPN `h2` 端到端（25 项断言），没有与浏览器、nginx / Envoy 等第三方栈做过互通测试——与 HTTP/3 是同一类缺口。
+- **HTTP/2 互通补上了两个第三方实现，但 POST 有一条已知缺口**（2026-11-05）：`tests/test_h2.py`（Python `h2` 包，25 项断言）+ run_tests.sh 节 53 新增的互通块覆盖 **curl（libcurl/nghttp2）与 nghttp（nghttp2 参考客户端）**——GET 两侧都绿、curl 的 POST（含请求 DATA 帧）也绿、同端口 HTTP/1.1 回退照常。**nghttp 的 POST 挂住**：它的 HEADERS 带 PRIORITY 标志（RFC 7540 §6.2，带 body 的默认分帧），而**已发布的 flare 0.3.1 包把这 5 字节前缀当 HPACK 解**（`hpack: index 0`），连接被直接丢弃；flare 源码树里这段是对的，所以这是**依赖发包问题、等 flare re-release**。该用例在套件里报 SKIP 并写明原因，flare 修好后自动转 PASS。浏览器 / nginx / Envoy 仍未互通测试——与 HTTP/3 是同一类缺口。
 
 ### 🚧 已知缺口（按影响排序）
 
