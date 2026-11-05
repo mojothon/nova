@@ -122,9 +122,16 @@ def test_chat_request_stream() raises:
 
 
 def test_chat_request_defaults() raises:
-    """ChatRequest defaults."""
+    """ChatRequest defaults.
+
+    ``model`` defaults to blank ("use the provider's default"), not to a
+    model name: it used to default to ``"gpt-4o"``, which silently overrode
+    every vendor factory's default (``deepseek_provider().chat(ChatRequest(
+    messages=...))`` sent ``gpt-4o`` to DeepSeek and got a 400 back — found
+    by ``test_llm_extra_live.mojo`` on the first real vendor call).
+    """
     var req = ChatRequest()
-    assert_true(req.model == "gpt-4o", "default model gpt-4o")
+    assert_true(req.model == "", "default model is blank (vendor default)")
     assert_true(req.temperature == 0.7, "default temperature 0.7")
     assert_true(req.max_tokens == 4096, "default max_tokens 4096")
     assert_true(req.stream, "default stream True")

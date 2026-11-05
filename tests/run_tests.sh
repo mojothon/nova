@@ -2874,6 +2874,37 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 127. Live vendor LLM factories (DeepSeek / Qwen / Gemini / Mistral)
+#
+# The four keyed factories in nova.llm.extra were asserted field-by-field only
+# and had never talked to their real endpoints. This section live-drives every
+# vendor whose API key is in the environment: a real non-streaming completion
+# (content / model echo / token usage parsed) plus a real streaming call,
+# against each factory's documented default model — deliberately no model
+# discovery, so a retired default fails loudly instead of being routed around.
+#
+# Per-vendor missing keys print lowercase "skip:" and move on; the runner
+# visible "SKIP:" is printed only when every vendor was skipped, so a machine
+# with one key still counts as a live run. It also caught the first real bug:
+# ChatRequest.model used to default to "gpt-4o", which silently overrode every
+# vendor default and 400'd at DeepSeek before the model field was blanked.
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "--- 127. Live vendor LLM factories (keyed vendors with a key in env) ---"
+
+if nova_run "$SCRIPT_DIR/test_llm_extra_live.mojo" 2>&1 | tee /tmp/nova_llm_extra_live.log; then
+    if grep -q "SKIP:" /tmp/nova_llm_extra_live.log; then
+        log_skip "llm vendor live (no vendor API key in env)"
+    else
+        log_pass "llm vendor live (real chat + streaming per keyed vendor, parsed usage)"
+    fi
+else
+    log_fail "llm vendor live (vendor factories against real endpoints)"
+    cat /tmp/nova_llm_extra_live.log
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

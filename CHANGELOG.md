@@ -42,6 +42,14 @@
 
 ### Added
 
+- **厂商 LLM 工厂真机联调测试**（`tests/test_llm_extra_live.mojo`，run_tests.sh 节 127）：
+  DeepSeek / Qwen / Gemini / Mistral 四个带 key 的工厂此前只有字段级单测（base_url / 默认模型 /
+  环境变量名），从没跟真实端点说过话。测试对四厂通用：环境里有哪家的 key 就真跑哪家 —— 非流式补全
+  （content / 模型回显 / token usage 全解析）+ 真流式，**不做模型探测**，故意打工厂文档写的默认模型
+  （默认模型下线了就该响）；缺 key 打印小写 `skip:`，全缺才向 runner 报 `SKIP:`，与 Ollama live
+  同一套「不红、不假绿」的契约。DeepSeek 已于 2026-11-05 真机联调通过（Qwen / Gemini / Mistral
+  待有 key 的环境首跑）。首跑即揪出 `ChatRequest.model` 默认值 bug（见 Fixed）。
+
 - **门禁单一入口 + 推送前闸门**（`scripts/gates.sh` / `pixi run gates` / `pixi run gates-full` /
   `.githooks/pre-push` / `scripts/install_hooks.sh`）。起因是一次真事故：`gate-no-bare-assert`
   从 10-19 起在 CI 里红了**整整两周**无人发现（它 10-12 就挂进了 `ci.yml`），`docs-snippet-smoke`
@@ -206,6 +214,16 @@
   （`HeaderMap`，另一套实现）。变异后该用例精确红在「uppercase query folds down」。
 
 ### Fixed
+
+- **`ChatRequest.model` 默认值是 `"gpt-4o"` 而不是空串**（`nova.llm.types`）：每个 provider 的契约都是
+  「请求的 model 留空 ⇒ 用 provider 的 `default_model`」，但 `ChatRequest` 自己先填了 `"gpt-4o"` ——
+  于是 `deepseek_provider().chat(ChatRequest(messages=...))` 把 `gpt-4o` 发给 DeepSeek，400
+  （"supported model names are deepseek-flash, deepseek-v4-pro, but you passed gpt-4o"），
+  四个厂商工厂文档承诺的默认模型**从未真正触发过**，除非显式写 `model=""`（`extra.mojo` 的 quick start
+  恰好是这么写的，所以文档自洽、用户踩坑）。由新的真机联调测试 `tests/test_llm_extra_live.mojo` 首跑
+  揪出。默认改空串后：OpenAI 路径 wire 一字不变（空 ⇒ `OpenAIProvider.default_model="gpt-4o"`），
+  Anthropic 路径从「把 gpt-4o 发给 Anthropic（同样会 400）」变为发 `claude-sonnet-4`，厂商工厂拿到
+  自己的默认。钉子：`test_llm_provider.mojo` 的 `test_chat_request_defaults` 改钉空串默认并注明缘由。
 
 - **数据库 soak 的 4 个 worker 在 CI 里从未真的连上过**（`scripts/db_soak.sh`、`tests/test_db_soak.mojo`）：
   每个 worker 都用 `"$MOJO" run` 单跑（JIT），既是四份编译开销，也和本套件其它测试走的代码路径不同；

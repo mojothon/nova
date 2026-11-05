@@ -152,6 +152,13 @@ struct ChatRequest(Movable, Copyable):
 
     Args:
         model: Model name (e.g. ``"gpt-4o"``, ``"claude-sonnet-4"``).
+            Blank (default) means "use the provider's default model" —
+            every provider resolves a blank model through its
+            ``default_model``, so vendor factories
+            (``deepseek_provider()`` & friends) work with the request's
+            model left unset.  It used to default to ``"gpt-4o"``, which
+            silently overrode every vendor default and 400'd at the first
+            vendor whose API rejects that name.
         messages: Conversation history as ``List[Message]``.
         temperature: Sampling temperature (0.0-2.0, default 0.7).
         max_tokens: Maximum completion tokens.
@@ -174,7 +181,7 @@ struct ChatRequest(Movable, Copyable):
 
     def __init__(
         out self,
-        model: String = "gpt-4o",
+        model: String = "",
         messages: List[Message] = List[Message](),
         temperature: Float64 = 0.7,
         max_tokens: Int = 4096,

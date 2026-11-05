@@ -38,11 +38,22 @@ print(reply.content)
 
 | 工厂 | 指向 |
 |------|------|
-| `deepseek_provider(api_key="")` | `https://api.deepseek.com/v1`，默认 `deepseek-chat` |
+| `deepseek_provider(api_key="")` | `https://api.deepseek.com`（无 `/v1`，实测可用），默认 `deepseek-chat`；**已真机联调**（2026-11-05） |
 | `qwen_provider(api_key="")` | `https://dashscope.aliyuncs.com/compatible-mode/v1`，默认 `qwen-plus` |
 | `gemini_provider(api_key="")` | Gemini REST 端点，默认 `gemini-2.0-flash` |
 | `mistral_provider(api_key="")` | `https://api.mistral.ai/v1`，默认 `mistral-large-latest` |
 | `ollama_provider(base_url="http://localhost:11434/v1")` | 本地 Ollama（默认模型 `llama3.1`；**已真机联调**，见 `tests/test_llm_ollama_live.mojo`） |
+
+四个带 key 的工厂共用一套真机联调测试 `tests/test_llm_extra_live.mojo`（run_tests.sh 节 127）：环境里
+有哪家的 key 就真跑哪一家 —— 非流式补全（content / 模型回显 / token usage 全部解析）+ 真流式，且
+**不做模型探测**，故意打工厂文档写的默认模型，默认模型下线了就该响。缺 key 打印小写 `skip:` 跳过；
+全缺才向 runner 报 `SKIP:`。DeepSeek 于 2026-11-05 联调通过（Qwen / Gemini / Mistral 尚未在真实
+端点上跑过 —— 设了对应 key 再跑即验）。
+
+> ⚠️ `ChatRequest.model` 默认是**空串** = 「用 provider 的默认模型」；每个 provider 都把空 model
+> 解析到自己的 `default_model`，所以 `deepseek_provider().chat(ChatRequest(messages=...))` 发的就是
+> `deepseek-chat`。它曾默认 `"gpt-4o"` —— 那会无声盖掉所有厂商默认，第一家拒绝该模型名的厂商
+> （DeepSeek）直接 400，由上面的真机联调测出。
 
 > ⚠️ `ollama_provider()` 的默认模型是 `llama3.1`：本机没装该模型时请求会直接失败，要显式传 `ChatRequest.model`（联调时实测到的第一件事）。`tests/test_llm_ollama_live.mojo` 因此不硬编码模型名，而是依次试探若干常见名、用第一个真正应答的模型 —— 装了什么就测什么，没装则跳过而非失败。
 

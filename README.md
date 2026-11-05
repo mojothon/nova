@@ -267,7 +267,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
   - **仍未验证的**：**MySQL 只有 driver 冒烟** —— nova 的 `ConnectionPool` 只实现了 sqlite 与 postgresql，MySQL 这边没有池，所以 soak 与池相关的一切都只覆盖 PG；网络是回环（无跨机、无真实丢包与重传）；跑的是分钟级，不是小时 / 天级的持续负载。生产默认仍是 SQLite。
 - **LLM Provider 只有 OpenAI / Anthropic / Ollama 跑过端到端** —— 前两者是公开 API + 本地 mock，**Ollama 是真服务**：2026-09-28 起 `tests/test_llm_ollama_live.mojo` 会在装了 Ollama 的机器上真实完成一次对话，校验非流式响应解析（content / model 回显 / `prompt_tokens` / `completion_tokens`）、`chat()` 对 `stream=True` 的强制关闭（不会吐回 SSE 帧）以及 `chat_stream` 的真流式分块；没装 Ollama 或没有已装模型时该测试**跳过**（打印 `SKIP:` 退出 0），既不红也不假绿。
   ⚠️ 联调实测出一点：`ollama_provider()` 的默认模型是 `llama3.1`，**本机没装该模型就直接失败** —— 要显式传 `ChatRequest.model`。
-  **仍未验证的是 Gemini / DeepSeek / Qwen / Mistral**：这四个在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段，**没有一个与真实服务端点联调过一次**。
+  **仍未验证的是 Gemini / Qwen / Mistral**：这三个在 `nova.llm.extra` 里都是 `OpenAICompatProvider` 的预置工厂（换 `base_url` 而已，见 [docs/llm.md](docs/llm.md)），只做过**字段级单测**——`tests/test_llm_extra.mojo` 断言的是 `base_url` / 默认模型 / 环境变量名这三个字段。**DeepSeek 已于 2026-11-05 真机联调**（`tests/test_llm_extra_live.mojo`，run_tests.sh 节 127：真实补全 + 真流式 + usage 解析，并当场揪出 `ChatRequest.model` 默认 `"gpt-4o"` 盖掉所有厂商默认的 bug）；该测试对四厂通用——环境里有哪家的 key 就真跑哪家，缺 key 的打印小写 `skip:` 跳过，设了 key 再跑即验，不再需要写新测试。
 - **HTTP/3 用 flare 原生客户端验证**，未与浏览器或第三方 QUIC 栈做互通测试。
 - **HTTP/2 的互通只跑过 Python `h2` 包**：`tests/test_h2.py` 在同一 TLS 端口上做 ALPN `h2` 端到端（25 项断言），没有与浏览器、nginx / Envoy 等第三方栈做过互通测试——与 HTTP/3 是同一类缺口。
 
