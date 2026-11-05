@@ -108,7 +108,7 @@ def _escape_field(s: String) -> String:
     """
     if not _needs_escaping(s):
         return s
-    var out = String(capacity=s.byte_length() + 8)
+    var out = String(capacity_bytes=s.byte_length() + 8)
     for i in range(s.byte_length()):
         var b = _byte_at(s, i)
         if b == _BACKSLASH:
@@ -129,7 +129,7 @@ def _escape_field(s: String) -> String:
 
 def _unescape_field(s: String) -> String:
     """Undo :func:`_escape_field`. An unknown escape is kept verbatim."""
-    var out = String(capacity=s.byte_length())
+    var out = String(capacity_bytes=s.byte_length())
     var i = 0
     var n = s.byte_length()
     while i < n:

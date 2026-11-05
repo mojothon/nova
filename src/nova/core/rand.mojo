@@ -41,7 +41,7 @@ def random_bytes(n: Int) raises -> List[UInt8]:
 def random_hex(n_bytes: Int) raises -> String:
     """Return *n_bytes* random bytes rendered as lowercase hex."""
     var raw = random_bytes(n_bytes)
-    var out = String(capacity=n_bytes * 2 + 1)
+    var out = String(capacity_bytes=n_bytes * 2 + 1)
     for i in range(n_bytes):
         out += _HEX[byte=Int(raw[i]) >> 4]
         out += _HEX[byte=Int(raw[i]) & 0xF]

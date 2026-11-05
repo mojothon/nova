@@ -149,7 +149,7 @@ struct Pipeline(Movable):
                 req.header("Range"),
                 req.method,
             )
-        return self.handler(req^)
+        return self.handler(req)
 
     def __deinit__(deinit self):
         # Free the allocation to prevent a leak

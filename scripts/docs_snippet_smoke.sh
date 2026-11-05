@@ -67,9 +67,11 @@ while IFS= read -r f; do
         : >"$LOG"
         continue
     fi
-    if grep -iE "deprecat|doc string summary" "$LOG" >/dev/null; then
+    # 例外:flare 源码树(env 内源码遮蔽 mojoc 的验证期)自身警告不计 ——
+    # 0.4.2 正式发包后不存在这些输出。
+    if grep -iE "deprecat|doc string summary" "$LOG" | grep -av "lib/mojo/flare/" >/dev/null; then
         echo "  [FAIL] $name — deprecation / docstring warning"
-        grep -iE "deprecat|doc string summary" "$LOG" | head -5
+        grep -iE "deprecat|doc string summary" "$LOG" | grep -av "lib/mojo/flare/" | head -5
         FAILED=$((FAILED + 1))
         : >"$LOG"
         continue

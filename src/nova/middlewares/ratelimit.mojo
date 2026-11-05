@@ -64,35 +64,38 @@ def _alloc_cell(n: Int) -> Int:
 def _cell_load_i64(addr: Int, slot: Int) -> Int64:
     """Atomic acquire-load from cell slot."""
     var p = Pointer[Int, MutUntrackedOrigin](unsafe_from_address=addr)
-    var s = p.unsafe_offset(slot).unsafe_bitcast[Scalar[DType.int64]]()
-    return Atomic[DType.int64].load[ordering=Ordering.ACQUIRE](s)
+    var s = p.unsafe_offset(slot)
+    return Int64(Atomic[Int].load[ordering=Ordering.ACQUIRE](s))
 
 
 @always_inline
 def _cell_store_i64(addr: Int, slot: Int, v: Int64):
     """Atomic release-store to cell slot."""
     var p = Pointer[Int, MutUntrackedOrigin](unsafe_from_address=addr)
-    var s = p.unsafe_offset(slot).unsafe_bitcast[Scalar[DType.int64]]()
-    Atomic[DType.int64].store[ordering=Ordering.RELEASE](s, v)
+    var s = p.unsafe_offset(slot)
+    Atomic[Int].store[ordering=Ordering.RELEASE](s, Int(v))
 
 
 @always_inline
 def _cell_fetch_add_i64(addr: Int, slot: Int, delta: Int64) -> Int64:
     """Atomic fetch-add on cell slot. Returns the old value."""
     var p = Pointer[Int, MutUntrackedOrigin](unsafe_from_address=addr)
-    var s = p.unsafe_offset(slot).unsafe_bitcast[Scalar[DType.int64]]()
-    return Atomic[DType.int64].fetch_add[ordering=Ordering.RELAXED](s, delta)
+    var s = p.unsafe_offset(slot)
+    return Int64(Atomic[Int].fetch_add[ordering=Ordering.RELAXED](s, Int(delta)))
 
 
 @always_inline
 def _cell_cas_i64(addr: Int, slot: Int, mut expected: Int64, desired: Int64) -> Bool:
     """Compare-and-swap a cell slot; ``expected`` takes the value seen."""
     var p = Pointer[Int, MutUntrackedOrigin](unsafe_from_address=addr)
-    var s = p.unsafe_offset(slot).unsafe_bitcast[Scalar[DType.int64]]()
-    return Atomic[DType.int64].compare_exchange[
+    var s = p.unsafe_offset(slot)
+    var exp = Int(expected)
+    var ok = Atomic[Int].compare_exchange[
         success_ordering=Ordering.ACQUIRE_RELEASE,
         failure_ordering=Ordering.ACQUIRE,
-    ](s, expected, desired)
+    ](s, exp, Int(desired))
+    expected = Int64(exp)
+    return ok
 
 
 # ── Bucket layout ───────────────────────────────────────────────────────────

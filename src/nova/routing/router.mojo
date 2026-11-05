@@ -342,7 +342,7 @@ struct Router(Movable, Handler):
             raise Error("url_for: no route named '" + name + "'")
         var used = List[String]()
         var path = build_path(String(template.value()), params, used)
-        return path + build_query(params, used^)
+        return path + build_query(params, used)
 
     def gate(self, handler_idx: Int) raises -> Optional[ConcurrencyGate]:
         """Return the admission gate for a route, or ``None`` if it has one.
@@ -523,7 +523,7 @@ struct Router(Movable, Handler):
             # already know — it has to guess which verb would have worked.
             var allowed = self.allowed_methods(req)
             if len(allowed) > 0:
-                var allow_value = allow_header(allowed^)
+                var allow_value = allow_header(allowed)
                 return method_not_allowed(
                     allow_value,
                     req.method + " " + String(req.url)
@@ -535,7 +535,7 @@ struct Router(Movable, Handler):
             )
         var handler_idx = handler_idx_opt.take()
         var nova_req = NovaRequest(req, params^)
-        return self.handlers[handler_idx].f(nova_req^)
+        return self.handlers[handler_idx].f(nova_req)
 
     # ── Route introspection (OpenAPI derivation) ────────────────────────────
 

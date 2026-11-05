@@ -199,7 +199,7 @@ def redact_wire(var raw: List[UInt8]) raises -> String:
     Splitting attributes apart would mean parsing cookie grammar in a
     function whose entire job is *not* to interpret what it just read.
     """
-    return _redact_text(_bytes_to_string(raw^))
+    return _redact_text(_bytes_to_string(raw))
 
 
 def _bytes_to_string(bytes: List[UInt8]) raises -> String:

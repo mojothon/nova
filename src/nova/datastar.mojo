@@ -185,7 +185,7 @@ def patch_elements_event(var p: PatchElements) -> SseEvent:
     if p.mode != PATCH_MODE_REMOVE:
         _add_kv(lines, "elements", p.elements)
 
-    var data = String(capacity=64 + p.elements.byte_length() * 2)
+    var data = String(capacity_bytes=64 + p.elements.byte_length() * 2)
     for i in range(len(lines)):
         if i > 0:
             data += "\n"
@@ -203,7 +203,7 @@ def patch_signals_event(var p: PatchSignals) -> SseEvent:
         _add_kv(lines, "onlyIfMissing", "true")
     _add_kv(lines, "signals", p.signals)
 
-    var data = String(capacity=32 + p.signals.byte_length())
+    var data = String(capacity_bytes=32 + p.signals.byte_length())
     for i in range(len(lines)):
         if i > 0:
             data += "\n"

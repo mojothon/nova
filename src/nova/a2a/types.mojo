@@ -732,7 +732,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
         _ = row_items.append(DbValue.text(_values_json(task.artifacts)))
         _ = row_items.append(DbValue.text(task.context_id))
         _ = row_items.append(DbValue.text(task.created_at))
-        _db_exec(conn, _a2a_tasks_upsert(), row_items^)
+        _db_exec(conn, _a2a_tasks_upsert(), row_items)
         _db_commit_close(conn)
 
     def load_persisted_tasks(mut self) raises -> Int:
@@ -787,7 +787,7 @@ struct A2AAgent(Copyable, ImplicitlyCopyable):
             var conn = _db_connect(self.db_path)
             var del_items = List[DbValue]()
             _ = del_items.append(DbValue.text(task_id))
-            _db_exec(conn, "DELETE FROM a2a_tasks WHERE id=?", del_items^)
+            _db_exec(conn, "DELETE FROM a2a_tasks WHERE id=?", del_items)
             _db_commit_close(conn)
 
     def clear_tasks(mut self) raises -> Int:

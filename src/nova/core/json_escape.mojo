@@ -127,7 +127,7 @@ def json_escape(s: String) -> String:
         # Nothing to escape: one slice, no per-byte work.
         return String(s[byte=0:n])
 
-    var out = String(capacity=n + 16)
+    var out = String(capacity_bytes=n + 16)
     out += s[byte=0:first]
     var i = first
     var run_start = first
@@ -181,7 +181,7 @@ def json_escape_bytes(buf: List[UInt8]) raises -> String:
     if first == n:
         return json_escape(_bytes_to_text(buf, 0, n))
 
-    var out = String(capacity=n + 16)
+    var out = String(capacity_bytes=n + 16)
     var i = 0
     while i < n:
         var b = Int(buf[i])
@@ -222,7 +222,7 @@ def _escape_ascii(b: Int) -> String:
     if b == 0x0D:
         return String("\\r")
     if b < _CONTROL_LIMIT:
-        var out = String(capacity=6)
+        var out = String(capacity_bytes=6)
         out += "\\u00"
         out += _hex_digit(b >> 4)
         out += _hex_digit(b & 0xF)

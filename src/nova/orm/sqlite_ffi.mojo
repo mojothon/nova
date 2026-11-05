@@ -220,7 +220,7 @@ def _bind_params(stmt: UInt64, db: UInt64, params: List[DbValue]) raises:
             _check_rc(rc, db, "bind double")
         elif pv.kind == KIND_TEXT:
             var rc = external_call["sqlite3_bind_text", c_int](
-                stmt, idx, pv.text_val.as_c_string_slice(),
+                stmt, idx, pv.text_val.as_c_string_span(),
                 c_int(pv.text_val.byte_length()), Int64(-1),
             )
             _check_rc(rc, db, "bind text")
@@ -228,7 +228,7 @@ def _bind_params(stmt: UInt64, db: UInt64, params: List[DbValue]) raises:
             # The bytes are kept verbatim in the string, so this is the
             # same pointer/length pair a blob binding wants.
             var rc = external_call["sqlite3_bind_blob", c_int](
-                stmt, idx, pv.text_val.as_c_string_slice(),
+                stmt, idx, pv.text_val.as_c_string_span(),
                 c_int(pv.text_val.byte_length()), Int64(-1),
             )
             _check_rc(rc, db, "bind blob")
@@ -366,7 +366,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             db_slot.unsafe_offset(i).unsafe_write(copy=UInt8(0))
         var path_str: String = path
         var rc = external_call["sqlite3_open", c_int](
-            path_str.as_c_string_slice(), db_slot.unsafe_bitcast[NoneType](),
+            path_str.as_c_string_span(), db_slot.unsafe_bitcast[NoneType](),
         )
         if Int(rc) != Int(_OK):
             raise Error("sqlite_ffi: open failed: " + path)
@@ -417,7 +417,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
         var db = self._db()
         var sql_str: String = sql
         var rc = external_call["sqlite3_exec", c_int](
-            db, sql_str.as_c_string_slice(),
+            db, sql_str.as_c_string_span(),
             UInt64(0), UInt64(0), UInt64(0),
         )
         _check_rc(rc, db, sql)
@@ -431,7 +431,7 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             stmt_slot.unsafe_offset(i).unsafe_write(copy=UInt8(0))
         var sql_str: String = sql
         var rc = external_call["sqlite3_prepare_v2", c_int](
-            db, sql_str.as_c_string_slice(), c_int(-1),
+            db, sql_str.as_c_string_span(), c_int(-1),
             stmt_slot.unsafe_bitcast[NoneType](), UInt64(0),
         )
         if Int(rc) != Int(_OK):

@@ -135,13 +135,17 @@ def _arena() raises -> Int:
 
 def _lock():
     _ = external_call["pthread_mutex_lock", c_int](
-        UInt64(_ARENA_ADDR + _MUTEX_OFF)
+        Pointer[UInt8, MutUntrackedOrigin](
+            unsafe_from_address=Int(_ARENA_ADDR + _MUTEX_OFF)
+        )
     )
 
 
 def _unlock():
     _ = external_call["pthread_mutex_unlock", c_int](
-        UInt64(_ARENA_ADDR + _MUTEX_OFF)
+        Pointer[UInt8, MutUntrackedOrigin](
+            unsafe_from_address=Int(_ARENA_ADDR + _MUTEX_OFF)
+        )
     )
 
 
@@ -602,7 +606,7 @@ def native_random_hex(n_bytes: Int) raises -> String:
 
 def _random_hex_unchecked(n_bytes: Int) raises -> String:
     var raw = _rand_bytes(n_bytes)
-    var out = String(capacity=n_bytes * 2 + 1)
+    var out = String(capacity_bytes=n_bytes * 2 + 1)
     for i in range(n_bytes):
         out += _HEX[byte=Int(raw[i]) >> 4]
         out += _HEX[byte=Int(raw[i]) & 0xF]

@@ -113,7 +113,7 @@ def _new_provider() raises -> AnthropicProvider:
 
 
 def _bytes_to_string(bytes: List[UInt8]) raises -> String:
-    var out = String(capacity=len(bytes) + 1)
+    var out = String(capacity_bytes=len(bytes) + 1)
     for i in range(len(bytes)):
         out += chr(Int(bytes[i]))
     return out^

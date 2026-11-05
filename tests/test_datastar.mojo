@@ -40,7 +40,7 @@ def assert_contains(haystack: String, needle: String, msg: String) raises:
 
 
 def _bytes_to_str(bytes: List[UInt8]) raises -> String:
-    var out = String(capacity=bytes.__len__())
+    var out = String(capacity_bytes=bytes.__len__())
     for i in range(bytes.__len__()):
         out += chr(Int(bytes[i]))
     return out^

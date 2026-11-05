@@ -119,7 +119,7 @@ def _test_emit_json_has_security() raises:
     """emit_openapi_json includes bearerAuth security scheme."""
     var routes = List[RouteDesc]()
     routes.append(RouteDesc(method="get", path="/users"))
-    var json_str = emit_openapi_json(routes^, "Test", "1.0")
+    var json_str = emit_openapi_json(routes, "Test", "1.0")
     check('"bearerAuth"' in json_str, "missing bearerAuth")
     check('"securitySchemes"' in json_str, "missing securitySchemes")
     check('"bearerFormat":"JWT"' in json_str, "missing JWT bearer")

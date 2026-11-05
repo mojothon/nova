@@ -104,7 +104,7 @@ def _req_to_python_dict(req: NovaRequest) raises -> PythonObject:
         req.body.unsafe_ptr(), len(req.body)
     )
     _ = external_call["PyDict_SetItemString", c_int](
-        d, "body".as_c_string_slice(), body_addr
+        d, "body".as_c_string_span(), body_addr
     )
     # dict 已经持有自己的引用,交出构造时拿到的那一个。
     _ = external_call["Py_DecRef", NoneType](body_addr)

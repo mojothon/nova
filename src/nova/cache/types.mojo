@@ -202,10 +202,10 @@ struct ResponseCache(Movable):
         """
         var entry = CacheEntryData(etag, body.copy(), content_type, status, ttl)
         if not self._shared_mode:
-            self._local.set(key, entry^, self._max_entries)
+            self._local.set(key, entry, self._max_entries)
             return
         cache_store_lock()
-        self._shared.value()[].set(key, entry^, self._max_entries)
+        self._shared.value()[].set(key, entry, self._max_entries)
         cache_store_unlock()
 
     def invalidate_key(mut self, key: String) raises:

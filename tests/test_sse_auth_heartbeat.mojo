@@ -71,7 +71,7 @@ def _make_req(url: String, var headers: HeaderMap = HeaderMap()) raises -> NovaR
 
 def _bytes_to_str(bytes: List[UInt8]) raises -> String:
     """Convert raw bytes to a String (byte-exact; ASCII-safe)."""
-    var s = String(capacity=len(bytes) + 1)
+    var s = String(capacity_bytes=len(bytes) + 1)
     var p = bytes.unsafe_ptr()
     for i in range(len(bytes)):
         s += chr(Int(p.unsafe_offset(i)[]))

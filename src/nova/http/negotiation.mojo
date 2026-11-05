@@ -60,7 +60,7 @@ struct AcceptItem(Copyable, ImplicitlyCopyable, Movable):
     var q: Int
 
     def __init__(out self, var value: String, q: Int):
-        self.value = _lower(value^)
+        self.value = _lower(value)
         self.q = q
 
 

@@ -799,7 +799,7 @@ def emit_openapi_from_router(
     """
     var descs = auto_route_descs(router)
     return emit_openapi_json(
-        descs^, title, version, description, server_url, extra_schemes,
+        descs, title, version, description, server_url, extra_schemes,
         component_schemas,
     )
 
@@ -823,7 +823,7 @@ def _path_tag(path: String) -> String:
     if raw.byte_length() == 0:
         return ""
     # Title-case: uppercase first letter, lowercase rest
-    var tag = String(capacity=raw.byte_length())
+    var tag = String(capacity_bytes=raw.byte_length())
     var rp = raw.unsafe_ptr()
     var first = Int(rp.unsafe_offset(0)[])
     if first >= 97 and first <= 122:

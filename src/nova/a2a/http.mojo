@@ -117,7 +117,7 @@ def _a2a_complete(mut table: TaskTable, task_id: String, message: String) raises
     var parts = loads("[]")
     var part = loads("{}")
     part.set("text", Value("Result for: " + message))
-    parts.append(part^)
+    parts.append(part)
     artifact.set("parts", parts)
     task.artifacts.append(artifact^)
     task.record_message("agent", "Done: " + message)

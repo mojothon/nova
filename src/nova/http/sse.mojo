@@ -444,7 +444,7 @@ def simulate_llm_tokens(
         var end = i + chunk_len
         if end > n:
             end = n
-        var chunk = String(capacity=chunk_len * 4 + 1)
+        var chunk = String(capacity_bytes=chunk_len * 4 + 1)
         for k in range(i, end):
             chunk += cps[k]
         tokens.append(chunk)

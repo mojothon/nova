@@ -220,10 +220,18 @@ struct MetricsRegistry(Movable):
         self._state.unsafe_write(_RegistryState())
 
     def _lock(self):
-        _ = external_call["pthread_mutex_lock", c_int](self._lock_addr)
+        _ = external_call["pthread_mutex_lock", c_int](
+            Pointer[UInt8, MutUntrackedOrigin](
+                unsafe_from_address=Int(self._lock_addr)
+            )
+        )
 
     def _unlock(self):
-        _ = external_call["pthread_mutex_unlock", c_int](self._lock_addr)
+        _ = external_call["pthread_mutex_unlock", c_int](
+            Pointer[UInt8, MutUntrackedOrigin](
+                unsafe_from_address=Int(self._lock_addr)
+            )
+        )
 
     # ── lookup / registration ──────────────────────────────────────
 

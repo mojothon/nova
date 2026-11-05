@@ -30,7 +30,7 @@ def _bytes(s: String) raises -> List[UInt8]:
 
 
 def _body_str(resp: Response) raises -> String:
-    var s = String(capacity=len(resp.body) + 1)
+    var s = String(capacity_bytes=len(resp.body) + 1)
     for b in resp.body:
         s += chr(Int(b))
     return s^

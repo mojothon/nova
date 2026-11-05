@@ -202,7 +202,7 @@ def _messages_to_prompt(messages: List[Message]) raises -> String:
     Keeps the role prefix so the model can distinguish
     system/user/assistant turns.
     """
-    var out = String(capacity=1024)
+    var out = String(capacity_bytes=1024)
     for i in range(len(messages)):
         var m = messages[i].copy()
         var role = m.role

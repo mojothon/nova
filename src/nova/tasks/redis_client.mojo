@@ -20,7 +20,7 @@ Quick start::
 """
 
 from std.ffi import (
-    CStringSlice,
+    CStringSpan,
     c_int,
     c_size_t,
     c_ssize_t,
@@ -165,7 +165,7 @@ def _wait_readable(fd: c_int, timeout_ms: Int) -> Int:
 
 
 def _inet_pton(
-    family: c_int, src: CStringSlice, dst: Pointer[UInt8, _]
+    family: c_int, src: CStringSpan, dst: Pointer[UInt8, _]
 ) -> c_int:
     return external_call["inet_pton", c_int](family, src, dst)
 
@@ -194,7 +194,7 @@ def _make_sockaddr(var ip: String, port: Int) raises -> List[UInt8]:
     buf[2] = UInt8(Int(hp) & 0xFF)
     buf[3] = UInt8((Int(hp) >> 8) & 0xFF)
     var dst = buf.unsafe_ptr().unsafe_offset(4)
-    var rc = _inet_pton(_AF_INET, ip.as_c_string_slice(), dst)
+    var rc = _inet_pton(_AF_INET, ip.as_c_string_span(), dst)
     if Int(rc) != 1:
         raise Error("redis: invalid IP address: " + ip)
     return buf^

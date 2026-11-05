@@ -39,7 +39,7 @@ def test_sse_channel_push_drain() raises:
             raise Error("next() should return result for buffered event")
         # Convert bytes to string (simplified: just check non-empty)
         var bytes_list = maybe.value().copy()
-        var s = String(capacity=bytes_list.__len__() + 1)
+        var s = String(capacity_bytes=bytes_list.__len__() + 1)
         for b in bytes_list:
             s += chr(Int(b))
         results.append(s)
@@ -63,7 +63,7 @@ def test_sse_channel_heartbeat() raises:
         raise Error("open empty channel should heartbeat, not None")
 
     var bytes_list = maybe.value().copy()
-    var s = String(capacity=bytes_list.__len__() + 1)
+    var s = String(capacity_bytes=bytes_list.__len__() + 1)
     for b in bytes_list:
         s += chr(Int(b))
 
@@ -80,7 +80,7 @@ def test_format_sse_event_basic() raises:
     """Format ``sse_event`` for a simple data-only event."""
     var event = SseEvent.message("hello")
     var wire = format_sse_event(event)
-    var s = String(capacity=wire.__len__() + 1)
+    var s = String(capacity_bytes=wire.__len__() + 1)
     for b in wire:
         s += chr(Int(b))
 
@@ -93,7 +93,7 @@ def test_format_sse_event_named() raises:
     """Format ``sse_event`` for a named event type."""
     var event = SseEvent.named("tick", "1")
     var wire = format_sse_event(event)
-    var s = String(capacity=wire.__len__() + 1)
+    var s = String(capacity_bytes=wire.__len__() + 1)
     for b in wire:
         s += chr(Int(b))
 
@@ -112,7 +112,7 @@ def test_simulate_llm_tokens() raises:
     var tokens = simulate_llm_tokens(text)
 
     # Reconstruct
-    var reconstructed = String(capacity=text.byte_length() + 1)
+    var reconstructed = String(capacity_bytes=text.byte_length() + 1)
     for i in range(len(tokens)):
         reconstructed += tokens[i]
 

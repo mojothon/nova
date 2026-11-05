@@ -18,8 +18,7 @@ from nova.http.sse import SseChannel, SseEvent, stream_response
 from nova.llm.structured import extract_schema
 from nova.llm.types import ChatRequest, ChatResponse, StreamChunk
 from nova.llm.streaming import OpenAISseSource
-from flare.tcp import TcpStream
-from flare.tls import TlsStream
+from flare.http._client.client_stream import ClientStream  # TODO(flare 0.4.2): 改从 flare.http 公开导入
 
 from nova.llm.provider.wire import _json_escape, _str_to_bytes
 from nova.llm.provider.sse import (
@@ -294,7 +293,7 @@ struct AnthropicProvider(Movable):
 
     def stream_source_tls(
         self, request: ChatRequest, want_usage: Bool = False
-    ) raises -> AnthropicContentDeltaSseSource[TlsStream]:
+    ) raises -> AnthropicContentDeltaSseSource[ClientStream]:
         """An incremental Anthropic content source over TLS.
 
         Each ``next()`` yields one ``data: {"content":...}`` SSE event
@@ -314,13 +313,13 @@ struct AnthropicProvider(Movable):
                 + String(dl.status)
                 + ": streaming rejected"
             )
-        return AnthropicContentDeltaSseSource[TlsStream](
-            OpenAISseSource[TlsStream](dl^), want_usage
+        return AnthropicContentDeltaSseSource[ClientStream](
+            OpenAISseSource[ClientStream](dl^), want_usage
         )
 
     def stream_source_clear(
         self, request: ChatRequest, want_usage: Bool = False
-    ) raises -> AnthropicContentDeltaSseSource[TcpStream]:
+    ) raises -> AnthropicContentDeltaSseSource[ClientStream]:
         """Cleartext twin of :meth:`stream_source_tls` for ``http://`` bases."""
         var body = Self.build_payload(request, self.default_model, True)
         var dl = self._http.post_streaming_clear(
@@ -332,8 +331,8 @@ struct AnthropicProvider(Movable):
                 + String(dl.status)
                 + ": streaming rejected"
             )
-        return AnthropicContentDeltaSseSource[TcpStream](
-            OpenAISseSource[TcpStream](dl^), want_usage
+        return AnthropicContentDeltaSseSource[ClientStream](
+            OpenAISseSource[ClientStream](dl^), want_usage
         )
 
     def chat_to_sse_stream(self, request: ChatRequest) raises -> Response:
