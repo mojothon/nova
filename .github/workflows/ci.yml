@@ -640,6 +640,6 @@ jobs:
           path: |
             json-src/src/output/**/*.conda
             flare-src/src/output/**/*.conda
-            output/**/*.conda
+            src/output/**/*.conda
           if-no-files-found: ignore
           retention-days: 30
