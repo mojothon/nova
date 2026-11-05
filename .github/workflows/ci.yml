@@ -629,3 +629,17 @@ jobs:
           # 经常超出报告的 tail 窗口,全量日志才是判读依据。
           path: ${{ runner.temp }}/osx-arm64-chain*.txt*
           if-no-files-found: warn
+
+      # 彩排的 .conda 产物回传(2026-11-06):C4/C5/C6 构建出的 json/flare/nova
+      # osx-arm64 包就是 S1-S3 的最终发布件,以前只活在 runner 临时盘上——
+      # 回传后 token 到位即可本机直接 `rattler-build upload prefix`,
+      # 不必再等一次 mac 往返。报告 artifact 照旧。
+      - uses: actions/upload-artifact@v4
+        with:
+          name: osx-arm64-conda-artifacts
+          path: |
+            json-src/src/output/**/*.conda
+            flare-src/src/output/**/*.conda
+            output/**/*.conda
+          if-no-files-found: ignore
+          retention-days: 30
