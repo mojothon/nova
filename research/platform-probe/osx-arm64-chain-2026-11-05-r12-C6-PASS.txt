@@ -1,0 +1,45 @@
+NOVA OSX-ARM64 CHAIN PROBE — 2026-11-05
+nova 版本: 5.0.1
+
+== C0 平台事实 ==
+uname: Darwin / arm64 / bash 3
+PASS    C0 darwin/arm64 真机
+
+PASS    pixi: pixi 0.84.1
+
+== C1 mojo 工具链(osx-arm64) ==
+PASS    C1 mojo(osx-arm64) 真装可用: Mojo 1.0.0 (ed45d567)
+C1 mojo env 保留于: /var/folders/s6/5hzmn6lx4dz5nxs7k_0slzph0000gn/T/tmp.m3YsSq39Ha/.pixi/envs/default(C4 构建用)
+
+== C2 链条各级在 osx-arm64 的可得性 ==
+PASS    C2 mojo: osx-arm64 有候选
+PASS    C2 max: osx-arm64 有候选
+PENDING C2 json: mojo-force osx-arm64 无候选(已知缺口)
+PENDING C2 flare: mojo-force osx-arm64 无候选(已知缺口)
+PENDING C2 nova: mojo-force osx-arm64 无候选(已知缺口)
+
+== C3 lock 门(nova 依赖集 @ osx-arm64) ==
+        Error:   × failed to solve requirements of environment 'default' for platform 'osx-arm64'
+          ├─▶   × failed to solve the environment
+        
+          ╰─▶ Cannot solve the request because of: No candidates were found for json >=0.2.1,<0.3.
+PENDING C3 第一张多米诺: No candidates were found for json
+
+== C4 json 源构建彩排(S1) ==
+C4 使用 json pin 的 mojo: Mojo 1.2.0 (2016d0cd)
+C4 进入 /Users/runner/work/nova/nova/json-src/src 构建(rattler-build build)……
+PASS    C4 json osx-arm64 构建成功(产物在 output/,未发布)
+
+== C5 flare 源构建彩排(S2) ==
+C5 使用本地 json 产物: /Users/runner/work/nova/nova/json-src/src/output/osx-arm64/json-0.2.1-h60d57d3_0.conda
+C5 进入 /Users/runner/work/nova/nova/flare-src/src 构建(rattler-build build)……
+PASS    C5 flare osx-arm64 构建+发布门全绿(S2 彩排完成)
+
+== C6 nova 源构建彩排(S3 前哨) ==
+C6 env 就绪: Mojo 1.2.0 (2016d0cd) + json/flare 本地产物
+C6 进入 /Users/runner/work/nova/nova/src 构建(rattler-build build)……
+PASS    C6 nova osx-arm64 构建成功(S3 前哨通过;run pin 过期是发布前必办,见段首注释)
+
+== 汇总 ==
+PASS=8 PENDING=4 FAIL=0
+OSX_CHAIN_PROBE_PENDING —— 探到了,但链条未全通(不计通过)
