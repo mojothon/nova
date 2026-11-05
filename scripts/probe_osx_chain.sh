@@ -253,14 +253,14 @@ max = \">=26.7.0,<27\""
             for c in $CHANNELS; do
                 _rb_ch="$_rb_ch -c $c"
             done
-            _rb_log="$(mktemp)"
+            _rb_log="$OUT.build.log"
             if (cd "$BUILD_JSON_DIR/src" && PATH="$MOJO_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml $_rb_ch) > "$_rb_log" 2>&1; then
                 verdict_pass "C4 json osx-arm64 构建成功(产物在 output/,未发布)"
             else
-                tail -20 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
+                say "C4 完整构建日志: $_rb_log"
+                tail -40 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
                 verdict_fail "C4 构建失败(日志尾部已录入——这就是 S1 的真机卡点)"
             fi
-            rm -f "$_rb_log"
         fi
     fi
 else
