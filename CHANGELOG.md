@@ -29,6 +29,10 @@
   双验证），1.1.0 的 "older than compiler" 坑被 1.2 下界自然排除。
   **迁移**：环境里的 mojo 升到 1.2+（`pixi add "mojo>=1.2.0,<2"` 或等价）；`json`/`flare` 由解算器自动升。
   自建脚本里手写 `mojo>=1.0.0,<1.1` 的（README Install 段同款写法）一并改上界。
+  ⚠️ 频道侧注意：mojo-force 上的 `nova-5.0.1-hb0f4dca_0.conda` 文件已被
+  原地替换为 mojo 1.2 构建，但 repodata 仍是旧 pin——文件与元数据自相矛盾，
+  解算必然给出不兼容组合（2026-11-06 Downstream 门三轮实录 + 本地三连实验
+  定案）。修复 = 重发时 build 号 bump 到 1（`nova-5.0.1-hb0f4dca_1`）。
 
 ### Security
 

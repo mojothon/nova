@@ -166,10 +166,13 @@ Latency      3.83ms   (97.30% < 84.71ms)
 # 先把 mojo-force 频道加进项目（`pixi add -c` 在新版 pixi 已被移除）
 pixi workspace channel add https://prefix.dev/mojo-force
 
-# 安装 nova；同时把 mojo 锁到 1.2+ —— 发布的 nova 预编译产物是 Mojo 1.2.0 编的
-# （与 json 0.2.1 / flare 0.4.2 的 mojo>=1.2 成套），旧一点的编译器会直接拒绝
-# 加载：'precompiled file ... is older than compiler version'。这条约束不写，
-# 装完就是编译不过。
+# 安装 nova；同时把 mojo 锁到 1.2+ —— 当前发布的 nova 预编译产物是
+# Mojo 1.2.0 编的（与 json 0.2.1 / flare 0.4.2 的 mojo>=1.2 成套），编译器
+# 比 mojoc 旧会直接拒绝加载：'precompiled file ... is incompatible with the
+# current version'。这条约束不写，装完就是编译不过。
+# ⚠️ 已知问题（2026-11-06）：mojo-force 频道上的 nova-5.0.1-hb0f4dca_0
+# 存在文件与 repodata 不一致（文件已被原地替换为 1.2 构建，repodata 还是旧
+# pin）⇒ `pixi add` 解算暂会失败，待 5.0.1 build _1 正式重发后恢复。
 pixi add nova "mojo>=1.2.0,<2"
 
 # 验证安装：mojo 没有 -e / -c 之类的即时执行入口（`mojo run` 只接受文件，
