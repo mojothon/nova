@@ -40,6 +40,27 @@
   `tests/test_redis_reply_parsing.mojo::test_framing_limits` 钉住，并带反向 tripwire
   （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
+### Changed
+
+- **工具链升到 Mojo 1.2 + flare 0.4.1 + json 0.2.1**（2026-11-05）：flare 0.4.1 把依赖抬到
+  `mojo >=1.2.0` + `json >=0.2.1`，nova 连锁升级。迁移内容：`Atomic[Int]` 静态调用改
+  `Atomic[DType.int64]`（1.2 收紧为 `Atomic[dtype: DType]`，dtype 从指针推导）；
+  `CStringSlice`/`as_c_string_slice` 弃用换 `CStringSpan`/`as_c_string_span`；
+  `pthread_mutex_lock/unlock` 的 external_call 实参从 `UInt64` 改指针（1.2 对同一 C 符号的
+  声明全局唯一且须与 std.ffi 一致；cache/store、observability/registry、trace/native 三处）；
+  SSE 管线 `TcpStream/TlsStream` → `ClientStream`（flare 0.4.1 流式下载统一返回
+  `HttpDownload[ClientStream]`）；Mojo 1.2 新报的 65 处 no-op `^` 转移清扫。
+  **1.2 的 `std.python` 有一个持有回归**：`Python.list().append` 不再保活 fd——
+  `held.append(pair)` 惯用法下 socketpair 被 EBADF 掐断（RESP 解析与 WS room bus 两个测试
+  受累），改用 builtins 属性锚定。**worker.mojo 的 `workers` Popen 列表是同款惯用法，
+  已实测不受影响**：Popen 在 list 持有下跨多轮 `poll()` 全程存活，`--workers 2` 真机冒烟
+  4×200、SIGTERM 后全部 drain 干净退出——多 worker 模式在 1.2 下照常工作。
+  验证：全量回归 148/148、gates-full 7/7、节 53 h2 互通 5/5（nghttp POST 随 flare 0.4.1
+  的 PRIORITY 修复转绿）。
+  ⚠️ flare 0.4.1 的发布包仍不导出 `ClientStream`（`flare/http/__init__.mojo` 缺一行
+  re-export，私有子模块在 .mojoc 里不可寻址），当前以 env 内源码树遮蔽 `flare.mojoc`
+  完成验证；**等 flare 0.4.2 补导出后，把三处私有导入改公开路径、重锁依赖即合入**。
+
 ### Added
 
 - **HTTP/2 第三方互通测试**（run_tests.sh 节 53）：此前 h2 只有 Python `h2` 包的端到端 —— 客户端
