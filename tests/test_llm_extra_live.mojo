@@ -111,16 +111,58 @@ def test_streaming_chat(
 
 
 def run_vendor(
-    name: String, env_var: String, provider: OpenAICompatProvider
+    name: String, prefix: String, var provider: OpenAICompatProvider
 ) raises -> Bool:
-    """Live-drive one vendor. False (and a lowercase ``skip:``) when unset."""
-    if getenv(env_var, "") == "":
-        print("  skip: " + name + " (no " + env_var + " in env)")
+    """Live-drive one vendor. False (and a lowercase ``skip:``) when unset.
+
+    ``prefix`` is the env-var stem: ``DEEPSEEK`` ⇒ key from ``DEEPSEEK_API_KEY``,
+    with two optional overrides for private deployments — ``<prefix>_BASE_URL``
+    replaces the factory's base URL (e.g. an enterprise MaaS workspace that
+    speaks the DashScope-compatible protocol behind a different host) and
+    ``<prefix>_MODEL`` replaces the factory's default model (marketplace
+    workspaces sell different model IDs than the vendor's public API).  When
+    a base override is in play the test says so: what it then proves is the
+    OpenAI-compatible protocol path, not the factory's default URL.
+
+    ``AccessDenied.Unpurchased`` is a skip, not a failure: the endpoint is
+    explicitly saying "key accepted, model not purchased in this workspace" —
+    an entitlement problem on the account, not a bug in the provider.  Any
+    other error (including 401, which would mean the key never reached the
+    wire) propagates and turns the section red.
+    """
+    if getenv(prefix + "_API_KEY", "") == "":
+        print("  skip: " + name + " (no " + prefix + "_API_KEY in env)")
         return False
 
-    print("  " + name + " (" + provider.default_model + "):")
-    test_non_streaming_chat(provider, name)
-    test_streaming_chat(provider, name)
+    var url_note = ""
+    var base = getenv(prefix + "_BASE_URL", "")
+    if base != "":
+        provider = OpenAICompatProvider(
+            base_url=base,
+            default_model=provider.default_model,
+            env_var=prefix + "_API_KEY",
+        )
+        url_note = " [custom base_url: " + base + "]"
+    var model = getenv(prefix + "_MODEL", "")
+    if model != "":
+        provider.default_model = model
+
+    print(
+        "  " + name + " (" + provider.default_model + "):" + url_note
+    )
+    try:
+        test_non_streaming_chat(provider, name)
+        test_streaming_chat(provider, name)
+    except e:
+        if String(e).find("Unpurchased") >= 0:
+            print(
+                "  skip: " + name
+                + " (key accepted, model not purchased on this account:"
+                + " enable one in the vendor console and re-run)"
+            )
+            return False
+        raise
+
     return True
 
 
@@ -128,19 +170,19 @@ def main() raises:
     var ran = List[String]()
     var skipped = List[String]()
 
-    if run_vendor("deepseek", "DEEPSEEK_API_KEY", deepseek_provider()):
+    if run_vendor("deepseek", "DEEPSEEK", deepseek_provider()):
         ran.append("deepseek")
     else:
         skipped.append("deepseek")
-    if run_vendor("qwen", "DASHSCOPE_API_KEY", qwen_provider()):
+    if run_vendor("qwen", "DASHSCOPE", qwen_provider()):
         ran.append("qwen")
     else:
         skipped.append("qwen")
-    if run_vendor("gemini", "GEMINI_API_KEY", gemini_provider()):
+    if run_vendor("gemini", "GEMINI", gemini_provider()):
         ran.append("gemini")
     else:
         skipped.append("gemini")
-    if run_vendor("mistral", "MISTRAL_API_KEY", mistral_provider()):
+    if run_vendor("mistral", "MISTRAL", mistral_provider()):
         ran.append("mistral")
     else:
         skipped.append("mistral")

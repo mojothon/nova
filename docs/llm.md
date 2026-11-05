@@ -50,6 +50,13 @@ print(reply.content)
 全缺才向 runner 报 `SKIP:`。DeepSeek 于 2026-11-05 联调通过（Qwen / Gemini / Mistral 尚未在真实
 端点上跑过 —— 设了对应 key 再跑即验）。
 
+私有部署 / 企业 MaaS 工作空间：每个厂支持两个可选环境变量覆盖（`<前缀>` 取 `DEEPSEEK` /
+`DASHSCOPE` / `GEMINI` / `MISTRAL`）—— `<前缀>_BASE_URL` 换端点（如企业 MaaS 网关也讲
+DashScope 兼容协议）、`<前缀>_MODEL` 换该端点卖的模型 ID。走自定义端点时测试会注明
+`[custom base_url: …]`：此时验证的是 **OpenAI 兼容协议路径**，不是工厂默认 URL。端点明确回答
+`AccessDenied.Unpurchased`（key 被接受、模型未开通）按 skip 处理 —— 那是账号开通问题不是
+provider 的 bug；其余错误（含 401 —— 那意味着 key 根本没上 wire）照常红。
+
 > ⚠️ `ChatRequest.model` 默认是**空串** = 「用 provider 的默认模型」；每个 provider 都把空 model
 > 解析到自己的 `default_model`，所以 `deepseek_provider().chat(ChatRequest(messages=...))` 发的就是
 > `deepseek-chat`。它曾默认 `"gpt-4o"` —— 那会无声盖掉所有厂商默认，第一家拒绝该模型名的厂商

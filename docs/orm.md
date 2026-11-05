@@ -253,8 +253,21 @@ job 上（此前 CI 里没有这个 job，它们只在本地跑过）：
 "database is locked"。
 
 SQLite 后端在本机测试常跑（零外部依赖）。注意 soak 与池相关的一切只覆盖
-PostgreSQL —— `ConnectionPool` 目前只实现了 sqlite 与 postgresql 两个方言，
-MySQL 没有池。
+PostgreSQL —— `ConnectionPool` 只实现了 sqlite 与 postgresql 两个方言，
+MySQL 没有池。**这是有意边界，不是欠账**（2026-11-05 判定）：
+
+- PG 池的可信度建立在**全套验证**上 —— 8 条故障注入（杀死后端、超时、租借期死亡连接的
+  `release()` 回收……）+ soak（服务端峰值触到且不越、fd 平稳、连接真复用）+ CI 独立 job。
+  给 MySQL 加一个方言分支而不补齐同等验证，就造出又一个「写着支持但没人验证过」的半截状态
+  —— 这仓库刚把 LLM 四厂从那个坑里拉出来。
+- MySQL 走的是可选的纯 Python 驱动（`mysql.connector`），池化节省的建连成本的上限就摆在
+  解释器那里；真正吃重负载的生产路径是 PG（C 驱动 psycopg2）。
+- 形状零变化：`mysql://` URL 的池化随时可以作为**纯加法**补上，不被 MAJOR 卡 —— 「现在做」
+  与「以后做」之间没有窗口成本，只有验证成本。
+
+在那之前 MySQL 走每进程长连接（`--workers N` 本就是每进程一份资源的生产模型）。若有一天
+真实需求出现，按 PG 池的同一条标准做全套：方言分支 + 故障注入（`KILL CONNECTION` 已有
+雏形）+ soak + CI。
 
 ## 迁移
 

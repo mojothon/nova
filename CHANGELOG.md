@@ -119,6 +119,22 @@
 
 ### Changed
 
+- **MySQL 连接池判定为有意边界（文档决策，无行为变化）**：`ConnectionPool` 只实现 sqlite 与
+  postgresql 两个方言 —— 过去 README 只说「MySQL 没有池」，现在说**为什么**与**何时补**：
+  没有 PG 池那一套全套验证（8 条故障注入 + soak + CI 独立 job）的方言分支，只会造出又一个
+  「写着支持但没人验证过」的半截状态；MySQL 走可选纯 Python 驱动，池化收益上限在解释器；
+  且 `mysql://` 池化随时可作纯加法补上、不被 MAJOR 卡，没有窗口成本。判定落
+  [docs/orm.md](docs/orm.md)，README「未验证」段同步。
+
+- **LLM 厂商联调测试支持私有部署端点**（`tests/test_llm_extra_live.mojo`）：每厂新增两个可选
+  环境变量覆盖 —— `<前缀>_BASE_URL`（企业 MaaS 网关讲同款 OpenAI 兼容协议时换端点）、
+  `<前缀>_MODEL`（市场工作空间卖的模型 ID 与公有 API 不同）。走自定义端点时输出注明
+  `[custom base_url: …]`，明确此时验证的是协议路径而非工厂默认 URL。端点回答
+  `AccessDenied.Unpurchased`（key 被接受、模型未开通）按显式 skip 处理并说明开通即可重跑 ——
+  那是账号问题不是 provider 的 bug；其余错误（含 401，那意味着 key 根本没上 wire）照常红。
+  实测：阿里云 MaaS 工作空间 key 有效、`/models` 返回 183 个模型、协议完全兼容，但**未开通
+  任何模型**（18 个候选全 Unpurchased），控制台开通任一模型后 nova 侧零改动即可联调。
+
 - **零警告门禁从「零弃用」扩成「零告警」**：`scripts/zero_warning_gate.sh` 过去只 `grep deprecat`，
   而 CONTRIBUTING 写的一直是「lint 0」—— 两者之间躺了 48 条告警（no-op 的 `return f()^`、包住没有
   `raises` 的调用的 `except`、try/except 双分支都覆盖的初始化、以及三处文档与签名失配）。存货已于
