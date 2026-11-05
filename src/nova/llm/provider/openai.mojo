@@ -19,7 +19,7 @@ from nova.http.sse import stream_response, SseChannel, SseEvent
 from nova.llm.structured import render_response_format
 from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
-from flare.http._client.client_stream import ClientStream  # TODO(flare 0.4.2): 改从 flare.http 公开导入
+from flare.http import ClientStream
 
 from nova.llm.provider.wire import _json_escape, _str_to_bytes
 from nova.llm.provider.sse import _parse_openai_sse, ContentDeltaSseSource

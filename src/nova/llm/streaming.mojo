@@ -21,7 +21,7 @@ from std.collections import Optional
 
 from nova.http import Cancel, ChunkSource, HttpDownload
 from flare.io.buf_reader import Readable
-from flare.http._client.client_stream import ClientStream  # TODO(flare 0.4.2): 改从 flare.http 公开导入
+from flare.http import ClientStream
 
 # Buffered-but-unconsumed bytes tolerated before compacting the tail.
 comptime _MAX_PENDING: Int = 65_536

@@ -17,7 +17,7 @@ from std.python import Python, PythonObject
 
 from nova.http import Cancel, ChunkSource
 from flare.io.buf_reader import Readable
-from flare.http._client.client_stream import ClientStream  # TODO(flare 0.4.2): 改从 flare.http 公开导入
+from flare.http import ClientStream
 from nova.llm.streaming import OpenAISseSource
 from nova.llm.types import StreamChunk, _object_has, _object_string
 from json.prelude import loads, Value
