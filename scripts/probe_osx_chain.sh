@@ -245,8 +245,16 @@ max = \">=26.7.0,<27\""
         fi
         if [ -n "${MOJO_ENV_BIN:-}" ]; then
             say "C4 进入 $BUILD_JSON_DIR/src 构建(rattler-build build)……"
+            # rattler-build 的 build/test env 默认只看 conda-forge + 本地
+            # output,mojo/max 根本不在 conda-forge——必须显式传频道
+            # (第三轮真机实录:No candidates for mojo >=1.2.0,<2)。与 json
+            # dev 树 `pixi run build` 的 -c 参数同源。
+            _rb_ch=""
+            for c in $CHANNELS; do
+                _rb_ch="$_rb_ch -c $c"
+            done
             _rb_log="$(mktemp)"
-            if (cd "$BUILD_JSON_DIR/src" && PATH="$MOJO_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml) > "$_rb_log" 2>&1; then
+            if (cd "$BUILD_JSON_DIR/src" && PATH="$MOJO_ENV_BIN:$PATH" rattler-build build --recipe recipe.yaml $_rb_ch) > "$_rb_log" 2>&1; then
                 verdict_pass "C4 json osx-arm64 构建成功(产物在 output/,未发布)"
             else
                 tail -20 "$_rb_log" | sed 's/^/        /' | tee -a "$OUT" >/dev/null
