@@ -525,3 +525,49 @@ jobs:
             *"nova smoke test: ok"*) echo "OK: downstream smoke passed" ;;
             *) echo "FAIL: unexpected smoke output"; exit 1 ;;
           esac
+
+  # ── osx-arm64 链条真机探针(1.1 解锁路径;手动触发,不进默认流水线)──
+  # 探的是 json → flare → nova 四级链里"只有 mac 能答"的问题:C1 mojo 真装、
+  # C2 频道现状、C3 lock 门、C4 json 构建彩排(--install-mojo / --build-json)。
+  # 规矩(承 plinthos probe-macos 同款):
+  #  ① job 名必须带 `probe-`:只产情报,不等于"可生产分发";
+  #  ② 报告不提交就不算证据:summary + artifact;提交到
+  #     research/platform-probe/ 后才作为链条状态表的可机读证据;
+  #  ③ 依赖树当前必然未通(json/flare 无 osx 构建)⇒ continue-on-error,
+  #     PENDING 不计通过。
+  probe-osx:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-14
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pixi
+        shell: bash
+        run: |
+          curl -fsSL https://pixi.sh/install.sh | bash -s -- --version latest || true
+          echo "$HOME/.pixi/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi --version || echo "PIXI_UNAVAILABLE"
+
+      - name: Probe osx-arm64 chain on real macOS
+        shell: bash
+        run: |
+          export PATH="$HOME/.pixi/bin:$PATH"
+          # S1 启动时改为: --install-mojo --build-json <json 仓库路径>
+          bash scripts/probe_osx_chain.sh \
+            --out "$RUNNER_TEMP/osx-arm64-chain.txt" || true
+
+      - name: Publish report
+        shell: bash
+        run: |
+          f="$RUNNER_TEMP/osx-arm64-chain.txt"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat "$f" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "(no report)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: osx-arm64-chain-probe
+          path: ${{ runner.temp }}/osx-arm64-chain.txt
+          if-no-files-found: warn
