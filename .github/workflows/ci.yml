@@ -604,5 +604,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: osx-arm64-chain-probe
-          path: ${{ runner.temp }}/osx-arm64-chain.txt
+          # glob 连 C4 的全量构建日志(.build.log)一起收——parse 类错误的位置
+          # 经常超出报告的 tail 窗口,全量日志才是判读依据。
+          path: ${{ runner.temp }}/osx-arm64-chain*.txt*
           if-no-files-found: warn
