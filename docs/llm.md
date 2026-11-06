@@ -39,16 +39,19 @@ print(reply.content)
 | 工厂 | 指向 |
 |------|------|
 | `deepseek_provider(api_key="")` | `https://api.deepseek.com`（无 `/v1`，实测可用），默认 `deepseek-chat`；**已真机联调**（2026-11-05） |
-| `qwen_provider(api_key="")` | `https://dashscope.aliyuncs.com/compatible-mode/v1`，默认 `qwen-plus` |
-| `gemini_provider(api_key="")` | Gemini REST 端点，默认 `gemini-2.0-flash` |
-| `mistral_provider(api_key="")` | `https://api.mistral.ai/v1`，默认 `mistral-large-latest` |
+| `qwen_provider(api_key="")` | `https://dashscope.aliyuncs.com/compatible-mode/v1`，默认 `qwen-plus`；**已真机联调**（2026-11-06，经 `DASHSCOPE_BASE_URL` / `_MODEL` 指向企业 MaaS 网关） |
+| `gemini_provider(api_key="")` | Gemini REST 端点，默认 `gemini-2.0-flash`；**已真机联调**（2026-11-06，经 `GEMINI_BASE_URL` / `_MODEL` 指向私有网关） |
+| `mistral_provider(api_key="")` | `https://api.mistral.ai/v1`，默认 `mistral-large-latest`（未联调，按需搁置） |
 | `ollama_provider(base_url="http://localhost:11434/v1")` | 本地 Ollama（默认模型 `llama3.1`；**已真机联调**，见 `tests/test_llm_ollama_live.mojo`） |
 
 四个带 key 的工厂共用一套真机联调测试 `tests/test_llm_extra_live.mojo`（run_tests.sh 节 127）：环境里
 有哪家的 key 就真跑哪一家 —— 非流式补全（content / 模型回显 / token usage 全部解析）+ 真流式，且
 **不做模型探测**，故意打工厂文档写的默认模型，默认模型下线了就该响。缺 key 打印小写 `skip:` 跳过；
-全缺才向 runner 报 `SKIP:`。DeepSeek 于 2026-11-05 联调通过（Qwen / Gemini / Mistral 尚未在真实
-端点上跑过 —— 设了对应 key 再跑即验）。
+全缺才向 runner 报 `SKIP:`。**DeepSeek 于 2026-11-05、Qwen 与 Gemini 于 2026-11-06 联调通过**
+（Qwen / Gemini 走的是 `<前缀>_BASE_URL` / `_MODEL` 覆盖后的私有网关，验的是 OpenAI 兼容协议路径；
+Mistral 未跑 —— 设了对应 key 再跑即验）。转卖型网关的共享账号池会间歇报 `502` / `503` /
+`All available accounts exhausted`，该测试对这几类**瞬态上游错误重试一次**（15 s 退避），
+其余错误（4xx、畸形流）照旧直接红。
 
 私有部署 / 企业 MaaS 工作空间：每个厂支持两个可选环境变量覆盖（`<前缀>` 取 `DEEPSEEK` /
 `DASHSCOPE` / `GEMINI` / `MISTRAL`）—— `<前缀>_BASE_URL` 换端点（如企业 MaaS 网关也讲

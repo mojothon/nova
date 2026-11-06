@@ -1,13 +1,21 @@
 """Live Ollama integration — ``nova.llm.extra.ollama_provider`` against a real server.
 
-Why this file exists: every vendor factory in ``nova.llm.extra`` has only ever
-been asserted *field by field* (base URL, default model, env-var name) — none
-of them has ever talked to a real endpoint, because the ones that need an API
-key cannot be reached from CI. Ollama is the one that *can* be reached from a
-developer machine, so this is the gap that can actually be closed: it drives a
-real chat completion through ``OpenAICompatProvider`` and asserts on the
-**parsed** ``ChatResponse`` — content, model echo, token usage — instead of on
-strings that were never sent anywhere.
+Why this file exists: at the time it was written, every vendor factory in
+``nova.llm.extra`` had only ever been asserted *field by field* (base URL,
+default model, env-var name) — none of them had talked to a real endpoint,
+because the ones that need an API key cannot be reached from CI. Ollama is the
+one that *can* be reached from a developer machine, so this was the gap that
+could actually be closed without a key: it drives a real chat completion through
+``OpenAICompatProvider`` and asserts on the **parsed** ``ChatResponse`` —
+content, model echo, token usage — instead of on strings that were never sent
+anywhere.
+
+The keyed factories have since been covered the same way by
+``tests/test_llm_extra_live.mojo`` (run_tests.sh section 127): it live-drives
+whichever vendor's API key is present in the environment (DeepSeek, Qwen,
+Gemini; Mistral pending), through the same ``OpenAICompatProvider`` path this
+file exercises. This file stays because an Ollama check needs no credentials and
+no account — the one live path that runs on any developer box.
 
 Skip contract: prints ``SKIP:`` and exits 0 when nothing is listening on
 ``localhost:11434``, or when the server has no model we recognise. The runner
