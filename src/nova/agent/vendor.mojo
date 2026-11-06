@@ -12,7 +12,14 @@ from nova.mcp.types import JsonSchema
 from json.schema import validate as schema_validate
 
 from nova.llm.types import ChatRequest
-from nova.llm.extra import OpenAICompatProvider
+from nova.llm.extra import (
+    OpenAICompatProvider,
+    deepseek_provider,
+    gemini_provider,
+    mistral_provider,
+    ollama_provider,
+    qwen_provider,
+)
 from nova.agent.types import _LlmReply
 
 
@@ -67,8 +74,10 @@ def _validate_tool_output(text: String, schema: JsonSchema) raises -> String:
 struct _VendorDefaults(Movable, Copyable):
     """Preset endpoint configuration for one LLM vendor.
 
-    Mirrors :mod:`nova.llm.extra`'s vendor factories so the agent can
-    pick a provider with a single ``llm_vendor`` string.
+    A *projection* of :mod:`nova.llm.extra`'s factory fields (see
+    :func:`_vendor_defaults`) — the agent can pick a provider with a
+    single ``llm_vendor`` string without keeping a second copy of the
+    presets.
     """
     var base_url: String
     var env_var: String
@@ -85,42 +94,37 @@ struct _VendorDefaults(Movable, Copyable):
         self.default_model = default_model
 
 
+def _defaults_from_provider(p: OpenAICompatProvider) -> _VendorDefaults:
+    """Project a provider's preset fields onto the agent's config struct."""
+    return _VendorDefaults(
+        base_url=p.base_url,
+        env_var=p.env_var,
+        default_model=p.default_model,
+    )
+
+
 def _vendor_defaults(vendor: String) raises -> _VendorDefaults:
     """Return the preset config for *vendor* (deepseek|qwen|gemini|mistral|ollama).
+
+    The presets are **read from** :mod:`nova.llm.extra`'s factories, not
+    copied: this function used to hold a second literal table (its own
+    docstring said "mirrors nova.llm.extra"), which drifts the moment the
+    factory changes.  One table, one source — asserted by
+    ``test_vendor_defaults_match_llm_extra``.
 
     Raises:
         Error: If *vendor* is not a known preset name.
     """
     if vendor == "deepseek":
-        return _VendorDefaults(
-            base_url="https://api.deepseek.com",
-            env_var="DEEPSEEK_API_KEY",
-            default_model="deepseek-chat",
-        )
+        return _defaults_from_provider(deepseek_provider())
     if vendor == "qwen":
-        return _VendorDefaults(
-            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-            env_var="DASHSCOPE_API_KEY",
-            default_model="qwen-plus",
-        )
+        return _defaults_from_provider(qwen_provider())
     if vendor == "gemini":
-        return _VendorDefaults(
-            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
-            env_var="GEMINI_API_KEY",
-            default_model="gemini-2.0-flash",
-        )
+        return _defaults_from_provider(gemini_provider())
     if vendor == "mistral":
-        return _VendorDefaults(
-            base_url="https://api.mistral.ai/v1",
-            env_var="MISTRAL_API_KEY",
-            default_model="mistral-large-latest",
-        )
+        return _defaults_from_provider(mistral_provider())
     if vendor == "ollama":
-        return _VendorDefaults(
-            base_url="http://localhost:11434/v1",
-            env_var="",
-            default_model="llama3.1",
-        )
+        return _defaults_from_provider(ollama_provider())
     raise Error(
         "Unknown llm_vendor '" + vendor
         + "' (expected deepseek|qwen|gemini|mistral|ollama)"
@@ -143,10 +147,14 @@ def _stream_reply(
     """
     var chunks = provider.chat_stream(request)
     var tjs = ""
+    # Probe once, not per chunk: this used to call ``Python.import_module``
+    # and compare ``id()``s inside the loop, i.e. hundreds of Python
+    # round-trips per streamed reply just to learn whether a callback was
+    # supplied.  Same answer, computed once before the loop.
+    var builtins = Python.import_module("builtins")
+    var no_on_delta = Bool(builtins.id(on_delta) == builtins.id(Python.none()))
     for i in range(len(chunks)):
-        var b = Python.import_module("builtins")
-        var is_none = b.id(on_delta) == b.id(Python.none())
-        if chunks[i].content != "" and not Bool(is_none):
+        if chunks[i].content != "" and not no_on_delta:
             var discard = on_delta(PythonObject(chunks[i].content))
             _ = discard  # suppress unused-result warning
         if chunks[i].tool_calls_json != "":

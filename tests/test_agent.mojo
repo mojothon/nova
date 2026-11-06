@@ -25,7 +25,16 @@ from std.python import Python, PythonObject
 from nova.agent import Agent, approval_prefix
 from nova.agent.agent import _vendor_defaults
 from nova.mcp.client import McpClient
-from nova.llm.extra import ModelPricing
+from nova.agent.vendor import _VendorDefaults
+from nova.llm.extra import (
+    ModelPricing,
+    OpenAICompatProvider,
+    deepseek_provider,
+    gemini_provider,
+    mistral_provider,
+    ollama_provider,
+    qwen_provider,
+)
 from nova.observability.metrics import metrics_render, metrics_reset
 from nova.observability.trace import trace_export_ndjson, trace_reset
 
@@ -499,6 +508,38 @@ def test_vendor_defaults() raises:
     assert_true(raised, "unknown vendor raises")
 
 
+def _assert_vendor_mirrors(
+    d: _VendorDefaults, p: OpenAICompatProvider, name: String
+) raises:
+    assert_true(d.base_url == p.base_url, name + " base url follows llm.extra")
+    assert_true(d.env_var == p.env_var, name + " env var follows llm.extra")
+    assert_true(
+        d.default_model == p.default_model,
+        name + " default model follows llm.extra",
+    )
+
+
+def test_vendor_defaults_match_llm_extra() raises:
+    """Every preset field equals the corresponding ``nova.llm.extra`` factory.
+
+    The agent used to keep a second literal copy of all five presets — its
+    struct docstring even admitted "mirrors nova.llm.extra", which is the
+    classic shape that drifts: change the factory and the agent keeps
+    calling the old endpoint.  Assert against the factories themselves; a
+    change there that the agent does not follow now goes red here instead
+    of surfacing as a 404 in production.
+    """
+    _assert_vendor_mirrors(
+        _vendor_defaults("deepseek"), deepseek_provider(), "deepseek"
+    )
+    _assert_vendor_mirrors(_vendor_defaults("qwen"), qwen_provider(), "qwen")
+    _assert_vendor_mirrors(_vendor_defaults("gemini"), gemini_provider(), "gemini")
+    _assert_vendor_mirrors(
+        _vendor_defaults("mistral"), mistral_provider(), "mistral"
+    )
+    _assert_vendor_mirrors(_vendor_defaults("ollama"), ollama_provider(), "ollama")
+
+
 def test_run_vendor_ollama() raises:
     """Vendor preset fills blank config; an explicit llm_url still wins.
 
@@ -730,6 +771,7 @@ def main() raises:
     tests.append("test_run_reject_audit")
     tests.append("test_run_sends_tools_schema")
     tests.append("test_vendor_defaults")
+    tests.append("test_vendor_defaults_match_llm_extra")
     tests.append("test_run_vendor_ollama")
     tests.append("test_run_stream_tool")
     tests.append("test_run_parallel_tools")
@@ -770,6 +812,8 @@ def main() raises:
                 test_run_sends_tools_schema()
             elif name == "test_vendor_defaults":
                 test_vendor_defaults()
+            elif name == "test_vendor_defaults_match_llm_extra":
+                test_vendor_defaults_match_llm_extra()
             elif name == "test_run_vendor_ollama":
                 test_run_vendor_ollama()
             elif name == "test_run_stream_tool":
