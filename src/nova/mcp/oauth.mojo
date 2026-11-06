@@ -242,6 +242,9 @@ def _oauth_token_entry(auth_header: String) raises -> PythonObject:
         return PythonObject(None)
     var exp = _py_float(entry.get(PythonObject("expires_at"), PythonObject(0)))
     if _py_now() >= exp:
+        # Evict on sight: returning None alone left the dead token in the
+        # dict forever, and ``tokens`` grew without bound.
+        _ = tokens.pop(PythonObject(token), PythonObject(None))
         return PythonObject(None)
     return entry
 
@@ -487,7 +490,10 @@ def _oauth_token(req: NovaRequest) raises -> Response:
         return nova_json('{"error":"unsupported_grant_type"}', status=400)
     var oauth = _oauth_store()
     var codes = oauth.get(PythonObject("codes"), Python.dict())
-    var entry = codes.get(PythonObject(code))
+    # Consume the code on its FIRST exchange attempt, success or failure
+    # (RFC 6749 §4.1.2): a failed attempt used to leave it redeemable, so
+    # the same code could be probed with guessed verifiers until the TTL.
+    var entry = codes.pop(PythonObject(code), PythonObject(None))
     if _py_is_none(entry) != 0:
         return nova_json(
             '{"error":"invalid_grant","error_description":"code not found"}',
@@ -532,8 +538,6 @@ def _oauth_token(req: NovaRequest) raises -> Response:
     # What was consented travels with the credential, not just with the
     # exchange that produced it — ``mcp_oauth_scope`` reads it back.
     var scope = String(entry.get(PythonObject("scope"), PythonObject("")))
-    # One-time code — consume it
-    _ = codes.pop(PythonObject(code), PythonObject(None))
     var token = "mcp-token-" + random_hex(24)
     var tokens = oauth["tokens"]
     var ttl = Int(py=oauth.get(PythonObject("token_ttl"), PythonObject(3600)))

@@ -544,10 +544,25 @@ def test_token_carries_the_consent() raises:
         )["code"].string_value()
     )
 
+    # The redirect-mismatch probe burns its own code: a failed exchange
+    # consumes the code now (first-attempt semantics), so sharing one
+    # code across both steps would break the second.
+    var code_r = String(
+        body_json(
+            client.get(
+                "/oauth/authorize?client_id=" + cid
+                + "&redirect_uri=" + OOB
+                + "&code_challenge=" + String(pair["challenge"])
+                + "&code_challenge_method=S256"
+                + "&scope=mcp:read"
+            )
+        )["code"].string_value()
+    )
+
     var form_headers = HeaderMap()
     form_headers.set("Content-Type", "application/x-www-form-urlencoded")
     var without_uri = (
-        "grant_type=authorization_code&code=" + code
+        "grant_type=authorization_code&code=" + code_r
         + "&code_verifier=" + String(pair["verifier"])
         + "&client_id=" + cid
     )
@@ -563,13 +578,18 @@ def test_token_carries_the_consent() raises:
         "the error names the redirect mismatch",
     )
 
-    var with_uri = without_uri + "&redirect_uri=" + OOB
+    var with_uri = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
     var granted_headers = HeaderMap()
     granted_headers.set("Content-Type", "application/x-www-form-urlencoded")
     var granted = client.post(
         "/oauth/token", body=_str_to_bytes(with_uri), headers=granted_headers^
     )
-    assert_true(granted.status == 200, "the full redemption succeeds")
+    assert_true(granted.status == 200, "the full redemption succeeds: " + body_text(granted))
     var issued = body_json(granted)
     var scope: String
     try:
@@ -686,6 +706,112 @@ def test_sse_gate_is_the_post_gate() raises:
     _init_store()
 
 
+def test_failed_exchange_consumes_code() raises:
+    """RFC 6749 §4.1.2: a code dies on its FIRST exchange attempt.
+
+    A failed attempt (wrong verifier) used to leave the code redeemable,
+    so the same code could be probed with guessed verifiers until the
+    600 s TTL — a PKCE brute-force window. The code is now consumed at
+    the top of the exchange, success or failure.
+    """
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["' + OOB + '"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pair["challenge"])
+            + "&code_challenge_method=S256"
+        )
+    )["code"].string_value()
+
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var wrong = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=wrong-verifier-entirely"
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var first = client.post(
+        "/oauth/token", body=_str_to_bytes(wrong), headers=form_headers^
+    )
+    assert_true(first.status == 400, "wrong verifier → 400")
+    var right = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var second_headers = HeaderMap()
+    second_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var second = client.post(
+        "/oauth/token", body=_str_to_bytes(right), headers=second_headers^
+    )
+    assert_true(
+        second.status == 400,
+        "code survived its failed first exchange: " + String(second.status),
+    )
+    assert_true(
+        body_text(second).find("code not found") != -1,
+        "consumed code reports 'code not found': " + body_text(second),
+    )
+
+
+def test_expired_token_is_evicted() raises:
+    """An expired token is dropped from the store, not just refused.
+
+    ``_oauth_token_entry`` used to return None for expired tokens but
+    leave them in ``tokens`` forever — the dict grew without bound on a
+    long-lived server.
+    """
+    _init_store()
+    var now = Python.evaluate("lambda: __import__('time').time()")()
+    var tokens = _oauth_store()["tokens"]
+    var stale = Python.dict()
+    _ = stale.__setitem__("subject", value=PythonObject("s"))
+    _ = stale.__setitem__("expires_at", value=now - PythonObject(1.0))
+    _ = tokens.__setitem__(PythonObject("t-stale"), value=stale)
+    var fresh = Python.dict()
+    _ = fresh.__setitem__("subject", value=PythonObject("s"))
+    _ = fresh.__setitem__("expires_at", value=now + PythonObject(3600.0))
+    _ = tokens.__setitem__(PythonObject("t-fresh"), value=fresh)
+
+    assert_true(
+        not mcp_oauth_check_auth("Bearer t-stale"),
+        "expired token must be refused",
+    )
+    assert_true(
+        _py_none(tokens.get(PythonObject("t-stale"))),
+        "expired token was not evicted from the store",
+    )
+    assert_true(
+        mcp_oauth_check_auth("Bearer t-fresh"),
+        "live token still admits",
+    )
+    assert_true(
+        not _py_none(tokens.get(PythonObject("t-fresh"))),
+        "live token was evicted by mistake",
+    )
+
+
+def _py_none(v: PythonObject) raises -> Bool:
+    return Bool(py=Python.evaluate("lambda v: v is None")(v))
+
+
 def main() raises:
     """Run all MCP OAuth tests."""
     test_token_carries_the_consent()
@@ -698,6 +824,8 @@ def main() raises:
     test_full_pkce_exchange_issues_token()
     test_token_rejects_bad_verifier()
     test_code_is_single_use()
+    test_failed_exchange_consumes_code()
+    test_expired_token_is_evicted()
     test_authorize_rejects_unregistered_redirect()
     test_authorize_needs_registered_client()
     test_bearer_gate_header_shapes()

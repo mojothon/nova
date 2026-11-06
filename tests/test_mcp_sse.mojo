@@ -46,7 +46,16 @@ from nova.mcp.server import (
     _try_handle_response_frame,
 )
 from nova.mcp.types import McpServerCapabilities, _mcp_store
-from nova.mcp.session import _mcp_sessions, _broadcast_frame
+from nova.mcp.session import (
+    MCP_SAMPLING_TTL_S,
+    _mcp_sessions,
+    _broadcast_frame,
+    _mcp_session_entry,
+    _mcp_session_status,
+    _mcp_sweep_sampling,
+    _sampling_entry,
+    _sampling_result,
+)
 from nova.http.sse import SSE_SUBSCRIBER_QUEUE_MAX, new_subscriber_queue
 from nova.mcp.oauth import mcp_set_oauth_required, _oauth_store
 
@@ -100,7 +109,7 @@ def _pool_len() raises -> Int:
 def _open_sub(sid: String) raises -> PythonObject:
     """Open an SSE subscriber via ``mcp_handler_get`` and return its sub dict."""
     var h = HeaderMap()
-    _mcp_sessions()[PythonObject(sid)] = PythonObject("")
+    _mcp_sessions()[PythonObject(sid)] = _mcp_session_entry("", 3600.0)
     h.set("MCP-Session-Id", sid)
     var req = _make_req("/mcp", h^)
     var resp = mcp_handler_get(req)
@@ -168,7 +177,7 @@ def test_get_ok_headers() raises:
     """GET /mcp with MCP-Session-Id → 200 + SSE response headers."""
     _clear_pool()
     var h = HeaderMap()
-    _mcp_sessions()["sess-ok"] = PythonObject("")
+    _mcp_sessions()["sess-ok"] = _mcp_session_entry("", 3600.0)
     h.set("MCP-Session-Id", "sess-ok")
     var req = _make_req("/mcp", h^)
     var resp = mcp_handler_get(req)
@@ -188,7 +197,7 @@ def test_get_registers_subscriber() raises:
     """Connecting registers a subscriber with session id and a hello frame."""
     _clear_pool()
     var h = HeaderMap()
-    _mcp_sessions()["sess-1"] = PythonObject("")
+    _mcp_sessions()["sess-1"] = _mcp_session_entry("", 3600.0)
     h.set("MCP-Session-Id", "sess-1")
     var req = _make_req("/mcp", h^)
     var resp = mcp_handler_get(req)
@@ -616,6 +625,102 @@ def test_mcp_slow_subscriber_is_kicked() raises:
     )
 
 
+def test_session_expiry_and_touch() raises:
+    """Sessions expire; live ones renew on access.
+
+    ``_mcp_sessions`` used to be write-only: a minted session id lived
+    forever (and stayed valid after its client vanished). Entries now
+    carry ``expires_at``; a stale one is evicted on lookup (404), a live
+    one is re-touched so an active stream never ages out mid-use.
+    """
+    var sessions = _mcp_sessions()
+    _ = sessions.__setitem__(
+        PythonObject("sess-old"), value=_mcp_session_entry("", -1.0)
+    )
+    assert_true(
+        _mcp_session_status("sess-old", "") == 404,
+        "expired session admitted",
+    )
+    assert_true(
+        _py_is_none(sessions.get(PythonObject("sess-old"))) != 0,
+        "expired session was not evicted from the store",
+    )
+
+    _ = sessions.__setitem__(
+        PythonObject("sess-live"), value=_mcp_session_entry("alice", 3600.0)
+    )
+    assert_true(
+        _mcp_session_status("sess-live", "alice") == 0,
+        "live session of the right subject admitted",
+    )
+    var touched = _py_float(
+        sessions[PythonObject("sess-live")]["expires_at"]
+    )
+    assert_true(
+        touched > _now(),
+        "live session was not re-touched on access",
+    )
+    var before = touched
+    assert_true(
+        _mcp_session_status("sess-live", "mallory") == 403,
+        "wrong subject refused",
+    )
+    var after = _py_float(
+        sessions[PythonObject("sess-live")]["expires_at"]
+    )
+    assert_true(
+        after == before,
+        "a refused subject must not renew someone else's session",
+    )
+
+
+def test_sampling_sweep_evicts_stale() raises:
+    """Unanswered sampling requests and unpoll'd results age out.
+
+    Both dicts grew without bound when the client never answered or the
+    server never polled; ``_mcp_sweep_sampling`` (run on every new
+    sampling request) now drops entries older than the TTL.
+    """
+    var store = _mcp_store()
+    var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
+    var results = store.setdefault(PythonObject("sampling_results"), Python.dict())
+    var stale_ts = _now() - Float64(MCP_SAMPLING_TTL_S + 1)
+    _ = pending.__setitem__(
+        PythonObject(999), value=_sampling_entry("sess-x", stale_ts)
+    )
+    _ = results.__setitem__(
+        PythonObject(998), value=_sampling_result("{}", stale_ts)
+    )
+    _ = pending.__setitem__(
+        PythonObject(997), value=_sampling_entry("sess-x", _now())
+    )
+    _mcp_sweep_sampling()
+    assert_true(
+        _py_is_none(pending.get(PythonObject(999))) != 0,
+        "stale pending entry survived the sweep",
+    )
+    assert_true(
+        _py_is_none(results.get(PythonObject(998))) != 0,
+        "stale result entry survived the sweep",
+    )
+    assert_true(
+        _py_is_none(pending.get(PythonObject(997))) == 0,
+        "fresh pending entry was swept by mistake",
+    )
+
+
+def _py_float(v: PythonObject) raises -> Float64:
+    return Float64(py=Python.float(v))
+
+
+def _py_is_none(v: PythonObject) raises -> Int:
+    return Int(py=Python.int(Python.evaluate("lambda v: v is None")(v)))
+
+
+def _now() raises -> Float64:
+    return Float64(py=Python.import_module("time").time())
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -641,6 +746,8 @@ def main() raises:
     tests.append("test_sampling_ignores_requests_and_bad_frames")
     tests.append("test_sampling_caps_serialize")
     tests.append("test_mcp_slow_subscriber_is_kicked")
+    tests.append("test_session_expiry_and_touch")
+    tests.append("test_sampling_sweep_evicts_stale")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -686,6 +793,10 @@ def main() raises:
                 test_sampling_caps_serialize()
             elif name == "test_mcp_slow_subscriber_is_kicked":
                 test_mcp_slow_subscriber_is_kicked()
+            elif name == "test_session_expiry_and_touch":
+                test_session_expiry_and_touch()
+            elif name == "test_sampling_sweep_evicts_stale":
+                test_sampling_sweep_evicts_stale()
             passed += 1
             print("  PASS " + name)
         except e:

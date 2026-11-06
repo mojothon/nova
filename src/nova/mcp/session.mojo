@@ -30,26 +30,118 @@ from nova.mcp.types import (
 )
 
 
+comptime MCP_SESSION_TTL_S = 3600
+comptime MCP_SAMPLING_TTL_S = 600
+
+
 def _mcp_sessions() raises -> PythonObject:
     return _mcp_store().setdefault(PythonObject("sessions"), Python.dict())
+
+
+def _now() raises -> Float64:
+    """Wall-clock seconds — the expiry clock for every MCP store entry."""
+    return Float64(py=Python.import_module("time").time())
+
+
+def _mcp_session_entry(subject: String, ttl_s: Float64) raises -> PythonObject:
+    """One session record: subject + expiry (swept on lookup)."""
+    var d = Python.dict()
+    _ = d.__setitem__(PythonObject("subject"), value=PythonObject(subject))
+    _ = d.__setitem__(
+        PythonObject("expires_at"), value=PythonObject(_now() + ttl_s)
+    )
+    return d
+
+
+def _sampling_entry(target: String, ts: Float64) raises -> PythonObject:
+    """One pending sampling request: target session + issue time."""
+    var l = Python.list()
+    _ = l.append(PythonObject(target))
+    _ = l.append(PythonObject(ts))
+    return l
+
+
+def _sampling_result(result_json: String, ts: Float64) raises -> PythonObject:
+    """One deposited sampling answer: result JSON + deposit time."""
+    var l = Python.list()
+    _ = l.append(PythonObject(result_json))
+    _ = l.append(PythonObject(ts))
+    return l
 
 
 def _mcp_issue_session(subject: String) raises -> String:
     from nova.core.rand import random_hex
 
     var sid = "mcp-session-" + random_hex(24)
-    _mcp_sessions()[PythonObject(sid)] = PythonObject(subject)
+    _mcp_sessions()[PythonObject(sid)] = _mcp_session_entry(
+        subject, Float64(MCP_SESSION_TTL_S)
+    )
     return sid
 
 
 def _mcp_session_status(sid: String, subject: String) raises -> Int:
-    """0 admits, 404 unknown, 403 belongs to another subject."""
-    var owner = _mcp_sessions().get(PythonObject(sid))
-    if owner == PythonObject(None):
+    """0 admits, 404 unknown-or-expired, 403 belongs to another subject.
+
+    Lookup is the sweep point for sessions: a stale entry is evicted on
+    sight (a minted session used to live forever — and stay valid after
+    its client vanished), and a live one is re-touched with a sliding
+    expiry so an active stream never ages out mid-use. A refused subject
+    does not renew someone else's entry.
+    """
+    var sessions = _mcp_sessions()
+    var entry = sessions.get(PythonObject(sid))
+    if entry == PythonObject(None):
         return 404
-    if String(owner) != subject:
+    var exp = Float64(py=entry["expires_at"])
+    if _now() >= exp:
+        _ = sessions.pop(PythonObject(sid), PythonObject(None))
+        return 404
+    if String(entry["subject"]) != subject:
         return 403
+    _ = entry.__setitem__(
+        PythonObject("expires_at"),
+        value=PythonObject(_now() + Float64(MCP_SESSION_TTL_S)),
+    )
     return 0
+
+
+def _mcp_sweep_sampling() raises -> Int:
+    """Drop sampling entries older than ``MCP_SAMPLING_TTL_S``.
+
+    Pending entries die unanswered and deposited results die unpoll'd —
+    both used to grow without bound. The sweep is lazy: it runs at the
+    top of every new sampling request, no background thread. Returns
+    how many entries were dropped.
+    """
+    var store = _mcp_store()
+    var now = _now()
+    var dropped = 0
+    var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
+    var results = store.setdefault(PythonObject("sampling_results"), Python.dict())
+    var builtins = Python.import_module("builtins")
+    var pk = builtins.list(pending.keys())
+    for i in range(Int(py=pk.__len__())):
+        var k = pk.__getitem__(PythonObject(i))
+        var entry = pending.get(k)
+        if entry == PythonObject(None):
+            continue
+        if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64(
+            MCP_SAMPLING_TTL_S
+        ):
+            _ = pending.pop(k)
+            dropped += 1
+    var rk = builtins.list(results.keys())
+    for i in range(Int(py=rk.__len__())):
+        var k = rk.__getitem__(PythonObject(i))
+        var entry = results.get(k)
+        if entry == PythonObject(None):
+            continue
+        if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64(
+            MCP_SAMPLING_TTL_S
+        ):
+            _ = results.pop(k)
+            dropped += 1
+    return dropped
 
 
 def mcp_handler_get(req: NovaRequest) raises -> Response:
@@ -313,8 +405,9 @@ def mcp_request_sampling(
         + ',"method":"' + MCP_SAMPLING_CREATE_MESSAGE
         + '","params":' + params_json + "}\n\n"
     )
+    _ = _mcp_sweep_sampling()
     var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
-    pending[PythonObject(next_id)] = PythonObject(target)
+    pending[PythonObject(next_id)] = _sampling_entry(target, _now())
     for i in range(Int(py=subs.__len__())):
         var sub = subs.__getitem__(PythonObject(i))
         if String(sub["session"]) == target and sub.get(PythonObject("closed"), PythonObject(False)) != PythonObject(True):
@@ -343,7 +436,7 @@ def mcp_poll_sampling_result(request_id: Int) raises -> Optional[String]:
     if val == missing:
         return Optional[String]()
     _ = results.pop(key)
-    var text = String(val)
+    var text = String(val.__getitem__(PythonObject(0)))
     return Optional[String](text^)
 
 
@@ -382,8 +475,11 @@ def _try_handle_response_frame(body_text: String, session_id: String = "") raise
         return False
     var store = _mcp_store()
     var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
-    var target = pending.get(PythonObject(rid))
-    if target == PythonObject(None) or session_id == "" or String(target) != session_id:
+    var entry = pending.get(PythonObject(rid))
+    var target = ""
+    if entry != PythonObject(None):
+        target = String(entry.__getitem__(PythonObject(0)))
+    if entry == PythonObject(None) or session_id == "" or target != session_id:
         return False
     try:
         if parsed["jsonrpc"].string_value() != "2.0":
@@ -405,5 +501,7 @@ def _try_handle_response_frame(body_text: String, session_id: String = "") raise
             return False
     _ = pending.pop(PythonObject(rid))
     var results = store.setdefault(PythonObject("sampling_results"), Python.dict())
-    _ = results.__setitem__(PythonObject(rid), value=PythonObject(result_json))
+    _ = results.__setitem__(
+        PythonObject(rid), value=_sampling_result(result_json, _now())
+    )
     return True
