@@ -7,21 +7,20 @@ from std.memory import unsafe_memcpy
 from std.python import Python, PythonObject
 
 
-def _parallel_call_tools(requests: PythonObject, proto: String) raises -> PythonObject:
-    """Run MCP ``tools/call`` requests concurrently over Python threads.
+def _parallel_call_tools_code() -> String:
+    """The Python source behind :func:`_parallel_call_tools`.
 
-    *requests* is a Python list of ``[id, name, arguments_json,
-    endpoint]`` where *endpoint* is ``base_url|session_id|timeout_ms``.
-    Returns a Python list of ``[id, ok, text, duration_ms]`` aligned
-    with *requests* (submission order preserved).  A worker never
-    raises: failures are reported as ``ok=False`` with the error text
-    so the caller can apply sequential-path failure semantics.
+    Exposed separately so the test suite can pin the transport contract
+    (scheme branch, auth header) without driving a live HTTPS server —
+    a real TLS round-trip needs a certificate and is out of scope.
 
-    Python's ``http.client`` releases the GIL during socket I/O, so the
-    calls overlap instead of queueing — the only form of real
-    concurrency Mojo 1.0 offers (no threads, no ``@python_embed``).
+    The worker must mirror the sequential path (``mcp/client.mojo``):
+    ``Authorization: Bearer`` when the endpoint carries a token, and
+    ``HTTPSConnection`` for ``https://`` URLs — the parallel path used
+    to do neither, so authenticated or TLS endpoints simply failed
+    when ``parallel_tools=True``.
     """
-    var code = String(
+    return String(
         "def _go(reqs, proto):\n"
         "    import http.client, json, time\n"
         "    from concurrent.futures import ThreadPoolExecutor\n"
@@ -29,7 +28,7 @@ def _parallel_call_tools(requests: PythonObject, proto: String) raises -> Python
         "\n"
         "    def _one(req):\n"
         "        cid, name, args_json, ep = req\n"
-        "        base, sid, timeout_ms = ep.split('|')\n"
+        "        base, sid, timeout_ms, bearer = ep.split('|')\n"
         "        timeout = (int(timeout_ms) / 1000.0) if timeout_ms else 10.0\n"
         "        p = urlsplit(base)\n"
         "        params = {'name': name, 'arguments': json.loads(args_json) if args_json else {}}\n"
@@ -41,9 +40,14 @@ def _parallel_call_tools(requests: PythonObject, proto: String) raises -> Python
         "        }\n"
         "        if sid:\n"
         "            headers['MCP-Session-Id'] = sid\n"
+        "        if bearer:\n"
+        "            headers['Authorization'] = 'Bearer ' + bearer\n"
         "        t0 = time.monotonic()\n"
         "        try:\n"
-        "            conn = http.client.HTTPConnection(p.hostname, p.port, timeout=timeout)\n"
+        "            if p.scheme == 'https':\n"
+        "                conn = http.client.HTTPSConnection(p.hostname, p.port, timeout=timeout)\n"
+        "            else:\n"
+        "                conn = http.client.HTTPConnection(p.hostname, p.port, timeout=timeout)\n"
         "            conn.request('POST', p.path or '/', body=body, headers=headers)\n"
         "            resp = conn.getresponse()\n"
         "            raw = resp.read()\n"
@@ -72,8 +76,28 @@ def _parallel_call_tools(requests: PythonObject, proto: String) raises -> Python
         "    finally:\n"
         "        ex.shutdown(wait=True)\n"
     )
+
+
+def _parallel_call_tools(requests: PythonObject, proto: String) raises -> PythonObject:
+    """Run MCP ``tools/call`` requests concurrently over Python threads.
+
+    *requests* is a Python list of ``[id, name, arguments_json,
+    endpoint]`` where *endpoint* is
+    ``base_url|session_id|timeout_ms|bearer_token`` (the fourth field is
+    empty when the client has no token).  Returns a Python list of
+    ``[id, ok, text, duration_ms]`` aligned with *requests*
+    (submission order preserved).  A worker never raises: failures are
+    reported as ``ok=False`` with the error text so the caller can
+    apply sequential-path failure semantics.
+
+    Python's ``http.client`` releases the GIL during socket I/O, so the
+    calls overlap instead of queueing — the only form of real
+    concurrency Mojo 1.0 offers (no threads, no ``@python_embed``).
+    """
     var ns = Python.dict()
-    _ = Python.import_module("builtins").exec(PythonObject(code), ns)
+    _ = Python.import_module("builtins").exec(
+        PythonObject(_parallel_call_tools_code()), ns
+    )
     return ns.__getitem__(PythonObject("_go"))(requests, PythonObject(proto))
 
 

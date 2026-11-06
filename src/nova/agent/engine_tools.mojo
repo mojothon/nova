@@ -422,7 +422,7 @@ def _invoke_parallel(
     var ids = List[String]()
     var names = List[String]()
     var args = List[String]()
-    var eps = List[String]()  # "base_url|session_id|timeout_ms"
+    var eps = List[String]()  # "base_url|session_id|timeout_ms|bearer_token"
     var schemas = List[JsonSchema]()  # output schemas, aligned with ids
     for i in range(len(calls)):
         var c = calls[i].copy()
@@ -444,6 +444,8 @@ def _invoke_parallel(
                         + agent.clients[ci].session_id
                         + "|"
                         + String(agent.clients[ci].timeout_ms)
+                        + "|"
+                        + agent.clients[ci].bearer_token
                     )
                     schemas.append(tools[ti].output_schema.copy())
                     found = True
