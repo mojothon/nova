@@ -221,6 +221,112 @@ def test_to_sdl() raises:
     print("[OK] test_to_sdl passed")
 
 
+def _sdl_contains(sdl: String, needle: String) raises -> Bool:
+    return Int(py=Python.int(
+        Python.evaluate("lambda s, n: int(n in s)")(PythonObject(sdl), PythonObject(needle))
+    )) != 0
+
+
+def test_to_sdl_includes_subscription() raises:
+    """A registered subscription shows up in the SDL: root entry, type, field.
+
+    GraphiQL builds its documentation pane from the SDL.  Subscriptions are
+    implemented over the SSE channel, but with no ``subscription: Subscription``
+    line and no ``type Subscription`` block they are invisible in the explorer —
+    the feature looks absent even though it works.  Introspection has the same
+    hole: without the root field it cannot advertise the operation either.
+    """
+    var schema = GraphQLSchema("demo")
+    var fields = Python.list()
+    _ = fields.append(FieldDef.string("name").to_py())
+    schema.object_type("User", fields, "A user")
+    var poller = Python.evaluate(
+        "lambda a, c, cur: {'events': [], 'cursor': None}"
+    )
+    schema.subscription("ticker", "String!", poller)
+
+    var sdl = schema.to_sdl()
+    _assert_true(
+        _sdl_contains(sdl, "subscription: Subscription"), "SDL schema root"
+    )
+    _assert_true(
+        _sdl_contains(sdl, "type Subscription {"), "SDL subscription type"
+    )
+    _assert_true(
+        _sdl_contains(sdl, "ticker: String!"), "SDL subscription field"
+    )
+    print("[OK] test_to_sdl_includes_subscription passed")
+
+
+def test_to_sdl_omits_subscription_when_absent() raises:
+    """No subscriptions registered → no ``type Subscription`` block.
+
+    The SDL must not advertise an empty root: a client that sees
+    ``subscription: Subscription`` will try the operation and get
+    "no such type" back.
+    """
+    var schema = GraphQLSchema("demo")
+    var fields = Python.list()
+    _ = fields.append(FieldDef.string("name").to_py())
+    schema.object_type("User", fields, "A user")
+    var sdl = schema.to_sdl()
+    _assert_true(
+        not _sdl_contains(sdl, "subscription: Subscription"),
+        "no subscription root when unused",
+    )
+    _assert_true(
+        not _sdl_contains(sdl, "type Subscription"), "no subscription type"
+    )
+    print("[OK] test_to_sdl_omits_subscription_when_absent passed")
+
+
+def test_introspection_reports_subscription_type() raises:
+    """Introspection advertises ``subscriptionType`` with the field.
+
+    SDL and introspection are the two ways a client discovers operations;
+    with subscriptions absent from both, a working feature is undiscoverable
+    (and GraphiQL shows no subscription entry at all).
+    """
+    var schema = GraphQLSchema("demo")
+    var fields = Python.list()
+    _ = fields.append(FieldDef.string("name").to_py())
+    schema.object_type("User", fields, "A user")
+    var poller = Python.evaluate(
+        "lambda a, c, cur: {'events': [], 'cursor': None}"
+    )
+    schema.subscription("ticker", "String!", poller)
+
+    var res = schema._introspect_schema()
+    var probe = Python.evaluate(
+        "lambda r: int("
+        "'subscriptionType' in r['data']['__schema']"
+        " and r['data']['__schema']['subscriptionType']['name'] == 'Subscription'"
+        " and 'ticker' in r['data']['__schema']['subscriptionType']['fields'])"
+    )
+    _assert_true(
+        Int(py=Python.int(probe(res))) != 0,
+        "introspection reports subscriptionType with ticker",
+    )
+    print("[OK] test_introspection_reports_subscription_type passed")
+
+
+def test_introspection_omits_subscription_type_when_absent() raises:
+    """No subscriptions → no ``subscriptionType`` key (null, not empty)."""
+    var schema = GraphQLSchema("demo")
+    var fields = Python.list()
+    _ = fields.append(FieldDef.string("name").to_py())
+    schema.object_type("User", fields, "A user")
+    var res = schema._introspect_schema()
+    var probe = Python.evaluate(
+        "lambda r: int('subscriptionType' in r['data']['__schema'])"
+    )
+    _assert_true(
+        Int(py=Python.int(probe(res))) == 0,
+        "no subscriptionType when unused",
+    )
+    print("[OK] test_introspection_omits_subscription_type_when_absent passed")
+
+
 # ── Tests: Empty query ──────────────────────────────────────────────
 
 
@@ -1240,6 +1346,10 @@ def main() raises:
     test_schema_introspection()
     test_schema_typename()
     test_to_sdl()
+    test_to_sdl_includes_subscription()
+    test_to_sdl_omits_subscription_when_absent()
+    test_introspection_reports_subscription_type()
+    test_introspection_omits_subscription_type_when_absent()
     test_empty_query()
     test_unknown_field()
     test_nested_selection()
@@ -1276,4 +1386,4 @@ def main() raises:
     test_execute_document_returns_value()
     print()
     print("-" * 60)
-    print("ALL GRAPHQL TESTS PASSED (43/43)")
+    print("ALL GRAPHQL TESTS PASSED (47/47)")

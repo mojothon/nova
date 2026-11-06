@@ -1714,6 +1714,19 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         _ = mutation_type.__setitem__("fields", value=self._mutation_fields)
         _ = schema.__setitem__("mutationType", value=mutation_type)
 
+        # subscriptionType — present only when subscriptions are registered.
+        # An empty root here would advertise an operation the server cannot
+        # execute; ``null``/absent is the protocol-correct answer.
+        if len(self._subscription_fields) > 0:
+            var subscription_type = Python.dict()
+            _ = subscription_type.__setitem__(
+                "name", value=PythonObject("Subscription")
+            )
+            _ = subscription_type.__setitem__(
+                "fields", value=self._subscription_fields
+            )
+            _ = schema.__setitem__("subscriptionType", value=subscription_type)
+
         return schema
 
     def _introspect_schema(mut self) raises -> PythonObject:
@@ -1729,11 +1742,22 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
     # ── Schema representation ───────────────────────────────────────
 
     def to_sdl(mut self) raises -> String:
-        """Generate a simplified GraphQL SDL representation."""
+        """Generate a simplified GraphQL SDL representation.
+
+        Includes the ``Subscription`` root and type when subscriptions are
+        registered.  Subscriptions run over the SSE channel
+        (:meth:`subscribe`), not through ``execute_operation``, so this is
+        the *only* place a client (GraphiQL's docs pane, an SDL consumer)
+        can learn they exist — omitting them made the feature invisible
+        while it was fully implemented.
+        """
         var sdl = "schema {\n  query: Query\n"
         var has_mutation = len(self._mutation_fields) > 0
         if has_mutation:
             sdl += "  mutation: Mutation\n"
+        var has_subscription = len(self._subscription_fields) > 0
+        if has_subscription:
+            sdl += "  subscription: Subscription\n"
         sdl += "}\n\n"
 
         var keys = _py_keys(self.types)
@@ -1780,6 +1804,17 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             var mkeys = _py_keys(self._mutation_fields)
             for i in range(len(mkeys)):
                 var f = self._mutation_fields[mkeys[i]]
+                var fname = String(f["name"])
+                var ftname = String(f["type"])
+                sdl += "  " + fname + ": " + ftname + "\n"
+            sdl += "}"
+
+        # Subscription type
+        if has_subscription:
+            sdl += "\n\ntype Subscription {\n"
+            var skeys = _py_keys(self._subscription_fields)
+            for i in range(len(skeys)):
+                var f = self._subscription_fields[skeys[i]]
                 var fname = String(f["name"])
                 var ftname = String(f["type"])
                 sdl += "  " + fname + ": " + ftname + "\n"
