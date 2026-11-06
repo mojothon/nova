@@ -21,6 +21,7 @@ Run: pixi run mojo run -I src tests/test_llm_extra_live.mojo
 """
 
 from std.os import getenv
+from std.time import sleep
 
 from nova.llm.types import Message, ChatRequest
 from nova.llm.extra import (
@@ -129,6 +130,13 @@ def run_vendor(
     an entitlement problem on the account, not a bug in the provider.  Any
     other error (including 401, which would mean the key never reached the
     wire) propagates and turns the section red.
+
+    Transient upstream errors (HTTP 502/503 — reseller gateways with a shared
+    account pool exhaust and flap under load) get exactly **one** retry after
+    a 15 s backoff, then fail loudly like anything else. Without this, every
+    full-suite run is a coin flip on a flaky gateway; with it, a genuinely
+    broken endpoint still fails on both attempts. Real provider bugs (4xx,
+    malformed streams) never retry.
     """
     if getenv(prefix + "_API_KEY", "") == "":
         print("  skip: " + name + " (no " + prefix + "_API_KEY in env)")
@@ -150,18 +158,36 @@ def run_vendor(
     print(
         "  " + name + " (" + provider.default_model + "):" + url_note
     )
-    try:
-        test_non_streaming_chat(provider, name)
-        test_streaming_chat(provider, name)
-    except e:
-        if String(e).find("Unpurchased") >= 0:
-            print(
-                "  skip: " + name
-                + " (key accepted, model not purchased on this account:"
-                + " enable one in the vendor console and re-run)"
+    var attempt = 0
+    while True:
+        try:
+            test_non_streaming_chat(provider, name)
+            test_streaming_chat(provider, name)
+            break
+        except e:
+            if String(e).find("Unpurchased") >= 0:
+                print(
+                    "  skip: " + name
+                    + " (key accepted, model not purchased on this account:"
+                    + " enable one in the vendor console and re-run)"
+                )
+                return False
+            var msg = String(e)
+            var transient = (
+                msg.find("HTTP 502") >= 0
+                or msg.find("HTTP 503") >= 0
+                or msg.find("temporarily unavailable") >= 0
+                or msg.find("accounts exhausted") >= 0
             )
-            return False
-        raise
+            if transient and attempt == 0:
+                attempt += 1
+                print(
+                    "  " + name + ": transient upstream error"
+                    + " — retrying once after 15 s"
+                )
+                sleep(15)
+                continue
+            raise
 
     return True
 
