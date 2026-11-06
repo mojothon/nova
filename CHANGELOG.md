@@ -92,6 +92,25 @@
 - **流式响应不再每个 chunk 探测一次回调**（`nova.agent.vendor._stream_reply`）：`import_module("builtins")`
   + `id()` 比较原本写在 chunk 循环体内，一次流式回复几百个 chunk 就是几百次 Python 往返；移到循环外
   只算一次，行为不变（`test_run_stream_tool` 钉住）。
+- **并行 MCP 调用的 endpoint 改结构化传参**（`nova.agent.parallel` / `engine_tools.mojo`）：原本把
+  `base_url|session_id|timeout_ms|bearer_token` 拼成一串、在 worker 里 `split('|')` 还原，而
+  `session_id` 由**服务端**控制 —— 含一个 `|` 就整体错位（症状像传输失败，实为数据完整性 bug），
+  bearer 也被迫塞进同一字符串。改为传 `{"base","sid","timeout_ms","bearer"}` dict；
+  `test_parallel_call_survives_pipe_in_session_id` 用 `sid|with|pipes` 钉住（旧实现报
+  `'dict' object has no attribute 'split'`）。
+- **并行 fan-out 的线程池加上限**（`nova.agent.parallel.PARALLEL_MAX_WORKERS = 32`）：
+  `max_workers=len(reqs)` 按调用方输入决定线程数，一个 200-call batch 就起 200 个线程。实测 64 个
+  并发请求对 loopback 服务的 in-flight 峰值只有 ~8（GIL 与建连开销占主导），两种实现测不出差异，
+  故该契约以**代码级断言**钉住（与 https 分支同风格），并写明为何不做实测。
+- **`tools/list` 加缓存 + 显式失效入口**（`nova.mcp.client`）：`engine_tools.mojo` 每个 batch 对每个
+  client 都调 `list_tools()`，此前每次都是一次活的 `tools/list` RPC —— N client × 每 batch，全部
+  发生在 fan-out 之前的空转。现在会话内缓存，`refresh_tools()` 强制重取，`connect()` / `close()`
+  自动失效；mock 新增 `toolsListRequests` 计数，测试断言「两次 `list_tools` 只发一次 RPC」。
+- **SSE 订阅队列改有界 `deque`，消费侧 `popleft`**（`nova.http.sse` / `agent/http_events.mojo` /
+  `mcp/session.mojo`）：agent 与 MCP session 的订阅队列原是无界 `list`，一个卡住的客户端就能把帧
+  堆到 OOM；且 `list.pop(0)` 每帧 O(n)（MCP 会话流每次写都付）。统一到
+  `new_subscriber_queue()` = `deque(maxlen=SSE_SUBSCRIBER_QUEUE_MAX=1024)`，溢出丢最旧帧（宁可断流
+  也不 OOM），消费侧 `popleft` O(1)。
 
 - **工具链升到 Mojo 1.2 + flare 0.4.1 + json 0.2.1**（2026-11-05）：flare 0.4.1 把依赖抬到
   `mojo >=1.2.0` + `json >=0.2.1`，nova 连锁升级。迁移内容：`Atomic[Int]` 静态调用改
