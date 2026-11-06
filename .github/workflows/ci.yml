@@ -574,7 +574,7 @@ jobs:
   #     PENDING 不计通过。
   probe-osx:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-14
+    runs-on: macos-latest  # 2026-11-06: macos-14 标签已被 GitHub 弃用——job 秒取消、无 runner 分配(实测三次,最小载荷同样),换 macos-latest(仍为 arm64)即刻恢复
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
