@@ -78,6 +78,29 @@ comptime NAMESPACE_MATHML = "mathml"
 """Patch elements in the MathML XML namespace."""
 
 
+def _valid_patch_mode(mode: String) -> Bool:
+    """True if *mode* is one of the eight ``PATCH_MODE_*`` values."""
+    return (
+        mode == PATCH_MODE_OUTER
+        or mode == PATCH_MODE_INNER
+        or mode == PATCH_MODE_REPLACE
+        or mode == PATCH_MODE_PREPEND
+        or mode == PATCH_MODE_APPEND
+        or mode == PATCH_MODE_BEFORE
+        or mode == PATCH_MODE_AFTER
+        or mode == PATCH_MODE_REMOVE
+    )
+
+
+def _valid_namespace(namespace: String) -> Bool:
+    """True if *namespace* is empty, ``svg`` or ``mathml``."""
+    return (
+        namespace.byte_length() == 0
+        or namespace == NAMESPACE_SVG
+        or namespace == NAMESPACE_MATHML
+    )
+
+
 # ── Parameter structs ─────────────────────────────────────────────────────────
 
 
@@ -114,7 +137,31 @@ struct PatchElements(Copyable, Movable):
         namespace: String = "",
         use_view_transition: Bool = False,
         view_transition_selector: String = "",
-    ):
+    ) raises:
+        """Build a patch-elements spec.
+
+        Raises:
+            Error: If *mode* is not one of the ``PATCH_MODE_*`` constants,
+                or *namespace* is neither empty, ``svg`` nor ``mathml``.
+                Both are programmer literals, not user input — a typo used
+                to reach the wire and be silently ignored by the client,
+                which turns a one-character mistake into "why is my patch
+                not applying".  Rejecting here keeps the wire format
+                honest (same posture as the HTTP negotiation helpers,
+                which decline unsupported units instead of echoing them).
+        """
+        if not _valid_patch_mode(mode):
+            raise Error(
+                "unknown datastar patch mode '"
+                + mode
+                + "' (expected outer|inner|replace|prepend|append|before|after|remove)"
+            )
+        if not _valid_namespace(namespace):
+            raise Error(
+                "unknown datastar namespace '"
+                + namespace
+                + "' (expected empty, svg or mathml)"
+            )
         self.elements = elements
         self.selector = selector
         self.mode = mode
@@ -222,9 +269,13 @@ def patch_elements(
     namespace: String = "",
     use_view_transition: Bool = False,
     view_transition_selector: String = "",
-) -> SseEvent:
+) raises -> SseEvent:
     """One-liner ``datastar-patch-elements`` event.  See
     :class:`PatchElements` for the field meanings.
+
+    Raises:
+        Error: If *mode* / *namespace* is not a documented value (see
+            :meth:`PatchElements.__init__`).
     """
     var p = PatchElements(
         elements=elements,

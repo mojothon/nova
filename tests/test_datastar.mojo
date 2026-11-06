@@ -20,9 +20,16 @@ from nova.datastar import (
     patch_signals,
     patch_elements_event,
     patch_signals_event,
+    PATCH_MODE_OUTER,
     PATCH_MODE_INNER,
+    PATCH_MODE_REPLACE,
+    PATCH_MODE_PREPEND,
+    PATCH_MODE_APPEND,
+    PATCH_MODE_BEFORE,
+    PATCH_MODE_AFTER,
     PATCH_MODE_REMOVE,
     NAMESPACE_SVG,
+    NAMESPACE_MATHML,
 )
 
 
@@ -130,6 +137,58 @@ def test_patch_elements_struct_ctor() raises:
     assert_contains(frame, "data: elements <p>ok</p>\n", "elements")
 
 
+def test_patch_elements_rejects_unknown_mode() raises:
+    """An unknown patch mode is rejected at construction, not shipped.
+
+    ``mode`` and ``namespace`` are programmer literals, not user input —
+    a typo ("insert" for "inner") currently goes out on the wire and is
+    silently ignored by the client, which turns a one-character mistake
+    into "why is my patch not applying".  Reject it where it is written.
+    """
+    var raised = False
+    try:
+        _ = PatchElements(elements="<p>x</p>", mode="insert")
+    except:
+        raised = True
+    assert_true(raised, "unknown patch mode rejected")
+
+
+def test_patch_elements_accepts_every_documented_mode() raises:
+    """Every ``PATCH_MODE_*`` constant still constructs and serializes."""
+    var modes: List[String] = [
+        PATCH_MODE_OUTER,
+        PATCH_MODE_INNER,
+        PATCH_MODE_REPLACE,
+        PATCH_MODE_PREPEND,
+        PATCH_MODE_APPEND,
+        PATCH_MODE_BEFORE,
+        PATCH_MODE_AFTER,
+        PATCH_MODE_REMOVE,
+    ]
+    for i in range(len(modes)):
+        var ev = patch_elements("", mode=modes[i])
+        assert_true(ev.data.byte_length() > 0, "mode serializes: " + modes[i])
+
+
+def test_patch_elements_rejects_unknown_namespace() raises:
+    """Only ``""`` / ``svg`` / ``mathml`` are valid XML namespaces."""
+    var raised = False
+    try:
+        _ = PatchElements(elements="<p>x</p>", namespace="html")
+    except:
+        raised = True
+    assert_true(raised, "unknown namespace rejected")
+
+
+def test_patch_elements_accepts_documented_namespaces() raises:
+    var empty_ok = PatchElements(elements="<p>x</p>", namespace="")
+    assert_true(empty_ok.namespace == "", "empty namespace")
+    var svg_ok = PatchElements(elements="<svg/>", namespace=NAMESPACE_SVG)
+    assert_true(svg_ok.namespace == "svg", "svg namespace")
+    var mathml_ok = PatchElements(elements="<math/>", namespace=NAMESPACE_MATHML)
+    assert_true(mathml_ok.namespace == "mathml", "mathml namespace")
+
+
 def test_patch_signals_single_line() raises:
     """Signals JSON is emitted as a single prefixed line."""
     var ev = patch_signals("{\"foo\": 1, \"bar\": null}")
@@ -194,6 +253,10 @@ def main() raises:
     tests.append("test_patch_elements_remove")
     tests.append("test_patch_elements_view_transition")
     tests.append("test_patch_elements_struct_ctor")
+    tests.append("test_patch_elements_rejects_unknown_mode")
+    tests.append("test_patch_elements_accepts_every_documented_mode")
+    tests.append("test_patch_elements_rejects_unknown_namespace")
+    tests.append("test_patch_elements_accepts_documented_namespaces")
     tests.append("test_patch_signals_single_line")
     tests.append("test_patch_signals_only_if_missing")
     tests.append("test_patch_signals_multiline_json")
@@ -217,6 +280,14 @@ def main() raises:
                 test_patch_elements_view_transition()
             if name == "test_patch_elements_struct_ctor":
                 test_patch_elements_struct_ctor()
+            if name == "test_patch_elements_rejects_unknown_mode":
+                test_patch_elements_rejects_unknown_mode()
+            if name == "test_patch_elements_accepts_every_documented_mode":
+                test_patch_elements_accepts_every_documented_mode()
+            if name == "test_patch_elements_rejects_unknown_namespace":
+                test_patch_elements_rejects_unknown_namespace()
+            if name == "test_patch_elements_accepts_documented_namespaces":
+                test_patch_elements_accepts_documented_namespaces()
             if name == "test_patch_signals_single_line":
                 test_patch_signals_single_line()
             if name == "test_patch_signals_only_if_missing":
