@@ -20,7 +20,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [ -z "${PREFIX_API_KEY:-}" ]; then
+if [ "${PUBLISH_DRY_RUN:-0}" != "1" ] && [ -z "${PREFIX_API_KEY:-}" ]; then
     echo "ERROR: PREFIX_API_KEY is not set. Refusing to publish." >&2
     echo "  Obtain a token from https://prefix.dev, then:" >&2
     echo "    export PREFIX_API_KEY=<token>" >&2
@@ -55,19 +55,42 @@ if ! printf '%s' "$LATEST_VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
     exit 1
 fi
 
+# 同一版本可能有多个平台子目录(linux-64 / noarch)⇒ 按平台分组上传;但同一
+# 版本也可能重发过多个 build(_0 / _1 —— prefix.dev 同版本同 build 不可覆盖,
+# 重发只能抬 build 号,0.12.0_1 / 4.1.3_1 / 5.0.1_1 都是这么发的),旧 build 的
+# 产物仍躺在 output/ 里。原先 `*-<ver>-*.conda` 通配会把 _0 一起收进来,而服务端
+# 拒绝覆盖已存在的 build ⇒ set -e 让整次发布死在第一份旧产物上(与 3.1.0 被
+# 1.0.0 挡住的 bug 同源,只是这次发生在同版本内部)。所以每组只取 build 号最大
+# 的那一份:文件名形如 <pkg>-<ver>-<build>.conda,sort -V 对 build 段成立。
 TARGETS=()
+declare -A BEST
 for file in "${ALL[@]}"; do
-    # 同一版本可能有多个平台子目录(linux-64 / noarch)⇒ 全部上传,按平台而非
-    # 按「一个文件」理解「最新产物」。
     case "$(basename "$file")" in
-        *-"${LATEST_VER}"-*.conda) TARGETS+=("$file") ;;
+        *-"${LATEST_VER}"-*.conda) ;;
+        *) continue ;;
     esac
+    dir="$(dirname "$file")"
+    prev="${BEST[$dir]:-}"
+    if [ -z "$prev" ] \
+        || [ "$(printf '%s\n%s\n' "$(basename "$prev")" "$(basename "$file")" \
+              | sort -V | tail -1)" = "$(basename "$file")" ]; then
+        BEST[$dir]="$file"
+    fi
 done
+for dir in "${!BEST[@]}"; do TARGETS+=("${BEST[$dir]}"); done
 
 SKIPPED=$(( ${#ALL[@]} - ${#TARGETS[@]} ))
 if [ "$SKIPPED" -gt 0 ]; then
     echo "Skipping $SKIPPED older artifact(s) under output/ (channel versions are" \
          "immutable); publishing version $LATEST_VER only."
+fi
+
+# 预览要传什么而不动频道:`PUBLISH_DRY_RUN=1`。重发 build 时尤其值得先看一眼
+# —— 选错产物(比如收了旧 build)在这里只是打印,不会变成一次失败的发布。
+if [ "${PUBLISH_DRY_RUN:-0}" = "1" ]; then
+    printf 'DRY RUN — would upload (%d):\n' "${#TARGETS[@]}"
+    printf '  %s\n' "${TARGETS[@]}"
+    exit 0
 fi
 
 for file in "${TARGETS[@]}"; do
