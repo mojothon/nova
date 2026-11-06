@@ -20,9 +20,12 @@ Validates (unit):
 """
 
 from std.collections import List
+from std.python import PythonObject
 
 from nova.http.sse import (
+    SSE_SUBSCRIBER_QUEUE_MAX,
     SseChannel, SseEvent,
+    new_subscriber_queue,
     sync_sse_stream,
     StreamingResponse, simulate_llm_tokens,
 )
@@ -193,6 +196,49 @@ def test_from_producer_direct() raises:
     assert_true("text/event-stream" in ct, "Should be SSE content type: " + ct)
 
 
+def test_subscriber_queue_is_bounded() raises:
+    """A stalled subscriber drops the OLDEST frame; the queue never grows.
+
+    The agent (``agent/http_events.mojo``) and MCP session
+    (``mcp/session.mojo``) sources used unbounded ``list()`` queues, so
+    one wedged client could hold every frame forever — the graphql channel
+    already used a bounded ``queue.Queue``.  Drop-oldest keeps the newest
+    frames, which is the honest trade: a gap in a live feed beats an OOM.
+    """
+    var q = new_subscriber_queue()
+    var total = SSE_SUBSCRIBER_QUEUE_MAX + 10
+    for i in range(total):
+        _ = q.append(PythonObject("frame-" + String(i)))
+    assert_true(
+        Int(py=q.__len__()) == SSE_SUBSCRIBER_QUEUE_MAX,
+        "queue exceeded its bound: " + String(Int(py=q.__len__())),
+    )
+    assert_true(
+        String(q.__getitem__(PythonObject(0))) == "frame-10",
+        "oldest frames were not dropped",
+    )
+    assert_true(
+        String(q.__getitem__(PythonObject(SSE_SUBSCRIBER_QUEUE_MAX - 1)))
+        == "frame-" + String(total - 1),
+        "newest frame was not kept",
+    )
+
+
+def test_subscriber_queue_pops_in_order() raises:
+    """``popleft`` drains FIFO — the call both drain loops now make.
+
+    They used ``list.pop(0)``; on a ``deque`` that raises TypeError, so
+    the drain path is pinned here rather than only through an HTTP
+    integration test that might not touch a non-empty queue.
+    """
+    var q = new_subscriber_queue()
+    for i in range(3):
+        _ = q.append(PythonObject("f" + String(i)))
+    assert_true(String(q.popleft()) == "f0", "first frame out of order")
+    assert_true(String(q.popleft()) == "f1", "second frame out of order")
+    assert_true(Int(py=q.__len__()) == 1, "popleft did not shrink the queue")
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
@@ -215,6 +261,8 @@ def main() raises:
     tests.append("test_sync_sse_stream_direct")
     tests.append("test_sync_sse_stream_custom_ct")
     tests.append("test_from_producer_direct")
+    tests.append("test_subscriber_queue_is_bounded")
+    tests.append("test_subscriber_queue_pops_in_order")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -244,6 +292,10 @@ def main() raises:
                 test_sync_sse_stream_custom_ct()
             if name == "test_from_producer_direct":
                 test_from_producer_direct()
+            if name == "test_subscriber_queue_is_bounded":
+                test_subscriber_queue_is_bounded()
+            if name == "test_subscriber_queue_pops_in_order":
+                test_subscriber_queue_pops_in_order()
             passed += 1
             print("  PASS " + name)
         except e:

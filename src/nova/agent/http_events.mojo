@@ -13,7 +13,11 @@ from nova.http.cancel import Cancel
 from nova.http.response import stream_response
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
-from nova.http.sse import sse_bearer_ok, sse_unauthorized
+from nova.http.sse import (
+    new_subscriber_queue,
+    sse_bearer_ok,
+    sse_unauthorized,
+)
 
 from nova.agent.state_cell import AgentStateCell
 from nova.agent.store import persist_append_event, persist_load_events
@@ -64,7 +68,8 @@ struct AgentEventSource(ChunkSource, Movable):
         var q = self._sub.get(PythonObject("queue"), Python.list())
         var n = Int(py=q.__len__())
         if n > 0:
-            var ev = q.pop(0)
+            # ``deque.popleft`` is O(1); this used ``list.pop(0)`` (O(n)).
+            var ev = q.popleft()
             var text = String(ev)
             var bytes = List[UInt8](capacity=text.byte_length())
             var p = text.unsafe_ptr()
@@ -248,7 +253,10 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
             return sse_unauthorized()
     var sub = Python.dict()
     _ = sub.__setitem__("closed", value=PythonObject(False))
-    _ = sub.__setitem__("queue", value=Python.list())
+    # Bounded, drop-oldest (see ``nova.http.sse.SSE_SUBSCRIBER_QUEUE_MAX``):
+    # this used to be an unbounded list, so one stalled client could grow
+    # it forever.
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
     # Replay already-published events so a fresh subscriber sees history.
     # With persistence the SQLite log is the durable source of truth
     # (it spans restarts); otherwise the in-memory history is replayed.

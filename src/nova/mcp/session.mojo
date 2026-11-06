@@ -21,6 +21,7 @@ from nova.http.response import stream_response
 
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
+from nova.http.sse import new_subscriber_queue
 
 from nova.mcp.types import (
     _mcp_store,
@@ -91,7 +92,8 @@ def mcp_handler_get(req: NovaRequest) raises -> Response:
     if session_status != 0:
         return nova_json('{"error":"invalid session"}', status=session_status)
     var sub = Python.dict()
-    _ = sub.__setitem__("queue", value=Python.list())
+    # Bounded, drop-oldest (see ``nova.http.sse.SSE_SUBSCRIBER_QUEUE_MAX``).
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
     _ = sub.__setitem__("closed", value=PythonObject(False))
     _ = sub.__setitem__("session", value=PythonObject(sid))
 
@@ -146,7 +148,9 @@ struct McpEventSource(ChunkSource, Movable):
         var q = self._sub.get(PythonObject("queue"), Python.list())
         var n = Int(py=q.__len__())
         if n > 0:
-            var ev = q.pop(0)
+            # ``deque.popleft`` is O(1); this used ``list.pop(0)`` (O(n)
+            # per frame, on every write to a busy stream).
+            var ev = q.popleft()
             var text = String(ev)
             var bytes = List[UInt8](capacity=text.byte_length())
             var p = text.unsafe_ptr()

@@ -115,6 +115,33 @@ struct SseHelper:
         return stream_sse_response(ch^)
 
 
+# ── SSE subscriber queues ─────────────────────────────────────────────────────
+
+
+comptime SSE_SUBSCRIBER_QUEUE_MAX = 1024
+"""Frames buffered per SSE subscriber before the oldest is dropped.
+
+A subscriber's queue is drained by the writer loop, so a slow or stalled
+client otherwise grows it without bound — one wedged tab could OOM the
+process.  The graphql channel already used a bounded ``queue.Queue``; the
+agent and MCP session sources did not.  Dropping the oldest frame is the
+honest trade: a gap in a live feed beats a dead server.
+"""
+
+
+def new_subscriber_queue() raises -> PythonObject:
+    """One subscriber's bounded FIFO — drop-oldest on overflow.
+
+    ``deque`` rather than a plain ``list`` for two reasons: ``append`` is
+    O(1) under a hard ``maxlen`` bound, and ``popleft`` is O(1) where the
+    drain loops used ``list.pop(0)`` (O(n) per frame, on every write, in
+    ``mcp/session.mojo``).
+    """
+    return Python.import_module("collections").deque(
+        maxlen=PythonObject(SSE_SUBSCRIBER_QUEUE_MAX)
+    )
+
+
 # ── SSE authentication ────────────────────────────────────────────────────────
 
 
