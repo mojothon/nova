@@ -57,6 +57,7 @@ from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
 from nova.http.sse import (
+    new_subscriber_queue,
     sse_bearer_ok,
     sse_unauthorized,
 )
@@ -298,7 +299,10 @@ def agent_stream_handler(req: NovaRequest) raises -> Response:
     # the JSON path's semantics: the pause is recorded and broadcast,
     # then surfaced as an ``approval.paused`` SSE event instead of a
     # ``202``.
-    var frames = Python.list()
+    # Bounded subscriber queue (shared shape with the events channel):
+    # the drain path is ``deque.popleft``, and a plain list here would
+    # crash it — which is exactly what the full-suite run caught.
+    var frames = new_subscriber_queue()
     # on_delta has to be a **Python callable** (that is what run_stream
     # takes) capturing *frames*.  Compiling that closure per request costs
     # ~19 µs of pure parsing, so: compile a two-argument helper **once per

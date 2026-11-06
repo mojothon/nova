@@ -20,15 +20,19 @@ Validates (unit):
 """
 
 from std.collections import List
+from std.python import Python, PythonObject
 from std.python import PythonObject
 
 from nova.http.sse import (
     SSE_SUBSCRIBER_QUEUE_MAX,
     SseChannel, SseEvent,
     new_subscriber_queue,
+    subscriber_queue_full,
     sync_sse_stream,
     StreamingResponse, simulate_llm_tokens,
 )
+from nova.agent.http import AgentEventSource
+from nova.http.cancel import Cancel
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -239,6 +243,62 @@ def test_subscriber_queue_pops_in_order() raises:
     assert_true(Int(py=q.__len__()) == 1, "popleft did not shrink the queue")
 
 
+def test_subscriber_queue_full_predicate() raises:
+    """The kick predicate fires exactly at the cap, not before.
+
+    Both fan-out writers (agent ``_emit_frame``, MCP ``_broadcast_frame``)
+    branch on this; off-by-one here means either one frame of silent drop
+    or a subscriber that never gets retired.
+    """
+    var sub = Python.dict()
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
+    _ = sub.__setitem__("closed", value=PythonObject(False))
+    assert_true(not subscriber_queue_full(sub), "empty queue reads full")
+    for _ in range(SSE_SUBSCRIBER_QUEUE_MAX - 1):
+        _ = sub.__getitem__(PythonObject("queue")).append(
+            PythonObject("data: x\n\n")
+        )
+    assert_true(
+        not subscriber_queue_full(sub), "one-under-cap reads full"
+    )
+    _ = sub.__getitem__(PythonObject("queue")).append(PythonObject("data: x\n\n"))
+    assert_true(subscriber_queue_full(sub), "at-cap queue not detected")
+
+
+def test_event_source_drains_then_ends_after_kick() raises:
+    """A kicked subscriber drains its queue, then the stream ends.
+
+    The writer retires a stalled subscriber by setting ``closed`` while
+    its queue is full.  The consumer side of that contract: queued frames
+    are still delivered (no gratuitous loss on top of the stall), and the
+    stream ends once the queue runs dry — an EventSource client then
+    reconnects and replays the persisted window.
+    """
+    var sub = Python.dict()
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
+    for i in range(3):
+        _ = sub.__getitem__(PythonObject("queue")).append(
+            PythonObject("event: probe\ndata: {\"i\":" + String(i) + "}\n\n")
+        )
+    # Kicked: closed set while the queue is still full.
+    _ = sub.__setitem__("closed", value=PythonObject(True))
+    var src = AgentEventSource(sub.copy())
+    var cancel = Cancel.never()
+    for i in range(3):
+        var m = src.next(cancel)
+        if not m:
+            raise Error("frame " + String(i) + " lost after kick")
+        var raw = m.value().copy()
+        var text = String(unsafe_from_utf8=Span[UInt8, _](raw))
+        assert_true(
+            text.find("data: {\"i\":" + String(i) + "}") >= 0,
+            "frame order",
+        )
+    var last = src.next(cancel)
+    if last:
+        raise Error("stream did not end after the drained kick")
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
@@ -263,6 +323,8 @@ def main() raises:
     tests.append("test_from_producer_direct")
     tests.append("test_subscriber_queue_is_bounded")
     tests.append("test_subscriber_queue_pops_in_order")
+    tests.append("test_subscriber_queue_full_predicate")
+    tests.append("test_event_source_drains_then_ends_after_kick")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -296,6 +358,10 @@ def main() raises:
                 test_subscriber_queue_is_bounded()
             if name == "test_subscriber_queue_pops_in_order":
                 test_subscriber_queue_pops_in_order()
+            if name == "test_subscriber_queue_full_predicate":
+                test_subscriber_queue_full_predicate()
+            if name == "test_event_source_drains_then_ends_after_kick":
+                test_event_source_drains_then_ends_after_kick()
             passed += 1
             print("  PASS " + name)
         except e:

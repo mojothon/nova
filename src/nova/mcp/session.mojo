@@ -21,7 +21,7 @@ from nova.http.response import stream_response
 
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
-from nova.http.sse import new_subscriber_queue
+from nova.http.sse import new_subscriber_queue, subscriber_queue_full
 
 from nova.mcp.types import (
     _mcp_store,
@@ -228,7 +228,14 @@ def _broadcast_frame(full: String) raises:
     var frame = PythonObject(full)
     var m = Int(py=subs.__len__())
     for i in range(m):
-        var q = subs.__getitem__(PythonObject(i)).get(PythonObject("queue"))
+        var sub = subs.__getitem__(PythonObject(i))
+        if subscriber_queue_full(sub):
+            # Slow consumer: mark closed and stop feeding it; the next
+            # broadcast's prune loop removes it, and the consumer drains
+            # what is queued and then sees EOF.
+            _ = sub.__setitem__("closed", value=PythonObject(True))
+            continue
+        var q = sub.get(PythonObject("queue"))
         _ = q.append(frame)
 
 
@@ -311,7 +318,11 @@ def mcp_request_sampling(
     for i in range(Int(py=subs.__len__())):
         var sub = subs.__getitem__(PythonObject(i))
         if String(sub["session"]) == target and sub.get(PythonObject("closed"), PythonObject(False)) != PythonObject(True):
-            _ = sub["queue"].append(PythonObject(full))
+            if subscriber_queue_full(sub):
+                # Same slow-consumer trade as ``_broadcast_frame``.
+                _ = sub.__setitem__("closed", value=PythonObject(True))
+            else:
+                _ = sub["queue"].append(PythonObject(full))
     return next_id
 
 

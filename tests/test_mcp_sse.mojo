@@ -46,7 +46,8 @@ from nova.mcp.server import (
     _try_handle_response_frame,
 )
 from nova.mcp.types import McpServerCapabilities, _mcp_store
-from nova.mcp.session import _mcp_sessions
+from nova.mcp.session import _mcp_sessions, _broadcast_frame
+from nova.http.sse import SSE_SUBSCRIBER_QUEUE_MAX, new_subscriber_queue
 from nova.mcp.oauth import mcp_set_oauth_required, _oauth_store
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -580,6 +581,41 @@ def test_oauth_mode_change_revokes_streams() raises:
     mcp_set_oauth_required(False)
 
 
+def test_mcp_slow_subscriber_is_kicked() raises:
+    """``_broadcast_frame`` retires a subscriber whose queue is at the cap.
+
+    Same contract as the agent fan-out: a stalled MCP session stream is
+    closed (drain-then-EOF on the consumer side) instead of being fed
+    with silent gaps forever.  The prune loop removes it on this very
+    call, so one broadcast both kicks and cleans up.
+    """
+    var subs = _mcp_subscribers()
+    Python.evaluate("lambda l: l.clear()")(subs)
+    var sub = Python.dict()
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
+    _ = sub.__setitem__("closed", value=PythonObject(False))
+    _ = subs.append(sub)
+    for _ in range(SSE_SUBSCRIBER_QUEUE_MAX):
+        _ = sub.__getitem__(PythonObject("queue")).append(
+            PythonObject("data: x\n\n")
+        )
+    _broadcast_frame("data: the-kick\n\n")
+    var closed = Int(py=Python.int(sub.__getitem__(PythonObject("closed"))))
+    assert_true(closed != 0, "full subscriber was not kicked")
+    # Prune is lazy (documented): the kick marks closed; the NEXT
+    # broadcast reaps it — and must not feed it the new frame.
+    _broadcast_frame("data: after-kick\n\n")
+    assert_true(
+        Int(py=subs.__len__()) == 0,
+        "kicked subscriber was not pruned from the pool",
+    )
+    var q_len = Int(py=sub["queue"].__len__())
+    assert_true(
+        q_len == SSE_SUBSCRIBER_QUEUE_MAX,
+        "kicked subscriber received the post-kick frame",
+    )
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -604,6 +640,7 @@ def main() raises:
     tests.append("test_sampling_poll_via_response_frame")
     tests.append("test_sampling_ignores_requests_and_bad_frames")
     tests.append("test_sampling_caps_serialize")
+    tests.append("test_mcp_slow_subscriber_is_kicked")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -647,6 +684,8 @@ def main() raises:
                 test_sampling_ignores_requests_and_bad_frames()
             elif name == "test_sampling_caps_serialize":
                 test_sampling_caps_serialize()
+            elif name == "test_mcp_slow_subscriber_is_kicked":
+                test_mcp_slow_subscriber_is_kicked()
             passed += 1
             print("  PASS " + name)
         except e:

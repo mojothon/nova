@@ -35,6 +35,9 @@ from nova.agent.http import (
     _sse_close,
     _sse_register,
 )
+from nova.http.sse import SSE_SUBSCRIBER_QUEUE_MAX
+from nova.agent.state_cell import agent_state_reset
+from nova.http.sse import new_subscriber_queue
 from nova.mcp.client import McpClient
 from nova.testing.client import TestClient, body_text
 
@@ -367,7 +370,7 @@ def test_agent_hitl_sse_events() raises:
 def test_agent_event_source() raises:
     """AgentEventSource drains queued frames, heartbeats, and closes."""
     var sub = Python.dict()
-    Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
     Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
     var src = AgentEventSource(sub.copy())
     var cancel = Cancel.never()
@@ -442,7 +445,7 @@ def test_sse_subscriber_leak_cleanup() raises:
     # 1. A dropped AgentEventSource retires its subscriber by identity.
     var sub = Python.dict()
     Python.evaluate("lambda s: s.__setitem__('closed', False)")(sub)
-    Python.evaluate("lambda s: s.__setitem__('queue', list())")(sub)
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
     _sse_register(cell, sub)
     if len(_subscribers()) != 1:
         raise Error("one subscriber registered")
@@ -453,7 +456,7 @@ def test_sse_subscriber_leak_cleanup() raises:
     # 2. _sse_close is identity-based and idempotent (twin dicts untouched).
     var twin = Python.dict()
     Python.evaluate("lambda s: s.__setitem__('closed', False)")(twin)
-    Python.evaluate("lambda s: s.__setitem__('queue', list())")(twin)
+    _ = twin.__setitem__("queue", value=new_subscriber_queue())
     Python.evaluate("lambda s: s.__setitem__('n', 1)")(twin)
     _sse_register(cell, twin)
     var sub2 = Python.evaluate("lambda t: dict(t, n=2)")(twin)  # equal-but-distinct
@@ -480,6 +483,56 @@ def test_sse_subscriber_leak_cleanup() raises:
     cell[].sse_clear()
 
 
+def test_slow_subscriber_is_kicked() raises:
+    """A stalled subscriber is retired at the cap, not fed forever.
+
+    With a bounded drop-oldest queue alone, a wedged client kept its
+    connection and silently lost frames forever.  The writer now retires
+    a subscriber whose queue is at the cap — the same trade graphql's
+    subscription path makes via ``put(timeout)``: the source drains what
+    is queued and ends the stream, and an EventSource client reconnects
+    and replays the persisted window.
+    """
+    agent_state_reset()
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    _configure(llm_tool)
+
+    var r1 = client.get("/agent/events")
+    assert_true(r1.status == 200, "subscribe → 200, got " + String(r1.status))
+    var r2 = client.get("/agent/events")
+    assert_true(r2.status == 200, "second subscribe → 200")
+    var subs = _subscribers()
+    assert_true(len(subs) == 2, "two subscribers, got " + String(len(subs)))
+
+    # One frame past the cap: both subscribers stall and get retired.
+    for i in range(SSE_SUBSCRIBER_QUEUE_MAX + 1):
+        _emit_frame("event: probe\ndata: {\"i\":" + String(i) + "}\n\n")
+
+    var cell = agent_cell()
+    assert_true(
+        len(cell[].subscribers) == 0,
+        "stalled subscribers not retired: " + String(len(cell[].subscribers)),
+    )
+    var all_closed = Python.evaluate("lambda l: all(s['closed'] for s in l)")(subs)
+    assert_true(
+        Int(py=Python.int(all_closed)) == 1,
+        "retired subscribers were not marked closed",
+    )
+
+    # The fan-out survives: a fresh subscriber is fed normally.
+    var r3 = client.get("/agent/events")
+    assert_true(r3.status == 200, "re-subscribe after kick → 200")
+    _emit_frame("event: probe\ndata: {\"after\":true}\n\n")
+    assert_true(
+        len(agent_cell()[].subscribers) == 1,
+        "fresh subscriber not fed after the kick",
+    )
+
+
 def main() raises:
     try:
         test_agent_hitl()
@@ -492,6 +545,8 @@ def main() raises:
         print("test_agent_hitl: PASS (AgentEventSource)")
         test_sse_subscriber_leak_cleanup()
         print("test_agent_hitl: PASS (SSE leak cleanup)")
+        test_slow_subscriber_is_kicked()
+        print("test_agent_hitl: PASS (slow subscriber kicked)")
     except e:
         _stop_servers()
         print("test_agent_hitl: FAIL — " + String(e))

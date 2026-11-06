@@ -14,9 +14,11 @@ from nova.http.response import stream_response
 from nova.core.request import NovaRequest
 from nova.http.responses import json as nova_json, Response
 from nova.http.sse import (
+    SSE_SUBSCRIBER_QUEUE_MAX,
     new_subscriber_queue,
     sse_bearer_ok,
     sse_unauthorized,
+    subscriber_queue_full,
 )
 
 from nova.agent.state_cell import AgentStateCell
@@ -186,10 +188,17 @@ def _emit_frame(frame: String) raises:
             py=Python.int(q.get(PythonObject("closed")))
         )
         if closed == 0:
-            _ = q.__getitem__(PythonObject("queue")).append(
-                PythonObject(frame)
-            )
-            kept.append(q)
+            if subscriber_queue_full(q):
+                # Slow consumer: retire it instead of feeding it silent
+                # gaps forever.  The source drains what is queued and
+                # ends the stream; an EventSource client reconnects and
+                # replays the persisted window.
+                _ = q.__setitem__("closed", value=PythonObject(True))
+            else:
+                _ = q.__getitem__(PythonObject("queue")).append(
+                    PythonObject(frame)
+                )
+                kept.append(q)
     cell[].subscribers = kept^
     _ = lk.release()
     # Durability: persist to SQLite so a restart can replay history
@@ -262,8 +271,11 @@ def agent_events_handler(req: NovaRequest) raises -> Response:
     # (it spans restarts); otherwise the in-memory history is replayed.
     var conn = _persist_conn()
     if not _is_none(conn):
+        # Window = the subscriber queue's capacity: the replay can never
+        # use more than that, and without a LIMIT a long-lived agent's
+        # whole event table was loaded just to be truncated.
         _ = sub.__getitem__(PythonObject("queue")).extend(
-            persist_load_events(conn)
+            persist_load_events(conn, SSE_SUBSCRIBER_QUEUE_MAX)
         )
     else:
         var hist = cell[].sse_history_slice()

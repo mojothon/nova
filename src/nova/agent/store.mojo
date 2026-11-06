@@ -396,16 +396,37 @@ def persist_append_event(conn: PythonObject, frame: String) raises:
     _ = cursor
 
 
-def persist_load_events(conn: PythonObject) raises -> PythonObject:
-    """Return all persisted event frames in publish order (list of str)."""
-    var sql = "SELECT event FROM agent_events ORDER BY seq"
-    var cursor = conn.execute(sql, Python.list())
-    var rows = cursor.fetchall()
+def persist_load_events(
+    conn: PythonObject, limit: Int = 0
+) raises -> PythonObject:
+    """Return persisted event frames in publish order (list of str).
+
+    With *limit* > 0, only the **newest** *limit* frames are loaded —
+    the window a subscriber replay can actually use, since the
+    subscriber queue drops anything older than its ``maxlen`` anyway.
+    Callers pass their queue capacity (``SSE_SUBSCRIBER_QUEUE_MAX``);
+    ``limit <= 0`` keeps the old whole-table behaviour for callers that
+    genuinely want every frame.
+    """
+    var rows: PythonObject
+    if limit > 0:
+        var sql = "SELECT event FROM agent_events ORDER BY seq DESC LIMIT ?"
+        var params = Python.list()
+        params.append(PythonObject(limit))
+        rows = conn.execute(sql, _params(params)).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT event FROM agent_events ORDER BY seq", Python.list()
+        ).fetchall()
     var out = Python.list()
     var n = Int(py=Python.int(rows.__len__()))
     for i in range(n):
+        var idx = i
+        if limit > 0:
+            # DESC read: walk it backwards so publish order is preserved.
+            idx = n - 1 - i
         _ = out.append(
-            rows.__getitem__(Python.int(i)).__getitem__(Python.int(0))
+            rows.__getitem__(Python.int(idx)).__getitem__(Python.int(0))
         )
     return out
 

@@ -142,6 +142,20 @@ def new_subscriber_queue() raises -> PythonObject:
     )
 
 
+def subscriber_queue_full(sub: PythonObject) raises -> Bool:
+    """Whether this subscriber's queue has reached its bounded capacity.
+
+    The fan-out writers branch on this to kick a stalled consumer
+    instead of silently dropping its frames forever: at the cap the
+    writer sets ``closed`` and retires the subscriber, the source drains
+    what is queued and ends the stream, and an EventSource client
+    reconnects and replays the persisted window — the same trade
+    graphql's subscription path makes via ``put(timeout)``.
+    """
+    var q = sub.get(PythonObject("queue"), Python.list())
+    return Int(py=q.__len__()) >= SSE_SUBSCRIBER_QUEUE_MAX
+
+
 # ── SSE authentication ────────────────────────────────────────────────────────
 
 

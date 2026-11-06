@@ -19,6 +19,11 @@ from json.prelude import loads
 
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
+from nova.agent.store import (
+    AgentPersistence,
+    persist_append_event,
+    persist_load_events,
+)
 from nova.agent.agent import _str_to_bytes
 from nova.agent.http_state import agent_cell
 from nova.agent.state_cell import agent_state_reset
@@ -300,8 +305,43 @@ def test_agent_persist_sse_replay() raises:
     assert_true(h0.find('"approval_id":"' + aid1) >= 0, "names the id: " + h0)
 
 
+def test_persist_load_events_window() raises:
+    """``persist_load_events`` takes the NEWEST *limit* frames, in order.
+
+    The subscriber replay used to ``SELECT`` the whole ``agent_events``
+    table — on a long-lived agent that is every frame ever published,
+    loaded into memory only for the front to be truncated by the
+    subscriber queue's ``maxlen``.  The window is sized by the caller to
+    the queue capacity: loading more than the queue can hold was pure
+    waste, and it was the only thing between a restart and a full-table
+    scan.
+    """
+    var store = AgentPersistence("/tmp/nova_persist_window.db")
+    var conn = store.conn
+    _ = conn.execute("DELETE FROM agent_events")
+    for i in range(15):
+        persist_append_event(conn, "frame-" + String(i))
+    var everything = persist_load_events(conn)
+    assert_true(
+        Int(py=everything.__len__()) == 15,
+        "no window must return the whole table",
+    )
+    var window = persist_load_events(conn, 10)
+    assert_true(Int(py=window.__len__()) == 10, "window did not cap the load")
+    assert_true(
+        String(window.__getitem__(0)) == "frame-5",
+        "window did not drop the oldest frames",
+    )
+    assert_true(
+        String(window.__getitem__(9)) == "frame-14",
+        "window did not preserve publish order",
+    )
+
+
 def main() raises:
     try:
+        test_persist_load_events_window()
+        print("test_agent_persist: PASS (load window)")
         test_agent_persist_approval_recovery()
         print("test_agent_persist: PASS (approval restart recovery)")
         test_agent_persist_task_records()
