@@ -199,6 +199,68 @@ def test_list_tools() raises:
     assert_true(tools[0].output_schema.is_empty(), "greet has no output schema")
 
 
+def _tools_list_rpcs(mut client: McpClient) raises -> Int:
+    """How many ``tools/list`` RPCs the mock has served so far."""
+    var stats = client.request("test/stats", "{}")
+    return Int(stats["toolsListRequests"].int_value())
+
+
+def test_list_tools_is_cached() raises:
+    """Repeated discovery in one session issues exactly ONE tools/list RPC.
+
+    ``engine_tools.mojo`` calls ``list_tools()`` once per client per
+    fan-out batch; uncached that is a live discovery round-trip before
+    every batch — N clients x every batch — for a list that changes
+    roughly never.  The mock counts the RPC, so this is not a proxy for
+    the behaviour.
+    """
+    var client = _new_client()
+    client.connect()
+    var before = _tools_list_rpcs(client)
+    var first = client.list_tools()
+    var second = client.list_tools()
+    var after = _tools_list_rpcs(client)
+    assert_true(
+        after - before == 1,
+        "tools/list issued " + String(after - before) + " times, expected 1",
+    )
+    assert_true(len(first) == len(second), "cache changed the tool count")
+    assert_true(len(first) == 2, "cache lost tools")
+    client.close()
+
+
+def test_refresh_tools_bypasses_cache() raises:
+    """``refresh_tools`` is the explicit invalidation entry point.
+
+    Without one, a server that adds a tool mid-session stays invisible
+    until reconnect — the cache would be a correctness bug, not an
+    optimisation.
+    """
+    var client = _new_client()
+    client.connect()
+    _ = client.list_tools()
+    var before = _tools_list_rpcs(client)
+    _ = client.refresh_tools()
+    var after = _tools_list_rpcs(client)
+    assert_true(after - before == 1, "refresh_tools did not re-issue tools/list")
+    client.close()
+
+
+def test_connect_drops_the_tools_cache() raises:
+    """A new session must not serve the previous session's tool list."""
+    var client = _new_client()
+    client.connect()
+    _ = client.list_tools()
+    client.close()
+    client.connect()
+    var before = _tools_list_rpcs(client)
+    var tools = client.list_tools()
+    var after = _tools_list_rpcs(client)
+    assert_true(len(tools) == 2, "tools lost after reconnect")
+    assert_true(after - before == 1, "reconnect served a stale cached tool list")
+    client.close()
+
+
 def test_call_tool_greet() raises:
     """Tools/call with text content joins to one string."""
     var client = _new_client()
@@ -408,6 +470,9 @@ def main() raises:
     var tests = List[String]()
     tests.append("test_connect_handshake")
     tests.append("test_list_tools")
+    tests.append("test_list_tools_is_cached")
+    tests.append("test_refresh_tools_bypasses_cache")
+    tests.append("test_connect_drops_the_tools_cache")
     tests.append("test_call_tool_greet")
     tests.append("test_call_tool_add")
     tests.append("test_call_tool_with_pool")
@@ -432,6 +497,12 @@ def main() raises:
                 test_connect_handshake()
             elif name == "test_list_tools":
                 test_list_tools()
+            elif name == "test_list_tools_is_cached":
+                test_list_tools_is_cached()
+            elif name == "test_refresh_tools_bypasses_cache":
+                test_refresh_tools_bypasses_cache()
+            elif name == "test_connect_drops_the_tools_cache":
+                test_connect_drops_the_tools_cache()
             elif name == "test_call_tool_greet":
                 test_call_tool_greet()
             elif name == "test_call_tool_add":

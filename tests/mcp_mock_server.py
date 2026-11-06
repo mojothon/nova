@@ -58,6 +58,9 @@ _MAX_PER_CONN = 0
 # can assert a call was *retried* rather than given up on.
 _TOTAL_REQ = 0
 _FLAKY = 0
+# ``tools/list`` count: lets a test prove McpClient caches discovery
+# instead of re-issuing an RPC per fan-out batch.
+_TOOLS_LIST_REQ = 0
 _LOCK = threading.Lock()
 
 
@@ -205,12 +208,15 @@ class _Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method, params):
         global _TOTAL_REQ
         global _MAX_PER_CONN
+        global _TOOLS_LIST_REQ
         if method == "initialize":
             return {"protocolVersion": _PROTO,
                     "serverInfo": {"name": "MockServer", "version": "2.0"},
                     "capabilities": {"tools": {}, "resources": {},
                                      "prompts": {}}}
         if method == "tools/list":
+            with _LOCK:
+                _TOOLS_LIST_REQ += 1
             return {"tools": [
                 {"name": "greet", "description": "Greet a user",
                  "inputSchema": {"type": "object",
@@ -268,11 +274,13 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "test/stats":
             return {"maxConcurrent": _MAX_CONCURRENT,
                     "maxPerConn": _MAX_PER_CONN,
-                    "totalRequests": _TOTAL_REQ}
+                    "totalRequests": _TOTAL_REQ,
+                    "toolsListRequests": _TOOLS_LIST_REQ}
         if method == "test/reset_stats":
             _MAX_PER_CONN = 0
             with _LOCK:
                 _TOTAL_REQ = 0
+                _TOOLS_LIST_REQ = 0
             return {}
         return _ERR
 

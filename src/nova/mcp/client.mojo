@@ -114,6 +114,8 @@ struct McpClient(Movable, Copyable):
     var bearer_token: String
     var _pooled: ArcPointer[HttpClient]
     var _pool_ready: Bool
+    var _tools_cache: List[McpTool]
+    var _tools_cached: Bool
 
     def __init__(
         out self,
@@ -164,6 +166,8 @@ struct McpClient(Movable, Copyable):
             HttpClient(timeout_ms=self.timeout_ms)
         )
         self._pool_ready = False
+        self._tools_cache = List[McpTool]()
+        self._tools_cached = False
 
     def __init__(out self, *, copy: Self):
         """Copy constructor: each copy gets its own HTTP transport.
@@ -193,6 +197,10 @@ struct McpClient(Movable, Copyable):
             HttpClient(timeout_ms=self.timeout_ms)
         )
         self._pool_ready = False
+        # Discovery cache is not shared: a copy is a fresh client with its
+        # own transport, so it re-discovers on its first list_tools.
+        self._tools_cache = List[McpTool]()
+        self._tools_cached = False
 
     def _upgrade_to_pooled(mut self) raises:
         """Rebuild the stored transport as a keep-alive pool.
@@ -256,6 +264,9 @@ struct McpClient(Movable, Copyable):
         self.has_prompts = _object_has(caps, "prompts")
 
         self.connected = True
+        # A fresh session may advertise a different tool set.
+        self._tools_cache = List[McpTool]()
+        self._tools_cached = False
         self._notify(MCP_INITIALIZED, "{}")
 
     def close(mut self):
@@ -275,6 +286,8 @@ struct McpClient(Movable, Copyable):
         self.has_tools = False
         self.has_resources = False
         self.has_prompts = False
+        self._tools_cache = List[McpTool]()
+        self._tools_cached = False
 
     # ── tool discovery / invocation ────────────────────────────────────────
 
@@ -286,10 +299,18 @@ struct McpClient(Movable, Copyable):
         schema); the raw ``outputSchema`` (if any) is preserved verbatim
         in ``output_schema`` so callers can validate tool results.
 
+        Cached for the life of the session: the agent calls this once per
+        client per fan-out batch (``engine_tools.mojo``), so without a
+        cache every batch opened a live discovery RPC per client before
+        doing any work.  Invalidate with :meth:`refresh_tools` after a
+        server-side tool change, or implicitly via ``connect`` / ``close``.
+
         Raises:
             Error: If not connected or the server has no tools capability.
         """
         self._require_connected()
+        if self._tools_cached:
+            return self._tools_cache.copy()
         var result = self._rpc(MCP_TOOLS_LIST, "{}")
         var tools_val = result["tools"]
         var items = tools_val.array_items()
@@ -320,7 +341,20 @@ struct McpClient(Movable, Copyable):
                 input_schema=input_schema,
                 output_schema=output_schema,
             ))
+        self._tools_cache = tools.copy()
+        self._tools_cached = True
         return tools^
+
+    def refresh_tools(mut self) raises -> List[McpTool]:
+        """Re-query ``tools/list``, bypassing the cache.
+
+        The cache lives as long as the session because the common cost is
+        "one discovery RPC per client per batch" and the rare event is a
+        server changing its tool set mid-session.  Call this after such a
+        change; ``connect`` / ``close`` also drop the cache.
+        """
+        self._tools_cached = False
+        return self.list_tools()
 
     def call_tool(
         mut self,
