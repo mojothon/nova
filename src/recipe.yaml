@@ -56,7 +56,14 @@ build:
   # number 1(hb0f4dca_1):同一版本同日重发 —— 首发那版把 flare 约束写漏了
   # (pixi.toml 改了、recipe 的这段没改),干净环境因此装到 flare 0.3.0。
   # prefix.dev 同版本同 number 不可覆盖,故抬 number 而不是覆盖。
-  number: 0
+  # number 1:5.0.1 重发(2026-11-06,S3/osx-arm64 发布前置)—— 首发 _0 的
+  #   repodata 记的是旧 pin(mojo <1.1 / json <0.2 / flare <0.4),与本版
+  #   的 1.2 基线三连升冲突 ⇒ `pixi add nova` 解算必炸;而 _0 的 .conda
+  #   文件事后被原地替换成 1.2 构建,文件与元数据自相矛盾(README 已记录
+  #   为已知问题)。抬 number 让解算器选到 repodata 正确的那份,与 0.12.0_1
+  #   / 4.1.3_1 同一条路径。本次 pin:mojo>=1.2.0 / json>=0.2.1 /
+  #   flare>=0.4.2,与 pixi.toml、CHANGELOG Unreleased 的三连升条目一致。
+  number: 1
   script:
     - mkdir -p ${PREFIX}/lib/mojo
     # nova.mojoc 的 file-scope `from flare import` / `from json import` 是

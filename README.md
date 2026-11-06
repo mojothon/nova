@@ -13,7 +13,7 @@
 
 ## 📖 简介 (Introduction)
 
-**Nova** 是一个基于 [Mojo 🔥](https://www.modular.com/mojo) 语言构建的下一代高性能 Web 框架，已完整运行于 **Mojo 1.0.0 final**（编译 0 error、全库 0 弃用警告）。它旨在打破传统 Web 开发中"开发效率"与"运行性能"的二元对立。
+**Nova** 是一个基于 [Mojo 🔥](https://www.modular.com/mojo) 语言构建的下一代高性能 Web 框架，已完整运行于 **Mojo 1.2.0**（编译 0 error、全库 0 弃用警告；发行包同样以 1.2.0 预编译，见下文 Install 段）。它旨在打破传统 Web 开发中"开发效率"与"运行性能"的二元对立。
 
 借助 Mojo 的系统级性能（零成本抽象、内存安全）与极佳的 Python 互操作性，Nova 提供了类似 **FastAPI** 的优雅开发者体验，同时在单核性能上实现了对传统 Python 框架的降维打击。除 Web 框架本体外，Nova 还内置了 ORM、GraphQL、WebSocket、可观测性、安全套件与一整套 **AI Agent 栈**（MCP / A2A / LLM Provider / Agent 编排）。
 
@@ -160,7 +160,7 @@ Latency      3.83ms   (97.30% < 84.71ms)
 
 ### 1. 环境与安装
 
-需要 [Mojo 1.0.0 final](https://www.modular.com/mojo) 与 [pixi](https://pixi.sh)：
+需要 [Mojo 1.2.0](https://www.modular.com/mojo)（1.2.x 系列）与 [pixi](https://pixi.sh)：
 
 ```bash
 # 先把 mojo-force 频道加进项目（`pixi add -c` 在新版 pixi 已被移除）
@@ -170,9 +170,10 @@ pixi workspace channel add https://prefix.dev/mojo-force
 # Mojo 1.2.0 编的（与 json 0.2.1 / flare 0.4.2 的 mojo>=1.2 成套），编译器
 # 比 mojoc 旧会直接拒绝加载：'precompiled file ... is incompatible with the
 # current version'。这条约束不写，装完就是编译不过。
-# ⚠️ 已知问题（2026-11-06）：mojo-force 频道上的 nova-5.0.1-hb0f4dca_0
-# 存在文件与 repodata 不一致（文件已被原地替换为 1.2 构建，repodata 还是旧
-# pin）⇒ `pixi add` 解算暂会失败，待 5.0.1 build _1 正式重发后恢复。
+# ✅ 2026-11-06 已重发 5.0.1 build _1：此前的 _0 文件被原地替换成 1.2 构建、
+# repodata 却还是旧 pin（mojo <1.1 / json <0.2 / flare <0.4），解算必炸；
+# _1 的 repodata 与文件一致（mojo >=1.2.0 / json >=0.2.1 / flare >=0.4.2），
+# 解算器默认就取它。透明环境实测 `pixi install` + 包内编译冒烟通过。
 pixi add nova "mojo>=1.2.0,<2"
 
 # 验证安装：mojo 没有 -e / -c 之类的即时执行入口（`mojo run` 只接受文件，

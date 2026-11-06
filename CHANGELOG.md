@@ -29,13 +29,25 @@
   双验证），1.1.0 的 "older than compiler" 坑被 1.2 下界自然排除。
   **迁移**：环境里的 mojo 升到 1.2+（`pixi add "mojo>=1.2.0,<2"` 或等价）；`json`/`flare` 由解算器自动升。
   自建脚本里手写 `mojo>=1.0.0,<1.1` 的（README Install 段同款写法）一并改上界。
-  ⚠️ 频道侧注意：mojo-force 上的 `nova-5.0.1-hb0f4dca_0.conda` 文件已被
-  原地替换为 mojo 1.2 构建，但 repodata 仍是旧 pin——文件与元数据自相矛盾，
-  解算必然给出不兼容组合（2026-11-06 Downstream 门三轮实录 + 本地三连实验
-  定案）。修复 = 重发时 build 号 bump 到 1（`nova-5.0.1-hb0f4dca_1`）。
+  ✅ 频道侧已修复：`nova-5.0.1-hb0f4dca_0.conda` 的文件曾被原地替换为 mojo 1.2
+  构建、repodata 却仍是旧 pin（mojo <1.1 / json <0.2 / flare <0.4），文件与元数据
+  自相矛盾，解算必然给出不兼容组合（2026-11-06 Downstream 门三轮实录 + 本地三连
+  实验定案）。**2026-11-06 已重发 `nova-5.0.1-hb0f4dca_1`**（prefix.dev 同版本同
+  build 不可覆盖，只能抬 build 号），其 repodata 与本版 pin 一致，解算器默认取它；
+  透明环境实测 `pixi install` + 包内编译冒烟（含 Python interop / json 外部依赖
+  两条 JIT 符号面）通过。
 
 ### Fixed
 
+- **CLI 横幅与 `--help` 自报上一个版本号**（`src/nova/version.mojo`）：`__version__` 副本停在 `5.0.0`，
+  而 `VERSION` 已是 `5.0.1` —— 4.1.3 把横幅从手打字符串改为读 `nova.version` 时，读的正是这份会漂移的
+  副本；`test_cli_unit` 的断言是 `version_string() == "v" + __version__`（两边同源，结构上抓不到漂移）。
+  修版本号本身，并把 `nova/version.mojo` 纳入 `scripts/check_version_sync.sh` 的跨文件比对（此前只比对
+  VERSION / pixi.toml / recipe.yaml / README 徽章 / Dockerfile 五处，唯独漏了用户真正看到的那一处）。
+- **`scripts/publish.sh` 同版本多 build 时上传必失败**：脚本按**版本号**筛产物，重发 build（`_0`/`_1`）
+  时旧的 `_0` 也被收进上传清单，服务端拒绝覆盖已存在的 build ⇒ `set -e` 让整次发布死在第一份旧产物上
+  （与 3.1.0 被 1.0.0 挡住同源，只是这次在同版本内部）。改为按平台分组、每组只取 build 号最大的一份；
+  新增 `PUBLISH_DRY_RUN=1` 预览将上传哪些文件（不写频道、不需要 key）。
 - **并行 MCP 路径丢失 Bearer 认证、且只能打 HTTP**（`parallel_tools=True`，`src/nova/agent/parallel.mojo`）：
   并发 worker 的请求头里没有 `Authorization`，带 `bearer_token` 的 MCP 端点走并行路径全部 401（串行路径
   `mcp/client.mojo` 一直是对的）；同时 worker 只造 `HTTPConnection`，`https://` 端点在并行模式下根本连不上。

@@ -70,6 +70,32 @@ Nova 的发布渠道形态：
 
 发布后发现严重缺陷时**不撤回已发布版本**（0.x 阶段用户按需升级；1.0 稳定期同理），而是立即发 PATCH 修复。若破坏性变更误入 MINOR，在下一版本 release notes 中明确标注并给迁移说明。
 
+## 5.0.1 build _1 重发记录（2026-11-06）
+
+**_0 的 repodata 与文件自相矛盾，重发 _1 让两者对齐。** 5.0.1 首发（2026-10-12）后，
+`nova-5.0.1-hb0f4dca_0.conda` 的文件被原地替换为 mojo 1.2 构建，而频道 repodata 仍记着
+首发时的旧 pin（`mojo <1.1` / `json <0.2` / `flare <0.4`）⇒ `pixi add nova` 解算出不兼容组合、
+必然失败（README 曾以「已知问题」形式记录）。prefix.dev 同版本同 build 不可覆盖，故抬 build 号。
+
+- **pin**：`mojo >=1.2.0,<2` / `json >=0.2.1,<0.3` / `flare >=0.4.2,<0.5`（与 pixi.toml、
+  CHANGELOG Unreleased 的三连升条目一致；`max` 不变）。
+- **产物**：`nova-5.0.1-hb0f4dca_1.conda`（7.97 MiB，`number: 1`），`info/index.json` 的
+  depends 已解包核对与配方一致。
+- **流程**：
+  - 门禁：`pixi run fmt` + `pixi run gates`（fast 5/5，含新纳入的 `version.mojo` 版本同步检查）。
+  - 打包：本地 `pixi run build` 真跑（source/script 未改，但 `number` 改了，仍按清单验证产物）。
+  - 上传前 smoke：解包 `pkg-nova-…_1.tar.zst`，用包内 `nova.mojoc` 编译运行 ——
+    `__version__ = 5.0.1`、CLI 横幅 `v5.0.1`、`Nova()` 构造成功。
+  - 上传：`PUBLISH_DRY_RUN=1 bash scripts/publish.sh` 先确认只选 `_1`（跳过 12 份旧产物），
+    再 `pixi run publish`。
+  - 干净环境验证（清单第 6 步）：透明 pixi 项目（仅 4 个频道 + `nova` / `mojo` / `python`）
+    `pixi install` **成功**，装到 `nova 5.0.1 hb0f4dca_1` + `flare 0.4.2` + `json 0.2.1` +
+    `mojo 1.2.0`；包内 `mojo run` 冒烟覆盖三条面：版本串、`Nova()` 构造、
+    **Python interop + json 外部依赖**（libpython 符号在 JIT 物化时解析 —— 4.1.0 正是死在这里）。
+- **同批修掉的两个工具缺陷**：`nova/version.mojo` 的版本副本漂移（CLI 自报 `v5.0.0`，
+  已纳入 `check_version_sync.sh`）；`publish.sh` 在同版本多 build 时会把旧 build 一起上传
+  （改为每组取最高 build，并加 dry-run）。
+
 ## 5.0 Release Notes（归档）
 
 **2026-10-08 发布 5.0.0**——缓存条目搬离 Python，以及一场全站的 Python 接触面清零。
