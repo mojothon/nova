@@ -1,4 +1,4 @@
-"""Parallel MCP tool-call fan-out — auth, transport and shape.
+"""Parallel MCP tool-call fan-out — auth, transport, shape and bounds.
 
 Why this file exists: ``_parallel_call_tools`` is the Python-threads
 execution path behind ``parallel_tools=True``, and it had **zero test
@@ -11,19 +11,31 @@ coverage** — which is exactly where two real defects hid:
 - the worker only ever built ``http.client.HTTPConnection``, so an
   ``https://`` endpoint could not work at all on this path.
 
-The live-fire test below drives the real generated code against a local
-HTTP server that captures request headers, and asserts the endpoint
-encoding ``base_url|session_id|timeout_ms|bearer_token`` end to end.
-The https fix is pinned at the code level (the generated source must
-branch on the URL scheme); a live TLS round-trip needs a real
-certificate and is deliberately out of scope here.
+Two more came out of the same audit:
+
+- the endpoint travelled as ``base_url|session_id|timeout_ms|bearer``
+  and was re-split in the worker, so a **server-controlled** session id
+  containing ``|`` shifted every field (or raised on unpack) — a parse
+  failure that reads like a transport failure;
+- ``ThreadPoolExecutor(max_workers=len(reqs))`` sized the pool by caller
+  input: a 200-tool batch started 200 threads.
+
+The live-fire tests below drive the real generated code against a local
+HTTP server that captures request headers and tracks concurrency.  The
+https fix is pinned at the code level (the generated source must branch
+on the URL scheme); a live TLS round-trip needs a real certificate and is
+deliberately out of scope here.
 
 Run: pixi run mojo run -I src tests/test_agent_parallel.mojo
 """
 
 from std.python import Python, PythonObject
 
-from nova.agent.parallel import _parallel_call_tools, _parallel_call_tools_code
+from nova.agent.parallel import (
+    PARALLEL_MAX_WORKERS,
+    _parallel_call_tools,
+    _parallel_call_tools_code,
+)
 
 
 def assert_true(condition: Bool, msg: String = "") raises:
@@ -80,8 +92,20 @@ def _captured_header(i: Int, key: String) raises -> String:
     return String(headers.get(PythonObject(key), PythonObject("")))
 
 
+def _endpoint_cfg(port: Int, sid: String, bearer: String) raises -> PythonObject:
+    """Build the structured endpoint config a worker receives."""
+    var cfg = Python.dict()
+    _ = cfg.__setitem__(
+        "base", value=PythonObject("http://127.0.0.1:" + String(port) + "/")
+    )
+    _ = cfg.__setitem__("sid", value=PythonObject(sid))
+    _ = cfg.__setitem__("timeout_ms", value=PythonObject(10000))
+    _ = cfg.__setitem__("bearer", value=PythonObject(bearer))
+    return cfg
+
+
 def _one_request(
-    port: Int, ep_suffix: String, count: Int = 1
+    port: Int, sid: String, bearer: String, count: Int = 1
 ) raises -> PythonObject:
     var reqs = Python.list()
     for i in range(count):
@@ -89,18 +113,14 @@ def _one_request(
         _ = item.append(PythonObject(String(i)))
         _ = item.append(PythonObject("greet"))
         _ = item.append(PythonObject('{"name": "nova"}'))
-        _ = item.append(
-            PythonObject(
-                "http://127.0.0.1:" + String(port) + "/" + ep_suffix
-            )
-        )
+        _ = item.append(_endpoint_cfg(port, sid, bearer))
         _ = reqs.append(item)
     return _parallel_call_tools(reqs, "2024-11-05")
 
 
 def test_parallel_call_sends_bearer_token() raises:
     var port = _start_capture_server()
-    var results = _one_request(port, "|sid-1|10000|tok-123")
+    var results = _one_request(port, "sid-1", "tok-123")
     var item = results.__getitem__(PythonObject(0))
     assert_true(Bool(py=item.__getitem__(1)), "call did not succeed")
     assert_true(
@@ -115,7 +135,7 @@ def test_parallel_call_sends_bearer_token() raises:
 
 def test_parallel_call_without_bearer_omits_authorization() raises:
     var port = _start_capture_server()
-    var results = _one_request(port, "|sid-2|10000|")
+    var results = _one_request(port, "sid-2", "")
     var item = results.__getitem__(PythonObject(0))
     assert_true(Bool(py=item.__getitem__(1)), "call did not succeed")
     assert_true(
@@ -126,7 +146,7 @@ def test_parallel_call_without_bearer_omits_authorization() raises:
 
 def test_parallel_call_batch_preserves_order() raises:
     var port = _start_capture_server()
-    var results = _one_request(port, "|sid-3|10000|tok-abc", count=4)
+    var results = _one_request(port, "sid-3", "tok-abc", count=4)
     for i in range(4):
         var item = results.__getitem__(PythonObject(i))
         assert_true(
@@ -138,6 +158,53 @@ def test_parallel_call_batch_preserves_order() raises:
             String(item.__getitem__(2)) == "hi",
             "tool text not parsed from the JSON-RPC result",
         )
+
+
+def test_parallel_call_survives_pipe_in_session_id() raises:
+    """A ``|`` in the session id must not corrupt the request.
+
+    The endpoint used to travel as one delimited string and be re-split
+    in the worker, so a session id carrying the delimiter shifted every
+    field after it (or raised on unpack) and surfaced as a failed call —
+    a data-integrity bug that looked like a flaky transport.  Fields are
+    structured now.
+    """
+    var port = _start_capture_server()
+    var results = _one_request(port, "sid|with|pipes", "tok-9")
+    var item = results.__getitem__(PythonObject(0))
+    assert_true(
+        Bool(py=item.__getitem__(1)), "call with a piped session id failed"
+    )
+    assert_true(
+        _captured_header(0, "MCP-Session-Id") == "sid|with|pipes",
+        "session id mangled by delimiter splitting",
+    )
+    assert_true(
+        _captured_header(0, "Authorization") == "Bearer tok-9",
+        "bearer lost when the session id carries a pipe",
+    )
+
+
+def test_generated_code_caps_worker_pool() raises:
+    """The pool is bounded by ``PARALLEL_MAX_WORKERS``, not by batch size.
+
+    ``max_workers=len(reqs)`` sized the pool from caller input.  The pin
+    is code-level by necessity: measured live, 64 client threads against
+    a loopback server peak at ~8 in-flight requests and 32 workers peak at
+    ~8 as well — GIL contention and connection setup dominate well below
+    either bound, so a live measurement cannot tell the two apart.  The
+    contract therefore lives in the generated source, like the scheme
+    branch below.
+    """
+    var code = _parallel_call_tools_code()
+    assert_true(
+        code.find("min(len(reqs), " + String(PARALLEL_MAX_WORKERS) + ")") >= 0,
+        "generated code does not cap the pool at PARALLEL_MAX_WORKERS",
+    )
+    assert_true(
+        code.find("max_workers=len(reqs)") < 0,
+        "generated code still sizes the pool from the batch length",
+    )
 
 
 def test_generated_code_branches_on_scheme() raises:
@@ -157,11 +224,17 @@ def test_generated_code_branches_on_scheme() raises:
         code.find("Authorization") >= 0,
         "generated code has no Authorization header",
     )
+    assert_true(
+        code.find("split('|')") < 0,
+        "generated code still splits a delimited endpoint string",
+    )
 
 
 def main() raises:
     test_parallel_call_sends_bearer_token()
     test_parallel_call_without_bearer_omits_authorization()
     test_parallel_call_batch_preserves_order()
+    test_parallel_call_survives_pipe_in_session_id()
+    test_generated_code_caps_worker_pool()
     test_generated_code_branches_on_scheme()
     print("test_agent_parallel: PASS")

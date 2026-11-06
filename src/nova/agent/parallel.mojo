@@ -7,12 +7,23 @@ from std.memory import unsafe_memcpy
 from std.python import Python, PythonObject
 
 
+comptime PARALLEL_MAX_WORKERS = 32
+"""Upper bound on Python worker threads per fan-out batch.
+
+The pool used to be sized ``len(reqs)`` — caller input — so a 200-call
+batch started 200 threads.  ``http.client`` releases the GIL only during
+socket I/O, so beyond a few dozen concurrent connections the extra
+threads buy latency jitter rather than throughput.
+"""
+
+
 def _parallel_call_tools_code() -> String:
     """The Python source behind :func:`_parallel_call_tools`.
 
     Exposed separately so the test suite can pin the transport contract
-    (scheme branch, auth header) without driving a live HTTPS server —
-    a real TLS round-trip needs a certificate and is out of scope.
+    (scheme branch, auth header, worker-pool bound) without driving a live
+    HTTPS server — a real TLS round-trip needs a certificate and is out of
+    scope.
 
     The worker must mirror the sequential path (``mcp/client.mojo``):
     ``Authorization: Bearer`` when the endpoint carries a token, and
@@ -27,8 +38,11 @@ def _parallel_call_tools_code() -> String:
         "    from urllib.parse import urlsplit\n"
         "\n"
         "    def _one(req):\n"
-        "        cid, name, args_json, ep = req\n"
-        "        base, sid, timeout_ms, bearer = ep.split('|')\n"
+        "        cid, name, args_json, cfg = req\n"
+        "        base = cfg['base']\n"
+        "        sid = cfg.get('sid') or ''\n"
+        "        timeout_ms = cfg.get('timeout_ms') or 0\n"
+        "        bearer = cfg.get('bearer') or ''\n"
         "        timeout = (int(timeout_ms) / 1000.0) if timeout_ms else 10.0\n"
         "        p = urlsplit(base)\n"
         "        params = {'name': name, 'arguments': json.loads(args_json) if args_json else {}}\n"
@@ -70,7 +84,9 @@ def _parallel_call_tools_code() -> String:
         "\n"
         "    if not reqs:\n"
         "        return []\n"
-        "    ex = ThreadPoolExecutor(max_workers=len(reqs))\n"
+        "    ex = ThreadPoolExecutor(max_workers=min(len(reqs), "
+        + String(PARALLEL_MAX_WORKERS)
+        + "))\n"
         "    try:\n"
         "        return list(ex.map(_one, reqs))\n"
         "    finally:\n"
@@ -81,14 +97,17 @@ def _parallel_call_tools_code() -> String:
 def _parallel_call_tools(requests: PythonObject, proto: String) raises -> PythonObject:
     """Run MCP ``tools/call`` requests concurrently over Python threads.
 
-    *requests* is a Python list of ``[id, name, arguments_json,
-    endpoint]`` where *endpoint* is
-    ``base_url|session_id|timeout_ms|bearer_token`` (the fourth field is
-    empty when the client has no token).  Returns a Python list of
-    ``[id, ok, text, duration_ms]`` aligned with *requests*
-    (submission order preserved).  A worker never raises: failures are
-    reported as ``ok=False`` with the error text so the caller can
-    apply sequential-path failure semantics.
+    *requests* is a Python list of ``[id, name, arguments_json, cfg]``
+    where *cfg* is a dict ``{"base", "sid", "timeout_ms", "bearer"}``.
+    Structured fields, not one delimited string: the endpoint used to
+    travel as ``base_url|session_id|timeout_ms|bearer_token`` and be
+    re-split here, so a server-controlled session id containing ``|``
+    shifted every field after it — and the bearer token, also
+    server-adjacent, had to be smuggled through the same string.
+    Returns a Python list of ``[id, ok, text, duration_ms]`` aligned with
+    *requests* (submission order preserved).  A worker never raises:
+    failures are reported as ``ok=False`` with the error text so the
+    caller can apply sequential-path failure semantics.
 
     Python's ``http.client`` releases the GIL during socket I/O, so the
     calls overlap instead of queueing — the only form of real

@@ -422,7 +422,7 @@ def _invoke_parallel(
     var ids = List[String]()
     var names = List[String]()
     var args = List[String]()
-    var eps = List[String]()  # "base_url|session_id|timeout_ms|bearer_token"
+    var eps = List[PythonObject]()  # {"base", "sid", "timeout_ms", "bearer"}
     var schemas = List[JsonSchema]()  # output schemas, aligned with ids
     for i in range(len(calls)):
         var c = calls[i].copy()
@@ -438,15 +438,21 @@ def _invoke_parallel(
                     ids.append(c.id)
                     names.append(c.name)
                     args.append(c.arguments)
-                    eps.append(
-                        agent.clients[ci].base_url
-                        + "|"
-                        + agent.clients[ci].session_id
-                        + "|"
-                        + String(agent.clients[ci].timeout_ms)
-                        + "|"
-                        + agent.clients[ci].bearer_token
+                    var ep_cfg = Python.dict()
+                    _ = ep_cfg.__setitem__(
+                        "base", value=PythonObject(agent.clients[ci].base_url)
                     )
+                    _ = ep_cfg.__setitem__(
+                        "sid", value=PythonObject(agent.clients[ci].session_id)
+                    )
+                    _ = ep_cfg.__setitem__(
+                        "timeout_ms",
+                        value=PythonObject(agent.clients[ci].timeout_ms),
+                    )
+                    _ = ep_cfg.__setitem__(
+                        "bearer", value=PythonObject(agent.clients[ci].bearer_token)
+                    )
+                    eps.append(ep_cfg^)
                     schemas.append(tools[ti].output_schema.copy())
                     found = True
                     break
@@ -507,7 +513,7 @@ def _invoke_parallel(
         _ = item.append(PythonObject(ids[i]))
         _ = item.append(PythonObject(names[i]))
         _ = item.append(PythonObject(args[i]))
-        _ = item.append(PythonObject(eps[i]))
+        _ = item.append(eps[i])
         _ = py_reqs.append(item)
     var py_results = _parallel_call_tools(py_reqs, "2024-11-05")
     # py_results[i] = [id, ok, text, duration_ms] aligned with `approved`.
