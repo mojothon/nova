@@ -211,10 +211,72 @@ struct AgentStateCell(Movable):
             return False
 
     def approval_put(mut self, approval_id: String, entry: ApprovalEntry):
-        """Insert or replace *approval_id*, remembering insertion order."""
+        """Insert or replace *approval_id*, remembering insertion order.
+
+        The table is **bounded** (``approval_table_max`` in :attr:`cfg`,
+        default 128): inserting past the cap first drops the oldest
+        *terminal* entries — ``rejected`` / ``completed`` / ``failed``
+        are dead state that no scan or decision path can act on. Only
+        when every entry is still in flight are pending entries dropped,
+        oldest first. Terminal entries therefore stay readable (``GET
+        /agent/{id}`` reporting ``completed`` keeps working) until the
+        table genuinely needs the room.
+        """
         if not self.approval_has(approval_id):
             self.approval_order.append(approval_id)
+            self._approval_shrink()
         self.approvals[approval_id] = entry
+
+    def _approval_shrink(mut self):
+        """Enforce the approval-table cap (see :meth:`approval_put`).
+
+        Rebuilds rather than pops in place: ``Dict.pop`` / ``List.pop``
+        are ``raises`` in Mojo 1.2, and this runs inside ``approval_put``
+        which must stay infallible. It only executes while the table is
+        over the cap, so the O(n) rebuild is amortised across inserts.
+        """
+        var cap = self.cfg_int("approval_table_max", 128)
+        if cap < 1:
+            return
+        if len(self.approval_order) <= cap:
+            return
+        # Pass 1: drop the oldest terminal entries.
+        var excess = len(self.approval_order) - cap
+        var kept = List[String]()
+        for i in range(len(self.approval_order)):
+            var aid = self.approval_order[i]
+            var terminal = False
+            try:
+                var entry = self.approvals[aid]
+                terminal = (
+                    entry.status == "rejected"
+                    or entry.status == "completed"
+                    or entry.status == "failed"
+                )
+            except:
+                pass
+            if terminal and excess > 0:
+                excess -= 1
+                continue
+            kept.append(aid)
+        self.approval_order = kept^
+        # Pass 2: still over cap (everything in flight) — oldest wins.
+        var drop = len(self.approval_order) - cap
+        if drop > 0:
+            var trimmed = List[String]()
+            for i in range(len(self.approval_order)):
+                if i >= drop:
+                    trimmed.append(self.approval_order[i])
+            self.approval_order = trimmed^
+        # Rebuild the map to hold exactly the surviving ids.
+        var survivors = Dict[String, ApprovalEntry]()
+        for i in range(len(self.approval_order)):
+            var aid = self.approval_order[i]
+            try:
+                survivors[aid] = self.approvals[aid]
+            except:
+                pass
+        self.approvals = survivors^
 
     def approval_field(self, approval_id: String, key: String) -> String:
         """Read one field of *approval_id*; absent ids read as ``''``."""
@@ -268,9 +330,23 @@ struct AgentStateCell(Movable):
 
     # ── SSE ───────────────────────────────────────────────────────
 
-    def sse_append(mut self, frame: String):
-        """Record *frame* in the replay history."""
+    def sse_append(mut self, frame: String) raises:
+        """Record *frame* in the replay history (bounded).
+
+        The cap is ``sse_history_max`` in :attr:`cfg` (default 256);
+        once over it the *oldest* frames drop, so a long-lived agent
+        process cannot grow the history without bound. With persistence
+        on, subscribers replay from the SQLite log (the durable source
+        of truth), so the cap only trims the best-effort in-memory
+        replay window — an event lost here is still in the database.
+
+        ``raises`` only because ``List.pop`` is; the pop below can never
+        actually fail (the loop condition guarantees a non-empty list).
+        """
         self.sse_history.append(frame)
+        var cap = self.cfg_int("sse_history_max", 256)
+        while len(self.sse_history) > cap:
+            _ = self.sse_history.pop(0)
 
     def sse_clear(mut self):
         """Drop every frame and every subscriber, leaving config alone."""

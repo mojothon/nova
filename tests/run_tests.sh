@@ -1077,6 +1077,13 @@ else
     cat /tmp/nova_agent_persist_test.log
 fi
 
+if nova_run "$SCRIPT_DIR/test_agent_state_cell.mojo" 2>&1 | tee /tmp/nova_agent_state_cell_test.log; then
+    log_pass "agent-state-cell (approval-table bound, SSE history cap, scan semantics)"
+else
+    log_fail "agent-state-cell (approval-table bound, SSE history cap, scan semantics)"
+    cat /tmp/nova_agent_state_cell_test.log
+fi
+
 # ---------------------------------------------------------------------------
 # 47. Minimal Entry Contract (requires running server)
 # ---------------------------------------------------------------------------
