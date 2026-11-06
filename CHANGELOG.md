@@ -79,6 +79,20 @@
 
 ### Changed
 
+- **Datastar 的 `PatchElements` 在构造时校验 `mode` / `namespace`**（`nova.datastar`）：未知 mode
+  （把 `inner` 写成 `insert`）此前会原样发到线上、被客户端静默忽略，一个字母的错误变成「补丁为什么
+  不生效」。现在构造即 `raise`，与 `nova.http.negotiation` 拒绝不支持单位的既有口径一致；校验覆盖
+  八个 `PATCH_MODE_*` 与 `""`/`svg`/`mathml` 三个 namespace。**这是一处编译期破坏**：
+  `PatchElements(...)` 与 `patch_elements(...)` 现在标 `raises`，调用点需处于 `raises` 上下文
+  （仓库内 2 处调用已在 `raises` 中，直接编译通过）。
+- **agent 的 vendor 预设改为单一来源**（`nova.agent.vendor`）：`_vendor_defaults` 原本硬编码第二份
+  预设表，自述「mirrors `nova.llm.extra`」——改一处工厂、agent 仍指向旧端点的典型漂移形状。现在
+  直接读工厂字段投影，不保存副本；`test_vendor_defaults_match_llm_extra` 断言五个厂商逐字段一致
+  （做过变异验证：把 qwen 的 base URL 改错一个字符，该测试立刻红，其余 20 条仍绿）。
+- **流式响应不再每个 chunk 探测一次回调**（`nova.agent.vendor._stream_reply`）：`import_module("builtins")`
+  + `id()` 比较原本写在 chunk 循环体内，一次流式回复几百个 chunk 就是几百次 Python 往返；移到循环外
+  只算一次，行为不变（`test_run_stream_tool` 钉住）。
+
 - **工具链升到 Mojo 1.2 + flare 0.4.1 + json 0.2.1**（2026-11-05）：flare 0.4.1 把依赖抬到
   `mojo >=1.2.0` + `json >=0.2.1`，nova 连锁升级。迁移内容：`Atomic[Int]` 静态调用改
   `Atomic[DType.int64]`（1.2 收紧为 `Atomic[dtype: DType]`，dtype 从指针推导）；
@@ -100,6 +114,12 @@
 
 ### Added
 
+- **GraphQL 的订阅终于出现在 SDL 与 introspection 里**（`nova.graphql.types`）：订阅一直实现
+  （`subscription()` + SSE 通道），但 `to_sdl()` 只输出 query/mutation，`_introspect_schema_data`
+  也没有 `subscriptionType` ⇒ GraphiQL 的文档面板里订阅「隐身」，SDL 消费者也看不到。现在两者都
+  按注册情况输出，**无订阅时不输出**（避免广告一个服务端执行不了的操作）。`test_graphql.mojo` 新增
+  4 例：SDL 根字段/类型/字段、SDL 无订阅时缺席、introspection 的 `subscriptionType`、以及无订阅时
+  缺席——最后两条是反向断言，防「永远输出一个空 Subscription」。
 - **HTTP/2 第三方互通测试**（run_tests.sh 节 53）：此前 h2 只有 Python `h2` 包的端到端 —— 客户端
   与服务端同一个作者写，共享同一个对 RFC 9113 的误读就两边都看不见。新增三家独立实现：**curl**
   （libcurl/nghttp2）GET + POST（请求 DATA 帧）+ **nghttp**（nghttp2 参考客户端）GET + 同端口
