@@ -34,6 +34,21 @@
   解算必然给出不兼容组合（2026-11-06 Downstream 门三轮实录 + 本地三连实验
   定案）。修复 = 重发时 build 号 bump 到 1（`nova-5.0.1-hb0f4dca_1`）。
 
+### Fixed
+
+- **并行 MCP 路径丢失 Bearer 认证、且只能打 HTTP**（`parallel_tools=True`，`src/nova/agent/parallel.mojo`）：
+  并发 worker 的请求头里没有 `Authorization`，带 `bearer_token` 的 MCP 端点走并行路径全部 401（串行路径
+  `mcp/client.mojo` 一直是对的）；同时 worker 只造 `HTTPConnection`，`https://` 端点在并行模式下根本连不上。
+  endpoint 编码由 `base_url|session_id|timeout_ms` 扩成四段（末段 bearer，无 token 为空），worker 按
+  scheme 选 `HTTPSConnection`/`HTTPConnection`。此前该路径没有测试，现由 `tests/test_agent_parallel.mojo`
+  活体钉住（本地捕获服务器验证真实发出的 `Authorization`/`MCP-Session-Id`，生成代码断言 https 分支）。
+- **Agent 审批表与 SSE 历史无界增长**（`src/nova/agent/state_cell.mojo`）：审批表此前只增不删，长驻进程
+  无限增长且 `tool_approved` / `approval_id_for_message` 每次工具调用线性扫全表；SSE 重放历史同样无界，
+  每个新订阅者全量复制。现在两者都有上界、可调、按最老优先淘汰：审批表 `approval_table_max`（默认 128）
+  先淘汰最老的**终态**条目（rejected/completed/failed——任何扫描与判定都不会再匹配它们；`GET /agent/{id}`
+  的 `completed` 可读性在表内有余量时保持不变），全都在途才淘汰最老的 pending；SSE 历史 `sse_history_max`
+  （默认 256）只裁内存重放窗口，开持久化时订阅者仍从 SQLite 日志补齐。两条扫描的匹配语义未变。
+
 ### Security
 
 - **签发与验证都拒绝空 `secret`**（安全自查发现，README「未验证」段已记结论）：此前 `jwt_create` / `jwt_verify`

@@ -144,6 +144,11 @@ print(result.content)
 - **HTTP 层**：`register_agent` / `register_pipeline` / `agent_handler` / `agent_approve_handler` / `agent_reject_handler` / `agent_status_handler`——审批流 + SSE 流式输出。
 - **流水线与多智能体**：`AgentPipeline` 多步流水线；`MultiAgentOrchestrator` + `split_task_planner` / `text_concat_aggregator` 实现任务拆分-并行执行-结果聚合。
 - **持久化**：`nova.agent.store` SQLite 会话与审计日志。
+- **有界状态**：进程级 agent 状态两处有上界，均可在 cell 的 cfg 里调 —— 审批表 `approval_table_max`（默认 128，
+  先淘汰最老的终态条目，全都在途才淘汰最老的 pending）、SSE 内存重放窗口 `sse_history_max`（默认 256；
+  开持久化时订阅者仍从 SQLite 日志补齐，内存窗口只影响无持久化部署的重放条数）。并行 MCP 调用
+  （`parallel_tools=True`）与串行路径同权限：带 `bearer_token` 时两个路径都发 `Authorization: Bearer`，
+  `https://` 端点两个路径都支持。
 
 ## 测试
 
