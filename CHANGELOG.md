@@ -79,6 +79,22 @@
 
 ### Changed
 
+- **审批表的两条线性扫描改为直接寻址**（`nova.agent.state_cell`）：`approval_id_for_message`（防
+  replay 分叉）与 `tool_approved`（HITL 授权门，agent 循环里每次工具调用都走）原本各扫一遍
+  `approval_order`。现在维护两张索引（message → 最早在途条目、tool → 任一已批准条目），写入 /
+  状态变迁 / 终态淘汰（`_approval_shrink`）三处同步维护。因为是**授权门**，索引命中仍对条目本身
+  复核，任何失配回退到原扫描——索引故障只会变慢，不会把门放宽；索引内容另有白盒断言（回退扫描
+  会让黑盒测试无法区分「索引正确」与「回退兜底」，第一版变异因此漏网，白盒断言后才红）。
+- **SSE 事件重放加窗口**（`nova.agent.store`）：`persist_load_events` 原本 `SELECT` 整张
+  `agent_events` 表 —— 长命进程重启后把所有历史帧载入内存，只为被订阅队列的 `maxlen` 截掉前段。
+  现在接受 `limit`（`DESC LIMIT` 后反转保发布序），订阅重放按队列容量
+  （`SSE_SUBSCRIBER_QUEUE_MAX=1024`）取**最新**一窗；`limit<=0` 保留全量语义。
+- **慢 SSE 订阅者在队列写满时被移除**（`nova.agent.http_events` / `nova.mcp.session`）：
+  有界 drop-oldest 队列只解决了 OOM，卡死的客户端仍会永远挂着连接、静默丢帧。现在写入端在队列
+  达到容量时置 `closed` 并将其从扇出列表摘除 —— 消费端把已排队帧发完再 EOF（ graphql 订阅路径
+  经 `put(timeout)` 做的是同一笔交易），EventSource 客户端自动重连并重放持久化窗口。统一的判定
+  原语 `subscriber_queue_full` 落在 `nova.http.sse`；`/agent/stream` 的订阅队列也顺势换掉手搓
+  `list`（全量测试抓到的漏网：`popleft` 消费端与 list 队列不兼容）。
 - **Datastar 的 `PatchElements` 在构造时校验 `mode` / `namespace`**（`nova.datastar`）：未知 mode
   （把 `inner` 写成 `insert`）此前会原样发到线上、被客户端静默忽略，一个字母的错误变成「补丁为什么
   不生效」。现在构造即 `raise`，与 `nova.http.negotiation` 拒绝不支持单位的既有口径一致；校验覆盖
