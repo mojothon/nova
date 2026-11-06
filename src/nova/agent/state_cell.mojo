@@ -112,6 +112,16 @@ struct ApprovalEntry(Copyable, ImplicitlyCopyable, Movable):
             self.decided = value
 
 
+def _approval_in_flight(entry: ApprovalEntry) -> Bool:
+    """True while *entry* still occupies the in-flight set (pending/approved)."""
+    return entry.status == "pending" or entry.status == "approved"
+
+
+def _approval_tool_credit(entry: ApprovalEntry) -> Bool:
+    """True while *entry* still grants its tool (decided=yes, approved)."""
+    return entry.decided == "yes" and entry.status == "approved"
+
+
 # ── the cell ──────────────────────────────────────────────────────────
 
 
@@ -132,6 +142,24 @@ struct AgentStateCell(Movable):
     var approvals: Dict[String, ApprovalEntry]
     var approval_order: List[String]
 
+    var approval_by_message: Dict[String, String]
+    """Direct addressing: message → an in-flight (pending/approved) entry id.
+
+    Maintained by :meth:`approval_put` / :meth:`approval_set_field` and
+    rebuilt wholesale by ``_approval_shrink``.  A lookup that misses or
+    hits a stale id falls back to the original scan, so a maintenance bug
+    can cost a scan — never a wrong answer.
+    """
+
+    var approved_by_tool: Dict[String, String]
+    """Direct addressing: tool_name → an approved (decided=yes) entry id.
+
+    Same maintenance and same fallback contract as
+    :attr:`approval_by_message`.  The HITL gate is an *authorization*
+    decision, so an index hit is always re-verified against the entry
+    before the gate opens; the scan remains the oracle.
+    """
+
     var sse_history: List[String]
     """Published SSE frames, replayed to each new subscriber."""
 
@@ -143,6 +171,8 @@ struct AgentStateCell(Movable):
         self.objs = Dict[String, PythonObject]()
         self.approvals = Dict[String, ApprovalEntry]()
         self.approval_order = List[String]()
+        self.approval_by_message = Dict[String, String]()
+        self.approved_by_tool = Dict[String, String]()
         self.sse_history = List[String]()
         self.subscribers = List[PythonObject]()
 
@@ -221,11 +251,51 @@ struct AgentStateCell(Movable):
         oldest first. Terminal entries therefore stay readable (``GET
         /agent/{id}`` reporting ``completed`` keeps working) until the
         table genuinely needs the room.
+
+        Also maintains the two direct-addressing indexes (message / tool
+        → entry id); ``_approval_shrink`` rebuilds them wholesale when it
+        fires, and the tail of this method re-registers the new entry —
+        which ``_approval_shrink`` cannot see yet, because it runs before
+        the map write.
         """
-        if not self.approval_has(approval_id):
+        var existed = self.approval_has(approval_id)
+        var old_credit = False
+        if existed:
+            try:
+                old_credit = _approval_tool_credit(self.approvals[approval_id])
+            except:
+                pass
+        if not existed:
             self.approval_order.append(approval_id)
             self._approval_shrink()
         self.approvals[approval_id] = entry
+        # Register in the message index, keeping the *earliest* in-flight
+        # id per message (never overwrite an existing key).
+        if _approval_in_flight(entry):
+            var known = False
+            try:
+                _ = self.approval_by_message[entry.message]
+                known = True
+            except:
+                pass
+            if not known:
+                self.approval_by_message[entry.message] = approval_id
+        # Register in the tool index, keeping any credited id (never
+        # overwrite — existence is all the gate needs).
+        var new_credit = _approval_tool_credit(entry)
+        if new_credit:
+            var known_tool = False
+            try:
+                _ = self.approved_by_tool[entry.tool_name]
+                known_tool = True
+            except:
+                pass
+            if not known_tool:
+                self.approved_by_tool[entry.tool_name] = approval_id
+        elif old_credit:
+            # Replace turned a credited entry into a non-credited one and
+            # this id may be the indexed one — re-point or drop.
+            self._approval_repoint_tool(entry.tool_name, approval_id)
 
     def _approval_shrink(mut self):
         """Enforce the approval-table cap (see :meth:`approval_put`).
@@ -277,6 +347,115 @@ struct AgentStateCell(Movable):
             except:
                 pass
         self.approvals = survivors^
+        self._approval_rebuild_indexes()
+
+    def _approval_rebuild_indexes(mut self):
+        """Recompute both direct-addressing indexes from the table.
+
+        Walks ``approval_order`` (insertion order), so the message index
+        keeps its "earliest in-flight" contract.  Runs from
+        ``_approval_shrink`` and ``reset``-adjacent rebuilds only — the
+        per-write maintenance lives in ``approval_put`` /
+        ``approval_set_field``.
+        """
+        self.approval_by_message = Dict[String, String]()
+        self.approved_by_tool = Dict[String, String]()
+        for i in range(len(self.approval_order)):
+            var aid = self.approval_order[i]
+            var e_ok = False
+            var e = ApprovalEntry()
+            try:
+                e = self.approvals[aid]
+                e_ok = True
+            except:
+                pass
+            if not e_ok:
+                continue
+            if _approval_in_flight(e):
+                var known = False
+                try:
+                    _ = self.approval_by_message[e.message]
+                    known = True
+                except:
+                    pass
+                if not known:
+                    self.approval_by_message[e.message] = aid
+            if _approval_tool_credit(e):
+                var known_tool = False
+                try:
+                    _ = self.approved_by_tool[e.tool_name]
+                    known_tool = True
+                except:
+                    pass
+                if not known_tool:
+                    self.approved_by_tool[e.tool_name] = aid
+
+    def _approval_repoint_message(mut self, message: String, removed_id: String):
+        """Re-point the message index after *removed_id* left the in-flight set.
+
+        Finds the next in-flight entry with *message* in insertion order —
+        exactly where the old scan would land — or drops the key.  No-op
+        unless *removed_id* is the currently indexed id.  Non-raising so
+        ``approval_put`` can call it: every fallible operation (subscript
+        reads, ``Dict.pop``) sits inside its own ``try``.
+        """
+        var indexed = String("")
+        var have_key = False
+        try:
+            indexed = self.approval_by_message[message]
+            have_key = True
+        except:
+            pass
+        if not have_key or indexed != removed_id:
+            return
+        for i in range(len(self.approval_order)):
+            var aid = self.approval_order[i]
+            var e_ok = False
+            var e = ApprovalEntry()
+            try:
+                e = self.approvals[aid]
+                e_ok = True
+            except:
+                pass
+            if e_ok and e.message == message and _approval_in_flight(e):
+                self.approval_by_message[message] = aid
+                return
+        try:
+            _ = self.approval_by_message.pop(message)
+        except:
+            pass
+
+    def _approval_repoint_tool(mut self, tool_name: String, removed_id: String):
+        """Re-point the tool index after *removed_id* lost its credit.
+
+        Non-raising; same fallible-inside-``try`` shape as
+        :meth:`_approval_repoint_message`.
+        """
+        var indexed = String("")
+        var have_key = False
+        try:
+            indexed = self.approved_by_tool[tool_name]
+            have_key = True
+        except:
+            pass
+        if not have_key or indexed != removed_id:
+            return
+        for i in range(len(self.approval_order)):
+            var aid = self.approval_order[i]
+            var e_ok = False
+            var e = ApprovalEntry()
+            try:
+                e = self.approvals[aid]
+                e_ok = True
+            except:
+                pass
+            if e_ok and _approval_tool_credit(e) and e.tool_name == tool_name:
+                self.approved_by_tool[tool_name] = aid
+                return
+        try:
+            _ = self.approved_by_tool.pop(tool_name)
+        except:
+            pass
 
     def approval_field(self, approval_id: String, key: String) -> String:
         """Read one field of *approval_id*; absent ids read as ``''``."""
@@ -286,12 +465,50 @@ struct AgentStateCell(Movable):
             return String("")
 
     def approval_set_field(mut self, approval_id: String, key: String, value: String) raises:
-        """Write one field of *approval_id*."""
+        """Write one field of *approval_id*.
+
+        Field writes move entries between the states the indexes track
+        (in-flight ⇄ terminal, credited ⇄ not), so both indexes are
+        re-pointed here — the approve/complete/reject HTTP handlers all
+        come through this method.
+        """
         if not self.approval_has(approval_id):
             return
         var entry = self.approvals[approval_id]
+        var old_inflight = _approval_in_flight(entry)
+        var old_credit = _approval_tool_credit(entry)
+        var old_message = entry.message
+        var old_tool = entry.tool_name
         entry.set_field(key, value)
+        var new_inflight = _approval_in_flight(entry)
+        var new_credit = _approval_tool_credit(entry)
         self.approvals[approval_id] = entry
+        # Message index: left the in-flight set → re-point or drop; entered
+        # it → register unless an earlier in-flight entry already holds the
+        # key (earliest wins, matching the old scan's insertion order).
+        if old_inflight and not new_inflight:
+            self._approval_repoint_message(old_message, approval_id)
+        elif new_inflight and not old_inflight:
+            var known = False
+            try:
+                _ = self.approval_by_message[entry.message]
+                known = True
+            except:
+                pass
+            if not known:
+                self.approval_by_message[entry.message] = approval_id
+        # Tool index: mirror of the message maintenance.
+        if old_credit and not new_credit:
+            self._approval_repoint_tool(old_tool, approval_id)
+        elif new_credit and not old_credit:
+            var known_tool = False
+            try:
+                _ = self.approved_by_tool[entry.tool_name]
+                known_tool = True
+            except:
+                pass
+            if not known_tool:
+                self.approved_by_tool[entry.tool_name] = approval_id
 
     def approval_id_for_message(self, message: String) raises -> String:
         """Id of the *in-flight* approval carrying *message*, else ``''``.
@@ -299,7 +516,19 @@ struct AgentStateCell(Movable):
         Only ``pending``/``approved`` entries count: an entry in a terminal
         state belongs to an earlier run of the same message and must not
         block a fresh one.
+
+        O(1) on the message index; a miss or a stale hit falls back to the
+        original insertion-order scan, so index maintenance can cost time
+        but never a different answer.
         """
+        try:
+            var aid = self.approval_by_message[message]
+            if self.approval_has(aid):
+                var entry = self.approvals[aid]
+                if _approval_in_flight(entry):
+                    return aid
+        except:
+            pass
         for i in range(len(self.approval_order)):
             var aid = self.approval_order[i]
             if not self.approval_has(aid):
@@ -316,8 +545,20 @@ struct AgentStateCell(Movable):
 
         This is what used to be a Python closure captured over the store
         dict and called once per tool call — the hottest Python call in
-        the agent loop.  It is a Mojo scan now.
+        the agent loop.  It is a Mojo scan now, and an O(1) index check on
+        the hot path.  Because this is an *authorization* decision, an
+        index hit is re-verified against the entry itself before the gate
+        opens, and any doubt falls back to the scan — the index can make
+        the gate slower, never wider.
         """
+        try:
+            var aid = self.approved_by_tool[tool_name]
+            if self.approval_has(aid):
+                var entry = self.approvals[aid]
+                if _approval_tool_credit(entry):
+                    return True
+        except:
+            pass
         for i in range(len(self.approval_order)):
             var aid = self.approval_order[i]
             if not self.approval_has(aid):
@@ -366,6 +607,8 @@ struct AgentStateCell(Movable):
         self.objs = Dict[String, PythonObject]()
         self.approvals = Dict[String, ApprovalEntry]()
         self.approval_order = List[String]()
+        self.approval_by_message = Dict[String, String]()
+        self.approved_by_tool = Dict[String, String]()
         self.sse_history = List[String]()
         self.subscribers = List[PythonObject]()
 

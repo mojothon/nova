@@ -135,11 +135,175 @@ def test_sse_history_default_cap() raises:
     assert_true(hist[0] == "f44", "default-cap drop not aligned")
 
 
+def _entry_full(message: String, tool: String, status: String) -> ApprovalEntry:
+    var e = ApprovalEntry()
+    e.set_field("message", message)
+    e.set_field("tool_name", tool)
+    e.set_field("status", status)
+    return e
+
+
+def _scan_id_for_message(cell: AgentStateCell, message: String) raises -> String:
+    """The pre-index linear scan, verbatim — the oracle for the index."""
+    for i in range(len(cell.approval_order)):
+        var aid = cell.approval_order[i]
+        if not cell.approval_has(aid):
+            continue
+        var entry = cell.approvals[aid]
+        if entry.message != message:
+            continue
+        if entry.status == "pending" or entry.status == "approved":
+            return aid
+    return String("")
+
+
+def _scan_tool_approved(cell: AgentStateCell, tool: String) raises -> Bool:
+    for i in range(len(cell.approval_order)):
+        var aid = cell.approval_order[i]
+        if not cell.approval_has(aid):
+            continue
+        var entry = cell.approvals[aid]
+        if entry.decided == "yes" and entry.status == "approved":
+            if entry.tool_name == tool:
+                return True
+    return False
+
+
+def test_message_index_follows_lifecycle() raises:
+    """Direct addressing must track the earliest in-flight entry per message.
+
+    ``approval_id_for_message`` used to satisfy this by scanning in
+    insertion order; lifecycle transitions (terminal writes) must re-point
+    the index to exactly where the scan would land — the next in-flight
+    entry with that message, or nothing.
+    """
+    var cell = AgentStateCell()
+    cell.approval_put("a1", _entry_full("hello", "greet", "pending"))
+    cell.approval_put("a2", _entry_full("hello", "greet", "pending"))
+    assert_true(cell.approval_id_for_message("hello") == "a1", "earliest wins")
+    assert_true(
+        cell.approval_by_message["hello"] == "a1",
+        "index does not point at the earliest in-flight entry",
+    )
+    cell.approval_set_field("a1", "status", "completed")
+    # White-box: the lookup above has a scan fallback, so a wrong index is
+    # invisible to the black-box answer — assert the index itself moved.
+    assert_true(
+        cell.approval_by_message["hello"] == "a2",
+        "index did not follow to the next in-flight entry",
+    )
+    assert_true(
+        cell.approval_id_for_message("hello") == "a2",
+        "index moved but lookup did not follow",
+    )
+    cell.approval_set_field("a2", "status", "completed")
+    var drained = False
+    try:
+        _ = cell.approval_by_message["hello"]
+    except:
+        drained = True
+    assert_true(drained, "index kept a key with no in-flight entries")
+    assert_true(
+        cell.approval_id_for_message("hello") == "",
+        "stale index still blocks a fresh run",
+    )
+    cell.approval_put("a3", _entry_full("hello", "greet", "pending"))
+    assert_true(
+        cell.approval_id_for_message("hello") == "a3",
+        "fresh run not visible after full drain",
+    )
+
+
+def test_tool_index_follows_lifecycle() raises:
+    """The HITL gate must close exactly when the last approval leaves."""
+    var cell = AgentStateCell()
+    cell.approval_put("a1", _entry_full("m1", "greet", "pending"))
+    cell.approval_set_field("a1", "decided", "yes")
+    cell.approval_set_field("a1", "status", "approved")
+    assert_true(cell.tool_approved("greet"), "approved entry did not grant")
+    assert_true(
+        cell.approved_by_tool["greet"] == "a1",
+        "tool index does not point at the credited entry",
+    )
+    cell.approval_set_field("a1", "status", "completed")
+    assert_true(
+        not cell.tool_approved("greet"),
+        "gate stayed open after the only approval completed",
+    )
+    var key_gone = False
+    try:
+        _ = cell.approved_by_tool["greet"]
+    except:
+        key_gone = True
+    assert_true(
+        key_gone, "tool index kept a key with no credited entries"
+    )
+    # Two live approvals: completing one keeps the gate open.
+    cell.approval_put("a2", _entry_full("m2", "greet", "pending"))
+    cell.approval_put("a3", _entry_full("m3", "greet", "pending"))
+    for id in ["a2", "a3"]:
+        cell.approval_set_field(id, "decided", "yes")
+        cell.approval_set_field(id, "status", "approved")
+    cell.approval_set_field("a2", "status", "completed")
+    assert_true(cell.tool_approved("greet"), "a3 still holds the gate")
+    cell.approval_set_field("a3", "status", "completed")
+    assert_true(not cell.tool_approved("greet"), "gate open with no approvals")
+
+
+def test_index_matches_scan_through_lifecycle() raises:
+    """Index lookups must equal the linear scan at every step.
+
+    The scan is the semantic oracle for the two direct-addressing paths.
+    This drives puts, approvals, terminal writes and cap-triggering
+    eviction in one interleaved sequence and compares after each step:
+    a stale index (terminal entry still indexed, or a key dropped while a
+    later in-flight entry exists) goes red here instead of surfacing as
+    a wrong authz answer or a replay fork in production.
+    """
+    var cell = AgentStateCell()
+    cell.cfg_set("approval_table_max", "8")
+    for round in range(4):
+        for j in range(3):
+            var aid = "r" + String(round) + "j" + String(j)
+            cell.approval_put(
+                aid,
+                _entry_full("msg" + String(j), "t" + String(j % 2), "pending"),
+            )
+            # approve / complete / reject across the round
+            if j == 0:
+                cell.approval_set_field(aid, "decided", "yes")
+                cell.approval_set_field(aid, "status", "approved")
+            elif j == 1:
+                cell.approval_set_field(aid, "status", "completed")
+            else:
+                cell.approval_set_field(aid, "decided", "no")
+                cell.approval_set_field(aid, "status", "rejected")
+        for m in ["msg0", "msg1", "msg2", "absent"]:
+            assert_true(
+                cell.approval_id_for_message(m) == _scan_id_for_message(cell, m),
+                "message index diverged from scan at round "
+                + String(round)
+                + " for "
+                + m,
+            )
+        for t in ["t0", "t1", "absent"]:
+            assert_true(
+                cell.tool_approved(t) == _scan_tool_approved(cell, t),
+                "tool index diverged from scan at round "
+                + String(round)
+                + " for "
+                + t,
+            )
+
+
 def main() raises:
     test_approval_put_bounds_the_table()
     test_approval_shrink_prefers_terminal_entries()
     test_terminal_entry_stays_readable_until_evicted()
     test_scan_semantics_ignore_terminal_entries()
+    test_message_index_follows_lifecycle()
+    test_tool_index_follows_lifecycle()
+    test_index_matches_scan_through_lifecycle()
     test_sse_history_capped_by_config()
     test_sse_history_default_cap()
     print("test_agent_state_cell: PASS")
