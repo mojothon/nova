@@ -433,12 +433,8 @@ def case_sqlstate_extraction() raises:
         "six-character token rejected",
     )
     # The Error overload parses the same way.
-    var extracted = ""
-    try:
-        raise Error("boom [SQLSTATE 23505] detail")
-    except e:
-        extracted = sqlstate_of(e)
-    check(extracted == "23505", "Error overload: " + extracted)
+    var err = Error("boom [SQLSTATE 23505] detail")
+    check(sqlstate_of(err) == "23505", "Error overload parses too")
 
 
 def case_sqlstate_class_and_predicates() raises:
