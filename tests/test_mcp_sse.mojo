@@ -694,7 +694,7 @@ def test_sampling_sweep_evicts_stale() raises:
     _ = pending.__setitem__(
         PythonObject(997), value=_sampling_entry("sess-x", _now())
     )
-    _mcp_sweep_sampling()
+    _ = _mcp_sweep_sampling()
     assert_true(
         _py_is_none(pending.get(PythonObject(999))) != 0,
         "stale pending entry survived the sweep",

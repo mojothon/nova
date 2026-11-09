@@ -284,7 +284,7 @@ struct TaskHistory(Movable):
         from nova.core.rand import random_hex
 
         var lock_keys = List[String]()
-        lock_keys.append(self._record_lock_key(msg.id)^)
+        lock_keys.append(self._record_lock_key(msg.id))
         var token = random_hex(8)
         var lock_args = List[String]()
         lock_args.append(token^)

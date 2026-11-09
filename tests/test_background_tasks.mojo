@@ -213,7 +213,7 @@ def test_history_record_lock_is_mutually_exclusive() raises:
 
 
 def test_history_record_merges_and_migrates_index() raises:
-    """record() merges fields and moves the id between status indexes.
+    """The record merges fields and moves the id between status indexes.
 
     Single-threaded regression for the merge the lock now guards: the
     second record must keep the first one's created_at, stamp
@@ -228,9 +228,9 @@ def test_history_record_merges_and_migrates_index() raises:
     _ = h._client.lrem("nova:tasks:history:status:succeeded", 0, tid)
 
     var m1 = TaskMessage(tid, "q", "{}", 1, 3, "2026-01-01T00:00:00Z")
-    _ = h.record(m1^, "running", "w1")
+    _ = h.record(m1, "running", "w1")
     var m2 = TaskMessage(tid, "q", "{}", 1, 3, "2026-01-01T00:00:00Z")
-    _ = h.record(m2^, "succeeded", "w1")
+    _ = h.record(m2, "succeeded", "w1")
 
     var in_running = len(h._client.lrange("nova:tasks:history:status:running", 0, -1))
     var in_succeeded = len(
@@ -244,7 +244,7 @@ def test_history_record_merges_and_migrates_index() raises:
         in_succeeded == 1,
         "id missing from (or duplicated in) the succeeded index",
     )
-    var rec = h.get(tid^)
+    var rec = h.get(tid)
     if rec is None:
         raise Error("record vanished")
     assert_true(
