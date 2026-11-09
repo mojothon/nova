@@ -101,7 +101,7 @@ def case_heartbeat_invariants() raises:
 
 
 def case_heartbeat_tick_clamping() raises:
-    """poll_tick never coarser than the interval, never above 1000 ms."""
+    """poll_tick is never coarser than the interval, never above 1000 ms."""
     # Default: already fine, unchanged.
     check(
         WsHeartbeat().to_hub_config().poll_tick_ms == 20,
@@ -207,7 +207,7 @@ def case_room_text_decoder() raises:
 
 
 def case_bus_connect_and_say(port: Int) raises:
-    """connect subscribes; say publishes and self-filters its echo."""
+    """Connect subscribes; say publishes and self-filters its echo."""
     var bus = WsRoomBus.connect("ws-test-chat", port=port)
     check(bus.origin.byte_length() > 0, "origin carries a CLIENT ID")
     check(bus.member_count() == 0, "room starts empty")
