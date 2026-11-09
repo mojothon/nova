@@ -164,7 +164,12 @@ def mark_shipped_upto(span_id):
     so an unlocked ``get``/``set`` pair would drop the marker of an
     export that finished between them.
     \"\"\"
-    with _PENDING_LOCK:
+    # The lock lives on sys.__dict__ (setdefault) so the drain side —
+    # Mojo, in trace/store.mojo — can share the very same object; a
+    # module-level Lock here is unreachable from there.
+    with __import__('sys').__dict__.setdefault(
+        '_nova_trace_pending_lock', __import__('threading').Lock()
+    ):
         sysmod = __import__('sys')
         pending = list(getattr(sysmod, '_nova_trace_pending_drain', None) or [])
         pending.append(span_id)

@@ -301,12 +301,41 @@ def mcp_notify(method: String, params: String = "{}") raises:
     _broadcast_frame("data: " + dumps(d) + "\n\n")
 
 
+def _mcp_lock() raises -> PythonObject:
+    """The in-process lock serializing subscriber-pool mutations.
+
+    The pool is touched from the reactor thread (GET handler appends) and
+    worker threads (broadcasts prune while walking): mutating the list
+    while another thread walks it raised IndexError and lost the whole
+    frame. The lock lives in the store so every accessor shares one.
+    """
+    return _mcp_store().setdefault(
+        PythonObject("_nova_mcp_lock"),
+        Python.import_module("threading").Lock(),
+    )
+
+
 def _broadcast_frame(full: String) raises:
     """Append a pre-formatted SSE frame to every live subscriber's queue.
 
     Subscribers marked ``closed`` are pruned lazily from the pool.
+    The whole prune-and-broadcast pass holds ``_mcp_lock()``: walking
+    the pool while the GET handler appends (or another broadcast
+    prunes) used to raise IndexError mid-walk and drop the frame for
+    every subscriber.
     """
     var subs = _mcp_subscribers()
+    var lock = _mcp_lock()
+    _ = lock.acquire()
+    try:
+        _broadcast_frame_locked(subs, full)
+    except e:
+        _ = lock.release()
+        raise e
+    _ = lock.release()
+
+
+def _broadcast_frame_locked(mut subs: PythonObject, full: String) raises:
     # Prune closed subscribers. Walk the pool **backwards** and mutate it in
     # place: an index below the one just removed never shifts. (A snapshot
     # is not an option here — ``PythonObject.copy()`` is Mojo's Copyable

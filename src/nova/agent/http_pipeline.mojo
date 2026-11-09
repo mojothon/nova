@@ -67,6 +67,29 @@ def _pipeline_runs() raises -> PythonObject:
     return cell[].obj_get("pipeline_runs")
 
 
+comptime PIPELINE_RUNS_MAX = 200
+"""In-memory run records kept per process; persistence archives the rest."""
+
+
+def _cap_pipeline_runs(mut runs: PythonObject) raises:
+    """Evict oldest entries once *runs* exceeds ``PIPELINE_RUNS_MAX``.
+
+    The table only ever grew: every run inserted a record and nothing
+    removed it, so a long-lived server leaked memory per pipeline run.
+    Python dicts keep insertion order, so popping from the front evicts
+    oldest-first; every run is persisted to SQLite anyway, so the
+    memory side may drop freely.
+    """
+    var overflow = (
+        Int(py=Python.int(runs.__len__())) - PIPELINE_RUNS_MAX
+    )
+    var i = 0
+    while i < overflow:
+        var oldest = Python.evaluate("lambda d: next(iter(d))")(runs)
+        _ = runs.pop(oldest)
+        i += 1
+
+
 def _new_pipeline_run_id() raises -> String:
     """Mint a fresh pipeline run id (``pipeline-<12 hex chars>``)."""
     return "pipeline-" + random_hex(6)
@@ -219,7 +242,9 @@ def pipeline_run_handler(req: NovaRequest) raises -> Response:
     _ = rec.__setitem__("error", value=PythonObject(""))
     _ = rec.__setitem__("created_at", value=PythonObject(created_at))
     _ = rec.__setitem__("updated_at", value=PythonObject(created_at))
-    _ = _pipeline_runs().__setitem__(PythonObject(run_id), value=rec)
+    var runs = _pipeline_runs()
+    _ = runs.__setitem__(PythonObject(run_id), value=rec)
+    _cap_pipeline_runs(runs)
 
     var db_path = _get_str(agent_cell(), "db_path")
     var conn = _persist_conn()

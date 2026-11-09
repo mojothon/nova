@@ -13,6 +13,7 @@ Validates the declarative multi-step workflow:
 from std.python import Python, PythonObject
 
 from nova.agent import AgentPipeline
+from nova.agent.http_pipeline import _cap_pipeline_runs
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -187,6 +188,46 @@ def test_run_twice_recomputes() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def _py_is_none(v: PythonObject) raises -> Int:
+    return Int(py=Python.int(Python.evaluate("lambda v: v is None")(v)))
+
+
+def test_pipeline_run_cap_is_enforced() raises:
+    """The in-memory run table is capped; persistence is the archive.
+
+    ``POST /agent/pipeline/{name}/run`` inserts one record into a
+    process-lifetime dict that nothing ever shrank: a long-running
+    server accumulated one entry (plus a live record dict) per run,
+    forever. Persistence already archives every run, so the memory
+    side may evict oldest-first once over the cap.
+    """
+    var runs = Python.dict()
+    for i in range(305):
+        _ = runs.__setitem__(
+            PythonObject("run-" + String(i)),
+            value=PythonObject("rec-" + String(i)),
+        )
+    _cap_pipeline_runs(runs)
+    assert_true(
+        Int(py=runs.__len__()) == 200,
+        "cap not enforced: " + String(runs.__len__()),
+    )
+    assert_true(
+        _py_is_none(runs.get(PythonObject("run-0"))) != 0,
+        "oldest run survived the cap",
+    )
+    assert_true(
+        _py_is_none(runs.get(PythonObject("run-304"))) == 0,
+        "newest run was evicted by mistake",
+    )
+    var runs2 = Python.dict()
+    _cap_pipeline_runs(runs2)
+    assert_true(
+        Int(py=runs2.__len__()) == 0,
+        "capping an empty table must be a no-op",
+    )
+
+
 def main() raises:
     test_empty_pipeline()
     print("  PASS test_empty_pipeline")
@@ -204,4 +245,6 @@ def main() raises:
     print("  PASS test_parallel_error_propagates")
     test_run_twice_recomputes()
     print("  PASS test_run_twice_recomputes")
-    print("test_agent_pipeline: PASS (8 tests)")
+    test_pipeline_run_cap_is_enforced()
+    print("  PASS test_pipeline_run_cap_is_enforced")
+    print("test_agent_pipeline: PASS (9 tests)")

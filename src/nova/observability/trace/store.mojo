@@ -53,10 +53,19 @@ def _drain_pending_export() raises:
     different version must not be silently dropped either.
     """
     var d = Python.import_module("sys").__getattr__("__dict__")
+    # Take the writer's lock around get→pop: an export finishing between
+    # the two calls had its marker erased by the pop, so the drain point
+    # never advanced and the next export shipped those spans again.
+    var lock = d.setdefault(
+        PythonObject("_nova_trace_pending_lock"),
+        Python.import_module("threading").Lock(),
+    )
+    _ = lock.acquire()
     var pending = d.get(PythonObject("_nova_trace_pending_drain"))
+    _ = d.pop(PythonObject("_nova_trace_pending_drain"), PythonObject(None))
+    _ = lock.release()
     if _is_py_none(pending):
         return
-    _ = d.pop(PythonObject("_nova_trace_pending_drain"), PythonObject(None))
     # ``isinstance`` is a builtin, so the list-or-bare normalization costs
     # one attribute lookup and a call instead of a compile: this runs at
     # every read of the store, not once per process.

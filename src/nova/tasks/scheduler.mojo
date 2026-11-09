@@ -189,9 +189,29 @@ struct TaskScheduler(Movable):
         var next_t = PythonObject(now + Float64(interval_ms) / 1000.0)
         _py_setitem(job, PythonObject("next"), next_t)
 
-        var jid = self._next_id
-        self._next_id = jid + 1
-        _py_setitem(self._jobs, PythonObject(jid), job)
+        var jid = self._register(job_fn, job)
+        return jid
+
+    def _register(mut self, job_fn: PythonObject, job: PythonObject) raises -> Int:
+        """Insert a job under the loop lock and mint its id.
+
+        The scheduler thread iterates ``_jobs`` under ``_lock``; the
+        registration paths used to write it bare, so a concurrent
+        ``add_*`` could trip the dict-iteration RuntimeError on
+        CPython 3.13+, and the unlocked ``_next_id`` read-modify-write
+        could hand the same id to two threads (a later ``remove`` then
+        killed the wrong job).
+        """
+        var jid = 0
+        _ = self._lock.acquire()
+        try:
+            jid = self._next_id
+            self._next_id = jid + 1
+            _py_setitem(self._jobs, PythonObject(jid), job)
+        except e:
+            _ = self._lock.release()
+            raise e
+        _ = self._lock.release()
         return jid
 
     def add_cron(mut self, job_fn: PythonObject, expr: String) raises -> Int:
@@ -209,14 +229,18 @@ struct TaskScheduler(Movable):
         _py_setitem(job, PythonObject("cron"), PythonObject(expr))
         _py_setitem(job, PythonObject("next"), next_t)
 
-        var jid = self._next_id
-        self._next_id = jid + 1
-        _py_setitem(self._jobs, PythonObject(jid), job)
+        var jid = self._register(job_fn, job)
         return jid
 
     def remove(mut self, job_id: Int) raises:
         """Remove a job by id (no-op if absent)."""
-        _ = self._jobs.pop(PythonObject(job_id), Python.none())
+        _ = self._lock.acquire()
+        try:
+            _ = self._jobs.pop(PythonObject(job_id), Python.none())
+        except e:
+            _ = self._lock.release()
+            raise e
+        _ = self._lock.release()
 
     # ── Lifecycle ─────────────────────────────────────────────────────
 
