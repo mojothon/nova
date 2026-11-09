@@ -58,9 +58,16 @@ struct AgentPersistence(Movable):
         self.db_path = db_path
         var sqlite3 = Python.import_module("sqlite3")
         var conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
-        _ = conn.execute("PRAGMA journal_mode=WAL")
-        self.conn = conn
-        self._ensure_schema()
+        try:
+            _ = conn.execute("PRAGMA journal_mode=WAL")
+            self.conn = conn
+            self._ensure_schema()
+        except e:
+            # Schema failure (disk full, locked db) used to leak the just-
+            # opened connection: nobody else closes it, and the next retry
+            # opens another one.
+            _ = conn.close()
+            raise e
 
     def __init__(out self, *, deinit move: Self):
         self.db_path = move.db_path

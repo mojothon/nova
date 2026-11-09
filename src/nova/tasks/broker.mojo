@@ -687,13 +687,45 @@ struct QueueWorker(Movable):
         simulate a Redis outage)."""
         self._broker.close()
 
+    def _history_write(
+        self,
+        method_name: String,
+        msg: TaskMessage,
+        err: String = "",
+    ) raises:
+        """One history write, logged to stderr on failure.
+
+        History recording goes through the per-record Redis lock (up to
+        8 s of retries) and can raise on a broken connection. It must
+        never decide whether the task gets acknowledged: on the plain
+        path the task has already left the queue, so a raise between
+        consume and ``retry_or_dlq`` lost the task outright.
+        """
+        if self._history is None:
+            return
+        try:
+            if method_name == "started":
+                _ = self._history.value().record_started(msg, self._worker_name)
+            elif method_name == "succeeded":
+                _ = self._history.value().record_succeeded(msg, self._worker_name)
+            else:
+                _ = self._history.value().record_failed(msg, self._worker_name, err)
+        except e:
+            Python.import_module("sys").stderr.write(
+                "nova.tasks.worker: history."
+                + method_name
+                + " failed ("
+                + String(e)
+                + "); continuing\n"
+            )
+
+
     def _handle(
         self,
         msg: TaskMessage,
         handler: def(TaskMessage) raises thin -> Bool,
     ) raises:
-        if self._history is not None:
-            _ = self._history.value().record_started(msg, self._worker_name)
+        self._history_write("started", msg)
         var ok = False
         var err = String()
         try:
@@ -701,10 +733,7 @@ struct QueueWorker(Movable):
         except e:
             err = String(e)
         if ok:
-            if self._history is not None:
-                _ = self._history.value().record_succeeded(
-                    msg, self._worker_name
-                )
+            self._history_write("succeeded", msg)
             if self._broker.is_reliable():
                 # On the plain path the task left the queue when it was
                 # consumed. On the reliable one it was only *reserved* —
@@ -715,8 +744,7 @@ struct QueueWorker(Movable):
             return
         if err == "":
             err = "handler returned False"
-        if self._history is not None:
-            _ = self._history.value().record_failed(msg, self._worker_name, err)
+        self._history_write("failed", msg, err)
         _ = self._broker.retry_or_dlq(msg, err)
 
 
@@ -834,8 +862,7 @@ struct ReliableQueueWorker(Movable):
         msg: TaskMessage,
         handler: def(TaskMessage) raises thin -> Bool,
     ) raises:
-        if self._history is not None:
-            _ = self._history.value().record_started(msg, self._worker_name)
+        self._history_write("started", msg)
         var ok = False
         var err = String()
         try:
@@ -843,14 +870,10 @@ struct ReliableQueueWorker(Movable):
         except e:
             err = String(e)
         if ok:
-            if self._history is not None:
-                _ = self._history.value().record_succeeded(
-                    msg, self._worker_name
-                )
+            self._history_write("succeeded", msg)
             _ = self._broker.ack(msg)
             return
         if err == "":
             err = "handler returned False"
-        if self._history is not None:
-            _ = self._history.value().record_failed(msg, self._worker_name, err)
+        self._history_write("failed", msg, err)
         _ = self._broker.fail_reliable(msg, err)
