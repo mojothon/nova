@@ -195,7 +195,9 @@ def test_schema_typename() raises:
     var schema = GraphQLSchema("test-app")
     var result = schema.execute("{ __typename }", Python.dict())
     var data = result["data"]
-    _assert_equal_str(String(data["__typename"]), "test-app", "typename matches")
+    # __typename is the *type* name of the enclosing object (the root
+    # operation type per the spec), not the schema's metadata name.
+    _assert_equal_str(String(data["__typename"]), "Query", "typename is the root type")
     print("[OK] test_schema_typename passed")
 
 
@@ -1327,6 +1329,84 @@ def test_execution_budget() raises:
     print("[OK] test_execution_budget passed")
 
 
+
+
+def test_alias_is_the_response_key() raises:
+    # Alias support: `{ a: hello }` must select the schema field
+    # `hello` and land its data under the key `a` -- the parser
+    # previously read the alias as the field name.
+    var schema = GraphQLSchema("alias-test")
+    var r = Python.evaluate("lambda args, ctx: '{\"x\": \"world\"}'")
+    schema.query("hello", "String", r)
+    var result = schema.execute("{ a: hello b: hello }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "aliased fields execute")
+    var data = result["data"]
+    _assert_true(data.__contains__("a"), "first alias is the response key")
+    _assert_true(data.__contains__("b"), "second alias is the response key")
+    _assert_true(not data.__contains__("hello"), "aliased field must not appear under its own name")
+    var f = Python.evaluate("lambda d: d['data']['a']['x'] == 'world' and d['data']['b']['x'] == 'world'")
+    _assert_true(Int(py=f(result)) == 1, "both aliases carry the resolver data")
+    print("[OK] test_alias_is_the_response_key passed")
+
+
+def test_fragment_on_root_type() raises:
+    # `... on Query` is legal GraphQL: the roots exist implicitly
+    # (query()/mutation() attach fields without object_type calls).
+    var schema = GraphQLSchema("frag-root")
+    var r = Python.evaluate("lambda args, ctx: '{\"x\": 1}'")
+    schema.query("hello", "String", r)
+    var result = schema.execute(
+        "fragment F on Query { hello }" + chr(10) + "query { ...F }",
+        Python.dict(),
+    )
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "root-conditioned fragment expands")
+    var f = Python.evaluate("lambda d: d['data']['hello']['x']")
+    _assert_equal_str(String(f(result)), "1", "fragment field lands in data")
+    print("[OK] test_fragment_on_root_type passed")
+
+
+def test_depth_budget_refuses_deep_documents() raises:
+    var schema = GraphQLSchema("shallow", GraphQLLimits(max_depth=2))
+    var r = Python.evaluate("lambda args, ctx: '{}'")
+    schema.query("hello", "Deep", r)
+    var raised = False
+    try:
+        var _ = schema.execute("{ hello { hello { hello { hello } } } }", Python.dict())
+    except:
+        raised = True
+    _assert_true(raised, "depth beyond the budget is refused")
+    var ok = schema.execute("{ hello }", Python.dict())
+    var errors = ok["errors"]
+    _assert_equal_int(len(errors), 0, "within-budget document still runs")
+    print("[OK] test_depth_budget_refuses_deep_documents passed")
+
+
+def test_state_roundtrip() raises:
+    var schema = GraphQLSchema("roundtrip")
+    var r = Python.evaluate("lambda args, ctx: '{\"x\": \"kept\"}'")
+    schema.query("hello", "String", r)
+    var revived = GraphQLSchema.from_state(schema.export_state())
+    var result = revived.execute("{ hello }", Python.dict())
+    var errors = result["errors"]
+    _assert_equal_int(len(errors), 0, "revived schema executes")
+    var f = Python.evaluate("lambda d: d['data']['hello']['x']")
+    _assert_equal_str(String(f(result)), "kept", "revived resolver still answers")
+    print("[OK] test_state_roundtrip passed")
+
+
+def test_limits_validate_rejects_nonpositive() raises:
+    var ok = GraphQLLimits()
+    ok.validate()  # defaults are positive
+    var bad = GraphQLLimits(max_depth=0)
+    var raised = False
+    try:
+        bad.validate()
+    except:
+        raised = True
+    _assert_true(raised, "non-positive limit must be rejected")
+    print("[OK] test_limits_validate_rejects_nonpositive passed")
 def main() raises:
     test_tokenizer_delimiter_budget()
     test_execution_budget()
@@ -1384,6 +1464,12 @@ def main() raises:
     test_resolver_returns_json_string()
     test_error_elements_are_objects()
     test_execute_document_returns_value()
+    test_alias_is_the_response_key()
+    test_fragment_on_root_type()
+    test_depth_budget_refuses_deep_documents()
+    test_state_roundtrip()
+    test_limits_validate_rejects_nonpositive()
+
     print()
     print("-" * 60)
-    print("ALL GRAPHQL TESTS PASSED (47/47)")
+    print("ALL GRAPHQL TESTS PASSED (59 tests)")

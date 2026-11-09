@@ -472,6 +472,21 @@ def _validate_input(variables: PythonObject, limits: GraphQLLimits, query_bytes:
 # ── Type kind enum ──────────────────────────────────────────────────
 
 
+def _is_root_type(tname: String) -> Bool:
+    """Whether *tname* is one of the three implicit root types.
+
+    ``query()`` / ``mutation()`` / ``subscription()`` attach fields to
+    ``Query`` / ``Mutation`` / ``Subscription`` without a separate
+    ``object_type`` call, so a fragment conditioned on a root
+    (``... on Query``) is legal GraphQL even though the roots never
+    appear in the ``types`` table.  Used only by the fragment
+    type-condition checks — :meth:`_ctx_type_declares` keeps its own
+    root handling, where the roots are *closed* for Query/Mutation and
+    ``Subscription`` stays open.
+    """
+    return tname == "Query" or tname == "Mutation" or tname == "Subscription"
+
+
 struct TypeKind(Copyable, ImplicitlyCopyable):
     """GraphQL type kind constants."""
     var value: String
@@ -1010,8 +1025,10 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 )
                 continue
             if field_name == "__typename":
-                var tname = Value(self.name)
-                data.set("__typename", tname)
+                # Per the spec this is the *type* name of the enclosing
+                # object — the root operation type (Query/Mutation),
+                # not the schema's own metadata name.
+                data.set("__typename", Value(root_type_name))
                 continue
             var field_def = fields_map.get(PythonObject(field_name))
             if _py_is_none(field_def):
@@ -1040,7 +1057,14 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 context,
                 budget_addr,
             )
-            data.set(field_name, filtered)
+            # The response key is the alias when one was given, else
+            # the field name (same rule as the nested layers below).
+            var out_key = field_name
+            if py_dict_contains(sel, "alias"):
+                var a = String(sel["alias"])
+                if a.byte_length() > 0:
+                    out_key = a
+            data.set(out_key, filtered)
 
         var result = loads("{}")
         result.set("data", data)
@@ -1229,7 +1253,15 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
         return ops[0]
 
     def _type_exists(mut self, tname: String) raises -> Bool:
-        """True when *tname* is registered in the schema (any kind)."""
+        """True when *tname* is registered in the schema (any kind).
+
+        Deliberately table-only: callers use it to decide whether a
+        type carries *closed* field declarations (see
+        :meth:`_ctx_type_declares`), and the roots are open there —
+        ``Subscription`` has no entry in ``self.types`` and its fields
+        must not be strictly validated.  Fragment type conditions get
+        their root allowance from :func:`_is_root_type` instead.
+        """
         return py_dict_contains(self.types, tname)
 
 
@@ -1392,7 +1424,9 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     ))
                     continue
                 var frag_type = String(frag["type"])
-                if not self._type_exists(frag_type):
+                if not self._type_exists(frag_type) and not _is_root_type(
+                    frag_type
+                ):
                     _ = errors.append(PythonObject(
                         "Unknown fragment type: " + frag_type
                     ))
@@ -1420,7 +1454,9 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                     node, "INLINE_FRAGMENT", errors
                 )
                 var cond_type = String(node["inline_on"])
-                if not self._type_exists(cond_type):
+                if not self._type_exists(cond_type) and not _is_root_type(
+                    cond_type
+                ):
                     _ = errors.append(PythonObject(
                         "Unknown fragment type: " + cond_type
                     ))
@@ -1636,7 +1672,16 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
                 val = self._filter_value(
                     val, sub, child_type, context, budget_addr
                 )
-            out.set(fname, val)
+            # The response key is the alias when one was given, else
+            # the field name -- per the spec, two aliases of one field
+            # are two entries, and an aliased field must not appear
+            # under its own name.
+            var out_key = fname
+            if py_dict_contains(node, "alias"):
+                var a = String(node["alias"])
+                if a.byte_length() > 0:
+                    out_key = a
+            out.set(out_key, val)
         return out^
 
     def _filter_value(

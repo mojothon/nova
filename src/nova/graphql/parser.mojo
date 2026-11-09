@@ -408,6 +408,16 @@ def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
         return PythonObject(None)
     var name = String(_token_value(tokens, _pos_get(pos)))
     _pos_set(pos, _pos_get(pos) + 1)
+    # GraphQL alias: `alias: field`.  The alias is the response key and
+    # the IDENT that follows selects the schema field; without it a
+    # document like `{ a: hello }` would look up a field named "a".
+    var alias = ""
+    if _token_kind(tokens, _pos_get(pos)) == ":":
+        _pos_set(pos, _pos_get(pos) + 1)
+        if _token_kind(tokens, _pos_get(pos)) == "IDENT":
+            alias = name
+            name = String(_token_value(tokens, _pos_get(pos)))
+            _pos_set(pos, _pos_get(pos) + 1)
     var args = Python.dict()
     if _token_kind(tokens, _pos_get(pos)) == "(":
         args = _parse_arguments(tokens, pos)
@@ -422,6 +432,7 @@ def _parse_selection(tokens: PythonObject, pos: PythonObject) raises -> PythonOb
         directives = directives.__add__(trailing)
     var node = Python.dict()
     _ = node.__setitem__("field", value=PythonObject(name))
+    _ = node.__setitem__("alias", value=PythonObject(alias))
     _ = node.__setitem__("args", value=args)
     _ = node.__setitem__("selections", value=sub)
     _ = node.__setitem__("directives", value=directives)
