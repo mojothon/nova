@@ -857,6 +857,39 @@ struct ReliableQueueWorker(Movable):
         simulate a Redis outage)."""
         self._broker.close()
 
+    def _history_write(
+        self,
+        method_name: String,
+        msg: TaskMessage,
+        err: String = "",
+    ) raises:
+        """One history write, logged to stderr on failure.
+
+        Same contract as :class:`QueueWorker._history_write`: history
+        recording must never decide whether the task is acked or
+        failed-over, because the reservation still belongs to us here
+        and a raise before ``fail_reliable`` would stall the lease
+        until expiry.
+        """
+        if self._history is None:
+            return
+        try:
+            if method_name == "started":
+                _ = self._history.value().record_started(msg, self._worker_name)
+            elif method_name == "succeeded":
+                _ = self._history.value().record_succeeded(msg, self._worker_name)
+            else:
+                _ = self._history.value().record_failed(msg, self._worker_name, err)
+        except e:
+            Python.import_module("sys").stderr.write(
+                "nova.tasks.worker: history."
+                + method_name
+                + " failed ("
+                + String(e)
+                + "); continuing\n"
+            )
+
+
     def _handle(
         self,
         msg: TaskMessage,
