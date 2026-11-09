@@ -22,7 +22,13 @@ from nova.agent import Agent, agent_init, register_agent
 from nova.agent.store import (
     AgentPersistence,
     persist_append_event,
+    persist_link_task_approval,
     persist_load_events,
+    persist_load_pending,
+    persist_load_pipeline_run,
+    persist_list_pipeline_runs,
+    persist_save_pipeline_run,
+    persist_update_pipeline_run,
 )
 from nova.agent.agent import _str_to_bytes
 from nova.agent.http_state import agent_cell
@@ -338,6 +344,79 @@ def test_persist_load_events_window() raises:
     )
 
 
+def test_pipeline_persist_roundtrip() raises:
+    """The six pipeline/approval persistence helpers, end to end.
+
+    Zero test referenced these before; they back the run-history
+    endpoint and the HITL approval linkage, and Mojo does not check
+    zero-reference method bodies.
+    """
+    var db = "/tmp/nova_persist_pipeline_roundtrip.db"
+    var rm = Python.import_module("os").remove
+    try:
+        _ = rm(db)
+    except:
+        pass
+    var store = AgentPersistence(db)
+    var conn = store.conn
+
+    # save → terminal update → load
+    persist_save_pipeline_run(conn, "run-1", "deploy", "in-1", "2026-01-01T00:00:00")
+    persist_update_pipeline_run(conn, "run-1", "completed", "out-1", "", "2026-01-01T00:01:00")
+    var rec = persist_load_pipeline_run(conn, "run-1")
+    assert_true(
+        String(rec["status"]) == "completed" and String(rec["output"]) == "out-1",
+        "terminal update not persisted: " + String(rec),
+    )
+
+    # unknown run → None
+    var missing = persist_load_pipeline_run(conn, "nope")
+    assert_true(
+        Int(py=Python.evaluate("lambda v: v is None")(missing)) == 1,
+        "unknown run should load as None",
+    )
+
+    # list: newest first, honour the limit
+    persist_save_pipeline_run(conn, "run-2", "deploy", "in-2", "2026-01-02T00:00:00")
+    var runs = persist_list_pipeline_runs(conn, "deploy", 1)
+    assert_true(
+        Int(py=Python.int(runs.__len__())) == 1
+        and String(runs[0]["run_id"]) == "run-2",
+        "list should return only the newest run",
+    )
+
+    # approval linkage: seed a task and a pending approval, link,
+    # then confirm both the link and the pending listing.
+    _ = conn.execute(
+        "INSERT INTO agent_tasks (task_id, message, status, approval_id, content, error, created_at, updated_at)"
+        " VALUES ('task-9', 'hi', 'running', '', '', '', '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+        Python.list(),
+    )
+    _ = conn.execute(
+        "INSERT INTO agent_approvals (approval_id, message, tool_name, tool_args, tool_call_id, task_id, status, decided, created_at)"
+        " VALUES ('ap-1', 'run x', 'bash', '{}', 'call-1', 'task-9', 'pending', '', '2026-01-01T00:00:00')",
+        Python.list(),
+    )
+    persist_link_task_approval(conn, "task-9", "ap-1")
+    var linked = conn.execute(
+        "SELECT approval_id, updated_at FROM agent_tasks WHERE task_id = 'task-9'",
+        Python.list(),
+    ).fetchone()
+    assert_true(
+        String(linked[0]) == "ap-1" and String(linked[1]) != "2026-01-01T00:00:00",
+        "link should set approval_id and bump updated_at",
+    )
+    var pending = persist_load_pending(conn)
+    var pending_ids = Python.evaluate("lambda l: [r[\"approval_id\"] for r in l]")(pending)
+    assert_true(
+        Int(py=Python.evaluate("lambda l: \"ap-1\" in l")(pending_ids)) == 1,
+        "pending approval missing from persist_load_pending",
+    )
+    _ = conn.close()
+    try:
+        _ = rm(db)
+    except:
+        pass
 def main() raises:
     try:
         test_persist_load_events_window()
@@ -347,6 +426,8 @@ def main() raises:
         test_agent_persist_task_records()
         print("test_agent_persist: PASS (task records + /agent/tasks)")
         test_agent_persist_sse_replay()
+        test_pipeline_persist_roundtrip()
+        print("test_agent_persist: PASS (pipeline persist roundtrip)")
         print("test_agent_persist: PASS (SSE history replay)")
     except e:
         _stop_servers()

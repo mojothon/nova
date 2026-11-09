@@ -17,6 +17,8 @@ from nova.testing.client import TestClient, body_text
 from nova.middlewares.cors import CORSMiddleware, CorsConfig
 from nova.middlewares.logger import LoggerMiddleware, LOG_LEVEL_INFO
 from nova.middlewares.recovery import RecoveryMiddleware
+from nova.middlewares.legacy_errors import LegacyErrorBodiesMiddleware
+from nova.http.problem import problem, validation_problem
 from nova.middlewares.ratelimit import (
     STRIPES,
     CELL_STRIDE,
@@ -111,6 +113,33 @@ def _crash_ctrl(req: NovaRequest) raises -> Response:
     """Raise a detail containing a rare control byte (< 32, not \t/\n/\r)."""
     raise Error("boom" + chr(1) + "end")
 
+
+
+
+def _doc_bytes(doc: String) -> List[UInt8]:
+    var out = List[UInt8]()
+    for b in doc.as_bytes():
+        out.append(b)
+    return out^
+
+
+def _problem_resp(req: NovaRequest) raises -> Response:
+    """A framework-shaped 409 problem document."""
+    var doc = problem(409, "conflicting state").to_json()
+    var resp = Response(status=409, body=_doc_bytes(doc))
+    resp.headers.set("Content-Type", "application/problem+json")
+    return resp^
+
+
+def _problem_validation_resp(req: NovaRequest) raises -> Response:
+    """A 422 validation problem whose detail is the errors array."""
+    var errs = List[String]()
+    errs.append("name: required")
+    errs.append("age: must be positive")
+    var doc = validation_problem(errs).to_json()
+    var resp = Response(status=422, body=_doc_bytes(doc))
+    resp.headers.set("Content-Type", "application/problem+json")
+    return resp^
 
 # ── Test: CorsConfig ─────────────────────────────────────────────────────
 
@@ -697,6 +726,54 @@ def test_composition_with_crash() raises:
 
 # ── Main ─────────────────────────────────────────────────────────────────
 
+# ── Test: LegacyErrorBodiesMiddleware ────────────────────────────────────
+
+def test_legacy_rewrites_problem_document() raises:
+    var app = Nova()
+    var lm = LegacyErrorBodiesMiddleware()
+    app.add_middleware(lm.install())
+    app.get("/conflict", _problem_resp)
+    app.get("/hi", _ok)
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/conflict")
+    assert_true(resp.status == 409, "status preserved")
+    var ct = String(resp.headers.get("Content-Type"))
+    assert_true(
+        ct.find("application/json") == 0,
+        "problem+json must become plain json, got: " + ct,
+    )
+    var body = _body_str(resp)
+    assert_true(
+        body.find('{"status":409,"detail":"conflicting state"}') == 0,
+        "legacy shape: " + body,
+    )
+
+    # a 2xx must pass through untouched
+    var ok = client.get("/hi")
+    assert_true(
+        _body_str(ok) == "ok" and ok.status == 200,
+        "2xx passthrough",
+    )
+    print("[PASS] legacy_rewrites_problem_document")
+
+
+def test_legacy_keeps_validation_array() raises:
+    var app = Nova()
+    var lm = LegacyErrorBodiesMiddleware()
+    app.add_middleware(lm.install())
+    app.get("/validate", _problem_validation_resp)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/validate")
+    var body = _body_str(resp)
+    # Validation came back as {"detail": [...]} in 1.x — the array must
+    # stay an array, not gain a second layer of escaping.
+    assert_true(
+        body.find('{"detail":["name: required","age: must be positive"]}') == 0,
+        "errors array carried as JSON: " + body,
+    )
+    print("[PASS] legacy_keeps_validation_array")
+
 def main() raises:
     print("=== Nova Middleware Tests ===\n")
 
@@ -741,8 +818,12 @@ def main() raises:
     test_requestid_passthrough()
     test_requestid_custom_header()
 
+    # LegacyErrorBodiesMiddleware
+    test_legacy_rewrites_problem_document()
+    test_legacy_keeps_validation_array()
+
     # Composition
     test_composition_basic()
     test_composition_with_crash()
 
-    print("\n=== ALL MIDDLEWARE TESTS PASSED (" + String(21) + " tests) ===")
+    print("\n=== ALL MIDDLEWARE TESTS PASSED (" + String(23) + " tests) ===")

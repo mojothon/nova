@@ -18,7 +18,11 @@ Validates:
 from std.collections import Dict
 
 from nova import Nova
-from nova.http.responses import text
+from nova.http.responses import (
+    allow_header,
+    method_not_allowed,
+    text,
+)
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.testing.check import check
@@ -262,6 +266,47 @@ def _test_duplicate_name_raises() raises:
 # ── Main ───────────────────────────────────────────────────────────
 
 
+def _test_405_semantics() raises:
+    """allow_header joins, method_not_allowed carries the mandatory Allow.
+
+    Both helpers had zero test references: they are the routing 405
+    path (RFC 9110 §15.5.6), and Mojo does not check zero-reference
+    method bodies.
+    """
+    var methods = List[String]()
+    methods.append("GET")
+    methods.append("POST")
+    check(
+        allow_header(methods^) == "GET, POST",
+        "allow_header should join with comma-space",
+    )
+    var single = List[String]()
+    single.append("GET")
+    check(
+        allow_header(single^) == "GET",
+        "single-method Allow should not gain a separator",
+    )
+
+    var resp = method_not_allowed("GET, POST", "use the API instead")
+    check(
+        Int(resp.status) == 405,
+        "method_not_allowed must answer 405, got " + String(resp.status),
+    )
+    check(
+        resp.headers.get("Allow") == "GET, POST",
+        "405 must carry Allow, got: " + resp.headers.get("Allow"),
+    )
+    var body = body_text(resp)
+    check(
+        body.find("Method Not Allowed: use the API instead") == 0,
+        "detail should follow the reason line: " + body,
+    )
+
+    var bare = method_not_allowed("GET")
+    check(
+        body_text(bare) == "Method Not Allowed",
+        "no detail means a bare reason line, got: " + body_text(bare),
+    )
 def main() raises:
     _test_no_params()
     _test_one_param()
@@ -273,4 +318,5 @@ def main() raises:
     _test_missing_value_raises()
     _test_unknown_name_raises()
     _test_duplicate_name_raises()
+    _test_405_semantics()
     print("=== All url_for Tests PASSED ===")

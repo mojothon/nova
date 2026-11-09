@@ -187,6 +187,58 @@ def _test_jinja2_string() raises:
     _assert_eq("jinja2_string:body", body, "Hello, Jinja!")
 
 
+def _test_add_file_get_load_dir() raises:
+    """File-based registration: add_file, get, load_dir.
+
+    Zero test touched these before, while the module docstring
+    claimed load_dir was covered — the file-reading and directory
+    scanning paths were compile-only.
+    """
+    var tmp = Python.import_module("tempfile").mkdtemp()
+    var join = Python.import_module("os").path.join
+    var write = Python.import_module("builtins").open
+
+    var reg = TemplateRegistry()
+    # add_file: read, compile, store under the given name.
+    var p1 = String(py=join(tmp, "one.html"))
+    _ = Python.evaluate(
+        "lambda f, c: open(f, 'w').write(c)"
+    )(p1, "Hello {{ name }}")
+    reg.add_file("one", p1)
+    var t = reg.get("one")
+    var ctx = TemplateContext()
+    ctx.set("name", "Mojo")
+    _assert_eq("add_file:render", t.render(ctx), "Hello Mojo")
+
+    # get of a missing name raises TemplateError.
+    var raised = False
+    try:
+        var _ = reg.get("nope")
+    except e:
+        raised = True
+    _assert_eq("get:unknown raises", "raised" if raised else "no", "raised")
+
+    # load_dir: every .html file, named by its stem; non-.html files
+    # are skipped; a same-named earlier registration is overwritten.
+    _ = Python.evaluate(
+        "lambda f, c: open(f, 'w').write(c)"
+    )(String(py=join(tmp, "two.html")), "two {{ n }}")
+    _ = Python.evaluate(
+        "lambda f: open(f, 'w').write('ignore me')"
+    )(String(py=join(tmp, "notes.txt")))
+    reg.add("one", "OLD {{ n }}")
+    reg.load_dir(String(py=tmp))
+    var t2 = reg.get("two")
+    ctx.set("n", "x")
+    _assert_eq("load_dir:two", t2.render(ctx), "two x")
+    # The directory copy of one.html overwrites the earlier add(),
+    # exactly as the docstring promises.
+    _assert_eq("load_dir:overwrite", reg.get("one").render(ctx), "Hello Mojo")
+
+    var cleanup = Python.import_module("shutil").rmtree
+    _ = cleanup(tmp)
+    print("[PASS] template add_file/get/load_dir")
+
 # ── Main ───────────────────────────────────────────────────────────
 
 
@@ -204,4 +256,5 @@ def main() raises:
     _test_get_unknown_raises()
     _test_flare_inline()
     _test_jinja2_string()
+    _test_add_file_get_load_dir()
     print("=== All Template Tests PASSED ===")
