@@ -148,15 +148,15 @@ def case_null_vs_empty_over_libpq() raises:
 
 
 def case_transaction_commit_rollback_savepoint() raises:
-    """begin/commit, begin/rollback, and a savepoint partial undo."""
+    """Begin/commit, begin/rollback, and a savepoint partial undo."""
     var conn = Connection(_conninfo())
-    conn.execute(
+    _ = conn.execute(
         "CREATE TEMP TABLE pg_temp.acc (amount int8)"
     )
 
     var tx = conn.begin()
-    tx.execute("INSERT INTO acc VALUES (10)")
-    tx.commit()
+    _ = tx.execute("INSERT INTO acc VALUES (10)")
+    _ = tx.commit()
     check(
         conn.query("SELECT count(*) AS n FROM acc").row(0).int64("n")
         == Int64(1),
@@ -164,8 +164,8 @@ def case_transaction_commit_rollback_savepoint() raises:
     )
 
     var tx2 = conn.begin()
-    tx2.execute("INSERT INTO acc VALUES (5)")
-    tx2.rollback()
+    _ = tx2.execute("INSERT INTO acc VALUES (5)")
+    _ = tx2.rollback()
     check(
         conn.query("SELECT count(*) AS n FROM acc").row(0).int64("n")
         == Int64(1),
@@ -173,12 +173,12 @@ def case_transaction_commit_rollback_savepoint() raises:
     )
 
     var tx3 = conn.begin()
-    tx3.execute("INSERT INTO acc VALUES (1)")
-    tx3.savepoint("s1")
-    tx3.execute("INSERT INTO acc VALUES (2)")
-    tx3.rollback_to("s1")
-    tx3.release("s1")
-    tx3.commit()
+    _ = tx3.execute("INSERT INTO acc VALUES (1)")
+    _ = tx3.savepoint("s1")
+    _ = tx3.execute("INSERT INTO acc VALUES (2)")
+    _ = tx3.rollback_to("s1")
+    _ = tx3.release("s1")
+    _ = tx3.commit()
     check(
         conn.query("SELECT sum(amount) AS n FROM acc").row(0).int64("n")
         == Int64(11),
@@ -191,7 +191,7 @@ def case_transaction_commit_rollback_savepoint() raises:
 
 
 def case_prepare_and_reuse() raises:
-    """prepare once, execute with different params."""
+    """Prepare once, execute with different params."""
     var conn = Connection(_conninfo())
     var stmt = conn.prepare("pg_live_by_v", "SELECT $1::int8 AS v")
     check(stmt.sql().find("$1") >= 0, "statement keeps its SQL")
@@ -201,7 +201,7 @@ def case_prepare_and_reuse() raises:
             res.row(0).int64("v") == Int64(40 + i),
             "prepared param " + String(i),
         )
-    stmt.deallocate()
+    _ = stmt.deallocate()
     conn.close()
 
 
@@ -211,13 +211,13 @@ def case_prepare_and_reuse() raises:
 def case_sqlstate_integrity() raises:
     """A real unique violation surfaces as 23505, non-retryable."""
     var conn = Connection(_conninfo())
-    conn.execute(
+    _ = conn.execute(
         "CREATE TEMP TABLE pg_temp.u (id int8 PRIMARY KEY)"
     )
-    conn.execute("INSERT INTO u VALUES (1)")
+    _ = conn.execute("INSERT INTO u VALUES (1)")
     var state = ""
     try:
-        conn.execute("INSERT INTO u VALUES (1)")
+        _ = conn.execute("INSERT INTO u VALUES (1)")
     except err:
         state = sqlstate_of(String(err))
     check(state == "23505", "unique violation is 23505, got " + state)
@@ -245,7 +245,7 @@ def case_division_by_zero_maps() raises:
 def case_statement_timeout_and_recovery() raises:
     """A fired timeout yields 57014 and the connection stays usable."""
     var conn = Connection(_conninfo())
-    conn.execute("SET statement_timeout = '60ms'")
+    _ = conn.execute("SET statement_timeout = '60ms'")
     var state = ""
     try:
         var _ = conn.query("SELECT pg_sleep(1)")
@@ -254,7 +254,7 @@ def case_statement_timeout_and_recovery() raises:
     check(state == "57014", "timeout is 57014, got " + state)
     check(not is_retryable(state), "cancel is not transaction-retryable")
     # The session survives a canceled statement.
-    conn.execute("RESET statement_timeout")
+    _ = conn.execute("RESET statement_timeout")
     check(
         conn.query("SELECT 1 AS ok").row(0).int64("ok") == Int64(1),
         "connection usable after a timeout",
@@ -265,7 +265,7 @@ def case_statement_timeout_and_recovery() raises:
 def case_affected_rows() raises:
     """INSERT/UPDATE row counts land through ``affected_rows``."""
     var conn = Connection(_conninfo())
-    conn.execute("CREATE TEMP TABLE pg_temp.c (id int8)")
+    _ = conn.execute("CREATE TEMP TABLE pg_temp.c (id int8)")
     var ins = conn.execute("INSERT INTO c SELECT generate_series(1, 7)")
     check(ins == 7, "INSERT affected 7, got " + String(ins))
     var upd = conn.execute("UPDATE c SET id = id WHERE id <= 3")
