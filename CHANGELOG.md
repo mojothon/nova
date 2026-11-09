@@ -78,6 +78,13 @@
   （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
 ### Changed
+- **MCP 全局 store 补齐过期清扫**（`nova.mcp`）：authorization code 改为**首次兑换即消费**（RFC 6749 §4.1.2）——失败尝试（错 verifier / redirect 不匹配）不再留下可重试的 code（此前可被暴力试 PKCE 直到 600s TTL）；session 记录带 `expires_at`（1h 滑动续期，查找即清扫，被拒 subject 不替别人续期）；sampling `pending`/`results` 带时间戳，新请求时惰性清扫 600s 以上条目；过期 token 在 `_oauth_token_entry` 里见即删。以上四类条目此前只写不清，长命进程上无界增长。
+- **`TaskHistory.record` 加 per-record 分布式锁**（`nova.tasks.history`）：读-合并-写临界区在 Redis 锁（`SET NX PX` 走 Lua，释放带 owner 检查）内执行，8s 获取上限 > 5s 租约；超时则硬闯并留 stderr 痕迹。多 worker 并发记录同一任务不再丢 attempts/时间戳，状态索引迁移不再把 id 留在两个状态列表。
+- **scheduler 调度循环不再静默吞错**（`nova.tasks.scheduler`）：submit 失败（executor 关闭/过载）与 cron 解析失败都写 stderr——前者此前任务静默丢失，后者静默推迟一小时。
+- **MCP SSE 帧解析兼容 CRLF**（`nova.mcp.sse`）：抽出纯函数 `_pop_sse_frame`，`\n\n` 与 `\r\n\r\n` 终止符都认、帧内裸 `\r` 行尾归一——此前只认 LF，CRLF 服务器/代理的帧永远切不开（缓冲无界增长、通知永不解析）。
+- **`mcp_notify` / sampling 帧改 JSON 写器组装**（`nova.mcp.session`）：`dumps` 替代字符串拼接，method 含引号不再产出非法 JSON（帧注入面）。
+- **工具异常默认脱敏**（`nova.mcp.dispatch`）：`isError` 块只回通用文案，完整异常写服务器 stderr；`mcp_set_verbose_tool_errors(True)` 可还原旧行为。超时保留 `timed out` 文案（确定性、无内部信息）。
+- **CI 加全量测试兜底 job**（`test-full`）：`pixi run test`（45 min 预算）。原有三个测试 job 只挑代表性单节，150 节里的 tasks/gateway/worker/a2a_e2e/mcp_sse 等不在其中——本地全量才抓到的 `/agent/stream` 队列 bug，CI 与静态门都曾沉默。
 
 - **审批表的两条线性扫描改为直接寻址**（`nova.agent.state_cell`）：`approval_id_for_message`（防
   replay 分叉）与 `tool_approved`（HITL 授权门，agent 循环里每次工具调用都走）原本各扫一遍
