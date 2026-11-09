@@ -62,6 +62,7 @@ struct TaskScheduler(Movable):
     var _thread: PythonObject    # scheduler loop thread (None until start)
     var _next_id: Int            # Mojo job-id counter (was a Python int)
     var _loop_fn: PythonObject   # injected scheduler-loop callable
+    var _loop_source: String     # its source text (pinned by tests)
     var _next_cron_fn: PythonObject  # injected cron next-time callable
     var _tick: Float64           # scheduler loop period (seconds)
 
@@ -122,6 +123,7 @@ struct TaskScheduler(Movable):
         _ = _exec(PythonObject(next_cron_src), ns)
 
         var sched_loop_src = """def _nova_sched_loop(jobs, lock, running, executor, tick):
+    import sys
     import time
     while running.is_set():
         now = time.time()
@@ -134,18 +136,24 @@ struct TaskScheduler(Movable):
                 else:
                     try:
                         job['next'] = _nova_next_cron(job['cron'], now)
-                    except Exception:
+                    except Exception as e:
+                        # Never silent: a bad cron expression used to just
+                        # quietly push the next run an hour out.
+                        print('nova.scheduler: bad cron for job %r (%s), retrying in 3600s' % (jid, e), file=sys.stderr)
                         job['next'] = now + 3600
         for jid, job in due:
             try:
                 executor.submit(job['fn'])
-            except Exception:
-                pass
+            except Exception as e:
+                # Executor shutting down or saturated: the job is LOST this
+                # tick. That must be visible, not swallowed.
+                print('nova.scheduler: submit failed for job %r (%s)' % (jid, e), file=sys.stderr)
         time.sleep(tick)
 """
         _ = _exec(PythonObject(sched_loop_src), ns)
 
         self._loop_fn = ns.__getitem__(PythonObject("_nova_sched_loop"))
+        self._loop_source = sched_loop_src
         self._next_cron_fn = ns.__getitem__(PythonObject("_nova_next_cron"))
 
         var _threading = Python.import_module("threading")
@@ -157,6 +165,11 @@ struct TaskScheduler(Movable):
         self._executor = _cf.ThreadPoolExecutor(max_workers=max_workers)
         self._thread = PythonObject(None)
         self._tick = Float64(tick_ms) / 1000.0
+
+    def _loop_src(self) raises -> String:
+        """The injected loop source — tests pin it so a regression back to
+        silent ``except: pass`` cannot land unnoticed."""
+        return self._loop_source
 
     # ── Registration ──────────────────────────────────────────────────
 

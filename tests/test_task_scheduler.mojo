@@ -175,6 +175,31 @@ def test_lifecycle_idempotent() raises:
     assert_true(not sched.is_running(), "should be stopped after stop")
 
 
+def test_loop_never_swallows_errors_silently() raises:
+    """The injected loop reports submit/cron failures on stderr.
+
+    Both failure paths used to be bare ``except: pass``: a saturated or
+    shutting-down executor lost jobs silently, and a bad cron expression
+    just pushed the next run an hour out with no trace. The loop runs on
+    a background thread, so stderr is the only observable channel — this
+    test pins the generated source (same shape as the PARALLEL_MAX_WORKERS
+    pin): a regression back to ``pass`` must fail here.
+    """
+    var sched = TaskScheduler()
+    var src = sched._loop_src()
+    # Pin the warnings themselves, not the absence of ``pass``: the loop
+    # source carries the file's CRLF line endings, so line-shaped patterns
+    # are brittle, and silencing a branch necessarily deletes its print.
+    assert_true(
+        src.find("submit failed for job") >= 0,
+        "submit path lost its failure warning",
+    )
+    assert_true(
+        src.find("bad cron for job") >= 0,
+        "cron path lost its failure warning",
+    )
+
+
 # ── Test runner ───────────────────────────────────────────────────────────
 
 
@@ -185,6 +210,7 @@ def main() raises:
     tests.append("test_cron_next_time_computation")
     tests.append("test_job_exception_does_not_kill_loop")
     tests.append("test_lifecycle_idempotent")
+    tests.append("test_loop_never_swallows_errors_silently")
 
     var passed: Int = 0
     var failed: Int = 0
@@ -202,6 +228,8 @@ def main() raises:
                 test_job_exception_does_not_kill_loop()
             if name == "test_lifecycle_idempotent":
                 test_lifecycle_idempotent()
+            if name == "test_loop_never_swallows_errors_silently":
+                test_loop_never_swallows_errors_silently()
             passed += 1
             var _out2 = Python.evaluate(
                 "lambda s: __import__('sys').stdout.write(s)"
