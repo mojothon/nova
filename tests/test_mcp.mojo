@@ -25,6 +25,7 @@ from nova.app import Nova
 from nova.http.responses import Response
 from nova.testing.client import TestClient, body_text, body_json
 
+from nova.mcp.dispatch import mcp_set_verbose_tool_errors
 from nova.mcp.types import (
     JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
     McpServerInfo, McpServerCapabilities,
@@ -524,7 +525,27 @@ def test_mcp_tool_error_is_error() raises:
     var result = parsed["result"]
     assert_true(result["isError"].bool_value(), "isError should be true")
     var text = result["content"][Int(0)]["text"].string_value()
-    assert_true(text.find("division by zero") >= 0, "error text should mention the exception")
+    # Redacted by default: the exception body (paths, SQL, stack frames)
+    # must not reach the remote caller; only the verbose opt-in restores it.
+    assert_true(
+        text.find("division by zero") == -1,
+        "redacted error leaked the exception: " + text,
+    )
+    assert_true(text.find("failed") >= 0, "generic failure text: " + text)
+    mcp_set_verbose_tool_errors(True)
+    var body2 = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"boom","arguments":{}}}'
+    )
+    var headers2 = HeaderMap()
+    headers2.set("Content-Type", "application/json")
+    var resp2 = client.post("/mcp", body=body2^, headers=headers2^)
+    var parsed2 = body_json(resp2)
+    var text2 = parsed2["result"]["content"][Int(0)]["text"].string_value()
+    assert_true(
+        text2.find("division by zero") >= 0,
+        "verbose mode should echo the exception: " + text2,
+    )
+    mcp_set_verbose_tool_errors(False)
 
 
 def test_mcp_tool_timeout() raises:

@@ -335,7 +335,23 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
     try:
         result_py = _invoke_handler(handler, args_py, mcp_get_timeout_ms())
     except e:
-        error_text = String(e)
+        var detail = String(e)
+        # Full text to the server log, generic text to the remote caller:
+        # the isError block used to carry internal paths / SQL / stack
+        # frames verbatim to whoever could invoke the tool.
+        Python.import_module("sys").stderr.write(
+            "nova.mcp.dispatch: tool '" + tool_name + "' failed: "
+            + detail + "\n"
+        )
+        if detail.find("timed out") >= 0:
+            error_text = "tool '" + tool_name + "' timed out"
+        elif mcp_verbose_tool_errors():
+            error_text = detail
+        else:
+            error_text = (
+                "tool '" + tool_name
+                + "' failed (details in the server log)"
+            )
 
     var call_result = _new_object()
     if error_text != "":
@@ -349,6 +365,27 @@ def _handle_tools_call(rpc_req: JsonRpcRequest) raises -> Value:
     else:
         call_result.set("content", _py_to_array(result_py))
     return call_result^
+
+
+def mcp_set_verbose_tool_errors(verbose: Bool) raises:
+    """Opt in to echoing a tool handler's exception text to the caller.
+
+    Default is off: a remote MCP client used to receive the handler's
+    exception verbatim — internal paths, SQL, stack frames — via the
+    ``isError`` result block. With this off the caller gets a generic
+    message and the full text goes to the server's stderr. Timeouts are
+    always echoed (they are deterministic and carry no internals).
+    """
+    _ = _mcp_store().__setitem__(
+        PythonObject("verbose_tool_errors"), value=PythonObject(verbose)
+    )
+
+
+def mcp_verbose_tool_errors() raises -> Bool:
+    var v = _mcp_store().get(PythonObject("verbose_tool_errors"))
+    if v == PythonObject(None):
+        return False
+    return Bool(py=v)
 
 
 # ── resources/list ────────────────────────────────────────────────────────
