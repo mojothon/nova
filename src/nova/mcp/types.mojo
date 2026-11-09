@@ -198,6 +198,13 @@ struct JsonRpcErrorResponse(Movable):
 # MCP Protocol Constants (compile-time)
 # ══════════════════════════════════════════════════════════════════════════════
 
+
+# ── Shared defaults ──────────────────────────────────────────────────────
+
+comptime MCP_DEFAULT_TIMEOUT_MS = 10_000
+"""Default per-RPC timeout for outbound MCP traffic (ms)."""
+
+
 comptime MCP_PROTO_VERSION = "2024-11-05"
 comptime MCP_INITIALIZE = "initialize"
 comptime MCP_INITIALIZED = "notifications/initialized"

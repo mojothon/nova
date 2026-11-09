@@ -23,7 +23,8 @@ from json.value import Value
 from json.prelude import loads, dumps
 
 from nova.http import RetryPolicy
-from nova.mcp.client import McpClient
+from json.prelude import loads
+from nova.mcp.client import McpClient, _join_tool_text, _skipped_types
 from nova.mcp.sse import _pop_sse_frame
 
 
@@ -508,7 +509,71 @@ def test_sse_frame_split_lf_and_crlf() raises:
     assert_true(rp[2] == False, "incomplete frame must not be popped")
 
 
+def test_tool_text_skips_non_text_blocks() raises:
+    """``call_tool_text`` joins text blocks and skips the rest, in order.
+
+    Images / embedded resources cannot ride the string return; the
+    contract is "text blocks newline-joined". What must not happen is a
+    block vanishing without a trace — the join helper reports skipped
+    types on stderr (behaviour pinned here by the join result, the
+    stderr line is the observable trace).
+    """
+    var mixed = loads(
+        "[{\"type\":\"text\",\"text\":\"a\"},"
+        "{\"type\":\"image\",\"data\":\"x\"},"
+        "{\"type\":\"text\",\"text\":\"b\"}]"
+    )
+    var joined = _join_tool_text(mixed.array_items(), "t")
+    assert_true(joined == "a\nb", "text blocks must join in order: " + joined)
+    var no_type = loads("[{\"text\":\"loose\"}]")
+    assert_true(
+        _join_tool_text(no_type.array_items(), "t") == "",
+        "a block without a type is not text",
+    )
+    var only_text = loads("[{\"type\":\"text\",\"text\":\"only\"}]")
+    assert_true(
+        _join_tool_text(only_text.array_items(), "t") == "only",
+        "single text block",
+    )
+    var empty = loads("[]")
+    assert_true(
+        _join_tool_text(empty.array_items(), "t") == "", "no blocks, no text"
+    )
+    # The dropped blocks must be nameable — a silent skip is the failure
+    # mode this pins.
+    var kinds = _skipped_types(mixed.array_items())
+    assert_true(len(kinds) == 1, "one non-text block must be recorded")
+    assert_true(kinds[0] == "image", "dropped block type: " + kinds[0])
+    var untyped = loads("[{\"text\":\"x\"}]")
+    var kinds2 = _skipped_types(untyped.array_items())
+    assert_true(
+        len(kinds2) == 1 and kinds2[0] == "?",
+        "untyped block must be recorded as '?'",
+    )
+
+
+def test_mcp_default_timeout_is_one_constant() raises:
+    """The 10 s RPC timeout lives in one place (``MCP_DEFAULT_TIMEOUT_MS``).
+
+    It used to be a bare ``10_000`` in the client and ``10000`` in the two
+    resource provider entry points — drift between copies is invisible
+    until a slow server times out on one path only.
+    """
+    from nova.mcp.types import MCP_DEFAULT_TIMEOUT_MS
+
+    assert_true(
+        MCP_DEFAULT_TIMEOUT_MS == 10_000,
+        "default timeout value drifted: " + String(MCP_DEFAULT_TIMEOUT_MS),
+    )
+    var c = McpClient("http://127.0.0.1:9/mcp")
+    assert_true(
+        c.timeout_ms == MCP_DEFAULT_TIMEOUT_MS,
+        "client default timeout must come from the constant",
+    )
+
+
 def main() raises:
+
     _start_mock_server()
     var total = 0
     var passed = 0
@@ -535,6 +600,8 @@ def main() raises:
     tests.append("test_mcp_retries_under_the_shared_policy")
     tests.append("test_mcp_pooled_retries_under_the_shared_policy")
     tests.append("test_sse_frame_split_lf_and_crlf")
+    tests.append("test_tool_text_skips_non_text_blocks")
+    tests.append("test_mcp_default_timeout_is_one_constant")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -582,6 +649,10 @@ def main() raises:
                 test_mcp_pooled_retries_under_the_shared_policy()
             elif name == "test_sse_frame_split_lf_and_crlf":
                 test_sse_frame_split_lf_and_crlf()
+            elif name == "test_tool_text_skips_non_text_blocks":
+                test_tool_text_skips_non_text_blocks()
+            elif name == "test_mcp_default_timeout_is_one_constant":
+                test_mcp_default_timeout_is_one_constant()
             else:
                 raise Error("test listed but never dispatched: " + name)
             passed += 1

@@ -46,6 +46,7 @@ from nova.http.client import (
 from nova.http.request import Method
 
 from nova.mcp.types import (
+    MCP_DEFAULT_TIMEOUT_MS,
     McpTool,
     McpResource,
     McpPrompt,
@@ -77,6 +78,75 @@ from nova.mcp.sse import (
     McpNotification,
     McpNotificationStream,
 )
+
+
+def _skipped_types(blocks: List[Value]) raises -> List[String]:
+    """The ``type`` of every non-text block in a tools/call result.
+
+    Split out of :func:`_join_tool_text` so the "what got dropped" fact
+    is a testable value instead of a stderr line nobody asserts on.
+    Untyped blocks report ``"?"``.
+    """
+    var skipped = List[String]()
+    for i in range(len(blocks)):
+        var block = blocks[i].copy()
+        var btype = ""
+        try:
+            btype = block["type"].string_value()
+        except:
+            pass
+        if btype != "text":
+            skipped.append(btype if btype != "" else "?")
+    return skipped^
+
+
+def _join_tool_text(blocks: List[Value], tool_name: String) raises -> String:
+    """Join the ``text`` blocks of a ``tools/call`` result, newline-separated.
+
+    Non-text blocks (images, embedded resources) have no place in the
+    string return, so they are skipped — but never silently: the skipped
+    types are reported on stderr once per call. Before this, a text-only
+    consumer saw the text blocks and had no way to learn the payload
+    also carried an image (the docstring said "skipped", nothing said
+    "how many").
+    """
+    var parts = List[String]()
+    for i in range(len(blocks)):
+        var block = blocks[i].copy()
+        var btype = ""
+        try:
+            btype = block["type"].string_value()
+        except:
+            pass
+        if btype == "text":
+            var txt = ""
+            try:
+                txt = block["text"].string_value()
+            except:
+                pass
+            parts.append(txt)
+    var skipped = _skipped_types(blocks)
+    if len(skipped) > 0:
+        var kinds = ""
+        for i in range(len(skipped)):
+            if i > 0:
+                kinds += ", "
+            kinds += skipped[i]
+        Python.import_module("sys").stderr.write(
+            "nova.mcp.client: tool '"
+            + tool_name
+            + "' returned "
+            + String(len(skipped))
+            + " non-text block(s) ("
+            + kinds
+            + "); call_tool_text dropped them\n"
+        )
+    var out = ""
+    for i in range(len(parts)):
+        if i > 0:
+            out += "\n"
+        out += parts[i]
+    return out^
 
 
 struct McpClient(Movable, Copyable):
@@ -122,7 +192,7 @@ struct McpClient(Movable, Copyable):
         base_url: String,
         client_name: String = "nova-mcp-client",
         client_version: String = "1.0.0",
-        timeout_ms: Int = 10_000,
+        timeout_ms: Int = MCP_DEFAULT_TIMEOUT_MS,
         use_pool: Bool = False,
         retry: RetryPolicy = RetryPolicy(),
     ):
@@ -376,29 +446,7 @@ struct McpClient(Movable, Copyable):
         var params = '{"name":"' + name + '","arguments":' + arguments_json + "}"
         var result = self._rpc(MCP_TOOLS_CALL, params)
 
-        var content = result["content"]
-        var blocks = content.array_items()
-        var parts = List[String]()
-        for i in range(len(blocks)):
-            var block = blocks[i].copy()
-            var btype = ""
-            try:
-                btype = block["type"].string_value()
-            except:
-                pass
-            if btype == "text":
-                var txt = ""
-                try:
-                    txt = block["text"].string_value()
-                except:
-                    pass
-                parts.append(txt)
-        var out = ""
-        for i in range(len(parts)):
-            if i > 0:
-                out += "\n"
-            out += parts[i]
-        return out^
+        return _join_tool_text(result["content"].array_items(), name)
 
     # ── resources ──────────────────────────────────────────────────────────
 

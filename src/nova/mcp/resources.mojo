@@ -27,7 +27,7 @@ with ``uri: "file:///readme.md"`` resolves to the file provider.
 
 from std.python import Python, PythonObject
 
-from nova.mcp.types import McpResource
+from nova.mcp.types import MCP_DEFAULT_TIMEOUT_MS, McpResource
 from nova.mcp.server import McpServer
 
 
@@ -116,7 +116,7 @@ def sqlite_resource_handler(db_path: String) raises -> PythonObject:
     return _exec_provider(code, cfg)
 
 
-def http_resource_handler(timeout_ms: Int = 10000) raises -> PythonObject:
+def http_resource_handler(timeout_ms: Int = MCP_DEFAULT_TIMEOUT_MS) raises -> PythonObject:
     """Build a resource handler that fetches URLs as text.
 
     The handler reads ``params["uri"]`` (``http://`` or ``https://``),
@@ -154,7 +154,7 @@ def register_builtin_resources(
     file_root: String = "",
     sqlite_db: String = "",
     enable_http: Bool = True,
-    http_timeout_ms: Int = 10000,
+    http_timeout_ms: Int = MCP_DEFAULT_TIMEOUT_MS,
 ) raises:
     """Register the built-in resource providers on *server*.
 
