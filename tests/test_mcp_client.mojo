@@ -24,7 +24,13 @@ from json.prelude import loads, dumps
 
 from nova.http import RetryPolicy
 from json.prelude import loads
-from nova.mcp.client import McpClient, _join_tool_text, _skipped_types
+from nova.mcp.client import (
+    McpClient,
+    _count_blob_blocks,
+    _join_resource_text,
+    _join_tool_text,
+    _skipped_types,
+)
 from nova.mcp.sse import _pop_sse_frame
 
 
@@ -572,7 +578,30 @@ def test_mcp_default_timeout_is_one_constant() raises:
     )
 
 
+def test_resource_text_marks_binary_blocks() raises:
+    """Binary blocks keep their slot and are countable, not silently blank.
+
+    ``read_resource`` returns text; a ``blob`` block used to render as an
+    empty line — indistinguishable from a resource whose text is empty.
+    """
+    var contents = loads(
+        "[{\"text\":\"a\"},{\"blob\":\"YmFzZTY0\"},{\"text\":\"c\"}]"
+    )
+    var body = _join_resource_text(contents.array_items(), "mem://x")
+    assert_true(body == "a\n\nc", "block positions preserved: " + body)
+    assert_true(
+        _count_blob_blocks(contents.array_items()) == 1,
+        "the blob block must be counted",
+    )
+    var all_text = loads("[{\"text\":\"x\"}]")
+    assert_true(
+        _count_blob_blocks(all_text.array_items()) == 0,
+        "text-only contents have no dropped blocks",
+    )
+
+
 def main() raises:
+
 
     _start_mock_server()
     var total = 0
@@ -602,6 +631,7 @@ def main() raises:
     tests.append("test_sse_frame_split_lf_and_crlf")
     tests.append("test_tool_text_skips_non_text_blocks")
     tests.append("test_mcp_default_timeout_is_one_constant")
+    tests.append("test_resource_text_marks_binary_blocks")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -653,6 +683,8 @@ def main() raises:
                 test_tool_text_skips_non_text_blocks()
             elif name == "test_mcp_default_timeout_is_one_constant":
                 test_mcp_default_timeout_is_one_constant()
+            elif name == "test_resource_text_marks_binary_blocks":
+                test_resource_text_marks_binary_blocks()
             else:
                 raise Error("test listed but never dispatched: " + name)
             passed += 1

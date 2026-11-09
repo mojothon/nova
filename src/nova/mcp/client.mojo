@@ -80,6 +80,56 @@ from nova.mcp.sse import (
 )
 
 
+def _count_blob_blocks(blocks: List[Value]) raises -> Int:
+    """How many ``resources/read`` content blocks carry no ``text`` field.
+
+    Those are binary payloads (``blob``, base64) that the string return
+    cannot represent. Split out so the count is assertable — the drop
+    used to be a blank line indistinguishable from an empty resource.
+    """
+    var dropped = 0
+    for i in range(len(blocks)):
+        var block = blocks[i].copy()
+        var has_text = True
+        try:
+            var _ = block["text"].string_value()
+        except:
+            has_text = False
+        if not has_text:
+            dropped += 1
+    return dropped
+
+
+def _join_resource_text(blocks: List[Value], uri: String) raises -> String:
+    """Join ``resources/read`` contents, one line per block, in order.
+
+    Block positions are preserved (binary blocks keep their blank line),
+    and any binary blocks are reported on stderr once per read — a silent
+    ``blob`` used to read exactly like a resource with empty text.
+    """
+    var out = ""
+    for i in range(len(blocks)):
+        var block = blocks[i].copy()
+        var txt = ""
+        try:
+            txt = block["text"].string_value()
+        except:
+            pass
+        if i > 0:
+            out += "\n"
+        out += txt
+    var dropped = _count_blob_blocks(blocks)
+    if dropped > 0:
+        Python.import_module("sys").stderr.write(
+            "nova.mcp.client: resource '"
+            + uri
+            + "' returned "
+            + String(dropped)
+            + " binary block(s); read_resource rendered blank line(s)\n"
+        )
+    return out^
+
+
 def _skipped_types(blocks: List[Value]) raises -> List[String]:
     """The ``type`` of every non-text block in a tools/call result.
 
@@ -477,19 +527,7 @@ struct McpClient(Movable, Copyable):
         self._require_connected()
         var params = '{"uri":"' + uri + '"}'
         var result = self._rpc(MCP_RESOURCES_READ, params)
-        var blocks = result["contents"].array_items()
-        var out = ""
-        for i in range(len(blocks)):
-            var block = blocks[i].copy()
-            var txt = ""
-            try:
-                txt = block["text"].string_value()
-            except:
-                pass
-            if i > 0:
-                out += "\n"
-            out += txt
-        return out^
+        return _join_resource_text(result["contents"].array_items(), uri)
 
     # ── prompts ────────────────────────────────────────────────────────────
 
