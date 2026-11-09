@@ -433,8 +433,12 @@ def _serve_one[
     else:
         try:
             _serve_connection(handler, tls, date_cache, peer, io_deadline_ms, io_timeout_ms)
-        except:
-            pass
+        except e:
+            # Same reasoning as the h2 arm above: an interop bug hid
+            # here as ``except: pass`` once already. The client sees a
+            # hang, the server saw nothing — undebuggable from either
+            # side. Serving still stops for this connection.
+            print("[nova] h1 connection error: " + String(e))
 
 
 def _tls_work[H: Handler](ctx_addr: Int) -> None:
@@ -491,16 +495,16 @@ def _tls_work[H: Handler](ctx_addr: Int) -> None:
     if not ctx[].take_gil:
         try:
             _serve_one(handler[], tls, date_cache, ctx[].peer, io_deadline, ctx[].io_timeout_ms)
-        except:
-            pass
+        except e:
+            print("[nova] connection error: " + String(e))
         return
     try:
         var lib = _open_libpython()
         var state = _gil_ensure(lib)
         try:
             _serve_one(handler[], tls, date_cache, ctx[].peer, io_deadline, ctx[].io_timeout_ms)
-        except:
-            pass
+        except e:
+            print("[nova] connection error: " + String(e))
         _gil_release(lib, state)
     except:
         print(

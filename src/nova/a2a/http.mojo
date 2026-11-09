@@ -141,8 +141,16 @@ def _a2a_handler_create(req: NovaRequest) raises -> Response:
     try:
         var body = loads(req.body_text())
         message = _a2a_message_from_body(body, "default")
-    except:
-        pass
+    except e:
+        # A malformed body used to mint a "default" task and answer
+        # 200 completed — the caller's JSON error vanished entirely.
+        # Missing ``message`` stays lenient (see
+        # :func:`_a2a_message_from_body`); an unparsable body is a
+        # client bug and gets the 400 every other handler gives.
+        Python.import_module("sys").stderr.write(
+            "nova.a2a: malformed request body (" + String(e) + ")\n"
+        )
+        return _json_response('{"error": "malformed request body"}', 400)
     var tid = _a2a_new_task(table, message)
     _a2a_complete(table, tid, message)
     # Wire-only: this reply is built from scratch every request and never
@@ -174,8 +182,11 @@ def _a2a_handler_message(req: NovaRequest) raises -> Response:
     try:
         var body = loads(req.body_text())
         text_msg = _a2a_message_from_body(body, "ping")
-    except:
-        pass
+    except e:
+        Python.import_module("sys").stderr.write(
+            "nova.a2a: malformed request body (" + String(e) + ")\n"
+        )
+        return _json_response('{"error": "malformed request body"}', 400)
     var task = table.get(tid)
     task.record_history("working")
     task.record_message("user", text_msg)

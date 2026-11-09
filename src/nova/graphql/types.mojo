@@ -1563,8 +1563,18 @@ struct GraphQLSchema(Copyable, ImplicitlyCopyable):
             try:
                 _budget_call(budget_addr)
                 values = loader(keys, context)
-            except:
-                continue  # whole-batch failure drops the field
+            except e:
+                # Documented drop (docstring: matches deep
+                # resolver-error behaviour) — but a client could not
+                # tell "loader crashed" from "no data" without this.
+                Python.import_module("sys").stderr.write(
+                    "nova.graphql: batch loader failed for field '"
+                    + fname
+                    + "' ("
+                    + String(e)
+                    + ")\n"
+                )
+                continue
             if not _py_is_dict(values):
                 continue  # loader must return a dict; treat as no batch
             batch.set(fname, _py_to_value(values))

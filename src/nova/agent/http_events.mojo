@@ -207,8 +207,12 @@ def _emit_frame(frame: String) raises:
         var conn = _persist_conn()
         if not _is_none(conn):
             persist_append_event(conn, frame)
-    except:
-        pass
+    except e:
+        # Best effort for the response, not for observability: a failed
+        # write silently broke the restart-replay durability promise.
+        Python.import_module("sys").stderr.write(
+            "nova.agent: event persist failed (" + String(e) + ")\n"
+        )
 
 
 def _emit_approval_event(

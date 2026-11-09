@@ -351,8 +351,17 @@ struct ChatResponse(Movable, Copyable):
                         tool_calls_arr.append(tc_entry)
             elif content_val.is_string():
                 content = content_val.string_value()
-        except:
-            pass
+        except e:
+            # The per-field accesses below already tolerate missing keys;
+            # reaching here means a structurally unexpected response.
+            # Dropping everything accumulated (content + tool_calls) and
+            # returning blank used to look exactly like "the model said
+            # nothing" — keep the partial parse and say so on stderr.
+            Python.import_module("sys").stderr.write(
+                "nova.llm: anthropic response parse failed mid-stream ("
+                + String(e)
+                + "); keeping the content accumulated so far\n"
+            )
 
         var tool_calls = ""
         if tool_calls_arr.array_count() > 0:
@@ -730,7 +739,15 @@ struct StreamChunk(Movable, Copyable):
                 var fr = choice["finish_reason"]
                 if fr.is_string():
                     finish = fr.string_value()
-        except:
+        except e:
+            # A malformed frame used to be indistinguishable from the
+            # legitimate empty-frame cases (keep-alive padding, [DONE]),
+            # so upstream truncation looked like a normal end of stream.
+            Python.import_module("sys").stderr.write(
+                "nova.llm: dropped malformed SSE frame ("
+                + String(e)
+                + ")\n"
+            )
             return Optional[Self]()
 
         if content == "" and finish == "" and tool_calls_delta == "":

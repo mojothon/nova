@@ -453,8 +453,17 @@ struct McpClient(Movable, Copyable):
             try:
                 if _object_has(t, "outputSchema"):
                     output_schema = JsonSchema(dumps(t["outputSchema"]))
-            except:
-                pass
+            except e:
+                # Empty JsonSchema means "no schema declared → skip
+                # validation"; mapping a declared-but-unparsable schema
+                # onto that silently turned validation off.
+                Python.import_module("sys").stderr.write(
+                    "nova.mcp.client: outputSchema parse failed for tool '"
+                    + name
+                    + "' ("
+                    + String(e)
+                    + "); validation skipped\n"
+                )
             tools.append(McpTool(
                 name=name,
                 description=desc,
