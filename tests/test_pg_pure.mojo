@@ -18,6 +18,7 @@ Covers:
 """
 
 from std.collections import List
+from std.memory import ArcPointer
 
 from nova.orm.pg.config import (
     ConnectionConfig,
@@ -25,6 +26,7 @@ from nova.orm.pg.config import (
     _needs_quoting,
 )
 from nova.orm.pg.params import Params
+from nova.orm.pg.result import Row, _Columns
 
 from nova.orm.pg.sqlstate import (
     sqlstate_class,
@@ -303,6 +305,105 @@ def case_timestamptz_offset_math() raises:
 
 
 
+
+# ── Row / column metadata ─────────────────────────────────────────
+
+
+def _sample_row() raises -> Row:
+    """Four columns: int8 id, text name, nullable text note, empty text."""
+    var names = List[String]()
+    names.append("id")
+    names.append("name")
+    names.append("note")
+    names.append("blank")
+    var oids = List[UInt32]()
+    oids.append(OID_INT8)
+    oids.append(OID_TEXT)
+    oids.append(OID_TEXT)
+    oids.append(OID_TEXT)
+    var values = List[String]()
+    values.append("7")
+    values.append("ada")
+    values.append("")
+    values.append("")
+    var nulls = List[Bool]()
+    nulls.append(False)
+    nulls.append(False)
+    nulls.append(True)
+    nulls.append(False)
+    var cols = ArcPointer(_Columns(names^, oids^))
+    return Row(values^, nulls^, cols)
+
+
+def case_row_shape_and_lookup() raises:
+    """Index/name lookup, OIDs, and the NULL-vs-empty-string split."""
+    var row = _sample_row()
+    check(row.num_cols() == 4, "four columns")
+    check(row.column_name(1) == "name", "column_name")
+    check(row.column_index("note") == 2, "column_index by name")
+    check(row.column_oid(0) == OID_INT8, "column_oid carries the type")
+
+    check(row.int64("id") == Int64(7), "int64 decodes text")
+    check(row.text("name") == "ada", "text by name")
+
+    # libpq renders SQL NULL and the empty string identically; only the
+    # NULL flag can tell them apart.
+    check(row.is_null("note"), "NULL flagged")
+    check(not row.is_null("blank"), "empty string is not NULL")
+    check(row.text("blank") == "", "empty string reads as empty")
+    check(
+        row.opt_text("note").or_else("MISSING") == "MISSING",
+        "NULL opt_text is None",
+    )
+    check(row.opt_text("name").or_else("MISSING") == "ada", "opt_text passthrough")
+
+    # Reading a NULL cell through text() must say what to use instead.
+    var note_msg = ""
+    try:
+        var _ = row.text("note")
+    except e:
+        note_msg = String(e)
+    check(note_msg.find("is NULL") >= 0, "NULL error names the problem: " + note_msg)
+    check(note_msg.find("opt_text") >= 0, "NULL error points at opt_text")
+
+
+def case_row_rejects_bad_lookups() raises:
+    """Out-of-range indexes and unknown names raise with useful text."""
+    var row = _sample_row()
+    var oob = ""
+    try:
+        var _ = row.text(9)
+    except e:
+        oob = String(e)
+    check(oob.find("out of range") >= 0, "out of range says so: " + oob)
+    check(oob.find("9") >= 0, "out of range names the index: " + oob)
+
+    var unknown = ""
+    try:
+        var _ = row.column_index("nope")
+    except e:
+        unknown = String(e)
+    check(
+        unknown.find("available columns") >= 0,
+        "unknown column lists the alternatives: " + unknown,
+    )
+    check(unknown.find("nope") >= 0, "unknown name is echoed: " + unknown)
+
+
+def case_columns_listing() raises:
+    """``listing`` joins names for error messages; ``index_of`` misses -1."""
+    var names = List[String]()
+    names.append("a")
+    names.append("b")
+    var oids = List[UInt32]()
+    oids.append(OID_TEXT)
+    oids.append(OID_TEXT)
+    var cols = _Columns(names^, oids^)
+    check(cols.listing() == "a, b", "listing joins with comma-space")
+    check(cols.index_of("b") == 1, "index_of hit")
+    check(cols.index_of("zzz") == -1, "index_of miss is -1")
+    check(len(cols) == 2, "Sized len")
+
 # ── SQLSTATE classification ───────────────────────────────────────
 
 
@@ -419,6 +520,9 @@ def main() raises:
     case_date_roundtrip()
     case_time_and_timestamp_roundtrip()
     case_timestamptz_offset_math()
+    case_row_shape_and_lookup()
+    case_row_rejects_bad_lookups()
+    case_columns_listing()
     case_sqlstate_extraction()
     case_sqlstate_class_and_predicates()
     case_params_chain()
