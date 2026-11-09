@@ -78,6 +78,7 @@
   （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
 ### Changed
+- **并发安全与静默失败第二轮审查修复**：MCP store 的四处 check-then-act（订阅者池/`sampling_next_id`/`_mcp_store`/handler 注册）改原子原语（`setdefault`/`itertools.count`），sampling id 冲突曾是跨会话答案串台；`QueueWorker`/`ReliableQueueWorker.run_forever` 套恢复循环（连接错误退避重连，其他错误留痕继续），一次 Redis 断连不再永久杀死消费线程，`TaskBroker.reconnect()` 可重建 socket；scheduler 注册路径入锁（`_next_id` 曾可发出重复 job id）；pipeline 内存 run 表按 200 封顶淘汰；trace 桥接槽的 drain 读侧与写侧共享同一把锁（此前重复导出 span）；history 写入失败不再吞掉 `retry_or_dlq`（plain 路径曾直接丢任务）；`from_openai` 对 tool-call 回合的标准 `content: null` 不再产出字面 "None"；七处 unjustified 静默吞错补 stderr 或改 400。
 - **MCP 客户端丢弃内容块显式留痕、超时常量收敛**（`nova.mcp.client` / `nova.mcp.types`）：`call_tool_text` 跳过非 text 块与 `read_resource` 渲染二进制块为空行此前完全无痕 —— 现拆出纯函数（`_skipped_types` / `_count_blob_blocks`）记录被丢弃的块类型与数量，join 时各写一次 stderr；10s 超时从三处裸数字收敛为 `MCP_DEFAULT_TIMEOUT_MS`。
 - **MCP 全局 store 补齐过期清扫**（`nova.mcp`）：authorization code 改为**首次兑换即消费**（RFC 6749 §4.1.2）——失败尝试（错 verifier / redirect 不匹配）不再留下可重试的 code（此前可被暴力试 PKCE 直到 600s TTL）；session 记录带 `expires_at`（1h 滑动续期，查找即清扫，被拒 subject 不替别人续期）；sampling `pending`/`results` 带时间戳，新请求时惰性清扫 600s 以上条目；过期 token 在 `_oauth_token_entry` 里见即删。以上四类条目此前只写不清，长命进程上无界增长。
 - **`TaskHistory.record` 加 per-record 分布式锁**（`nova.tasks.history`）：读-合并-写临界区在 Redis 锁（`SET NX PX` 走 Lua，释放带 owner 检查）内执行，8s 获取上限 > 5s 租约；超时则硬闯并留 stderr 痕迹。多 worker 并发记录同一任务不再丢 attempts/时间戳，状态索引迁移不再把 id 留在两个状态列表。
