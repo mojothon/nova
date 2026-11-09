@@ -8,8 +8,10 @@ on:
     # 夜间发布门禁(UTC 03:17):downstream-verify 验证 mojo-force 最新构建可被干净下游安装/锁定/smoke
     - cron: "17 3 * * *"
   workflow_dispatch:
-    # probe-osx 的输入(对其他 job 无效):S1 启动日勾选两个开关,即可在
-    # macos-14 上完成 mojo 真装验证 + json osx-arm64 构建彩排(不发布)。
+    # probe-osx 的输入(对其他 job 无效):勾选 build_* 三个开关即可在 mac
+    # 上完成 S1-S3 全链彩排;再勾 publish_osx(repo secret PREFIX_API_KEY)
+    # 则构建完直接发布到 mojo-force。runner 标签必须 macos-latest——
+    # macos-14 已被 GitHub 弃用(job 秒取消,2026-11-06 实测)。
     inputs:
       install_mojo:
         description: "probe-osx: 真装 mojo>=1.0.0,<1.1 并验证 --version (C1)"
@@ -25,6 +27,10 @@ on:
         default: false
       build_nova:
         description: "probe-osx: nova 本仓源构建彩排 (C6, 需先勾 build_json+build_flare)"
+        type: boolean
+        default: false
+      publish_osx:
+        description: "probe-osx: 构建完把 json/flare/nova 三件 osx-arm64 直接发布到 mojo-force(需仓库 secret PREFIX_API_KEY;顺序由依赖链钉死)"
         type: boolean
         default: false
 
@@ -696,3 +702,30 @@ jobs:
             src/output/**/*.conda
           if-no-files-found: ignore
           retention-days: 30
+
+      # 一键发布(2026-11-06):runner 时钟是准的,本机若时钟漂移会让 TLS 报
+      # "certificate is not yet valid"(实测:本机慢 3 天),发布放在 CI 里可
+      # 绕开。auth 走仓库 secret PREFIX_API_KEY(rattler-build 认这个名字;
+      # PREFIX_DEV_API_TOKEN 是 pixi-pfx 的)。没配 secret 时本步打印跳过,
+      # 不算失败——彩排轮不必配。
+      # ⚠️ prefix.dev 同版本同 build 不可覆盖:重跑会因已存在而失败,这是
+      # 保护而不是 bug;要重发先 bump recipe build 号。
+      - name: Publish osx-arm64 packages (json -> flare -> nova)
+        if: ${{ inputs.publish_osx }}
+        shell: bash
+        env:
+          PREFIX_API_KEY: ${{ secrets.PREFIX_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PREFIX_API_KEY:-}" ]; then
+            echo "PREFIX_API_KEY 未配置(Settings → Secrets and variables → Actions)"
+            echo "SKIP: publish_osx 勾了但无凭据,不发布"
+            exit 0
+          fi
+          for f in json-src/src/output/osx-arm64/json-*.conda \
+                   flare-src/src/output/osx-arm64/flare-*.conda \
+                   src/output/osx-arm64/nova-*.conda; do
+            echo "== upload $(basename "$f")"
+            rattler-build upload prefix -c mojo-force "$f"
+          done
+          echo "PASS: published json/flare/nova osx-arm64"
