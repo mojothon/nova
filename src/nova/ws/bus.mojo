@@ -232,8 +232,8 @@ struct WsRoomBus(Copyable, Movable):
         Returns the texts meant for this room, in arrival order, and
         leaves the rest for the next tick. Only :meth:`pump` normally
         needs this; it is separate so the decoding can be exercised
-        without a hub (see ``tests/test_wsroombus.mojo``, which forges
-        the pushes through a socketpair).
+        without a hub (see ``tests/test_ws.mojo``, which drives it
+        against a live Redis on the section-66 port).
         """
         var sub = RedisClient.from_fd(self.sub_fd)
         var out = List[String]()

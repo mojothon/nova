@@ -404,6 +404,18 @@ rm -f /tmp/nova_pg_pure.log
 
 # Live libpq integration: skips when no PostgreSQL answers at
 # NOVA_TEST_PG_CONNINFO (default: the peer-auth unix socket).
+if nova_run "$SCRIPT_DIR/test_ws.mojo" 2>&1 | tee /tmp/nova_ws.log; then
+    if grep -q "SKIP:" /tmp/nova_ws.log; then
+        log_skip "WS subsystem (no reachable Redis)"
+    else
+        log_pass "WS subsystem (heartbeat policy / room / bus over Redis)"
+    fi
+else
+    log_fail "WS subsystem"
+    cat /tmp/nova_ws.log
+fi
+rm -f /tmp/nova_ws.log
+
 if nova_run "$SCRIPT_DIR/test_pg_live.mojo" 2>&1 | tee /tmp/nova_pg_live.log; then
     if grep -q "SKIP:" /tmp/nova_pg_live.log; then
         log_skip "PG driver live libpq (no reachable PostgreSQL)"
