@@ -204,11 +204,14 @@ struct McpNotificationStream(Movable):
         """
         self._done = True
 
-    def _extract_frame(mut self) -> String:
+    def _extract_frame(mut self) raises -> String:
         """Pop one complete SSE frame from the buffer (see
         :func:`_pop_sse_frame`)."""
-        var popped = _pop_sse_frame(self._buf^)
+        var buf = self._buf
+        var popped = _pop_sse_frame(buf)
         if popped[2] == False:
             return ""
-        self._buf = popped[1]^
-        return popped[0]^
+        var rest = popped[1]
+        self._buf = rest
+        var frame = popped[0]
+        return frame^
