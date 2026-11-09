@@ -202,7 +202,7 @@ struct TaskScheduler(Movable):
         could hand the same id to two threads (a later ``remove`` then
         killed the wrong job).
         """
-        var jid = 0
+        var jid: Int
         _ = self._lock.acquire()
         try:
             jid = self._next_id

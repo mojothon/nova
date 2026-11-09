@@ -761,7 +761,7 @@ def test_notify_escapes_method() raises:
 
 
 def test_mcp_store_builders_are_idempotent() raises:
-    """setdefault-based store builders keep identity and prior content.
+    """Setdefault-based store builders keep identity and prior content.
 
     The subscribers list, the handler/agent-tool dicts, and the sampling
     id counter used to be built with a get-then-set (or

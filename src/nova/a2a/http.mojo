@@ -137,7 +137,7 @@ def _a2a_handler_card(req: NovaRequest) raises -> Response:
 def _a2a_handler_create(req: NovaRequest) raises -> Response:
     """POST {path}/tasks with {"message": ...} -> {"task_id", "status"}."""
     var table = _a2a_table()
-    var message = "default"
+    var message: String
     try:
         var body = loads(req.body_text())
         message = _a2a_message_from_body(body, "default")
@@ -178,7 +178,7 @@ def _a2a_handler_message(req: NovaRequest) raises -> Response:
     var tid = req.param("id")
     if not table.has(tid):
         return _json_response("{\"error\": \"task not found\"}", 404)
-    var text_msg = "ping"
+    var text_msg: String
     try:
         var body = loads(req.body_text())
         text_msg = _a2a_message_from_body(body, "ping")
