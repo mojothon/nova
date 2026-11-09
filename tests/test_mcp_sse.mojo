@@ -721,6 +721,35 @@ def _now() raises -> Float64:
     return Float64(py=Python.import_module("time").time())
 
 
+def test_notify_escapes_method() raises:
+    """``mcp_notify`` assembles the frame as JSON, not by concatenation.
+
+    A method containing a quote used to produce invalid JSON (or worse,
+    a frame-injection) because the frame was hand-concatenated.
+    """
+    var subs = _mcp_subscribers()
+    Python.evaluate("lambda l: l.clear()")(subs)
+    var sub = Python.dict()
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
+    _ = sub.__setitem__("closed", value=PythonObject(False))
+    _ = sub.__setitem__("session", value=PythonObject("s1"))
+    _ = subs.append(sub)
+
+    mcp_notify('me"thod', '{"x":1}')
+    var q = sub.__getitem__(PythonObject("queue"))
+    var frame = String(q.__getitem__(PythonObject(0)))
+    var raw = frame.split("data: ")[1]
+    var payload = String(raw.split("\n\n")[0])
+    var val = loads(payload)
+    assert_true(
+        val["method"].string_value() == 'me"thod',
+        "method mangled: " + payload,
+    )
+    assert_true(
+        val["params"]["x"].int_value() == 1, "params survived"
+    )
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -747,6 +776,7 @@ def main() raises:
     tests.append("test_sampling_caps_serialize")
     tests.append("test_mcp_slow_subscriber_is_kicked")
     tests.append("test_session_expiry_and_touch")
+    tests.append("test_notify_escapes_method")
     tests.append("test_sampling_sweep_evicts_stale")
 
     for i in range(len(tests)):
@@ -795,6 +825,8 @@ def main() raises:
                 test_mcp_slow_subscriber_is_kicked()
             elif name == "test_session_expiry_and_touch":
                 test_session_expiry_and_touch()
+            elif name == "test_notify_escapes_method":
+                test_notify_escapes_method()
             elif name == "test_sampling_sweep_evicts_stale":
                 test_sampling_sweep_evicts_stale()
             passed += 1

@@ -292,10 +292,13 @@ def mcp_notify(method: String, params: String = "{}") raises:
             '{"level":"info","data":"tool finished"}',
         )
     """
-    var full = "data: " + (
-        '{"jsonrpc":"2.0","method":"' + method + '","params":' + params + "}"
-    ) + "\n\n"
-    _broadcast_frame(full)
+    # Assemble with the JSON writer, not concatenation: a method with a
+    # quote in it used to produce invalid JSON (or a frame injection).
+    var d = _new_object()
+    d.set("jsonrpc", Value("2.0"))
+    d.set("method", Value(method))
+    d.set("params", loads(params))
+    _broadcast_frame("data: " + dumps(d) + "\n\n")
 
 
 def _broadcast_frame(full: String) raises:
@@ -400,11 +403,12 @@ def mcp_request_sampling(
         params.set("stopSequences", loads(stop_sequences))
     var params_json = dumps(params)
 
-    var full = (
-        "data: " + '{"jsonrpc":"2.0","id":' + String(next_id)
-        + ',"method":"' + MCP_SAMPLING_CREATE_MESSAGE
-        + '","params":' + params_json + "}\n\n"
-    )
+    var d = _new_object()
+    d.set("jsonrpc", Value("2.0"))
+    d.set("id", Value(next_id))
+    d.set("method", Value(MCP_SAMPLING_CREATE_MESSAGE))
+    d.set("params", loads(params_json))
+    var full = "data: " + dumps(d) + "\n\n"
     _ = _mcp_sweep_sampling()
     var pending = store.setdefault(PythonObject("sampling_pending"), Python.dict())
     pending[PythonObject(next_id)] = _sampling_entry(target, _now())

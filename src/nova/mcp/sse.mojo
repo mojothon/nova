@@ -77,6 +77,43 @@ struct McpNotification(Movable, Copyable):
         self.request_id = request_id
 
 
+def _pop_sse_frame(
+    var buf: String,
+) raises -> Tuple[String, String, Bool]:
+    """Pop the first complete SSE frame from *buf*.
+
+    Returns ``(frame, rest, found)``. The blank-line terminator may be
+    ``\\n\\n`` (LF) or ``\\r\\n\\r\\n`` (CRLF) — both are legal SSE;
+    the MCP client used to split on LF only, so a server or proxy
+    emitting CRLF was never split (unbounded buffer, no notifications
+    ever parsed). Same normalization rule as ``llm/streaming.mojo``
+    ("OpenAI sends LF, Anthropic CRLF"). Stray ``\\r\\n`` line endings
+    inside the frame are normalized to ``\\n`` for the line parser.
+    """
+    var lf = buf.find("\n\n")
+    var crlf = buf.find("\r\n\r\n")
+    var idx = -1
+    var skip = 2
+    if crlf != -1 and (lf == -1 or crlf < lf):
+        idx = crlf
+        skip = 4
+    elif lf != -1:
+        idx = lf
+    if idx == -1:
+        return Tuple("", buf^, False)
+    var frame = String(buf[byte = 0:idx]).copy()
+    var rest = String(buf[byte = idx + skip:]).copy()
+    # Normalize CR line endings so ``_parse_notification``'s LF split
+    # sees clean lines.
+    var norm = String()
+    var lines = frame.split("\r\n")
+    for i in range(len(lines)):
+        if i > 0:
+            norm += "\n"
+        norm += lines[i]
+    return Tuple(norm^, rest^, True)
+
+
 def _parse_notification(frame: String) raises -> McpNotification:
     """Parse an ``SSE data:`` frame payload into :class:`McpNotification`."""
     var payload = ""
@@ -168,11 +205,10 @@ struct McpNotificationStream(Movable):
         self._done = True
 
     def _extract_frame(mut self) -> String:
-        """Pop one complete ``\\n\\n``-terminated SSE frame from the buffer."""
-        var idx = self._buf.find("\n\n")
-        if idx == -1:
+        """Pop one complete SSE frame from the buffer (see
+        :func:`_pop_sse_frame`)."""
+        var popped = _pop_sse_frame(self._buf^)
+        if popped[2] == False:
             return ""
-        var frame = String(self._buf[byte = 0:idx])
-        var rest = String(self._buf[byte = idx + 2:])
-        self._buf = rest^
-        return frame^
+        self._buf = popped[1]^
+        return popped[0]^

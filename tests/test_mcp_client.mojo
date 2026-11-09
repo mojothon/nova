@@ -24,6 +24,7 @@ from json.prelude import loads, dumps
 
 from nova.http import RetryPolicy
 from nova.mcp.client import McpClient
+from nova.mcp.sse import _pop_sse_frame
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -462,6 +463,51 @@ def test_close_resets_state() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_sse_frame_split_lf_and_crlf() raises:
+    """Frame extraction accepts both LF and CRLF blank lines.
+
+    The MCP client used to split only on ``\\n\\n``: a server (or proxy)
+    emitting legal CRLF frames was never split — the buffer grew without
+    bound and no notification ever parsed. Same normalization rule as
+    ``llm/streaming.mojo`` ("OpenAI sends LF, Anthropic CRLF").
+    """
+    var b = "data: a\n\ndata: b\n\n"
+    var r = _pop_sse_frame(b^)
+    assert_true(r[2] == True, "LF frame not found")
+    assert_true(r[0] == "data: a", "LF frame content: " + r[0])
+    var rest1 = r[1]
+    var r2 = _pop_sse_frame(rest1^)
+    assert_true(r2[2] == True and r2[0] == "data: b", "second LF frame")
+    var rest2 = r2[1]
+    var r3 = _pop_sse_frame(rest2^)
+    assert_true(r3[2] == False, "exhausted buffer must report no frame")
+
+    var c = "data: a\r\n\r\ndata: b\r\n\r\n"
+    var rc = _pop_sse_frame(c^)
+    assert_true(rc[2] == True, "CRLF frame not found")
+    assert_true(
+        rc[0].find("\r") == -1,
+        "CRLF frame still carries bare CR: " + rc[0],
+    )
+    assert_true(rc[0] == "data: a", "CRLF frame content: " + rc[0])
+    var restc = rc[1]
+    var rc2 = _pop_sse_frame(restc^)
+    assert_true(rc2[2] == True and rc2[0] == "data: b", "second CRLF frame")
+
+    var m = "data: a\n\ndata: b\r\n\r\n"
+    var rm = _pop_sse_frame(m^)
+    assert_true(rm[2] == True and rm[0] == "data: a", "mixed: LF first")
+    var restm = rm[1]
+    var rm2 = _pop_sse_frame(restm^)
+    assert_true(
+        rm2[2] == True and rm2[0] == "data: b", "mixed: CRLF second"
+    )
+
+    var part = "data: a\r\n"
+    var rp = _pop_sse_frame(part^)
+    assert_true(rp[2] == False, "incomplete frame must not be popped")
+
+
 def main() raises:
     _start_mock_server()
     var total = 0
@@ -488,6 +534,7 @@ def main() raises:
     tests.append("test_close_resets_state")
     tests.append("test_mcp_retries_under_the_shared_policy")
     tests.append("test_mcp_pooled_retries_under_the_shared_policy")
+    tests.append("test_sse_frame_split_lf_and_crlf")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -533,6 +580,8 @@ def main() raises:
                 test_mcp_retries_under_the_shared_policy()
             elif name == "test_mcp_pooled_retries_under_the_shared_policy":
                 test_mcp_pooled_retries_under_the_shared_policy()
+            elif name == "test_sse_frame_split_lf_and_crlf":
+                test_sse_frame_split_lf_and_crlf()
             else:
                 raise Error("test listed but never dispatched: " + name)
             passed += 1
