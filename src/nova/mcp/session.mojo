@@ -266,15 +266,15 @@ struct McpEventSource(ChunkSource, Movable):
 
 def _mcp_subscribers() raises -> PythonObject:
     """Get or create the live SSE subscriber pool in ``sys._nova_mcp``."""
-    var store = _mcp_store()
-    # The pool is only ever a list (this function is the sole writer), so
-    # ``None`` back from ``get`` means "not created yet" and nothing else.
-    var existing = store.get(PythonObject("sse_subscribers"))
-    if existing == PythonObject(None):
-        var fresh = Python.list()
-        _ = store.__setitem__("sse_subscribers", value=fresh)
-        return fresh
-    return existing
+    # setdefault, not get-then-set: the pool is created once per process
+    # but two threads (a reactor GET handler appending, a worker
+    # broadcasting) can hit the first call together. With the old
+    # get-then-set pair the loser's list was written and immediately
+    # orphaned by the winner's — subscribers appended to it after that
+    # never received a broadcast, silently.
+    return _mcp_store().setdefault(
+        PythonObject("sse_subscribers"), Python.list()
+    )
 
 
 def mcp_notify(method: String, params: String = "{}") raises:
@@ -386,10 +386,16 @@ def mcp_request_sampling(
     if not connected:
         raise Error("Sampling target has no active SSE stream")
     var store = _mcp_store()
-    var next_id = Int(
-        py=Python.int(store.get(PythonObject("sampling_next_id"), PythonObject(0)))
-    ) + 1
-    _ = store.__setitem__("sampling_next_id", value=PythonObject(next_id))
+    # itertools.count is a C-implemented iterator: __next__ is atomic
+    # under the GIL, so two threads requesting sampling concurrently get
+    # distinct ids. The old get→+1→set on the store dict could mint the
+    # same id twice, and a colliding id meant one session's answer was
+    # delivered to another session's poller.
+    var counter = store.setdefault(
+        PythonObject("sampling_id_counter"),
+        Python.import_module("itertools").count(1),
+    )
+    var next_id = Int(py=counter.__next__())
     _ = store.setdefault(PythonObject("sampling_results"), Python.dict())
 
     var params = _new_object()

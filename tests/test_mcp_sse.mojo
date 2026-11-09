@@ -34,7 +34,13 @@ from nova.mcp.server import mcp_handler
 from nova.app import Nova
 from nova.testing.client import TestClient, body_json
 from nova.mcp.registration import mcp_init_server, McpServer
-from nova.mcp.types import McpServerInfo
+from nova.mcp.types import (
+    McpServerInfo,
+    mcp_get_agent_tool,
+    mcp_get_handler,
+    mcp_set_agent_tool,
+    mcp_set_handler,
+)
 
 from nova.mcp.server import (
     mcp_handler_get,
@@ -96,7 +102,11 @@ def _clear_pool() raises:
     mcp_set_oauth_required(False)
     _ = _mcp_sessions().clear()
     var store = _mcp_store()
-    store["sampling_next_id"] = PythonObject(0)
+    # The id source is an itertools.count now (atomic under the GIL);
+    # reset means "install a fresh counter starting at 1".
+    store["sampling_id_counter"] = Python.import_module("itertools").count(
+        1
+    )
     _ = store.setdefault(PythonObject("sampling_pending"), Python.dict()).clear()
     _ = store.setdefault(PythonObject("sampling_results"), Python.dict()).clear()
 
@@ -750,6 +760,48 @@ def test_notify_escapes_method() raises:
     )
 
 
+def test_mcp_store_builders_are_idempotent() raises:
+    """setdefault-based store builders keep identity and prior content.
+
+    The subscribers list, the handler/agent-tool dicts, and the sampling
+    id counter used to be built with a get-then-set (or
+    contains-then-set) pair: concurrent first callers raced, and the
+    loser's object was orphaned along with everything appended to it
+    afterwards — subscribers stopped receiving broadcasts, registered
+    handlers vanished. Single-threaded regression: build once, build
+    again, seed between the two — the second call must return the same
+    object, never a fresh replacement.
+    """
+    var subs1 = _mcp_subscribers()
+    Python.evaluate("lambda l: l.clear()")(subs1)
+    _ = subs1.append(PythonObject("sentinel"))
+    var subs2 = _mcp_subscribers()
+    var same = Python.evaluate("lambda a, b: a is b")(subs1, subs2)
+    assert_true(
+        Bool(py=same),
+        "second subscribers build replaced the seeded list",
+    )
+    assert_true(
+        Int(py=subs2.__len__()) == 1,
+        "seeded subscriber vanished from the pool",
+    )
+
+    mcp_set_handler("idem-a", Python.evaluate("lambda *a: 1"))
+    mcp_set_handler("idem-b", Python.evaluate("lambda *a: 2"))
+    assert_true(
+        mcp_get_handler("idem-a") is not None
+        and mcp_get_handler("idem-b") is not None,
+        "second handler registration wiped the first",
+    )
+
+    mcp_set_agent_tool("idem-tool", Python.evaluate("lambda: dict(name='x')")())
+    mcp_set_agent_tool("idem-tool2", Python.evaluate("lambda: dict(name='y')")())
+    assert_true(
+        mcp_get_agent_tool("idem-tool") is not None,
+        "second agent-tool registration wiped the first",
+    )
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -777,6 +829,7 @@ def main() raises:
     tests.append("test_mcp_slow_subscriber_is_kicked")
     tests.append("test_session_expiry_and_touch")
     tests.append("test_notify_escapes_method")
+    tests.append("test_mcp_store_builders_are_idempotent")
     tests.append("test_sampling_sweep_evicts_stale")
 
     for i in range(len(tests)):
@@ -827,6 +880,8 @@ def main() raises:
                 test_session_expiry_and_touch()
             elif name == "test_notify_escapes_method":
                 test_notify_escapes_method()
+            elif name == "test_mcp_store_builders_are_idempotent":
+                test_mcp_store_builders_are_idempotent()
             elif name == "test_sampling_sweep_evicts_stale":
                 test_sampling_sweep_evicts_stale()
             passed += 1

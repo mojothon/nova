@@ -145,6 +145,29 @@ def main() raises:
     _assert(probe.pending(queue) == 0, "reliable: and it did not go back to ready")
     probe.close()
 
+    # ── 6. reconnect: a dead socket must be re-establishable ────────────
+    # One Redis outage used to kill the consumer thread forever: consume
+    # raised straight through run_forever's bare loop, nothing ever
+    # restarted it, and the queue went unserved until process restart.
+    # The broker can now re-establish its own socket and the worker
+    # exposes the recovery primitives so the loop can survive.
+    var dying = TaskBroker.connect(host, port, reliable=False)
+    _ = dying.enqueue(queue, _payload())
+    var dying_worker = QueueWorker(dying^, "reconnect")
+    _assert(
+        dying_worker.process_once(queue, _ok_handler, timeout_sec=1),
+        "reconnect: the first consume works",
+    )
+    dying_worker.close_broker()
+    var probe2 = TaskBroker.connect(host, port, reliable=False)
+    _ = probe2.enqueue(queue, _payload())
+    dying_worker.reconnect_broker()
+    _assert(
+        dying_worker.process_once(queue, _ok_handler, timeout_sec=1),
+        "reconnect: after reconnect the same worker consumes again",
+    )
+    probe2.close()
+
     plain.flush(queue)
     safe.flush_reliable(queue)
     print("")

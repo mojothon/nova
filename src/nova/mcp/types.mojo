@@ -607,9 +607,10 @@ def _utf8_to_string(ptr: UInt64, n: Int) raises -> String:
 def _mcp_store() raises -> PythonObject:
     """Get or create the MCP state store in sys._nova_mcp."""
     var sys = Python.import_module("sys")
-    if _py_hasattr(sys, "_nova_mcp") == 0:
-        _ = _py_setattr(sys, "_nova_mcp", Python.dict())
-    return sys._nova_mcp
+    # setdefault on the module dict, not hasattr-then-setattr: two
+    # threads initializing concurrently could otherwise orphan one
+    # store (and every handler registered into it) entirely.
+    return sys.__dict__.setdefault("_nova_mcp", Python.dict())
 
 
 def mcp_set_tools(tools_json: String) raises:
@@ -652,10 +653,9 @@ def mcp_get_server_info() raises -> PythonObject:
 
 
 def mcp_set_handler(name: String, handler: PythonObject) raises:
-    var store = _mcp_store()
-    if not py_dict_contains(store, "handlers"):
-        store[PythonObject("handlers")] = Python.dict()
-    var handlers = store[PythonObject("handlers")]
+    var handlers = _mcp_store().setdefault(
+        PythonObject("handlers"), Python.dict()
+    )
     handlers[PythonObject(name)] = handler
 
 
@@ -685,10 +685,9 @@ def mcp_set_agent_tool(name: String, conf: PythonObject) raises:
     it in-process (the same snapshot-and-rebuild pattern as
     ``nova.agent.http``).
     """
-    var store = _mcp_store()
-    if not py_dict_contains(store, "agent_tools"):
-        store[PythonObject("agent_tools")] = Python.dict()
-    var tools = store[PythonObject("agent_tools")]
+    var tools = _mcp_store().setdefault(
+        PythonObject("agent_tools"), Python.dict()
+    )
     tools[PythonObject(name)] = conf
 
 

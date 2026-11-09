@@ -70,6 +70,8 @@ struct TaskBroker(Movable):
     var _client: RedisClient
     var _json: PythonObject
     var _reliable: Bool
+    var _host: String
+    var _port: Int
 
     def __init__(out self, reliable: Bool = True) raises:
         """Build a broker; *reliable* picks which queue the plain API uses.
@@ -83,11 +85,15 @@ struct TaskBroker(Movable):
         self._client = RedisClient()
         self._json = PythonObject(None)
         self._reliable = reliable
+        self._host = "127.0.0.1"
+        self._port = 6379
 
     def __init__(out self, *, deinit move: Self):
         self._client = move._client^
         self._json = move._json
         self._reliable = move._reliable
+        self._host = move._host
+        self._port = move._port
 
     @staticmethod
     def connect(
@@ -106,11 +112,25 @@ struct TaskBroker(Movable):
         var b = Self(reliable)
         b._client = RedisClient.connect(host, port)
         b._json = Python.import_module("json")
+        b._host = host
+        b._port = port
         return b^
 
     def is_reliable(self) -> Bool:
         """Whether the plain API is served by the reserve/ack path."""
         return self._reliable
+
+    def reconnect(mut self) raises:
+        """Re-establish the Redis connection after a fatal socket error.
+
+        ``consume`` raising "redis: connection unavailable" is
+        recoverable — the socket is closed (or about to be), so opening
+        a fresh one against the remembered host/port restores the
+        broker. Before this existed, one outage permanently killed any
+        consumer loop built on this broker.
+        """
+        self._client.close()
+        self._client = RedisClient.connect(self._host, self._port)
 
     def close(mut self):
         """Close the underlying Redis connection.
@@ -621,15 +641,51 @@ struct QueueWorker(Movable):
         optional ``stop`` flag is a heap-allocated atomic cell; callers can
         set it from another thread (or signal handler) to break the loop.
         """
+        var backoff = 0.25
         while True:
             if stop is not None and Bool(
                 stop.value()[].load[ordering=Ordering.ACQUIRE]()
             ):
                 break
-            var msg = self._broker.consume(queue, timeout_sec)
-            if msg is None:
-                continue
-            self._handle(msg.value(), handler)
+            try:
+                var msg = self._broker.consume(queue, timeout_sec)
+                if msg is None:
+                    continue
+                self._handle(msg.value(), handler)
+            except e:
+                # Any raise here used to escape the loop and kill the
+                # consumer thread: one Redis outage (or one history
+                # write hiccup) took the queue down until process
+                # restart, with no signal beyond the dead thread.
+                # Connection errors are repaired and retried with
+                # backoff; anything else is logged and skipped — a
+                # poison message must not take the queue with it.
+                var err = String(e)
+                Python.import_module("sys").stderr.write(
+                    "nova.tasks.worker: consume failed ("
+                    + err
+                    + "); continuing\n"
+                )
+                if err.find("redis:") == 0:
+                    try:
+                        self.reconnect_broker()
+                    except reconnect_err:
+                        Python.import_module("sys").stderr.write(
+                            "nova.tasks.worker: reconnect failed ("
+                            + String(reconnect_err)
+                            + ")\n"
+                        )
+                    _ = Python.import_module("time").sleep(backoff)
+
+    def reconnect_broker(mut self) raises:
+        """Re-establish this worker's broker connection (see
+        :meth:`TaskBroker.reconnect`)."""
+        self._broker.reconnect()
+
+    def close_broker(mut self):
+        """Close the broker connection (recovery tests use this to
+        simulate a Redis outage)."""
+        self._broker.close()
 
     def _handle(
         self,
@@ -724,23 +780,54 @@ struct ReliableQueueWorker(Movable):
     ) raises:
         """Reserve and handle messages until the stop flag is raised."""
         var next_sweep = self._broker._now_epoch() + reclaim_interval_sec
+        var backoff = 0.25
         while True:
             if stop is not None and Bool(
                 stop.value()[].load[ordering=Ordering.ACQUIRE]()
             ):
                 break
-            if (
-                reclaim_interval_sec > 0
-                and self._broker._now_epoch() >= next_sweep
-            ):
-                _ = self._broker.reclaim_expired(queue)
-                next_sweep = self._broker._now_epoch() + reclaim_interval_sec
-            var maybe = self._broker.reserve(
-                queue, timeout_sec, visibility_timeout_sec
-            )
-            if maybe is None:
-                continue
-            self._handle(maybe.value(), handler)
+            try:
+                if (
+                    reclaim_interval_sec > 0
+                    and self._broker._now_epoch() >= next_sweep
+                ):
+                    _ = self._broker.reclaim_expired(queue)
+                    next_sweep = self._broker._now_epoch() + reclaim_interval_sec
+                var maybe = self._broker.reserve(
+                    queue, timeout_sec, visibility_timeout_sec
+                )
+                if maybe is None:
+                    continue
+                self._handle(maybe.value(), handler)
+            except e:
+                # Same recovery contract as QueueWorker.run_forever: a
+                # raise here killed the consumer thread for good.
+                var err = String(e)
+                Python.import_module("sys").stderr.write(
+                    "nova.tasks.worker: reserve failed ("
+                    + err
+                    + "); continuing\n"
+                )
+                if err.find("redis:") == 0:
+                    try:
+                        self.reconnect_broker()
+                    except reconnect_err:
+                        Python.import_module("sys").stderr.write(
+                            "nova.tasks.worker: reconnect failed ("
+                            + String(reconnect_err)
+                            + ")\n"
+                        )
+                    _ = Python.import_module("time").sleep(backoff)
+
+    def reconnect_broker(mut self) raises:
+        """Re-establish this worker's broker connection (see
+        :meth:`TaskBroker.reconnect`)."""
+        self._broker.reconnect()
+
+    def close_broker(mut self):
+        """Close the broker connection (recovery tests use this to
+        simulate a Redis outage)."""
+        self._broker.close()
 
     def _handle(
         self,

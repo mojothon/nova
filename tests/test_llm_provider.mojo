@@ -142,6 +142,42 @@ def test_chat_request_defaults() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_from_openai_content_null_with_tool_calls() raises:
+    """``content: null`` is standard traffic for tool-call responses.
+
+    ``String(msg.get("content", ...))`` only covered a *missing* key:
+    the OpenAI SDK sends an explicit ``None`` on tool-call turns, so
+    ``String(py=None)`` raised TypeError and every SDK-path run crashed
+    right after the model decided to call a tool.
+    """
+    var msg = _make_py_dict()
+    _setitem(msg, "role", PythonObject("assistant"))
+    _setitem(msg, "content", PythonObject(None))
+    _setitem(msg, "tool_calls", _make_py_list())
+
+    var choice = _make_py_dict()
+    _setitem(choice, "index", PythonObject(0))
+    _setitem(choice, "message", msg)
+    _setitem(choice, "finish_reason", PythonObject("tool_calls"))
+
+    var choices_list = _make_py_list()
+    _ = choices_list.append(choice)
+
+    var response = _make_py_dict()
+    _setitem(response, "model", PythonObject("gpt-4o"))
+    _setitem(response, "choices", choices_list)
+
+    var parsed = ChatResponse.from_openai(response)
+    assert_true(
+        parsed.content == "",
+        "null content must parse as empty, got: " + parsed.content,
+    )
+    assert_true(
+        parsed.finish_reason == "tool_calls",
+        "finish_reason must come through",
+    )
+
+
 def test_chat_response_from_openai() raises:
     """Parse a realistic OpenAI response dict."""
     var msg = _make_py_dict()
@@ -626,6 +662,7 @@ def main() raises:
     tests.append("test_chat_request_stream")
     tests.append("test_chat_request_defaults")
     tests.append("test_chat_response_from_openai")
+    tests.append("test_from_openai_content_null_with_tool_calls")
     tests.append("test_stream_chunk_parse_content")
     tests.append("test_stream_chunk_parse_final")
     tests.append("test_stream_chunk_parse_empty_choices")
@@ -662,6 +699,8 @@ def main() raises:
                 test_chat_request_defaults()
             if name == "test_chat_response_from_openai":
                 test_chat_response_from_openai()
+            elif name == "test_from_openai_content_null_with_tool_calls":
+                test_from_openai_content_null_with_tool_calls()
             if name == "test_stream_chunk_parse_content":
                 test_stream_chunk_parse_content()
             if name == "test_stream_chunk_parse_final":

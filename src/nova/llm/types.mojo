@@ -261,7 +261,11 @@ struct ChatResponse(Movable, Copyable):
         var choice = response["choices"][PythonObject(0)]
         var msg = choice["message"]
 
-        var content = String(msg.get("content", PythonObject("")))
+        # ``content`` is an explicit None on tool-call turns (standard
+        # traffic): dict.get only covers a *missing* key, and String(py=None)
+        # rendered the literal "None" as the assistant message.
+        var cv = msg.get("content", PythonObject(""))
+        var content = "" if cv == PythonObject(None) else String(py=cv)
         var model = String(response.get("model", PythonObject("")))
         var finish = String(choice.get("finish_reason", PythonObject("stop")))
 
