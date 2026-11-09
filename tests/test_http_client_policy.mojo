@@ -461,7 +461,7 @@ def case_pooled_transport_runs_the_same_policy() raises:
 
 
 def case_request_json_sets_the_json_header_pair() raises:
-    """request_json() had zero test references.
+    """Request_json() had zero test references.
 
     It is the convenience entry point providers are most likely to
     reach for; its whole job is the Content-Type/Accept pair applied to

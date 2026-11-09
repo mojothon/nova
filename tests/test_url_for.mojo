@@ -277,13 +277,13 @@ def _test_405_semantics() raises:
     methods.append("GET")
     methods.append("POST")
     check(
-        allow_header(methods^) == "GET, POST",
+        allow_header(methods) == "GET, POST",
         "allow_header should join with comma-space",
     )
     var single = List[String]()
     single.append("GET")
     check(
-        allow_header(single^) == "GET",
+        allow_header(single) == "GET",
         "single-method Allow should not gain a separator",
     )
 
