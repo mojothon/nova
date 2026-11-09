@@ -78,6 +78,7 @@
   （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
 ### Changed
+- **ws 子系统回归网**（`tests/test_ws.mojo`，新增）：整个 `nova.ws` 此前零测试引用，`bus.drain` 还承诺了一个不存在的 `tests/test_wsroombus.mojo`（已改为指向真实文件）。覆盖 `WsHeartbeat` 策略（默认值、`missed_pongs` 算术、bind 时不变量与 2x 边界、`to_hub_config` 的 poll_tick 双重钳制）、`WsRoom` 成员语义与 deliver-or-drop 短路、`_room_text` 的回声/异房/畸形 push 静默 drop、`WsRoomBus` 对真 Redis 的跨 worker 交付/自滤/`_MAX_PER_PUMP=64` 上界。变异验证：反转 origin 过滤 → 红。Redis 不可达时 SKIP 降级。
 - **orm/pg libpq FFI 直连集成测试**（`tests/test_pg_live.mojo`，新增）：连接/参数线上类型往返/NULL 与空串真线缆区分/事务与 savepoint/prepare 复用/SQLSTATE 映射（23505、22012、57014+会话恢复）/affected_rows；无服务器时 SKIP 降级。**修复**：`PostgresDriver.connect` 与 `ConnectionPool` 此前强制 `postgresql://` 前缀，libpq conninfo 字符串（peer-auth unix socket 的唯一表达方式）直接被拒；pool 工厂的"剥前缀再拼回"对 conninfo 是切坏，改为透传。`scripts/db_faults.sh` 支持调用方直接给 `NOVA_TEST_PG_URL` 跳过 docker 编排。
 - **orm/pg 纯逻辑层回归网**（`nova.orm.pg` 整包 5.9k 行此前零测试引用）：`ConnectionConfig` 的 conninfo 引用补齐 libpq `isspace()` 全集（此前漏 `\r`/VT/FF——CRLF 文件粘贴的密码不被引用，会在 libpq 解析器里被静默截断）；`text` 编解码往返（整数边界与溢出拒绝、NaN/Infinity、bytea 十六进制、日期时间含 1970 前负值、timestamptz 偏移）；`Params` 链式与 OID 对齐；`sqlstate` 提取与重试谓词；`Row` 的 NULL/空串区分与错误质量。接进全量第 2 节。
 - **cron 星期字段语义纠正**（`nova.tasks`）：文档写 `0-6, Sunday = 0`（crontab 语义），匹配却直接对 Python `weekday()`（Monday = 0）——按文档写 `"0 3 * * 0"` 会在周一凌晨静默跑偏一天。匹配改为 `(weekday() + 1) % 7`，固定日期锚定测试锁死。
