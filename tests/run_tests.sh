@@ -2133,6 +2133,27 @@ fi
 rm -f /tmp/nova_db_smoke.log
 
 # ---------------------------------------------------------------------------
+# 77b. Dockerized PG/MySQL fault injection (same docker prerequisite as the
+#      smoke; each fault is a before/after pair on the same statement).
+#      Previously an orphan: the script existed but no runner invoked it.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 77b. Dockerized PG/MySQL fault injection ---"
+
+if bash "$SCRIPT_DIR/../scripts/db_faults.sh" > /tmp/nova_db_faults.log 2>&1; then
+    if grep -q "SKIP:" /tmp/nova_db_faults.log; then
+        log_skip "docker PG/MySQL fault injection (docker/network unavailable)"
+        cat /tmp/nova_db_faults.log
+    else
+        log_pass "docker PG/MySQL fault injection (kill/timeout/pool/dead-conn)"
+    fi
+else
+    log_fail "docker PG/MySQL fault injection"
+    cat /tmp/nova_db_faults.log
+fi
+rm -f /tmp/nova_db_faults.log
+
+# ---------------------------------------------------------------------------
 # 78. graceful / logging / cli unit basics (A-layer coverage)
 # ---------------------------------------------------------------------------
 echo ""

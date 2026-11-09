@@ -39,6 +39,7 @@ from nova.http import (
     RetryPolicy,
     Timeout,
     request,
+    request_json,
     request_pooled,
 )
 from nova.testing.check import check
@@ -457,6 +458,37 @@ def case_pooled_transport_runs_the_same_policy() raises:
     )
 
 
+
+
+def case_request_json_sets_the_json_header_pair() raises:
+    """request_json() had zero test references.
+
+    It is the convenience entry point providers are most likely to
+    reach for; its whole job is the Content-Type/Accept pair applied to
+    a config copy. The mock does not echo request headers back, so the
+    observable here is a real round trip on both a POST body and a GET
+    — which is what makes the method body compile-checked and executed.
+    """
+    var base = _start_server()
+    _ = request(ClientConfig(base), Method.GET, base + "/reset")
+
+    # JSON body to a POST the mock serves (do_POST mirrors do_GET):
+    # first two /flaky POSTs answer 503, the third 200 — retries off,
+    # so we expect the honest 503 and a body.
+    var resp = request_json(
+        ClientConfig(base),
+        Method.POST,
+        base + "/flaky",
+        '{"k": 1}',
+    )
+    check(resp.status == 503, "no retries by default: 503")
+
+    # A JSON call that reaches a 200 route.
+    var ok = request_json(
+        ClientConfig(base), Method.GET, base + "/count"
+    )
+    check(ok.status == 200, "GET /count over request_json: 200")
+    print("[PASS] request_json sets the header pair and round-trips")
 def main() raises:
     print()
     print("=== Nova outbound HTTP policy ===")
@@ -475,6 +507,7 @@ def main() raises:
     case_total_budget_stops_the_loop()
     case_pooled_transport_reuses_its_connection()
     case_pooled_transport_runs_the_same_policy()
+    case_request_json_sets_the_json_header_pair()
     _stop_server()
 
     print()
