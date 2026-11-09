@@ -6,6 +6,7 @@ from std.python import Python, PythonObject
 from nova.tasks.types import (
     BackgroundTasks,
     TaskRunner,
+    TaskMessage,
 )
 
 
@@ -173,6 +174,89 @@ def test_runner_multiple_submissions() raises:
 # ── Test runner ─────────────────────────────────────────────────────────
 
 
+def test_history_record_lock_is_mutually_exclusive() raises:
+    """The per-record lock serializes record(): acquire blocks a rival.
+
+    ``record()`` is a Redis read-merge-write; two workers recording the
+    same task used to interleave and lose attempts/timestamps (the
+    status-index lrem/lpush pair could also leave the id in both
+    indexes). The fix is a per-record lock (SET NX PX via Lua + an
+    owner-checked release). Exclusion is pinned deterministically here —
+    a data race would need luck (and Mojo-side threads) to observe; the
+    lock's correctness is what the whole concurrency story rests on.
+    """
+    from nova.tasks.history import TaskHistory
+
+    var h = TaskHistory.connect()
+    var lock_key = "nova:tasks:history:lock:test-lock-case"
+    var keys = List[String]()
+    keys.append(lock_key^)
+    var args1 = List[String]()
+    args1.append("token-one")
+    args1.append("5000")
+    var args2 = List[String]()
+    args2.append("token-two")
+    args2.append("5000")
+    var got1 = h._acquire_record_lock(keys, args1)
+    assert_true(got1 == 1, "first acquire must succeed")
+    var got2 = h._acquire_record_lock(keys, args2)
+    assert_true(got2 == 0, "second acquire while held must fail")
+    # Non-owner release happens WHILE the lock is held: an unchecked
+    # delete would free someone else's lock and this would return 1.
+    var released_wrong = h._release_record_lock(keys, args2)
+    assert_true(released_wrong == 0, "non-owner release must be a no-op")
+    var released = h._release_record_lock(keys, args1)
+    assert_true(released == 1, "owner release must succeed")
+    var got3 = h._acquire_record_lock(keys, args2)
+    assert_true(got3 == 1, "acquire after release must succeed")
+    _ = h._release_record_lock(keys, args2)
+
+
+def test_history_record_merges_and_migrates_index() raises:
+    """record() merges fields and moves the id between status indexes.
+
+    Single-threaded regression for the merge the lock now guards: the
+    second record must keep the first one's created_at, stamp
+    finished_at, and leave the id in exactly the new status index.
+    """
+    from nova.tasks.history import TaskHistory
+
+    var h = TaskHistory.connect()
+    var tid = "merge-record-case"
+    _ = h._client.lrem("nova:tasks:history:ids", 0, tid)
+    _ = h._client.lrem("nova:tasks:history:status:running", 0, tid)
+    _ = h._client.lrem("nova:tasks:history:status:succeeded", 0, tid)
+
+    var m1 = TaskMessage(tid, "q", "{}", 1, 3, "2026-01-01T00:00:00Z")
+    _ = h.record(m1^, "running", "w1")
+    var m2 = TaskMessage(tid, "q", "{}", 1, 3, "2026-01-01T00:00:00Z")
+    _ = h.record(m2^, "succeeded", "w1")
+
+    var in_running = len(h._client.lrange("nova:tasks:history:status:running", 0, -1))
+    var in_succeeded = len(
+        h._client.lrange("nova:tasks:history:status:succeeded", 0, -1)
+    )
+    assert_true(
+        in_running == 0,
+        "id still in the running index after succeeding",
+    )
+    assert_true(
+        in_succeeded == 1,
+        "id missing from (or duplicated in) the succeeded index",
+    )
+    var rec = h.get(tid^)
+    if rec is None:
+        raise Error("record vanished")
+    assert_true(
+        rec.value().status == "succeeded", "record status merged"
+    )
+    assert_true(
+        rec.value().finished_at != "", "finished_at stamped"
+    )
+    _ = h._client.lrem("nova:tasks:history:ids", 0, tid)
+    _ = h._client.lrem("nova:tasks:history:status:succeeded", 0, tid)
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_bg_empty")
@@ -185,6 +269,8 @@ def main() raises:
     tests.append("test_runner_submit_with_args")
     tests.append("test_runner_shutdown")
     tests.append("test_runner_multiple_submissions")
+    tests.append("test_history_record_lock_is_mutually_exclusive")
+    tests.append("test_history_record_merges_and_migrates_index")
 
     var passed: Int = 0
     var failed: Int = 0
@@ -212,6 +298,10 @@ def main() raises:
                 test_runner_shutdown()
             if name == "test_runner_multiple_submissions":
                 test_runner_multiple_submissions()
+            if name == "test_history_record_lock_is_mutually_exclusive":
+                test_history_record_lock_is_mutually_exclusive()
+            if name == "test_history_record_merges_and_migrates_index":
+                test_history_record_merges_and_migrates_index()
             passed += 1
             var _out2 = Python.evaluate("lambda s: __import__('sys').stdout.write(s)")
             _ = _out2(PythonObject("  PASS: " + name + "\n"))

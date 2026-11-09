@@ -223,6 +223,38 @@ struct TaskHistory(Movable):
 
     # ── write ───────────────────────────────────────────────────────────
 
+    # Lua for the lock: SET NX PX on acquire, compare-and-delete on
+    # release. Release must be owner-checked or a slow writer whose lease
+    # expired deletes the *next* writer's lock.
+    comptime LOCK_ACQUIRE_LUA = (
+        "if redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) "
+        "then return 1 else return 0 end"
+    )
+    comptime LOCK_RELEASE_LUA = (
+        "if redis.call('get', KEYS[1]) == ARGV[1] then "
+        "return redis.call('del', KEYS[1]) else return 0 end"
+    )
+
+    def _record_lock_key(self, task_id: String) -> String:
+        """The per-record lock key guarding read-merge-write on *task_id*."""
+        return "nova:tasks:history:lock:" + task_id
+
+    def _acquire_record_lock(
+        self, keys: List[String], arguments: List[String]
+    ) raises -> Int:
+        """Try once to take the record lock (Lua SET NX PX). 1 = taken."""
+        return self._client.eval_int(
+            Self.LOCK_ACQUIRE_LUA, keys, arguments
+        )
+
+    def _release_record_lock(
+        self, keys: List[String], arguments: List[String]
+    ) raises -> Int:
+        """Release the record lock if the caller still owns it. 1 = freed."""
+        return self._client.eval_int(
+            Self.LOCK_RELEASE_LUA, keys, arguments
+        )
+
     def record(
         self,
         msg: TaskMessage,
@@ -240,7 +272,56 @@ struct TaskHistory(Movable):
         and derive ``duration_ms`` from the timestamps unless given.  The
         task id is added to the per-status index (removed from the previous
         one) and to the global newest-first list on first sight.
+
+        The whole read-merge-write runs under a per-record lock (SET NX
+        PX + owner-checked release): two workers recording the same task
+        used to interleave and lose attempts/timestamps, and the
+        lrem/lpush index migration could leave the id in both status
+        indexes. The lock has a 5 s lease; a crashed holder frees it on
+        expiry, and an acquire that still times out writes unlocked (the
+        pre-lock behaviour) but says so on stderr.
         """
+        from nova.core.rand import random_hex
+
+        var lock_keys = List[String]()
+        lock_keys.append(self._record_lock_key(msg.id)^)
+        var token = random_hex(8)
+        var lock_args = List[String]()
+        lock_args.append(token^)
+        lock_args.append("5000")
+        var acquired = False
+        # 800 x 10 ms ≈ 8 s > the 5 s lease, so a crashed holder's lock
+        # always has time to expire before we give up.
+        var waits = 800
+        while waits > 0:
+            if self._acquire_record_lock(lock_keys, lock_args) == 1:
+                acquired = True
+                break
+            _ = Python.import_module("time").sleep(0.01)
+            waits -= 1
+        if not acquired:
+            Python.import_module("sys").stderr.write(
+                "nova.tasks.history: record lock timeout for "
+                + msg.id
+                + "; writing unlocked\n"
+            )
+        try:
+            return self._record_locked(msg, status, worker, error, duration_ms, lock_keys, lock_args)
+        except e:
+            _ = self._release_record_lock(lock_keys, lock_args)
+            raise e
+
+    def _record_locked(
+        self,
+        msg: TaskMessage,
+        status: String,
+        worker: String,
+        error: String,
+        duration_ms: Int,
+        lock_keys: List[String],
+        lock_args: List[String],
+    ) raises -> String:
+        """The critical section of :meth:`record` (caller holds the lock)."""
         var old = self.get(msg.id)
         var created_at = msg.created_at
         var started_at = String()
@@ -285,6 +366,7 @@ struct TaskHistory(Movable):
         _ = self._client.lpush(self._status_key(status), msg.id)
         if old is None:
             _ = self._client.lpush(self._ids_key(), msg.id)
+        _ = self._release_record_lock(lock_keys, lock_args)
         return msg.id
 
     def record_started(
