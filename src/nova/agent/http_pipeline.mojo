@@ -85,7 +85,12 @@ def _cap_pipeline_runs(mut runs: PythonObject) raises:
     )
     var i = 0
     while i < overflow:
-        var oldest = Python.evaluate("lambda d: next(iter(d))")(runs)
+        # Iterator method chain, not ``Python.evaluate``: this sits on
+        # the run-launch path and the hotpath gate ratchets this file at
+        # zero evaluates (dict insertion order makes ``__iter__``'s first
+        # key the oldest).
+        var it = runs.__iter__()
+        var oldest = it.__next__()
         _ = runs.pop(oldest)
         i += 1
 
