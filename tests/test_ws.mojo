@@ -101,7 +101,7 @@ def case_heartbeat_invariants() raises:
 
 
 def case_heartbeat_tick_clamping() raises:
-    """poll_tick is never coarser than the interval, never above 1000 ms."""
+    """The hub poll tick is never coarser than the interval or 1000 ms."""
     # Default: already fine, unchanged.
     check(
         WsHeartbeat().to_hub_config().poll_tick_ms == 20,
