@@ -60,29 +60,26 @@ struct PostgresDriver(DatabaseDriver, Copyable, ImplicitlyCopyable):
 
     @staticmethod
     def connect(url: String) raises -> PostgresDriver:
-        """Parse a ``postgresql://...`` URL and open a connection.
+        """Open a connection from a URL **or** a libpq conninfo string.
 
-        Handles the standard PostgreSQL connection‑string forms::
+        Both standard forms pass straight through to ``psycopg2``, which
+        parses them with libpq's own rules::
 
             postgresql://user:password@host:port/dbname
-            postgresql://user:password@host/dbname
-            postgresql://user:password@/dbname          (unix socket)
+            host=/var/run/postgresql dbname=app user=svc
+
+        The conninfo form is not a courtesy — it is the only way to reach
+        a peer-auth unix socket (``host=/var/run/postgresql``) or a
+        non-default socket directory, neither of which a URL can express.
+        A URL with a password is the wrong tool for peer auth: TCP
+        ``user=rontom`` gets ``fe_sendauth: no password supplied`` even
+        though ``psql`` as the same OS user connects fine, because peer
+        authentication only applies to local sockets.
 
         Auto‑commits are disabled so that transactions are
         explicit — matching the ``DatabaseDriver`` contract.
         """
-        # Strip the scheme prefix
-        _ = url  # URL is consumed below via raw_slice
-        var prefix = "postgresql://"
-        if not url.startswith(prefix):
-            raise Error(
-                "PostgresDriver expects a URL starting with "
-                "\"postgresql://\".  Got: " + url
-            )
-
-        var path_start = prefix.byte_length()
-        var raw_slice = url[byte=path_start:]
-        var conn_str = "postgresql://" + String(raw_slice)
+        var conn_str = url
 
         var psycopg2 = require_python_module(
         "psycopg2",

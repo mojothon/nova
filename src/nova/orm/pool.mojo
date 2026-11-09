@@ -102,9 +102,19 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
             return ConnectionPool._create_postgres_pool(
                 url, min_size, max_size,
             )
+        # Not a scheme URL: treat it as a libpq conninfo string
+        # (``host=/var/run/postgresql dbname=app``) -- the only form that
+        # reaches peer-auth unix sockets and non-default socket dirs.
+        # The driver is still PostgreSQL unless it is obviously sqlite;
+        # anything psycopg2 rejects surfaces at first connect.
+        if not url.startswith("mysql://"):
+            return ConnectionPool._create_postgres_pool(
+                url, min_size, max_size,
+            )
         raise Error(
             "ConnectionPool.connect: unsupported URL scheme.  "
-            "Expected sqlite:///... or postgresql://..., got: "
+            "Expected sqlite:///..., postgresql://..., or a libpq "
+            "conninfo string, got: "
             + url,
         )
 
@@ -202,9 +212,12 @@ struct ConnectionPool(Copyable, ImplicitlyCopyable):
         Each connection has ``autocommit=False``, matching
         ``PostgresDriver.connect()``.
         """
-        var prefix = "postgresql://"
-        var conn_str = _url_to_path(url, prefix)
-        var full_conn_str = "postgresql://" + String(conn_str)
+        # Pass the caller's string through untouched: a scheme URL stays a
+        # scheme URL, and a libpq conninfo string (peer-auth unix sockets)
+        # is parsed by psycopg2 with libpq's own rules.  The old
+        # strip-then-reprepend round trip was an identity for URLs and a
+        # mangler for conninfo strings.
+        var full_conn_str = url
 
         var psycopg2_pool = require_python_module(
         "psycopg2.pool",

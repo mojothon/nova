@@ -402,6 +402,20 @@ else
 fi
 rm -f /tmp/nova_pg_pure.log
 
+# Live libpq integration: skips when no PostgreSQL answers at
+# NOVA_TEST_PG_CONNINFO (default: the peer-auth unix socket).
+if nova_run "$SCRIPT_DIR/test_pg_live.mojo" 2>&1 | tee /tmp/nova_pg_live.log; then
+    if grep -q "SKIP:" /tmp/nova_pg_live.log; then
+        log_skip "PG driver live libpq (no reachable PostgreSQL)"
+    else
+        log_pass "PG driver live libpq (connect/params/tx/SQLSTATE/timeout)"
+    fi
+else
+    log_fail "PG driver live libpq"
+    cat /tmp/nova_pg_live.log
+fi
+rm -f /tmp/nova_pg_live.log
+
 # ---------------------------------------------------------------------------
 # 3. Mojo ORM Relationships & Migrations Tests
 # ---------------------------------------------------------------------------

@@ -54,31 +54,45 @@ skip() {
 
 cd "$ROOT" || exit 2
 
-command -v docker >/dev/null 2>&1 || skip "docker not installed"
-docker compose version >/dev/null 2>&1 || skip "docker compose v2 unavailable"
+# A caller-provided NOVA_TEST_PG_URL / NOVA_TEST_MYSQL_URL points the suite
+# at an already-running server (a local dev install, a k8s service) and the
+# docker choreography is skipped entirely -- the Mojo test itself skips any
+# backend it cannot reach, so a partial setup still runs the other backend.
+if [ -z "${NOVA_TEST_PG_URL:-}" ] && [ -z "${NOVA_TEST_MYSQL_URL:-}" ]; then
+    command -v docker >/dev/null 2>&1 || skip "docker not installed"
+    docker compose version >/dev/null 2>&1 || skip "docker compose v2 unavailable"
 
-cleanup() { docker compose -f "$COMPOSE" down >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+    cleanup() { docker compose -f "$COMPOSE" down >/dev/null 2>&1 || true; }
+    trap cleanup EXIT
 
-# The drivers are the same ones db_smoke.sh needs; both scripts pip-install
-# them when the pixi env predates them.
-pixi run python -c "import psycopg2" >/dev/null 2>&1 \
-    || pixi run python -m pip install --quiet psycopg2-binary \
-    || skip "cannot install psycopg2-binary (no PyPI access?)"
-pixi run python -c "import mysql.connector" >/dev/null 2>&1 \
-    || pixi run python -m pip install --quiet mysql-connector-python \
-    || skip "cannot install mysql-connector-python (no PyPI access?)"
+    # The drivers are the same ones db_smoke.sh needs; both scripts pip-install
+    # them when the pixi env predates them.
+    pixi run python -c "import psycopg2" >/dev/null 2>&1 \
+        || pixi run python -m pip install --quiet psycopg2-binary \
+        || skip "cannot install psycopg2-binary (no PyPI access?)"
+    pixi run python -c "import mysql.connector" >/dev/null 2>&1 \
+        || pixi run python -m pip install --quiet mysql-connector-python \
+        || skip "cannot install mysql-connector-python (no PyPI access?)"
 
-if ! docker compose -f "$COMPOSE" up -d --wait >/dev/null 2>&1; then
-    docker compose -f "$COMPOSE" up -d >/dev/null 2>&1 || skip "compose up failed (offline?)"
-    # --wait may be unavailable on older compose; poll healthchecks instead.
-    healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = "healthy" ]; }
-    for _ in $(seq 1 60); do
-        healthy nova_db_pg && healthy nova_db_mysql && break
-        sleep 2
-    done
-    healthy nova_db_pg || skip "postgres container not healthy"
-    healthy nova_db_mysql || skip "mysql container not healthy"
+    if ! docker compose -f "$COMPOSE" up -d --wait >/dev/null 2>&1; then
+        docker compose -f "$COMPOSE" up -d >/dev/null 2>&1 || skip "compose up failed (offline?)"
+        # --wait may be unavailable on older compose; poll healthchecks instead.
+        healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = "healthy" ]; }
+        for _ in $(seq 1 60); do
+            healthy nova_db_pg && healthy nova_db_mysql && break
+            sleep 2
+        done
+        healthy nova_db_pg || skip "postgres container not healthy"
+        healthy nova_db_mysql || skip "mysql container not healthy"
+    fi
+else
+    echo "caller-provided DB URLs detected; using them directly (no docker)"
+    pixi run python -c "import psycopg2" >/dev/null 2>&1 \
+        || pixi run python -m pip install --quiet psycopg2-binary \
+        || true
+    pixi run python -c "import mysql.connector" >/dev/null 2>&1 \
+        || pixi run python -m pip install --quiet mysql-connector-python \
+        || true
 fi
 
 echo "=== fault injection PG + MySQL (test_db_faults.mojo) ==="
