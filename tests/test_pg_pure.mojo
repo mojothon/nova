@@ -25,6 +25,17 @@ from nova.orm.pg.config import (
     _needs_quoting,
 )
 from nova.orm.pg.params import Params
+
+from nova.orm.pg.sqlstate import (
+    sqlstate_class,
+    sqlstate_of,
+    is_connection_error,
+    is_deadlock,
+    is_integrity_violation,
+    is_retryable,
+    is_serialization_failure,
+    is_unique_violation,
+)
 from nova.orm.pg.text import (
     OID_BOOL,
     OID_BYTEA,
@@ -290,6 +301,70 @@ def case_timestamptz_offset_math() raises:
     )
 
 
+
+
+# ── SQLSTATE classification ───────────────────────────────────────
+
+
+def case_sqlstate_extraction() raises:
+    """Only the first well-shaped ``[SQLSTATE XXXXX]`` token counts."""
+    check(
+        sqlstate_of("connection lost [SQLSTATE 08006] during read")
+        == "08006",
+        "token between prose extracts",
+    )
+    check(
+        sqlstate_of("first [SQLSTATE 40P01] then [SQLSTATE 23505]")
+        == "40P01",
+        "first token wins",
+    )
+    check(sqlstate_of("no token here") == "", "no token means empty")
+    check(
+        sqlstate_of("[SQLSTATE 2350] truncated") == "",
+        "four-character token rejected",
+    )
+    check(
+        sqlstate_of("[SQLSTATE 2350a] lowercase") == "",
+        "lowercase byte rejected",
+    )
+    check(
+        sqlstate_of("[SQLSTATE 235055] too long") == "",
+        "six-character token rejected",
+    )
+    # The Error overload parses the same way.
+    var extracted = ""
+    try:
+        raise Error("boom [SQLSTATE 23505] detail")
+    except e:
+        extracted = sqlstate_of(e)
+    check(extracted == "23505", "Error overload: " + extracted)
+
+
+def case_sqlstate_class_and_predicates() raises:
+    """Class grouping and the retry predicates on bare codes."""
+    check(sqlstate_class("23505") == "23", "integrity class")
+    check(sqlstate_class("40001") == "40", "transaction-rollback class")
+    check(sqlstate_class("08006") == "08", "connection class")
+    check(sqlstate_class("2") == "", "short code has no class")
+
+    check(is_unique_violation("23505"), "unique violation")
+    check(not is_unique_violation("23503"), "FK is not unique")
+    check(is_integrity_violation("23505"), "23 class covers unique")
+    check(is_integrity_violation("23503"), "23 class covers FK")
+    check(is_integrity_violation("23514"), "23 class covers check")
+    check(not is_integrity_violation("22003"), "numeric is not integrity")
+
+    check(is_connection_error("08006"), "connection failure")
+    check(is_connection_error("08001"), "unable to establish")
+    check(not is_connection_error("23505"), "unique is not connection")
+
+    check(is_serialization_failure("40001"), "serialization failure")
+    check(is_deadlock("40P01"), "deadlock")
+    check(is_retryable("40001"), "serialization retryable")
+    check(is_retryable("40P01"), "deadlock retryable")
+    check(not is_retryable("23505"), "unique violation not retryable")
+    check(not is_retryable("57014"), "cancel not retryable")
+    check(not is_retryable("40000"), "class-40 prefix alone is not retryable")
 # ── Params builder ────────────────────────────────────────────────
 
 
@@ -344,6 +419,8 @@ def main() raises:
     case_date_roundtrip()
     case_time_and_timestamp_roundtrip()
     case_timestamptz_offset_math()
+    case_sqlstate_extraction()
+    case_sqlstate_class_and_predicates()
     case_params_chain()
     case_params_typed_escape_hatch()
     case_oid_constants()
