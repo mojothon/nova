@@ -629,7 +629,7 @@ struct QueueWorker(Movable):
         return True
 
     def run_forever(
-        self,
+        mut self,
         queue: String,
         handler: def(TaskMessage) raises thin -> Bool,
         timeout_sec: Int = 1,
@@ -798,7 +798,7 @@ struct ReliableQueueWorker(Movable):
         return True
 
     def run_forever(
-        self,
+        mut self,
         queue: String,
         handler: def(TaskMessage) raises thin -> Bool,
         timeout_sec: Int = 1,
