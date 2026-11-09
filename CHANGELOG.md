@@ -78,6 +78,7 @@
   （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
 ### Changed
+- **orm/pg 纯逻辑层回归网**（`nova.orm.pg` 整包 5.9k 行此前零测试引用）：`ConnectionConfig` 的 conninfo 引用补齐 libpq `isspace()` 全集（此前漏 `\r`/VT/FF——CRLF 文件粘贴的密码不被引用，会在 libpq 解析器里被静默截断）；`text` 编解码往返（整数边界与溢出拒绝、NaN/Infinity、bytea 十六进制、日期时间含 1970 前负值、timestamptz 偏移）；`Params` 链式与 OID 对齐；`sqlstate` 提取与重试谓词；`Row` 的 NULL/空串区分与错误质量。接进全量第 2 节。
 - **cron 星期字段语义纠正**（`nova.tasks`）：文档写 `0-6, Sunday = 0`（crontab 语义），匹配却直接对 Python `weekday()`（Monday = 0）——按文档写 `"0 3 * * 0"` 会在周一凌晨静默跑偏一天。匹配改为 `(weekday() + 1) % 7`，固定日期锚定测试锁死。
 - **第三轮审查：文档漂移与测试盲区**：六处 docstring 与实际行为不符已订正（sse 快速入门的坏 import、`compact()` 的保留规则、`_truncate` 的转义声称、`sse_bearer_ok` 的机制名、a2a 端点名）；零测试引用的公开 API 补回归网（agent 持久化 6 函数、405 `Allow`、`LegacyErrorBodiesMiddleware`、template `load_dir`/`add_file`、`request_json`）；孤儿脚本 `scripts/db_faults.sh` 接进全量序列第 77b 节。
 - **并发安全与静默失败第二轮审查修复**：MCP store 的四处 check-then-act（订阅者池/`sampling_next_id`/`_mcp_store`/handler 注册）改原子原语（`setdefault`/`itertools.count`），sampling id 冲突曾是跨会话答案串台；`QueueWorker`/`ReliableQueueWorker.run_forever` 套恢复循环（连接错误退避重连，其他错误留痕继续），一次 Redis 断连不再永久杀死消费线程，`TaskBroker.reconnect()` 可重建 socket；scheduler 注册路径入锁（`_next_id` 曾可发出重复 job id）；pipeline 内存 run 表按 200 封顶淘汰；trace 桥接槽的 drain 读侧与写侧共享同一把锁（此前重复导出 span）；history 写入失败不再吞掉 `retry_or_dlq`（plain 路径曾直接丢任务）；`from_openai` 对 tool-call 回合的标准 `content: null` 不再产出字面 "None"；七处 unjustified 静默吞错补 stderr 或改 400。
