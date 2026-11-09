@@ -109,13 +109,15 @@ struct TaskScheduler(Movable):
     hours = _nova_cron_field(fields[1], 0, 23)
     doms = _nova_cron_field(fields[2], 1, 31)
     months = _nova_cron_field(fields[3], 1, 12)
+    # Field values use crontab semantics (Sunday = 0); Python's
+    # weekday() is Monday = 0, so the match rotates by one below.
     dows = _nova_cron_field(fields[4], 0, 6)
     t = base + 60
     limit = base + 60 * 60 * 24 * 365 * 5
     while t <= limit:
         dt = _dt.datetime.fromtimestamp(t)
         if (dt.minute in mins and dt.hour in hours and dt.month in months
-                and dt.day in doms and dt.weekday() in dows):
+                and dt.day in doms and ((dt.weekday() + 1) % 7) in dows):
             return t
         t += 60
     raise ValueError('cron: no matching time within 5 years')

@@ -13,7 +13,7 @@ This module closes that by mirroring records over a bus:
 ::
 
     from nova.events import RedisBus
-    from nova.http import SseJournalFanOut
+    from nova.http.sse_fanout import SseJournalFanOut
 
     var fanout = SseJournalFanOut(RedisBus("127.0.0.1", 6379), "/tmp/sse-a.journal")
 

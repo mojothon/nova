@@ -200,6 +200,40 @@ def test_loop_never_swallows_errors_silently() raises:
     )
 
 
+def test_cron_dow_sunday_is_zero() raises:
+    """`0` in the day-of-week field means Sunday (crontab semantics).
+
+    The matcher compares against Python's ``weekday()`` (Monday = 0),
+    so the documented "Sunday = 0" mapping needs a +1 % 7 rotation.
+    A regression here silently shifts every dow-restricted schedule
+    by one day.
+    """
+    var sched = TaskScheduler()
+    var dt_mod = Python.import_module("datetime")
+    # 2026-11-09 12:00 local is a Monday; "0 0 * * 0" is Sunday 00:00.
+    var base = Python.evaluate(
+        "lambda m: m.datetime(2026, 11, 9, 12, 0, 0).timestamp()"
+    )(dt_mod)
+    var nxt = Python.evaluate("lambda f, e, n: f(e, n)")(
+        sched._next_cron_fn, PythonObject("0 0 * * 0"), base,
+    )
+    var wd = Int(py=Python.evaluate(
+        "lambda m, t: m.datetime.fromtimestamp(t).weekday()"
+    )(dt_mod, nxt))
+    assert_true(wd == 6, "dow 0 must match Sunday, got weekday " + String(wd))
+
+    var nxt_mon = Python.evaluate("lambda f, e, n: f(e, n)")(
+        sched._next_cron_fn, PythonObject("0 0 * * 1"), base,
+    )
+    var wd_mon = Int(py=Python.evaluate(
+        "lambda m, t: m.datetime.fromtimestamp(t).weekday()"
+    )(dt_mod, nxt_mon))
+    assert_true(
+        wd_mon == 0,
+        "dow 1 must match Monday, got weekday " + String(wd_mon),
+    )
+
+
 # ── Test runner ───────────────────────────────────────────────────────────
 
 
@@ -211,6 +245,7 @@ def main() raises:
     tests.append("test_job_exception_does_not_kill_loop")
     tests.append("test_lifecycle_idempotent")
     tests.append("test_loop_never_swallows_errors_silently")
+    tests.append("test_cron_dow_sunday_is_zero")
 
     var passed: Int = 0
     var failed: Int = 0
@@ -230,6 +265,8 @@ def main() raises:
                 test_lifecycle_idempotent()
             if name == "test_loop_never_swallows_errors_silently":
                 test_loop_never_swallows_errors_silently()
+            if name == "test_cron_dow_sunday_is_zero":
+                test_cron_dow_sunday_is_zero()
             passed += 1
             var _out2 = Python.evaluate(
                 "lambda s: __import__('sys').stdout.write(s)"

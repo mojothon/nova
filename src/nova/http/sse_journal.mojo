@@ -10,7 +10,7 @@ it missed.
 
 ``SseJournal`` keeps that history on disk instead::
 
-    from nova.http import SseJournal, sse_event_with_id, sse_resume_id
+    from nova.http.sse import SseJournal, sse_event_with_id, sse_resume_id
 
     var journal = SseJournal("/var/lib/myapp/sse.log", max_events=2048)
 

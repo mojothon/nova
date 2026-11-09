@@ -117,8 +117,9 @@ struct AgentSession(Movable):
         """Fold middle messages when over budget; returns True if folded.
 
         Strategy (FireClaw ``/compact``-inspired, local & deterministic):
-        keep the first message (system prompt) and the newest
-        ``keep_recent`` messages verbatim; every message in between is
+        keep the first message verbatim (whatever its role — a session
+        that opened with a user turn keeps that user turn) and the newest
+        ``keep_recent`` messages; every message in between is
         replaced by one ``system`` message that summarizes the dropped
         turns in a single line.  The fold is repeatable — a second call on
         the compacted history only folds again if the kept tail is itself

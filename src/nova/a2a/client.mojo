@@ -124,8 +124,8 @@ struct A2AClient(Movable, Copyable):
     var max_retries: Int
     """Extra attempts for idempotent calls (``fetch_card``, ``discover``).
 
-    POSTs (``tasks/send``) are never retried: sending a task twice
-    creates it twice.  The gate lives in :class:`RetryPolicy`, not
+    POSTs (``tasks``, ``tasks/{id}/message``) are never retried:
+    sending a task twice creates it twice.  The gate lives in :class:`RetryPolicy`, not
     here — this is only the count.
     """
 

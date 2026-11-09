@@ -431,7 +431,12 @@ def _trim(s: String) -> String:
 
 
 def _truncate(s: String, limit: Int) -> String:
-    """``s`` cut to ``limit`` bytes (control characters escaped out)."""
+    """``s`` cut to ``limit`` bytes, plus an ellipsis when cut.
+
+    No character escaping happens here — the result still goes through
+    JSON escaping downstream; a cut may also split a multi-byte UTF-8
+    sequence, so treat the tail bytes as opaque.
+    """
     if s.byte_length() <= limit:
         return String(s)
     return String(s[byte=0:limit]) + String("…")

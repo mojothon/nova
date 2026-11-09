@@ -175,7 +175,9 @@ def sse_bearer_ok(req: NovaRequest, token: String) raises -> Bool:
     clients) or the ``?token=<token>`` query parameter — browser
     ``EventSource`` cannot set request headers, so the query param is
     the standard SSE auth channel.  Comparison uses
-    ``hmac.compare_digest`` to avoid timing side-channels.
+    :func:`nova.core.rand.constant_time_compare` (the same
+    constant-time discipline as ``hmac.compare_digest``) to avoid
+    timing side-channels.
 
     When *token* is ``""`` (not configured) the guard always passes, so
     enabling auth is purely additive and existing endpoints keep
