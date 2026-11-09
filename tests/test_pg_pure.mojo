@@ -1,0 +1,352 @@
+"""Regression net for the pure-logic half of ``nova.orm.pg``.
+
+The package is ~5.9k lines of libpq FFI and had **zero** test references:
+no test file imported ``nova.orm.pg`` at all.  The FFI half needs a live
+server, but the encoding / config / builder layers are pure functions
+and carry real risk -- a wrong conninfo escape breaks every password
+containing a quote or a control byte, silently.
+
+Covers:
+
+* ``ConnectionConfig`` -- conninfo quoting/escaping over libpq's
+  ``isspace()`` set (space, tab, newline, CR, FF, VT) plus a single
+  quote and a backslash; extra-key dedupe and ordering.
+* ``text`` -- encode/decode round trips for the types that have a
+  canonical text form (bool, integer, float, bytea, date, time,
+  timestamp, timestamptz).
+* ``Params`` -- chainable builder, OID/null bookkeeping.
+"""
+
+from std.collections import List
+
+from nova.orm.pg.config import (
+    ConnectionConfig,
+    _escape_conninfo_value,
+    _needs_quoting,
+)
+from nova.orm.pg.params import Params
+from nova.orm.pg.text import (
+    OID_BOOL,
+    OID_BYTEA,
+    OID_DATE,
+    OID_FLOAT8,
+    OID_INT8,
+    OID_TEXT,
+    OID_TIMESTAMP,
+    OID_TIMESTAMPTZ,
+    decode_bool,
+    decode_bytea,
+    decode_date,
+    decode_float64,
+    decode_int16,
+    decode_int64,
+    decode_time,
+    decode_timestamp,
+    decode_timestamptz,
+    encode_bool,
+    encode_bytea,
+    encode_date,
+    encode_float64,
+    encode_int16,
+    encode_int64,
+    encode_time,
+    encode_timestamp,
+    encode_timestamptz,
+)
+from nova.testing.check import check
+
+
+# ── conninfo quoting ──────────────────────────────────────────────
+
+
+def case_quoting_needs() raises:
+    """``_needs_quoting`` must cover libpq's whole isspace() set.
+
+    libpq terminates an unquoted value at any ``isspace()`` byte, so a
+    value holding CR (a password pasted from a CRLF file), FF or VT
+    needs quoting just as much as one holding a plain space.
+    """
+    check(not _needs_quoting("localhost"), "bare host quotes nothing")
+    for byte, name in [
+        (" ", "space"),
+        ("\t", "tab"),
+        ("\n", "newline"),
+        ("\r", "carriage return"),
+        ("\x0b", "vertical tab"),
+        ("\x0c", "form feed"),
+        ("'", "single quote"),
+        ("\\", "backslash"),
+    ]:
+        var value = "a" + byte + "b"
+        check(
+            _needs_quoting(value),
+            "a value containing " + name + " must be quoted",
+        )
+    check(_needs_quoting(""), "empty value must be quoted")
+
+
+def case_escape_is_reversible() raises:
+    """Quoted values escape ``'`` and ``\\``; the result is single-quoted."""
+    check(_escape_conninfo_value("plain") == "plain", "plain stays bare")
+    check(
+        _escape_conninfo_value("a b") == "'a b'",
+        "space: got " + _escape_conninfo_value("a b"),
+    )
+    check(
+        _escape_conninfo_value("a'b") == "'a\\'b'",
+        "quote: got " + _escape_conninfo_value("a'b"),
+    )
+    check(
+        _escape_conninfo_value("a\\b") == "'a\\\\b'",
+        "backslash: got " + _escape_conninfo_value("a\\b"),
+    )
+    check(_escape_conninfo_value("") == "''", "empty becomes ''")
+    # A CR inside a quoted value needs no extra escaping beyond quoting
+    # itself: libpq treats the quoted bytes verbatim.
+    check(
+        _escape_conninfo_value("a\rb") == "'a\rb'",
+        "CR value must be quoted, got " + _escape_conninfo_value("a\rb"),
+    )
+
+
+def case_conninfo_escapes_password() raises:
+    """A password with a quote and a space cannot break the conninfo."""
+    var cfg = ConnectionConfig(
+        host="db.internal",
+        port=6543,
+        dbname="app",
+        user="svc",
+        password="p a'ss",
+    )
+    var s = cfg.to_conninfo()
+    check(
+        s.find("password='p a\\'ss'") >= 0,
+        "escaped password in conninfo: " + s,
+    )
+    check(s.find("host=db.internal") >= 0, "bare host: " + s)
+    check(s.find("port=6543") >= 0, "port rendered: " + s)
+
+
+def case_conninfo_omits_empty_fields() raises:
+    """Empty dbname/user/password are omitted; ordering stays stable."""
+    var cfg = ConnectionConfig()
+    var s = cfg.to_conninfo()
+    check(s.find("dbname=") < 0, "no dbname when empty: " + s)
+    check(s.find("user=") < 0, "no user when empty: " + s)
+    check(s.find("password=") < 0, "no password when empty: " + s)
+    check(
+        s.find("host=localhost port=5432") == 0,
+        "stable prefix: " + s,
+    )
+
+
+def case_extra_keys_dedupe_and_order() raises:
+    """``set()`` replaces in place and keeps first-set order."""
+    var cfg = ConnectionConfig()
+    cfg.set("options", "-c search_path=app")
+    cfg.set("target_session_attrs", "read-write")
+    cfg.set("options", "-c search_path=other")
+    var s = cfg.to_conninfo()
+    check(
+        s.find("options='-c search_path=other'") >= 0,
+        "re-set key keeps the new value: " + s,
+    )
+    check(
+        s.find("options='-c search_path=app'") < 0,
+        "old value must be gone: " + s,
+    )
+    var first = s.find("options=")
+    var second = s.find("target_session_attrs=")
+    check(first < second, "first-set order preserved: " + s)
+
+
+# ── text codecs ───────────────────────────────────────────────────
+
+
+def case_bool_roundtrip() raises:
+    check(encode_bool(True) == "t", "True encodes to t")
+    check(encode_bool(False) == "f", "False encodes to f")
+    check(decode_bool("t"), "t decodes true")
+    check(not decode_bool("f"), "f decodes false")
+    check(decode_bool("true"), "COPY CSV true accepted")
+    check(not decode_bool("false"), "COPY CSV false accepted")
+    var raised = False
+    try:
+        var _ = decode_bool("yes")
+    except:
+        raised = True
+    check(raised, "invalid bool text must raise")
+
+
+def case_integer_roundtrip_and_bounds() raises:
+    check(encode_int64(Int64(-9223372036854775807 - 1)) == "-9223372036854775808",
+          "int8 min text")
+    check(decode_int64("-9223372036854775808") == Int64.MIN, "int8 min back")
+    check(decode_int64("9223372036854775807") == Int64.MAX, "int8 max")
+    check(encode_int16(Int16(-32768)) == "-32768", "int2 min text")
+    var raised = False
+    try:
+        var _ = decode_int16("40000")
+    except:
+        raised = True
+    check(raised, "int2 overflow must raise")
+    var raised2 = False
+    try:
+        var _ = decode_int64("12x")
+    except:
+        raised2 = True
+    check(raised2, "trailing garbage must raise")
+
+
+def case_float_specials() raises:
+    check(encode_float64(Float64(1.5)) == "1.5", "plain float")
+    check(decode_float64("1.5") == Float64(1.5), "plain float back")
+    var inf = Float64(1.7976931348623157e308) * Float64(2.0)
+    check(encode_float64(inf) == "Infinity", "inf spelling")
+    check(decode_float64("Infinity") == inf, "inf reads")
+    check(encode_float64(-inf) == "-Infinity", "-inf spelling")
+    var nan = decode_float64("NaN")
+    # IEEE 754: NaN is never equal to itself.
+    check(nan != nan, "NaN reads as NaN")
+
+
+def case_bytea_roundtrip() raises:
+    var empty = List[UInt8]()
+    var enc_empty = encode_bytea(Span(empty))
+    check(enc_empty == "\\x", "empty bytea is \\x, got " + enc_empty)
+    var back_empty = decode_bytea(enc_empty)
+    check(len(back_empty) == 0, "empty bytea roundtrip")
+
+    var raw = List[UInt8]()
+    raw.append(UInt8(0))
+    raw.append(UInt8(255))
+    raw.append(UInt8(65))
+    var enc = encode_bytea(Span(raw))
+    check(enc == "\\x00ff41", "hex spelling, got " + enc)
+    var back = decode_bytea(enc)
+    check(len(back) == 3, "bytea length roundtrip")
+    check(back[0] == UInt8(0) and back[1] == UInt8(255) and back[2] == UInt8(65),
+          "bytea bytes roundtrip")
+
+
+def case_date_roundtrip() raises:
+    check(encode_date(Int32(0)) == "1970-01-01", "epoch date")
+    check(decode_date("1970-01-01") == Int32(0), "epoch date back")
+    # 2026-11-09 is 20766 days after the epoch (14 leap years in the
+    # 56 whole years 1970..2025, plus 312 days into 2026).
+    check(decode_date("2026-11-09") == Int32(20766),
+          "decode 2026-11-09, got " + String(decode_date("2026-11-09")))
+    check(encode_date(Int32(20766)) == "2026-11-09", "encode 2026-11-09")
+    check(decode_date("1969-12-31") == Int32(-1), "day before epoch")
+    check(encode_date(Int32(-1)) == "1969-12-31", "encode day before epoch")
+    var raised = False
+    try:
+        var _ = decode_date("infinity")
+    except:
+        raised = True
+    check(raised, "infinite date reads via raw text, not epoch")
+
+
+def case_time_and_timestamp_roundtrip() raises:
+    check(encode_time(Int64(0)) == "00:00:00.000000", "midnight")
+    check(decode_time("00:00:00") == Int64(0), "midnight back")
+    var micros = (
+        Int64(12) * 3600 * 1_000_000 + Int64(34) * 60 * 1_000_000 + Int64(56) * 1_000_000
+        + Int64(789012)
+    )
+    var enc = encode_time(micros)
+    check(enc == "12:34:56.789012", "time with micros, got " + enc)
+    check(decode_time(enc) == micros, "time roundtrip")
+
+    var ts = Int64(0)
+    check(encode_timestamp(ts) == "1970-01-01 00:00:00.000000", "epoch ts")
+    check(decode_timestamp("1970-01-01 00:00:00") == Int64(0), "epoch ts back")
+    # Negative micros: one second before the epoch.
+    check(
+        encode_timestamp(Int64(-1_000_000)) == "1969-12-31 23:59:59.000000",
+        "negative ts, got " + encode_timestamp(Int64(-1_000_000)),
+    )
+    check(
+        decode_timestamp("1969-12-31 23:59:59") == Int64(-1_000_000),
+        "negative ts back",
+    )
+
+
+def case_timestamptz_offset_math() raises:
+    """A +02 offset moves UTC two hours earlier."""
+    # 1970-01-01 02:00:00+02 == 1970-01-01 00:00:00 UTC == 0.
+    check(
+        decode_timestamptz("1970-01-01 02:00:00+02") == Int64(0),
+        "positive offset",
+    )
+    # 1969-12-31 22:00:00-02 == 1970-01-01 00:00:00 UTC == 0.
+    check(
+        decode_timestamptz("1969-12-31 22:00:00-02") == Int64(0),
+        "negative offset",
+    )
+    check(
+        encode_timestamptz(Int64(0)) == "1970-01-01 00:00:00.000000+00",
+        "encode utc suffix",
+    )
+
+
+# ── Params builder ────────────────────────────────────────────────
+
+
+def case_params_chain() raises:
+    """Chainable builder keeps values/nulls/OIDs index-aligned."""
+    var p = Params().text("gold").int64(Int64(7))
+    p = p^.null()
+    p = p^.bool(True)
+    check(len(p) == 4, "four params, got " + String(len(p)))
+    check(p.value(0) == "gold", "value 0")
+    check(p.oid(0) == 0, "untyped .text() binds OID 0")
+    check(p.value(1) == "7", "value 1")
+    check(p.oid(1) == OID_INT8, "int64 OID")
+    check(p.is_null(2), "null flag set")
+    check(p.oid(2) == 0, "null default OID 0")
+    check(p.oid(3) == OID_BOOL, "bool OID")
+    check(p.value(3) == "t", "bool encodes t")
+
+
+def case_params_typed_escape_hatch() raises:
+    var p = Params().typed("2026-11-09", OID_DATE)
+    check(p.oid(0) == OID_DATE, "explicit OID kept")
+    check(p.value(0) == "2026-11-09", "explicit value kept")
+
+
+def case_oid_constants() raises:
+    """The OID table must match PostgreSQL's pg_type fixed OIDs."""
+    check(OID_BOOL == 16, "bool oid")
+    check(OID_BYTEA == 17, "bytea oid")
+    check(OID_INT8 == 20, "int8 oid")
+    check(OID_TEXT == 25, "text oid")
+    check(OID_FLOAT8 == 701, "float8 oid")
+    check(OID_DATE == 1082, "date oid")
+    check(OID_TIMESTAMP == 1114, "timestamp oid")
+    check(OID_TIMESTAMPTZ == 1184, "timestamptz oid")
+
+
+def main() raises:
+    print()
+    print("=== nova.orm.pg pure-logic regression net ===")
+    print()
+
+    case_quoting_needs()
+    case_escape_is_reversible()
+    case_conninfo_escapes_password()
+    case_conninfo_omits_empty_fields()
+    case_extra_keys_dedupe_and_order()
+    case_bool_roundtrip()
+    case_integer_roundtrip_and_bounds()
+    case_float_specials()
+    case_bytea_roundtrip()
+    case_date_roundtrip()
+    case_time_and_timestamp_roundtrip()
+    case_timestamptz_offset_math()
+    case_params_chain()
+    case_params_typed_escape_hatch()
+    case_oid_constants()
+
+    print()
+    print("all nova.orm.pg pure-logic cases passed")

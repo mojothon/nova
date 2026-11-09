@@ -394,6 +394,14 @@ else
     cat /tmp/nova_orm_test.log
 fi
 
+if nova_run "$SCRIPT_DIR/test_pg_pure.mojo" 2>&1 | tee /tmp/nova_pg_pure.log; then
+    log_pass "PG driver pure logic (conninfo escape / text codecs / Params)"
+else
+    log_fail "PG driver pure logic"
+    cat /tmp/nova_pg_pure.log
+fi
+rm -f /tmp/nova_pg_pure.log
+
 # ---------------------------------------------------------------------------
 # 3. Mojo ORM Relationships & Migrations Tests
 # ---------------------------------------------------------------------------

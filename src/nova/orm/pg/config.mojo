@@ -14,9 +14,17 @@ URI by hand.
 
 
 def _needs_quoting(value: String) -> Bool:
-    """A conninfo value must be quoted if it's empty or contains
-    whitespace, `'`, or `\\` — any of which would otherwise be read as a
-    keyword/value separator or a quote delimiter."""
+    """A conninfo value must be quoted if empty, or if it contains a
+    byte libpq treats specially: any ``isspace()`` byte (space, tab,
+    newline, carriage return, vertical tab, form feed), a single quote,
+    or a backslash.  Left bare, any of them is read as a
+    keyword/value separator or a quote delimiter instead.
+
+    The control bytes matter in practice: a password copied out of a
+    CRLF file carries a ``\\r``, and unquoted it silently truncates
+    the password inside libpq instead of failing loudly in this
+    builder.
+    """
     if value.byte_length() == 0:
         return True
     for b in value.as_bytes():
@@ -24,6 +32,9 @@ def _needs_quoting(value: String) -> Bool:
             b == UInt8(ord(" "))
             or b == UInt8(ord("\t"))
             or b == UInt8(ord("\n"))
+            or b == UInt8(ord("\r"))
+            or b == UInt8(ord("\x0b"))
+            or b == UInt8(ord("\x0c"))
             or b == UInt8(ord("'"))
             or b == UInt8(ord("\\"))
         ):
