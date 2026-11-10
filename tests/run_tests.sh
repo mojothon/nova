@@ -2217,6 +2217,7 @@ unit_run() {                         # $1=文件名 $2=标签 $3=日志路径
 unit_run test_graceful_unit.mojo "graceful serve_graceful(timeout_ms=0) raises" /tmp/nova_graceful_unit.log
 unit_run test_logging_unit.mojo "utils/logging level filter (NDJSON file sink)" /tmp/nova_logging_unit.log
 unit_run test_request.mojo "NovaRequest.header 大小写回退（ASCII 折叠）" /tmp/nova_request_unit.log
+unit_run test_core_io.mojo "core uuid_v4 形状/唯一性 + fsio 往返/追加/元数据" /tmp/nova_core_io_unit.log
 unit_run test_cli_unit.mojo "cli help paths + scaffold roundtrip" /tmp/nova_cli_unit.log
 
 # ---------------------------------------------------------------------------
