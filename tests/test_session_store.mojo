@@ -145,7 +145,7 @@ def case_ttl_zero_expires_immediately() raises:
     var s = SessionMemory()
     var d = Dict[String, String]()
     d["k"] = "v"
-    s.set("sid-a", d^, 0)
+    s.set("sid-a", d, 0)
     check(not s.has("sid-a"), "ttl 0 expires immediately")
     check(s.get("sid-a").__len__() == 0, "expired sid reads as empty")
     # has() lazily deletes the expired entry on the way out, so the
@@ -157,7 +157,7 @@ def case_long_ttl_stays_live() raises:
     var s = SessionMemory()
     var d = Dict[String, String]()
     d["user"] = "bob"
-    s.set("sid-live", d^, 3600)
+    s.set("sid-live", d, 3600)
     check(s.has("sid-live"), "a fresh session is live")
     var back = s.get("sid-live")
     check(back.__len__() == 1, "data decodes back")
@@ -165,7 +165,7 @@ def case_long_ttl_stays_live() raises:
     # Overwrite with new data — the store is last-write-wins.
     var d2 = Dict[String, String]()
     d2["user"] = "carol"
-    s.set("sid-live", d2^, 3600)
+    s.set("sid-live", d2, 3600)
     check(s.get("sid-live")["user"] == "carol", "overwrite wins")
 
 
@@ -175,9 +175,9 @@ def case_sweep_drops_exactly_expired() raises:
     dead["x"] = "1"
     var live = Dict[String, String]()
     live["y"] = "2"
-    s.set("dead-1", dead^, 0)
-    s.set("dead-2", dead^, 0)
-    s.set("live-1", live^, 3600)
+    s.set("dead-1", dead, 0)
+    s.set("dead-2", dead, 0)
+    s.set("live-1", live, 3600)
     check(s.count() == 3, "three entries held")
 
     var dropped = s.sweep()
@@ -192,7 +192,7 @@ def case_delete_pops_both_tables() raises:
     var s = SessionMemory()
     var d = Dict[String, String]()
     d["k"] = "v"
-    s.set("sid-x", d^, 3600)
+    s.set("sid-x", d, 3600)
     s.delete("sid-x")
     check(not s.has("sid-x"), "deleted sid is gone")
     check(s.count() == 0, "both entries and expiry tables popped")
