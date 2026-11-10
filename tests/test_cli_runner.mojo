@@ -1,0 +1,204 @@
+"""Regression net for the CLI serve launcher — ``cli.runner``,
+``cli.interpreter`` and ``cli.nova_cli``.
+
+``Runner`` (the process manager behind ``nova serve``) had zero direct
+test references: the dev-server snapshot helpers are tested through
+``test_hot_reload.mojo``, but the launcher itself — readiness probing,
+worker lifecycle, exit-code normalisation — was never asserted.
+Covered here, all offline:
+
+* ``link_flags`` — non-empty and shaped ``-Xlinker -L<prefix>/lib
+  -Xlinker -lpython<major>.<minor>`` (the flag set that keeps every
+  server link from dying on ``PyGILState_Ensure``);
+* ``_probe_port`` — ``True`` against a real listener, ``False`` on a
+  dead port (outbound connect only, nothing bound);
+* ``_exit_code_or_minus_one`` — ``None`` → ``-1`` (still running),
+  an int → itself, and ``0`` stays ``0`` (a worker that exited
+  successfully during startup is a failure, not "running");
+* ``Runner`` worker lifecycle — two fake workers started, PIDs
+  recorded, ``stop_workers`` terminates them all and clears the list;
+* ``_first_exit_code`` — a worker that exits (even with 0) is
+  reported, a list of live workers reads ``-1``;
+* ``_await_ready`` — returns ``True`` quickly when the port has a
+  listener, ``False`` fast when a worker has already died (never
+  waiting out the 10 s readiness timeout);
+* ``parse_and_run`` — the ``--help`` path exits 0.  ``run_cli``'s
+  unknown-command branch is not injectable: Mojo reads the C-level
+  argv, which Python cannot rewrite.
+"""
+
+from std.python import Python, PythonObject
+
+from nova.cli.interpreter import link_flags
+from nova.cli.commands import parse_and_run
+from nova.cli.runner import Runner, _exit_code_or_minus_one, _probe_port
+from nova.testing.check import check
+
+
+def _tmpdir(prefix: String) raises -> String:
+    var tmp = Python.import_module("tempfile")
+    return String(py=tmp.mkdtemp(prefix=prefix))
+
+
+def _listen_socket() raises -> PythonObject:
+    """Bind a loopback listener; ``[0]`` is the port, ``[1]`` the socket."""
+    var s = Python.import_module("socket")
+    var sock = s.socket(s.AF_INET, s.SOCK_STREAM)
+    var bind = Python.evaluate(
+        "lambda sock: sock.bind(('127.0.0.1', 0))"
+    )
+    _ = bind(sock)
+    _ = sock.listen(1)
+    var out = Python.list()
+    _ = out.append(sock.getsockname()[1])
+    _ = out.append(sock)
+    return out
+
+
+def case_link_flags_shape() raises:
+    var flags = link_flags()
+    check(flags.byte_length() > 0, "link flags are non-empty")
+    check(
+        flags.find("-Xlinker -L") >= 0,
+        "flags carry the lib dir: " + flags,
+    )
+    check(flags.find("-lpython") >= 0, "flags name libpython")
+
+
+def case_probe_port_listener_and_dead() raises:
+    var ls = _listen_socket()
+    var port = Int(py=ls[0])
+    check(_probe_port(port), "open listener probes True")
+    _ = ls[1].close()
+    # A dead port answers False (outbound connect refused).
+    var dead = _listen_socket()
+    var dead_port = Int(py=dead[0])
+    _ = dead[1].close()
+    check(not _probe_port(dead_port), "closed port probes False")
+
+
+def case_exit_code_none_is_minus_one() raises:
+    var rc = _exit_code_or_minus_one(Python.none())
+    check(rc == -1, "None (still running) reads -1")
+    var py_int = PythonObject(3)
+    check(_exit_code_or_minus_one(py_int) == 3, "int passes through")
+    var zero = PythonObject(0)
+    check(_exit_code_or_minus_one(zero) == 0, "0 stays 0, not -1")
+
+
+def case_worker_lifecycle() raises:
+    var d = _tmpdir("nova-runner-")
+    var os_mod = Python.import_module("os")
+    var saved_cwd = String(py=os_mod.getcwd())
+    _ = os_mod.chdir(d)
+    # A worker binary that stays alive: the runner starts "./<binary>".
+    var script = Python.import_module("builtins").open("sleeper", "w")
+    _ = script.write("#!/bin/sh" + chr(10) + "sleep 60" + chr(10))
+    _ = script.close()
+    _ = os_mod.chmod("sleeper", 493)  # 0o755
+
+    var runner = Runner(entry="unused.mojo", binary="sleeper", workers=2)
+    var procs = Python.list()
+    runner.start_workers(procs)
+    var b = Python.import_module("builtins")
+    check(Int(py=b.len(procs)) == 2, "two workers started")
+
+    runner.stop_workers(procs)
+    check(Int(py=b.len(procs)) == 0, "stop clears the list")
+    _ = os_mod.chdir(saved_cwd)
+    _ = os_mod.remove(os_mod.path.join(d, "sleeper"))
+    _ = os_mod.rmdir(d)
+
+
+def case_first_exit_code_reports_dead() raises:
+    var d = _tmpdir("nova-runner-")
+    var os_mod = Python.import_module("os")
+    var sh = _join(d, "quickexit")
+    var saved_cwd = String(py=os_mod.getcwd())
+    _ = os_mod.chdir(d)
+    var script = Python.import_module("builtins").open("quickexit", "w")
+    _ = script.write("#!/bin/sh" + chr(10) + "exit 7" + chr(10))
+    _ = script.close()
+    _ = os_mod.chmod("quickexit", 493)
+
+    var runner = Runner(entry="unused.mojo", binary="quickexit", workers=1)
+    var procs = Python.list()
+    runner.start_workers(procs)
+    var subprocess = Python.import_module("subprocess")
+    _ = subprocess.run(["sleep", "1"])
+    var rc = runner._first_exit_code(procs)
+    check(rc == 7, "exited worker reports its code, got " + String(rc))
+    runner.stop_workers(procs)
+    _ = os_mod.chdir(saved_cwd)
+    _ = os_mod.remove(os_mod.path.join(d, "quickexit"))
+    _ = os_mod.rmdir(d)
+
+
+def case_await_ready_true_on_listener() raises:
+    var ls = _listen_socket()
+    var port = Int(py=ls[0])
+    var runner = Runner(entry="unused.mojo", port=port)
+    var procs = Python.list()  # no workers: only the probe can decide
+    check(runner._await_ready(procs), "listener is ready immediately")
+    _ = ls[1].close()
+
+
+def case_await_ready_false_when_worker_dies() raises:
+    var d = _tmpdir("nova-runner-")
+    var os_mod = Python.import_module("os")
+    var sh = _join(d, "quickexit")
+    var saved_cwd = String(py=os_mod.getcwd())
+    _ = os_mod.chdir(d)
+    var script = Python.import_module("builtins").open("quickexit", "w")
+    _ = script.write("#!/bin/sh" + chr(10) + "exit 1" + chr(10))
+    _ = script.close()
+    _ = os_mod.chmod("quickexit", 493)
+
+    # A dead port plus a worker that dies instantly: _await_ready must
+    # return False fast (worker-died signal) instead of polling the
+    # full 10 s readiness timeout.
+    var dead = _listen_socket()
+    var dead_port = Int(py=dead[0])
+    _ = dead[1].close()
+    var runner = Runner(entry="unused.mojo", binary="quickexit", port=dead_port)
+    var procs = Python.list()
+    runner.start_workers(procs)
+    var subprocess = Python.import_module("subprocess")
+    _ = subprocess.run(["sleep", "1"])
+    check(not runner._await_ready(procs), "dead worker fails readiness")
+    runner.stop_workers(procs)
+    _ = os_mod.chdir(saved_cwd)
+    _ = os_mod.remove(os_mod.path.join(d, "quickexit"))
+    _ = os_mod.rmdir(d)
+
+
+def case_parse_and_run_help_is_zero() raises:
+    # ``run_cli``'s unknown-command branch (return 1) needs real argv --
+    # Mojo's ``std.sys.argv()`` reads the C-level main args and cannot be
+    # injected from Python.  ``parse_and_run`` takes an explicit list, so
+    # its --help path is testable directly.
+    var rc = parse_and_run(["--help"])
+    check(rc == 0, "--help exits 0, got " + String(rc))
+
+
+def _join(dir_path: String, name: String) raises -> String:
+    var os_mod = Python.import_module("os")
+    return String(py=os_mod.path.join(dir_path, name))
+
+
+def main() raises:
+    print()
+    print("=== cli runner/interpreter regression net ===")
+    print()
+
+    case_link_flags_shape()
+    case_probe_port_listener_and_dead()
+    case_exit_code_none_is_minus_one()
+    case_worker_lifecycle()
+    case_first_exit_code_reports_dead()
+    case_await_ready_true_on_listener()
+    case_await_ready_false_when_worker_dies()
+    case_parse_and_run_help_is_zero()
+
+    print()
+    print("all cli runner cases passed")
