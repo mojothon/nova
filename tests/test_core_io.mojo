@@ -86,7 +86,7 @@ def case_uuid_v4_shape() raises:
 def case_uuid_v4_unique() raises:
     var b = Python.import_module("builtins")
     var seen = b.set()
-    for i in range(1000):
+    for _ in range(1000):
         _ = seen.add(PythonObject(uuid_v4()))
     check(len(seen) == 1000, "1000 draws, no collision")
 
