@@ -78,6 +78,27 @@ MUTANTS = {
          'if last_modified < 0 or if_modified_since.byte_length() == 0:\n        return True',
          'no-date resources answer 304 unconditionally'),
     ]),
+    "src/nova/http/template.mojo": ("tests/test_template.mojo", [
+        ("var html = child.render_extending(ctx, parent)",
+         "var html = parent.render_extending(ctx, child)",
+         "extends direction flipped (parent rendered as child)"),
+        ("""        var t = self.get(name)
+        var html = t.render(ctx)
+        var body = _string_to_bytes(html)
+        var resp = Response(status=status, reason=\"OK\")
+        resp.headers.set(\"Content-Type\", \"text/html; charset=utf-8\")""",
+         """        var t = self.get(name)
+        var html = t.render(ctx)
+        var body = _string_to_bytes(html)
+        var resp = Response(status=status, reason=\"OK\")
+        resp.headers.set(\"Content-Type\", \"text/plain; charset=utf-8\")""",
+         "render_response Content-Type tampered to text/plain"),
+        ("""        var t = Template.compile(src)
+        self._templates[name.copy()] = t^""",
+         """        var t = Template.compile(src)
+        pass""",
+         "registry add is a no-op (every render raises not-found)"),
+    ]),
     "src/nova/http/negotiation.mojo#etag": ("tests/test_content_negotiation.mojo", [
         ('if header == "*":\n        return True',
          'if header == "*":\n        return False',

@@ -105,6 +105,18 @@ def _test_block_extends() raises:
     var ctx = TemplateContext()
     var resp = reg.render_response_extending("child", "parent", ctx)
     _assert_status("extends:status", resp.status, 200)
+    var raw = resp.body.copy()
+    var body = String(
+        unsafe_from_utf8=Span[UInt8](
+            unsafe_ptr=raw.unsafe_ptr(), length=len(raw)
+        )
+    )
+    _assert_eq(
+        "extends:child block wins",
+        String(body.find("custom") >= 0 and body.find("default") < 0
+        and body.find("<html>") >= 0),
+        "True",
+    )
 
 
 def _test_unbound_variable_raises() raises:
