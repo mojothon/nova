@@ -1,0 +1,195 @@
+"""Regression net for ``core.datetime`` — the ISO-8601 timestamp layer
+that task history and the devtools run on.
+
+``_parse_iso_ms`` was pure arithmetic on top of Hinnant's
+``days_from_civil``, which never validates the calendar: ``2020-13-01``
+silently rolled into 2021-01-01 and ``1900-02-29`` (a non-leap century
+year) produced the 1900-03-01 timestamp, while CPython's
+``fromisoformat`` rejects both.  A wrong-by-a-month duration computed
+from task timestamps is a silent data-corruption class of bug, so the
+parser now validates the calendar and this file locks that in.
+
+Covered:
+
+* anchor timestamps byte-exact with CPython (epoch, day 2, the
+  2000-02-29 leap day, pre-1970 dates);
+* fractional seconds: ``.5`` → 500 ms, ``.999999`` truncated to
+  999 ms (documented truncation, not rounding);
+* calendar validation — months 0/13, day 0/32, February 30, and the
+  two classic leap-year traps (1900-02-29 invalid, 2000-02-29 valid)
+  all behave like ``fromisoformat``: reject the impossible, accept
+  the real;
+* ``iso_diff_ms`` — known deltas, sub-second fractions, and negative
+  direction (b before a);
+* ``now_utc_isoformat`` shape — ``YYYY-MM-DDTHH:MM:SS[.ffffff]+00:00``
+  with ``Z`` never emitted, and it round-trips through ``_parse_iso_ms``
+  within a second of CPython's own ``datetime.now(timezone.utc)``.
+"""
+
+from std.python import Python, PythonObject
+
+from nova.core.datetime import (
+    _parse_iso_ms,
+    iso_diff_ms,
+    now_utc_isoformat,
+)
+from nova.testing.check import check
+
+
+def _raises_on(s: String) raises -> Bool:
+    var raised = False
+    try:
+        var _ = _parse_iso_ms(s)
+    except e:
+        raised = True
+        var msg = String(e)
+        check(
+            msg.find("cannot parse") >= 0
+            or msg.find("out of range") >= 0
+            or msg.find("unsupported offset") >= 0,
+            "the error names the problem: " + msg,
+        )
+    return raised
+
+
+# ── anchors ───────────────────────────────────────────────────────
+
+
+def case_anchor_timestamps() raises:
+    check(
+        _parse_iso_ms("1970-01-01T00:00:00Z") == 0,
+        "epoch is zero",
+    )
+    check(
+        _parse_iso_ms("1970-01-02T00:00:00Z") == 86_400_000,
+        "day 2 is 86400 s",
+    )
+    check(
+        _parse_iso_ms("2000-02-29T00:00:00Z") == 951_782_400_000,
+        "2000-02-29 matches CPython",
+    )
+    check(
+        _parse_iso_ms("1969-12-31T23:59:59Z") == -1000,
+        "pre-epoch second is negative",
+    )
+    check(
+        _parse_iso_ms("2024-03-01T12:30:45+00:00") == 1_709_296_245_000,
+        "the +00:00 suffix parses like Z",
+    )
+
+
+def case_fractional_seconds() raises:
+    check(
+        _parse_iso_ms("1970-01-01T00:00:00.5Z") == 500,
+        "a single fractional digit scales to ms",
+    )
+    check(
+        _parse_iso_ms("1970-01-01T00:00:00.25Z") == 250,
+        "two fractional digits scale to ms",
+    )
+    check(
+        _parse_iso_ms("1970-01-01T00:00:00.999999Z") == 999,
+        "microseconds truncate to ms (documented)",
+    )
+    check(
+        _parse_iso_ms("1970-01-01T00:00:00.000001Z") == 0,
+        "sub-millisecond fractions truncate to 0",
+    )
+
+
+# ── calendar validation (the bug) ────────────────────────────────
+
+
+def case_calendar_validation() raises:
+    check(_raises_on("2020-13-01T00:00:00Z"), "month 13 is rejected")
+    check(_raises_on("2020-00-01T00:00:00Z"), "month 0 is rejected")
+    check(_raises_on("2020-01-32T00:00:00Z"), "day 32 is rejected")
+    check(_raises_on("2020-01-00T00:00:00Z"), "day 0 is rejected")
+    check(_raises_on("2020-02-30T00:00:00Z"), "February 30 is rejected")
+    check(_raises_on("2020-04-31T00:00:00Z"), "April 31 is rejected")
+    check(_raises_on("1900-02-29T00:00:00Z"), "1900 is not a leap year")
+    check(_raises_on("2100-02-29T00:00:00Z"), "2100 is not a leap year")
+    # The real leap days still parse.
+    check(
+        _parse_iso_ms("2000-02-29T00:00:00Z") == 951_782_400_000,
+        "2000-02-29 accepted (divisible by 400)",
+    )
+    check(
+        _parse_iso_ms("2024-02-29T00:00:00Z") == 1_709_164_800_000,
+        "2024-02-29 accepted (divisible by 4, not 100)",
+    )
+
+
+def case_bad_shapes_rejected() raises:
+    check(_raises_on("not-a-timestamp"), "garbage is rejected")
+    check(_raises_on("2020-01-01 00:00:00"), "space separator is rejected")
+    check(_raises_on("2020-01-01T00:00:00+01:00"), "non-UTC offset rejected")
+    check(_raises_on("2020-01-01T00:00:00."), "bare dot is rejected")
+
+
+# ── iso_diff_ms ───────────────────────────────────────────────────
+
+
+def case_iso_diff_known_deltas() raises:
+    var d = iso_diff_ms(
+        "1970-01-01T00:00:00Z", "1970-01-01T00:00:01.500Z"
+    )
+    check(d == 1500, "1.5 s reads as 1500 ms, got " + String(d))
+
+    var neg = iso_diff_ms(
+        "1970-01-02T00:00:00Z", "1970-01-01T00:00:00Z"
+    )
+    check(neg == -86_400_000, "b before a is negative")
+
+    var leap = iso_diff_ms(
+        "2000-02-28T00:00:00Z", "2000-03-01T00:00:00Z"
+    )
+    check(leap == 2 * 86_400_000, "leap day counts in the delta")
+
+    var zero = iso_diff_ms(
+        "2020-06-15T08:00:00.123Z", "2020-06-15T08:00:00.123Z"
+    )
+    check(zero == 0, "identical timestamps differ by zero")
+
+
+# ── now_utc_isoformat ─────────────────────────────────────────────
+
+
+def case_now_shape_and_roundtrip() raises:
+    var t = now_utc_isoformat()
+    check(t.find("T") == 10, "T separates date and time")
+    check(t.byte_length() >= 25, "at least the second-precision shape")
+    check(t.find("Z") < 0, "never emits Z (CPython isoformat parity)")
+    check(
+        t.find("+00:00") == t.byte_length() - 6,
+        "the suffix is always +00:00",
+    )
+    # Round trip: parsing our own output lands within a second of
+    # CPython's clock reading at (almost) the same moment.
+    var dt = Python.import_module("datetime")
+    var py_ms = Int(
+        py=(dt.datetime.now(dt.timezone.utc) - dt.datetime(1970, 1, 1,
+            tzinfo=dt.timezone.utc)).total_seconds() * 1000
+    )
+    var ours = _parse_iso_ms(t)
+    var drift = py_ms - ours
+    check(
+        drift >= -1000 and drift <= 1000,
+        "round trip within 1 s of CPython, drift " + String(drift),
+    )
+
+
+def main() raises:
+    print()
+    print("=== core datetime regression net ===")
+    print()
+
+    case_anchor_timestamps()
+    case_fractional_seconds()
+    case_calendar_validation()
+    case_bad_shapes_rejected()
+    case_iso_diff_known_deltas()
+    case_now_shape_and_roundtrip()
+
+    print()
+    print("all core datetime cases passed")

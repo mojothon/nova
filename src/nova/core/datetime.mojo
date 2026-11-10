@@ -258,6 +258,29 @@ def _parse_iso_ms(s: String) raises -> Int:
         var suffix = String(s[byte=pos:n])
         if suffix != "Z" and suffix != "+00:00":
             raise Error("datetime: unsupported offset '" + suffix + "'")
+    # Calendar validation: days_from_civil is pure arithmetic and rolls
+    # out-of-range components silently (2020-13-01 became 2021-01-01,
+    # 1900-02-29 became 1900-03-01), while CPython's fromisoformat
+    # rejects them.  A wrong-by-a-month duration computed from task
+    # timestamps is silent data corruption, so reject like fromisoformat.
+    if month < 1 or month > 12:
+        raise Error("datetime: month out of range in '" + s + "'")
+    var leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+    var dim = List[Int]()
+    dim.append(31)
+    dim.append(29 if leap else 28)
+    dim.append(31)
+    dim.append(30)
+    dim.append(31)
+    dim.append(30)
+    dim.append(31)
+    dim.append(31)
+    dim.append(30)
+    dim.append(31)
+    dim.append(30)
+    dim.append(31)
+    if day < 1 or day > dim[month - 1]:
+        raise Error("datetime: day out of range in '" + s + "'")
     var days = _days_from_civil(year, month, day)
     return (
         days * 86_400_000

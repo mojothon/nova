@@ -1107,6 +1107,14 @@ else
 fi
 rm -f /tmp/nova_engine_loop_test.log
 
+if nova_run "$SCRIPT_DIR/test_core_datetime.mojo" 2>&1 | tee /tmp/nova_datetime_test.log; then
+    log_pass "core-datetime (ISO-8601 anchors / calendar validation / diff / roundtrip)"
+else
+    log_fail "core-datetime (ISO-8601 anchors / calendar validation / diff / roundtrip)"
+    cat /tmp/nova_datetime_test.log
+fi
+rm -f /tmp/nova_datetime_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
