@@ -78,7 +78,7 @@ def _stop_server() raises:
 def _msgs() raises -> List[Message]:
     var m = List[Message]()
     m.append(Message.user("What is 2+2?"))
-    return m^
+    return m
 
 
 # ── token estimation ──────────────────────────────────────────────
@@ -86,13 +86,13 @@ def _msgs() raises -> List[Message]:
 
 def case_estimate_positive_and_monotonic() raises:
     var a = Agent(llm_url="http://127.0.0.1:9/v1")
-    var small = _estimate_prompt_tokens(a, _msgs()^)
+    var small = _estimate_prompt_tokens(a, _msgs())
     check(small > 0, "estimate is positive, got " + String(small))
 
     var big = List[Message]()
     var filler = "x" * 2000
     big.append(Message.user(filler))
-    var large = _estimate_prompt_tokens(a, big^)
+    var large = _estimate_prompt_tokens(a, big)
     check(large > small, "longer prompt estimates more tokens")
 
 
@@ -104,7 +104,7 @@ def case_primary_healthy_no_fallback() raises:
     trace_reset()
     metrics_reset()
     var a = Agent(llm_url=llm_url, model="mock-gpt", timeout_ms=8_000)
-    var reply = _llm_chat(a, _msgs()^, "")
+    var reply = _llm_chat(a, _msgs(), "")
     check(reply.content.byte_length() > 0, "reply has content")
     check(
         len(reply.tool_calls) == 0,
@@ -132,7 +132,7 @@ def case_failover_to_backup() raises:
         model="mock-gpt",
         timeout_ms=3_000,
     )
-    var reply = _llm_chat(a, _msgs()^, "")
+    var reply = _llm_chat(a, _msgs(), "")
     check(reply.content.byte_length() > 0, "backup answered the request")
     check(a.fallback_count == 1, "one fallback counted, got "
         + String(a.fallback_count))
@@ -148,7 +148,7 @@ def case_no_backup_propagates() raises:
     var raised = False
     var a = Agent(llm_url="http://127.0.0.1:9/v1", timeout_ms=3_000)
     try:
-        var _ = _llm_chat(a, _msgs()^, "")
+        var _ = _llm_chat(a, _msgs(), "")
     except e:
         raised = True
         check(String(e).byte_length() > 0, "the primary error carries text")
@@ -170,7 +170,7 @@ def case_vendor_fills_placeholder_model() raises:
         model="gpt-4o",
         timeout_ms=8_000,
     )
-    var reply = _llm_chat(a, _msgs()^, "")
+    var reply = _llm_chat(a, _msgs(), "")
     check(reply.content.byte_length() > 0, "vendor agent got a reply")
     var ndjson = trace_export_ndjson()
     check(
