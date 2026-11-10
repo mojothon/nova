@@ -38,6 +38,7 @@
   两条 JIT 符号面）通过。
 
 ### Fixed
+- **core.datetime ISO-8601 解析日历校验**（行为正确性修复）：`_parse_iso_ms` 建立在 Hinnant days_from_civil 纯算术上，从不校验日历——`2020-13-01` 被静默滚成 2021-01-01、`2020-02-30` 变 2020-03-01、`1900-02-29`（非闰世纪年）变 1900-03-01，CPython `fromisoformat` 对全部 raise。任务历史时长按这些时间戳差值计算，错一个月属静默数据损坏。现校验 month/day 范围（含闰年规则），错误信息 `month/day out of range`。新增 `tests/test_core_datetime.mojo` 6 组：锚点逐毫秒对齐 CPython、小数秒截断语义、日历校验（1900/2100 拒绝、2000/2024 接受）、坏形状拒绝、`iso_diff_ms` 已知差值、now 形状 + 往返 <1s。TDD 先红后绿；变异验证闰年规则退化 → 红。
 
 - **CLI 横幅与 `--help` 自报上一个版本号**（`src/nova/version.mojo`）：`__version__` 副本停在 `5.0.0`，
   而 `VERSION` 已是 `5.0.1` —— 4.1.3 把横幅从手打字符串改为读 `nova.version` 时，读的正是这份会漂移的
