@@ -390,6 +390,48 @@ def _sample_row() raises -> Row:
     return Row(values^, nulls^, cols)
 
 
+def case_datetime_bounds_reject() raises:
+    # Every range guard on the wire-format parsers: months 1-12, days
+    # 1-31, hours 0-23, minutes/seconds 0-59, fraction at most 6 digits.
+    # A dropped guard turns wire garbage into a wrong instant instead
+    # of an error.
+    var bad_dates = List[String]()
+    bad_dates.append("2026-13-01")
+    bad_dates.append("2026-00-10")
+    bad_dates.append("2026-11-00")
+    bad_dates.append("2026-11-32")
+    for bad in bad_dates:
+        var raised = False
+        try:
+            var _ = decode_timestamp(bad + " 00:00:00")
+        except:
+            raised = True
+        check(raised, "date out of range must raise: " + bad)
+
+    var bad_times = List[String]()
+    bad_times.append("24:00:00")
+    bad_times.append("00:60:00")
+    bad_times.append("00:00:60")
+    for bad in bad_times:
+        var raised = False
+        try:
+            var _ = decode_timestamp("2026-11-09 " + bad)
+        except:
+            raised = True
+        check(raised, "time out of range must raise: " + bad)
+
+    check(
+        decode_time("00:00:00.123456") == Int64(123456),
+        "6-digit fraction is the accepted maximum",
+    )
+    var raised = False
+    try:
+        var _ = decode_time("00:00:00.1234567")
+    except:
+        raised = True
+    check(raised, "7-digit fraction must raise, not truncate")
+
+
 def case_row_shape_and_lookup() raises:
     """Index/name lookup, OIDs, and the NULL-vs-empty-string split."""
     var row = _sample_row()
@@ -573,6 +615,7 @@ def main() raises:
     case_time_and_timestamp_roundtrip()
     case_timestamp_year_span()
     case_timestamptz_offset_math()
+    case_datetime_bounds_reject()
     case_row_shape_and_lookup()
     case_row_rejects_bad_lookups()
     case_columns_listing()
