@@ -1099,6 +1099,14 @@ else
 fi
 rm -f /tmp/nova_agent_events_test.log
 
+if nova_run "$SCRIPT_DIR/test_engine_loop.mojo" 2>&1 | tee /tmp/nova_engine_loop_test.log; then
+    log_pass "engine-loop (token estimate / failover / vendor preset fill)"
+else
+    log_fail "engine-loop (token estimate / failover / vendor preset fill)"
+    cat /tmp/nova_engine_loop_test.log
+fi
+rm -f /tmp/nova_engine_loop_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
