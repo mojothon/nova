@@ -140,7 +140,7 @@ def case_count_and_offload_flag() raises:
 def case_gate_disabled_admits_all() raises:
     var g = ConcurrencyGate(0)
     check(not g.enabled(), "limit 0 disables the gate")
-    for i in range(100):
+    for _ in range(100):
         check(g.try_acquire(), "disabled gate always admits")
     check(g.in_flight() == 0, "disabled gate never counts")
     g.release()
