@@ -1091,6 +1091,14 @@ else
 fi
 rm -f /tmp/nova_agent_approval_test.log
 
+if nova_run "$SCRIPT_DIR/test_agent_events.mojo" 2>&1 | tee /tmp/nova_agent_events_test.log; then
+    log_pass "agent-events (SSE frame / history / fan-out / slow-consumer / token gate)"
+else
+    log_fail "agent-events (SSE frame / history / fan-out / slow-consumer / token gate)"
+    cat /tmp/nova_agent_events_test.log
+fi
+rm -f /tmp/nova_agent_events_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
