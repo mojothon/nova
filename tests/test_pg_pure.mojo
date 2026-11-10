@@ -390,6 +390,38 @@ def _sample_row() raises -> Row:
     return Row(values^, nulls^, cols)
 
 
+def case_timestamptz_offset_forms() raises:
+    # Sub-hour zones arrive as +HH:MM or +HH:MM:SS; a wrong component
+    # weight or a dropped one silently shifts the instant.  Garbage
+    # after the offset must raise, not parse partially.
+    check(
+        decode_timestamptz("1970-01-01 03:30:00+02:30") == Int64(3_600_000_000),
+        "minute component of the offset",
+    )
+    check(
+        decode_timestamptz("1970-01-01 03:30:30+02:29:30") == Int64(3_660_000_000),
+        "second component of the offset",
+    )
+    var raised = False
+    try:
+        var _ = decode_timestamptz("1970-01-01 00:00:00+")
+    except:
+        raised = True
+    check(raised, "a sign with no digits must raise")
+    raised = False
+    try:
+        var _ = decode_timestamptz("1970-01-01 00:00:00+00x")
+    except:
+        raised = True
+    check(raised, "trailing garbage after the offset must raise")
+    raised = False
+    try:
+        var _ = decode_timestamptz("1970-01-01 00:00:00 00")
+    except:
+        raised = True
+    check(raised, "a missing sign must raise, not parse as local")
+
+
 def case_datetime_bounds_reject() raises:
     # Every range guard on the wire-format parsers: months 1-12, days
     # 1-31, hours 0-23, minutes/seconds 0-59, fraction at most 6 digits.
@@ -616,6 +648,7 @@ def main() raises:
     case_timestamp_year_span()
     case_timestamptz_offset_math()
     case_datetime_bounds_reject()
+    case_timestamptz_offset_forms()
     case_row_shape_and_lookup()
     case_row_rejects_bad_lookups()
     case_columns_listing()
