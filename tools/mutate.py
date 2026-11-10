@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Systematic mutation testing for nova — one driver, many mutants.
+
+Per-round manual mutations (two per round, verify red, restore) proved
+the value of mutation testing; this tool systematises it.  For each
+mutant it: backs up the source, applies a text substitution, builds
+the test binary, runs it, and records KILLED (a test failed) or
+SURVIVED (tests still pass — a potential test gap).  The source is
+restored after every mutant, verified byte-identical at the end.
+
+Usage:
+    python3 tools/mutate.py --module src/nova/core/json_escape.mojo \
+        --test tests/test_json_escape.mojo --json
+    python3 tools/mutate.py --list
+
+Mutants are declared per module in MUTANTS below.  Each entry is
+(pattern, replacement, description); the pattern must match exactly
+once in the pristine source, or the mutant is skipped as INVALID.
+Builds reuse the shared compile command; a mutant that fails to
+compile counts as INVALID-COMPILE (still not a test gap).
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+import shutil
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+BUILD_CMD = [
+    "pixi", "run", "mojo", "build", "-I", "src",
+]
+
+MUTANTS = {
+    "src/nova/core/json_escape.mojo": ("tests/test_json_escape.mojo", [
+        ('elif b == 0x0A:', 'elif b == 0x0B:',
+         'newline escape dropped (0A -> 0B)'),
+        ('elif b == 0x09:', 'elif b == 0x0B:',
+         'tab escape dropped (09 -> 0B)'),
+        ('return scan_plain_string(s) < s.byte_length()',
+         'return scan_plain_string(s) <= s.byte_length()',
+         'needs_escape never says yes'),
+        ('if b >= _CONTROL_LIMIT and b != _QUOTE and b != _BACKSLASH:',
+         'if b >= _CONTROL_LIMIT and b != _QUOTE:',
+         'backslash no longer treated as special'),
+    ]),
+    "src/nova/http/httpdate.mojo": ("tests/test_httpdate.mojo", [
+        ('var weekday = (days + 4) % 7', 'var weekday = (days + 3) % 7',
+         'weekday epoch offset off by one'),
+        ('return ""', 'return "Thu, 01 Jan 1970 00:00:00 GMT"',
+         'out-of-range returns a date instead of absent'),
+        ('year = 1900 + two_digit_year if two_digit_year >= 70 else 2000 + two_digit_year',
+         'year = 2000 + two_digit_year',
+         'RFC 850 two-digit year window collapses'),
+    ]),
+    "src/nova/http/negotiation.mojo": ("tests/test_content_negotiation.mojo", [
+        ('if pattern == "*/*" or pattern == "*":\n        return 1',
+         'if pattern == "*/*" or pattern == "*":\n        return 3',
+         'wildcard outranks exact'),
+        ('if p_sub == "*":\n        return 2', 'if p_sub == "*":\n        return 3',
+         'type/* loses its middle specificity'),
+    ]),
+
+}
+
+
+def build_and_run(src_rel: str, test_rel: str, timeout: int):
+    src = ROOT / src_rel
+    test = ROOT / test_rel
+    exe = Path("/tmp/nova_mutant_bin")
+    if exe.exists():
+        exe.unlink()
+    cmd = BUILD_CMD + [str(test), "-o", str(exe)] + [
+        "-Xlinker", "-L.pixi/envs/default/lib",
+        "-Xlinker", "-lpython3.14", "-Xlinker", "-lsqlite3",
+    ]
+    b = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=600)
+    if b.returncode != 0:
+        return "INVALID-COMPILE", (b.stderr or b.stdout).decode(errors="replace")[-800:]
+    r = subprocess.run(
+        [str(exe)], cwd=ROOT, capture_output=True, timeout=timeout,
+        env={"LD_LIBRARY_PATH": str(ROOT / ".pixi/envs/default/lib")},
+    )
+    out = (r.stdout + r.stderr).decode(errors="replace")
+    if r.returncode != 0 or "FAIL" in out:
+        return "KILLED", out[-500:]
+    return "SURVIVED", ""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--module", required=False, help="module key or path")
+    ap.add_argument("--test", help="override test file")
+    ap.add_argument("--timeout", type=int, default=180)
+    ap.add_argument("--json", action="store_true", help="machine output")
+    ap.add_argument("--list", action="store_true")
+    args = ap.parse_args()
+
+    if args.list:
+        for m, (t, rules) in MUTANTS.items():
+            print(f"{m}  ({len(rules)} mutants, {t})")
+        return
+
+    mod = args.module
+    if mod not in MUTANTS:
+        for k in MUTANTS:
+            if k.endswith(mod):
+                mod = k
+                break
+        else:
+            sys.exit(f"unknown module {args.module}; use --list")
+    test_rel, rules = MUTANTS[mod]
+    if args.test:
+        test_rel = args.test
+
+    src = ROOT / mod
+    backup = Path("/tmp/nova_mutate_backup")
+    shutil.copy2(src, backup)
+
+    results = []
+    try:
+        for pat, rep, desc in rules:
+            text = src.read_text()
+            if text.count(pat) != 1:
+                results.append({"desc": desc, "status": "INVALID-PATTERN",
+                                "detail": f"pattern matches {text.count(pat)} times"})
+                continue
+            src.write_text(text.replace(pat, rep, 1))
+            t0 = time.time()
+            try:
+                status, detail = build_and_run(mod, test_rel, args.timeout)
+            except subprocess.TimeoutExpired:
+                status, detail = "KILLED", "runner timeout"
+            dt = time.time() - t0
+            results.append({"desc": desc, "status": status,
+                            "seconds": round(dt, 1), "detail": detail})
+            shutil.copy2(backup, src)
+    finally:
+        shutil.copy2(backup, src)
+        orig = backup.read_text()
+        if src.read_text() != orig:
+            sys.exit("FATAL: source not restored byte-identical")
+
+    killed = sum(1 for r in results if r["status"] == "KILLED")
+    total = len(results)
+    if args.json:
+        print(json.dumps({"module": mod, "killed": killed, "total": total,
+                          "score": killed / total if total else None,
+                          "results": results}, indent=1))
+    else:
+        print(f"== {mod} ==")
+        for r in results:
+            print(f"  [{r['status']:>15}] {r['desc']}"
+                  + (f"  ({r.get('seconds', '?')}s)" if "seconds" in r else ""))
+        print(f"score: {killed}/{total}")
+    sys.exit(0 if all(r["status"] == "KILLED" for r in results) else 1)
+
+
+if __name__ == "__main__":
+    main()
