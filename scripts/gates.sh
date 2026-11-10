@@ -68,6 +68,7 @@ add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
 if [ "$MODE" = "full" ]; then
   add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh" "$ZERO_WARNING_TIMEOUT"
   add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
+  add "doc-refs" "文档引用" "python3 scripts/docs_ref_check.py"
 fi
 
 echo "门禁（$MODE）：${#names[@]} 道"
