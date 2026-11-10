@@ -288,6 +288,62 @@ def test_js_escapes_survive_json() raises:
         )
 
 
+def test_field_enum_default_emit() raises:
+    # enum and default emission had zero coverage: the enum list must
+    # survive byte-exact and an optional field's default must appear.
+    var routes = List[RouteDesc]()
+    var desc = RouteDesc.new("post", "/tasks", "Create task", "tasks")
+    var status_field = FieldConfig.required()
+    status_field.name = "status"
+    status_field.type_name = "string"
+    var vals = List[String]()
+    vals.append("todo")
+    vals.append("done")
+    status_field.enum_values(vals^)
+    var prio_field = FieldConfig.optional(default="3")
+    prio_field.name = "prio"
+    var fields = List[FieldConfig]()
+    fields.append(status_field^)
+    fields.append(prio_field^)
+    desc.body_schema(fields^)
+    routes.append(desc^)
+    var json_str = emit_openapi_json(routes, "API", "1.0.0")
+    assert_true(
+        '"enum":["todo","done"]' in json_str,
+        "enum values emitted in order",
+    )
+    assert_true('"default":"3"' in json_str, "optional default emitted")
+
+
+def test_component_name_guards() raises:
+    # An empty component name and a duplicate must both raise — a
+    # silent pass would emit a broken or ambiguous document.
+    var comps = List[SchemaComponent]()
+    comps.append(SchemaComponent("", "{}"))
+    var raised = False
+    try:
+        var routes = List[RouteDesc]()
+        _ = emit_openapi_json(
+            routes, "API", "1.0.0", component_schemas=Optional(comps^)
+        )
+    except:
+        raised = True
+    assert_true(raised, "empty component name must raise")
+
+    var dup = List[SchemaComponent]()
+    dup.append(SchemaComponent("Item", "{}"))
+    dup.append(SchemaComponent("Item", "{}"))
+    raised = False
+    try:
+        var routes = List[RouteDesc]()
+        _ = emit_openapi_json(
+            routes, "API", "1.0.0", component_schemas=Optional(dup^)
+        )
+    except:
+        raised = True
+    assert_true(raised, "duplicate component name must raise")
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -315,6 +371,8 @@ def main() raises:
     tests.append("test_spec_parses_as_json")
     tests.append("test_component_and_scheme_nesting")
     tests.append("test_js_escapes_survive_json")
+    tests.append("test_field_enum_default_emit")
+    tests.append("test_component_name_guards")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -364,6 +422,10 @@ def main() raises:
                 test_component_and_scheme_nesting()
             elif name == "test_js_escapes_survive_json":
                 test_js_escapes_survive_json()
+            elif name == "test_field_enum_default_emit":
+                test_field_enum_default_emit()
+            elif name == "test_component_name_guards":
+                test_component_name_guards()
             passed += 1
             print("  PASS " + name)
         except e:
