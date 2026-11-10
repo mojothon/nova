@@ -78,7 +78,7 @@ def _stop_server() raises:
 def _msgs() raises -> List[Message]:
     var m = List[Message]()
     m.append(Message.user("What is 2+2?"))
-    return m
+    return m^
 
 
 # ── token estimation ──────────────────────────────────────────────
