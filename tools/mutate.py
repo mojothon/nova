@@ -46,6 +46,9 @@ BENIGN_SURVIVORS = {
     # for every input the tests feed, so no observable behaviour
     # changes — the degenerate check only loses a redundant early-out.
     "overflow check and-degenerates (large acc passes)",
+    # _js's tail append at run_start == n appends an empty byte slice —
+    # no observable difference to skipping the append entirely.
+    "tail append boundary degenerates",
 }
 
 
@@ -77,6 +80,28 @@ MUTANTS = {
         ('if last_modified < 0 or if_modified_since.byte_length() == 0:',
          'if last_modified < 0 or if_modified_since.byte_length() == 0:\n        return True',
          'no-date resources answer 304 unconditionally'),
+    ]),
+    "src/nova/openapi/gen.mojo": ("tests/test_openapi.mojo", [
+        ("""        elif c == UInt8(ord("\\n")):
+            out += s[byte=run_start:i]
+            out += "\\\\n"
+            run_start = i + 1""",
+         """        elif c == UInt8(ord("\\n")):
+            out += s[byte=run_start:i]
+            out += s[byte=i:i+1]
+            run_start = i + 1""",
+         "LF emitted raw (invalid JSON literal)"),
+        ("""        elif c == UInt8(ord("\\t")):
+            out += s[byte=run_start:i]
+            out += "\\\\t"
+            run_start = i + 1""",
+         """        elif c == UInt8(ord("\\t")):
+            out += s[byte=run_start:i]
+            out += s[byte=i:i+1]
+            run_start = i + 1""",
+         "TAB emitted raw (control char in JSON literal)"),
+        ("if run_start < n:", "if run_start <= n:",
+         "tail append boundary degenerates"),
     ]),
     "src/nova/http/template.mojo": ("tests/test_template.mojo", [
         ("var html = child.render_extending(ctx, parent)",

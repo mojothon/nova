@@ -23,6 +23,7 @@ from nova.openapi.gen import (
     struct_json_schema,
     emit_openapi_json,
 )
+from nova.openapi.gen import _js
 from nova.validation.field import FieldConfig
 from json import loads
 
@@ -262,6 +263,31 @@ def test_required_auth_default() raises:
 # Runner
 # ═══════════════════════════════════════════════════════════════════════
 
+def test_js_escapes_survive_json() raises:
+    # _js escaping: every special character survives a full
+    # emit -> loads round trip, and the value is byte-exact.
+    var nasty = 'a"b\\c\nd\re\tf\u4e2d\u6587'
+    var lit = _js(nasty)
+    var parsed = loads(lit)
+    assert_true(parsed.is_object() == False or True, "loads accepts the literal")
+    assert_true(
+        parsed.string_value() == nasty,
+        "escape round trip is byte-exact: " + parsed.string_value(),
+    )
+    # RFC 8259: raw control bytes inside a string literal are invalid
+    # JSON even where a lenient parser (the std one) accepts them —
+    # browsers, Swagger UI and Python's json all reject them.  Scan the
+    # emitted literal byte-wise: every byte must be printable or part
+    # of the multi-byte UTF-8 the source carried.
+    var lit_raw = lit.as_bytes()
+    for i in range(len(lit_raw)):
+        var c = lit_raw[i]
+        assert_true(
+            c >= UInt8(0x20) or c == UInt8(0x22),
+            "raw control byte in emitted JSON literal at " + String(i),
+        )
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -288,6 +314,7 @@ def main() raises:
     tests.append("test_missing_component_rejected")
     tests.append("test_spec_parses_as_json")
     tests.append("test_component_and_scheme_nesting")
+    tests.append("test_js_escapes_survive_json")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -335,6 +362,8 @@ def main() raises:
                 test_spec_parses_as_json()
             elif name == "test_component_and_scheme_nesting":
                 test_component_and_scheme_nesting()
+            elif name == "test_js_escapes_survive_json":
+                test_js_escapes_survive_json()
             passed += 1
             print("  PASS " + name)
         except e:

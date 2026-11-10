@@ -79,6 +79,7 @@
   （普通 bulk / 4 KiB bulk / 数组照旧解析）；去掉上限的变异会立刻 `ABORT`（已验证）。
 
 ### Changed
+- **OpenAPI `_js` 转义回归网**（`test_openapi.mojo` 新 case）：`_js`（JSON 字符串字面量转义，146 处调用）零直接测试——新 case 用引号/反斜杠/LF/CR/TAB/多字节字符做 emit → `loads` 往返 byte-exact 断言，外加**逐字节扫描**： emitted 字面量中不允许出现裸控制字节（RFC 8259 禁止，尽管 std `json.loads` 宽容接受——浏览器/Swagger UI/Python json 都会拒绝）。curated 3 变异：LF/TAP 转义分支退化成裸字节 → KILLED（字节断言抓回；loads 往返断言抓不住——探针证实 std parser 接受裸 LF）；尾部追加边界退化 → 良性存活（空切片追加无观察差异，入白名单）。
 - **模板 registry 回归网补强 + curated 变异 3 发全杀灭**：`_test_block_extends` 原来只断言 status 200——`{% extends %}` 方向翻转（parent 当 child 渲染）也绿。补 body 断言（child 的 block 覆写生效、parent 默认块不出现、外层 `<html>` 保留）。curated 3 变异：extends 方向翻转 → KILLED（新 body 断言）；`render_response` 的 Content-Type 篡改成 text/plain → KILLED（content-type 断言）；registry add 退化 no-op → KILLED（所有渲染 raise not-found）。`http/template` 的转义/编译核心在 flare（不可审计），nova 侧锁定的是 registry 语义与响应头。
 - **文档引用存在性门禁**（`scripts/docs_ref_check.py`，gates-full 第 8 道）：docs 里每个指向 `docs/ tests/ scripts/ src/ deploy/ tools/` 的路径引用必须解析到真实文件——指向已删除文件的文档链接读起来无恙，读者点击才知失效。审计实测 339 处引用（首跑人工脚本）零真缺失：14 个"缺失"全是外部仓库前缀被宽松正则截断（`nova_starter/`、`../flare/`、demo 工程）与教程教学新建路径。门禁固化版扫描 191 处：外部仓库前缀天然不匹配正则、教程页与 `docs/plans/` 冻结档案豁免、`docs/examples/` 内相对路径按 example 目录解析。fail 即 exit 1，防文档链接烂掉。
 - **批量变异测试工具**（`tools/mutate.py`，新增）：把每轮手工两发的变异验证系统化——声明式变异清单、自动 备份→替换→编译→运行→记录杀灭/存活→还原（结束字节级校验还原）。对三个高价值模块首跑 9 个变异**全部杀灭**：json_escape 4/4（换行/tab 转义丢弃、needs_escape 恒否、反斜杠失格）、httpdate 3/3（星期偏移错一位、越界返回日期、RFC 850 两位年窗口塌缩）、negotiation 2/2（通配越权 exact、type/* 丢失中间特异性）。零存活变异 = 这三个套件对语义级变异无盲区。`--list`/`--json`/退出码（0=全杀灭）可挂门禁或 CI。
