@@ -1,0 +1,62 @@
+# Curated 变异基线
+
+`tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
+钉住一处"曾被认为显然、实则被写错过"的语义。本文档是清单的
+权威基线,CI 的 `mutation-weekly` job(周一夜 UTC 04:23)每周
+全量重跑并与本文对照 —— 裸 SURVIVED(不在下表"良性存活"列)
+即回归。
+
+## 方法
+
+- 变异只收**语义感知**的 curated 条目:每条都是一个具体的
+  "如果这样写错,哪个断言会红"的问题,拒绝机械的条件翻转
+  (`--auto` 实测两轮:算术内核与指针切片密集模块的翻转崩溃率
+  85%+,崩溃不等于杀灭)。
+- runner 判 kill 的信号是测试失败:断言 `FAIL` 或未捕获的
+  `raise`(Mojo 测试的两种失败表达);裸 segfault 记 CRASHED,
+  不计入杀灭。
+- **先补盲区再加变异**:变异的意义由它杀死的断言定义。清单里
+  大部分变异是先发现覆盖缺口(写 case),再提交对应的变异
+  验证 case 真的钉住了语义。
+- 裸 SURVIVED 不一定是坏事 —— 但必须**逐个分析定性**:要么
+  补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
+  不允许静默生长。
+
+## 基线(11 模块 49 发 = 45 杀灭 + 4 良性存活)
+
+| 模块 | 发数 | 杀灭 | 良性 | 测试 |
+|---|---|---|---|---|
+| `core/json_escape` | 4 | 4 | — | test_json_escape |
+| `http/httpdate` | 3 | 3 | — | test_httpdate |
+| `http/negotiation` | 4 | 4 | — | test_content_negotiation |
+| `http/negotiation` (reval) | 2 | 2 | — | test_static |
+| `http/negotiation` (etag) | 1 | 1 | — | test_content_negotiation |
+| `http/template` | 3 | 3 | — | test_template |
+| `openapi/gen` | 8 | 7 | 1 | test_openapi |
+| `orm/pg/text` | 14 | 12 | 2 | test_pg_pure |
+| `agent/engine_loop` | 2 | 2 | — | test_engine_loop |
+| `core/datetime` | 3 | 3 | — | test_core_datetime |
+| `core/backpressure` | 2 | 2 | — | test_routing_raw |
+| `session/store` | 5 | 4 | 1 | test_session_store |
+
+## 良性存活白名单(4 条,各有结构理由)
+
+| 变异 | 理由 |
+|---|---|
+| `openapi/gen`: tail append boundary | `run_start == n` 时追加空切片,无观察差异 |
+| `pg/text`: overflow check and-degenerates | 终检 `acc > max_pos` 仍 raise 相同消息,只丢冗余提前退出 |
+| `pg/text`: era divisor off by one | era 商不变,`doe` 行仍用原常数补偿;只跨 400 年 era 边界才发散 |
+| `session/store`: capacity sweep trigger | next_at 丢 1.5x 余量只影响 sweep 频率,不改变任何最终状态 |
+
+## 给维护者的提示
+
+- 新增变异的标准动作:`--list` 核对发数、import 后逐条
+  `src.count(pattern) == 1`、复杂 pattern 用程序构造 +
+  `repr()` 写入工具文件(手拼多反斜杠字面量已两次翻车)。
+- 变异要选**对权重敏感的输入**:`+02` 杀不死分钟权重变异,
+  `+02:30` 可以。
+- SURVIVED 推演与实测矛盾时,先对变异二进制写直接探针观察
+  再下结论(两次先例:std `json.loads` 宽容接受裸控制字节;
+  era 补偿结构)。
+- runner 的退出码语义:全 KILLED/BENIGN-SURVIVED 为 0,任何
+  裸 SURVIVED 非零 —— CI job 据此报警。
