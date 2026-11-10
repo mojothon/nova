@@ -231,7 +231,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 
 ## 🧪 测试与质量保障 (Testing & Quality)
 
-- **全量测试**：`pixi run test` 整跑通过 —— 覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 **149** 个 Mojo 测试文件（2026-11-03 清点）。⚠️ 通过的计数**只在下面那张表里维护一处**：同一份 README 里写两份迟早一份过期 —— 这里曾是 `109 passed`（2026-09-17），与表里的 `129 passed`（4.1.3）并存了很久都无人察觉。
+- **全量测试**：`pixi run test` 整跑通过 —— 覆盖 HTTPS/TLS、HTTP/2、HTTP/3、AsyncORM、grpc e2e、卸载车道、传输层客户端、凭据脱敏、JSON 转义、RFC 9457 错误体等；`tests/` 下 **164** 个 Mojo 测试文件（2026-11-10 清点）。⚠️ 通过的计数**只在下面那张表里维护一处**：同一份 README 里写两份迟早一份过期 —— 这里曾是 `109 passed`（2026-09-17），与表里的 `129 passed`（4.1.3）并存了很久都无人察觉。
 - **零弃用警告门禁**：`scripts/zero_warning_gate.sh` 已挂接 CI，覆盖 `mojo build` 入口闭包 + `mojo precompile` 全包（flare/json 走独立发布的 pixi 依赖）；当前 src + tests 全库 0 警告。
 - **门禁单一入口**：`pixi run gates`（5 道静态，4.5 s）/ `pixi run gates-full`（+ 零警告 + 文档片段，11 min，CI 跑这一档）。`bash scripts/install_hooks.sh` 装上 pre-push 钩子后，红灯在推送那一刻就被挡住 —— 起因是 `gate-no-bare-assert` 曾在 CI 里红了两周无人发现（见 [docs/ci.md](docs/ci.md) 第七节）。
 - **CI**：`.github/workflows/ci.yml` 含构建、门禁聚合入口、全量测试与双层性能门禁（smoke min 8k + wrk 扩展性 min 60k）。
@@ -245,7 +245,7 @@ pixi run mojo run main.mojo --workers 4   # master 监督 4 个 worker（SO_REUS
 
 | 项目 | 状态 | 怎么复现 |
 | --- | --- | --- |
-| 全量测试 | 142 passed / 0 failed / 0 skipped（5.0.1，2026-11-03） | `pixi run test` |
+| 全量测试 | 161 passed / 0 failed / 2 skipped（2026-11-10；2 skipped 是 docker 依赖的 PG/MySQL 冒烟与故障注入，本机无 docker 时合法跳过） | `pixi run test` |
 | 零弃用警告 | src + tests 全库 0 警告 | `bash scripts/zero_warning_gate.sh` |
 | 单 worker 吞吐 | 31k+ QPS（wrk, loopback, keep-alive，**带完整中间件链**，0.11.1 基线） | 见 [docs/benchmarks.md](docs/benchmarks.md) |
 | 4 worker 吞吐 | 117k+ QPS（SO_REUSEPORT 分发，同上方法学） | 同上（另有一套**裸热路径**基线 92,690 / 339,097，方法学不同，不可与上两行直接比较） |
