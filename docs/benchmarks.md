@@ -101,6 +101,21 @@ Latency      3.83ms   (97.30% < 84.71ms)
 - **Requests/sec > 5000** → 单节点具备生产可用性。
 - **p99 延迟 < 50ms** → 尾部延迟表现优秀。
 
+## 内存压力基线（流式大 body） {#memory-baseline}
+
+**流式服务器不得跨请求累积内存**：`scripts/bench_memory.sh` 用 64 MiB 文件交替打满量 GET
+与 4 MiB ranged GET，每 10 次采样 RSS。复现：`bash scripts/bench_memory.sh 60`。
+
+| 指标 | 数值（2026-11-11） |
+| --- | --- |
+| 分配器稳态 RSS | ~136 MB（warmup 62 MB，前 ~20 次建立） |
+| **后段漂移**（后半程 vs 平台） | **< 100 kB** —— 完全平坦 |
+| 峰值 RSS（HWM） | ~201 MB，三次运行差 < 200 kB |
+
+解读：前段增长是 glibc arena 保留 freed 大缓冲的高水位效应（非泄漏——泄漏表现为
+后段单调爬升）；64 MiB 块经 mmap 分配、free 时归还 OS，RSS 在平台附近抖动 ±12 MB 属
+分配器行为。泄漏信号 = **后段漂移**，脚本 verdict 按此判定（阈值 2 MiB）。
+
 ## 慢端点隔离基准（快路径存活率） {#slow-lane-baseline}
 
 上面各节测的是「空负载下能跑多快」。这一节测的是反过来的问题：**一个慢端点能把同一进程里的快端点拖到多慢**——也就是队头阻塞（head-of-line blocking）。
