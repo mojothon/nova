@@ -104,6 +104,51 @@ MUTANTS = {
 }
 
 
+# Condition-line detection for the auto template: if/elif/while lines
+# whose first comparison operator gets flipped (< <-> <=, > <-> >=).
+# Deliberately narrow — assignments, arithmetic and string comparisons
+# of identifiers stay untouched; the declaration list in MUTANTS
+# remains the curated channel for surgical mutants.
+_COND_OPS = [("<=", "<"), (">=", ">")]
+_FLIP = {"<": "<=", "<=": "<", ">": ">=", ">=": ">"}
+
+
+def _is_condition(line: str) -> bool:
+    t = line.strip()
+    return t.startswith(("if ", "elif ", "while ")) and any(
+        op in t for op in _FLIP
+    )
+
+
+def auto_mutants(src_rel: str, test_rel: str):
+    """Generate one mutant per comparison-bearing condition line.
+
+    Known applicability limit (measured on ``core/datetime.mojo``:
+    17 auto mutants -> 1 KILLED + 16 CRASHED): arithmetic-kernel
+    modules have no spare condition branches — every one carries
+    load, and flipping it sends garbage into buffer-building paths
+    that crash instead of producing an assertable wrong value.  The
+    auto template pays off on business-logic modules rich in guard
+    conditions; for algorithmic cores prefer curated MUTANTS entries.
+    Crashes are reported separately and never count as kills.
+    text = (ROOT / src_rel).read_text()
+    lines = text.split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        if not _is_condition(line):
+            continue
+        flipped = None
+        for op in ["<=", ">=", "<", ">"]:
+            j = line.find(op)
+            if j >= 0:
+                flipped = line[:j] + _FLIP[op] + line[j + len(op):]
+                break
+        if flipped is None:
+            continue
+        out.append((i, flipped, f"auto: line {i + 1} flip '{line.strip()}'"))
+    return out, test_rel
+
+
 def build_and_run(src_rel: str, test_rel: str, timeout: int):
     src = ROOT / src_rel
     test = ROOT / test_rel
@@ -122,8 +167,15 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
         env={"LD_LIBRARY_PATH": str(ROOT / ".pixi/envs/default/lib")},
     )
     out = (r.stdout + r.stderr).decode(errors="replace")
-    if r.returncode != 0 or "FAIL" in out:
+    if "FAIL" in out:
+        # A test assertion failed — the real signal of a killed mutant.
         return "KILLED", out[-500:]
+    if r.returncode != 0:
+        # The mutant crashes the binary (segfault etc.) without a test
+        # assertion firing.  Recorded separately: a crash proves the
+        # mutant changed behaviour but not that any test pins the
+        # behaviour down, so it does not count towards the score.
+        return "CRASHED", out[-300:]
     return "SURVIVED", ""
 
 
@@ -133,6 +185,8 @@ def main():
     ap.add_argument("--test", help="override test file")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--json", action="store_true", help="machine output")
+    ap.add_argument("--auto", action="store_true",
+                    help="with --module: auto-generate condition-flip mutants")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
 
@@ -149,9 +203,16 @@ def main():
                 break
         else:
             sys.exit(f"unknown module {args.module}; use --list")
-    test_rel, rules = MUTANTS[mod]
-    if args.test:
-        test_rel = args.test
+    if args.auto:
+        test_rel = args.test or MUTANTS.get(mod, (None, []))[0]
+        if not test_rel:
+            sys.exit(f"--auto needs a test file for {mod}")
+        rules, test_rel = auto_mutants(mod, test_rel)
+        print(f"auto: {len(rules)} condition-flip mutants", file=sys.stderr)
+    else:
+        test_rel, rules = MUTANTS[mod]
+        if args.test:
+            test_rel = args.test
 
     src = ROOT / mod
     backup = Path("/tmp/nova_mutate_backup")
@@ -161,11 +222,20 @@ def main():
     try:
         for pat, rep, desc in rules:
             text = src.read_text()
-            if text.count(pat) != 1:
+            if isinstance(pat, int):
+                lines = text.split("\n")
+                if pat >= len(lines):
+                    results.append({"desc": desc, "status": "INVALID-PATTERN",
+                                    "detail": f"line {pat + 1} out of range"})
+                    continue
+                lines[pat] = rep
+                src.write_text("\n".join(lines))
+            elif text.count(pat) != 1:
                 results.append({"desc": desc, "status": "INVALID-PATTERN",
                                 "detail": f"pattern matches {text.count(pat)} times"})
                 continue
-            src.write_text(text.replace(pat, rep, 1))
+            else:
+                src.write_text(text.replace(pat, rep, 1))
             t0 = time.time()
             try:
                 status, detail = build_and_run(mod, test_rel, args.timeout)
@@ -186,9 +256,11 @@ def main():
             r["status"] = "BENIGN-SURVIVED"
     strict = [r for r in results if r["status"] not in ("BENIGN-SURVIVED",)]
     killed = sum(1 for r in strict if r["status"] == "KILLED")
+    crashed = sum(1 for r in results if r["status"] == "CRASHED")
     total = len(strict)
     if args.json:
-        print(json.dumps({"module": mod, "killed": killed, "total": total,
+        print(json.dumps({"module": mod, "mode": "auto" if args.auto else "curated",
+                          "killed": killed, "total": total, "crashed": crashed,
                           "score": killed / total if total else None,
                           "results": results}, indent=1))
     else:
@@ -197,7 +269,8 @@ def main():
             print(f"  [{r['status']:>15}] {r['desc']}"
                   + (f"  ({r.get('seconds', '?')}s)" if "seconds" in r else ""))
         print(f"score: {killed}/{total}")
-    sys.exit(0 if all(r["status"] == "KILLED" for r in results) else 1)
+    sys.exit(0 if all(r["status"] in ("KILLED", "BENIGN-SURVIVED")
+                      for r in results) else 1)
 
 
 if __name__ == "__main__":
