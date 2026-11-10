@@ -7,6 +7,10 @@ on:
   schedule:
     # 夜间发布门禁(UTC 03:17):downstream-verify 验证 mojo-force 最新构建可被干净下游安装/锁定/smoke
     - cron: "17 3 * * *"
+    # 周一夜(UTC 04:23):mutation-weekly 跑全套 curated 变异(~2.5h,不挤每日时段)。
+    # job 用 github.event.schedule 精确匹配区分两条 cron —— 周一 downstream-verify
+    # 只吃 03:17 这次,mutation 只吃 04:23 这次,互不双跑。
+    - cron: "23 4 * * 1"
   workflow_dispatch:
     # probe-osx 的输入(对其他 job 无效):勾选 build_* 三个开关即可在 mac
     # 上完成 S1-S3 全链彩排;再勾 publish_osx(repo secret PREFIX_API_KEY)
@@ -488,7 +492,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # 挂 schedule / 手动触发,不挂 push:避免拖慢主流程;发布时手动 workflow_dispatch 即发布门禁。
     # 闭环:干净 pixi 项目 pixi install → pixi.lock 锁定 mojo-force 最新构建 → smoke 编译运行(src/smoke_test.mojo)。
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * *'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -729,3 +733,66 @@ jobs:
             rattler-build upload prefix -c mojo-force "$f"
           done
           echo "PASS: published json/flare/nova osx-arm64"
+
+  # ── Curated mutation regression (weekly) ──────────────────────────
+  # tools/mutate.py 的 curated 清单是持续投资(11 模块 30 变异,27
+  # 杀灭 + 3 良性存活):每个变异都钉住一处"曾被认为显然、实则被
+  # 写错过"的语义。清单跑一轮 ~2.5h(每变异一次 mojo 编译 + 测试),
+  # 放在周一夜,不挤每日时段。退出码语义:全 KILLED/BENIGN-SURVIVED
+  # 为 0;任何裸 SURVIVED 非零 —— 意味着某条锁定语义丢了测试支撑。
+  mutation-weekly:
+    name: Curated mutation regression (weekly)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 300
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 4 * * 1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure pixi on PATH (self-hosted runner 上本机已有 pixi)
+        if: vars.CI_RUNNER != ''
+        run: |
+          test -x "$HOME/.pixi/bin/pixi" || {
+            echo "::error::$HOME/.pixi/bin/pixi 不存在"
+            exit 1
+          }
+          echo "$HOME/.pixi/bin" >> "$GITHUB_PATH"
+      - uses: prefix-dev/setup-pixi@v0.8.14
+        if: vars.CI_RUNNER == ''
+        with:
+          pixi-version: latest
+          cache: true
+      - name: Pixi install (locked env)
+        run: pixi install
+      - name: Run curated mutation suite (all modules)
+        run: |
+          set -o pipefail
+          mods=$(python3 tools/mutate.py --list | sed 's/ .*//')
+          rc=0
+          for m in $mods; do
+            safe=$(echo "$m" | tr '/#' '__')
+            echo "== $m"
+            if ! python3 tools/mutate.py --module "$m" --json \
+                > "/tmp/mut_${safe}.json" 2>/dev/null; then
+              rc=1
+              echo "::warning::$m 有未被杀灭的变异 —— 见 artifact"
+            fi
+          done
+          python3 - <<'EOF'
+          import json, glob
+          rows = []
+          for f in sorted(glob.glob("/tmp/mut_*.json")):
+              t = open(f).read()
+              rows.append(json.loads(t[t.find("{"):]))
+          k = sum(d["killed"] for d in rows)
+          t_ = sum(d["total"] for d in rows)
+          print(f"MUTATION TOTAL: {k}/{t_} killed")
+          for d in rows:
+              print(f'  {d["module"]}: {d["killed"]}/{d["total"]}')
+          EOF
+          exit $rc
+      - name: Upload per-module reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-reports
+          path: /tmp/mut_*.json
+          if-no-files-found: warn
