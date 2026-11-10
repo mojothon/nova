@@ -65,6 +65,12 @@ MUTANTS = {
          'year = 2000 + two_digit_year',
          'RFC 850 two-digit year window collapses'),
     ]),
+    "src/nova/agent/engine_loop.mojo": ("tests/test_engine_loop.mojo", [
+        ('if eff_model == "gpt-4o":', 'if eff_model == "never":',
+         'vendor preset stops replacing the placeholder model'),
+        ('agent.fallback_count += 1', 'agent.fallback_count += 0',
+         'failover stops counting'),
+    ]),
     "src/nova/core/datetime.mojo": ("tests/test_core_datetime.mojo", [
         ('var leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0',
          'var leap = year % 4 == 0',
