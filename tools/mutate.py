@@ -147,6 +147,11 @@ MUTANTS = {
          'overflow check and-degenerates (large acc passes)'),
         ('if acc > max_pos:', 'if acc >= max_pos:',
          'int max value rejected as out of range'),
+        ('if hex_len % 2 != 0:', 'if hex_len % 2 == 0:',
+         'bytea hex accepts odd and rejects even lengths'),
+        ('if i + 1 < n and data[i + 1] == UInt8(ord("\\\\")):',
+         'if i + 1 < n and data[i + 1] == UInt8(ord("b")):',
+         'bytea escape double-backslash spelling broken'),
     ]),
     "src/nova/agent/engine_loop.mojo": ("tests/test_engine_loop.mojo", [
         ('if eff_model == "gpt-4o":', 'if eff_model == "never":',

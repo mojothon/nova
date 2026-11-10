@@ -242,6 +242,40 @@ def case_bytea_roundtrip() raises:
           "bytea bytes roundtrip")
 
 
+def case_bytea_formats() raises:
+    # The two wire formats and the odd-length guard: hex is the server
+    # default, escape is the legacy form legacy clients can still send.
+    var back_hex = decode_bytea("\\x48656c6c6f")
+    check(
+        len(back_hex) == 5 and back_hex[0] == UInt8(72)
+        and back_hex[4] == UInt8(111),
+        "hex decode: Hello",
+    )
+    var raised = False
+    try:
+        var _ = decode_bytea("\\xabc")
+    except:
+        raised = True
+    check(raised, "odd-length hex must raise, not half-decode")
+
+    var back_esc = decode_bytea("a\\101\\134z")
+    check(
+        len(back_esc) == 4 and back_esc[0] == UInt8(97)
+        and back_esc[1] == UInt8(65) and back_esc[2] == UInt8(92)
+        and back_esc[3] == UInt8(122),
+        "escape decode: literal, \\101 octal, \\\\ literal backslash",
+    )
+    var esc_backslash = decode_bytea("\\\\")
+    check(len(esc_backslash) == 1 and esc_backslash[0] == UInt8(92),
+          "escape: \\\\ is one literal backslash byte")
+    raised = False
+    try:
+        var _ = decode_bytea("a\\9z")
+    except:
+        raised = True
+    check(raised, "a backslash that is neither \\\\ nor \\ooo must raise")
+
+
 def case_date_roundtrip() raises:
     check(encode_date(Int32(0)) == "1970-01-01", "epoch date")
     check(decode_date("1970-01-01") == Int32(0), "epoch date back")
@@ -513,6 +547,7 @@ def main() raises:
     case_integer_roundtrip_and_bounds()
     case_float_specials()
     case_bytea_roundtrip()
+    case_bytea_formats()
     case_date_roundtrip()
     case_time_and_timestamp_roundtrip()
     case_timestamptz_offset_math()
