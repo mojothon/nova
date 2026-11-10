@@ -1083,6 +1083,14 @@ else
     cat /tmp/nova_agent_test.log
 fi
 
+if nova_run "$SCRIPT_DIR/test_agent_approval.mojo" 2>&1 | tee /tmp/nova_agent_approval_test.log; then
+    log_pass "agent-approval (HITL gate / approve-reject-status over TestClient)"
+else
+    log_fail "agent-approval (HITL gate / approve-reject-status over TestClient)"
+    cat /tmp/nova_agent_approval_test.log
+fi
+rm -f /tmp/nova_agent_approval_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
