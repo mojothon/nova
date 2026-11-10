@@ -319,6 +319,27 @@ def case_time_and_timestamp_roundtrip() raises:
     )
 
 
+def case_timestamp_year_span() raises:
+    # A non-epoch date pins the civil-conversion math in both
+    # directions: 2026-11-09 is 20766 days after the epoch (same
+    # anchor as case_date_roundtrip).
+    var want = (
+        Int64(20766) * 86_400_000_000
+        + Int64(12) * 3_600_000_000
+        + Int64(34) * 60_000_000
+        + Int64(56) * 1_000_000
+    )
+    check(
+        decode_timestamp("2026-11-09 12:34:56") == want,
+        "decode a 2026 timestamp, got "
+        + String(decode_timestamp("2026-11-09 12:34:56")),
+    )
+    check(
+        encode_timestamp(want) == "2026-11-09 12:34:56.000000",
+        "encode it back, got " + encode_timestamp(want),
+    )
+
+
 def case_timestamptz_offset_math() raises:
     """A +02 offset moves UTC two hours earlier."""
     # 1970-01-01 02:00:00+02 == 1970-01-01 00:00:00 UTC == 0.
@@ -550,6 +571,7 @@ def main() raises:
     case_bytea_formats()
     case_date_roundtrip()
     case_time_and_timestamp_roundtrip()
+    case_timestamp_year_span()
     case_timestamptz_offset_math()
     case_row_shape_and_lookup()
     case_row_rejects_bad_lookups()

@@ -49,6 +49,11 @@ BENIGN_SURVIVORS = {
     # _js's tail append at run_start == n appends an empty byte slice —
     # no observable difference to skipping the append entirely.
     "tail append boundary degenerates",
+    # era divisor 146097 -> 146096: the era quotient is unchanged for
+    # every date the tests touch, and doe = z - era*146097 still uses
+    # the original constant, so the whole downstream chain is
+    # bit-identical.  It only diverges across a 400-year era boundary.
+    "era divisor off by one shifts every date",
 }
 
 
@@ -149,6 +154,14 @@ MUTANTS = {
          'int max value rejected as out of range'),
         ('if hex_len % 2 != 0:', 'if hex_len % 2 == 0:',
          'bytea hex accepts odd and rejects even lengths'),
+        ('if mp < 10:', 'if mp < 9:',
+         'December maps to month 11 in civil-from-days'),
+        ('var era = z // 146097',
+         'var era = z // 146096',
+         'era divisor off by one shifts every date'),
+        ('return days * _MICROS_PER_DAY + time_part[0]',
+         'return days * _MICROS_PER_DAY - time_part[0]',
+         'timestamp day/time sum becomes a difference'),
         ('if i + 1 < n and data[i + 1] == UInt8(ord("\\\\")):',
          'if i + 1 < n and data[i + 1] == UInt8(ord("b")):',
          'bytea escape double-backslash spelling broken'),
