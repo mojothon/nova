@@ -1123,6 +1123,14 @@ else
 fi
 rm -f /tmp/nova_routing_raw_test.log
 
+if nova_run "$SCRIPT_DIR/test_session_store.mojo" 2>&1 | tee /tmp/nova_session_store_test.log; then
+    log_pass "session-store (payload roundtrip / TTL expiry / sweep / addr parser)"
+else
+    log_fail "session-store (payload roundtrip / TTL expiry / sweep / addr parser)"
+    cat /tmp/nova_session_store_test.log
+fi
+rm -f /tmp/nova_session_store_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else

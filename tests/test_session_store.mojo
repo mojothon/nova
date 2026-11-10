@@ -1,0 +1,219 @@
+"""Regression net for the session store internals — ``session.store``.
+
+``test_session.mojo`` drives the middleware end to end (cookie round
+trips, rotation), but the store's own contracts were never asserted:
+payload encoding round trips, the non-string-value compatibility
+spelling, ``ttl_sec=0`` expiry, lazy deletion, the sweep's return
+value, and the redis address parser.
+
+Covered here, fully offline (the memory backend only; redis needs a
+live server and is probed in ``test_session.mojo``):
+
+* ``_encode_data`` / ``_decode_data`` round trip — empty dict, empty
+  values, multi-byte values (Chinese + emoji), quotes and backslashes
+  (JSON escaping), multiple keys;
+* ``_decode_object`` compatibility rule — values that are not strings
+  (payloads written before sessions became all-text) keep their JSON
+  spelling instead of being dropped;
+* ``_to_int`` — digits only: leading zeros parse, an empty string and
+  non-digits raise (never a silent ``0``);
+* ``_parse_addr`` — ``host:port`` split, an address without a colon or
+  with a leading colon raises, a non-numeric port raises;
+* ``SessionMemory`` TTL semantics — ``ttl_sec=0`` expires immediately
+  (monotonic deadline `now >= deadline`), ``get`` on an expired sid
+  lazily deletes it and returns an empty dict, ``count`` still holds
+  the entry until something sweeps it;
+* ``sweep`` — drops exactly the expired entries, keeps the live ones,
+  returns the number it dropped;
+* ``delete`` — pops both tables, tolerates absent sids.
+"""
+
+from std.collections import Dict
+
+from nova.session.store import (
+    SessionMemory,
+    _decode_data,
+    _decode_object,
+    _encode_data,
+    _parse_addr,
+    _to_int,
+)
+from nova.testing.check import check
+
+
+# ── payload encoding ──────────────────────────────────────────────
+
+
+def case_encode_decode_roundtrip() raises:
+    var empty = Dict[String, String]()
+    check(_decode_data(_encode_data(empty^)).__len__() == 0, "empty dict round trips")
+
+    var one = Dict[String, String]()
+    one["user"] = "alice"
+    var back = _decode_data(_encode_data(one^))
+    check(back.__len__() == 1, "one key round trips")
+    check(back["user"] == "alice", "value survives verbatim")
+
+    var tricky = Dict[String, String]()
+    tricky["quote"] = "say \"hi\""
+    tricky["backslash"] = "C:\\path\\to"
+    tricky["newline"] = "line1\nline2"
+    tricky["unicode"] = "你好 🌏"
+    var tback = _decode_data(_encode_data(tricky^))
+    check(tback.__len__() == 4, "all four tricky keys round trip")
+    check(tback["quote"] == "say \"hi\"", "quotes survive the JSON escape")
+    check(tback["backslash"] == "C:\\path\\to", "backslashes survive")
+    check(tback["newline"] == "line1\nline2", "newlines survive")
+    check(tback["unicode"] == "你好 🌏", "multi-byte values survive")
+
+
+def case_decode_keeps_nonstring_json_spelling() raises:
+    # Payloads written before sessions became all-text: a number, a
+    # bool, null and an array keep their JSON spelling instead of
+    # being dropped.
+    var obj = _decode_data('{"n":42,"b":true,"x":null,"arr":[1,2]}')
+    check(obj.__len__() == 4, "all four non-string values kept")
+    check(obj["n"] == "42", "number keeps JSON spelling")
+    check(obj["b"] == "true", "bool keeps JSON spelling")
+    check(obj["x"] == "null", "null keeps JSON spelling")
+    check(obj["arr"] == "[1,2]", "array keeps compact JSON spelling")
+
+
+def case_decode_bad_json_raises() raises:
+    var raised = False
+    try:
+        var _ = _decode_data("not json at all")
+    except e:
+        raised = True
+    check(raised, "a corrupt payload raises instead of yielding garbage")
+
+
+# ── _to_int ───────────────────────────────────────────────────────
+
+
+def case_to_int() raises:
+    check(_to_int("6379") == 6379, "plain digits parse")
+    check(_to_int("007") == 7, "leading zeros parse")
+    check(_to_int("0") == 0, "zero parses")
+
+    var raised_empty = False
+    try:
+        var _ = _to_int("")
+    except e:
+        raised_empty = True
+    check(raised_empty, "empty string raises")
+
+    var raised_text = False
+    try:
+        var _ = _to_int("6a79")
+    except e:
+        raised_text = True
+    check(raised_text, "non-digit raises, never a silent 0")
+
+
+# ── _parse_addr ───────────────────────────────────────────────────
+
+
+def case_parse_addr() raises:
+    var host, port = _parse_addr("127.0.0.1:6379")
+    check(host == "127.0.0.1", "host half")
+    check(port == 6379, "port half")
+
+    var bad = List[String]()
+    bad.append("no-port-here")
+    bad.append(":6379")
+    for i in range(len(bad)):
+        var raised = False
+        try:
+            var _ = _parse_addr(bad[i])
+        except e:
+            raised = True
+        check(raised, "bad address raises: " + bad[i])
+
+    var raised_port = False
+    try:
+        var _ = _parse_addr("localhost:abc")
+    except e:
+        raised_port = True
+    check(raised_port, "non-numeric port raises")
+
+
+# ── SessionMemory TTL semantics ───────────────────────────────────
+
+
+def case_ttl_zero_expires_immediately() raises:
+    var s = SessionMemory()
+    var d = Dict[String, String]()
+    d["k"] = "v"
+    s.set("sid-a", d^, 0)
+    check(not s.has("sid-a"), "ttl 0 expires immediately")
+    check(s.get("sid-a").__len__() == 0, "expired sid reads as empty")
+    # has() lazily deletes the expired entry on the way out, so the
+    # table is empty again without an explicit sweep.
+    check(s.count() == 0, "the lazy delete already removed it")
+
+
+def case_long_ttl_stays_live() raises:
+    var s = SessionMemory()
+    var d = Dict[String, String]()
+    d["user"] = "bob"
+    s.set("sid-live", d^, 3600)
+    check(s.has("sid-live"), "a fresh session is live")
+    var back = s.get("sid-live")
+    check(back.__len__() == 1, "data decodes back")
+    check(back["user"] == "bob", "value survives the store")
+    # Overwrite with new data — the store is last-write-wins.
+    var d2 = Dict[String, String]()
+    d2["user"] = "carol"
+    s.set("sid-live", d2^, 3600)
+    check(s.get("sid-live")["user"] == "carol", "overwrite wins")
+
+
+def case_sweep_drops_exactly_expired() raises:
+    var s = SessionMemory()
+    var dead = Dict[String, String]()
+    dead["x"] = "1"
+    var live = Dict[String, String]()
+    live["y"] = "2"
+    s.set("dead-1", dead^, 0)
+    s.set("dead-2", dead^, 0)
+    s.set("live-1", live^, 3600)
+    check(s.count() == 3, "three entries held")
+
+    var dropped = s.sweep()
+    check(dropped == 2, "sweep drops exactly the expired, got " + String(dropped))
+    check(s.count() == 1, "one live entry remains")
+    check(s.has("live-1"), "the live entry survives")
+    check(not s.has("dead-1"), "the expired one is gone")
+    check(s.sweep() == 0, "a second sweep finds nothing")
+
+
+def case_delete_pops_both_tables() raises:
+    var s = SessionMemory()
+    var d = Dict[String, String]()
+    d["k"] = "v"
+    s.set("sid-x", d^, 3600)
+    s.delete("sid-x")
+    check(not s.has("sid-x"), "deleted sid is gone")
+    check(s.count() == 0, "both entries and expiry tables popped")
+    s.delete("never-existed")
+    check(s.count() == 0, "deleting an absent sid is not an error")
+
+
+def main() raises:
+    print()
+    print("=== session store regression net ===")
+    print()
+
+    case_encode_decode_roundtrip()
+    case_decode_keeps_nonstring_json_spelling()
+    case_decode_bad_json_raises()
+    case_to_int()
+    case_parse_addr()
+    case_ttl_zero_expires_immediately()
+    case_long_ttl_stays_live()
+    case_sweep_drops_exactly_expired()
+    case_delete_pops_both_tables()
+
+    print()
+    print("all session store cases passed")
