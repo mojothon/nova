@@ -1115,6 +1115,14 @@ else
 fi
 rm -f /tmp/nova_datetime_test.log
 
+if nova_run "$SCRIPT_DIR/test_routing_raw.mojo" 2>&1 | tee /tmp/nova_routing_raw_test.log; then
+    log_pass "routing-raw (key/lookup/methods_for + admission gate)"
+else
+    log_fail "routing-raw (key/lookup/methods_for + admission gate)"
+    cat /tmp/nova_routing_raw_test.log
+fi
+rm -f /tmp/nova_routing_raw_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
