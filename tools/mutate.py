@@ -22,6 +22,7 @@ compile counts as INVALID-COMPILE (still not a test gap).
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import shutil
@@ -69,6 +70,18 @@ MUTANTS = {
         ('year = 1900 + two_digit_year if two_digit_year >= 70 else 2000 + two_digit_year',
          'year = 2000 + two_digit_year',
          'RFC 850 two-digit year window collapses'),
+    ]),
+    "src/nova/http/negotiation.mojo#reval": ("tests/test_static.mojo", [
+        ('return last_modified <= since', 'return last_modified < since',
+         'second-equal date no longer answers 304'),
+        ('if last_modified < 0 or if_modified_since.byte_length() == 0:',
+         'if last_modified < 0 or if_modified_since.byte_length() == 0:\n        return True',
+         'no-date resources answer 304 unconditionally'),
+    ]),
+    "src/nova/http/negotiation.mojo#etag": ("tests/test_content_negotiation.mojo", [
+        ('if header == "*":\n        return True',
+         'if header == "*":\n        return False',
+         'wildcard If-None-Match matches nothing'),
     ]),
     "src/nova/orm/pg/text.mojo": ("tests/test_pg_pure.mojo", [
         ('if s == "t" or s == "true":', 'if s == "T" or s == "true":',
@@ -176,9 +189,14 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
     b = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=600)
     if b.returncode != 0:
         return "INVALID-COMPILE", (b.stderr or b.stdout).decode(errors="replace")[-800:]
+    run_env = dict(os.environ)
+    run_env["LD_LIBRARY_PATH"] = str(ROOT / ".pixi/envs/default/lib")
+    # A bare env (only LD_LIBRARY_PATH) makes some tests die earlier than
+    # any assertion — the mutant then looks like a segfault instead of a
+    # caught regression.  Inherit the caller's environment.
     r = subprocess.run(
         [str(exe)], cwd=ROOT, capture_output=True, timeout=timeout,
-        env={"LD_LIBRARY_PATH": str(ROOT / ".pixi/envs/default/lib")},
+        env=run_env,
     )
     out = (r.stdout + r.stderr).decode(errors="replace")
     if "FAIL" in out:
@@ -222,6 +240,9 @@ def main():
                 break
         else:
             sys.exit(f"unknown module {args.module}; use --list")
+    # A key may carry a "#tag" to bind one source file to several test
+    # files; the tag is not part of the path.
+    src_path = mod.split("#")[0]
     if args.auto:
         test_rel = args.test or MUTANTS.get(mod, (None, []))[0]
         if not test_rel:
@@ -233,7 +254,7 @@ def main():
         if args.test:
             test_rel = args.test
 
-    src = ROOT / mod
+    src = ROOT / src_path
     backup = Path("/tmp/nova_mutate_backup")
     shutil.copy2(src, backup)
 
