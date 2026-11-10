@@ -142,7 +142,7 @@ def case_slow_consumer_retired() raises:
     # Fill the slow consumer to the cap: the writer must retire it
     # instead of feeding it silent gaps.
     var q = slow.get(PythonObject("queue"))
-    for i in range(SSE_SUBSCRIBER_QUEUE_MAX):
+    for _ in range(SSE_SUBSCRIBER_QUEUE_MAX):
         _ = q.append(PythonObject("x"))
     _emit_approval_event("approval.paused", "appr-slow")
 
