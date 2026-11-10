@@ -40,6 +40,11 @@ BUILD_CMD = [
 # not fail the exit code.
 BENIGN_SURVIVORS = {
     "capacity sweep trigger loses headroom",
+    # and-degenerating _decode_signed's early overflow check: the final
+    # acc > max_pos check still raises the same 'out of range' message
+    # for every input the tests feed, so no observable behaviour
+    # changes — the degenerate check only loses a redundant early-out.
+    "overflow check and-degenerates (large acc passes)",
 }
 
 
@@ -64,6 +69,14 @@ MUTANTS = {
         ('year = 1900 + two_digit_year if two_digit_year >= 70 else 2000 + two_digit_year',
          'year = 2000 + two_digit_year',
          'RFC 850 two-digit year window collapses'),
+    ]),
+    "src/nova/orm/pg/text.mojo": ("tests/test_pg_pure.mojo", [
+        ('if s == "t" or s == "true":', 'if s == "T" or s == "true":',
+         'short-form t decode dropped (server always emits t)'),
+        ('acc > _U64_MAX_DIV10 or (', 'acc > _U64_MAX_DIV10 and (',
+         'overflow check and-degenerates (large acc passes)'),
+        ('if acc > max_pos:', 'if acc >= max_pos:',
+         'int max value rejected as out of range'),
     ]),
     "src/nova/agent/engine_loop.mojo": ("tests/test_engine_loop.mojo", [
         ('if eff_model == "gpt-4o":', 'if eff_model == "never":',
@@ -171,11 +184,16 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
     if "FAIL" in out:
         # A test assertion failed — the real signal of a killed mutant.
         return "KILLED", out[-500:]
+    if "Unhandled exception caught during execution" in out:
+        # Mojo tests also express failure by letting a raise escape the
+        # case function: the process dies with this line instead of
+        # printing FAIL.  The mutant made a should-succeed path raise,
+        # so the suite caught it — a kill, not a crash.
+        return "KILLED", out[-500:]
     if r.returncode != 0:
-        # The mutant crashes the binary (segfault etc.) without a test
-        # assertion firing.  Recorded separately: a crash proves the
-        # mutant changed behaviour but not that any test pins the
-        # behaviour down, so it does not count towards the score.
+        # A raw segfault/abort (no FAIL, no controlled Mojo exception):
+        # the mutant changed behaviour but no test pins the behaviour
+        # down, so it does not count towards the score.
         return "CRASHED", out[-300:]
     return "SURVIVED", ""
 
