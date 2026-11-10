@@ -46,11 +46,11 @@ from nova.testing.check import check
 
 def case_encode_decode_roundtrip() raises:
     var empty = Dict[String, String]()
-    check(_decode_data(_encode_data(empty^)).__len__() == 0, "empty dict round trips")
+    check(_decode_data(_encode_data(empty)).__len__() == 0, "empty dict round trips")
 
     var one = Dict[String, String]()
     one["user"] = "alice"
-    var back = _decode_data(_encode_data(one^))
+    var back = _decode_data(_encode_data(one))
     check(back.__len__() == 1, "one key round trips")
     check(back["user"] == "alice", "value survives verbatim")
 
@@ -59,7 +59,7 @@ def case_encode_decode_roundtrip() raises:
     tricky["backslash"] = "C:\\path\\to"
     tricky["newline"] = "line1\nline2"
     tricky["unicode"] = "你好 🌏"
-    var tback = _decode_data(_encode_data(tricky^))
+    var tback = _decode_data(_encode_data(tricky))
     check(tback.__len__() == 4, "all four tricky keys round trip")
     check(tback["quote"] == "say \"hi\"", "quotes survive the JSON escape")
     check(tback["backslash"] == "C:\\path\\to", "backslashes survive")
