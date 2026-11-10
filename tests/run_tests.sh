@@ -1131,6 +1131,14 @@ else
 fi
 rm -f /tmp/nova_session_store_test.log
 
+if nova_run "$SCRIPT_DIR/test_http_auth.mojo" 2>&1 | tee /tmp/nova_http_auth_test.log; then
+    log_pass "http-auth (ApiKeyAuth no-op semantics / apply replaces / Bearer+Basic)"
+else
+    log_fail "http-auth (ApiKeyAuth no-op semantics / apply replaces / Bearer+Basic)"
+    cat /tmp/nova_http_auth_test.log
+fi
+rm -f /tmp/nova_http_auth_test.log
+
 if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
