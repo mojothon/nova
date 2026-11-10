@@ -131,6 +131,7 @@ def auto_mutants(src_rel: str, test_rel: str):
     auto template pays off on business-logic modules rich in guard
     conditions; for algorithmic cores prefer curated MUTANTS entries.
     Crashes are reported separately and never count as kills.
+    """
     text = (ROOT / src_rel).read_text()
     lines = text.split("\n")
     out = []
@@ -196,7 +197,7 @@ def main():
         return
 
     mod = args.module
-    if mod not in MUTANTS:
+    if not (ROOT / mod).exists():
         for k in MUTANTS:
             if k.endswith(mod):
                 mod = k
