@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(35 模块 168 发 = 163 杀灭 + 5 良性存活)
+## 基线(36 模块 172 发 = 167 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -48,6 +48,7 @@
 | `http/responses` | 4 | 4 | — | test_responses |
 | `middlewares/compression` | 4 | 4 | — | test_compression |
 | `i18n/middleware` | 4 | 4 | — | test_i18n |
+| `observability/health` | 4 | 4 | — | test_observability |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |
 | `core/json_escape` | 4 | 4 | — | test_json_escape |
