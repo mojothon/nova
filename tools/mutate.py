@@ -81,6 +81,17 @@ MUTANTS = {
          'return file_size(path) > 0',
          'an existing empty file reports as missing'),
     ]),
+    "src/nova/core/mmap.mojo": ("tests/test_mmap.mojo", [
+        ('return Int(mapping) == -1',
+         'return Int(mapping) == 0',
+         'map_failed tests for null instead of MAP_FAILED'),
+        ('return external_call["munmap", c_int](addr, length)',
+         'return c_int(0)',
+         'munmap always reports success'),
+        ('return external_call["msync", c_int](addr, length, flags)',
+         'return c_int(0)',
+         'msync always reports success'),
+    ]),
     "src/nova/core/rand.mojo": ("tests/test_rand_uuid.mojo", [
         ('_HEX[byte=Int(raw[i]) & 0xF]',
          '_HEX[byte=Int(raw[i]) & 0x7]',
