@@ -23,7 +23,7 @@ from nova.http import HeaderMap, Response
 from nova.app import Nova, NovaAppHandler, StaticMount
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
-from nova.http.static import StaticFiles
+from nova.http.static import StaticFiles, _mime_type, _path_ext
 from nova.http.responses import text
 from nova.middlewares import CompressionMiddleware
 from nova.testing.client import TestClient, body_text
@@ -141,6 +141,37 @@ def _h2(
 def _assert_eq(desc: String, status: Int, expected: Int) raises:
     check(status == expected, desc + " expected " + String(expected) + " got " + String(status))
     print("PASS: " + desc)
+
+
+def _test_mime_table_and_path_ext() raises:
+    """The 28-entry type table and the extension extractor are pure
+    value functions — pin the branches a wrong Content-Type would
+    travel: charset-bearing text, charset-less binaries, fonts, and
+    the fallback; plus lowercase folding and the no-dot / trailing-
+    dot edge shapes of the extractor."""
+    _assert_str_eq(
+        "html keeps charset", _mime_type("html"), "text/html; charset=utf-8",
+    )
+    _assert_str_eq(
+        "mjs shares js", _mime_type("mjs"), "application/javascript; charset=utf-8",
+    )
+    _assert_str_eq(
+        "svg is xml-family", _mime_type("svg"), "image/svg+xml",
+    )
+    _assert_str_eq(
+        "woff2 without charset", _mime_type("woff2"), "font/woff2",
+    )
+    _assert_str_eq(
+        "wasm has its own type", _mime_type("wasm"), "application/wasm",
+    )
+    _assert_str_eq(
+        "unknown ext falls back", _mime_type("xyz"), "application/octet-stream",
+    )
+    _assert_str_eq("empty ext falls back", _mime_type(""), "application/octet-stream")
+    _assert_str_eq("ext folds to lowercase", _path_ext("README.TXT"), "txt")
+    _assert_str_eq("multi-dot uses the last", _path_ext("a.b.c/json.JSON"), "json")
+    _assert_str_eq("no dot is empty", _path_ext("noext"), "")
+    _assert_str_eq("trailing dot is empty", _path_ext("file."), "")
 
 
 def _assert_str_eq(desc: String, s: String, expected: String) raises:
@@ -750,6 +781,7 @@ def _test_size_mtime_validator_sees_a_same_length_rewrite() raises:
 
 def main() raises:
     print("=== StaticFiles Tests ===")
+    _test_mime_table_and_path_ext()
     _test_serve_html()
     _test_serve_css()
     _test_serve_js()

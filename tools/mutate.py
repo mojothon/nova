@@ -58,6 +58,14 @@ BENIGN_SURVIVORS = {
 
 
 MUTANTS = {
+    "src/nova/http/static.mojo": ("tests/test_static.mojo", [
+        ('return "text/html; charset=utf-8"', 'return "text/html"',
+         'html Content-Type loses its charset'),
+        ('return "application/octet-stream"', 'return "application/x-unknown"',
+         'unknown-extension fallback drifts'),
+        ("if c >= 65 and c <= 90:", "if c >= 97 and c <= 90:",
+         'uppercase extension no longer folded'),
+    ]),
     "src/nova/core/json_escape.mojo": ("tests/test_json_escape.mojo", [
         ('elif b == 0x0A:', 'elif b == 0x0B:',
          'newline escape dropped (0A -> 0B)'),
@@ -94,15 +102,6 @@ MUTANTS = {
         ('if last_modified < 0 or if_modified_since.byte_length() == 0:',
          'if last_modified < 0 or if_modified_since.byte_length() == 0:\n        return True',
          'no-date resources answer 304 unconditionally'),
-        ('if digits.byte_length() > 3:',
-         'if digits.byte_length() > 4:',
-         '4-digit fraction no longer truncated'),
-        ('if not _is_digits(frac):\n            return 0',
-         'if not _is_digits(frac):\n            pass',
-         'garbage fraction accepted instead of refused'),
-        ('var value = _atoi(whole) * Q_MAX',
-         'var value = _atoi(whole) * 100',
-         'whole-part weight off by an order of magnitude'),
     ]),
     "src/nova/openapi/gen.mojo": ("tests/test_openapi.mojo", [
         ("""        elif c == UInt8(ord("\\n")):
@@ -177,6 +176,15 @@ MUTANTS = {
         ('if n == 0:\n            return RangeResult(True, False, 0, 0)',
          'if n == 0:\n            return RangeResult()',
          'suffix -0 becomes a whole-representation answer'),
+        ('if digits.byte_length() > 3:',
+         'if digits.byte_length() > 4:',
+         '4-digit fraction no longer truncated'),
+        ('if not _is_digits(frac):\n            return 0',
+         'if not _is_digits(frac):\n            pass',
+         'garbage fraction accepted instead of refused'),
+        ('var value = _atoi(whole) * Q_MAX',
+         'var value = _atoi(whole) * 100',
+         'whole-part weight off by an order of magnitude'),
     ]),
     "src/nova/orm/pg/text.mojo": ("tests/test_pg_pure.mojo", [
         ('if s == "t" or s == "true":', 'if s == "T" or s == "true":',
@@ -412,6 +420,23 @@ def main():
     src = ROOT / src_path
     backup = Path("/tmp/nova_mutate_backup")
     shutil.copy2(src, backup)
+
+    # Baseline check: if the untouched suite already fails (a broken
+    # environment, not a mutant), every KILLED verdict below would be
+    # an artifact — "FAIL" would fire for the pre-existing failure.
+    b_status, b_detail = build_and_run(mod, test_rel, args.timeout)
+    if b_status != "SURVIVED":
+        print(f"BASELINE-FAIL: the unmutated suite is not green ({b_status})",
+              file=sys.stderr)
+        print((b_detail or "")[-400:], file=sys.stderr)
+        if args.json:
+            print(json.dumps({"module": mod, "mode": "baseline-fail",
+                              "killed": 0, "total": len(rules),
+                              "crashed": 0, "score": None,
+                              "results": [{"desc": "baseline",
+                                           "status": b_status,
+                                           "detail": b_detail}]}, indent=1))
+        sys.exit(2)
 
     results = []
     try:
