@@ -152,6 +152,42 @@ def _test_parse_accept_language() raises:
     print("[PASS] 1. parse_accept_language")
 
 
+def _test_parse_language_edge_weights() raises:
+    """Weights beyond three decimals are truncated, not rounded, and a
+    junk ``q=`` still occupies the q=1.0 slot rather than sinking to
+    last place."""
+    # 0.9999 keeps 999 (truncation). If it rounded to 1000 it would tie
+    # with q=1 and the stable sort would leave en first.
+    var truncated = parse_accept_language("en;q=0.9999,de;q=1")
+    _assert(
+        len(truncated) == 2 and truncated[0] == "de" and truncated[1] == "en",
+        "edge: a fourth decimal is dropped, so 0.9999 loses to 1.0",
+    )
+
+    # Junk weight = 1.0, so it beats a real 0.5 and ties with a bare tag.
+    var junk = parse_accept_language("en;q=abc,de;q=0.5,fr")
+    _assert(
+        len(junk) == 3 and junk[0] == "en" and junk[1] == "fr"
+        and junk[2] == "de",
+        "edge: junk q sits in the q=1.0 tier (ahead of the bare tag by stability), above a real 0.5",
+    )
+
+    # A dot with no digits is likewise unparsable → 1.0.
+    var no_digits = parse_accept_language("en;q=.,fr;q=0.5")
+    _assert(
+        len(no_digits) == 2 and no_digits[0] == "en",
+        "edge: q=. with no digits degrades to 1.0",
+    )
+
+    # Parameters after the weight are not part of the tag.
+    var params = parse_accept_language("zh-CN;q=0.9;extra=1,en")
+    _assert(
+        len(params) == 2 and params[0] == "en" and params[1] == "zh-CN",
+        "edge: only the first ; separates the tag",
+    )
+    print("[PASS] 1b. parse_accept_language edge weights")
+
+
 def _test_resolve_locale() raises:
     var locales = _locales()
 
@@ -314,6 +350,7 @@ def main() raises:
     print()
 
     _test_parse_accept_language()
+    _test_parse_language_edge_weights()
     _test_resolve_locale()
     _test_format_message()
     _test_translate()
