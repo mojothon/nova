@@ -228,6 +228,67 @@ def test_pipeline_run_cap_is_enforced() raises:
     )
 
 
+def test_to_python_shape_and_roundtrip() raises:
+    """`to_python()` exposes the exact list[dict] backing `run` — the
+    hand-off to `register_pipeline` must carry mode, description, and
+    the right callable key per step."""
+    var pipe = AgentPipeline()
+    pipe.add_step("clean", _py_strip(), "strip whitespace")
+    pipe.add_parallel("fan", _make_fan(), "fan out")
+
+    var steps = pipe.to_python()
+    var b = Python.evaluate(
+        "lambda steps: (len(steps),"
+        " steps[0]['name'], steps[0]['mode'], steps[0]['description'],"
+        " 'handler' in steps[0], 'handlers' in steps[0],"
+        " steps[1]['name'], steps[1]['mode'], steps[1]['description'],"
+        " 'handler' in steps[1], 'handlers' in steps[1])"
+    )(steps)
+    assert_true(
+        Int(py=Python.int(b.__getitem__(Python.int(0)))) == 2,
+        "two step dicts",
+    )
+    assert_true(
+        String(b.__getitem__(Python.int(1))) == "clean",
+        "first step name survives",
+    )
+    assert_true(
+        String(b.__getitem__(Python.int(2))) == "seq",
+        "a sequential step is mode seq",
+    )
+    assert_true(
+        String(b.__getitem__(Python.int(3))) == "strip whitespace",
+        "the description round-trips",
+    )
+    assert_true(Int(py=Python.int(b.__getitem__(Python.int(4)))) == 1, "seq step carries handler")
+    assert_true(Int(py=Python.int(b.__getitem__(Python.int(5)))) == 0, "seq step has no handlers key")
+    assert_true(
+        String(b.__getitem__(Python.int(6))) == "fan",
+        "second step name survives",
+    )
+    assert_true(
+        String(b.__getitem__(Python.int(7))) == "parallel",
+        "a group is mode parallel",
+    )
+    assert_true(
+        String(b.__getitem__(Python.int(8))) == "fan out",
+        "the group description round-trips",
+    )
+    assert_true(Int(py=Python.int(b.__getitem__(Python.int(9)))) == 0, "parallel step has no handler key")
+    assert_true(Int(py=Python.int(b.__getitem__(Python.int(10)))) == 1, "parallel step carries handlers")
+
+    # The exposed callables are live: a rebuilt pipeline over the same
+    # handler objects computes the same answer.
+    var pipe2 = AgentPipeline()
+    var steps2 = pipe.to_python()
+    var clean_handler = Python.evaluate("lambda steps: steps[0]['handler']")(steps2)
+    pipe2.add_step("clean", clean_handler)
+    assert_true(
+        pipe2.run("  X  ") == "X",
+        "the exposed handler still computes",
+    )
+
+
 def main() raises:
     test_empty_pipeline()
     print("  PASS test_empty_pipeline")
@@ -246,5 +307,6 @@ def main() raises:
     test_run_twice_recomputes()
     print("  PASS test_run_twice_recomputes")
     test_pipeline_run_cap_is_enforced()
+    test_to_python_shape_and_roundtrip()
     print("  PASS test_pipeline_run_cap_is_enforced")
     print("test_agent_pipeline: PASS (9 tests)")
