@@ -196,6 +196,32 @@ def case_wire_response_credentials_are_masked() raises:
     check(printed.find("{\"ok\":true}") >= 0, "the body is preserved verbatim")
 
 
+def case_wire_lf_only_transcript_is_still_redacted() raises:
+    """A transcript captured with bare LF must be redacted too.
+
+    ``_redact_text`` first splits on CRLF; a text with no CRLF at all
+    yields one element and the LF split takes over.  Without that
+    fallback the whole transcript is a single "line", its first colon
+    belongs to the request line, and nothing is masked.
+    """
+    var raw = _bytes_of(
+        "GET /v1/me HTTP/1.1\nHost: api.example.com\nAuthorization: "
+        + TOKEN
+        + "\nCookie: sid=session-abc\n"
+    )
+    var printed = redact_wire(raw^)
+    check(printed.find("SUPER-SECRET") < 0, "LF-only lines lose the token")
+    check(printed.find("session-abc") < 0, "LF-only lines lose the cookie")
+    check(
+        printed.find("Authorization: [secret, 30 bytes]") >= 0,
+        "the masked header is still named",
+    )
+    check(
+        printed.find("Host: api.example.com") >= 0,
+        "ordinary LF lines survive verbatim",
+    )
+
+
 def case_wire_keeps_the_line_terminators() raises:
     """A transcript still looks like the bytes that went out."""
     var raw = _bytes_of(REQUEST_WIRE)
@@ -247,6 +273,7 @@ def main() raises:
     case_summary_honours_a_limit()
     case_wire_request_credentials_are_masked()
     case_wire_response_credentials_are_masked()
+    case_wire_lf_only_transcript_is_still_redacted()
     case_wire_keeps_the_line_terminators()
     case_wire_over_redacts_rather_than_under()
     print("PASS: credential redaction")
