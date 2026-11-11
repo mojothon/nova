@@ -165,6 +165,15 @@ MUTANTS = {
          """        var t = Template.compile(src)
         pass""",
          "registry add is a no-op (every render raises not-found)"),
+        ('os_path.dirname(PythonObject(template_path))',
+         'os_path.basename(PythonObject(template_path))',
+         'FileSystemLoader gets the file name instead of the directory'),
+        ('env.get_template(\n            os_path.basename(PythonObject(template_path))\n        )',
+         'env.get_template(\n            os_path.dirname(PythonObject(template_path))\n        )',
+         'template name and directory swapped in get_template'),
+        ('var html = String(tmpl.render(context))\n        var body = _string_to_bytes(html)\n        var resp = Response(status=status, reason="OK")\n        resp.headers.set("Content-Type", "text/html; charset=utf-8")\n        resp.headers.set("Content-Length", String(len(body)))\n        resp.body = body^\n        return resp^\n\n    @staticmethod\n    def jinja2_string(',
+         'var html = String(tmpl.render(context))\n        var body = _string_to_bytes(html)\n        var resp = Response(status=status, reason="OK")\n        resp.headers.set("Content-Type", "text/html; charset=utf-8")\n        resp.headers.set("Content-Length", String(len(body) + 1))\n        resp.body = body^\n        return resp^\n\n    @staticmethod\n    def jinja2_string(',
+         'jinja2 file Content-Length off by one'),
     ]),
     "src/nova/http/negotiation.mojo#etag": ("tests/test_content_negotiation.mojo", [
         ('if header == "*":\n        return True',

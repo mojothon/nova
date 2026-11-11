@@ -97,6 +97,46 @@ def _test_for_loop() raises:
     _assert_status("for:status", resp.status, 200)
 
 
+def _test_jinja2_file_render() raises:
+    """The file-path Jinja2 path: FileSystemLoader gets the directory
+    via ``dirname``, the template name via ``basename`` — swap either
+    and the loader cannot find the file.  The Content-Length header is
+    also pinned byte-exact against the rendered body."""
+    var has_j2 = Python.evaluate(
+        "lambda: __import__('importlib.util').util.find_spec('jinja2') is not None"
+    )
+    if Int(py=Python.int(has_j2())) == 0:
+        print("SKIP: jinja2_file — jinja2 not installed")
+        return
+    var os_path = Python.import_module("os").path
+    var tmp = Python.import_module("tempfile").mkdtemp()
+    var full = String(py=os_path.join(tmp, "page.html"))
+    _ = Python.evaluate(
+        "lambda f, c: open(f, 'w').write(c)"
+    )(full, "Hi {{ who }}{% if ok %}!{% endif %}")
+
+    var ctx = Python.evaluate("lambda: {'who': 'file', 'ok': True}")()
+    var resp = TemplateResponse.jinja2(full, ctx)
+    _assert_status("jinja2_file:status", resp.status, 200)
+    var raw = resp.body.copy()
+    var body = String(
+        unsafe_from_utf8=Span[UInt8](
+            unsafe_ptr=raw.unsafe_ptr(), length=len(raw)
+        )
+    )
+    _assert_eq("jinja2_file:body", body, "Hi file!")
+    _assert_eq(
+        "jinja2_file:content-length byte-exact",
+        String(resp.headers.get("Content-Length")),
+        String(len(raw)),
+    )
+    _assert_eq(
+        "jinja2_file:status is overridable",
+        String(TemplateResponse.jinja2(full, ctx, 201).status),
+        "201",
+    )
+
+
 def _test_block_extends() raises:
     """{% extends %} + {% block %} inheritance."""
     var reg = TemplateRegistry()
@@ -268,5 +308,6 @@ def main() raises:
     _test_get_unknown_raises()
     _test_flare_inline()
     _test_jinja2_string()
+    _test_jinja2_file_render()
     _test_add_file_get_load_dir()
     print("=== All Template Tests PASSED ===")
