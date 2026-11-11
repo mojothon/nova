@@ -66,6 +66,14 @@ def case_q_parsing_is_thousandths_and_never_imaginative() raises:
     check(parse_accept_list("a/b;Q=0.25")[0].q == 250, "capital Q works")
     check(parse_accept_list("a/b;q=2")[0].q == 1000, "q above 1 clamps to 1")
     check(parse_accept_list("a/b;q=nope")[0].q == 0, "garbage q means refused")
+    check(
+        parse_accept_list("a/b;q=1.2x")[0].q == 0,
+        "garbage in the fraction also means refused",
+    )
+    check(
+        parse_accept_list("a/b;q=.5")[0].q == 500,
+        "a missing whole part still parses the fraction",
+    )
 
 
 # ── Accept (media types) ─────────────────────────────────────────

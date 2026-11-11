@@ -94,6 +94,15 @@ MUTANTS = {
         ('if last_modified < 0 or if_modified_since.byte_length() == 0:',
          'if last_modified < 0 or if_modified_since.byte_length() == 0:\n        return True',
          'no-date resources answer 304 unconditionally'),
+        ('if digits.byte_length() > 3:',
+         'if digits.byte_length() > 4:',
+         '4-digit fraction no longer truncated'),
+        ('if not _is_digits(frac):\n            return 0',
+         'if not _is_digits(frac):\n            pass',
+         'garbage fraction accepted instead of refused'),
+        ('var value = _atoi(whole) * Q_MAX',
+         'var value = _atoi(whole) * 100',
+         'whole-part weight off by an order of magnitude'),
     ]),
     "src/nova/openapi/gen.mojo": ("tests/test_openapi.mojo", [
         ("""        elif c == UInt8(ord("\\n")):
