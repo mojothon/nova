@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(12 模块 72 发 = 68 杀灭 + 4 良性存活)
+## 基线(12 模块 75 发 = 71 杀灭 + 4 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -31,7 +31,7 @@
 | `http/httpdate` | 6 | 6 | — | test_httpdate |
 | `http/negotiation` | 4 | 4 | — | test_content_negotiation |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
-| `http/negotiation` (etag) | 6 | 6 | — | test_content_negotiation |
+| `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 14 | 12 | 2 | test_pg_pure |

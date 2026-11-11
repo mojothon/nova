@@ -216,6 +216,24 @@ def case_range_forms() raises:
     check(over.start == 0 and over.end == 199, "a suffix longer than the file is the file")
 
 
+def case_range_shape_tolerances() raises:
+    """Shapes the parser must still accept: uppercase unit, whitespace
+    around the spec, and stray characters it must not half-parse."""
+    var upper = parse_range("BYTES=0-9", 200)
+    check(upper.present and upper.satisfiable, "unit name is case-insensitive")
+    check(upper.start == 0 and upper.end == 9, "uppercase unit parses the spec")
+
+    var spaced = parse_range("bytes= 10-19", 200)
+    check(spaced.present and spaced.satisfiable, "whitespace around the spec is trimmed")
+    check(spaced.start == 10, "the trimmed spec still parses")
+
+    var dashed = parse_range("bytes=1-2-3", 200)
+    check(not dashed.present, "a second dash makes the spec garbage, not a prefix slice")
+
+    var tabbed = parse_range("\tbytes=-5", 200)
+    check(tabbed.present and tabbed.start == 195, "leading tab is trimmed too")
+
+
 def case_unsatisfiable_ranges_are_a_416_not_a_short_200() raises:
     """The client asked for bytes that do not exist; say so."""
     var past = parse_range("bytes=250-", 200)
@@ -449,6 +467,7 @@ def main() raises:
     case_size_etag_stays_available_for_stat_having_callers()
     case_etag_comparison_is_weak_and_quotes_are_stripped()
     case_range_forms()
+    case_range_shape_tolerances()
     case_range_edge_clamps()
     case_unsatisfiable_ranges_are_a_416_not_a_short_200()
     case_unsupported_range_shapes_mean_the_whole_thing()
