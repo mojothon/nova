@@ -178,6 +178,39 @@ def case_iso_diff_known_deltas() raises:
 # ── now_utc_isoformat ─────────────────────────────────────────────
 
 
+def case_iso_diff_long_spans() raises:
+    """Deltas Python's datetime computed first — leap-year year lengths
+    and the century span are exactly where month and day weights
+    compound.  2020 (leap) is a day longer than 2019; Feb in a leap
+    year is 29 days, in a common one 28; the 2000-2100 span carries
+    25 leap years, 75 common ones."""
+    check(
+        iso_diff_ms("2020-01-01T00:00:00Z", "2021-01-01T00:00:00Z")
+        == 31_622_400_000,
+        "a leap year is 366 days",
+    )
+    check(
+        iso_diff_ms("2019-01-01T00:00:00Z", "2020-01-01T00:00:00Z")
+        == 31_536_000_000,
+        "a common year is 365 days",
+    )
+    check(
+        iso_diff_ms("2020-02-01T00:00:00Z", "2020-03-01T00:00:00Z")
+        == 2_505_600_000,
+        "leap February is 29 days",
+    )
+    check(
+        iso_diff_ms("2021-02-01T00:00:00Z", "2021-03-01T00:00:00Z")
+        == 2_419_200_000,
+        "common February is 28 days",
+    )
+    check(
+        iso_diff_ms("2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z")
+        == 3_155_760_000_000,
+        "a century is 36525 days (25 leaps)",
+    )
+
+
 def case_now_shape_and_roundtrip() raises:
     var t = now_utc_isoformat()
     check(t.find("T") == 10, "T separates date and time")
@@ -213,6 +246,7 @@ def main() raises:
     case_calendar_validation()
     case_bad_shapes_rejected()
     case_iso_diff_known_deltas()
+    case_iso_diff_long_spans()
     case_now_shape_and_roundtrip()
 
     print()
