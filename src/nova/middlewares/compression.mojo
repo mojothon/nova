@@ -118,10 +118,18 @@ def negotiate_encoding(accept: String, brotli_ok: Bool, gzip_ok: Bool) -> String
                 semi = i
                 break
 
-        # Read name (pos .. semi)
-        var name_len = semi - pos
+        # Read name (pos .. semi), trimmed: entries come as
+        # "gzip, deflate, br" — the space after a comma is part of the
+        # next entry, and a name that keeps it (" br") matches nothing.
+        var name_start = pos
+        while name_start < semi and src.unsafe_offset(name_start)[] == 32:
+            name_start += 1
+        var name_end = semi
+        while name_end > name_start and src.unsafe_offset(name_end - 1)[] == 32:
+            name_end -= 1
+        var name_len = name_end - name_start
         var lower = String(capacity_bytes=name_len + 1)
-        for i in range(pos, semi):
+        for i in range(name_start, name_end):
             var c = src.unsafe_offset(i)[]
             if c >= 65 and c <= 90:  # A-Z → a-z
                 lower += chr(Int(c) + 32)

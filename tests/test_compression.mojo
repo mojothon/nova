@@ -30,6 +30,7 @@ from nova.core.middleware import MiddlewareHandler
 from nova.core.request import NovaRequest
 from nova.http import HeaderMap, Response
 from nova.middlewares import CompressionMiddleware
+from nova.middlewares.compression import negotiate_encoding
 from nova.testing.check import check
 from nova.testing.client import TestClient
 
@@ -268,6 +269,77 @@ def _h(name: String, value: String) raises -> HeaderMap:
 # ── Runner ───────────────────────────────────────────────────────
 
 
+def case_negotiate_defaults() raises:
+    """An absent header, a bare identity, and a bare wildcard all mean
+    "send whatever" — identity is the honest name for that."""
+    check(negotiate_encoding("", False, False) == "identity", "no header means identity")
+    check(negotiate_encoding("*", False, False) == "identity", "the wildcard alone is identity")
+    check(
+        negotiate_encoding("identity", False, False) == "identity",
+        "an explicit identity stays identity",
+    )
+    check(
+        negotiate_encoding("compress, deflate", False, False) == "identity",
+        "encodings the server cannot speak are skipped",
+    )
+
+
+def case_negotiate_capability_and_preference() raises:
+    """br beats gzip on a tie; a server that cannot speak br falls to
+    gzip; a server that speaks neither stays at identity."""
+    check(
+        negotiate_encoding("gzip, br", True, True) == "br",
+        "br wins the tie against gzip",
+    )
+    check(
+        negotiate_encoding("br, gzip", True, True) == "br",
+        "the tie is not order-dependent",
+    )
+    check(
+        negotiate_encoding("br, gzip", False, True) == "gzip",
+        "without brotli support gzip is the best on offer",
+    )
+    check(
+        negotiate_encoding("gzip", True, True) == "gzip",
+        "gzip alone is gzip",
+    )
+    check(
+        negotiate_encoding("br", False, True) == "identity",
+        "an unsupported br alone leaves identity",
+    )
+
+
+def case_negotiate_q_values() raises:
+    check(
+        negotiate_encoding("gzip;q=1.0, br;q=0.9", True, True) == "gzip",
+        "gzip at 1.0 beats br at 0.9",
+    )
+    check(
+        negotiate_encoding("br;q=0.5, gzip", True, True) == "gzip",
+        "an unprefenced gzip beats a half-priced br",
+    )
+    check(
+        negotiate_encoding("gzip;q=0", True, True) == "identity",
+        "gzip refused means identity",
+    )
+    check(
+        negotiate_encoding("br;q=0", True, True) == "identity",
+        "a refused br never lingers as the best",
+    )
+    check(
+        negotiate_encoding("GZIP", False, True) == "gzip",
+        "names are matched case-insensitively",
+    )
+    check(
+        negotiate_encoding("*;q=0.5, gzip;q=0.4", False, True) == "identity",
+        "a wildcard at 0.5 outranks gzip at 0.4",
+    )
+    check(
+        negotiate_encoding("*;q=0.1, gzip", False, True) == "gzip",
+        "a real offer outranks a cheap wildcard",
+    )
+
+
 def main() raises:
     case_compresses_a_plain_body()
     case_leaves_small_bodies_alone()
@@ -276,4 +348,7 @@ def main() raises:
     case_leaves_a_206_without_its_header_alone()
     case_leaves_bodyless_statuses_alone_at_zero_threshold()
     case_two_apps_keep_their_own_config()
-    print("=== compression middleware: 7 cases passed ===")
+    case_negotiate_defaults()
+    case_negotiate_capability_and_preference()
+    case_negotiate_q_values()
+    print("=== compression middleware: 10 cases passed ===")
