@@ -20,7 +20,7 @@ from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text, body_json, body_lines
 from nova.core.exception import (
     http_exception, ExceptionHandler, HTTPErrorInfo,
-    _parse_http_error, _default_error_response,
+    _parse_http_error, _default_error_response, _parse_int, _status_label,
 )
 from nova.http import HeaderMap
 from nova.http.responses import text, json
@@ -379,6 +379,54 @@ def assert_true(cond: Bool, msg: String = "") raises:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def test_parse_int_edges() raises:
+    """The status parser accepts digit strings only: empty and
+    non-digit input raise so the caller can fall back to 500."""
+    assert_eq(_parse_int("404"), 404, "plain digits")
+    assert_eq(_parse_int("007"), 7, "leading zeros still parse")
+    var caught_empty = False
+    try:
+        _ = _parse_int("")
+    except e:
+        caught_empty = True
+    if not caught_empty:
+        raise Error("FAIL: an empty digit string must raise")
+    var caught_junk = False
+    try:
+        _ = _parse_int("4a2")
+    except e:
+        caught_junk = True
+    if not caught_junk:
+        raise Error("FAIL: a non-digit character must raise")
+
+
+def test_status_labels_cover_the_table() raises:
+    """Every wired status has its human-readable label; unknown ones
+    get the empty string (the response carries the code itself)."""
+    assert_eq(_status_label(400), "Bad Request", "400")
+    assert_eq(_status_label(401), "Unauthorized", "401")
+    assert_eq(_status_label(403), "Forbidden", "403")
+    assert_eq(_status_label(404), "Not Found", "404")
+    assert_eq(_status_label(405), "Method Not Allowed", "405")
+    assert_eq(_status_label(409), "Conflict", "409")
+    assert_eq(_status_label(422), "Unprocessable Entity", "422")
+    assert_eq(_status_label(429), "Too Many Requests", "429")
+    assert_eq(_status_label(500), "Internal Server Error", "500")
+    assert_eq(_status_label(599), "Internal Server Error", "all 5xx share the label")
+    assert_eq(_status_label(418), "", "an unwired status has no label")
+
+
+def test_unknown_status_survives_the_round_trip() raises:
+    """A status outside the label table still reaches the client as
+    itself — the code is the contract, the label is decoration."""
+    try:
+        _ = http_exception(418, "short and stout")
+    except e:
+        var parsed = _parse_http_error(String(e))
+        assert_eq(parsed.status_code, 418, "status")
+        assert_eq(parsed.detail, "short and stout", "detail")
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -403,6 +451,9 @@ def main() raises:
     tests.append("test_handler_with_no_exception_unchanged")
     tests.append("test_middleware_error_caught")
     tests.append("test_middleware_error_custom_handler")
+    tests.append("test_parse_int_edges")
+    tests.append("test_status_labels_cover_the_table")
+    tests.append("test_unknown_status_survives_the_round_trip")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -444,6 +495,12 @@ def main() raises:
                 test_middleware_error_caught()
             elif name == "test_middleware_error_custom_handler":
                 test_middleware_error_custom_handler()
+            elif name == "test_parse_int_edges":
+                test_parse_int_edges()
+            elif name == "test_status_labels_cover_the_table":
+                test_status_labels_cover_the_table()
+            elif name == "test_unknown_status_survives_the_round_trip":
+                test_unknown_status_survives_the_round_trip()
             passed += 1
             print("  PASS " + name)
         except e:
