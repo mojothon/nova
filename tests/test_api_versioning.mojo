@@ -159,6 +159,18 @@ def test_parse_unrelated_header() raises:
 # ── Tests: extract_query_version ──────────────────────────────────────
 
 
+def test_parse_vnd_without_suffix() raises:
+    """A vendor MIME with no ``+json`` still yields the whole tag."""
+    var v = parse_version_header("application/vnd.nova.v2")
+    assert_equal_str(v, "v2")
+
+
+def test_parse_version_param_with_trailing_params() raises:
+    """A ``;`` after the version must not leak into the value."""
+    var v = parse_version_header("application/json; version=2; q=1")
+    assert_equal_str(v, "2")
+
+
 def test_extract_query_version_present() raises:
     var params = Dict[String, String]()
     params["api_version"] = "2"
@@ -280,6 +292,8 @@ def main() raises:
     tests.append("test_parse_version_param")
     tests.append("test_parse_empty_header")
     tests.append("test_parse_unrelated_header")
+    tests.append("test_parse_vnd_without_suffix")
+    tests.append("test_parse_version_param_with_trailing_params")
     tests.append("test_extract_query_version_present")
     tests.append("test_extract_query_version_missing")
     tests.append("test_extract_query_version_empty_dict")
@@ -327,6 +341,10 @@ def main() raises:
                 test_parse_empty_header()
             if name == "test_parse_unrelated_header":
                 test_parse_unrelated_header()
+            if name == "test_parse_vnd_without_suffix":
+                test_parse_vnd_without_suffix()
+            if name == "test_parse_version_param_with_trailing_params":
+                test_parse_version_param_with_trailing_params()
             if name == "test_extract_query_version_present":
                 test_extract_query_version_present()
             if name == "test_extract_query_version_missing":
