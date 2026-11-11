@@ -19,6 +19,7 @@ from nova.i18n import (
     translate,
     i18n_context,
 )
+from nova.i18n.middleware import _supported_locale
 from nova.i18n.core import (
     parse_accept_language,
     resolve_locale,
@@ -344,6 +345,47 @@ def _test_request_flow() raises:
     print("[PASS] 6. request flow (negotiation + translation + context)")
 
 
+def _test_negotiation_fallthrough_edges() raises:
+    """An unsupported value from one source must fall through to the
+    next — the chain is query > cookie > header > default, and every
+    hop can refuse."""
+    # Unsupported cookie + Accept-Language → the header decides.
+    var both = HeaderMap()
+    both.set("Cookie", "lang=xx")
+    both.set("Accept-Language", "zh")
+    var c1 = _i18n_app()
+    var r_ck_bad = c1.get("/loc", headers=both^)
+    _assert(
+        body_text(r_ck_bad) == "zh",
+        "fallthrough: an unsupported cookie leaves Accept-Language in charge",
+    )
+
+    var c2 = _i18n_app()
+    var r_ck_bad_only = c2.get("/loc", headers=_cookie("xx"))
+    _assert(
+        body_text(r_ck_bad_only) == "en",
+        "fallthrough: an unsupported cookie alone lands on the default",
+    )
+
+    # Unsupported query → the cookie decides, not the default.
+    var c3 = _i18n_app()
+    var r_q_bad = c3.get("/loc?lang=xx", headers=_cookie("zh"))
+    _assert(
+        body_text(r_q_bad) == "zh",
+        "fallthrough: an unsupported query leaves the cookie in charge",
+    )
+
+
+def _test_supported_locale_lookup() raises:
+    """``_supported_locale`` answers case-insensitively with the
+    registered spelling, and "" for anything unregistered."""
+    var zh = _supported_locale("zh")
+    _assert(zh == "zh", "lookup: a registered tag returns itself")
+    _assert(_supported_locale("ZH") == "zh", "lookup: case is folded")
+    _assert(_supported_locale("zh-CN") == "", "lookup: an unregistered tag is empty")
+    _assert(_supported_locale("") == "", "lookup: the empty tag is empty")
+
+
 def main() raises:
     print()
     print("=== Nova i18n Tests ===")
@@ -356,6 +398,8 @@ def main() raises:
     _test_translate()
     _test_mount_validation()
     _test_request_flow()
+    _test_negotiation_fallthrough_edges()
+    _test_supported_locale_lookup()
 
     print()
     print("ALL I18N TESTS PASSED")
