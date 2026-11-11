@@ -28,6 +28,7 @@ live server and is probed in ``test_session.mojo``):
 * ``delete`` — pops both tables, tolerates absent sids.
 """
 
+from std.python import Python
 from std.collections import Dict
 
 from nova.session.store import (
@@ -169,6 +170,28 @@ def case_long_ttl_stays_live() raises:
     check(s.get("sid-live")["user"] == "carol", "overwrite wins")
 
 
+def case_short_ttl_lapses_with_real_time() raises:
+    """A one-second TTL actually expires after one second.
+
+    Every other TTL case pins the zero-lapse boundary (ttl 0 is
+    already dead, ttl 3600 is alive).  This one lets the monotonic
+    clock actually move: a ttl-1 session must be live immediately
+    and dead after the second has passed — the multiplier that turns
+    ``ttl_sec`` into deadline milliseconds has a time dimension the
+    zero cases cannot see.
+    """
+    var s = SessionMemory()
+    var d = Dict[String, String]()
+    d["u"] = "v"
+    s.set("sid-1s", d, 1)
+    check(s.has("sid-1s"), "a one-second session is alive right away")
+
+    var py_sleep = Python.evaluate("lambda: __import__('time').sleep(1.1)")
+    _ = py_sleep()
+    check(not s.has("sid-1s"), "after the second it is gone")
+    check(s.count() == 0, "the lazy delete reclaimed it")
+
+
 def case_sweep_drops_exactly_expired() raises:
     var s = SessionMemory()
     var dead = Dict[String, String]()
@@ -211,6 +234,7 @@ def main() raises:
     case_to_int()
     case_parse_addr()
     case_ttl_zero_expires_immediately()
+    case_short_ttl_lapses_with_real_time()
     case_long_ttl_stays_live()
     case_sweep_drops_exactly_expired()
     case_delete_pops_both_tables()

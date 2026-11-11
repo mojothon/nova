@@ -41,6 +41,7 @@ BUILD_CMD = [
 # not fail the exit code.
 BENIGN_SURVIVORS = {
     "capacity sweep trigger loses headroom",
+    "write counter double-counts (sweep fires early)",  # writes only pace the idempotent sweep
     # and-degenerating _decode_signed's early overflow check: the final
     # acc > max_pos check still raises the same 'out of range' message
     # for every input the tests feed, so no observable behaviour
@@ -298,6 +299,12 @@ MUTANTS = {
         ('if now >= self._slots[].expiry[sid]:',
          'if now < self._slots[].expiry[sid]:',
          'sweep collects the live and spares the dead'),
+        ('self._now_ms() + Int64(ttl_sec) * 1000',
+         'self._now_ms() + Int64(ttl_sec) * 10000',
+         'deadline multiplier stretched tenfold (ten-second life)'),
+        ('self._slots[].writes += 1',
+         'self._slots[].writes += 2',
+         'write counter double-counts (sweep fires early)'),
     ]),
     "src/nova/http/negotiation.mojo": ("tests/test_content_negotiation.mojo", [
         ('if pattern == "*/*" or pattern == "*":\n        return 1',

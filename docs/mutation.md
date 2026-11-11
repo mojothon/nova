@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(12 模块 75 发 = 71 杀灭 + 4 良性存活)
+## 基线(12 模块 77 发 = 72 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -38,7 +38,7 @@
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
 | `core/datetime` | 6 | 6 | — | test_core_datetime |
 | `core/backpressure` | 2 | 2 | — | test_routing_raw |
-| `session/store` | 5 | 4 | 1 | test_session_store |
+| `session/store` | 7 | 5 | 2 | test_session_store |
 
 ## 良性存活白名单(4 条,各有结构理由)
 
@@ -48,6 +48,7 @@
 | `pg/text`: overflow check and-degenerates | 终检 `acc > max_pos` 仍 raise 相同消息,只丢冗余提前退出 |
 | `pg/text`: era divisor off by one | era 商不变,`doe` 行仍用原常数补偿;只跨 400 年 era 边界才发散 |
 | `session/store`: capacity sweep trigger | next_at 丢 1.5x 余量只影响 sweep 频率,不改变任何最终状态 |
+| `session/store`: writes 双计 | writes 只给 sweep 供拍(每 64 写),sweep 幂等,频率提前不改变任何最终状态 |
 
 ## 给维护者的提示
 
