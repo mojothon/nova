@@ -29,8 +29,11 @@ from nova.http import Response, StaticFiles
 from nova.http.problem import (
     PROBLEM_CONTENT_TYPE,
     ProblemDetail,
+    _truncate,
+    legacy_body,
     problem,
     problem_from_body,
+    strip_instance,
     title_for_status,
     validation_problem,
 )
@@ -622,9 +625,80 @@ def case_legacy_middleware_restores_the_1x_body() raises:
     )
 
 
+def case_strip_instance_removes_the_member_cleanly() raises:
+    """``strip_instance`` deletes the member and the comma that goes
+    with it — whichever side the comma is on, no ``{,}`` survives."""
+    var mid = '{"status":404,"title":"Not Found","instance":"/users/9","detail":"gone"}'
+    var stripped = strip_instance(mid)
+    check(stripped.find("instance") < 0, "the member is gone")
+    check(stripped.find(",") >= 0, "the other members stay")
+    check(stripped.find(",,") < 0, "no doubled comma")
+    check(stripped.find("{,") < 0 and stripped.find(",}") < 0, "no comma hugging a brace")
+
+    var tail = '{"status":404,"title":"Not Found","instance":"/users/9"}'
+    check(
+        strip_instance(tail) == '{"status":404,"title":"Not Found"}',
+        "an instance at the end takes its leading comma",
+    )
+    var head = '{"instance":"/users/9","status":404}'
+    check(
+        strip_instance(head) == '{"status":404}',
+        "an instance at the front takes its trailing comma",
+    )
+    var none = '{"status":404,"title":"Not Found"}'
+    check(strip_instance(none) == none, "a document without instance is returned as-is")
+
+
+def case_legacy_body_is_the_exact_reverse() raises:
+    """``legacy_body`` renders back into the 1.x shape, copying JSON
+    values verbatim — arrays stay arrays, quotes stay single."""
+    var plain = legacy_body(
+        404,
+        '{"status":404,"title":"Not Found","detail":"no such user"}',
+    )
+    check(plain == '{"status":404,"detail":"no such user"}', "detail is copied as JSON")
+
+    var quoted = legacy_body(404, '{"detail":"no \\"such\\" user"}')
+    check(quoted == '{"status":404,"detail":"no \\"such\\" user"}', "quotes stay single")
+
+    var arr = legacy_body(422, '{"detail":[],"errors":["a","b"]}')
+    check(arr == '{"detail":["a","b"]}', "errors become the 1.x detail array")
+
+    var empty = legacy_body(500, '{"status":500,"title":"Internal Server Error"}')
+    check(empty == '{"status":500}', "no detail means a status-only body")
+
+
+def case_truncate_cuts_exact_and_marks() raises:
+    """The byte budget is exact, cuts are marked with the ellipsis, and
+    a string within budget is returned untouched."""
+    check(_truncate("abcdef", 10) == "abcdef", "within budget: unchanged")
+    check(_truncate("abcdef", 3) == "abc…", "cut to three bytes plus the mark")
+    var cut = _truncate("abcdef", 3)
+    check(cut.byte_length() == 3 + 3, "the ellipsis costs three bytes")
+    check(_truncate("", 5) == "", "an empty string never gains a mark")
+    var at_limit = _truncate("abcdef", 6)
+    check(at_limit == "abcdef", "exactly at budget: unchanged, no mark")
+
+    # Regression: a cut landing inside a multi-byte character must back
+    # off to the codepoint start — slicing mid-codepoint is an assertion
+    # failure, reachable through problem_from_body on real bodies.
+    var multi = _truncate("\u4e16\u754c\u4e16\u754c", 4)
+    check(multi.byte_length() == 3 + 3, "the cut keeps one whole char plus the mark")
+    check(multi.find("\u4e16") == 0, "the surviving char is intact")
+    var body = "<html>"
+    for _ in range(50):
+        body += "\u4e16\u754c"
+    var p2 = problem_from_body(404, body)
+    check(p2.status == 404, "the plain body still becomes a 404 problem")
+    check(p2.detail.byte_length() <= 201, "cut point stays inside the budget (the mark costs 3)")
+
+
 def main() raises:
     """Run every problem-details case."""
     print("[nova.http] problem details (RFC 9457)")
+    case_strip_instance_removes_the_member_cleanly()
+    case_legacy_body_is_the_exact_reverse()
+    case_truncate_cuts_exact_and_marks()
     case_document_parses_and_carries_every_member()
     case_optional_members_are_omitted_when_empty()
     case_response_carries_the_media_type()

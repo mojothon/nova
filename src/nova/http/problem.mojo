@@ -434,9 +434,15 @@ def _truncate(s: String, limit: Int) -> String:
     """``s`` cut to ``limit`` bytes, plus an ellipsis when cut.
 
     No character escaping happens here — the result still goes through
-    JSON escaping downstream; a cut may also split a multi-byte UTF-8
-    sequence, so treat the tail bytes as opaque.
+    JSON escaping downstream.  The cut backs off to a codepoint start
+    when ``limit`` lands inside a multi-byte UTF-8 sequence: slicing a
+    String mid-codepoint is an assertion failure, and this runs on
+    arbitrary bodies (an HTML 404 page, a plain-text error), so the
+    truncation must stay valid UTF-8 whatever the bytes are.
     """
     if s.byte_length() <= limit:
         return String(s)
-    return String(s[byte=0:limit]) + String("…")
+    var end = limit
+    while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:
+        end -= 1
+    return String(s[byte=0:end]) + String("…")
