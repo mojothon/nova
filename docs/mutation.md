@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(30 模块 148 发 = 143 杀灭 + 5 良性存活)
+## 基线(31 模块 152 发 = 147 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -43,6 +43,7 @@
 | `routing/url_for` | 4 | 4 | — | test_url_for |
 | `security/hash` | 4 | 4 | — | test_password_hash |
 | `core/exception` | 4 | 4 | — | test_exception |
+| `middlewares/ratelimit` | 4 | 4 | — | test_ratelimit |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |
 | `core/json_escape` | 4 | 4 | — | test_json_escape |
