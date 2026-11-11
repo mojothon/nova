@@ -392,6 +392,37 @@ def test_middleware_always_default() raises:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def test_trace_id_parsing_edges() raises:
+    """`_trace_id_high64` reads the left-most 8 bytes big-endian; a
+    non-hex byte is an error, and a short id contributes what it has."""
+    # A non-hex byte anywhere in the first 16 must raise — a silently
+    # misparsed id would make inconsistent sampling across services.
+    var raised = False
+    try:
+        _ = sampler_ratio_sample(0.5, "0123456789abcdzz0123456789abcdef")
+    except:
+        raised = True
+    assert_true(raised, "a non-hex byte raises")
+
+    # A short id contributes only its own digits: "0001" and
+    # "0000000000000001" are the same 64-bit value.
+    var short_id = sampler_ratio_sample(0.5, "0001")
+    var padded = sampler_ratio_sample(0.5, "0000000000000001")
+    assert_true(short_id, "value 1 shifted right stays under the threshold")
+    assert_true(
+        short_id == padded,
+        "a short id and its zero-padded form decide identically",
+    )
+
+    # Byte order: the left-most byte is the most significant — "1000..."
+    # (value 2^60) sits above the 0.25 threshold, "0001..." (value 1)
+    # sits below it.
+    assert_true(
+        not sampler_ratio_sample(0.25, "4000000000000000"),
+        "the left-most byte is high-order",
+    )
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_validate")
@@ -399,6 +430,7 @@ def main() raises:
     tests.append("test_ratio_boundaries")
     tests.append("test_parent_inheritance")
     tests.append("test_env_sampler")
+    tests.append("test_trace_id_parsing_edges")
     tests.append("test_middleware_never")
     tests.append("test_middleware_ratio_zero")
     tests.append("test_middleware_parent_forced")
@@ -420,6 +452,8 @@ def main() raises:
                 test_parent_inheritance()
             elif name == "test_env_sampler":
                 test_env_sampler()
+            elif name == "test_trace_id_parsing_edges":
+                test_trace_id_parsing_edges()
             elif name == "test_middleware_never":
                 test_middleware_never()
             elif name == "test_middleware_ratio_zero":
