@@ -125,6 +125,7 @@ def case_primary_healthy_no_fallback() raises:
 def case_failover_to_backup() raises:
     var llm_url = _start_llm_server()
     metrics_reset()
+    trace_reset()
     # Port 9 (discard) is a guaranteed dead endpoint.
     var a = Agent(
         llm_url="http://127.0.0.1:9/v1",
@@ -138,8 +139,17 @@ def case_failover_to_backup() raises:
         + String(a.fallback_count))
     var m = metrics_render()
     check(
-        m.find("nova_agent_fallbacks_total") >= 0,
+        m.find("nova_agent_fallbacks_total 1") >= 0,
         "fallback metric recorded:\n" + m,
+    )
+    var ndjson = trace_export_ndjson()
+    check(
+        ndjson.find("agent.llm.fallback") >= 0,
+        "the fallback span is recorded:\n" + ndjson,
+    )
+    check(
+        ndjson.find('"status":"error"') >= 0,
+        "the dead primary span ends in error:\n" + ndjson,
     )
     _stop_server()
 
