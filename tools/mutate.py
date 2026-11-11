@@ -399,6 +399,7 @@ def main():
         if args.test:
             test_rel = args.test
 
+    total_planned = len(rules)
     src = ROOT / src_path
     backup = Path("/tmp/nova_mutate_backup")
     shutil.copy2(src, backup)
@@ -429,6 +430,8 @@ def main():
             dt = time.time() - t0
             results.append({"desc": desc, "status": status,
                             "seconds": round(dt, 1), "detail": detail})
+            print(f"  ({len(results)}/{total_planned}) [{status}] {desc}",
+                  file=sys.stderr, flush=True)
             shutil.copy2(backup, src)
     finally:
         shutil.copy2(backup, src)
@@ -451,8 +454,12 @@ def main():
     else:
         print(f"== {mod} ==")  # noqa: E501
         for r in results:
-            print(f"  [{r['status']:>15}] {r['desc']}"
-                  + (f"  ({r.get('seconds', '?')}s)" if "seconds" in r else ""))
+            line = (f"  [{r['status']:>15}] {r['desc']}"
+                    + (f"  ({r.get('seconds', '?')}s)" if "seconds" in r else ""))
+            print(line)
+            if r["status"] in ("CRASHED", "INVALID-COMPILE", "INVALID-PATTERN"):
+                d = (r.get("detail") or "").replace("\n", " ").strip()
+                print(f"        detail: {d[:140]}")
         print(f"score: {killed}/{total}")
     sys.exit(0 if all(r["status"] in ("KILLED", "BENIGN-SURVIVED")
                       for r in results) else 1)
