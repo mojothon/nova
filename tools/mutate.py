@@ -144,6 +144,12 @@ MUTANTS = {
         ('if header == "*":\n        return True',
          'if header == "*":\n        return False',
          'wildcard If-None-Match matches nothing'),
+        ("if end > size - 1:",
+         "if False and end > size - 1:",
+         'past-EOF end never clamped'),
+        ('if n == 0:\n            return RangeResult(True, False, 0, 0)',
+         'if n == 0:\n            return RangeResult()',
+         'suffix -0 becomes a whole-representation answer'),
     ]),
     "src/nova/orm/pg/text.mojo": ("tests/test_pg_pure.mojo", [
         ('if s == "t" or s == "true":', 'if s == "T" or s == "true":',

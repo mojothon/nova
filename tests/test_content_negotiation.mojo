@@ -230,6 +230,19 @@ def case_unsupported_range_shapes_mean_the_whole_thing() raises:
     check(not parse_range("bytes=abc-def", 200).present, "garbage is ignored")
 
 
+def case_range_edge_clamps() raises:
+    # An explicit end past EOF is clamped, not honoured (the slice
+    # would run off the representation) — and suffix "-0" asks for
+    # nothing, which RFC 9110 makes unsatisfiable (416), not "all".
+    var clamped = parse_range("bytes=0-300", 200)
+    check(clamped.present and clamped.satisfiable, "past-EOF end clamps")
+    check(clamped.end == 199, "clamped to the last byte, got " + String(clamped.end))
+    var zero = parse_range("bytes=-0", 200)
+    check(zero.present and not zero.satisfiable, "bytes=-0 is unsatisfiable")
+    var zero_last = parse_range("bytes=199-199", 200)
+    check(zero_last.length() == 1, "the final byte is addressable")
+
+
 def case_range_header_values() raises:
     """The ``Content-Range`` strings the answers carry."""
     check(content_range_value(0, 99, 200) == "bytes 0-99/200", "206 value")
@@ -428,6 +441,7 @@ def main() raises:
     case_size_etag_stays_available_for_stat_having_callers()
     case_etag_comparison_is_weak_and_quotes_are_stripped()
     case_range_forms()
+    case_range_edge_clamps()
     case_unsatisfiable_ranges_are_a_416_not_a_short_200()
     case_unsupported_range_shapes_mean_the_whole_thing()
     case_range_header_values()
