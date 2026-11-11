@@ -25,6 +25,7 @@ from nova.http.responses import (
 )
 from nova.core.request import NovaRequest
 from nova.http import Response
+from nova.routing.url_for import build_path
 from nova.testing.check import check
 from nova.testing.client import TestClient, body_text
 
@@ -307,6 +308,46 @@ def _test_405_semantics() raises:
         body_text(bare) == "Method Not Allowed",
         "no detail means a bare reason line, got: " + body_text(bare),
     )
+def _test_encoding_and_template_edges() raises:
+    """Non-ASCII escapes byte by byte (UTF-8), an unclosed ``{`` is a
+    named error, and a URL whose every parameter went into the path
+    has no query at all."""
+    var app = _app()
+    _assert_url(
+        "url_for: non-ASCII escapes per UTF-8 byte",
+        app.url_for("user", _p("id", "\u4e16\u754c")),
+        "/users/%E4%B8%96%E7%95%8C",
+    )
+    _assert_url(
+        "url_for: an empty value yields an empty segment",
+        app.url_for("user", _p("id", "")),
+        "/users/",
+    )
+
+    # A template the author cannot have meant is a named error, not a
+    # silent render.
+    var params = Dict[String, String]()
+    var used = List[String]()
+    var caught = ""
+    try:
+        _ = build_path("/users/{id", params, used)
+    except e:
+        caught = String(e)
+    check(
+        caught.find("unclosed") >= 0,
+        "an unclosed '{' names itself: got '" + caught + "'",
+    )
+
+    # Every parameter consumed by the path → no "?" at all.
+    var all_used = Dict[String, String]()
+    all_used["id"] = "7"
+    var url = app.url_for("user", all_used)
+    check(
+        url.find("?") < 0,
+        "no leftovers means no query string: got '" + url + "'",
+    )
+
+
 def main() raises:
     _test_no_params()
     _test_one_param()
@@ -319,4 +360,5 @@ def main() raises:
     _test_unknown_name_raises()
     _test_duplicate_name_raises()
     _test_405_semantics()
+    _test_encoding_and_template_edges()
     print("=== All url_for Tests PASSED ===")
