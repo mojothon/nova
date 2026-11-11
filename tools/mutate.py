@@ -67,6 +67,17 @@ MUTANTS = {
         ("if c >= 65 and c <= 90:", "if c >= 97 and c <= 90:",
          'uppercase extension no longer folded'),
     ]),
+    "src/nova/core/clock.mojo": ("tests/test_clock.mojo", [
+        ('sec * 1000 + nsec // 1_000_000)',
+         'sec * 1000 + nsec // 1_000_000_000)',
+         'wall ms sub-second term misweighted by 1000x'),
+        ('var ms_total = unix_ns // 1_000_000\n    var ms = ms_total % 1000',
+         'var ms_total = unix_ns // 1_000_000\n    var ms = ms_total % 100',
+         'ISO-8601 milliseconds keep only two digits'),
+        ('if v < 10:\n        return "0" + String(v)',
+         'if v <= 10:\n        return "0" + String(v)',
+         'pad2 over-pads the first double digit'),
+    ]),
     "src/nova/core/json_escape.mojo": ("tests/test_json_escape.mojo", [
         ('elif b == 0x0A:', 'elif b == 0x0B:',
          'newline escape dropped (0A -> 0B)'),
