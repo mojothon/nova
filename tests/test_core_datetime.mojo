@@ -29,6 +29,7 @@ Covered:
 from std.python import Python, PythonObject
 
 from nova.core.datetime import (
+    _days_from_civil,
     _parse_iso_ms,
     iso_diff_ms,
     now_utc_isoformat,
@@ -130,6 +131,28 @@ def case_bad_shapes_rejected() raises:
 # ── iso_diff_ms ───────────────────────────────────────────────────
 
 
+def case_civil_anchor_days() raises:
+    # days_from_civil is the shared substrate of every date math here;
+    # pin its value at points where the three era/year corrections can
+    # each hide a bug: the epoch, the March boundary (yy adjustment),
+    # century non-leaps (the % 100 branch), a leap day (the % 400
+    # branch), and year 1 (negative-era floor arithmetic).
+    check(_days_from_civil(1970, 1, 1) == 0, "epoch is day zero")
+    check(_days_from_civil(1969, 12, 31) == -1, "pre-epoch is -1")
+    check(
+        _days_from_civil(1900, 2, 28) == -25509,
+        "century non-leap February",
+    )
+    check(_days_from_civil(1900, 3, 1) == -25508, "1900-03-01 is next day")
+    check(_days_from_civil(2000, 2, 29) == 11016, "400-year leap day")
+    check(_days_from_civil(2100, 3, 1) == 47541, "2100-03-01")
+    check(_days_from_civil(1, 1, 1) == -719162, "proleptic year 1")
+    check(_days_from_civil(1, 3, 1) == -719103, "year 1 March boundary")
+    check(_days_from_civil(4, 2, 29) == -718008, "year 4 leap day")
+    check(_days_from_civil(100, 2, 28) == -682945, "year 100 non-leap")
+    check(_days_from_civil(400, 2, 29) == -573372, "year 400 leap day")
+
+
 def case_iso_diff_known_deltas() raises:
     var d = iso_diff_ms(
         "1970-01-01T00:00:00Z", "1970-01-01T00:00:01.500Z"
@@ -186,6 +209,7 @@ def main() raises:
 
     case_anchor_timestamps()
     case_fractional_seconds()
+    case_civil_anchor_days()
     case_calendar_validation()
     case_bad_shapes_rejected()
     case_iso_diff_known_deltas()

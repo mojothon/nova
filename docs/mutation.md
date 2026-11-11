@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(11 模块 60 发 = 56 杀灭 + 4 良性存活)
+## 基线(11 模块 63 发 = 59 杀灭 + 4 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -35,7 +35,7 @@
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 14 | 12 | 2 | test_pg_pure |
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
-| `core/datetime` | 3 | 3 | — | test_core_datetime |
+| `core/datetime` | 6 | 6 | — | test_core_datetime |
 | `core/backpressure` | 2 | 2 | — | test_routing_raw |
 | `session/store` | 5 | 4 | 1 | test_session_store |
 
