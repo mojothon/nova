@@ -373,6 +373,7 @@ def main() raises:
     tests.append("test_js_escapes_survive_json")
     tests.append("test_field_enum_default_emit")
     tests.append("test_component_name_guards")
+    tests.append("test_scheme_guards_and_empty_tag")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -426,6 +427,8 @@ def main() raises:
                 test_field_enum_default_emit()
             elif name == "test_component_name_guards":
                 test_component_name_guards()
+            elif name == "test_scheme_guards_and_empty_tag":
+                test_scheme_guards_and_empty_tag()
             passed += 1
             print("  PASS " + name)
         except e:
@@ -500,6 +503,48 @@ def test_extra_schemes_and_route_auth() raises:
         '"security":[{"apiKeyAuth":[]},{"cookieAuth":[]}]' in json_str,
         "pinned route should carry OR of apiKeyAuth + cookieAuth",
     )
+
+
+def test_scheme_guards_and_empty_tag() raises:
+    # Unknown scheme kinds raise (a silently skipped scheme yields a
+    # document whose pinned routes reference a scheme that is never
+    # declared); bearerFormat belongs only to bearer; an empty tag on
+    # a route must not surface in the tags array.
+    var unknown = List[SecurityScheme]()
+    unknown.append(SecurityScheme(name="oauth", kind="oauth2"))
+    var raised = False
+    try:
+        var routes = List[RouteDesc]()
+        _ = emit_openapi_json(routes, "API", "1.0.0", extra_schemes=Optional(unknown^))
+    except:
+        raised = True
+    assert_true(raised, "unknown scheme kind must raise")
+
+    var basic = List[SecurityScheme]()
+    var sch = SecurityScheme(name="basicAuth")
+    sch.http_scheme = "basic"
+    basic.append(sch^)
+    var routes2 = List[RouteDesc]()
+    var json2 = emit_openapi_json(
+        routes2, "API", "1.0.0", extra_schemes=Optional(basic^)
+    )
+    assert_true('"basicAuth"' in json2, "basic scheme declared")
+    var idx = json2.find('"basicAuth"')
+    var tail = String(json2[byte=idx:json2.byte_length()])
+    assert_true(
+        "bearerFormat" not in tail,
+        "bearerFormat only belongs to bearer schemes",
+    )
+
+    var mixed = List[RouteDesc]()
+    mixed.append(RouteDesc.new("get", "/a", "a", ""))
+    mixed.append(RouteDesc.new("get", "/b", "b", "real"))
+    var json3 = emit_openapi_json(mixed, "API", "1.0.0")
+    assert_true(
+        '"name":""' not in json3,
+        "an empty tag must not appear in the tags array",
+    )
+    assert_true('"name":"real"' in json3, "the non-empty tag survives")
 
 
 def test_route_auth_empty_is_public() raises:
