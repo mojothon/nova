@@ -29,6 +29,9 @@ from nova.orm.pg.params import Params
 from nova.orm.pg.result import Row, _Columns
 
 from nova.orm.pg.sqlstate import (
+    PostgresError,
+    _SQL_DISPLAY_LIMIT,
+    _display_sql,
     sqlstate_class,
     sqlstate_of,
     is_connection_error,
@@ -628,6 +631,71 @@ def case_oid_constants() raises:
     check(OID_TIMESTAMPTZ == 1184, "timestamptz oid")
 
 
+def case_postgres_error_format_and_roundtrip() raises:
+    """The formatted error is the contract with the log line, and
+    `to_error()` must survive `sqlstate_of()` on the far side."""
+    var e = PostgresError(
+        severity="ERROR",
+        sqlstate="23505",
+        message="duplicate key value violates unique constraint",
+        detail="Key (email)=(a@b) already exists.",
+        hint="Maybe you already signed up.",
+        sql="INSERT INTO users \n  (email) VALUES \r\n  ('a@b')",
+    )
+    var f = e.format()
+    check(
+        f.find("postgres [SQLSTATE 23505] duplicate key value violates unique constraint") == 0,
+        "line one carries the state and the message",
+    )
+    check(f.find("\n  DETAIL: Key (email)=(a@b) already exists.") > 0, "the DETAIL line follows")
+    check(f.find("\n  HINT: Maybe you already signed up.") > 0, "the HINT line follows")
+    var sql_line = f.find("\n  SQL: ")
+    check(sql_line > 0, "the SQL line is present")
+    check(
+        f.find("\n", sql_line + 7) < 0,
+        "the SQL was collapsed to one line",
+    )
+
+    var round = sqlstate_of(e.to_error())
+    check(round == "23505", "the raised error yields the state back")
+
+    # No state → "postgres:" prefix, no SQLSTATE token for anyone to
+    # mis-parse later down the log pipeline.
+    var plain = PostgresError(message="connection reset").format()
+    check(plain.find("postgres: connection reset") == 0, "no state keeps the plain prefix")
+    check(plain.find("[SQLSTATE") < 0, "and carries no state token")
+
+    var minimal = PostgresError(message="gone").format()
+    check(minimal == "postgres: gone", "empty detail/hint/sql add no lines")
+
+    # Struct predicates mirror the free functions on self.sqlstate.
+    var p = PostgresError(sqlstate="40001")
+    check(p.is_retryable(), "the struct retryable mirrors the free one")
+    check(not p.is_connection_error(), "and the class check too")
+
+
+def case_display_sql_cap_and_multibyte() raises:
+    """The SQL line is capped in codepoints, not bytes, and the mark
+    replaces what was cut."""
+    var long_sql = String("")
+    for _ in range(150):
+        long_sql += "世界"
+    var shown = _display_sql(long_sql)
+    check(
+        shown.byte_length() == _SQL_DISPLAY_LIMIT * 3 + 3,
+        "300 multibyte codepoints cap at 200 plus the mark, got "
+        + String(shown.byte_length()),
+    )
+    check(shown[byte=_SQL_DISPLAY_LIMIT * 3:] == "…", "the mark replaces what was cut")
+    check(
+        shown[byte=0:6] == "世界",
+        "the surviving prefix is whole characters",
+    )
+    check(_display_sql("SELECT 1") == "SELECT 1", "short sql passes untouched")
+    check(_display_sql("a\nb") == "a b", "newlines collapse")
+    check(_display_sql("a\r\nb") == "a  b", "CRLF is two control bytes, each one space")
+
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -654,6 +722,8 @@ def main() raises:
     case_columns_listing()
     case_sqlstate_extraction()
     case_sqlstate_class_and_predicates()
+    case_postgres_error_format_and_roundtrip()
+    case_display_sql_cap_and_multibyte()
     case_params_chain()
     case_params_typed_escape_hatch()
     case_oid_constants()
