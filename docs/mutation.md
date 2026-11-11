@@ -22,12 +22,12 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(11 模块 51 发 = 47 杀灭 + 4 良性存活)
+## 基线(11 模块 54 发 = 50 杀灭 + 4 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
 | `core/json_escape` | 4 | 4 | — | test_json_escape |
-| `http/httpdate` | 3 | 3 | — | test_httpdate |
+| `http/httpdate` | 6 | 6 | — | test_httpdate |
 | `http/negotiation` | 4 | 4 | — | test_content_negotiation |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 3 | 3 | — | test_content_negotiation |

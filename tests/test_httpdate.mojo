@@ -101,6 +101,20 @@ def _test_leap_years() raises:
     )
 
 
+def _test_month_name_case_insensitive() raises:
+    """The month token matches in any case — senders write ``nov``,
+    ``Nov`` and ``NOV``; rejecting a legal date on spelling is worse
+    than accepting one the spec would also accept."""
+    check(
+        parse_http_date("Sun, 06 nov 1994 08:49:37 GMT") == _SECONDS,
+        "lower-case month name",
+    )
+    check(
+        parse_http_date("sun, 06 NOV 1994 08:49:37 gmt") == _SECONDS,
+        "mixed case everywhere, still the same instant",
+    )
+
+
 def _test_out_of_range_is_absent_not_wrong() raises:
     """A value the wire format cannot carry yields no header at all.
 
@@ -235,6 +249,7 @@ def main() raises:
     _test_epoch_and_weekday()
     _test_leap_years()
     _test_out_of_range_is_absent_not_wrong()
+    _test_month_name_case_insensitive()
     _test_rejects_what_is_not_a_date()
     _test_accepts_the_lenient_things()
     _test_two_digit_years()
