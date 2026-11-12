@@ -1228,6 +1228,21 @@ MUTANTS = {
          'every range is treated as multi-range (ignored)'),
     ]),
     "src/nova/orm/pg/text.mojo": ("tests/test_pg_pure.mojo", [
+        ('or oid == OID_JSONB\n        or oid == OID_NUMERIC',
+         'or oid == OID_JSONB\n        or oid == OID_INT8',
+         'is_text_oid routes numerics off the text path'),
+        ('return String("oid:", oid)',
+         'return String("oid")',
+         'oid_name drops the number from unknown oids'),
+        ('    if is_infinite(s):\n        raise Error(\n            String(\n                "postgres.text: timestamp \'",',
+
+         '    if False:\n        raise Error(\n            String(\n                "postgres.text: timestamp \'",',
+
+         'timestamp lets infinity through to the date parser'),
+        ('s = String("0", s)',
+         's = String(s)',
+         'the date encoder stops zero-padding'),
+
         ('if s == "t" or s == "true":', 'if s == "T" or s == "true":',
          'short-form t decode dropped (server always emits t)'),
         ('acc > _U64_MAX_DIV10 or (', 'acc > _U64_MAX_DIV10 and (',

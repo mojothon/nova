@@ -76,6 +76,8 @@ from nova.orm.pg.text import (
     encode_time,
     encode_timestamp,
     encode_timestamptz,
+    is_text_oid,
+    oid_name,
 )
 from nova.testing.check import check
 
@@ -869,6 +871,67 @@ def case_params_oid_pairing_per_builder() raises:
     check(p.value(13) == "", "a NULL binds the conventional empty text")
 
 
+def case_oid_tables_hex_case_pad_and_ts_infinity() raises:
+    """The OID tables, uppercase hex nibbles, zero-padding, and infinity.
+
+    ``oid_name`` feeds error messages and ``is_text_oid`` decides which
+    accessor a column reads through — the NUMERIC entry is a *deliberate*
+    inclusion (numeric stays a string), so dropping it silently routes
+    numerics through the float path.  ``_hex_nibble``'s uppercase arm has
+    no round-trip witness (encode always emits lower-case), the date
+    encoder's zero-pad never shows for month/day > 9, and only ``date``
+    was proven to reject ``infinity`` — timestamp/timestamptz share the
+    check but no test called it.
+    """
+    check(is_text_oid(OID_TEXT), "text is a text oid")
+    check(is_text_oid(OID_UUID), "uuid is a text oid")
+    check(
+        is_text_oid(OID_NUMERIC),
+        "numeric is deliberately a text oid (arbitrary precision)",
+    )
+    check(not is_text_oid(OID_INT8), "int8 is not a text oid")
+
+    check(oid_name(OID_BYTEA) == "bytea", "oid_name bytea")
+    check(oid_name(OID_TIMESTAMPTZ) == "timestamptz", "oid_name timestamptz")
+    check(oid_name(OID_NUMERIC) == "numeric", "oid_name numeric")
+    check(
+        oid_name(UInt32(9999)) == "oid:9999",
+        "unknown oids keep their number: " + oid_name(UInt32(9999)),
+    )
+
+    var upper = decode_bytea("\\xAB")
+    check(
+        len(upper) == 1 and upper[0] == UInt8(171),
+        "uppercase hex nibbles decode",
+    )
+
+    check(
+        encode_date(Int32(20521)) == "2026-03-09",
+        "single-digit month zero-pads: " + encode_date(Int32(20521)),
+    )
+
+    # The guard's own message must fire — the date parser *also* rejects
+    # "infinity", so "it raised" proves nothing about the infinite check.
+    var ts_msg = ""
+    try:
+        var _ = decode_timestamp("infinity")
+    except e:
+        ts_msg = String(e)
+    check(
+        ts_msg.find("is infinite") >= 0,
+        "timestamp's infinity guard names the problem: " + ts_msg,
+    )
+    var tz_msg = ""
+    try:
+        var _ = decode_timestamptz("infinity")
+    except e:
+        tz_msg = String(e)
+    check(
+        tz_msg.find("is infinite") >= 0,
+        "timestamptz's infinity guard names the problem: " + tz_msg,
+    )
+
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -902,6 +965,7 @@ def main() raises:
     case_params_chain()
     case_params_typed_escape_hatch()
     case_params_oid_pairing_per_builder()
+    case_oid_tables_hex_case_pad_and_ts_infinity()
     case_oid_constants()
 
     print()
