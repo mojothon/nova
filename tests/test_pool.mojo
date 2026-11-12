@@ -757,6 +757,85 @@ def test_pool_url_pragmas_and_closed_release() raises:
     print("[PASS] pool_url_pragmas_and_closed_release")
 
 
+def test_pool_max_cap_and_memory_identity() raises:
+    """The cap is real, and ``:memory:`` is one shared database.
+
+    At ``max_size`` the pool stops growing: the next acquire waits out
+    its timeout and raises instead of opening connection number
+    ``max_size + 1``.  And ``sqlite:///:memory:`` must keep its
+    ``":memory:"`` spelling — the relative-path normalizer must not
+    turn it into a *file* named ``./:memory:``, or a freshly-created
+    pool connection lands in an empty database of its own.
+    """
+    # 1. Exhaustion at the cap raises.
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=1, timeout=0.2,
+    )
+    var c1 = pool.acquire()
+    var raised = False
+    try:
+        var _ = pool.acquire()
+    except e:
+        raised = True
+    _assert_true(
+        raised,
+        "an exhausted pool raises instead of growing past max_size",
+    )
+    pool.release(c1)
+    var c2 = pool.acquire()
+    _assert_true(
+        Int(py=Python.int(c2.execute("SELECT 1").fetchone()[0])) == 1,
+        "a released slot is acquirable again",
+    )
+    pool.release(c2)
+    pool.close()
+
+    # 2. ``:memory:`` stays in-memory: per-connection private, never a file.
+    #
+    # sqlite's ``":memory:"`` is per-connection, so a *fresh* pool
+    # connection opens an empty private database — and that is exactly
+    # what the relative-path normalizer's ``":memory:"`` guard protects:
+    # turning it into ``"./:memory:"`` would make connections share a
+    # FILE, so a fresh connection would suddenly see another
+    # connection's table.
+    var mem_pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=2,
+    )
+    var m1 = mem_pool.acquire()
+    _ = m1.execute("CREATE TABLE mt (x INTEGER)")
+    _ = m1.execute("INSERT INTO mt VALUES (7)")
+    mem_pool.release(m1)
+
+    var m2 = mem_pool.acquire()
+    var seen = m2.execute("SELECT COUNT(*) FROM mt").fetchall()
+    _assert_true(
+        Int(py=seen[0][0]) == 1,
+        "a reused connection sees its own memory db",
+    )
+
+    # m2 is still out, so this acquire opens a *fresh* connection.
+    var m3 = mem_pool.acquire()
+    var fresh_raised = False
+    try:
+        var _ = m3.execute("SELECT COUNT(*) FROM mt").fetchall()
+    except e:
+        fresh_raised = True
+    _assert_true(
+        fresh_raised,
+        "a fresh connection's memory db is private — no table leaks "
+        "across connections, and none is parked in a file",
+    )
+    mem_pool.release(m3)
+    mem_pool.release(m2)
+    mem_pool.close()
+
+    var os_mod = Python.import_module("os")
+    _assert_true(
+        not os_mod.path.exists("./:memory:"),
+        "the :memory: guard kept memory dbs out of the filesystem",
+    )
+
+
 def main() raises:
     test_pool_create_sqlite()
     test_pool_acquire_release()
@@ -769,6 +848,7 @@ def main() raises:
     test_pool_release_returns_clean_connection()
     test_pool_grows_past_min_size()
     test_pool_url_pragmas_and_closed_release()
+    test_pool_max_cap_and_memory_identity()
     test_pooled_session_transaction_holds_its_connection()
     test_pooled_session_crud_joins_the_open_transaction()
     test_pooled_session_transaction_fits_a_one_connection_pool()
