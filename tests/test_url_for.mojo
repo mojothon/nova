@@ -204,6 +204,80 @@ def _test_group_keeps_its_name() raises:
     )
 
 
+def _echo_method(req: NovaRequest) raises -> Response:
+    """Answer with the method that reached the handler."""
+    return text(req.method)
+
+
+def _test_group_verbs_reach_the_router() raises:
+    """Every group helper registers its own verb and nothing else.
+
+    The method string on each ``RouteRecord`` is the whole contract of
+    ``group.put``/``patch``/``options``/``delete``/``any``: a typo makes
+    the route silently answer a different verb, with no error anywhere.
+    """
+    var app = Nova()
+    var api = app.group("/api")
+    api.get("/g", _echo_method)
+    api.post("/g", _echo_method)
+    api.put("/g", _echo_method)
+    api.delete("/g", _echo_method)
+    api.patch("/g", _echo_method)
+    api.options("/g", _echo_method)
+    api.any("/catch", _echo_method)
+    api.get("/onlyget", _echo_method)
+    app.include_router(api)
+    var client = TestClient.from_app(app)
+
+    check(
+        body_text(client.get("/api/g")) == "GET",
+        "group.get answers GET: " + body_text(client.get("/api/g")),
+    )
+    check(
+        body_text(client.post("/api/g")) == "POST",
+        "group.post answers POST",
+    )
+    check(
+        body_text(client.put("/api/g")) == "PUT",
+        "group.put answers PUT",
+    )
+    check(
+        body_text(client.delete("/api/g")) == "DELETE",
+        "group.delete answers DELETE",
+    )
+    check(
+        body_text(client.patch("/api/g")) == "PATCH",
+        "group.patch answers PATCH",
+    )
+    check(
+        body_text(client.options("/api/g")) == "OPTIONS",
+        "group.options answers OPTIONS",
+    )
+
+    # The path exists, the method does not: a 405 that says which one
+    # would have been right.
+    var wrong = client.post("/api/onlyget")
+    check(
+        Int(wrong.status) == 405,
+        "a verb the group never registered is a 405, got "
+        + String(wrong.status),
+    )
+    check(
+        String(wrong.headers.get("Allow")).find("GET") >= 0,
+        "the 405 names GET: " + String(wrong.headers.get("Allow")),
+    )
+
+    # any() is every method, GET included: it is not a GET-only alias.
+    check(
+        body_text(client.get("/api/catch")) == "GET",
+        "group.any serves GET",
+    )
+    check(
+        body_text(client.delete("/api/catch")) == "DELETE",
+        "group.any serves DELETE too",
+    )
+
+
 # ── Refusals ───────────────────────────────────────────────────────
 
 
@@ -356,6 +430,7 @@ def main() raises:
     _test_value_cannot_widen_the_path()
     _test_leftovers_become_a_sorted_query()
     _test_group_keeps_its_name()
+    _test_group_verbs_reach_the_router()
     _test_missing_value_raises()
     _test_unknown_name_raises()
     _test_duplicate_name_raises()
