@@ -32,6 +32,12 @@ from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.responses import text
+from nova.agent.metrics import (
+    _monotonic_ms,
+    _register_agent_metrics,
+    _wall_clock_ms,
+    approval_prefix,
+)
 from nova.observability.metrics import (
     MetricsMiddleware,
     metrics_counter,
@@ -365,6 +371,76 @@ def case_threads_share_registry() raises:
     print("Native metrics concurrency: 8 x 10000 writes + 1000 scrapes passed")
 
 
+def case_agent_metrics_register_their_seven_names() raises:
+    """``_register_agent_metrics`` names every dashboard metric, and a
+    second call is a no-op.
+
+    The names are a contract with the dashboards that scrape them — a
+    rename silently blanks a panel.  And the prefix check pins
+    ``approval_prefix`` exactly: the HITL routing matches the string
+    the *caller* imports, so a dynamic ``find`` on both sides would
+    agree on any garbage — the anchor has to be spelled out.
+    """
+    metrics_reset()
+    _register_agent_metrics()
+    _register_agent_metrics()  # idempotent: must not raise or duplicate
+    var body = metrics_render()
+    var names = List[String]()
+    names.append("nova_agent_turns_total")
+    names.append("nova_agent_llm_calls_total")
+    names.append("nova_agent_tool_calls_total")
+    names.append("nova_agent_fallbacks_total")
+    names.append("nova_agent_tokens_total")
+    names.append("nova_agent_llm_duration_seconds")
+    names.append("nova_agent_tool_duration_seconds")
+    for i in range(len(names)):
+        var n = names[i]
+        check(body.find(n) >= 0, "the agent registers " + n)
+        # The value line ("name 0") must appear exactly once — a second
+        # registration would add a duplicate slot, not an error.
+        check(
+            body.find(n + " 0", body.find(n + " 0") + 1) < 0,
+            n + " has exactly one slot (registration is idempotent)",
+        )
+
+    check(
+        approval_prefix() == "NOVA_APPROVAL_REQUIRED:",
+        "the pause prefix is spelled exactly, got " + approval_prefix(),
+    )
+    check(
+        approval_prefix().find(":") == approval_prefix().byte_length() - 1,
+        "the prefix ends with a colon (payload follows)",
+    )
+
+    # Wall timestamp is epoch milliseconds in this decade; the
+    # monotonic read is boot-relative and therefore far smaller.
+    var wall = _wall_clock_ms()
+    check(
+        1_600_000_000_000 <= wall and wall <= 1_900_000_000_000,
+        "the audit timestamp is epoch milliseconds, got " + String(wall),
+    )
+    var mono = _monotonic_ms()
+    check(mono >= 0, "the monotonic clock never goes backwards")
+    check(
+        mono < wall,
+        "boot-relative time sits below the epoch, got "
+        + String(mono)
+        + " vs "
+        + String(wall),
+    )
+
+    # A real lapse must show in milliseconds: seconds-as-milliseconds
+    # truncates a 30ms sleep to 0.
+    var py_sleep = Python.evaluate("lambda: __import__('time').sleep(0.03)")
+    var ma = _monotonic_ms()
+    _ = py_sleep()
+    var mb = _monotonic_ms()
+    check(
+        mb - ma >= 20,
+        "30ms of real time shows in the tool-clock, got " + String(mb - ma),
+    )
+
+
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
     case_threads_share_registry()
@@ -372,5 +448,6 @@ def main() raises:
     case_two_mounts_share_one_registry()
     case_direct_api_and_middleware_agree()
     case_histogram_boundaries_keep_their_text()
+    case_agent_metrics_register_their_seven_names()
     print("")
     print("All metrics registry tests passed!")
