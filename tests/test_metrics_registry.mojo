@@ -41,6 +41,7 @@ from nova.agent.metrics import (
 from nova.observability.metrics import (
     MetricsMiddleware,
     metrics_counter,
+    metrics_gauge,
     metrics_histogram,
     metrics_inc,
     metrics_observe,
@@ -498,6 +499,92 @@ def case_excluded_path_and_error_path_bookkeeping() raises:
     metrics_reset()
 
 
+def case_le_equality_type_wins_reset_and_bare_hist() raises:
+    """``le`` is less-or-equal; the first type wins; re-register clears.
+
+    Prometheus ``le`` means "less than **or equal**" — an observation
+    exactly on the boundary must land in that finite bucket, and a
+    strict ``<`` silently drops it.  The first registration fixes a
+    metric's type (the existing entry wins), so a later ``gauge``
+    registration on an inc'd name cannot rewrite its ``# TYPE`` line —
+    and the counter keeps its integral rendering.  Re-registering a
+    histogram clears its bucket counts (documented ``metrics_histogram``
+    behavior).  And observing an *unregistered* histogram degrades to
+    the lone ``+Inf`` slot rather than nothing.
+    """
+    metrics_reset()
+
+    # 1. An observation exactly on the boundary counts (le, not lt).
+    var buckets = List[String]()
+    buckets.append("1")
+    metrics_histogram("nova_test_le", "le equality", buckets)
+    metrics_observe("nova_test_le", 1.0)
+    var body = metrics_render()
+    check(
+        body.find('nova_test_le_bucket{le="1"} 1') >= 0,
+        "value == bound lands in the finite bucket (le is <=)",
+    )
+    check(
+        body.find('nova_test_le_bucket{le="+Inf"} 1') >= 0,
+        "and the +Inf slot counts it too",
+    )
+
+    # 2. Re-registering clears the bucket counts.
+    metrics_histogram("nova_test_le", "re-registered", buckets)
+    body = metrics_render()
+    check(
+        body.find('nova_test_le_bucket{le="1"} 0') >= 0,
+        "re-registering the histogram zeroes its bucket counts",
+    )
+    check(
+        body.find('nova_test_le_bucket{le="+Inf"} 0') >= 0,
+        "including the +Inf slot",
+    )
+
+    # 3. The existing entry wins: a later gauge registration does not
+    #    rewrite a counter's type, and the value stays integral.
+    metrics_inc("nova_test_kind", 5)
+    metrics_gauge("nova_test_kind", "a latecomer gauge")
+    body = metrics_render()
+    check(
+        body.count("# TYPE nova_test_kind ") == 1,
+        "one metric, one TYPE line (the existing entry wins)",
+    )
+    check(
+        body.find("# TYPE nova_test_kind counter") >= 0,
+        "the first registered type is kept",
+    )
+    check(
+        body.find("nova_test_kind 5\n") >= 0,
+        "an integral counter renders without a decimal point",
+    )
+    check(
+        body.find("nova_test_kind 5.0") < 0,
+        "and never as a float",
+    )
+
+    # 4. Observing an unregistered histogram gets the lone +Inf slot.
+    metrics_observe("nova_test_bare", 2.5)
+    body = metrics_render()
+    check(
+        body.count("nova_test_bare_bucket") == 1,
+        "an unregistered histogram has exactly one bucket line",
+    )
+    check(
+        body.find('nova_test_bare_bucket{le="+Inf"} 1') >= 0,
+        "the +Inf slot is the one that exists",
+    )
+    check(
+        body.find("nova_test_bare_sum 2.5") >= 0,
+        "the sum is kept",
+    )
+    check(
+        body.find("nova_test_bare_count 1") >= 0,
+        "and the count",
+    )
+    metrics_reset()
+
+
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
     case_threads_share_registry()
@@ -505,6 +592,7 @@ def main() raises:
     case_two_mounts_share_one_registry()
     case_direct_api_and_middleware_agree()
     case_histogram_boundaries_keep_their_text()
+    case_le_equality_type_wins_reset_and_bare_hist()
     case_excluded_path_and_error_path_bookkeeping()
     case_agent_metrics_register_their_seven_names()
     print("")
