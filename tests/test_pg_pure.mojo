@@ -174,6 +174,34 @@ def case_extra_keys_dedupe_and_order() raises:
     var first = s.find("options=")
     var second = s.find("target_session_attrs=")
     check(first < second, "first-set order preserved: " + s)
+    check(
+        s.find("options=", first + 1) < 0,
+        "the re-set key appears exactly once: " + s,
+    )
+
+
+def case_defaults_render_and_extra_values_escape() raises:
+    """The untyped defaults land verbatim, and an extra value that
+    needs quoting is escaped by the same rule as typed fields."""
+    var cfg = ConnectionConfig()
+    var s = cfg.to_conninfo()
+    check(
+        s.find(" application_name=postgres.mojo") > 0,
+        "default application name: " + s,
+    )
+    check(s.find(" sslmode=prefer") > 0, "default sslmode: " + s)
+    check(
+        s.find(" connect_timeout=10") > 0,
+        "default connect timeout: " + s,
+    )
+
+    var cfg2 = ConnectionConfig()
+    cfg2.set("options", "a'b")
+    var s2 = cfg2.to_conninfo()
+    check(
+        s2.find("options='a\\'b'") >= 0,
+        "extra values escape like typed ones: " + s2,
+    )
 
 
 # ── text codecs ───────────────────────────────────────────────────
@@ -706,6 +734,7 @@ def main() raises:
     case_conninfo_escapes_password()
     case_conninfo_omits_empty_fields()
     case_extra_keys_dedupe_and_order()
+    case_defaults_render_and_extra_values_escape()
     case_bool_roundtrip()
     case_integer_roundtrip_and_bounds()
     case_float_specials()
