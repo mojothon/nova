@@ -227,6 +227,18 @@ def test_glob_match_semantics() raises:
         not _glob_match("order.[123]", "order.1"),
         "character classes are NOT supported (fnmatch would match)",
     )
+    _assert(
+        _glob_match("a*b*c", "aXbYc"),
+        "backtracking: the first star gives back what it ate",
+    )
+    _assert(
+        not _glob_match("a*b*c", "aXbXcX"),
+        "a middle-star match must still line up the tail",
+    )
+    _assert(
+        _glob_match("a*", "a"),
+        "a bare trailing star matches an exhausted topic",
+    )
 
 
 def test_unreachable_redis_is_named(port: Int) raises:
