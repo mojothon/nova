@@ -209,6 +209,7 @@ def _app_with_problems(include_instance: Bool = True) raises -> Nova:
     app.get("/legacy", _legacy_400)
     app.get("/retry", _retry_after)
     app.get("/dup", _already_problem)
+    app.get("/allowed", _method_not_allowed)
     var problems = ProblemDetailsMiddleware(include_instance)
     app.add_middleware(problems.install())
     var recovery = RecoveryMiddleware()
@@ -693,6 +694,51 @@ def case_truncate_cuts_exact_and_marks() raises:
     check(p2.detail.byte_length() <= 201, "cut point stays inside the budget (the mark costs 3)")
 
 
+def case_instance_stripped_from_foreign_problem_documents() raises:
+    """include_instance=False also reaches into documents the app
+    already produced as problems — the member comes back out."""
+    var app = _app_with_problems(False)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/dup")
+    var body = body_text(resp)
+    check(resp.status == 409, "status is preserved")
+    check(body.find("instance") < 0, "the instance member is stripped: " + body)
+    check(
+        body.find("already exists") >= 0,
+        "the rest of the document is untouched: " + body,
+    )
+
+
+def case_other_carried_headers_survive() raises:
+    """Retry-After is the documented example; Allow and Vary ride the
+    same list and must survive the rewrite too."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.get("/allowed")
+    check(resp.status == 405, "the status is preserved")
+    check(
+        String(resp.headers.get("Allow")) == "GET, POST",
+        "Allow survives: " + String(resp.headers.get("Allow")),
+    )
+    check(
+        String(resp.headers.get("Vary")) == "Accept-Encoding",
+        "Vary survives: " + String(resp.headers.get("Vary")),
+    )
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "and the body is a problem document",
+    )
+
+
+def _method_not_allowed(req: NovaRequest) raises -> Response:
+    var body = _json_body("method not supported here")
+    var resp = Response(status=405, body=body^)
+    resp.headers.set("Content-Type", "text/plain")
+    resp.headers.set("Allow", "GET, POST")
+    resp.headers.set("Vary", "Accept-Encoding")
+    return resp^
+
+
 def main() raises:
     """Run every problem-details case."""
     print("[nova.http] problem details (RFC 9457)")
@@ -716,6 +762,8 @@ def main() raises:
     case_middleware_is_idempotent()
     case_useful_headers_survive()
     case_instance_can_be_switched_off()
+    case_instance_stripped_from_foreign_problem_documents()
+    case_other_carried_headers_survive()
     case_middleware_rewrites_the_422()
     case_rejections_are_rewritten_when_problem_is_outside()
     case_bypassing_mount_keeps_the_default_body()
