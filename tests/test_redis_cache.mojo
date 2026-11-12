@@ -276,6 +276,42 @@ def test_middleware_redis_flow() raises:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def test_ttl_ceiling_and_entry_shape() raises:
+    """``ceil(ttl)`` is the stored EX, and cached_at is on the envelope.
+
+    A fractional TTL must round **up**: ``set(..., 2.5)`` stores ``EX 3``
+    — flooring to 2 evicts the entry half a second before its deadline,
+    and a cache that dies early is a cache that silently misses.  And
+    the stored envelope carries ``cached_at`` (age bookkeeping for the
+    middleware) — dropping the field would change the documented entry
+    shape with nothing to notice it.
+    """
+    var c = RedisResponseCache("127.0.0.1", _redis_port(), "nova:t9:")
+    var body = _bytes_of("z")
+    c.set("ceil", '"c"', body, "text/plain", 200, 2.5)
+    var v = c.get("ceil")
+    _assert(not _is_none(v), "the fractional-ttl entry is stored")
+    _assert(
+        Float64(py=Python.float(v["ttl"])) == 2.5,
+        "the envelope keeps the fractional ttl verbatim",
+    )
+    _assert(
+        Float64(py=Python.float(v["cached_at"])) > 0,
+        "cached_at is on the envelope",
+    )
+    _sleep(2.2)
+    _assert(
+        not _is_none(c.get("ceil")),
+        "still alive at 2.2s: EX was ceil'd to 3, not floored to 2",
+    )
+    _sleep(1.2)
+    _assert(
+        _is_none(c.get("ceil")),
+        "expired by 3.4s: the ceiling is the real deadline",
+    )
+    c.close()
+
+
 def main() raises:
     print("Redis response-cache tests")
     test_set_get_roundtrip()
@@ -287,4 +323,5 @@ def main() raises:
     test_fd_reuse()
     test_endpoint_slots_do_not_cross_reuse()
     test_middleware_redis_flow()
+    test_ttl_ceiling_and_entry_shape()
     print("Nova Redis cache test PASSED.")
