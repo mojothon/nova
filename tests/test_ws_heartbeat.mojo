@@ -29,6 +29,7 @@ from flare.ws import WsClient, WsFrame, WsOpcode
 from nova.ws import (
     DEFAULT_HEARTBEAT_MS,
     DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    DEFAULT_HEARTBEAT_TICK_MS,
     WsHeartbeat,
     WsHub,
     WsHubConfig,
@@ -195,6 +196,12 @@ def test_policy_off() raises:
     var cfg = hb.to_hub_config()
     if cfg.heartbeat_ms != 0 or cfg.heartbeat_timeout_ms != 0:
         raise Error("off: hub config carries heartbeat values")
+    if cfg.poll_tick_ms != DEFAULT_HEARTBEAT_TICK_MS:
+        raise Error(
+            "off: the poll tick stays at the default (clamping it to a"
+            " zero interval would busy-loop the hub), got "
+            + String(cfg.poll_tick_ms)
+        )
 
 
 def test_policy_to_hub_config() raises:
