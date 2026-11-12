@@ -14,8 +14,8 @@ from std.python import Python, PythonObject
 from std.collections import List
 from std.os import abort
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
-from nova.orm.pyparams import params_from_python, value_to_dbvalue
-from nova.orm.rowvalue import DbValue
+from nova.orm.pyparams import params_from_python, params_to_python, rows_from_cursor, value_to_dbvalue
+from nova.orm.rowvalue import DbValue, KIND_INT, KIND_TEXT
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -154,6 +154,66 @@ def test_parameter_types() raises:
         _assert_true(r2[0].is_null(), "None param binds NULL")
     finally:
         db.close()
+
+
+def test_pyparams_conversions_direct() raises:
+    """The two boundary conversions hold their shapes directly: the
+    outbound sequence carries Python's own types, the inbound one
+    classifies bool before int, and a cursor's ``description`` names
+    the columns of every returned row."""
+    # Outbound: null / int / float / text keep their kinds.
+    var ps = List[DbValue]()
+    ps.append(DbValue.null())
+    ps.append(DbValue.integer(42))
+    ps.append(DbValue.real(2.5))
+    ps.append(DbValue.text("x"))
+    var py = params_to_python(ps)
+    _assert_true(Int(py=py.__len__()) == 4, "four parameters out")
+    _assert_true(Bool(py=py[0] == PythonObject(None)), "null becomes None")
+    _assert_true(Int(py=py[1]) == 42, "int stays an int")
+    var ftype = Python.import_module("builtins").type(py[2]).__name__
+    _assert_true(String(py=ftype) == "float", "float stays a float")
+    _assert_true(String(py=py[3]) == "x", "text stays text")
+
+    # Inbound: bool is classified before int (a bool IS an int in Python),
+    # and it still lands as the integer 1/0 a column would hold.
+    var back = params_from_python(
+        Python.evaluate("lambda: (True, False, 7, 's')")()
+    )
+    _assert_true(len(back) == 4, "four parameters in")
+    _assert_true(
+        back[0].kind == KIND_INT and back[0].as_int() == 1,
+        "True is the integer 1",
+    )
+    _assert_true(
+        back[1].kind == KIND_INT and back[1].as_int() == 0,
+        "False is the integer 0",
+    )
+    _assert_true(back[2].as_int() == 7, "int passes through")
+    _assert_true(
+        back[3].kind == KIND_TEXT and back[3].as_text() == "s",
+        "text is classified last",
+    )
+
+    # A cursor: description names the columns, rows carry those names —
+    # including a rename the query chose.
+    var cursor = Python.evaluate(
+        "lambda: type('C', (), {"
+        "'description': (('total',), ('nm',)),"
+        "'fetchall': lambda self: [(1, 'a'), (2, 'b')]})()"
+    )()
+    var rows = rows_from_cursor(cursor)
+    _assert_true(len(rows) == 2, "two rows out of the cursor")
+    _assert_true(
+        rows[0].get("total").as_int() == 1
+        and rows[0].get("nm").as_text() == "a",
+        "the rename reports the new name",
+    )
+    _assert_true(
+        rows[1].get("total").as_int() == 2 and rows[1].get("nm").as_text() == "b",
+        "row two maps by position",
+    )
+    print("[PASS] pyparams_conversions_direct")
 
 
 def test_executemany() raises:
@@ -346,6 +406,7 @@ def test_statement_cache_reuse() raises:
 def main() raises:
     test_basic_crud()
     test_parameter_types()
+    test_pyparams_conversions_direct()
     test_executemany()
     test_transactions()
     test_errors()
