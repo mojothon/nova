@@ -286,6 +286,61 @@ def test_defaults_and_accessors() raises:
 # ── main dispatch ─────────────────────────────────────────────────────────────
 
 
+def test_escape_edges_and_retry_parsing() raises:
+    """Unknown escapes survive verbatim, and retry parses strictly.
+
+    The escape table has exactly four members; anything else after a
+    backslash is *kept verbatim* — dropping the backslash would
+    silently rewrite data nobody asked to change.  ``retry_ms`` parses
+    signed decimals only: a negative value round-trips through the
+    file, and garbage digits become 0 rather than the digits before
+    the junk.
+    """
+    var journal = _fresh("escape-edges")
+    journal.append(SseEvent("keep \\q verbatim", "a\\tb", "id\\x", -500))
+    var reader = SseJournal(_path("escape-edges"))
+    var events = reader.events()
+    check(len(events) == 1, "hostile metadata still forms one record")
+    check(
+        events[0].data == "keep \\q verbatim",
+        "an unknown escape is kept verbatim, got " + events[0].data,
+    )
+    check(
+        events[0].event_type == "a\\tb",
+        "the type field escapes too, got " + events[0].event_type,
+    )
+    check(
+        events[0].id == "id\\x",
+        "the id field escapes too, got " + events[0].id,
+    )
+    check(
+        events[0].retry_ms == -500,
+        "retry parses signed, got " + String(events[0].retry_ms),
+    )
+
+    # Garbage digits in the retry slot: 0, not a partial parse.
+    # The unknown-escape branch is only reachable from a *foreign* line —
+    # append() doubles every backslash first — so this line is written
+    # by hand, the way a foreign writer or a manual repair would.
+    var handle = open(_path("escape-edges"), "a")
+    handle.write("g1\tevt\t12x\tjunk-retry\n")
+    handle.write("x9\tevt\t-1\tpath \\q data\n")
+    handle.close()
+    var reader2 = SseJournal(_path("escape-edges"))
+    var evs = reader2.events()
+    check(
+        evs[len(evs) - 2].retry_ms == 0,
+        "garbage retry digits parse as 0, not partially, got "
+        + String(evs[len(evs) - 2].retry_ms),
+    )
+    check(
+        evs[len(evs) - 1].data == "path \\q data",
+        "a foreign line's unknown escape is kept verbatim, got "
+        + evs[len(evs) - 1].data,
+    )
+    print("[PASS] escape_edges_and_retry_parsing")
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("records survive a restart")
@@ -301,6 +356,7 @@ def main() raises:
     tests.append("push and record does both halves")
     tests.append("construction rejects nonsense")
     tests.append("defaults and accessors")
+    tests.append("escape edges and retry parsing")
 
     var passed = 0
     var total = len(tests)
@@ -332,6 +388,8 @@ def main() raises:
                 test_construction_rejects_nonsense()
             elif name == "defaults and accessors":
                 test_defaults_and_accessors()
+            elif name == "escape edges and retry parsing":
+                test_escape_edges_and_retry_parsing()
             passed += 1
             print("[PASS] " + name)
         except e:
