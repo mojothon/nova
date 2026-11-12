@@ -16,6 +16,7 @@ from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.orm.pool import ConnectionPool
+from nova.orm.pool import _url_to_path
 from nova.orm.pool_session import PooledSession
 from nova.orm.model import NovaModel
 from nova.testing.check import check
@@ -686,6 +687,76 @@ def test_pooled_session_double_begin_and_close_with_open_txn() raises:
     print("[PASS] pooled_session_double_begin_and_close_with_open_txn")
 
 
+def test_pool_url_pragmas_and_closed_release() raises:
+    """The URL round-trip, the factory PRAGMAs, and the release guard.
+
+    A pool seeded with ``min_size=0`` makes the first acquire a
+    factory-made connection, so the helper's PRAGMAs are observable
+    instead of being masked by the seed loop.  ``db_url()`` must give
+    back the URL the caller passed — the pool is the only place that
+    still knows it.  And releasing into a closed pool must raise, not
+    quietly queue a connection nobody will ever drain.
+    """
+    var db = "/tmp/nova_pool_pragma.db"
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+    var url = "sqlite:///" + db
+    var pool = ConnectionPool.connect(url, min_size=0, max_size=2, timeout=1.0)
+
+    check(
+        pool.db_url() == url,
+        "db_url() returns the URL the caller passed, got " + pool.db_url(),
+    )
+    check(
+        _url_to_path(url, "sqlite:///") == db,
+        "the sqlite scheme strips to the file path",
+    )
+    check(
+        _url_to_path("postgresql://u:p@h/db", "postgresql://") == "u:p@h/db",
+        "the postgres scheme keeps the conninfo body",
+    )
+
+    var conn = pool.acquire()  # factory-made: the seed loop never ran
+    var fk = Python.evaluate(
+        "lambda c: c.execute('PRAGMA foreign_keys').fetchone()[0]"
+    )
+    check(
+        Int(py=fk(conn)) == 1,
+        "factory connections enforce foreign keys",
+    )
+    var jm = Python.evaluate(
+        "lambda c: c.execute('PRAGMA journal_mode').fetchone()[0]"
+    )
+    check(
+        String(jm(conn)) == "wal",
+        "factory connections run WAL, got " + String(jm(conn)),
+    )
+    pool.release(conn)
+    pool.close()
+
+    var raised = False
+    var refusal = ""
+    try:
+        pool.release(conn)
+    except e:
+        raised = True
+        refusal = String(e)
+    check(
+        raised,
+        "releasing into a closed pool raises instead of queueing silently",
+    )
+    check(
+        refusal.find("pool is closed") >= 0,
+        "the refusal names the pool state, not some deeper accident: "
+        + refusal,
+    )
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+    print("[PASS] pool_url_pragmas_and_closed_release")
+
+
 def main() raises:
     test_pool_create_sqlite()
     test_pool_acquire_release()
@@ -697,6 +768,7 @@ def main() raises:
     test_pool_unsupported_scheme()
     test_pool_release_returns_clean_connection()
     test_pool_grows_past_min_size()
+    test_pool_url_pragmas_and_closed_release()
     test_pooled_session_transaction_holds_its_connection()
     test_pooled_session_crud_joins_the_open_transaction()
     test_pooled_session_transaction_fits_a_one_connection_pool()
