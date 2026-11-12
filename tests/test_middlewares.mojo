@@ -841,6 +841,45 @@ def test_legacy_keeps_validation_array() raises:
     )
     print("[PASS] legacy_keeps_validation_array")
 
+def test_legacy_leaves_foreign_bodies_and_fits_content_length() raises:
+    """A body Nova did not write is not ours to rewrite, and a rewritten
+    body ships with a Content-Length that matches it exactly."""
+    var app = Nova()
+    var lm = LegacyErrorBodiesMiddleware()
+    app.add_middleware(lm.install())
+    app.get("/plain", _plain_404)
+    app.get("/long", _problem_resp)
+    var client = TestClient.from_app(app)
+
+    var plain = client.get("/plain")
+    assert_true(plain.status == 404, "the status passes through")
+    assert_true(
+        _body_str(plain) == "nope"
+        and String(plain.headers.get("Content-Type")).find("text/plain") == 0,
+        "a non-problem error body is untouched",
+    )
+
+    var rewritten = client.get("/long")
+    var body = _body_str(rewritten)
+    assert_true(
+        body.find('{\"status\":409,\"detail\":\"conflicting state\"}') == 0,
+        "the rewrite still lands: " + body,
+    )
+    assert_true(
+        String(rewritten.headers.get("Content-Length"))
+        == String(body.byte_length()),
+        "content-length matches the rewritten body, got "
+        + String(rewritten.headers.get("Content-Length"))
+        + " vs " + String(body.byte_length()),
+    )
+
+
+def _plain_404(req: NovaRequest) raises -> Response:
+    var resp = Response(status=404, body=_doc_bytes("nope"))
+    resp.headers.set("Content-Type", "text/plain; charset=utf-8")
+    return resp^
+
+
 def main() raises:
     print("=== Nova Middleware Tests ===\n")
 
@@ -889,6 +928,7 @@ def main() raises:
     # LegacyErrorBodiesMiddleware
     test_legacy_rewrites_problem_document()
     test_legacy_keeps_validation_array()
+    test_legacy_leaves_foreign_bodies_and_fits_content_length()
 
     # Composition
     test_composition_basic()
