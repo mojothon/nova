@@ -22,6 +22,7 @@ Run: pixi run mojo run -I src tests/test_trace_span.mojo
 """
 
 from std.collections import List
+from std.python import PythonObject
 
 from nova.observability.trace import (
     trace_export_ndjson,
@@ -31,6 +32,11 @@ from nova.observability.trace import (
 )
 from nova.observability.trace.context import _current_context
 from nova.observability.trace.native import native_at, native_clear, native_len
+from nova.observability.trace.store import (
+    _is_py_none,
+    _new_hex_id,
+    _span_records_to_py,
+)
 from nova.testing.check import check
 
 
@@ -214,6 +220,68 @@ def case_indices_stay_aligned_across_many_spans() raises:
     )
 
 
+def case_span_records_to_py_shape_and_ids() raises:
+    """The export bridge hands Python nine slots per span, in order.
+
+    Every exporter — ndjson, OTLP — was written against this slot list,
+    and nothing else in the package crosses into Python per span.  Slot
+    order, id widths and the index/attr shapes are therefore a wire
+    format, not an implementation detail.
+    """
+    trace_reset()
+    var root = trace_span_start("root", {"k": "v"})
+    var child = trace_span_start("child")
+    var recs = _span_records_to_py()
+    check(Int(py=recs.__len__()) == 2, "two spans in the export")
+
+    var r0 = recs[0]
+    check(Int(py=r0.__len__()) == 9, "nine slots per span")
+    var trace_id = String(py=r0[0])
+    check(len(trace_id.bytes()) == 32, "trace id is 32 hex chars: " + trace_id)
+    check(String(py=r0[1]) == root, "span id is slot 1")
+    check(String(py=r0[2]) == "", "a root span has no parent id")
+    check(String(py=r0[3]) == "root", "the name is slot 3")
+    check(Int(py=r0[4]) > 0, "startNs is a positive int in slot 4")
+    check(String(py=r0[6]) == "ok", "the status is slot 6")
+    check(Int(py=r0[7]) == -1, "a root span records parent index -1")
+    var attrs = r0[8]
+    check(Int(py=attrs.__len__()) == 2, "attrs stay a flat k/v list")
+    check(
+        String(py=attrs[0]) == "k" and String(py=attrs[1]) == "v",
+        "attrs keep their order",
+    )
+
+    var r1 = recs[1]
+    check(String(py=r1[1]) == child, "child span id is slot 1")
+    check(String(py=r1[2]) == root, "the parent id is slot 2")
+    check(
+        Int(py=r1[7]) == 0,
+        "a child records its parent's index, not a timestamp",
+    )
+    check(
+        Int(py=r1[7]) < Int(py=r1[4]),
+        "the index is not confused with startNs",
+    )
+    # The same trace: a child inherits the trace id of its root.
+    check(String(py=r1[0]) == trace_id, "one trace id for the whole tree")
+
+    # Id widths follow W3C: 8 bytes → 16 chars, 16 bytes → 32 chars.
+    check(len(_new_hex_id(8).bytes()) == 16, "span ids are 16 hex chars")
+    check(len(_new_hex_id(16).bytes()) == 32, "trace ids are 32 hex chars")
+    var hex_id = _new_hex_id(16)
+    for i in range(hex_id.byte_length()):
+        var c = hex_id.unsafe_ptr()[unsafe_offset=i]
+        check(
+            (c >= UInt8(48) and c <= UInt8(57)) or (c >= UInt8(97) and c <= UInt8(102)),
+            "ids are lowercase hex: " + hex_id,
+        )
+
+    # ``_is_py_none`` is identity, not truthiness: 0 and "" are not None.
+    check(_is_py_none(PythonObject(None)), "None is None")
+    check(not _is_py_none(PythonObject(0)), "0 is not None")
+    check(not _is_py_none(PythonObject("")), "empty string is not None")
+
+
 def main() raises:
     case_nested_spans_restore_the_parent()
     case_a_drained_store_does_not_trick_the_index()
@@ -221,3 +289,4 @@ def main() raises:
     case_the_current_span_records_its_own_index()
     case_the_index_never_reaches_the_export()
     case_indices_stay_aligned_across_many_spans()
+    case_span_records_to_py_shape_and_ids()
