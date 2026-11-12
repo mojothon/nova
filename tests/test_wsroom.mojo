@@ -92,11 +92,18 @@ def test_logic_membership() raises:
     var ids = room.peer_ids()
     if len(ids) != 2:
         raise Error("membership: peer_ids want len 2, got " + String(len(ids)))
+    if ids[0] != 7 or ids[1] != 9:
+        raise Error("membership: peer_ids keep join order, got "
+            + String(ids[0]) + "," + String(ids[1]))
     room.leave(9)
     room.leave(9)  # absent: no-op
     if room.member_count() != 1:
         raise Error("membership: want 1 member after leave, got "
             + String(room.member_count()))
+    var rest = room.peer_ids()
+    if rest[0] != 7:
+        raise Error("membership: leave(9) removes 9, keeping [7], got "
+            + String(rest[0]))
     var delivered = room.broadcast("nobody-home")
     if delivered != 0:
         raise Error("membership: no-hub broadcast want 0, got "
