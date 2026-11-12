@@ -413,6 +413,82 @@ def test_cache_instances_keep_their_own_ttl() raises:
     print("[PASS] cache_instances_keep_their_own_ttl")
 
 
+def test_security_headers_stamp_every_field_and_skip_empty_ones() raises:
+    """Every configured header is stamped with its exact value, and an
+    empty/zero field means "send nothing" — not "send an empty header"."""
+    var app_all = Nova()
+    app_all.disable_openapi_docs()
+    var mw_all = SecurityHeadersMiddleware(SecurityHeadersConfig())
+    app_all.add_middleware(mw_all.install())
+    app_all.get("/hi", _ok)
+    var ca = TestClient.from_app(app_all)
+    var ra = ca.get("/hi", headers=HeaderMap())
+    check(
+        String(ra.headers.get("Content-Security-Policy")) == "",
+        "a CSP is opt-in — the default config sends none",
+    )
+    check(
+        String(ra.headers.get("X-Content-Type-Options")) == "nosniff",
+        "nosniff is stamped by default",
+    )
+    check(
+        String(ra.headers.get("Referrer-Policy"))
+        == "strict-origin-when-cross-origin",
+        "the referrer policy is stamped",
+    )
+    check(
+        String(ra.headers.get("Permissions-Policy"))
+        == "accelerometer=(), camera=(), geolocation=(), microphone=(), payment=()",
+        "the permissions policy is stamped verbatim",
+    )
+    check(
+        String(ra.headers.get("Cross-Origin-Embedder-Policy")) == "require-corp",
+        "COEP is stamped",
+    )
+    check(
+        String(ra.headers.get("Cross-Origin-Opener-Policy")) == "same-origin",
+        "COOP is stamped",
+    )
+    check(
+        String(ra.headers.get("Cross-Origin-Resource-Policy")) == "same-origin",
+        "CORP is stamped",
+    )
+
+    var quiet = SecurityHeadersConfig()
+    quiet.content_security_policy = ""
+    quiet.x_content_type_options = ""
+    quiet.permissions_policy = ""
+    quiet.hsts_max_age = 0
+    quiet.cross_origin_opener_policy = ""
+    var app_quiet = Nova()
+    app_quiet.disable_openapi_docs()
+    var mw_quiet = SecurityHeadersMiddleware(quiet)
+    app_quiet.add_middleware(mw_quiet.install())
+    app_quiet.get("/hi", _ok)
+    var cq = TestClient.from_app(app_quiet)
+    var rq = cq.get("/hi", headers=HeaderMap())
+    check(
+        String(rq.headers.get("Content-Security-Policy")) == "",
+        "an empty CSP sends no header",
+    )
+    check(
+        String(rq.headers.get("X-Content-Type-Options")) == "",
+        "an empty nosniff sends no header",
+    )
+    check(
+        String(rq.headers.get("Permissions-Policy")) == "",
+        "an empty permissions policy sends no header",
+    )
+    check(
+        String(rq.headers.get("Strict-Transport-Security")) == "",
+        "hsts 0 disables the header entirely",
+    )
+    check(
+        String(rq.headers.get("Cross-Origin-Opener-Policy")) == "",
+        "an empty COOP sends no header",
+    )
+
+
 def main() raises:
     test_two_apps_keep_distinct_origins()
     test_instance_does_not_accept_the_other_origin()
@@ -424,6 +500,7 @@ def main() raises:
     test_credentialed_instance_never_answers_wildcard()
     test_wildcard_with_credentials_refuses_rather_than_echoing_star()
     test_security_headers_instances_do_not_overwrite_each_other()
+    test_security_headers_stamp_every_field_and_skip_empty_ones()
     test_csrf_instances_keep_their_own_exempt_paths()
     test_cache_instances_keep_their_own_ttl()
     test_request_id_header_name_and_prefix_are_per_instance()
