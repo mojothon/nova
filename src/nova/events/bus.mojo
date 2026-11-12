@@ -139,9 +139,14 @@ struct CrossProcessBus(Movable):
     while running.is_set():
         try:
             data, _addr = sock.recvfrom(65536)
-            msg = json.loads(data.decode('utf-8'))
-            topic = msg['t']
-            payload = msg['p']
+            # A malformed datagram from anywhere on the shared multicast
+            # group must not kill this worker's receive loop — skip it.
+            try:
+                msg = json.loads(data.decode('utf-8'))
+                topic = msg['t']
+                payload = msg['p']
+            except Exception:
+                continue
             with lock:
                 pats = [p for p in list(callbacks.keys()) if fnmatch.fnmatch(topic, p)]
                 snap = [(p, list(callbacks[p])) for p in pats]

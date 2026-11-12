@@ -200,6 +200,66 @@ def test_lifecycle_idempotent() raises:
 # ── Test runner ───────────────────────────────────────────────────────────
 
 
+def test_garbage_datagram_does_not_deafen_the_bus() raises:
+    """A non-JSON datagram on the shared group must not kill the loop.
+
+    224.0.0.251 is an admin-scoped group any process can write to; one
+    malformed packet used to break the receive thread outright — the
+    bus went silently deaf while ``is_running()`` still reported True.
+    The garbage packet is skipped and the next real publish arrives.
+    """
+    var bus = CrossProcessBus(port=47363)
+    var pair = _make_recorder()
+    var rec = pair[PythonObject(0)]
+    bus.on("g.*", pair[PythonObject(1)])
+    bus.start()
+    try:
+        # Raw garbage from a sibling socket on the same group/port.
+        var sock = Python.import_module("socket")
+        var raw = Python.evaluate(
+            "lambda: __import__('socket').socket("
+            "__import__('socket').AF_INET, __import__('socket').SOCK_DGRAM)"
+        )()
+        _ = raw.setsockopt(
+            sock.IPPROTO_IP, sock.IP_MULTICAST_IF, sock.inet_aton("127.0.0.1")
+        )
+        _ = raw.setsockopt(sock.IPPROTO_IP, sock.IP_MULTICAST_LOOP, 1)
+        var dest = Python.evaluate("lambda p: ('224.0.0.251', p)")(
+            PythonObject(47363)
+        )
+        _ = raw.sendto(Python.evaluate("lambda: b'not-json{{{'")(), dest)
+        _sleep_ms(400.0)  # the garbage is processed and skipped
+        bus.publish("g.after", PythonObject("alive"))
+        _sleep_ms(900.0)
+        assert_true(
+            _py_len(rec) == 1,
+            "the bus still delivers after a garbage datagram",
+        )
+        var topic = String(rec[PythonObject(0)][PythonObject(0)])
+        assert_true(topic == "g.after", "the post-garbage topic arrives")
+    finally:
+        bus.stop()
+
+
+def test_stop_really_stops_the_thread() raises:
+    """``stop()`` must end the receive thread, not just clear the flag.
+
+    The loop's 0.5 s poll timeout is what makes ``stop()`` possible: the
+    thread wakes on the timeout, sees the cleared flag, exits.  A drift
+    to a blocking ``recvfrom`` leaves the thread wedged forever — the
+    flag is clear but the socket reader never lets go.
+    """
+    var bus = CrossProcessBus(port=47364)
+    bus.start()
+    var thread = bus._thread
+    bus.stop()
+    _sleep_ms(300.0)
+    var alive = Bool(py=Python.int(thread.is_alive()))
+    assert_true(
+        not alive, "the receive thread is gone after stop(), not wedged"
+    )
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_self_publish_delivers")
@@ -209,6 +269,8 @@ def main() raises:
     tests.append("test_two_buses_same_port_both_receive")
     tests.append("test_handler_exception_isolated")
     tests.append("test_lifecycle_idempotent")
+    tests.append("test_garbage_datagram_does_not_deafen_the_bus")
+    tests.append("test_stop_really_stops_the_thread")
 
     var passed: Int = 0
     var failed: Int = 0
@@ -230,6 +292,10 @@ def main() raises:
                 test_handler_exception_isolated()
             if name == "test_lifecycle_idempotent":
                 test_lifecycle_idempotent()
+            if name == "test_garbage_datagram_does_not_deafen_the_bus":
+                test_garbage_datagram_does_not_deafen_the_bus()
+            if name == "test_stop_really_stops_the_thread":
+                test_stop_really_stops_the_thread()
             passed += 1
             var _out2 = Python.evaluate(
                 "lambda s: __import__('sys').stdout.write(s)"
