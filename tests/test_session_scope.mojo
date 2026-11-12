@@ -295,6 +295,73 @@ def case_session_api_without_middleware_raises() raises:
     )
 
 
+def case_defaults_clear_absent_del_and_snapshot() raises:
+    """Defaults fire only on absence; clear empties every slot and lives on.
+
+    ``*_or`` is the read API handlers lean on: the fallback must fire
+    for a missing key — and a stored ``False`` must not be confused with
+    the default (the existing case only stores ``True``).  ``has`` is
+    the whole-scope probe: it has to see all four slots, not just the
+    strings.  ``del_*`` on an absent key is a documented no-op.  And
+    ``clear`` drops every slot while the scope keeps working — plus
+    ``strings()`` really hands back the contents, not empty stubs.
+    """
+    var s = RequestScope()
+
+    # 1. The fallback fires for missing keys in every typed slot.
+    check(
+        s.string_or("missing.s", "fallback") == "fallback",
+        "string_or falls back when the key is absent",
+    )
+    check(
+        s.int_or("missing.i", 42) == 42,
+        "int_or falls back when the key is absent",
+    )
+    check(s.bool_or("missing.b", True), "bool_or falls back when absent")
+
+    # 2. A stored False is a value, not the default.
+    s.set_bool("k.b", False)
+    check(
+        not s.bool_or("k.b", True),
+        "a stored False must not read as the default",
+    )
+
+    # 3. has() sees all four slots.
+    s.set_string("k.s", "v")
+    s.set_int("k.i", 1)
+    s.set_object("k.o", PythonObject("py"))
+    check(s.has("k.s"), "has sees strings")
+    check(s.has("k.i"), "has sees ints")
+    check(s.has("k.b"), "has sees bools")
+    check(s.has("k.o"), "has sees objects")
+    check(not s.has("k.nope"), "has is False for a genuinely absent key")
+
+    # 4. del_* on an absent key is a no-op.
+    s.del_string("absent.s")
+    s.del_int("absent.i")
+    s.del_bool("absent.b")
+    s.del_object("absent.o")
+
+    # 5. strings() hands back the real contents.
+    var snap = s.strings()
+    check(
+        snap["k.s"] == "v",
+        "the string snapshot carries the stored values",
+    )
+
+    # 6. clear() empties every slot; the scope stays usable.
+    s.clear()
+    check(not s.has("k.s"), "clear drops strings")
+    check(not s.has("k.i"), "clear drops ints")
+    check(not s.has("k.b"), "clear drops bools")
+    check(not s.has("k.o"), "clear drops objects")
+    s.set_string("after.clear", "yes")
+    check(
+        s.string_or("after.clear", "no") == "yes",
+        "the scope is still writable after clear",
+    )
+
+
 def main() raises:
     print()
     print("=== Nova Sessions over req.scope ===")
@@ -302,6 +369,7 @@ def main() raises:
 
     case_scope_typed_slots()
     case_scope_copies_alias()
+    case_defaults_clear_absent_del_and_snapshot()
     case_session_mojo_api_persists()
     case_session_never_materialises_di()
     case_legacy_bridge_round_trips()
