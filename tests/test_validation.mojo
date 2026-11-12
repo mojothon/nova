@@ -15,6 +15,7 @@ from std.collections import List, Dict
 from json.parser import loads
 
 from nova.validation import Schema, Field, ValidationResult
+from nova.validation.field import FieldConfig
 from nova.testing.client import body_text
 
 
@@ -182,6 +183,61 @@ def test_enum_invalid_message() raises:
 # ═══════════════════════════════════════════════════════════════════
 #  Type checks
 # ═══════════════════════════════════════════════════════════════════
+
+
+def test_field_descriptor_state_and_copy_semantics() raises:
+    """The builder writes what the accessors read, and enum_vals hands
+    out a **copy** — a caller mutating the returned list must not
+    corrupt the field's own rule.
+
+    The accessors are the seam Schema and the OpenAPI generator both
+    read; if `enum_vals` returned the live list, one caller appending
+    would silently widen every later validation of that field.
+    """
+    var f = FieldConfig.required()
+    f.min_length(2)
+    f.max_length(9)
+    var roles = List[String]()
+    roles.append("admin")
+    roles.append("viewer")
+    f.enum_values(roles^)
+    f.of_type("string")
+
+    assert_true(f.is_required(), "required() marks the field required")
+    assert_true(f.min_len() == 2, "min_length is stored")
+    assert_true(f.max_len() == 9, "max_length is stored")
+    assert_true(f.default_val() == "", "a required field has no default")
+    var vals = f.enum_vals()
+    assert_true(len(vals) == 2, "both enum members come back")
+    assert_true(vals[0] == "admin" and vals[1] == "viewer", "members keep order")
+
+    # The copy: append to what we got, the field must not notice.
+    vals.append("root")
+    var again = f.enum_vals()
+    assert_true(
+        len(again) == 2,
+        "mutating a returned list cannot widen the field, got "
+        + String(len(again)),
+    )
+
+    var opt = FieldConfig.optional("guest")
+    assert_true(not opt.is_required(), "optional() marks the field optional")
+    assert_true(
+        opt.default_val() == "guest",
+        "optional carries its default verbatim",
+    )
+    assert_true(
+        opt.min_len() == 0 and opt.max_len() == 0,
+        "a fresh field has no length bounds",
+    )
+
+    var typed = FieldConfig.optional()
+    typed.of_type("int")
+    assert_true(typed.type_name == "int", "of_type overrides the default")
+    assert_true(
+        FieldConfig().type_name == "string",
+        "the unconfigured type is string",
+    )
 
 
 def test_int_field_accepts_number() raises:
@@ -378,6 +434,7 @@ def main() raises:
     tests.append("test_multiple_errors_collected")
     tests.append("test_error_response_422_shape")
     tests.append("test_mixed_schema")
+    tests.append("test_field_descriptor_state_and_copy_semantics")
 
     var passed = 0
     var total = len(tests)
@@ -426,6 +483,8 @@ def main() raises:
                 test_error_response_422_shape()
             elif name == "test_mixed_schema":
                 test_mixed_schema()
+            elif name == "test_field_descriptor_state_and_copy_semantics":
+                test_field_descriptor_state_and_copy_semantics()
             else:
                 raise Error("unknown test: " + name)
             print("PASS: " + name)
