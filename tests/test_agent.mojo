@@ -25,7 +25,9 @@ from std.python import Python, PythonObject
 from nova.agent import Agent, approval_prefix
 from nova.agent.agent import _vendor_defaults
 from nova.mcp.client import McpClient
-from nova.agent.vendor import _VendorDefaults
+from nova.agent.vendor import _VendorDefaults, _validate_tool_output
+from nova.mcp.types import JsonSchema
+from json.prelude import loads
 from nova.llm.extra import (
     ModelPricing,
     OpenAICompatProvider,
@@ -744,6 +746,61 @@ def test_tool_output_schema_validation() raises:
     )
 
 
+def test_validate_tool_output_direct() raises:
+    """The four arms of ``_validate_tool_output``, without a server.
+
+    The e2e test only reaches the unparseable arm.  The arm that
+    matters most is JSON that *parses* but violates the schema: the
+    reason must be a bullet list of ``- path: message`` lines, because
+    that is what the LLM reads to fix its next call.
+    """
+    # 1. No schema declared: byte-exact passthrough, even for non-JSON.
+    var no_schema = JsonSchema()
+    assert_true(
+        _validate_tool_output("plain text, not JSON", no_schema)
+        == "plain text, not JSON",
+        "schema-less tools pass their output through untouched",
+    )
+
+    var int_schema = JsonSchema('{"type": "integer"}')
+
+    # 2. A satisfying document comes back identical — not re-serialized.
+    assert_true(
+        _validate_tool_output("3", int_schema) == "3",
+        "a satisfying document passes verbatim",
+    )
+
+    # 3. Parses, but violates the schema: a payload, not the raw text.
+    var wrong = _validate_tool_output('"three"', int_schema)
+    assert_true(
+        wrong.find('"error":"tool output failed schema validation"') >= 0,
+        "the error line is fixed text: " + wrong,
+    )
+    assert_true(
+        wrong.find('"reason":"- ') >= 0,
+        "the reason opens with a bullet the LLM can parse: " + wrong,
+    )
+    assert_true(
+        wrong.find("Expected type integer") >= 0,
+        "the reason carries the validator's message: " + wrong,
+    )
+    assert_true(
+        wrong.find("three") >= 0,
+        "the offending output is preserved, not swallowed: " + wrong,
+    )
+    assert_true(
+        wrong.find('"expected_schema":{"type":"integer"}') >= 0,
+        "the expected schema rides along verbatim: " + wrong,
+    )
+
+    # 4. Unparseable output names exactly why.
+    var bad = _validate_tool_output("not-a-number", int_schema)
+    assert_true(
+        bad.find('"reason":"tool output is not valid JSON"') >= 0,
+        "the unparseable arm says exactly why: " + bad,
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
@@ -776,6 +833,7 @@ def main() raises:
     tests.append("test_run_stream_tool")
     tests.append("test_run_parallel_tools")
     tests.append("test_tool_output_schema_validation")
+    tests.append("test_validate_tool_output_direct")
     tests.append("test_agent_observability")
 
     for i in range(len(tests)):
@@ -822,6 +880,8 @@ def main() raises:
                 test_run_parallel_tools()
             elif name == "test_tool_output_schema_validation":
                 test_tool_output_schema_validation()
+            elif name == "test_validate_tool_output_direct":
+                test_validate_tool_output_direct()
             passed += 1
             print("  PASS " + name)
         except e:
