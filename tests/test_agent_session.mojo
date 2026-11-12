@@ -101,8 +101,75 @@ def test_session_persistence() raises:
     p.close()
 
 
+def test_compact_edges_budget_zero_short_and_title() raises:
+    """Budget 0 is unlimited, a too-short history never folds, and the
+    summary truncates at exactly 80 bytes.
+
+    ``over_budget`` treats a non-positive budget as "no ceiling" —
+    dropping that guard makes an unbudgeted session fold itself.  A
+    history no longer than ``keep_recent + 1`` has nothing safe to
+    fold: the guard removal folds *zero* messages yet still rewrites
+    the history (it grows by a vacuous summary).  ``title`` defaults to
+    the session id.  And the digest cuts at 80 bytes with an ellipsis —
+    a short folded message must appear verbatim (no ellipsis), while a
+    long one loses its tail.
+    """
+    # 1. Budget 0 (or negative) means unlimited: never over, never folds.
+    var zero = AgentSession(session_id="s-zero", token_budget=0)
+    zero.add_user("x")
+    zero.add_assistant("y")
+    _assert_true(
+        not zero.over_budget(), "a zero budget is unlimited, not always-over"
+    )
+    _assert_true(
+        not zero.compact(), "an unbudgeted session never folds"
+    )
+
+    # 2. A history no longer than keep_recent + 1 does not fold.
+    var short = AgentSession(session_id="s-short", token_budget=1, keep_recent=2)
+    short.add_system("SYS")
+    short.add_user("a")
+    short.add_assistant("b")
+    _assert_true(short.over_budget(), "the tiny budget is over")
+    var before = short.size()
+    _assert_true(
+        not short.compact(), "3 messages with keep_recent 2 must not fold"
+    )
+    _assert_true(
+        short.size() == before, "the refused fold leaves the history alone"
+    )
+
+    # 3. title defaults to the session id; an explicit title wins.
+    var titled = AgentSession(session_id="s-t")
+    _assert_true(titled.title == "s-t", "title defaults to the session id")
+    var named = AgentSession(session_id="s-n", title="Named")
+    _assert_true(named.title == "Named", "an explicit title is kept")
+
+    # 4. The digest truncates at 80 bytes; short messages stay verbatim.
+    var s = AgentSession(session_id="s-sum", token_budget=1, keep_recent=1)
+    s.add_system("SYS")
+    s.add_user("A" * 100 + "TAILMARK")
+    s.add_user("SHORTBUT")
+    s.add_user("tail-msg")
+    _assert_true(s.compact(), "the long history folds")
+    _assert_true(s.size() == 3, "system + summary + 1 tail")
+    var js = s.messages_json()
+    _assert_true(
+        "TAILMARK" not in js, "the digest drops content past 80 bytes"
+    )
+    _assert_true("..." in js, "a truncated digest carries an ellipsis")
+    _assert_true(
+        "SHORTBUT; " in js,
+        "a short folded message appears verbatim, without an ellipsis",
+    )
+    _assert_true("[compacted 2 messages]" in js, "the digest counts what folded")
+    _assert_true("tail-msg" in js, "the newest message is kept verbatim")
+    _assert_true("SYS" in js, "the first message is kept verbatim")
+
+
 def main() raises:
     test_session_build()
     test_compact_folds()
     test_session_persistence()
+    test_compact_edges_budget_zero_short_and_title()
     print("ALL PASS")
