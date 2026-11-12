@@ -26,6 +26,13 @@ from nova.testing.check import check
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
 
+def _present(v: Optional[String]) -> Bool:
+    """Whether an ``Optional[String]`` holds a value (``if v`` in helper form)."""
+    if v:
+        return True
+    return False
+
+
 def _req() raises -> NovaRequest:
     """A bare GET request whose header dict starts empty (nothing grabbed)."""
     return NovaRequest(Request(method="GET", url="/"), Dict[String, String]())
@@ -102,6 +109,51 @@ def test_scan_does_not_confuse_prefixes() raises:
     check(req.header("content-type-extra") == "wrong", "the whole name does match")
 
 
+def test_query_parsing_and_param_lookup() raises:
+    """Bare keys exist-but-empty, values split at the first ``=`` only.
+
+    The query parser runs on every request, yet none of its shape rules
+    had a witness: a bare key (``?debug``) is *present with an empty
+    value* — ``query_opt`` must distinguish it from an absent key, since
+    handlers branch on presence.  Empty pairs (``&&``) are skipped —
+    dropping the guard fabricates a phantom ``""`` key.  A value splits
+    at the *first* ``=`` only (``x=1=2`` is ``"1=2"``, not ``"1"``).
+    And ``param`` reads path params, empty when absent.
+    """
+    var req = NovaRequest(
+        Request(method="GET", url="/p?a=1&b=two&debug&empty=&x=1=2&&"),
+        Dict[String, String](),
+    )
+    check(req.query("a") == "1", "normal pairs parse")
+    check(req.query("b") == "two", "string values parse")
+    check(req.query("x") == "1=2", "the value splits at the first = only")
+    check(req.query("empty") == "", "an empty value reads as empty")
+    check(_present(req.query_opt("empty")), "but it is present, not absent")
+    check(req.query("debug") == "", "a bare key reads as empty")
+    check(_present(req.query_opt("debug")), "a bare key is present, not absent")
+    check(not _present(req.query_opt("absent")), "a missing key is absent")
+    check(not _present(req.query_opt("")), "no phantom empty key from empty pairs")
+
+    var plain = NovaRequest(
+        Request(method="GET", url="/nolocation"),
+        Dict[String, String](),
+    )
+    check(
+        plain.query("a") == "" and not _present(plain.query_opt("a")),
+        "a URL without a query parses nothing",
+    )
+
+    var path_params = Dict[String, String]()
+    path_params["id"] = "123"
+    var routed = NovaRequest(
+        Request(method="GET", url="/users/123"),
+        path_params^,
+    )
+    check(routed.param("id") == "123", "path params round-trip")
+    check(routed.param("absent") == "", "an absent path param reads empty")
+    check(_req().param("id") == "", "an unrouted request has no params")
+
+
 def main() raises:
     test_exact_spelling_answers()
     test_canonically_stored_header_is_reachable_from_lowercase()
@@ -110,4 +162,5 @@ def main() raises:
     test_absent_header_returns_default()
     test_empty_value_is_not_a_miss()
     test_scan_does_not_confuse_prefixes()
-    print("\n=== ALL REQUEST TESTS PASSED (7 tests) ===")
+    test_query_parsing_and_param_lookup()
+    print("\n=== ALL REQUEST TESTS PASSED (8 tests) ===")
