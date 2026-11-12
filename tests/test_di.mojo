@@ -108,6 +108,118 @@ def _config_marker_handler(req: NovaRequest) raises -> Response:
     return text(s, 200)
 
 
+def _snap_scope_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    """Resolve a scope through a fresh container (sys-module backed)."""
+    var container = DIContainer()
+    container.build_scope_dict(req)
+    return pipeline.next(req^)
+
+
+def _first_handler(req: NovaRequest) raises -> Response:
+    var has_late = Bool(
+        py=Python.evaluate("lambda d, k: k in d")(req.di, "late")
+    )
+    var counter = String(req.di["counter"])
+    var mark = "late" if has_late else "clean"
+    return text(counter + ":" + mark, 200)
+
+
+def _second_handler(req: NovaRequest) raises -> Response:
+    return text(String(req.di["late"]), 200)
+
+
+def test_snapshot_walk_missing_config_and_per_scope_calls() raises:
+    """The scoped walk snapshots before factories run; .get() is lenient.
+
+    ``_dict_copy_calling`` takes its key snapshot *before* any factory
+    executes, so a factory that registers another provider mid-walk must
+    not have the newcomer resolved into the same scope — otherwise walk
+    order becomes load-bearing and a factory registering a heavier
+    dependency silently changes every request after it.  The newcomer
+    becomes visible to the *next* scope.  Factories re-execute per
+    scope (no cross-request caching of scoped values).  And
+    ``di_get_config`` is ``dict.get``: a missing key reads back as
+    ``None``, not a KeyError that 500s the handler.
+    """
+    var sys_mod = Python.import_module("sys")
+    var builtins = Python.import_module("builtins")
+    sys_mod._nova_di_singletons = Python.dict()
+    sys_mod._nova_di_scoped = Python.dict()
+
+    var calls = Python.list()
+    builtins._nova_di_calls = calls
+    var container = DIContainer()
+
+    # The factory registers a late provider while it runs — exactly the
+    # mid-walk mutation the snapshot is supposed to absorb.
+    var factory = Python.evaluate(
+        "lambda: ("
+        "__import__('builtins')._nova_di_calls.append('call'), "
+        "__import__('sys')._nova_di_scoped.__setitem__('late',"
+        " lambda: 'late-value'), "
+        "'counter-value')[2]"
+    )
+    container.register_scoped("counter", factory)
+
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(_snap_scope_mw))
+    app.get("/first", _first_handler)
+    app.get("/second", _second_handler)
+    var client = TestClient.from_app(app)
+
+    var resp1 = client.get("/first")
+    check(
+        resp1.status == 200,
+        "the first scope resolves, got " + String(resp1.status),
+    )
+    var body1 = body_text(resp1)
+    check(
+        body1 == "counter-value:clean",
+        "a mid-walk registration must not resolve into the same scope (got '"
+        + body1 + "')",
+    )
+    check(
+        Int(py=len(calls)) == 1,
+        "the factory ran once for the first scope, got "
+        + String(Int(py=len(calls))),
+    )
+
+    var resp2 = client.get("/second")
+    check(resp2.status == 200, "the second scope resolves")
+    check(
+        body_text(resp2) == "late-value",
+        "the late provider is visible to the next scope, got '"
+        + body_text(resp2) + "'",
+    )
+    check(
+        Int(py=len(calls)) == 2,
+        "scoped factories re-execute per scope, got "
+        + String(Int(py=len(calls))),
+    )
+
+    # di_get_config is dict.get: a missing key is None, not a 500.
+    var cfg = Python.dict()
+    container.register_singleton("config", cfg)
+    var app2 = Nova()
+    app2.add_middleware(MiddlewareHandler(_snap_scope_mw))
+    app2.get("/missing", _config_marker_handler)
+    var client2 = TestClient.from_app(app2)
+    var resp3 = client2.get("/missing")
+    check(
+        resp3.status == 200,
+        "a missing config key must not 500, got " + String(resp3.status),
+    )
+    check(
+        body_text(resp3) == "None",
+        "dict.get semantics: a missing key reads back as None, got '"
+        + body_text(resp3) + "'",
+    )
+
+    sys_mod._nova_di_singletons = Python.dict()
+    sys_mod._nova_di_scoped = Python.dict()
+    print()
+
+
 def main() raises:
     print("=== Nova DI Container Tests ===")
     print()
@@ -435,6 +547,10 @@ def main() raises:
         + body12 + "')",
     )
     print()
+
+    # ── 13. Snapshot walk, missing config, per-scope calls ──
+    print("--- 13. Snapshot walk / missing config / per-scope calls ---")
+    test_snapshot_walk_missing_config_and_per_scope_calls()
 
     # ── Final cleanup ──────────────────────────────────────
     sys_mod._nova_di_singletons = Python.dict()
