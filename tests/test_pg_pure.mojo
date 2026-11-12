@@ -48,10 +48,13 @@ from nova.orm.pg.text import (
     OID_FLOAT4,
     OID_FLOAT8,
     OID_INT2,
+    OID_INT4,
     OID_INT8,
     OID_JSON,
+    OID_JSONB,
     OID_NUMERIC,
     OID_TEXT,
+    OID_TIME,
     OID_TIMESTAMP,
     OID_TIMESTAMPTZ,
     OID_UUID,
@@ -818,6 +821,54 @@ def case_row_typed_accessors_by_index_and_null_guards() raises:
     check(msg.find("is NULL") >= 0, "bool on NULL raises: " + msg)
 
 
+def case_params_oid_pairing_per_builder() raises:
+    """Every typed builder pairs its value with its own OID.
+
+    The read side the FFI layer fills libpq's `Oid*` array from is
+    index-aligned with values — one copy-pasted OID between two
+    adjacent builders (int16/int32, float32/float64, json/jsonb,
+    timestamp/timestamptz all share neighbours) and the server casts
+    the parameter as the wrong type without any local error.  Also:
+    a typed NULL keeps its explicit OID, and the passthrough builders
+    (numeric/uuid/json/jsonb) hand the text to the server verbatim.
+    """
+    var p = Params().text("gold").int16(Int16(-3)).int32(Int32(5))
+    p = p^.float32(Float32(2.5)).float64(Float64(6.25))
+    p = p^.numeric("12345.678900")
+    p = p^.date_days(Int32(0)).time_micros(Int64(1_800_000_000))
+    p = p^.timestamp_micros(Int64(60_000_000))
+    p = p^.timestamptz_micros(Int64(3_600_000_000))
+    p = p^.uuid("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
+    p = p^.json('{"a":1}').jsonb('{"b":2}')
+    p = p^.null(OID_JSON)
+    check(len(p) == 14, "fourteen params, got " + String(len(p)))
+
+    check(p.oid(0) == 0, "text stays untyped")
+    check(p.oid(1) == OID_INT2, "int16 pairs OID_INT2")
+    check(p.oid(2) == OID_INT4, "int32 pairs OID_INT4")
+    check(p.oid(3) == OID_FLOAT4, "float32 pairs OID_FLOAT4")
+    check(p.oid(4) == OID_FLOAT8, "float64 pairs OID_FLOAT8")
+    check(p.oid(5) == OID_NUMERIC, "numeric pairs OID_NUMERIC")
+    check(p.oid(6) == OID_DATE, "date pairs OID_DATE")
+    check(p.oid(7) == OID_TIME, "time pairs OID_TIME")
+    check(p.oid(8) == OID_TIMESTAMP, "timestamp pairs OID_TIMESTAMP")
+    check(p.oid(9) == OID_TIMESTAMPTZ, "timestamptz pairs OID_TIMESTAMPTZ")
+    check(p.oid(10) == OID_UUID, "uuid pairs OID_UUID")
+    check(p.oid(11) == OID_JSON, "json pairs OID_JSON")
+    check(p.oid(12) == OID_JSONB, "jsonb pairs OID_JSONB")
+    check(p.oid(13) == OID_JSON, "a typed NULL keeps its explicit OID")
+    check(p.is_null(13), "and is flagged NULL")
+
+    check(p.value(5) == "12345.678900", "numeric passes through verbatim")
+    check(
+        p.value(10) == "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+        "uuid passes through verbatim",
+    )
+    check(p.value(11) == '{"a":1}', "json passes through verbatim")
+    check(p.value(12) == '{"b":2}', "jsonb passes through verbatim")
+    check(p.value(13) == "", "a NULL binds the conventional empty text")
+
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -850,6 +901,7 @@ def main() raises:
     case_display_sql_cap_and_multibyte()
     case_params_chain()
     case_params_typed_escape_hatch()
+    case_params_oid_pairing_per_builder()
     case_oid_constants()
 
     print()

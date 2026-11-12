@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(84 模块 372 发 = 367 杀灭 + 5 良性存活)
+## 基线(85 模块 376 发 = 371 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -96,6 +96,7 @@
 | `observability/health` | 4 | 4 | — | test_observability |
 | `orm/pg/sqlstate` | 4 | 4 | — | test_pg_pure |
 | `orm/pg/result` | 4 | 4 | — | test_pg_pure |
+| `orm/pg/params` | 4 | 4 | — | test_pg_pure |
 | `agent/pipeline` | 4 | 4 | — | test_agent_pipeline |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |
