@@ -230,6 +230,133 @@ def test_generated_code_branches_on_scheme() raises:
     )
 
 
+def _start_scripted_server() raises -> Int:
+    """A loopback server whose response body the test scripts per call.
+
+    The next response lands in ``builtins._nova_parallel_body`` (a plain
+    string); an empty string means ``{}``.  This is how the worker's
+    response-parsing branches get exercised without a real MCP server.
+    """
+    var code = String(
+        "import http.server, threading, json\n"
+        "\n"
+        "def _start():\n"
+        "    captured = []\n"
+        "    class H(http.server.BaseHTTPRequestHandler):\n"
+        "        def do_POST(self):\n"
+        "            n = int(self.headers.get('Content-Length', 0))\n"
+        "            _ = self.rfile.read(n)\n"
+        "            captured.append(dict(self.headers))\n"
+        "            body = __import__('builtins')._nova_parallel_body\n"
+        "            resp = body.encode() if body else b'{}'\n"
+        "            self.send_response(200)\n"
+        "            self.send_header('Content-Type', 'application/json')\n"
+        "            self.send_header('Content-Length', str(len(resp)))\n"
+        "            self.end_headers()\n"
+        "            self.wfile.write(resp)\n"
+        "        def log_message(self, *args):\n"
+        "            pass\n"
+        "    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)\n"
+        "    threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+        "    return srv, captured\n"
+    )
+    var ns = Python.dict()
+    _ = Python.import_module("builtins").exec(PythonObject(code), ns)
+    var out = ns.__getitem__(PythonObject("_start"))()
+    var builtins = Python.import_module("builtins")
+    builtins._nova_parallel_captured = out.__getitem__(1)
+    builtins._nova_parallel_srv = out.__getitem__(0)
+    builtins._nova_parallel_body = PythonObject("")
+    return Int(py=out.__getitem__(0).server_address[1])
+
+
+def _set_script(body: String) raises:
+    var builtins = Python.import_module("builtins")
+    builtins._nova_parallel_body = PythonObject(body)
+
+
+def _raw_request(port: Int, args_json: String) raises -> PythonObject:
+    var item = Python.list()
+    _ = item.append(PythonObject("0"))
+    _ = item.append(PythonObject("greet"))
+    _ = item.append(PythonObject(args_json))
+    _ = item.append(_endpoint_cfg(port, "sid-x", ""))
+    var reqs = Python.list()
+    _ = reqs.append(item)
+    return _parallel_call_tools(reqs, "2024-11-05")
+
+
+def test_response_parsing_branches() raises:
+    """SSE takes the *last* data line; error and isError both fail.
+
+    A real MCP endpoint answers either plain JSON or an SSE stream —
+    the worker must keep the *final* event (earlier ones are interim),
+    surface JSON-RPC protocol errors as failures with the message, and
+    treat tool-level ``isError`` results as failures with their text.
+    And an empty ``arguments`` JSON is ``{}``, not a parse crash.
+    """
+    var port = _start_scripted_server()
+
+    # 1. SSE: two data lines; the last one is the answer.
+    _set_script(
+        "data: " + '{\"jsonrpc\": \"2.0\", \"id\": 0, \"result\":'
+        + " {\"content\": [{\"type\": \"text\", \"text\":"
+        + " \"interim\"}]}}\n\n"
+        + "data: " + '{\"jsonrpc\": \"2.0\", \"id\": 0, \"result\":'
+        + " {\"content\": [{\"type\": \"text\", \"text\":"
+        + " \"final\"}]}}\n\n"
+    )
+    var r = _raw_request(port, '{\"x\": 1}')
+    assert_true(Bool(py=r.__getitem__(0).__getitem__(1)), "SSE call failed")
+    assert_true(
+        String(r.__getitem__(0).__getitem__(2)) == "final",
+        "SSE must keep the last data line, got '"
+        + String(r.__getitem__(0).__getitem__(2)) + "'",
+    )
+
+    # 2. A JSON-RPC protocol error fails with the message.
+    _set_script(
+        '{\"jsonrpc\": \"2.0\", \"id\": 0, \"error\": '
+        + "{\"code\": -32601, \"message\": \"no such tool\"}}"
+    )
+    r = _raw_request(port, "{}")
+    assert_true(
+        not Bool(py=r.__getitem__(0).__getitem__(1)),
+        "a JSON-RPC error must not look like success",
+    )
+    assert_true(
+        String(r.__getitem__(0).__getitem__(2)).find("no such tool") >= 0,
+        "the error message reaches the caller",
+    )
+
+    # 3. A tool-level isError fails with its content text.
+    _set_script(
+        '{\"jsonrpc\": \"2.0\", \"id\": 0, \"result\": '
+        + "{\"content\": [{\"type\": \"text\", \"text\": \"boom\"}],"
+        + " \"isError\": true}}"
+    )
+    r = _raw_request(port, "{}")
+    assert_true(
+        not Bool(py=r.__getitem__(0).__getitem__(1)),
+        "an isError result must not look like success",
+    )
+    assert_true(
+        String(r.__getitem__(0).__getitem__(2)) == "boom",
+        "the tool error text reaches the caller",
+    )
+
+    # 4. Empty arguments JSON is {}, not a parse crash.
+    _set_script(
+        '{\"jsonrpc\": \"2.0\", \"id\": 0, \"result\": '
+        + "{\"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}}"
+    )
+    r = _raw_request(port, "")
+    assert_true(
+        Bool(py=r.__getitem__(0).__getitem__(1)),
+        "an empty arguments string must be {}, not a crash",
+    )
+
+
 def main() raises:
     test_parallel_call_sends_bearer_token()
     test_parallel_call_without_bearer_omits_authorization()
@@ -237,4 +364,5 @@ def main() raises:
     test_parallel_call_survives_pipe_in_session_id()
     test_generated_code_caps_worker_pool()
     test_generated_code_branches_on_scheme()
+    test_response_parsing_branches()
     print("test_agent_parallel: PASS")
