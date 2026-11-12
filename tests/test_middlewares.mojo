@@ -880,6 +880,37 @@ def _plain_404(req: NovaRequest) raises -> Response:
     return resp^
 
 
+def test_recovery_detail_gate_is_exact() raises:
+    """include_detail is a gate on the message itself: off means the
+    exception text never leaves the process, on means it really lands
+    in the document — and the body is problem+json like every other
+    default error."""
+    var quiet = RecoveryMiddleware(False, False)
+    var app_q = Nova()
+    app_q.add_middleware(quiet.install())
+    app_q.get("/crash", _crash)
+    var cq = TestClient.from_app(app_q)
+    var rq = cq.get("/crash")
+    var body_q = _body_str(rq)
+    assert_true(body_q.find("simulated crash") < 0, "the message never leaves: " + body_q)
+    assert_true(
+        String(rq.headers.get("Content-Type")).find("application/problem+json") == 0,
+        "the default error is a problem document: "
+        + String(rq.headers.get("Content-Type")),
+    )
+
+    var loud = RecoveryMiddleware(True, False)
+    var app_l = Nova()
+    app_l.add_middleware(loud.install())
+    app_l.get("/crash", _crash)
+    var cl = TestClient.from_app(app_l)
+    var rl = cl.get("/crash")
+    assert_true(
+        _body_str(rl).find("simulated crash") >= 0,
+        "the message really lands: " + _body_str(rl),
+    )
+
+
 def main() raises:
     print("=== Nova Middleware Tests ===\n")
 
@@ -908,6 +939,7 @@ def main() raises:
     test_recovery_ok_passthrough()
     test_recovery_include_detail()
     test_recovery_ctrl_detail_escapes()
+    test_recovery_detail_gate_is_exact()
 
     # RateLimitMiddleware
     test_ratelimit_allows()
