@@ -466,6 +466,43 @@ def test_allow_covers_raw_lane_and_omits_any() raises:
 # Runner
 # ═══════════════════════════════════════════════════════════════════════
 
+def _h_echo_y(req: NovaRequest) raises -> Response:
+    """Echo the ``y`` path parameter (ANY fallback probe)."""
+    var val = req.param("y")
+    var body = _bytes(val)
+    return Response(status=200, body=body^)
+
+
+def test_any_fallback_params_and_slash_equivalence() raises:
+    """ANY fallback delivers its own params; slashes are transparent.
+
+    When the concrete method walk fails partway, it may have written
+    partial params into the caller's dict — the ANY retry must deliver
+    *its* bindings (``y``), not the stale partial ones (``x``), and a
+    route must match identically with doubled or trailing slashes,
+    since ``_parse_segments`` drops empty parts.
+    """
+    var router = Router()
+    router.add_route("GET", "/a/{x}/c", _h_echo_id)
+    router.add_route("*", "/a/{y}", _h_echo_y)
+
+    var resp = router.dispatch(Request(method="GET", url="/a/q"))
+    assert_true(
+        resp.status == 200, "the ANY fallback fires, got " + String(resp.status)
+    )
+    assert_true(
+        _body_str(resp) == "q",
+        "the ANY route sees its own param binding, got '" + _body_str(resp) + "'",
+    )
+
+    var slashy = Router()
+    slashy.add_route("GET", "/a/b/c", _h_echo_ok)
+    var r1 = slashy.dispatch(Request(method="GET", url="/a//b/c"))
+    assert_true(r1.status == 200, "a doubled slash matches the same route")
+    var r2 = slashy.dispatch(Request(method="GET", url="/a/b/c/"))
+    assert_true(r2.status == 200, "a trailing slash matches the same route")
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -487,6 +524,7 @@ def main() raises:
     tests.append("test_missing_path_is_still_404_without_allow")
     tests.append("test_allow_order_does_not_follow_registration")
     tests.append("test_allow_covers_raw_lane_and_omits_any")
+    tests.append("test_any_fallback_params_and_slash_equivalence")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -524,6 +562,8 @@ def main() raises:
                 test_allow_order_does_not_follow_registration()
             elif name == "test_allow_covers_raw_lane_and_omits_any":
                 test_allow_covers_raw_lane_and_omits_any()
+            elif name == "test_any_fallback_params_and_slash_equivalence":
+                test_any_fallback_params_and_slash_equivalence()
             passed += 1
             print("  PASS " + name)
         except e:
