@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(83 模块 364 发 = 359 杀灭 + 5 良性存活)
+## 基线(84 模块 372 发 = 367 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -58,7 +58,7 @@
 | `orm/pool_session` | 4 | 4 | — | test_pool |
 | `agent/vendor` | 4 | 4 | — | test_agent |
 | `http/sse_fanout` | 4 | 4 | — | test_sse_journal_fanout |
-| `orm/pool` | 4 | 4 | — | test_pool |
+| `orm/pool` | 8 | 8 | — | test_pool |
 | `http/sse_journal` | 4 | 4 | — | test_sse_journal |
 | `agent/engine_tools` | 4 | 4 | — | test_agent_toolkit |
 | `events/redis_bus` | 4 | 4 | — | test_redis_bus |
@@ -95,6 +95,7 @@
 | `i18n/middleware` | 4 | 4 | — | test_i18n |
 | `observability/health` | 4 | 4 | — | test_observability |
 | `orm/pg/sqlstate` | 4 | 4 | — | test_pg_pure |
+| `orm/pg/result` | 4 | 4 | — | test_pg_pure |
 | `agent/pipeline` | 4 | 4 | — | test_agent_pipeline |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |
