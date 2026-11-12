@@ -25,6 +25,12 @@ from nova.orm.pg.config import (
     _escape_conninfo_value,
     _needs_quoting,
 )
+from nova.orm.pg._ffi import (
+    PG_DIAG_SQLSTATE,
+    PGRES_TUPLES_OK,
+    _c_string,
+    _cstr_to_string,
+)
 from nova.orm.pg.params import Params
 from nova.orm.pg.result import Row, _Columns
 
@@ -932,6 +938,52 @@ def case_oid_tables_hex_case_pad_and_ts_infinity() raises:
     )
 
 
+def case_ffi_c_string_roundtrip_and_field_codes() raises:
+    """C-string marshalling and the libpq field codes, without libpq.
+
+    ``_c_string`` builds the NUL-terminated byte copy libpq reads with
+    ``strlen`` — it must append exactly one terminator (and only one),
+    because a ``String``'s heap buffer can hold stale bytes past its
+    logical end and a double terminator truncates nothing but a missing
+    one reads into the neighbourhood.  ``_cstr_to_string``'s NULL
+    contract (empty, never a crash) is assertable; its live copy path
+    needs a real libpq address.  And the ``PG_DIAG_*`` codes are libpq's
+    field letters — one typo routes every error report through the
+    wrong field.
+    """
+    var text = String("h", "\u00e9", "llo")
+    var buf = _c_string(text)
+    check(
+        len(buf) == text.byte_length() + 1,
+        "the copy is the text plus exactly one terminator",
+    )
+    check(buf[len(buf) - 1] == UInt8(0), "the last byte is the NUL")
+    check(
+        buf[len(buf) - 2] == UInt8(ord("o")),
+        "the text bytes are untouched",
+    )
+    var empty_buf = _c_string("")
+    check(
+        len(empty_buf) == 1 and empty_buf[0] == UInt8(0),
+        "an empty string still gets its terminator",
+    )
+
+    # The inverse copy (`_cstr_to_string` on a live address) cannot be
+    # witnessed from Mojo alone: the address Mojo hands back for its own
+    # buffers reads differently depending on where the optimizer put
+    # them, while libpq addresses arrive through `external_call` and
+    # carry no such provenance.  So only the NULL contract is asserted
+    # here; the live copy path is witnessed by the PG live tests.
+    check(
+        _cstr_to_string(0) == "",
+        "a NULL char pointer reads as empty, never a crash",
+    )
+
+    # libpq field codes are the ASCII letters of the field names.
+    check(PG_DIAG_SQLSTATE == 67, "SQLSTATE is 'C'")
+    check(PGRES_TUPLES_OK == 2, "TUPLES_OK is 2")
+
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -966,6 +1018,7 @@ def main() raises:
     case_params_typed_escape_hatch()
     case_params_oid_pairing_per_builder()
     case_oid_tables_hex_case_pad_and_ts_infinity()
+    case_ffi_c_string_roundtrip_and_field_codes()
     case_oid_constants()
 
     print()
