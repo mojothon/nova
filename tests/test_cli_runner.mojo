@@ -29,7 +29,13 @@ Covered here, all offline:
 
 from std.python import Python, PythonObject
 
-from nova.cli.interpreter import link_flags
+from nova.cli.interpreter import (
+    link_flags,
+    py_executable,
+    py_prefix,
+    py_version,
+    py_version_part,
+)
 from nova.cli.commands import parse_and_run
 from nova.cli.runner import Runner, _exit_code_or_minus_one, _probe_port
 from nova.testing.check import check
@@ -63,6 +69,51 @@ def case_link_flags_shape() raises:
         "flags carry the lib dir: " + flags,
     )
     check(flags.find("-lpython") >= 0, "flags name libpython")
+
+
+def case_interpreter_accessors_and_unknown_zero() raises:
+    """The accessors are facts, not guesses — and ``0`` means unknown.
+
+    Every caller must treat ``py_version_part == 0`` as a failure, so
+    the fallback has to be reachable: an out-of-range index (not an
+    import failure) also lands in the ``except`` arm.  The link flags
+    must be built from the interpreter we are actually running
+    against, not from hardcoded digits.
+    """
+    var ver = py_version()
+    check(ver.byte_length() > 0, "sys.version is reachable")
+    check(ver.find("3.") >= 0, "it is a Python 3: " + ver)
+
+    var exe = py_executable()
+    check(exe.byte_length() > 0, "sys.executable is reachable")
+    check(exe.find("/") == 0, "the executable path is absolute: " + exe)
+
+    var prefix = py_prefix()
+    check(prefix.byte_length() > 0, "sys.prefix is reachable")
+    check(prefix.find("/") == 0, "the prefix path is absolute: " + prefix)
+
+    check(py_version_part(0) == 3, "the major version is 3")
+    check(py_version_part(1) >= 14, "the minor is at least 14")
+    check(
+        py_version_part(9) == 0,
+        "an out-of-range index answers 0 (unknown), got "
+        + String(py_version_part(9)),
+    )
+
+    var flags = link_flags()
+    check(
+        flags.find("-Xlinker -L" + prefix + "/lib ") >= 0,
+        "the -L path uses the real prefix: " + flags,
+    )
+    var want = "-lpython" + String(py_version_part(0)) + "."
+        + String(py_version_part(1))
+    check(
+        flags.find(want) >= 0,
+        "the -lpython name matches the running interpreter, want "
+        + want
+        + ": "
+        + flags,
+    )
 
 
 def case_probe_port_listener_and_dead() raises:
@@ -192,6 +243,7 @@ def main() raises:
     print()
 
     case_link_flags_shape()
+    case_interpreter_accessors_and_unknown_zero()
     case_probe_port_listener_and_dead()
     case_exit_code_none_is_minus_one()
     case_worker_lifecycle()
