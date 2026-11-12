@@ -31,13 +31,21 @@ live server and is probed in ``test_session.mojo``):
 from std.python import Python
 from std.collections import Dict
 
+from std.memory import Pointer
+from std.memory.alloc import unsafe_alloc
+
 from nova.session.store import (
+    RedisSessionStore,
     SessionMemory,
     _decode_data,
     _decode_object,
     _encode_data,
     _parse_addr,
+    _store_delete,
+    _store_get,
+    _store_set,
     _to_int,
+    session_memory_of,
 )
 from nova.testing.check import check
 
@@ -223,6 +231,100 @@ def case_delete_pops_both_tables() raises:
     check(s.count() == 0, "deleting an absent sid is not an error")
 
 
+def case_memory_handle_roundtrip_and_missing_cell() raises:
+    """The raw handle rebuilds to the same cell; a missing cell is a bug.
+
+    The middleware carries the store as an opaque ``UInt8`` pointer in
+    its config: ``raw()`` → ``session_memory_of`` must land on the same
+    cell (two mounts must not cross, one mount's middleware and handler
+    must agree).  A memory backend configured without a cell is an
+    install-path bug, so ``session_memory_of`` raises rather than
+    fabricating a fresh private store that silently diverges.  And the
+    ``_store_*`` memory dispatch honours absence as ``False``.
+    """
+    var s = SessionMemory()
+    var rebuilt = session_memory_of(s.raw())
+
+    var data = Dict[String, String]()
+    data["user"] = "alice"
+    s.set("sid-h", data, 60)
+    check(
+        rebuilt.get("sid-h")["user"] == "alice",
+        "the rebuilt handle sees the original cell's writes",
+    )
+
+    var data2 = Dict[String, String]()
+    data2["user"] = "bob"
+    rebuilt.set("sid-r", data2, 60)
+    check(
+        s.get("sid-r")["user"] == "bob",
+        "and writes through the rebuild land in the original cell",
+    )
+
+    var raised = False
+    try:
+        var _ = session_memory_of(
+            Optional[Pointer[UInt8, MutUntrackedOrigin]]()
+        )
+    except e:
+        raised = True
+    check(raised, "a missing cell raises, never a fabricated store")
+
+    var data3 = Dict[String, String]()
+    data3["k"] = "v"
+    _store_set("memory", "sid-d", data3, 60, "", s.raw())
+    var out = Dict[String, String]()
+    check(_store_get("memory", "sid-d", "", s.raw(), out), "set→get via dispatch")
+    check(out["k"] == "v", "the dispatched data round-trips")
+    check(
+        not _store_get("memory", "sid-absent", "", s.raw(), out),
+        "an absent sid is False, not an empty success",
+    )
+    _store_delete("memory", "sid-d", "", s.raw())
+    check(
+        not _store_get("memory", "sid-d", "", s.raw(), out),
+        "delete drops it from the dispatched view too",
+    )
+
+
+def case_redis_backend_roundtrip() raises:
+    """The redis backend wraps the payload and honours delete; absent is False.
+
+    ``_store_set`` nests the session dict under ``"d"`` inside a JSON
+    envelope — ``_store_get`` must unwrap the same envelope, so the two
+    backends cannot drift in payload spelling.  A missing sid is
+    ``False`` without an exception, and delete really drops the key.
+    """
+    var data = Dict[String, String]()
+    data["user"] = "carol"
+    var addr = "127.0.0.1:6399"
+    _store_set("redis", "sid-x", data, 60, addr, Optional[Pointer[UInt8, MutUntrackedOrigin]]())
+
+    var out = Dict[String, String]()
+    check(_store_get("redis", "sid-x", addr, Optional[Pointer[UInt8, MutUntrackedOrigin]](), out),
+          "redis set→get")
+    check(out["user"] == "carol", "the payload survives the envelope")
+
+    var data2 = Dict[String, String]()
+    data2["user"] = "dan"
+    _store_set("redis", "sid-x", data2, 60, addr, Optional[Pointer[UInt8, MutUntrackedOrigin]]())
+    var out2 = Dict[String, String]()
+    check(_store_get("redis", "sid-x", addr, Optional[Pointer[UInt8, MutUntrackedOrigin]](), out2),
+          "redis overwrite→get")
+    check(out2["user"] == "dan", "the overwrite wins")
+
+    check(
+        not _store_get("redis", "sid-absent", addr, Optional[Pointer[UInt8, MutUntrackedOrigin]](), out2),
+        "an absent sid is False without raising",
+    )
+
+    _store_delete("redis", "sid-x", addr, Optional[Pointer[UInt8, MutUntrackedOrigin]]())
+    check(
+        not _store_get("redis", "sid-x", addr, Optional[Pointer[UInt8, MutUntrackedOrigin]](), out2),
+        "delete drops the key",
+    )
+
+
 def main() raises:
     print()
     print("=== session store regression net ===")
@@ -238,6 +340,8 @@ def main() raises:
     case_long_ttl_stays_live()
     case_sweep_drops_exactly_expired()
     case_delete_pops_both_tables()
+    case_memory_handle_roundtrip_and_missing_cell()
+    case_redis_backend_roundtrip()
 
     print()
     print("all session store cases passed")
