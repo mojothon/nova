@@ -617,6 +617,73 @@ def test_requestid_custom_header() raises:
 
 # ── Test: Composition ────────────────────────────────────────────────────
 
+def _seen_store() raises -> PythonObject:
+    """The capture list lives on ``sys`` — Mojo has no module globals."""
+    var sys_mod = Python.import_module("sys")
+    try:
+        return sys_mod._nova_rid_seen
+    except:
+        var lst = Python.list()
+        sys_mod._nova_rid_seen = lst
+        return lst
+
+
+def _probe_handler(req: NovaRequest) raises -> Response:
+    var seen = _seen_store()
+    _ = seen.append(PythonObject(req.state.get("request_id", "")))
+    return text("ok")
+
+
+def test_requestid_prefix_generation_and_state() raises:
+    """The prefix lands on every generated id, an id can be switched
+    off, and handlers read the id back out of req.state."""
+    Python.import_module("sys")._nova_rid_seen = Python.list()
+    var rid = RequestIDMiddleware("X-Request-ID", True, "req-")
+    var app = Nova()
+    app.add_middleware(rid.install())
+    app.get("/hi", _probe_handler)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/hi")
+    var rid_v = String(resp.headers.get("X-Request-ID"))
+    assert_true(rid_v.find("req-") == 0, "generated id carries the prefix")
+    var rest = String(rid_v[byte=4:])
+    assert_true(
+        _all_hex(rest) and rest.byte_length() > 0,
+        "the tail is trimmed, nonempty hex",
+    )
+    var g_seen = _seen_store()
+    var seen = String(g_seen.__getitem__(Python.int(0)))
+    assert_true(
+        Int(py=g_seen.__len__()) == 1 and seen == rid_v,
+        "the handler sees the same id in req.state, got '" + seen + "'",
+    )
+
+    var off = RequestIDMiddleware("X-Request-ID", False, "req-")
+    var app2 = Nova()
+    app2.add_middleware(off.install())
+    app2.get("/hi", _ok)
+    var client2 = TestClient.from_app(app2)
+    var resp2 = client2.get("/hi")
+    assert_true(
+        String(resp2.headers.get("X-Request-ID")) == "",
+        "generation off and no inbound means no id at all",
+    )
+
+
+def _all_hex(s: String) -> Bool:
+    var hex_chars = "0123456789abcdef"
+    for i in range(s.byte_length()):
+        var found = False
+        var c = s.unsafe_ptr()[unsafe_offset=i]
+        for j in range(16):
+            if c == hex_chars.unsafe_ptr()[unsafe_offset=j]:
+                found = True
+                break
+        if not found:
+            return False
+    return True
+
+
 def test_composition_basic() raises:
     var app = Nova()
 
@@ -817,6 +884,7 @@ def main() raises:
     test_requestid_echo()
     test_requestid_passthrough()
     test_requestid_custom_header()
+    test_requestid_prefix_generation_and_state()
 
     # LegacyErrorBodiesMiddleware
     test_legacy_rewrites_problem_document()
