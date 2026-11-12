@@ -464,6 +464,48 @@ def test_authenticated_request_is_not_cached() raises:
     print("[PASS] authenticated_request_is_not_cached")
 
 
+def test_prefix_anchor_and_reset_self_eviction() raises:
+    """Prefix invalidation is anchored, and a re-set key evicts no one.
+
+    ``invalidate_prefix`` matches only at the *start* of a key — the
+    same contract ``RedisResponseCache.invalidate_prefix`` keeps via its
+    ``prefix + prefix + "*"`` glob — so a key that merely contains the
+    prefix mid-string survives.  And re-setting a key under a tight cap
+    replaces the entry in place: the set path drops the old recency slot
+    *before* appending, so the key never appears twice in the eviction
+    order — with ``max_entries=1`` a self-evicting overwrite would wipe
+    the very entry it just wrote.
+    """
+    var body = _x_body()
+
+    # 1. The prefix match is anchored at the key start.
+    var cache = ResponseCache(0)
+    cache.set("k1", '"a"', body, "text/plain", 200, 60.0)
+    cache.set("xk1", '"b"', body, "text/plain", 200, 60.0)
+    cache.set("k2", '"c"', body, "text/plain", 200, 60.0)
+    cache.invalidate_prefix("k")
+    assert_equal(cache.size(), 1, "only the start-anchored keys die")
+    assert_true(
+        _present(cache.lookup("xk1")),
+        "a key containing the prefix mid-string survives",
+    )
+    cache.clear()
+
+    # 2. A re-set key replaces in place, even under max_entries=1.
+    var tight = ResponseCache(1)
+    tight.set("k", '"v1"', body, "text/plain", 200, 60.0)
+    tight.set("k", '"v2"', body, "text/plain", 200, 60.0)
+    var again = tight.lookup("k")
+    assert_true(
+        _present(again), "an overwrite must not evict the key it wrote"
+    )
+    assert_true(
+        String(again.value().etag) == '"v2"',
+        "the overwrite replaced the entry",
+    )
+    assert_equal(tight.size(), 1, "the recency order keeps one slot per key")
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_etag_generation")
@@ -489,6 +531,7 @@ def main() raises:
     tests.append("test_middleware_copy")
     tests.append("test_private_response_is_not_cached")
     tests.append("test_authenticated_request_is_not_cached")
+    tests.append("test_prefix_anchor_and_reset_self_eviction")
 
     var passed = 0
     var failed = 0
@@ -541,6 +584,8 @@ def main() raises:
                 test_middleware_copy()
             if name == "test_private_response_is_not_cached":
                 test_private_response_is_not_cached()
+            if name == "test_prefix_anchor_and_reset_self_eviction":
+                test_prefix_anchor_and_reset_self_eviction()
             if name == "test_authenticated_request_is_not_cached":
                 test_authenticated_request_is_not_cached()
             passed += 1
