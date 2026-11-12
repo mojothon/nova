@@ -368,6 +368,52 @@ def main() raises:
 
     py_engine.close()
 
+    # ── 17c. Session transaction boundary + immediate CRUD ────────
+    # add() persists *immediately* (no queue): the row is visible to
+    # count() right away, and begin/rollback really undo the INSERT —
+    # that is the whole point of a transaction-scoped session.  The
+    # session shares the engine's connection, so the engine handle
+    # must see every committed write too.
+    var tx = Session(engine)
+    var before = engine.count[User]()
+
+    tx.begin()
+    var tx_user = User()
+    tx_user.name = "Txn"
+    tx_user.email = "txn@x.com"
+    tx_user.role = "guest"
+    var tx_id = tx.add[User](tx_user)
+    check(
+        tx.count[User]() == before + 1,
+        "add() is visible inside the transaction (no deferred queue)",
+    )
+    tx.rollback()
+    check(engine.count[User]() == before, "rollback discards the INSERT")
+    check(
+        len(engine.find_by_id[User](tx_id)) == 0,
+        "the rolled-back row is gone by id too",
+    )
+
+    tx.begin()
+    var kept = User()
+    kept.name = "Kept"
+    kept.email = "kept@x.com"
+    kept.role = "guest"
+    var keep_id = tx.add[User](kept)
+    tx.commit()
+    check(engine.count[User]() == before + 1, "commit keeps the INSERT")
+    check(
+        engine.find_by_id[User](keep_id)[1].as_text() == "Kept",
+        "a committed row is readable through the engine handle",
+    )
+
+    var removed = tx.delete_by_id[User](keep_id)
+    check(removed == 1, "delete_by_id reports the one row it removed")
+    check(
+        engine.count[User]() == before,
+        "the engine handle sees the session delete (shared connection)",
+    )
+
     # ── 18. Cleanup ──────────────────────────────────────────────
     engine.close()
     print("[OK] Connection closed")
