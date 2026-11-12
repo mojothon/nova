@@ -55,6 +55,82 @@ def _fail_handler(msg: TaskMessage) raises -> Bool:
     return False
 
 
+def test_client_command_edges(host: String, port: Int) raises:
+    """The data-command edges no broker exercise reaches on its own.
+
+    The broker and history layers only ever issue the happy middle of
+    the command set, so four edges have no direct witness: the ``EX``
+    TTL must actually expire the key (dropping it leaves an immortal
+    key behind), ``BRPOP`` must return the *value* slot of the reply
+    tuple, not the key slot, ``eval_int`` must refuse a non-integer
+    reply instead of handing back a garbage 0, and ``DEL`` of a missing
+    key is ``False`` — nothing was removed.
+    """
+    var client = RedisClient.connect(host, port)
+
+    # 1. TTL: the key must really expire.
+    _assert(client.set("rb:ttl", "x", ttl_sec=1), "SET with EX -> True")
+    _assert(client.exists("rb:ttl") == 1, "the key exists before expiry")
+    _ = Python.import_module("time").sleep(1.4)
+    _assert(
+        client.exists("rb:ttl") == 0,
+        "the TTL expired the key (an EX-less SET leaves it immortal)",
+    )
+
+    # 2. List order and the BRPOP reply tuple's value slot.
+    _ = client.lpush("rb:list", "first")
+    _ = client.lpush("rb:list", "second")
+    var slice = client.lrange("rb:list", 0, -1)
+    _assert(
+        len(slice) == 2 and slice[0] == "second" and slice[1] == "first",
+        "LPUSH prepends: lrange reads second, first",
+    )
+    _assert(
+        client.brpop("rb:list").value() == "first",
+        "BRPOP pops the rightmost *value*, not the key slot",
+    )
+    _assert(client.llen("rb:list") == 1, "llen drops to 1 after the pop")
+    _assert(
+        client.lrem("rb:list", 0, "second") == 1,
+        "lrem reports what it removed",
+    )
+    _ = client.delete("rb:list")
+
+    # 3. eval_int refuses a non-integer reply.
+    var keys = List[String]()
+    var args = List[String]()
+    _assert(
+        client.eval_int("return 42", keys^, args^) == 42,
+        "eval_int returns the script's integer",
+    )
+    var refused = ""
+    try:
+        _ = client.eval_int('return "x"', keys^, args^)
+    except e:
+        refused = String(e)
+    _assert(
+        "non-integer" in refused,
+        "eval_int refuses a string reply by name: " + refused,
+    )
+
+    # 4. eval_optional_text: nil scripts give None, not "".
+    var none_result = client.eval_optional_text("return false", keys^, args^)
+    _assert(none_result is None, "a nil script reply is None")
+    var text_result = client.eval_optional_text("return 'hi'", keys^, args^)
+    _assert(
+        text_result is not None and text_result.value() == "hi",
+        "a text script reply comes back verbatim",
+    )
+
+    # 5. DEL of a missing key is False.
+    _assert(
+        not client.delete("rb:never-existed"),
+        "DEL of a missing key reports False",
+    )
+
+    client.close()
+
+
 def main() raises:
     var host = "127.0.0.1"
     var port = _redis_port()
@@ -71,6 +147,9 @@ def main() raises:
     )
     _assert(client.delete("k1"), "DEL k1 -> True")
     client.close()
+
+    # 1b. command edges the broker never reaches
+    test_client_command_edges(host, port)
 
     # 2. Broker: enqueue + pending
     var broker = TaskBroker.connect(host, port, reliable=False)
