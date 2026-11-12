@@ -601,6 +601,91 @@ def test_pooled_session_drop_table() raises:
 # ── Runner ───────────────────────────────────────────────────────────
 
 
+def test_pooled_session_double_begin_and_close_with_open_txn() raises:
+    """Two refusals and one cleanup that no other test exercises.
+
+    ``begin`` twice must raise *and keep the first connection held* —
+    the error text must name the situation, because the wrong failure
+    here is a pool stall, not a stderr line.  ``close`` with a
+    transaction open must roll it back: closing is not a commit.
+    """
+    var db = "/tmp/nova_test_pool_double_begin.db"
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+
+    # A pool of exactly one: any statement that quietly borrows a
+    # second connection shows up as an exhaustion, not as slow code.
+    var pool = ConnectionPool.connect(
+        "sqlite:///" + db, min_size=1, max_size=1, timeout=1.0,
+    )
+    var sess = PooledSession.from_pool(pool)
+    sess.create_table[User]()
+
+    var u = User()
+    u.name = "Held"
+    u.email = "held@test.com"
+
+    sess.begin()
+    _ = sess.save(u)
+    check(
+        sess.count[User]() == 1,
+        "statements inside the transaction reuse the held connection",
+    )
+
+    var refused = ""
+    try:
+        sess.begin()
+    except e:
+        refused = String(e)
+    check(
+        refused.find("already open") >= 0,
+        "a second begin() is refused by name, got: " + refused,
+    )
+    check(
+        sess.in_transaction(),
+        "the refusal leaves the first transaction running",
+    )
+    check(
+        sess.count[User]() == 1,
+        "…on its still-held connection (the pool was not stranded)",
+    )
+    sess.rollback()
+    check(
+        sess.count[User]() == 0,
+        "rollback still reaches the first transaction after the refusal",
+    )
+
+    # commit on a pool of one must give the connection back.
+    sess.begin()
+    _ = sess.save(u)
+    sess.commit()
+    check(
+        sess.count[User]() == 1,
+        "commit() releases the connection: a pool of one can be borrowed again",
+    )
+
+    # close() with a transaction open rolls it back — closing is not a
+    # commit, and it must not raise on the way out.
+    sess.begin()
+    _ = sess.save(u)
+    sess.close()
+
+    var pool_again = ConnectionPool.connect(
+        "sqlite:///" + db, min_size=1, max_size=1, timeout=1.0,
+    )
+    var sess_again = PooledSession.from_pool(pool_again)
+    check(
+        sess_again.count[User]() == 1,
+        "close() rolled back the open transaction (one row, not two)",
+    )
+    sess_again.close()
+    _unlink(db)
+    _unlink(db + "-wal")
+    _unlink(db + "-shm")
+    print("[PASS] pooled_session_double_begin_and_close_with_open_txn")
+
+
 def main() raises:
     test_pool_create_sqlite()
     test_pool_acquire_release()
@@ -617,4 +702,5 @@ def main() raises:
     test_pooled_session_transaction_fits_a_one_connection_pool()
     test_pooled_session_create_all()
     test_pooled_session_drop_table()
+    test_pooled_session_double_begin_and_close_with_open_txn()
     print("\n=== Connection Pool: ALL TESTS PASSED ===")
