@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(76 模块 332 发 = 327 杀灭 + 5 良性存活)
+## 基线(77 模块 336 发 = 331 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -73,6 +73,7 @@
 | `agent/parallel` | 4 | 4 | — | test_agent_parallel |
 | `agent/session` | 4 | 4 | — | test_agent_session |
 | `cache/store` | 4 | 4 | — | test_response_cache |
+| `ws/bus` | 4 | 4 | — | test_wsroombus |
 | `routing/versioning` | 4 | 4 | — | test_api_versioning |
 | `security/jwt` | 4 | 4 | — | test_jwt |
 | `validation/schema` | 4 | 4 | — | test_validation |

@@ -258,9 +258,45 @@ def test_connect_raises_when_redis_is_not_there() raises:
     )
 
 
+def test_empty_text_dropped_and_backlog_carries_over() raises:
+    """An empty text is not a message, and the backlog rolls over.
+
+    A push whose ``text`` is the empty string is dropped by ``drain`` —
+    appending it would hand the room a phantom frame every tick.  And
+    ``drain`` takes at most ``_MAX_PER_PUMP`` pushes *per tick*: the
+    rest stay on the socket for the next one.  Only asserting the first
+    drain's 64 cannot tell "took 64, left 16" from "took everything and
+    counted wrong" — the second drain must see exactly the remainder.
+    """
+    var held = Python.import_module("builtins")  # 1.2: list 持有不保活 fd,改用 builtins 锚定
+
+    # 1. An empty text is dropped, not delivered.
+    var silent = _bus_with(_push(_body(_ROOM, _THEIRS, "")), held)
+    _assert(
+        len(silent.drain()) == 0,
+        "an empty-text push is dropped, not a phantom frame",
+    )
+
+    # 2. The backlog rolls over to the next tick.
+    var raw = ""
+    for i in range(80):
+        raw += _push(_body(_ROOM, _THEIRS, String(i)))
+    var bus = _bus_with(raw, held)
+    var first = bus.drain()
+    _assert(
+        len(first) == 64,
+        "the first tick takes at most 64 pushes, got " + String(len(first)),
+    )
+    var rest = bus.drain()
+    _assert(
+        len(rest) == 16,
+        "the next tick sees exactly the remainder, got " + String(len(rest)),
+    )
+
+
 def main() raises:
     var passed = 0
-    var total = 10
+    var total = 11
 
     test_delivers_another_workers_message()
     passed += 1
@@ -277,6 +313,8 @@ def main() raises:
     test_backlog_is_bounded()
     passed += 1
     test_say_publishes_one_document()
+    passed += 1
+    test_empty_text_dropped_and_backlog_carries_over()
     passed += 1
     test_hub_config_carries_handler_tick()
     passed += 1
