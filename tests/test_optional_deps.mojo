@@ -40,6 +40,43 @@ def test_message_carries_all_three_pieces() raises:
 # ═══════════════════════════════════════════════════════════════════════
 
 
+def test_message_frame_and_original_error_text() raises:
+    """The three pieces are pinned; the framing around them is not.
+
+    The message is one contract sentence: a prefix that names nova,
+    the "is not installed" phrase, the "install it with" directive —
+    and the raise path must keep the *original Python error text*,
+    not just the words "original error".
+    """
+    var msg = missing_dependency_message(
+        "jinja2", "Jinja2 template rendering", "pixi add jinja2"
+    )
+    check(
+        msg.find("nova: optional Python dependency") == 0,
+        "the message opens by naming nova: " + msg,
+    )
+    check(
+        msg.find("is not installed") >= 0,
+        "the message says 'is not installed': " + msg,
+    )
+    check(
+        msg.find("install it with:") >= 0,
+        "the install directive is spelled out: " + msg,
+    )
+
+    var caught = ""
+    try:
+        _ = require_python_module(
+            "nova_no_such_module_404", "a feature", "pixi add it"
+        )
+    except e:
+        caught = String(e)
+    check(
+        caught.find("No module named") >= 0,
+        "the original Python error text survives: " + caught,
+    )
+
+
 def test_missing_module_fails_with_instruction() raises:
     var caught = ""
     try:
@@ -80,6 +117,7 @@ def main() raises:
     tests.append("test_message_carries_all_three_pieces")
     tests.append("test_missing_module_fails_with_instruction")
     tests.append("test_present_module_is_returned_usable")
+    tests.append("test_message_frame_and_original_error_text")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -91,6 +129,8 @@ def main() raises:
                 test_missing_module_fails_with_instruction()
             elif name == "test_present_module_is_returned_usable":
                 test_present_module_is_returned_usable()
+            elif name == "test_message_frame_and_original_error_text":
+                test_message_frame_and_original_error_text()
             passed += 1
             print("  PASS " + name)
         except e:
