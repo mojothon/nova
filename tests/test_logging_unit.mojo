@@ -16,6 +16,9 @@ from std.python import Python, PythonObject
 from nova.utils.logging import (
     Logger,
     LOG_LEVEL_NONE,
+    LOG_LEVEL_ERROR,
+    LOG_LEVEL_WARN,
+    LOG_LEVEL_INFO,
     LOG_LEVEL_DEBUG,
 )
 from nova.observability.logger import log_configure_file, log_close_file
@@ -95,6 +98,43 @@ def main() raises:
         check(_has(text, "gate-error-e5"), "error message present at NONE")
         var lines2 = _py_int(Python.evaluate("lambda t: len(t.splitlines())")(text))
         check_eq(lines2, 1, "exactly 1 NDJSON record at NONE")
+
+        # Phase 3: the gate boundaries.  DEBUG(all-pass) and NONE(all-
+        # stop) say nothing about WARN/INFO: a `>` vs `>=` slip only
+        # shows at the boundary level itself, and the default level is
+        # its own contract (Logger(tag) must be INFO, not DEBUG).
+        _truncate(path)
+        log_configure_file(path, 5_000_000, 3)
+        var w = Logger("warned", LOG_LEVEL_WARN)
+        w.error("w-error-x1")
+        w.warn("w-warn-y2")
+        w.info("w-info-z3")
+        w.debug("w-debug-z4")
+        var bydef = Logger("bydef")
+        bydef.info("i-info-z5")
+        bydef.debug("d-debug-z6")
+        log_close_file()
+
+        text = _read_text(path)
+        check_eq(_count(text, '"level": "error"'), 1, "error at WARN passes")
+        check_eq(_count(text, '"level": "warn"'), 1, "warn passes AT its own level")
+        check(_has(text, "w-warn-y2"), "the WARN message is present")
+        check(not _has(text, "w-info-z3"), "info suppressed at WARN")
+        check(not _has(text, "w-debug-z4"), "debug suppressed at WARN")
+        check(_has(text, "i-info-z5"), "info passes AT its own level")
+        check(not _has(text, "d-debug-z6"), "debug suppressed at INFO default")
+        check_eq(_count(text, '"level": "debug"'), 0, "no debug record at all")
+        check(_has(text, '"tag": "bydef"'), "the default-level logger tags its records")
+
+        # The ordering of the level constants is the contract the gates
+        # rely on: NONE < ERROR < WARN < INFO < DEBUG.
+        check(
+            LOG_LEVEL_NONE < LOG_LEVEL_ERROR
+            and LOG_LEVEL_ERROR < LOG_LEVEL_WARN
+            and LOG_LEVEL_WARN < LOG_LEVEL_INFO
+            and LOG_LEVEL_INFO < LOG_LEVEL_DEBUG,
+            "level constants are strictly ordered",
+        )
 
         print("PASS: utils/logging level filter observable via file sink")
     finally:
