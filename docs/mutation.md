@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(69 模块 304 发 = 299 杀灭 + 5 良性存活)
+## 基线(70 模块 308 发 = 303 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -66,6 +66,7 @@
 | `tasks/redis_client` | 4 | 4 | — | test_redis_broker |
 | `events/types` | 4 | 4 | — | test_event_bus |
 | `tasks/scheduler` | 4 | 4 | — | test_task_scheduler |
+| `tasks/broker` | 4 | 4 | — | test_redis_broker |
 | `routing/versioning` | 4 | 4 | — | test_api_versioning |
 | `security/jwt` | 4 | 4 | — | test_jwt |
 | `validation/schema` | 4 | 4 | — | test_validation |

@@ -67,6 +67,8 @@ def test_client_command_edges(host: String, port: Int) raises:
     key is ``False`` — nothing was removed.
     """
     var client = RedisClient.connect(host, port)
+    _ = client.delete("rb:ttl")
+    _ = client.delete("rb:list")
 
     # 1. TTL: the key must really expire.
     _assert(client.set("rb:ttl", "x", ttl_sec=1), "SET with EX -> True")
@@ -131,6 +133,91 @@ def test_client_command_edges(host: String, port: Int) raises:
     client.close()
 
 
+def test_broker_dlq_peek_flush_and_limit_edges(host: String, port: Int) raises:
+    """Peek bounds, the shared-DLQ covenant, reclaim limits, error chains.
+
+    ``peek_dlq(queue, n)`` returns *at most n* envelopes — the DLQ is
+    evidence, and a slice drifting by one leaks or hides entries; one
+    stranded task cannot tell ``count-1`` from ``count``, so two are
+    needed.  ``flush_reliable`` deliberately leaves ``<queue>:dlq``
+    alone: the DLQ is shared with the plain path, and deleting it here
+    would quietly discard plain-path evidence (use ``flush()`` for
+    that).  ``reclaim_expired(queue, 0)`` is a documented no-op — limit
+    zero must reclaim nothing, not everything in flight.  And repeated
+    failures chain their errors with ``" | "`` — dropping the separator
+    makes the two reasons one unparseable blob.
+    """
+    var broker = TaskBroker.connect(host, port, reliable=False)
+    var queue = "test:broker-edges"
+    broker.flush(queue)
+    _ = broker.enqueue(queue, {"n": 1}, max_attempts=1)
+    _ = broker.enqueue(queue, {"n": 2}, max_attempts=1)
+    var m1 = broker.consume(queue, timeout_sec=1)
+    var m2 = broker.consume(queue, timeout_sec=1)
+    _assert(m1 is not None and m2 is not None, "both tasks consumed")
+    _ = broker.retry_or_dlq(m1.value().copy(), "e1")
+    _ = broker.retry_or_dlq(m2.value().copy(), "e2")
+    _assert(broker.dlq_size(queue) == 2, "both dead-lettered")
+
+    var one = broker.peek_dlq(queue, 1)
+    _assert(
+        len(one) == 1, "peek_dlq(queue, 1) returns exactly 1 envelope"
+    )
+    _assert(
+        len(broker.peek_dlq(queue, 5)) == 2, "peek_dlq never returns past 5"
+    )
+    broker.flush(queue)
+    broker.close()
+
+    # flush_reliable must leave the shared DLQ alone.
+    var safe = TaskBroker.connect(host, port, reliable=True)
+    _ = safe.enqueue(queue, {"n": 3}, max_attempts=3)
+    var reserved = safe.consume(queue, timeout_sec=1)
+    _assert(reserved is not None, "the covenant task is reserved")
+    var first = reserved.value().copy()
+    _assert(
+        not safe.retry_or_dlq(first, "first"),
+        "a retryable failure goes back to ready, not the DLQ",
+    )
+    var second = safe.consume(queue, timeout_sec=1)
+    _assert(second is not None, "the retried task is reserved again")
+    _assert(
+        safe.retry_or_dlq(second.value().copy(), "second"),
+        "attempts exhausted: it dead-letters",
+    )
+    _assert(safe.dlq_size(queue) == 1, "the DLQ holds the covenant task")
+    var dlq_body = safe.peek_dlq(queue, 1)
+    _assert(
+        dlq_body[0].find("first | second") >= 0,
+        "chained failures are joined with ' | ', got " + dlq_body[0],
+    )
+    safe.flush_reliable(queue)
+    _assert(
+        safe.dlq_size(queue) == 1,
+        "flush_reliable spares the shared DLQ (use flush() for that)",
+    )
+
+    # A zero limit reclaims nothing, even past the visibility deadline.
+    _ = safe.enqueue(queue, {"n": 4}, max_attempts=1)
+    var taken = safe.consume(queue, timeout_sec=1, visibility_timeout_sec=1)
+    _assert(taken is not None, "reserved for the limit test")
+    _ = Python.import_module("time").sleep(1.2)
+    _assert(
+        safe.reclaim_expired(queue, 0) == 0,
+        "limit 0 reclaims nothing",
+    )
+    _assert(
+        safe.inflight(queue) == 1,
+        "the zero-limit reclaim leaves the task in flight",
+    )
+    _assert(
+        safe.reclaim_expired(queue, 10) == 1,
+        "a real limit reclaims the expired lease",
+    )
+    safe.flush(queue)
+    safe.close()
+
+
 def main() raises:
     var host = "127.0.0.1"
     var port = _redis_port()
@@ -150,6 +237,9 @@ def main() raises:
 
     # 1b. command edges the broker never reaches
     test_client_command_edges(host, port)
+
+    # 1c. DLQ peek bounds, flush covenant, reclaim limit, error chains
+    test_broker_dlq_peek_flush_and_limit_edges(host, port)
 
     # 2. Broker: enqueue + pending
     var broker = TaskBroker.connect(host, port, reliable=False)
