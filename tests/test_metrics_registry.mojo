@@ -441,6 +441,63 @@ def case_agent_metrics_register_their_seven_names() raises:
     )
 
 
+def boom(req: NovaRequest) raises -> Response:
+    """A route that raises — the middleware's error path must bookkeep."""
+    raise Error("intentional")
+
+
+def case_excluded_path_and_error_path_bookkeeping() raises:
+    """``/metrics`` never counts itself, and a failing handler settles up.
+
+    The metrics endpoint is excluded to avoid a feedback loop: scraping
+    ``/metrics`` must not bump ``requests_total`` (otherwise every scrape
+    inflates the very counter it reads).  And the error branch mirrors
+    the success branch — a handler that raises still observes its
+    latency, releases the active-connection gauge (or the gauge leaks
+    one unit per failing request under load), and counts the request.
+    """
+    metrics_reset()
+    var app = Nova()
+    app.enable_metrics("/metrics")
+    app.get("/hi", ok)
+    app.get("/boom", boom)
+
+    var client = TestClient.from_app(app)
+    check(client.get("/hi").status == 200, "/hi 通过")
+    check(
+        client.get("/metrics").status == 200,
+        "/metrics 端点自己可用",
+    )
+
+    var body1 = metrics_render()
+    check(
+        _sample(body1, "nova_http_requests_total") == 1.0,
+        "/metrics 不计入 requests_total(否则每次抓取自抬)",
+    )
+    check(
+        _sample(body1, "nova_http_active_connections") == 0.0,
+        "被排除的路径也不占活跃连接",
+    )
+
+    var resp = client.get("/boom")
+    check(resp.status != 200, "抛错的 handler 不会 200")
+
+    var body2 = metrics_render()
+    check(
+        _sample(body2, "nova_http_requests_total") == 2.0,
+        "失败的请求也计数(错误分支与成功分支对账)",
+    )
+    check(
+        _sample(body2, "nova_http_active_connections") == 0.0,
+        "失败的请求也释放活跃连接(泄漏守卫)",
+    )
+    check(
+        _sample(body2, "nova_http_request_duration_seconds_count") == 2.0,
+        "成功与失败都进延迟直方图",
+    )
+    metrics_reset()
+
+
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
     case_threads_share_registry()
@@ -448,6 +505,7 @@ def main() raises:
     case_two_mounts_share_one_registry()
     case_direct_api_and_middleware_agree()
     case_histogram_boundaries_keep_their_text()
+    case_excluded_path_and_error_path_bookkeeping()
     case_agent_metrics_register_their_seven_names()
     print("")
     print("All metrics registry tests passed!")
