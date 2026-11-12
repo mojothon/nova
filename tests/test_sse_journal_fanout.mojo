@@ -213,6 +213,62 @@ def test_a_worker_that_was_down_stays_behind(host: String, port: Int) raises:
     fb.close()
 
 
+def test_payload_fidelity_and_foreign_topic_does_not_stop_pump(
+    host: String, port: Int
+) raises:
+    """Fields must survive the hop intact, and a foreign record must not
+    end the drain.
+
+    Only ids were ever asserted on the receiving side.  ``data``,
+    ``event_type`` and ``retry_ms`` ride in separate envelope slots
+    precisely so they can be checked apart — flattening one into a
+    constant, or swapping slots, is invisible to an ids-only assertion.
+    And the cross-topic skip must be a ``continue``: one unrelated record
+    on the shared channel may not stop the pump from absorbing the
+    records queued behind it.
+    """
+    # One bus channel, three topics: the channel is the wire, the
+    # envelope's topic field decides ownership.
+    var a = RedisBus(host, port, "sj:fid")
+    var c = RedisBus(host, port, "sj:fid")
+    var d = RedisBus(host, port, "sj:fid")
+    var fa = SseJournalFanOut(a^, "/tmp/nova_sj_fa.journal", "sj.foreign")
+    var fc = SseJournalFanOut(c^, "/tmp/nova_sj_fc.journal", "sj.shared")
+    var fd = SseJournalFanOut(d^, "/tmp/nova_sj_fd.journal", "sj.shared")
+
+    # The introspection accessors describe this worker's own plumbing.
+    _assert(fc.topic() == "sj.shared", "topic() reports the subscribed topic")
+    _assert(
+        fc.path() == "/tmp/nova_sj_fc.journal",
+        "path() reports this worker's journal file",
+    )
+
+    # Publish the foreign record FIRST: the drain meets it before ours.
+    _ = fa.record(SseEvent("foreign body", "chat", "90", -1))
+    _assert(
+        fc.record(SseEvent("payload body", "delta", "91", 2500)),
+        "the shared-topic record is broadcast",
+    )
+
+    _assert(
+        fd.pump(300) == 1,
+        "the foreign record is skipped, not fatal: ours still gets through",
+    )
+    var journal = fd.journal()
+    var events = journal.events()
+    _assert(len(events) == 1, "exactly one event was absorbed")
+    _assert(events[0].data == "payload body", "data survives the hop")
+    _assert(
+        events[0].event_type == "delta", "the event type is not flattened"
+    )
+    _assert(events[0].id == "91", "the id survives the hop")
+    _assert(events[0].retry_ms == 2500, "retry_ms survives the hop, not -1")
+
+    fa.close()
+    fc.close()
+    fd.close()
+
+
 def _journal_files() raises -> List[String]:
     var out = List[String]()
     out.append("/tmp/nova_sj_a.journal")
@@ -230,6 +286,9 @@ def _journal_files() raises -> List[String]:
     out.append("/tmp/nova_sj_ib.journal")
     out.append("/tmp/nova_sj_ma.journal")
     out.append("/tmp/nova_sj_mb.journal")
+    out.append("/tmp/nova_sj_fa.journal")
+    out.append("/tmp/nova_sj_fc.journal")
+    out.append("/tmp/nova_sj_fd.journal")
     return out^
 
 
@@ -256,6 +315,7 @@ def main() raises:
     test_retention_applies_to_remote_records(host, port)
     test_nothing_arrives_without_a_pump(host, port)
     test_a_worker_that_was_down_stays_behind(host, port)
+    test_payload_fidelity_and_foreign_topic_does_not_stop_pump(host, port)
 
     _cleanup()
     print("SSE journal 跨进程接线测试全部通过")

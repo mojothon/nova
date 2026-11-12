@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(60 模块 268 发 = 263 杀灭 + 5 良性存活)
+## 基线(61 模块 272 发 = 267 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -57,6 +57,7 @@
 | `orm/session` | 4 | 4 | — | test_orm |
 | `orm/pool_session` | 4 | 4 | — | test_pool |
 | `agent/vendor` | 4 | 4 | — | test_agent |
+| `http/sse_fanout` | 4 | 4 | — | test_sse_journal_fanout |
 | `routing/versioning` | 4 | 4 | — | test_api_versioning |
 | `security/jwt` | 4 | 4 | — | test_jwt |
 | `validation/schema` | 4 | 4 | — | test_validation |
