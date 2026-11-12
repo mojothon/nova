@@ -32,6 +32,12 @@ from nova.mcp.client import (
     _skipped_types,
 )
 from nova.mcp.sse import _pop_sse_frame
+from nova.mcp.wire import (
+    _extract_sse_data,
+    _object_has,
+    _parse_input_schema,
+    _str_to_bytes,
+)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -600,6 +606,75 @@ def test_resource_text_marks_binary_blocks() raises:
     )
 
 
+def test_wire_helpers_sse_object_and_schema() raises:
+    """The pure wire helpers, pinned without a server.
+
+    ``_extract_sse_data`` must return the LAST data line (SSE lets
+    servers re-send within one event), strip exactly one leading
+    space, and pass pure JSON through untouched.  ``_parse_input_schema``
+    degrades, never lies: required marks which properties must be
+    sent, and junk degrades to an empty schema.
+    """
+    # _str_to_bytes: byte-exact UTF-8, empty in -> empty out.
+    assert_true(len(_str_to_bytes("")) == 0, "an empty string makes no bytes")
+    var hello = _str_to_bytes("h\u00e9llo")
+    assert_true(
+        len(hello) == 6 and hello[1] == UInt8(0xC3) and hello[2] == UInt8(0xA9),
+        "the bytes are the UTF-8 spelling",
+    )
+
+    # _extract_sse_data.
+    assert_true(
+        _extract_sse_data('{"jsonrpc": "2.0"}') == '{"jsonrpc": "2.0"}',
+        "pure JSON passes through unchanged",
+    )
+    assert_true(_extract_sse_data("data:x") == "x", "no space is not stripped")
+    assert_true(_extract_sse_data("data: x") == "x", "one space is stripped")
+    assert_true(
+        _extract_sse_data("event: tools\ndata: first\ndata: second") == "second",
+        "the last data line wins",
+    )
+    assert_true(
+        _extract_sse_data("event: ping\n:data 1\ndata: real") == "real",
+        "comment lines are not data",
+    )
+
+    # _object_has.
+    assert_true(_object_has(loads('{"k": 1}'), "k"), "a present key is found")
+    assert_true(not _object_has(loads('{"k": 1}'), "j"), "a missing key is not")
+    assert_true(not _object_has(loads("[1]"), "k"), "an array is not an object")
+    assert_true(not _object_has(loads("7"), "k"), "a scalar is not an object")
+
+    # _parse_input_schema: full doc, then junk.
+    var schema = _parse_input_schema(loads(
+        '{"type": "object", "required": ["q"],'
+        ' "properties": {"q": {"type": "string", "description": "the query"},'
+        ' "n": {"type": "number"}}}'
+    ))
+    assert_true(len(schema.properties) == 2, "both properties land")
+    assert_true(
+        schema.properties["q"].required and not schema.properties["n"].required,
+        "required marks exactly the listed members",
+    )
+    assert_true(
+        schema.properties["q"].type_name == "string"
+        and schema.properties["n"].type_name == "number",
+        "the declared types come through",
+    )
+    assert_true(
+        schema.properties["q"].description == "the query",
+        "descriptions ride along",
+    )
+
+    var junk = _parse_input_schema(loads('["not an object"]'))
+    assert_true(len(junk.properties) == 0, "a non-object schema degrades to empty")
+    var no_props = _parse_input_schema(loads('{"required": ["q"]}'))
+    assert_true(
+        len(no_props.properties) == 0,
+        "required without properties yields no properties",
+    )
+
+
 def main() raises:
 
 
@@ -632,6 +707,7 @@ def main() raises:
     tests.append("test_tool_text_skips_non_text_blocks")
     tests.append("test_mcp_default_timeout_is_one_constant")
     tests.append("test_resource_text_marks_binary_blocks")
+    tests.append("test_wire_helpers_sse_object_and_schema")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -685,6 +761,8 @@ def main() raises:
                 test_mcp_default_timeout_is_one_constant()
             elif name == "test_resource_text_marks_binary_blocks":
                 test_resource_text_marks_binary_blocks()
+            elif name == "test_wire_helpers_sse_object_and_schema":
+                test_wire_helpers_sse_object_and_schema()
             else:
                 raise Error("test listed but never dispatched: " + name)
             passed += 1
