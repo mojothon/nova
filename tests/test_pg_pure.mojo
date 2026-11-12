@@ -45,11 +45,16 @@ from nova.orm.pg.text import (
     OID_BOOL,
     OID_BYTEA,
     OID_DATE,
+    OID_FLOAT4,
     OID_FLOAT8,
+    OID_INT2,
     OID_INT8,
+    OID_JSON,
+    OID_NUMERIC,
     OID_TEXT,
     OID_TIMESTAMP,
     OID_TIMESTAMPTZ,
+    OID_UUID,
     decode_bool,
     decode_bytea,
     decode_date,
@@ -724,6 +729,95 @@ def case_display_sql_cap_and_multibyte() raises:
     check(_display_sql("a\r\nb") == "a  b", "CRLF is two control bytes, each one space")
 
 
+def case_row_typed_accessors_by_index_and_null_guards() raises:
+    """The index-form typed accessors decode, NULL always raises.
+
+    The existing cases only drove ``text``/``int64`` by *name*.  The
+    index overloads are the ones every name lookup delegates to, so
+    their decode paths need their own witness: bool, float32, bytea
+    (round trip), numeric's literal text (trailing zeros kept), and
+    the uuid/json passthroughs.  And a typed accessor on NULL raises —
+    even though ``text`` on NULL already raises, each accessor owns
+    its own NULL guard before its codec runs.
+    """
+    var names = List[String]()
+    var name_texts = (
+        "flag", "small", "f4", "f8", "blob", "num", "uid", "js",
+    )
+    names.append(name_texts[0])
+    names.append(name_texts[1])
+    names.append(name_texts[2])
+    names.append(name_texts[3])
+    names.append(name_texts[4])
+    names.append(name_texts[5])
+    names.append(name_texts[6])
+    names.append(name_texts[7])
+    var oids = List[UInt32]()
+    oids.append(OID_BOOL)
+    oids.append(OID_INT2)
+    oids.append(OID_FLOAT4)
+    oids.append(OID_FLOAT8)
+    oids.append(OID_BYTEA)
+    oids.append(OID_NUMERIC)
+    oids.append(OID_UUID)
+    oids.append(OID_JSON)
+    var values = List[String]()
+    values.append("true")
+    values.append("-3")
+    values.append("2.5")
+    values.append("6.25")
+    values.append("\\x010203")
+    values.append("12345.678900")
+    values.append("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
+    values.append('{"a":1}')
+    var nulls = List[Bool]()
+    for i in range(8):
+        nulls.append(False)
+    var cols = ArcPointer(_Columns(names^, oids^))
+    var row = Row(values^, nulls^, cols)
+
+    check(row.bool(0), "bool decodes t/f")
+    check(row.int16(1) == Int16(-3), "int16 decodes")
+    check(row.int32("small") == Int32(-3), "int32 parses whatever text is there")
+    check(row.float32(2) == Float32(2.5), "float32 decodes")
+    check(row.float64(3) == Float64(6.25), "float64 decodes")
+
+    var bytes = row.bytea(4)
+    check(
+        len(bytes) == 3 and bytes[0] == 1 and bytes[2] == 3,
+        "bytea round trips",
+    )
+
+    check(
+        row.numeric(5) == "12345.678900",
+        "numeric keeps the server's literal digits",
+    )
+    check(
+        row.uuid(6) == "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+        "uuid passes the canonical text through",
+    )
+    check(row.json(7) == '{"a":1}', "json passes the text through")
+
+    # NULL guards run before the codec, per accessor.
+    var null_values = List[String]()
+    var null_flag = List[Bool]()
+    null_values.append("")
+    null_flag.append(True)
+    var one = List[String]()
+    one.append("flag")
+    var one_oids = List[UInt32]()
+    one_oids.append(OID_BOOL)
+    var null_row = Row(
+        null_values^, null_flag^, ArcPointer(_Columns(one^, one_oids^))
+    )
+    var msg = ""
+    try:
+        var _ = null_row.bool(0)
+    except e:
+        msg = String(e)
+    check(msg.find("is NULL") >= 0, "bool on NULL raises: " + msg)
+
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -749,6 +843,7 @@ def main() raises:
     case_row_shape_and_lookup()
     case_row_rejects_bad_lookups()
     case_columns_listing()
+    case_row_typed_accessors_by_index_and_null_guards()
     case_sqlstate_extraction()
     case_sqlstate_class_and_predicates()
     case_postgres_error_format_and_roundtrip()
