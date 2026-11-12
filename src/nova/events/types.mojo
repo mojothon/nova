@@ -178,7 +178,7 @@ struct EventBus(Movable):
             for j in range(n_h):
                 try:
                     _ = handlers[PythonObject(j)](
-                        PythonObject(pat), data,
+                        PythonObject(event_name), data,
                     )
                 except:
                     pass  # Silently swallow errors per pub/sub contract

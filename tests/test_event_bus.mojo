@@ -5,6 +5,7 @@ from std.python import Python, PythonObject
 
 from nova.events.types import (
     EventBus,
+    _glob_match,
 )
 
 
@@ -180,6 +181,69 @@ def test_bus_mixed_patterns() raises:
 # ── Test runner ─────────────────────────────────────────────────────────
 
 
+def test_wildcard_handlers_see_the_concrete_event() raises:
+    """The first argument is the concrete event name, not the pattern.
+
+    RedisBus and CrossProcessBus both deliver ``handler(topic, payload)``
+    with the *concrete* topic — that is the whole point of "one callable
+    can serve all three buses".  A handler registered on ``user.*`` must
+    see ``user.created``, or the same callable silently misbehaves
+    depending on which bus it was wired to.
+    """
+    var bus = EventBus()
+    var results = Python.list()
+    var _make = Python.evaluate("lambda rec: lambda e, d: rec.append(e)")
+    bus.on("user.*", _make(results))
+    bus.emit("user.created", PythonObject("x"))
+    bus.emit("user.deleted", PythonObject("y"))
+    var n = Int(py=Python.evaluate("lambda x: len(x)")(results))
+    assert_true(n == 2, "both deliveries arrive")
+    assert_true(
+        String(results[PythonObject(0)]) == "user.created",
+        "the first argument is the concrete event, got "
+        + String(results[PythonObject(0)]),
+    )
+    assert_true(
+        String(results[PythonObject(1)]) == "user.deleted",
+        "each delivery names its own event, got "
+        + String(results[PythonObject(1)]),
+    )
+
+
+def test_glob_edges_and_off_removes_the_named_handler() raises:
+    """The ? metacharacter works, and off() removes the right handler.
+
+    ``?`` is documented ("matches one byte") but no bus test ever
+    exercised it; and ``off()`` with two handlers on one pattern must
+    remove the *named* one — identity-test inversion removes the
+    survivor instead.
+    """
+    assert_true(_glob_match("user.?", "user.1"), "? matches one byte")
+    assert_true(
+        not _glob_match("user.??", "user.1"), "? is exactly one byte"
+    )
+    assert_true(_glob_match("a*", "a"), "a bare trailing star matches")
+
+    var bus = EventBus()
+    var results = Python.list()
+    var _gone = Python.evaluate("lambda rec: lambda e, d: rec.append('gone')")(
+        results
+    )
+    var _keep = Python.evaluate("lambda rec: lambda e, d: rec.append('keep')")(
+        results
+    )
+    bus.on("x.y", _gone)
+    bus.on("x.y", _keep)
+    bus.off("x.y", _gone)
+    assert_true(bus.handler_count() == 1, "exactly one handler remains")
+    bus.emit("x.y", PythonObject("z"))
+    var n = Int(py=Python.evaluate("lambda x: len(x)")(results))
+    assert_true(
+        n == 1 and String(results[PythonObject(0)]) == "keep",
+        "the named handler was removed, the survivor still fires",
+    )
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_bus_create")
@@ -192,6 +256,8 @@ def main() raises:
     tests.append("test_bus_off_nonexistent")
     tests.append("test_bus_emit_handler_error_isolated")
     tests.append("test_bus_mixed_patterns")
+    tests.append("test_wildcard_handlers_see_the_concrete_event")
+    tests.append("test_glob_edges_and_off_removes_the_named_handler")
 
     var passed: Int = 0
     var failed: Int = 0
@@ -217,6 +283,10 @@ def main() raises:
                 test_bus_off_nonexistent()
             if name == "test_bus_emit_handler_error_isolated":
                 test_bus_emit_handler_error_isolated()
+            if name == "test_wildcard_handlers_see_the_concrete_event":
+                test_wildcard_handlers_see_the_concrete_event()
+            if name == "test_glob_edges_and_off_removes_the_named_handler":
+                test_glob_edges_and_off_removes_the_named_handler()
             if name == "test_bus_mixed_patterns":
                 test_bus_mixed_patterns()
             passed += 1
