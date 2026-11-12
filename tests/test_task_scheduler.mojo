@@ -237,6 +237,49 @@ def test_cron_dow_sunday_is_zero() raises:
 # ── Test runner ───────────────────────────────────────────────────────────
 
 
+def test_job_bookkeeping_and_cron_validation() raises:
+    """Ids advance, remove() tolerates absence, and cron syntax is graded.
+
+    Two ``add_every`` calls must mint *different* ids — a stuck counter
+    hands both jobs id 0 and a later ``remove`` kills the wrong one.
+    Removing an absent id is a documented no-op, not a KeyError.  And a
+    cron expression with the wrong field count is refused by name; a
+    silent accept would schedule a job that never fires.
+    """
+    var sched = TaskScheduler(max_workers=2, tick_ms=50)
+    var pair_a = _make_counter()
+    var pair_b = _make_counter()
+
+    var jid_a = sched.add_every(pair_a[PythonObject(1)], 5000)
+    var jid_b = sched.add_every(pair_b[PythonObject(1)], 5000)
+    assert_true(
+        jid_b == jid_a + 1,
+        "job ids advance, got " + String(jid_a) + " then " + String(jid_b),
+    )
+    assert_true(sched.job_count() == 2, "two jobs are registered")
+
+    # Removing an absent id is a no-op.
+    sched.remove(9999)
+    assert_true(
+        sched.job_count() == 2, "removing an absent id leaves jobs alone"
+    )
+
+    sched.remove(jid_a)
+    assert_true(sched.job_count() == 1, "remove() drops exactly one job")
+    sched.remove(jid_b)
+
+    # A malformed cron expression is refused by name.
+    var refused = ""
+    try:
+        _ = sched.add_cron(pair_a[PythonObject(1)], "*/5")
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("5 fields") >= 0,
+        "a 4-field cron expression is refused by name: " + refused,
+    )
+
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_interval_runs_periodically")
@@ -246,6 +289,7 @@ def main() raises:
     tests.append("test_lifecycle_idempotent")
     tests.append("test_loop_never_swallows_errors_silently")
     tests.append("test_cron_dow_sunday_is_zero")
+    tests.append("test_job_bookkeeping_and_cron_validation")
 
     var passed: Int = 0
     var failed: Int = 0
@@ -267,6 +311,8 @@ def main() raises:
                 test_loop_never_swallows_errors_silently()
             if name == "test_cron_dow_sunday_is_zero":
                 test_cron_dow_sunday_is_zero()
+            if name == "test_job_bookkeeping_and_cron_validation":
+                test_job_bookkeeping_and_cron_validation()
             passed += 1
             var _out2 = Python.evaluate(
                 "lambda s: __import__('sys').stdout.write(s)"
