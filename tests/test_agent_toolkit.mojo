@@ -15,7 +15,12 @@ from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.agent.agent import Agent
-from nova.agent.engine_tools import _invoke_tool, _collect_tools_json
+from nova.agent.engine_tools import (
+    _collect_tools_json,
+    _invoke_peer_call,
+    _invoke_tool,
+)
+from nova.observability.metrics import metrics_render, metrics_reset
 from nova.agent.toolkit import (
     ToolPermission,
     builtin_specs,
@@ -206,6 +211,86 @@ def test_grep_symlink_confinement() raises:
     print("[PASS] grep_symlink_confinement")
 
 
+def test_refusal_bookkeeping_and_dispatch_errors() raises:
+    """A refusal is bookkept, and dispatch errors name their fault.
+
+    Every ``_invoke_tool`` entry — including a refused one — counts in
+    ``nova_agent_tool_calls_total`` and lands in the audit log as
+    ``decision="rejected"``; that audit trail is the only record of
+    what the policy stopped.  And the dispatch errors name their
+    fault: an unknown tool says no client provides it, ``call_agent``
+    says which argument is missing.
+    """
+    metrics_reset()
+    var root = _mk_ws()
+    var agent = Agent(llm_url="http://127.0.0.1:1/v1")
+    agent.add_builtin_tools(root, ToolPermission.full())
+
+    # A refused call: still counted, audited as rejected.
+    agent.deny_tool("read_file")
+    var refused = _invoke_tool(agent, "read_file", '{"path":"a.txt"}')
+    _assert_true("[policy]" in refused, "the refusal reaches the caller")
+    var rendered = metrics_render()
+    var count = Int(
+        py=Python.evaluate(
+            "lambda t: int(__import__('re').search("
+            "'nova_agent_tool_calls_total ([\\d]+)', t).group(1))"
+        )(PythonObject(rendered))
+    )
+    _assert_true(
+        count == 1,
+        "a refused call still counts in tool_calls_total, got "
+        + String(count),
+    )
+    _assert_true(
+        len(agent.audit_log) == 1, "the refusal lands in the audit log"
+    )
+    var last = len(agent.audit_log) - 1
+    _assert_true(
+        agent.audit_log[last].decision == "rejected",
+        "the audit trail records the rejection, got "
+        + agent.audit_log[last].decision,
+    )
+    _assert_true(
+        not agent.audit_log[last].ok, "the rejected turn is not marked ok"
+    )
+    _assert_true(
+        agent.audit_log[last].tool_name == "read_file",
+        "the turn names the tool",
+    )
+    agent.allow_tool("read_file")
+
+    # Unknown tool: the error names the gap.
+    var raised = ""
+    try:
+        _ = _invoke_tool(agent, "no_such_tool_xyz", "{}")
+    except e:
+        raised = String(e)
+    _assert_true(
+        "No MCP client provides tool" in raised,
+        "an unknown tool names the gap: " + raised,
+    )
+
+    # call_agent argument validation: each missing argument is named.
+    raised = ""
+    try:
+        _ = _invoke_peer_call(agent, "{}")
+    except e:
+        raised = String(e)
+    _assert_true(
+        "'peer'" in raised, "a missing peer is named: " + raised
+    )
+    raised = ""
+    try:
+        _ = _invoke_peer_call(agent, '{"peer":"ghost"}')
+    except e:
+        raised = String(e)
+    _assert_true(
+        "'message'" in raised, "a missing message is named: " + raised
+    )
+    print("[PASS] refusal_bookkeeping_and_dispatch_errors")
+
+
 def main() raises:
     test_builtin_specs()
     test_builtin_io()
@@ -213,4 +298,5 @@ def main() raises:
     test_glob_confinement()
     test_grep_symlink_confinement()
     test_agent_policy()
+    test_refusal_bookkeeping_and_dispatch_errors()
     print("ALL PASS")
