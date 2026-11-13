@@ -38,6 +38,7 @@ from nova.observability.trace.store import (
     _span_records_to_py,
 )
 from nova.testing.check import check
+from nova.observability.trace.context import trace_build_traceparent, trace_parse_traceparent
 
 
 def _current_span_id() raises -> String:
@@ -282,6 +283,98 @@ def case_span_records_to_py_shape_and_ids() raises:
     check(not _is_py_none(PythonObject("")), "empty string is not None")
 
 
+def case_traceparent_w3c_edges() raises:
+    """The W3C traceparent parser's rejections and the sampled bit.
+
+    Middleware tests only ever feed *valid* traceparents through — the
+    parser's rejection edges were never exercised directly.  Per the
+    W3C Trace Context spec: an unknown version, a wrong part count, a
+    wrong-length id, a non-hex byte, and an all-zero id all MUST be
+    treated as invalid (the caller starts a fresh trace); the sampled
+    flag is bit 0 of the flags byte, and the other bits are reserved —
+    flags ``02`` is a valid, *unsampled* context, not garbage.
+    """
+    # the canonical valid form round-trips
+    var good = "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01"
+    var parsed = trace_parse_traceparent(good)
+    if not parsed:
+        raise Error("the canonical form should parse")
+    check(
+        parsed.value().trace_id == "0123456789abcdef0123456789abcdef",
+        "the trace id is carried",
+    )
+    check(parsed.value().span_id == "fedcba9876543210", "the span id is carried")
+    check(parsed.value().sampled, "flags 01 means sampled")
+
+    # rejections: every one of these starts a fresh trace downstream
+    check(
+        not trace_parse_traceparent(""),
+        "an empty header is invalid",
+    )
+    check(
+        not trace_parse_traceparent("00-abc"),
+        "a wrong part count is invalid",
+    )
+    check(
+        not trace_parse_traceparent("00-0123456789abcdef0123456789abcdef-fedcba9876543210"),
+        "a missing flags field is invalid",
+    )
+    check(
+        not trace_parse_traceparent(
+            "ff-0123456789abcdef0123456789abcdef-fedcba9876543210-01"
+        ),
+        "an unknown version is invalid",
+    )
+    check(
+        not trace_parse_traceparent(
+            "00-0123456789abcdef0123456789abcz-fedcba9876543210-01"
+        ),
+        "a non-hex byte in the trace id is invalid",
+    )
+    check(
+        not trace_parse_traceparent("00-0123456789abcdef-fedcba9876543210-01"),
+        "a short trace id is invalid",
+    )
+    check(
+        not trace_parse_traceparent(
+            "00-00000000000000000000000000000000-fedcba9876543210-01"
+        ),
+        "an all-zero trace id is invalid",
+    )
+    check(
+        not trace_parse_traceparent(
+            "00-0123456789abcdef0123456789abcdef-0000000000000000-01"
+        ),
+        "an all-zero span id is invalid",
+    )
+
+    # the sampled bit is bit 0 — the reserved bits are not garbage
+    var reserved = trace_parse_traceparent(
+        "00-0123456789abcdef0123456789abcdef-fedcba9876543210-02"
+    )
+    if not reserved:
+        raise Error("flags 02 should parse")
+    check(not reserved.value().sampled, "flags 02 is unsampled: only bit 0 votes")
+    var both = trace_parse_traceparent(
+        "00-0123456789abcdef0123456789abcdef-fedcba9876543210-03"
+    )
+    check(both.value().sampled, "flags 03 is sampled")
+
+    # the builder writes exactly two flag spellings
+    check(
+        trace_build_traceparent("0123456789abcdef0123456789abcdef", "fedcba9876543210")
+        == "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01",
+        "the builder defaults to sampled",
+    )
+    check(
+        trace_build_traceparent(
+            "0123456789abcdef0123456789abcdef", "fedcba9876543210", sampled=False
+        )
+        == "00-0123456789abcdef0123456789abcdef-fedcba9876543210-00",
+        "the builder spells unsampled as 00",
+    )
+
+
 def main() raises:
     case_nested_spans_restore_the_parent()
     case_a_drained_store_does_not_trick_the_index()
@@ -290,3 +383,4 @@ def main() raises:
     case_the_index_never_reaches_the_export()
     case_indices_stay_aligned_across_many_spans()
     case_span_records_to_py_shape_and_ids()
+    case_traceparent_w3c_edges()
