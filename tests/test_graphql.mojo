@@ -3,7 +3,7 @@
 
 from std.python import Python, PythonObject
 from json.prelude import dumps
-from nova.graphql.parser import GraphQLLimits, _tokenize
+from nova.graphql.parser import GraphQLLimits, _parse_document, _tokenize
 
 from nova.graphql import (
     GraphQLSchema,
@@ -1407,6 +1407,98 @@ def test_limits_validate_rejects_nonpositive() raises:
         raised = True
     _assert_true(raised, "non-positive limit must be rejected")
     print("[OK] test_limits_validate_rejects_nonpositive passed")
+def test_document_parser_shapes() raises:
+    """Alias, variable marker, directives, and fragment shapes of the doc parser.
+
+    The execution tests drive the parser through the schema, so the
+    parser's own output shapes were only ever seen through two layers
+    of rewriting: the alias (``a: hello`` must look up ``hello`` and
+    answer under ``a``), the ``$var`` marker dict the executor
+    substitutes later, directives attached both before and after a
+    sub-selection, and the fragment list a spread targets.
+    """
+    var tokens = _tokenize(
+        '{ a: hello(x: 1, f: 2.5, s: "hi", t: true, n: null, l: [1, 2])'
+        ' @include(if: true) { sub } }',
+        GraphQLLimits(),
+    )
+    var doc = _parse_document(tokens)
+    var ops = doc["operations"]
+    _assert_true(len(ops) == 1, "one operation, got " + String(len(ops)))
+    var op = ops[0]
+    _assert_true(String(op["type"]) == "query", "a bare selection defaults to query")
+    var sel = op["selections"][0]
+    _assert_true(String(sel["alias"]) == "a", "the alias is the response key")
+    _assert_true(String(sel["field"]) == "hello", "the aliased field is hello")
+    _assert_true(String(sel["args"]["x"]) == "1", "int arg")
+    _assert_true(String(sel["args"]["f"]) == "2.5", "float arg")
+    _assert_true(String(sel["args"]["s"]) == "hi", "string arg")
+    _assert_true(String(sel["args"]["t"]) == "True", "bool arg")
+    _assert_true(String(sel["args"]["n"]) == "None", "null arg")
+    _assert_true(len(sel["args"]["l"]) == 2, "list arg length")
+    _assert_true(len(sel["directives"]) == 1, "the directive is attached")
+    _assert_true(
+        String(sel["directives"][0]["name"]) == "include",
+        "the directive keeps its name",
+    )
+    _assert_true(String(sel["directives"][0]["args"]["if"]) == "True", "and its args")
+    _assert_true(len(sel["selections"]) == 1, "the sub-selection rides along")
+
+    var vt = _tokenize("{ q(u: $id) }", GraphQLLimits())
+    var vd = _parse_document(vt)
+    var vsel = vd["operations"][0]["selections"][0]
+    _assert_true(
+        String(vsel["args"]["u"]["__nova_var__"]) == "id",
+        "a $var becomes the marker dict the executor substitutes",
+    )
+
+    var ft = _tokenize("query Q { ...F } fragment F on T { x }", GraphQLLimits())
+    var fd = _parse_document(ft)
+    _assert_true(len(fd["fragments"]) == 1, "the fragment definition is listed")
+    _assert_true(
+        String(fd["fragments"][0]["name"]) == "F",
+        "the fragment keeps its name",
+    )
+    _assert_true(
+        String(fd["fragments"][0]["type"]) == "T",
+        "with its type condition",
+    )
+    var spread = fd["operations"][0]["selections"][0]
+    _assert_true(String(spread["spread"]) == "F", "the selection is a spread of F")
+    _assert_true(
+        String(fd["operations"][0]["type"]) == "query"
+        and String(fd["operations"][0]["name"]) == "Q",
+        "the named operation keeps its name",
+    )
+
+    var dt = _tokenize("{ f @x { c } @y }", GraphQLLimits())
+    var dd = _parse_document(dt)
+    var dsel = dd["operations"][0]["selections"][0]
+    _assert_true(
+        len(dsel["directives"]) == 2,
+        "directives on both sides of the sub-selection merge",
+    )
+    _assert_true(
+        String(dsel["directives"][0]["name"]) == "x",
+        "the pre-sub-selection directive is first",
+    )
+    _assert_true(
+        String(dsel["directives"][1]["name"]) == "y",
+        "the trailing directive comes after",
+    )
+
+    var mt = _tokenize("mutation M { set }", GraphQLLimits())
+    var md = _parse_document(mt)
+    _assert_true(
+        String(md["operations"][0]["type"]) == "mutation",
+        "the mutation keyword sets the operation type",
+    )
+    _assert_true(
+        String(md["operations"][0]["name"]) == "M",
+        "and the mutation keeps its name",
+    )
+
+
 def main() raises:
     test_tokenizer_delimiter_budget()
     test_execution_budget()
@@ -1428,6 +1520,7 @@ def main() raises:
     test_to_sdl()
     test_to_sdl_includes_subscription()
     test_to_sdl_omits_subscription_when_absent()
+    test_document_parser_shapes()
     test_introspection_reports_subscription_type()
     test_introspection_omits_subscription_type_when_absent()
     test_empty_query()
