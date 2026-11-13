@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(90 模块 400 发 = 395 杀灭 + 5 良性存活)
+## 基线(91 模块 404 发 = 399 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -102,6 +102,7 @@
 | `middlewares/configs` | 4 | 4 | — | test_middleware_config |
 | `graphql/parser` | 4 | 4 | — | test_graphql |
 | `security/bcrypt_pbkdf` | 4 | 4 | — | test_bcrypt_pbkdf |
+| `security/blowfish` | 4 | 4 | — | test_bcrypt_pbkdf |
 | `agent/pipeline` | 4 | 4 | — | test_agent_pipeline |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |

@@ -16,6 +16,7 @@ from std.collections import List
 from std.python import Python, PythonObject
 
 from nova.security.bcrypt_pbkdf import bcrypt_pbkdf
+from nova.security.blowfish import Blowfish
 from nova.security.hash import hash_password, verify_password
 from nova.security.sha512 import sha512_hex
 from nova.testing.check import check
@@ -40,6 +41,24 @@ def _hex(data: List[UInt8]) -> String:
     for b in data:
         out += String(table[byte=Int(b >> 4)])
         out += String(table[byte=Int(b & 0x0F)])
+    return out
+
+
+def _hex_word(w: UInt32) raises -> String:
+    """8 lowercase hex digits of one 32-bit word (MSB first)."""
+    var out = String()
+    var table = String("0123456789abcdef")
+    var shifts = List[Int](capacity=8)
+    shifts.append(28)
+    shifts.append(24)
+    shifts.append(20)
+    shifts.append(16)
+    shifts.append(12)
+    shifts.append(8)
+    shifts.append(4)
+    shifts.append(0)
+    for shift in shifts:
+        out += String(table[byte=Int((w >> UInt32(shift)) & UInt32(0x0F))])
     return out
 
 
@@ -372,12 +391,88 @@ def test_multi_block_spread() raises:
     )
 
 
+def test_blowfish_standard_vectors_and_short_key_stream() raises:
+    """Schneier's ECB vectors through the EksBlowfish core, directly.
+
+    The bcrypt goldens exercise the core only through the KDF, where a
+    wrong Feistel half or a misaligned key stream shows up as "some
+    other hash".  These are the published vectors for the plain cipher:
+    the standard key schedule is exactly ``expand0state`` (key XORed
+    into P, then a chained zero block re-encrypts every P and S word),
+    so an 8-byte key of 0x00 with a zero plaintext must answer
+    ``4EF99745 6198DD78`` — and the other two pinned pairs likewise.
+    The short-key pin covers ``_stream2word``'s wrap: a 3-byte key
+    cannot fill an 18-word P-array without the cursor restarting, and
+    the P-array it produces (pinned, self-computed) moves the moment
+    the wrap point drifts.
+    """
+    var zero_key = List[UInt8]()
+    for _ in range(8):
+        zero_key.append(UInt8(0))
+    var bf1 = Blowfish()
+    bf1.expand0state(zero_key)
+    var d1 = List[UInt32]()
+    d1.append(UInt32(0))
+    d1.append(UInt32(0))
+    bf1._encipher(d1, 0)
+    check(
+        _hex_word(d1[0]) == "4ef99745" and _hex_word(d1[1]) == "6198dd78",
+        "the all-zero vector answers 4EF99745 6198DD78",
+    )
+
+    var ff_key = List[UInt8]()
+    for _ in range(8):
+        ff_key.append(UInt8(0xFF))
+    var bf2 = Blowfish()
+    bf2.expand0state(ff_key)
+    var d2 = List[UInt32]()
+    d2.append(UInt32(0xFFFFFFFF))
+    d2.append(UInt32(0xFFFFFFFF))
+    bf2._encipher(d2, 0)
+    check(
+        _hex_word(d2[0]) == "51866fd5" and _hex_word(d2[1]) == "b85ecb8a",
+        "the all-FF vector answers 51866FD5 B85ECB8A",
+    )
+
+    var one_key = List[UInt8]()
+    for _ in range(8):
+        one_key.append(UInt8(0x11))
+    var bf4 = Blowfish()
+    bf4.expand0state(one_key)
+    var d4 = List[UInt32]()
+    d4.append(UInt32(0x11111111))
+    d4.append(UInt32(0x11111111))
+    bf4._encipher(d4, 0)
+    check(
+        _hex_word(d4[0]) == "2466dd87" and _hex_word(d4[1]) == "8b963c9d",
+        "the 0x11 vector answers 2466DD87 8B963C9D",
+    )
+
+    var short = List[UInt8]()
+    short.append(UInt8(ord("a")))
+    short.append(UInt8(ord("b")))
+    short.append(UInt8(ord("c")))
+    var bfa = Blowfish()
+    bfa.expand0state(short)
+    var pin = String()
+    for w in bfa.p:
+        pin += _hex_word(w)
+    check(
+        pin
+        == "caf158636429abba0cbc0f0482420ba014d5e3ba9056495e7ed5f83b665d6fd5"
+        + "d8e30437a96fabcb1a4ae26d1c3d1109a0d01738b50a6cad5ae34f0a1353385c"
+        + "05930f86973d9f7d",
+        "a 3-byte key's P-array pins the stream cursor's wrap point",
+    )
+
+
 def main() raises:
     test_sha512_matches_hashlib()
     test_pbkdf_golden_vectors()
     test_pbkdf_matches_live_reference()
     test_pbkdf_rejects_bad_arguments()
     test_multi_block_spread()
+    test_blowfish_standard_vectors_and_short_key_stream()
     test_hash_roundtrip()
     test_verify_rejects_malformed()
 
