@@ -5,6 +5,13 @@
 from std.collections import List
 from std.python import Python, PythonObject
 from nova.orm.rowvalue import DbValue
+from nova.orm.migration import (
+    _column_sql_type,
+    _migration_slug,
+    _pad_number,
+    _quote_ident,
+    _sql_default_for_type,
+)
 from nova.orm import (
     NovaModel,
     SQLiteDriver,
@@ -403,6 +410,57 @@ def test_get_history_empty() raises:
     print("[OK] test_get_history_empty passed")
 
 
+def test_migration_sql_helpers() raises:
+    """The SQL-literal helpers the schema diff leans on, pinned directly.
+
+    The typed ADD COLUMN test covers INT/REAL/BOOLEAN through real
+    models — but the TEXT default (an empty string literal), the
+    remaining numeric kinds (DOUBLE/NUMERIC), the ``column_types``
+    override winning verbatim, the file slug sanitizer, and the
+    three-digit padding were never looked at.
+    """
+    # type-appropriate DEFAULT literals
+    _assert_true(_sql_default_for_type("TEXT") == "''", "TEXT defaults to an empty literal")
+    _assert_true(_sql_default_for_type("VARCHAR(255)") == "''", "VARCHAR defaults to an empty literal")
+    _assert_true(_sql_default_for_type("BOOLEAN") == "0", "BOOLEAN defaults to 0")
+    _assert_true(_sql_default_for_type("BIGINT") == "0", "BIGINT defaults to 0")
+    _assert_true(_sql_default_for_type("DOUBLE PRECISION") == "0.0", "DOUBLE defaults to 0.0")
+    _assert_true(_sql_default_for_type("NUMERIC") == "0.0", "NUMERIC defaults to 0.0")
+
+    # a caller-supplied column_types entry wins verbatim — no NOT NULL
+    # or DEFAULT is appended to it
+    var ct = Python.dict()
+    _ = ct.__setitem__(PythonObject("qty"), value=PythonObject("INTEGER"))
+    _assert_true(
+        _column_sql_type("qty", "TEXT", Optional[PythonObject](ct)) == "INTEGER",
+        "the caller's column type is used verbatim",
+    )
+    # and a name not in the dict falls back to the model-derived clause
+    _assert_true(
+        _column_sql_type("other", "INTEGER", Optional[PythonObject](ct))
+        == "INTEGER NOT NULL DEFAULT 0",
+        "the model-derived clause appends NOT NULL DEFAULT",
+    )
+
+    # slug: the auto_ prefix is stripped, everything non-alnum becomes _
+    _assert_true(_migration_slug("auto_users_v2") == "users_v2", "the auto_ prefix is stripped")
+    _assert_true(
+        _migration_slug("Auto Backup 2!") == "auto_backup_2_",
+        "case is lowered and non-alnum becomes _",
+    )
+
+    # three-digit padding
+    _assert_true(_pad_number(7) == "007", "7 pads to 007")
+    _assert_true(_pad_number(42) == "042", "42 pads to 042")
+    _assert_true(_pad_number(137) == "137", "137 stays 137")
+
+    # identifier quoting doubles embedded quotes
+    _assert_true(
+        _quote_ident('my"stmt') == '\"my\""stmt\"',
+        "an embedded quote is doubled per SQLite rules"
+    )
+
+
 def main() raises:
     print("=== Migration V2 Tests ===")
     print()
@@ -417,6 +475,7 @@ def main() raises:
     test_generate_migration_sql_no_changes()
     test_generate_migration_sql_with_changes()
     test_generate_migration_sql_typed_add_column()
+    test_migration_sql_helpers()
     print()
     print("─" * 60)
     print("ALL MIGRATION V2 TESTS PASSED (11/11)")
