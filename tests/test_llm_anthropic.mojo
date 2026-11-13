@@ -240,6 +240,50 @@ def test_from_anthropic_empty_content() raises:
     assert_true(resp.prompt_tokens == 0, "no usage -> 0")
 
 
+def test_from_anthropic_tool_use_and_string_content() raises:
+    """tool_use normalization, string content, partial-parse keep.
+
+    ``from_anthropic`` was pinned for text joins and stop mapping —
+    but the ``tool_use`` -> neutral-JSON normalization, the plain-
+    string ``content`` branch, and the mid-stream structural failure
+    that must KEEP accumulated text were never asserted.
+    """
+    # 1. a tool_use block normalizes into the OpenAI-compatible array
+    var val = loads(
+        '{"content":[{"type":"text","text":"calling"},'
+        '{"type":"tool_use","id":"tu_1","name":"add",'
+        '"input":{"a":1,"b":2}}],"stop_reason":"tool_use"}'
+    )
+    var resp = ChatResponse.from_anthropic(val)
+    assert_true(resp.finish_reason == "tool_calls", "tool_use stop maps")
+    assert_true(
+        resp.tool_calls
+        == '[{"id":"tu_1","type":"function","function":{"name":"add",'
+        + '"arguments":"{\\"a\\":1,\\"b\\":2}"}}]',
+        "the exact neutral shape: " + resp.tool_calls,
+    )
+
+    # 2. a plain-string content is accepted verbatim
+    var val2 = loads(
+        '{"content":"plain answer","model":"m","stop_reason":"refusal"}'
+    )
+    var resp2 = ChatResponse.from_anthropic(val2)
+    assert_true(resp2.content == "plain answer", "string content taken verbatim")
+    assert_true(resp2.finish_reason == "refusal", "refusal passes through")
+
+    # 3. a structurally unexpected block keeps the text accumulated so far
+    var val3 = loads(
+        '{"content":[{"type":"text","text":"kept "},'
+        '{"text":"dropped"}],"stop_reason":"end_turn"}'
+    )
+    var resp3 = ChatResponse.from_anthropic(val3)
+    assert_true(
+        resp3.content == "kept ",
+        "a mid-array failure keeps the text parsed so far, got "
+        + resp3.content,
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Unit tests — SSE frame parsing
 # ══════════════════════════════════════════════════════════════════════════════
@@ -384,6 +428,7 @@ def main() raises:
     tests.append("test_from_anthropic_join_text")
     tests.append("test_from_anthropic_stop_reasons")
     tests.append("test_from_anthropic_empty_content")
+    tests.append("test_from_anthropic_tool_use_and_string_content")
     tests.append("test_sse_content_delta")
     tests.append("test_sse_message_delta")
     tests.append("test_sse_ignored_frames")
@@ -411,6 +456,8 @@ def main() raises:
                 test_from_anthropic_stop_reasons()
             if name == "test_from_anthropic_empty_content":
                 test_from_anthropic_empty_content()
+            if name == "test_from_anthropic_tool_use_and_string_content":
+                test_from_anthropic_tool_use_and_string_content()
             if name == "test_sse_content_delta":
                 test_sse_content_delta()
             if name == "test_sse_message_delta":
