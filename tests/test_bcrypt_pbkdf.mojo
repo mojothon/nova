@@ -320,11 +320,64 @@ def test_verify_rejects_malformed() raises:
 # ── Runner ───────────────────────────────────────────────────────────
 
 
+def test_multi_block_spread() raises:
+    """Keys beyond one block interleave two chains — the spread is real.
+
+    Every golden above is 32 or 64 bytes, so the block loop ran at most
+    once and the spread arithmetic (``dest = i * stride + count - 1``,
+    the big-endian counter byte) was never exercised past ``count = 1``.
+    A 100-byte key forces ``count = 2`` with ``stride = 4``: block 1
+    fills positions 4m, block 2 fills 4m+1, and the counter byte rides
+    the salt as ``0x00000002``.  The two blocks are the *same chains*
+    the 64-byte derivation runs (same salt, counter 1 then 2), so the
+    interleaved output must line up with the 64-byte key byte-for-byte:
+
+        k64[2m] == k100[4m]   and   k64[2m+1] == k100[4m+1]
+
+    for m < 25 — a witness that does not depend on any frozen hash
+    value.  The exact hex below additionally pins the whole layout
+    (block 2's bytes land in the odd slots), computed once against this
+    implementation and cross-checked by the relation above.
+    """
+    var pw = _bytes("s3cret!!")
+    var salt = _unhex("0123456789abcdef0123456789abcdef")
+    var k64 = _hex(bcrypt_pbkdf(pw, salt, 64, 2))
+    var k100 = _hex(bcrypt_pbkdf(pw, salt, 100, 2))
+    check(
+        k64.byte_length() == 128 and k100.byte_length() == 200,
+        "the keys come out at the asked sizes",
+    )
+    for m in range(25):
+        check(
+            String(k64[byte=4 * m : 4 * m + 2])
+            == String(k100[byte=8 * m : 8 * m + 2]),
+            "block 1 of the spread is the shared count=1 chain (m="
+            + String(m)
+            + ")",
+        )
+        check(
+            String(k64[byte=4 * m + 2 : 4 * m + 4])
+            == String(k100[byte=8 * m + 2 : 8 * m + 4]),
+            "block 2 of the spread is the shared count=2 chain (m="
+            + String(m)
+            + ")",
+        )
+    check(
+        k100
+        == "7805125687a5183ad81a690ead4346c33c43b14603569a3be7b68a117d033798"
+        + "4212fad8e644fadaf0fa437323cecd08a1c1cbe642e53fda8af9788f8914663d"
+        + "b8f168fa762614d666acc213cac1f2d42925c6937006b800a00ce767ef7fce3c"
+        + "530ccb12",
+        "the interleave layout is pinned byte-for-byte",
+    )
+
+
 def main() raises:
     test_sha512_matches_hashlib()
     test_pbkdf_golden_vectors()
     test_pbkdf_matches_live_reference()
     test_pbkdf_rejects_bad_arguments()
+    test_multi_block_spread()
     test_hash_roundtrip()
     test_verify_rejects_malformed()
 
