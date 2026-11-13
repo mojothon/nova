@@ -31,6 +31,7 @@ from nova.orm.pg._ffi import (
     _c_string,
     _cstr_to_string,
 )
+from nova.orm.pg.connection import _bind, _quote_ident, _trim
 from nova.orm.pg.params import Params
 from nova.orm.pg.result import Row, _Columns
 
@@ -984,6 +985,49 @@ def case_ffi_c_string_roundtrip_and_field_codes() raises:
     check(PGRES_TUPLES_OK == 2, "TUPLES_OK is 2")
 
 
+def case_connection_trim_quote_ident_and_bind() raises:
+    """The pure marshalling helpers: trim, quote, and bind.
+
+    ``_trim`` strips the newline libpq promises on every error message —
+    but only at the edges; interior whitespace is part of the message.
+    ``_quote_ident`` is the one place a value reaches the server inside
+    SQL text (``DEALLOCATE``/``SAVEPOINT`` take identifiers, which
+    cannot be parameters) — a name containing ``"`` must be doubled or
+    a hostile identifier ends the quoting early.  ``_bind`` flattens a
+    ``Params`` into three parallel lists, and the FFI layer indexes
+    them blindly: one misaligned slot and every subsequent parameter
+    is sent as the wrong value.
+    """
+    check(_trim("  err\n\t ") == "err", "edges trimmed, message kept")
+    check(
+        _trim("a b\nc") == "a b\nc",
+        "interior whitespace is part of the message",
+    )
+    check(_trim(" \t\r\n ") == "", "all-whitespace trims to empty")
+    check(_trim("") == "", "the empty string stays empty")
+
+    check(_quote_ident("users") == "\"users\"", "plain identifier quoted")
+    check(
+        _quote_ident("my\"stmt") == "\"my\"\"stmt\"",
+        "an embedded quote is doubled, not a quoting escape",
+    )
+    check(_quote_ident("") == "\"\"", "the empty identifier still quotes")
+
+    var p = Params().text("gold").int64(Int64(7)).null(OID_JSON)
+    var bnd = _bind(p)
+    check(len(bnd.values) == 3, "values aligned, got " + String(len(bnd.values)))
+    check(len(bnd.nulls) == 3, "nulls aligned")
+    check(len(bnd.oids) == 3, "oids aligned")
+    check(bnd.values[0] == "gold", "value 0 carried")
+    check(bnd.values[1] == "7", "value 1 encoded")
+    check(bnd.values[2] == "", "the NULL carries the empty text")
+    check(not bnd.nulls[0] and not bnd.nulls[1], "non-nulls stay False")
+    check(bnd.nulls[2], "the NULL flag carried")
+    check(bnd.oids[0] == 0, "untyped stays 0")
+    check(bnd.oids[1] == OID_INT8, "int64 oid carried")
+    check(bnd.oids[2] == OID_JSON, "the typed NULL keeps its oid")
+
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -1019,6 +1063,7 @@ def main() raises:
     case_params_oid_pairing_per_builder()
     case_oid_tables_hex_case_pad_and_ts_infinity()
     case_ffi_c_string_roundtrip_and_field_codes()
+    case_connection_trim_quote_ident_and_bind()
     case_oid_constants()
 
     print()
