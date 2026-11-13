@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(94 模块 416 发 = 411 杀灭 + 5 良性存活)
+## 基线(95 模块 420 发 = 415 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -106,6 +106,7 @@
 | `orm/query` | 4 | 4 | — | test_orm |
 | `http/client` | 4 | 4 | — | test_http_client_policy |
 | `observability/trace/context` | 4 | 4 | — | test_trace_span |
+| `llm/provider/sse` | 4 | 4 | — | test_llm_openai_e2e |
 | `agent/pipeline` | 4 | 4 | — | test_agent_pipeline |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |

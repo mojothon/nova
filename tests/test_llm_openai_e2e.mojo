@@ -25,7 +25,7 @@ from nova.llm import (
     StreamChunk,
     OpenAIProvider,
 )
-from nova.llm.provider import _parse_openai_sse
+from nova.llm.provider import _parse_anthropic_sse, _parse_openai_sse
 from nova.llm.types import _object_has
 
 
@@ -406,6 +406,50 @@ def test_parse_openai_sse_accumulates_tool_calls() raises:
     assert_true(chunks[0].content == "", "no text on tool frames")
 
 
+def test_parse_anthropic_sse_frames() raises:
+    """Anthropic frames: delta events, ping suppression, CRLF, flush.
+
+    Only ``_parse_openai_sse`` was pinned; the Anthropic parser ran
+    solely through live/e2e paths.  The frame walk has real decisions:
+    CRLF endings must not leave a ``\r`` inside the JSON, non-content
+    events (``message_start``, ``ping``) yield nothing, a multi-line
+    ``data:`` body rejoins with newlines, and a stream that ends
+    without a final blank line must still flush its last frame.
+    """
+    var sse = (
+        "event: message_start\n\n"
+        "event: ping\r\ndata: {\"type\":\"ping\"}\r\n\r\n"
+        "event: content_block_delta\n"
+        "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n"
+        "event: content_block_delta\r\n"
+        "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\r\n\r\n"
+        "event: content_block_delta\n"
+        "data: {\"delta\":{\"type\":\"text_delta\",\n"
+        "data: \"text\":\"multi\"}}\n\n"
+        "event: message_delta\n"
+        "data: {\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"
+        "event: content_block_delta\n"
+        "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"!\"}}"
+    )
+    var chunks = _parse_anthropic_sse(sse)
+    assert_true(
+        len(chunks) == 5,
+        "three deltas + finish + trailing flush = 5, got " + String(len(chunks)),
+    )
+    assert_true(chunks[0].content == "Hel", "first delta, LF frames")
+    assert_true(chunks[1].content == "lo", "second delta, CRLF frames cleaned")
+    assert_true(chunks[2].content == "multi", "a multi-line data body rejoins")
+    assert_true(
+        chunks[3].finish_reason == "stop",
+        "end_turn maps to the neutral finish reason, got "
+        + chunks[3].finish_reason,
+    )
+    assert_true(
+        chunks[4].content == "!" and chunks[4].finish_reason == "",
+        "a stream ending without a blank line still flushes its last frame",
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # End-to-end tests (mock server)
 # ══════════════════════════════════════════════════════════════════════════════
@@ -503,6 +547,7 @@ def main() raises:
     tests.append("test_sse_invalid_json")
     tests.append("test_sse_tool_calls_delta")
     tests.append("test_parse_openai_sse_accumulates_tool_calls")
+    tests.append("test_parse_anthropic_sse_frames")
 
     # End-to-end tests need the mock server.
     _start_mock_server()
@@ -547,6 +592,8 @@ def main() raises:
                 test_sse_tool_calls_delta()
             if name == "test_parse_openai_sse_accumulates_tool_calls":
                 test_parse_openai_sse_accumulates_tool_calls()
+            if name == "test_parse_anthropic_sse_frames":
+                test_parse_anthropic_sse_frames()
             if name == "test_chat_non_stream":
                 test_chat_non_stream()
             if name == "test_chat_stream":
