@@ -25,7 +25,7 @@ from nova.session import (
     session_rotate,
     session_id,
 )
-from nova.session.middleware import _cookie_value, _parse_cookie_value
+from nova.session.middleware import _cookie_value, _new_sid, _parse_cookie_value
 from nova.session.store import RedisSessionStore, SessionMemory, _SWEEP_EVERY
 from nova.tasks.redis_client import RedisClient
 from nova.testing.client import TestClient, body_text
@@ -152,6 +152,40 @@ def main() raises:
     var p4 = _parse_cookie_value("not-a-signed-cookie", secret)
     check(p4 == "", "malformed cookie rejected")
     print("[PASS] 4. malformed cookie rejected")
+
+    # 4b. structural rejects: empty sid (leading dot), empty mac (trailing
+    #     dot), truncated mac.  Each must read as "no session" — the
+    #     boundary checks above the MAC verify were never exercised, and a
+    #     dropped boundary turns into a silently accepted cookie.
+    var dot_at = cv.find(".")
+    check(
+        _parse_cookie_value("." + String(cv[byte=dot_at + 1:]), secret) == "",
+        "leading dot (empty sid) rejected",
+    )
+    check(
+        _parse_cookie_value(sid + ".", secret) == "",
+        "trailing dot (empty mac) rejected",
+    )
+    check(
+        _parse_cookie_value(sid + "." + "AAAA", secret) == "",
+        "truncated mac rejected",
+    )
+    print("[PASS] 4b. structural cookie rejects")
+
+    # 4c. session ids: 128-bit lowercase hex, fresh per call.
+    var nid1 = _new_sid()
+    var nid2 = _new_sid()
+    check(nid1.byte_length() == 32, "session id must be 32 hex chars")
+    check(nid1 != nid2, "session ids must differ across calls")
+    var hex_ok = True
+    for i in range(nid1.byte_length()):
+        var c = ord(nid1[byte=i])
+        var is_digit = c >= 48 and c <= 57
+        var is_lower = c >= 97 and c <= 102
+        if not (is_digit or is_lower):
+            hex_ok = False
+    check(hex_ok, "session id must be lowercase hex")
+    print("[PASS] 4c. session id shape")
 
     print()
 
