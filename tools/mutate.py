@@ -1114,6 +1114,12 @@ MUTANTS = {
         ('return Int(py=Python.int(b.id(obj))) == Int(\n        py=Python.int(b.id(PythonObject(None)))\n    )',
          'return Int(py=Python.int(b.bool(obj))) == 0',
          'None is recognized by falsiness instead of identity'),
+        ('    if Int(py=Python.int(b.isinstance(ids, b.list))) == 0:',
+         '    if False:',
+         'a bare-id drain marker is iterated as characters instead of wrapped'),
+        ('    for i in range(_py_len(ids)):',
+         '    for i in range(0):',
+         'drain markers are read but never cashed in'),
     ]),
     "src/nova/routing/group.mojo": ("tests/test_url_for.mojo", [
         ('self.routes.append(RouteRecord("PUT", path, handler, name=name))',

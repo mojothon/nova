@@ -22,7 +22,7 @@ Run: pixi run mojo run -I src tests/test_trace_span.mojo
 """
 
 from std.collections import List
-from std.python import PythonObject
+from std.python import Python, PythonObject
 
 from nova.observability.trace import (
     trace_export_ndjson,
@@ -375,6 +375,50 @@ def case_traceparent_w3c_edges() raises:
     )
 
 
+def case_store_bare_id_marker() raises:
+    """A bare-id drain marker — the cross-version compatibility path.
+
+    ``mark_shipped_upto`` always writes a *list*, but
+    ``_drain_pending_export`` promises a bare id is accepted too ("a
+    marker left by a different version must not be silently dropped").
+    That branch had no witness: with the isinstance normalization gone,
+    a bare id is iterated as *characters* — ``len(str)`` is the id's hex
+    length and ``ids[0]`` is its first letter, so nothing drains and the
+    shipped spans get exported a second time.
+
+    Also pinned: a marker whose span is no longer in the store drops
+    nothing and must not raise (drain points are ids, not offsets).
+    """
+    trace_reset()
+    var first = trace_span_start("first")
+    trace_span_end(first)
+    var second = trace_span_start("second")
+    trace_span_end(second)
+
+    var sysd = Python.import_module("sys").__getattr__("__dict__")
+    var slot = PythonObject("_nova_trace_pending_drain")
+
+    # A bare id (string), not the list the exporter writes.
+    _ = sysd.__setitem__(slot, value=PythonObject(first))
+    var left = trace_export_ndjson()
+    check(
+        left.find("first") == -1,
+        "a bare-id marker must still drain its span, got: " + left,
+    )
+    check(
+        left.find("second") != -1,
+        "spans recorded after the marker must survive, got: " + left,
+    )
+
+    # A marker for a span that is already gone: drop nothing, raise nothing.
+    _ = sysd.__setitem__(slot, value=PythonObject("deadbeefdeadbeef"))
+    var left2 = trace_export_ndjson()
+    check(
+        left2.find("second") != -1,
+        "an unknown marker must not drop the remaining spans, got: " + left2,
+    )
+
+
 def main() raises:
     case_nested_spans_restore_the_parent()
     case_a_drained_store_does_not_trick_the_index()
@@ -384,3 +428,4 @@ def main() raises:
     case_indices_stay_aligned_across_many_spans()
     case_span_records_to_py_shape_and_ids()
     case_traceparent_w3c_edges()
+    case_store_bare_id_marker()
