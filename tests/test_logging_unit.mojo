@@ -21,7 +21,11 @@ from nova.utils.logging import (
     LOG_LEVEL_INFO,
     LOG_LEVEL_DEBUG,
 )
-from nova.observability.logger import log_configure_file, log_close_file
+from nova.observability.logger import (
+    _json_str,
+    log_close_file,
+    log_configure_file,
+)
 from nova.testing.check import check
 
 
@@ -51,7 +55,65 @@ def _truncate(path: String) raises:
     _ = Python.evaluate("lambda p: open(p, 'w', encoding='utf-8').close()")(path)
 
 
+def check_json_str_escapes() raises:
+    """_json_str: minimal escapes, u00XX for controls, verbatim UTF-8.
+
+    The NDJSON string encoder had no direct test: an escape only showed
+    up if a message happened to contain one, the 0x20 boundary was
+    unpinned, and a re-encoded multibyte run (chr() on a UTF-8 byte —
+    the 2026-08 bug class) would have doubled the byte count unnoticed.
+
+    Backslashes are built with ``chr(92)``: a literal ``\\u`` sequence
+    trips Mojo's unicode-escape scanner even inside a docstring.
+    """
+    var bs = chr(92)
+    check(_json_str("") == '""', "empty string stays empty")
+    check(_json_str("plain") == '"plain"', "no escapes needed")
+    check(_json_str("a" + chr(34) + "b") == '"a' + bs + '"b"', "quote escaped")
+    check(
+        _json_str("a" + bs + "b") == '"a' + bs + bs + 'b"',
+        "backslash escaped",
+    )
+    check(_json_str("a" + chr(10) + "b") == '"a' + bs + 'nb"', "LF escaped")
+    check(_json_str("a" + chr(9) + "b") == '"a' + bs + 'tb"', "TAB escaped")
+    check(_json_str("a" + chr(13) + "b") == '"a' + bs + 'rb"', "CR escaped")
+    check(_json_str("a" + chr(8) + "b") == '"a' + bs + 'bb"', "BS escaped")
+    check(_json_str("a" + chr(12) + "b") == '"a' + bs + 'fb"', "FF escaped")
+
+    # control characters use the u00XX form; 0x1f is the last one,
+    # 0x20 (space) and 0x7f are copied verbatim
+    check(
+        _json_str(chr(1)) == '"' + bs + "u0001" + '"',
+        "0x01 becomes a u0001 escape",
+    )
+    check(
+        _json_str(chr(31)) == '"' + bs + "u001f" + '"',
+        "0x1f becomes a u001f escape",
+    )
+    check(_json_str(" a") == '" a"', "0x20 (space) is not escaped")
+    var del_ch = chr(127)
+    check(
+        _json_str(del_ch) == '"' + del_ch + '"',
+        "0x7f is not a control escape",
+    )
+
+    # multibyte UTF-8 runs pass through byte-for-byte
+    var utf = "h" + chr(233) + "llo"  # héllo, 6 bytes
+    check(_json_str(utf) == '"' + utf + '"', "UTF-8 text passes through")
+    check(
+        _json_str(utf).byte_length() == utf.byte_length() + 2,
+        "only the quotes are added (no re-encoding)",
+    )
+    var eacute = chr(233)
+    check(
+        _json_str(eacute + chr(34) + eacute)
+        == '"' + eacute + bs + '"' + eacute + '"',
+        "an escape between multibyte runs keeps both runs intact",
+    )
+
+
 def main() raises:
+    check_json_str_escapes()
     var tempfile = Python.import_module("tempfile")
     var shutil = Python.import_module("shutil")
     var tmpdir = Python.evaluate("lambda t: t.mkdtemp(prefix='nova_log_test_')")(tempfile)
