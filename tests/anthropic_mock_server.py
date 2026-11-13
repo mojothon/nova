@@ -21,6 +21,7 @@ Usage: python3 anthropic_mock_server.py [port]
 
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mock_watchdog import start_parent_watchdog
@@ -77,6 +78,50 @@ class _Handler(BaseHTTPRequestHandler):
             if m.get("role") == "user":
                 last_user = str(m.get("content", ""))
         echo = "Echo: " + last_user if last_user else _TEXT
+
+        if last_user == "CRLF-TRAILING":
+            # CRLF frames, written in small flushed pieces (forces frames
+            # to span reads), ending with an unterminated frame (no
+            # trailing blank line) -- exercises the SSE framer's CRLF
+            # boundary, reassembly and trailing flush.
+            frames = [
+                ("message_start",
+                 {"type": "message_start",
+                  "message": {"id": "msg_crlf", "type": "message",
+                              "role": "assistant", "model": _MODEL,
+                              "content": [],
+                              "usage": {"input_tokens": 11,
+                                        "output_tokens": 1}}}),
+                ("content_block_delta",
+                 {"type": "content_block_delta", "index": 0,
+                  "delta": {"type": "text_delta", "text": "Hel"}}),
+                ("content_block_delta",
+                 {"type": "content_block_delta", "index": 0,
+                  "delta": {"type": "text_delta", "text": "lo!"}}),
+                ("message_delta",
+                 {"type": "message_delta",
+                  "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                  "usage": {"output_tokens": 12}}),
+                ("content_block_delta",
+                 {"type": "content_block_delta", "index": 0,
+                  "delta": {"type": "text_delta", "text": "?"}}),
+            ]
+            body_text = "".join(
+                "event: {}\r\ndata: {}\r\n\r\n".format(ev, json.dumps(d))
+                for ev, d in frames
+            )
+            body_text = body_text[:-2]  # last frame loses its blank line
+            data = body_text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            step = 37
+            for off in range(0, len(data), step):
+                self.wfile.write(data[off:off + step])
+                self.wfile.flush()
+                time.sleep(0.003)
+            return
 
         if body.get("stream"):
             frames = [

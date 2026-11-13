@@ -377,6 +377,42 @@ def test_chat_stream() raises:
     assert_true(chunks[len(chunks) - 1].finish_reason == "stop", "final stop")
 
 
+def test_stream_source_crlf_and_trailing_flush() raises:
+    """OpenAISseSource framing over a real download: CRLF boundaries,
+    frames spanning reads, several frames per read, trailing flush.
+
+    The buffered ``chat_stream`` path parses ``resp.text()`` — it never
+    touches ``OpenAISseSource``.  The framer's decisions (LF vs CRLF
+    blank lines, reassembly across reads, an unterminated tail) were
+    never exercised.  The mock's CRLF-TRAILING route sends CRLF frames
+    in small flushed pieces and ends the body with a frame that has no
+    trailing blank line.
+    """
+    var provider = _new_provider()
+    var msgs = List[Message]()
+    msgs.append(Message.user("CRLF-TRAILING"))
+    var src = provider.stream_source_clear(
+        ChatRequest(model="claude-sonnet-4", messages=msgs)
+    )
+    var cancel = Cancel.never()
+    var frames = List[String]()
+    while True:
+        var maybe = src.next(cancel)
+        if not maybe:
+            break
+        frames.append(_bytes_to_string(maybe.value().copy()))
+    assert_true(
+        len(frames) == 3,
+        "three text deltas through the framer, got " + String(len(frames)),
+    )
+    assert_true(frames[0].find("Hel") >= 0, "frame 1: " + frames[0])
+    assert_true(frames[1].find("lo!") >= 0, "frame 2: " + frames[1])
+    assert_true(
+        frames[2].find("?") >= 0,
+        "the unterminated trailing frame is flushed: " + frames[2],
+    )
+
+
 def test_chat_to_sse() raises:
     """Chat_to_sse returns a closed channel with SSE data frames."""
     var provider = _new_provider()
@@ -437,6 +473,7 @@ def main() raises:
     _start_mock_server()
     tests.append("test_chat_non_stream")
     tests.append("test_chat_stream")
+    tests.append("test_stream_source_crlf_and_trailing_flush")
     tests.append("test_chat_to_sse")
     tests.append("test_bad_api_key")
 
@@ -468,6 +505,8 @@ def main() raises:
                 test_chat_non_stream()
             if name == "test_chat_stream":
                 test_chat_stream()
+            if name == "test_stream_source_crlf_and_trailing_flush":
+                test_stream_source_crlf_and_trailing_flush()
             if name == "test_chat_to_sse":
                 test_chat_to_sse()
             if name == "test_bad_api_key":
