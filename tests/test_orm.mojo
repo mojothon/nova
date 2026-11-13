@@ -16,6 +16,7 @@ from nova.orm import (
     Session,
 )
 from nova.testing.check import check
+from nova.orm.query import _quote_ident
 
 
 # ── Test model ─────────────────────────────────────────────────────
@@ -80,6 +81,91 @@ def _seed_users(mut engine: Engine) raises:
         u.email = String(emails[i])
         u.role = String(roles[i])
         _ = engine.save[User](u)
+
+
+def test_query_builder_sql_text() raises:
+    """The generated SQL text itself — engine tests only see results.
+
+    Every engine test drives the builder through SQLite and asserts
+    row counts: the SQL the builder emits was never looked at.  The
+    WHERE join logic (first condition bare, subsequent AND, OR
+    override), the parameter ORDER (SET values before WHERE values in
+    UPDATE; HAVING params appended after WHERE params), the DESC
+    keyword, and identifier quoting all live here — a drift changes
+    semantics without breaking any row count.
+    """
+    # bare first condition, AND join, param order
+    var q = Query[User]()
+    q.filter_eq("role", "admin")
+    q.filter_gt("id", 0)
+    var b = q._build()
+    check(
+        String(b[0])
+        == 'SELECT id, name, email, role FROM "users" WHERE "role" = ? AND "id" > ?',
+        "AND join SQL: " + String(b[0]),
+    )
+    check(String(b[1][0]) == "admin", "first param is the eq value")
+    check(String(b[1][1]) == "0", "second param is the gt value")
+
+    # OR override: the second condition joins with OR, not AND
+    var q2 = Query[User]()
+    q2.filter_eq("role", "admin")
+    q2.or_filter_gt("id", 0)
+    var b2 = q2._build()
+    check(
+        String(b2[0])
+        == 'SELECT id, name, email, role FROM "users" WHERE "role" = ? OR "id" > ?',
+        "OR join SQL: " + String(b2[0]),
+    )
+
+    # partial columns, ORDER BY DESC, LIMIT/OFFSET
+    var q3 = Query[User]()
+    q3.select_col("name")
+    q3.order_by_desc("id")
+    q3.limit(5)
+    q3.offset(10)
+    var b3 = q3._build()
+    check(
+        String(b3[0])
+        == 'SELECT "name" FROM "users" ORDER BY "id" DESC LIMIT 5 OFFSET 10',
+        "select/order/limit SQL: " + String(b3[0]),
+    )
+
+    # GROUP BY + HAVING: HAVING params come after WHERE params
+    var q4 = Query[User]()
+    q4.filter_eq("role", "admin")
+    q4.group_by("role")
+    q4.having("COUNT(*) > ?", 1)
+    var b4 = q4._build()
+    check(
+        String(b4[0])
+        == 'SELECT id, name, email, role FROM "users" WHERE "role" = ? GROUP BY "role" HAVING COUNT(*) > ?',
+        "group/having SQL: " + String(b4[0]),
+    )
+    check(String(b4[1][0]) == "admin", "WHERE param comes first")
+    check(String(b4[1][1]) == "1", "HAVING param comes after")
+
+    # UPDATE: SET values before WHERE values, in dict order
+    var q5 = Query[User]()
+    q5.filter_eq("id", 7)
+    var data = Python.dict()
+    _ = data.__setitem__(PythonObject("name"), value=PythonObject("Frank"))
+    _ = data.__setitem__(PythonObject("role"), value=PythonObject("viewer"))
+    var b5 = q5._build_update(data)
+    check(
+        String(b5[0])
+        == 'UPDATE "users" SET "name" = ?, "role" = ? WHERE "id" = ?',
+        "update SQL: " + String(b5[0]),
+    )
+    check(String(b5[1][0]) == "Frank", "SET param 0")
+    check(String(b5[1][1]) == "viewer", "SET param 1")
+    check(String(b5[1][2]) == "7", "WHERE param trails the SET params")
+
+    # identifier quoting doubles embedded quotes
+    check(
+        _quote_ident('my"stmt') == '"my""stmt"',
+        "an embedded quote is doubled per SQLite rules",
+    )
 
 
 def main() raises:
@@ -413,6 +499,8 @@ def main() raises:
         engine.count[User]() == before,
         "the engine handle sees the session delete (shared connection)",
     )
+
+    test_query_builder_sql_text()
 
     # ── 18. Cleanup ──────────────────────────────────────────────
     engine.close()
