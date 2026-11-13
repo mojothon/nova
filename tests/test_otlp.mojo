@@ -22,7 +22,7 @@ from nova.observability.trace import (
     trace_span_end,
     trace_export_ndjson,
 )
-from nova.observability.otlp import _sdk_version
+from nova.observability.otlp import _env_or, _sdk_version, otlp_export_now
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -264,6 +264,76 @@ def test_payload_parent_omitted() raises:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def test_env_config_layer() raises:
+    """_env_or fallback, the VERSION mirror, and otlp_export_now's wiring.
+
+    ``_env_or`` is the module's only env reader and nothing called it.
+    ``_sdk_version`` was only ever compared against ITSELF (the payload
+    test asserted ``_sdk_version()`` appears in a body built from
+    ``_sdk_version()``), so a hard-coded fallback — or a version with
+    the VERSION file's trailing newline still attached — stayed
+    invisible.  ``otlp_export_now``, the documented one-liner, had no
+    test at all: nothing proved the env endpoint is the one POSTed to.
+    """
+    var set_env = Python.evaluate(
+        "lambda k, v: __import__('os').environ.__setitem__(k, v)"
+    )
+    var del_env = Python.evaluate(
+        "lambda k: __import__('os').environ.pop(k, None)"
+    )
+    var py_version = Python.evaluate("lambda p: open(p).read().strip()")
+
+    # 1. _sdk_version mirrors the VERSION file, stripped.
+    var want_version = String(py_version(PythonObject("VERSION")))
+    assert_equal(_sdk_version(), want_version, "_sdk_version mirrors VERSION")
+
+    # 2. _env_or: unset -> default, set -> value, set-but-empty -> default.
+    var key = "NOVA_TEST_OTLP_PROBE"
+    _ = del_env(PythonObject(key))
+    assert_equal(_env_or(key, "fallback"), "fallback", "unset -> default")
+    _ = set_env(PythonObject(key), PythonObject("payments"))
+    assert_equal(_env_or(key, "fallback"), "payments", "set -> the value")
+    _ = set_env(PythonObject(key), PythonObject(""))
+    assert_equal(_env_or(key, "fallback"), "fallback", "empty -> default")
+    _ = del_env(PythonObject(key))
+
+    # 3. otlp_export_now with an empty store never touches the network.
+    trace_reset()
+    assert_equal(otlp_export_now(), "(no spans)", "empty store -> no POST")
+
+    # 4. otlp_export_now honours NOVA_OTLP_ENDPOINT / _SERVICE_NAME /
+    #    _TIMEOUT_S: the POST lands on the env host and the service
+    #    name from the env reaches the payload.
+    var ns = _mock_ns()
+    var started = Python.evaluate("lambda n: n['start_mock']()")(ns)
+    var port = Int(py=Python.int(_py_idx(started, 0)))
+    var srv = _py_idx(started, 1)
+    var requests = _py_idx(started, 2)
+    try:
+        var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
+        _ = set_env(PythonObject("NOVA_OTLP_ENDPOINT"), PythonObject(endpoint))
+        _ = set_env(PythonObject("NOVA_OTLP_SERVICE_NAME"), PythonObject("env-svc"))
+        _ = set_env(PythonObject("NOVA_OTLP_TIMEOUT_S"), PythonObject("3"))
+        var sid = trace_span_start("env-span")
+        trace_span_end(sid)
+        var result = otlp_export_now()
+        assert_true(
+            _contains(result, "200:"),
+            "otlp_export_now must POST to NOVA_OTLP_ENDPOINT, got: " + result,
+        )
+        assert_true(_py_len(requests) == 1, "collector received the env export")
+        var body = String(_py_get(_py_idx(requests, 0), "body"))
+        assert_true(
+            _contains(body, '"stringValue":"env-svc"'),
+            "service.name must come from NOVA_OTLP_SERVICE_NAME",
+        )
+    finally:
+        _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
+        _ = del_env(PythonObject("NOVA_OTLP_ENDPOINT"))
+        _ = del_env(PythonObject("NOVA_OTLP_SERVICE_NAME"))
+        _ = del_env(PythonObject("NOVA_OTLP_TIMEOUT_S"))
+
+
 def test_export_mock_200() raises:
     trace_reset()
     var sid = trace_span_start("http-handler")
@@ -500,6 +570,7 @@ def main() raises:
     tests.append("test_payload_empty")
     tests.append("test_payload_parent_omitted")
     tests.append("test_export_mock_200")
+    tests.append("test_env_config_layer")
     tests.append("test_export_conn_failure_keeps_store")
     tests.append("test_export_async")
     tests.append("test_export_empty_no_send")
@@ -522,6 +593,8 @@ def main() raises:
                 test_payload_parent_omitted()
             elif name == "test_export_mock_200":
                 test_export_mock_200()
+            elif name == "test_env_config_layer":
+                test_env_config_layer()
             elif name == "test_export_conn_failure_keeps_store":
                 test_export_conn_failure_keeps_store()
             elif name == "test_export_async":
