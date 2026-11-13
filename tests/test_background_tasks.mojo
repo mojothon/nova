@@ -97,6 +97,61 @@ def test_bg_move_transfer() raises:
     assert_true(n == 1, "bg2 should execute the task")
 
 
+def test_bg_failure_swallowed_and_later_tasks_run() raises:
+    """A raising task never stops the batch, and run_all does not re-raise.
+
+    The docstring used to promise "re-raised after all tasks have been
+    attempted"; the code collects tracebacks and returns silently —
+    which is the right contract for post-response work (a failed
+    welcome email must not 500 a response that was already flushed).
+    Pinned here: every task is still attempted in insertion order, the
+    call itself does not raise, and the list is NOT cleared (a second
+    run_all runs everything again — including the failing task).
+    """
+    var bg = BackgroundTasks()
+    var order = Python.list()
+    var _mk = Python.evaluate("lambda seq, tag: lambda: seq.append(tag)")
+    var boom = Python.evaluate(
+        "lambda: (_ for _ in ()).throw(RuntimeError('boom'))"
+    )
+    bg.add(_mk(order, PythonObject("first")))
+    bg.add(boom)
+    bg.add_simple(_mk(order, PythonObject("last")))
+
+    bg.run_all()  # the failure must not escape
+    var joined = String(py=Python.evaluate("lambda s: ','.join(s)")(order))
+    assert_true(
+        joined == "first,last",
+        "the failing task must not stop the ones after it: " + joined,
+    )
+
+    # run_all keeps the tasks: a second pass runs all three again.
+    bg.run_all()
+    var joined2 = String(py=Python.evaluate("lambda s: ','.join(s)")(order))
+    assert_true(
+        joined2 == "first,last,first,last",
+        "run_all must not clear its task list: " + joined2,
+    )
+
+
+def test_runner_submit_with_one_arg() raises:
+    """submit_with_args passes exactly one positional argument.
+
+    Only the two-argument variant was exercised — a dropped or
+    mis-ordered single argument went unnoticed.
+    """
+    var runner = TaskRunner(max_workers=1)
+    var got = Python.list()
+    var py_fn = Python.evaluate("lambda seq: lambda a: seq.append(a)")(got)
+    var future = runner.submit_with_args(py_fn, PythonObject("solo"))
+    _ = Python.evaluate("lambda f: f.result()")(future)
+    var n = Int(py=Python.evaluate("lambda x: len(x)")(got))
+    assert_true(n == 1, "the task should run exactly once")
+    var first = String(py=Python.evaluate("lambda x: x[0]")(got))
+    assert_true(first == "solo", "the single arg must arrive intact, got " + first)
+    runner.shutdown()
+
+
 # ── TaskRunner ──────────────────────────────────────────────────────────
 
 
@@ -264,9 +319,11 @@ def main() raises:
     tests.append("test_bg_add_multiple")
     tests.append("test_bg_empty_run_all_noop")
     tests.append("test_bg_move_transfer")
+    tests.append("test_bg_failure_swallowed_and_later_tasks_run")
     tests.append("test_runner_create")
     tests.append("test_runner_submit")
     tests.append("test_runner_submit_with_args")
+    tests.append("test_runner_submit_with_one_arg")
     tests.append("test_runner_shutdown")
     tests.append("test_runner_multiple_submissions")
     tests.append("test_history_record_lock_is_mutually_exclusive")
@@ -288,12 +345,16 @@ def main() raises:
                 test_bg_empty_run_all_noop()
             if name == "test_bg_move_transfer":
                 test_bg_move_transfer()
+            if name == "test_bg_failure_swallowed_and_later_tasks_run":
+                test_bg_failure_swallowed_and_later_tasks_run()
             if name == "test_runner_create":
                 test_runner_create()
             if name == "test_runner_submit":
                 test_runner_submit()
             if name == "test_runner_submit_with_args":
                 test_runner_submit_with_args()
+            if name == "test_runner_submit_with_one_arg":
+                test_runner_submit_with_one_arg()
             if name == "test_runner_shutdown":
                 test_runner_shutdown()
             if name == "test_runner_multiple_submissions":

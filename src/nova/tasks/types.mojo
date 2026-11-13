@@ -89,7 +89,10 @@ struct BackgroundTasks(Movable):
         """Execute every registered task in insertion order.
 
         Each task is called with no arguments.  Exceptions from individual
-        tasks are caught and re-raised after all tasks have been attempted.
+        tasks are caught (tracebacks collected) and swallowed: every task
+        is still attempted, in insertion order, and a failing background
+        task never breaks the already-flushed response.  The task list is
+        NOT cleared, so a second ``run_all`` runs everything again.
         """
         var errors = List[PythonObject]()
         for i in range(len(self._tasks)):
