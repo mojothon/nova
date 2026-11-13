@@ -10,7 +10,8 @@ from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.cache.types import (
-    CacheConfig, ResponseCache, CacheMiddleware, _gen_etag, _mem_cache,
+    CacheConfig, ResponseCache, CacheMiddleware, _cc_forbids_sharing,
+    _gen_etag, _mem_cache, _response_is_per_user,
 )
 from nova.cache.store import CacheEntryData
 
@@ -439,6 +440,65 @@ def test_private_response_is_not_cached() raises:
     print("[PASS] private_response_is_not_cached")
 
 
+def test_per_user_signals_independently() raises:
+    """Each "do not share" signal must hold on its own.
+
+    ``test_private_response_is_not_cached`` sets ``private`` AND a
+    Set-Cookie on the SAME response, so the two checks mask each other:
+    dropping either one still leaves the response uncached and the suite
+    green.  ``Vary: *`` — the third signal — had no test at all.  Here
+    every signal appears alone, plus the two negatives that must NOT
+    block (a public directive, a Vary without ``*``).
+    """
+    # 1. Cache-Control directives, each alone — including a mixed-case
+    #    spelling, which only the _lower() call makes match.
+    var directives = List[String]()
+    directives.append("no-store")
+    directives.append("private")
+    directives.append("no-cache")
+    directives.append("No-Store, max-age=0")
+    directives.append("PRIVATE")
+    for i in range(len(directives)):
+        var r = text("x")
+        r.headers.set("Cache-Control", directives[i])
+        assert_true(
+            _response_is_per_user(r^),
+            "this directive must block caching on its own: " + directives[i],
+        )
+
+    # 2. A session cookie alone.
+    var c = text("x")
+    c.headers.set("Set-Cookie", "sid=abc")
+    assert_true(_response_is_per_user(c^), "a Set-Cookie alone must block")
+
+    # 3. Vary: * alone — the response depends on something the key lacks.
+    var v = text("x")
+    v.headers.set("Vary", "*")
+    assert_true(_response_is_per_user(v^), "Vary: * alone must block")
+
+    # 4. Negatives — these must be cacheable, or the cache never hits.
+    var plain = text("x")
+    plain.headers.set("Cache-Control", "public, max-age=60")
+    assert_false(
+        _response_is_per_user(plain^),
+        "a public directive must stay cacheable",
+    )
+    var varied = text("x")
+    varied.headers.set("Vary", "Accept-Encoding")
+    assert_false(
+        _response_is_per_user(varied^),
+        "a Vary without * must stay cacheable",
+    )
+
+    # 5. The predicate itself, spelled out.
+    assert_true(_cc_forbids_sharing("NO-STORE"), "matching is case-insensitive")
+    assert_false(
+        _cc_forbids_sharing("public, max-age=60"),
+        "a public directive does not forbid sharing",
+    )
+    print("[PASS] per_user_signals_independently")
+
+
 def test_authenticated_request_is_not_cached() raises:
     """Two credentials must never share one cached body."""
     var mc = _mem_cache()
@@ -530,6 +590,7 @@ def main() raises:
     tests.append("test_middleware_production")
     tests.append("test_middleware_copy")
     tests.append("test_private_response_is_not_cached")
+    tests.append("test_per_user_signals_independently")
     tests.append("test_authenticated_request_is_not_cached")
     tests.append("test_prefix_anchor_and_reset_self_eviction")
 
@@ -584,6 +645,8 @@ def main() raises:
                 test_middleware_copy()
             if name == "test_private_response_is_not_cached":
                 test_private_response_is_not_cached()
+            if name == "test_per_user_signals_independently":
+                test_per_user_signals_independently()
             if name == "test_prefix_anchor_and_reset_self_eviction":
                 test_prefix_anchor_and_reset_self_eviction()
             if name == "test_authenticated_request_is_not_cached":
