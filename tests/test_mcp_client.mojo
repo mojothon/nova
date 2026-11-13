@@ -31,7 +31,11 @@ from nova.mcp.client import (
     _join_tool_text,
     _skipped_types,
 )
-from nova.mcp.sse import _pop_sse_frame
+from nova.mcp.sse import (
+    _parse_notification,
+    _pop_sse_frame,
+    _split_base_url,
+)
 from nova.mcp.wire import (
     _extract_sse_data,
     _object_has,
@@ -521,6 +525,70 @@ def test_sse_frame_split_lf_and_crlf() raises:
     assert_true(rp[2] == False, "incomplete frame must not be popped")
 
 
+def test_sse_frame_helpers() raises:
+    """_split_base_url and _parse_notification — the two untested halves.
+
+    The frame *splitter* was covered; the URL split and the frame parse
+    were only ever reached through a live socket that always spoke one
+    shape, so the defaults (port 80, path "/"), the cleartext-only
+    guard, the leading-space strip and the int-id request detection had
+    no witness.
+    """
+    # 1. URL split — explicit, then the two defaults, then the guard.
+    var a = _split_base_url("http://127.0.0.1:8765/v1/sse")
+    assert_true(a[0] == "127.0.0.1", "host split: " + a[0])
+    assert_true(a[1] == UInt16(8765), "port split")
+    assert_true(a[2] == "/v1/sse", "path split: " + a[2])
+
+    var b = _split_base_url("http://collector")
+    assert_true(b[0] == "collector", "no-port host: " + b[0])
+    assert_true(b[1] == UInt16(80), "default port must be 80")
+    assert_true(b[2] == "/", "default path must be /: '" + b[2] + "'")
+
+    var c = _split_base_url("http://collector:9000")
+    assert_true(
+        c[0] == "collector" and c[1] == UInt16(9000) and c[2] == "/",
+        "host:port without a path",
+    )
+
+    var guarded = False
+    try:
+        _ = _split_base_url("https://collector/v1/sse")
+    except:
+        guarded = True
+    assert_true(guarded, "https:// must be refused (cleartext transport only)")
+
+    # 2. notification parse — method/params, the int-id request, the
+    #    heartbeat default.  Data lines are CONCATENATED (no separator),
+    #    so a payload split at a token boundary still parses.
+    var n = _parse_notification(
+        'data: {"method":"notifications/x","params":{"a":1}}'
+    )
+    assert_true(n.method == "notifications/x", "method parsed: " + n.method)
+    assert_true(n.params == '{"a":1}', "params re-serialised: " + n.params)
+    assert_true(n.is_request == False, "a notification is not a request")
+    assert_true(n.request_id == -1, "a notification has no request id")
+
+    var r = _parse_notification('data: {"id":7,"method":"sampling/createMessage"}')
+    assert_true(r.is_request, "an id turns the frame into a request")
+    assert_true(r.request_id == 7, "request id parsed")
+    assert_true(r.params == "{}", "params default to {}")
+
+    var split = _parse_notification(
+        'data: {"method":' + chr(10) + 'data: "split"}'
+    )
+    assert_true(
+        split.method == "split",
+        "data lines must accumulate across a frame: '" + split.method + "'",
+    )
+
+    var hb = _parse_notification(": keep-alive")
+    assert_true(
+        hb.method == "" and hb.request_id == -1,
+        "a comment/heartbeat frame carries no method and no id",
+    )
+
+
 def test_tool_text_skips_non_text_blocks() raises:
     """``call_tool_text`` joins text blocks and skips the rest, in order.
 
@@ -698,6 +766,7 @@ def main() raises:
     tests.append("test_get_prompt")
     tests.append("test_request_unknown_method")
     tests.append("test_request_sse_response")
+    tests.append("test_sse_frame_helpers")
     tests.append("test_not_connected_guard")
     tests.append("test_connection_failure")
     tests.append("test_close_resets_state")
@@ -743,6 +812,8 @@ def main() raises:
                 test_request_unknown_method()
             elif name == "test_request_sse_response":
                 test_request_sse_response()
+            elif name == "test_sse_frame_helpers":
+                test_sse_frame_helpers()
             elif name == "test_not_connected_guard":
                 test_not_connected_guard()
             elif name == "test_connection_failure":
