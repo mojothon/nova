@@ -43,6 +43,12 @@ from nova.http import (
     request_pooled,
 )
 from nova.testing.check import check
+from nova.http.client import (
+    _build_request,
+    _clamp_ms,
+    _default_forcelist,
+    _is_idempotent_method,
+)
 
 comptime _BASE_KEY = "_nova_test_retry_base"
 
@@ -489,6 +495,67 @@ def case_request_json_sets_the_json_header_pair() raises:
     )
     check(ok.status == 200, "GET /count over request_json: 200")
     print("[PASS] request_json sets the header pair and round-trips")
+def case_client_helpers_gate_resend_and_build_the_request() raises:
+    """The pure helpers the policy maths leans on, pinned directly.
+
+    ``_is_idempotent_method`` is the resend gate: it must normalise
+    case and whitespace, or a lower-cased method silently loses its
+    retry safety (and a hostile one gains it).  ``_clamp_ms`` is the
+    budget floor — negatives mean "no limit", not "fail now".
+    ``_default_forcelist`` is exactly the six transient statuses.
+    ``_build_request`` copies the config headers onto the request —
+    the copy must be real, or a per-attempt header tweak leaks back
+    into the shared config.
+    """
+    check(_is_idempotent_method("get"), "a lower-cased get is still idempotent")
+    check(_is_idempotent_method("  PUT "), "whitespace-padded PUT is idempotent")
+    check(
+        not _is_idempotent_method("POST"),
+        "POST is never default-idempotent — it may already have taken effect",
+    )
+    check(not _is_idempotent_method("PATCH"), "PATCH is not idempotent either")
+
+    check(_clamp_ms(250) == 250, "a positive budget survives the clamp")
+    check(_clamp_ms(-5) == 0, "a negative budget means no limit, not an error")
+    check(_clamp_ms(0) == 0, "zero stays zero")
+
+    var dl = _default_forcelist()
+    var transient = 0
+    for v in dl:
+        if (
+            v == 408
+            or v == 429
+            or v == 500
+            or v == 502
+            or v == 503
+            or v == 504
+        ):
+            transient += 1
+    check(
+        len(dl) == 6 and transient == 6,
+        "the default forcelist is exactly the six transient statuses, got "
+        + String(transient),
+    )
+
+    var cfg = ClientConfig.of("https://api.example")
+    cfg.set_header("X-Flag", "1")
+    var req = _build_request(cfg, Method.GET, "https://api.example/path", "payload")
+    check(
+        req.headers.get("X-Flag") == "1",
+        "config headers ride on the request",
+    )
+    check(len(req.body) == 7 and req.body[0] == UInt8(ord("p")), "the body became bytes")
+
+    req.headers.set("X-Extra", "v")
+    check(
+        cfg.headers.get("X-Extra") == "",
+        "the request's headers are a copy — the shared config stays clean",
+    )
+
+    var bare = _build_request(cfg, Method.GET, "https://api.example/x", "")
+    check(len(bare.body) == 0, "an empty body stays empty")
+
+
 def main() raises:
     print()
     print("=== Nova outbound HTTP policy ===")
@@ -508,6 +575,7 @@ def main() raises:
     case_pooled_transport_reuses_its_connection()
     case_pooled_transport_runs_the_same_policy()
     case_request_json_sets_the_json_header_pair()
+    case_client_helpers_gate_resend_and_build_the_request()
     _stop_server()
 
     print()

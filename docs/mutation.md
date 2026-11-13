@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(92 模块 408 发 = 403 杀灭 + 5 良性存活)
+## 基线(93 模块 412 发 = 407 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -104,6 +104,7 @@
 | `security/bcrypt_pbkdf` | 4 | 4 | — | test_bcrypt_pbkdf |
 | `security/blowfish` | 4 | 4 | — | test_bcrypt_pbkdf |
 | `orm/query` | 4 | 4 | — | test_orm |
+| `http/client` | 4 | 4 | — | test_http_client_policy |
 | `agent/pipeline` | 4 | 4 | — | test_agent_pipeline |
 | `core/rand` | 3 | 3 | — | test_rand_uuid |
 | `core/uuid` | 3 | 3 | — | test_rand_uuid |
