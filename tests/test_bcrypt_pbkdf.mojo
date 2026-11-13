@@ -17,8 +17,10 @@ from std.python import Python, PythonObject
 
 from nova.security.bcrypt_pbkdf import bcrypt_pbkdf
 from nova.security.blowfish import Blowfish
+from nova.security.blowfish_tables import s0_init, s1_init, s2_init, s3_init, p_init
 from nova.security.hash import hash_password, verify_password
 from nova.security.sha512 import sha512_hex
+from nova.security.sha256 import sha256_hex
 from nova.testing.check import check
 
 
@@ -466,7 +468,58 @@ def test_blowfish_standard_vectors_and_short_key_stream() raises:
     )
 
 
+def test_blowfish_tables_match_pi() raises:
+    """The 1042 init constants must be π's hex expansion, exactly.
+
+    ``blowfish_tables.mojo`` is nothing but data and says so ("the
+    hexadecimal expansion of π").  A single mistyped digit in any of the
+    1042 words corrupts the key schedule, and the KATs only notice when
+    the typo happens to land on a round they exercise.  Pinned whole:
+    SHA-256 over the ASCII hex of every word in order (p, then s0..s3),
+    against a digest computed from π by an independent Machin-formula
+    computation — not from these tables.
+
+    Counts and four spot values (first/last P word, first S0 word, last
+    S3 word) make a block shift or truncation legible when the digest
+    only says "wrong".
+    """
+    var p = p_init()
+    var s0 = s0_init()
+    var s1 = s1_init()
+    var s2 = s2_init()
+    var s3 = s3_init()
+    check(len(p) == 18, "P-array must be 18 words")
+    check(len(s0) == 256, "S-box 0 must be 256 words")
+    check(len(s1) == 256, "S-box 1 must be 256 words")
+    check(len(s2) == 256, "S-box 2 must be 256 words")
+    check(len(s3) == 256, "S-box 3 must be 256 words")
+
+    check(p[0] == UInt32(0x243F6A88), "P[0] is pi digits 1-8")
+    check(p[17] == UInt32(0x8979FB1B), "P[17] is the last P word")
+    check(s0[0] == UInt32(0xD1310BA6), "S0[0] starts the S-box block")
+    check(s3[255] == UInt32(0x3AC372E6), "S3[255] ends the tables")
+
+    var hex = String(capacity_bytes=1042 * 8)
+    for i in range(len(p)):
+        hex += _hex_word(p[i])
+    for i in range(len(s0)):
+        hex += _hex_word(s0[i])
+    for i in range(len(s1)):
+        hex += _hex_word(s1[i])
+    for i in range(len(s2)):
+        hex += _hex_word(s2[i])
+    for i in range(len(s3)):
+        hex += _hex_word(s3[i])
+    check(hex.byte_length() == 1042 * 8, "all 1042 words serialized")
+    check(
+        sha256_hex(_bytes(hex))
+        == "b46dc3f3fa23a8d5b68b48f28e8132000cf3820fe7ea531587cc012a08c56976",
+        "the init tables must equal pi's hex expansion (digest mismatch)",
+    )
+
+
 def main() raises:
+    test_blowfish_tables_match_pi()
     test_sha512_matches_hashlib()
     test_pbkdf_golden_vectors()
     test_pbkdf_matches_live_reference()
