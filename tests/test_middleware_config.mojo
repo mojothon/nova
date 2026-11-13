@@ -489,6 +489,83 @@ def test_security_headers_stamp_every_field_and_skip_empty_ones() raises:
     )
 
 
+def test_production_and_permissive_defaults_and_csrf_posture() raises:
+    """The factory defaults are the security posture — assert them directly.
+
+    The instance-isolation tests drive configs through middleware and a
+    TestClient, so the *factory defaults themselves* were never looked
+    at: ``production()`` ships a one-year HSTS **and** a CSP whose whole
+    point is ``default-src 'self'`` (inline scripts and CDN resources
+    stop working until allowed back) — a drift to an empty CSP blunts
+    nothing and no header test pins it.  And ``CsrfConfig``'s defaults
+    are the timing posture: the constant-time comparison is on by
+    default (plain ``==`` leaks the token a byte at a time) with
+    256-bit tokens.
+    """
+    var prod = SecurityHeadersConfig.production()
+    check(
+        prod.hsts_max_age == 31536000,
+        "production HSTS is one year, got " + String(prod.hsts_max_age),
+    )
+    check(
+        prod.content_security_policy.find("default-src 'self'") >= 0,
+        "the shipped CSP locks sources to self",
+    )
+    check(
+        prod.content_security_policy.find("object-src 'none'") >= 0,
+        "plugins are closed",
+    )
+    check(
+        prod.content_security_policy.find("frame-ancestors 'self'") >= 0,
+        "framing is closed",
+    )
+
+    var no_csp = SecurityHeadersConfig.production(csp="")
+    check(
+        no_csp.content_security_policy == "",
+        'csp="" ships no CSP at all (the 1.x exit stays open)',
+    )
+    check(
+        no_csp.hsts_max_age == 31536000,
+        "turning the CSP off does not turn HSTS off",
+    )
+
+    var perm = SecurityHeadersConfig.permissive()
+    check(perm.hsts_max_age == 0, "permissive has no HSTS")
+    check(perm.content_security_policy == "", "permissive ships no CSP")
+    check(
+        perm.cross_origin_embedder_policy == "unsafe-none",
+        "permissive relaxes COEP",
+    )
+    check(
+        perm.cross_origin_resource_policy == "cross-origin",
+        "permissive relaxes CORP",
+    )
+    check(
+        perm.x_frame_options == "SAMEORIGIN",
+        "permissive keeps framing relaxed but not open",
+    )
+
+    var csrf = CsrfConfig()
+    check(
+        csrf.constant_time,
+        "the timing-safe token comparison is on by default",
+    )
+    check(
+        csrf.token_bytes == 32,
+        "tokens are 256-bit, got " + String(csrf.token_bytes),
+    )
+    check(
+        csrf.cookie_name == "csrf_token" and csrf.header_name == "X-CSRF-Token",
+        "the default names match the docs",
+    )
+    check(
+        len(csrf.safe_methods) == 4 and csrf.safe_methods[0] == "GET"
+        and csrf.safe_methods[3] == "TRACE",
+        "exactly GET/HEAD/OPTIONS/TRACE are safe",
+    )
+
+
 def main() raises:
     test_two_apps_keep_distinct_origins()
     test_instance_does_not_accept_the_other_origin()
@@ -504,4 +581,5 @@ def main() raises:
     test_csrf_instances_keep_their_own_exempt_paths()
     test_cache_instances_keep_their_own_ttl()
     test_request_id_header_name_and_prefix_are_per_instance()
-    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (13 tests) ===")
+    test_production_and_permissive_defaults_and_csrf_posture()
+    print("\n=== ALL MIDDLEWARE CONFIG TESTS PASSED (14 tests) ===")
