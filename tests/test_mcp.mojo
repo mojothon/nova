@@ -611,6 +611,55 @@ def test_build_tool_result() raises:
     assert_true(err_result["isError"].bool_value(), "isError should be true")
 
 
+def test_try_get_helpers_and_iserror_gate() raises:
+    """try_get_* type gates, plus the isError omission on success.
+
+    The suite imported ``try_get_string`` / ``try_get_int`` /
+    ``try_get_value`` but never CALLED them: neither the type gate
+    (an int is not a string, a string is not an int) nor the
+    missing-key ``None`` path had a witness.  ``build_tool_result``
+    with ``is_error=False`` was only checked for having a content
+    array — never for OMITTING the ``isError`` key, so a client reading
+    the flag would see a spurious value.
+    """
+    var obj = _new_object()
+    obj.set("name", Value("nova"))
+    obj.set("count", Value(7))
+    obj.set("inner", _new_object())
+
+    # string gate
+    var nm = try_get_string(obj, "name")
+    if not nm:
+        raise Error("an existing string key must be returned")
+    assert_true(nm.value() == "nova", "the string value must round-trip")
+    assert_true(not try_get_string(obj, "missing"), "a missing key is None")
+    assert_true(not try_get_string(obj, "count"), "an int is not a string")
+
+    # int gate
+    var ct = try_get_int(obj, "count")
+    if not ct:
+        raise Error("an existing int key must be returned")
+    assert_true(ct.value() == 7, "the int value must round-trip")
+    assert_true(not try_get_int(obj, "missing"), "a missing key is None")
+    assert_true(not try_get_int(obj, "name"), "a string is not an int")
+
+    # raw value gate
+    var inner = try_get_value(obj, "inner")
+    if not inner:
+        raise Error("an existing object key must be returned")
+    assert_true(inner.value().is_object(), "the raw value must round-trip")
+    assert_true(not try_get_value(obj, "missing"), "a missing key is None")
+
+    # isError is OMITTED on success, not written as false
+    var content = _new_array()
+    content.append(build_text_content("OK"))
+    var ok = build_tool_result(content, is_error=False)
+    assert_true(
+        dumps(ok).find("isError") == -1,
+        "isError must be absent on success, got " + dumps(ok),
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 10: Built-in resource providers (file / sqlite / http)
 # ══════════════════════════════════════════════════════════════════════════════
@@ -876,6 +925,7 @@ def main() raises:
     tests.append("test_mcp_tool_timeout")
     tests.append("test_build_text_content")
     tests.append("test_build_tool_result")
+    tests.append("test_try_get_helpers_and_iserror_gate")
     tests.append("test_builtin_file_handler")
     tests.append("test_builtin_file_escape_blocked")
     tests.append("test_builtin_sqlite_handler")
@@ -931,6 +981,8 @@ def main() raises:
                 test_build_text_content()
             elif name == "test_build_tool_result":
                 test_build_tool_result()
+            elif name == "test_try_get_helpers_and_iserror_gate":
+                test_try_get_helpers_and_iserror_gate()
             elif name == "test_builtin_file_handler":
                 test_builtin_file_handler()
             elif name == "test_builtin_file_escape_blocked":
