@@ -13,7 +13,8 @@ from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text, body_json
 from nova.app import Nova
 from nova.mcp.oauth import (
-    mount_oauth, pkce_pair, mcp_oauth_check_auth, _oauth_store,
+    mount_oauth, pkce_pair, pkce_challenge, pkce_verifier,
+    mcp_oauth_check_auth, _oauth_store, _b64url,
     mcp_set_oauth_authorizer, mcp_oauth_subject, mcp_oauth_scope,
     mcp_set_oauth_require_identity, mcp_oauth_require_identity,
     mcp_set_oauth_required, mcp_oauth_required,
@@ -812,8 +813,74 @@ def _py_none(v: PythonObject) raises -> Bool:
     return Bool(py=Python.evaluate("lambda v: v is None")(v))
 
 
+def test_pkce_matches_rfc7636_vector() raises:
+    """The S256 challenge must match the RFC 7636 Appendix B vector.
+
+    Every PKCE test so far was a *self-consistent roundtrip*: the
+    challenge sent to /authorize and the challenge recomputed from the
+    verifier at /token were both produced by the same ``_b64url``, so
+    any bug in it — a swapped alphabet tail, a dropped tail group, a
+    lost remainder branch — computes the same wrong value on both sides
+    and the exchange still succeeds.  The RFC vector is the external
+    oracle that breaks the symmetry.
+
+    Also pinned: the verifier's shape (43 chars, RFC 7636 unreserved
+    alphabet, fresh per call) and the base64url remainder branches,
+    which the fixed 32-byte inputs never exercise for rem==1.
+    """
+    # 1. The RFC vector, verbatim.
+    var v = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    assert_true(
+        pkce_challenge(v) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "the S256 challenge must match RFC 7636 Appendix B",
+    )
+
+    # 2. Remainder branches, pinned against RFC 4648 values.
+    var one = _b64url(_one_byte())
+    assert_true(one == "-w", "a 1-byte tail encodes 2 chars: '" + one + "'")
+    var two = _b64url(_two_bytes())
+    assert_true(two == "-yg", "a 2-byte tail encodes 3 chars: '" + two + "'")
+    var three = _b64url(_str_to_bytes("abc"))
+    assert_true(three == "YWJj", "a 3-byte group encodes 4 chars")
+
+    # 3. The verifier's shape: 43 chars, unreserved alphabet, fresh.
+    var a = pkce_verifier()
+    var b = pkce_verifier()
+    assert_true(a.byte_length() == 43, "the verifier must be 43 chars")
+    assert_true(a != b, "verifiers must be fresh per call")
+    var unreserved = True
+    for i in range(a.byte_length()):
+        var ch = ord(a[byte=i])
+        var ok = (
+            (ch >= 65 and ch <= 90)
+            or (ch >= 97 and ch <= 122)
+            or (ch >= 48 and ch <= 57)
+            or ch == 45
+            or ch == 46
+            or ch == 95
+            or ch == 126
+        )
+        if not ok:
+            unreserved = False
+    assert_true(unreserved, "verifier chars must be RFC 7636 unreserved")
+
+
+def _one_byte() raises -> List[UInt8]:
+    var out = List[UInt8]()
+    out.append(0xFB)
+    return out^
+
+
+def _two_bytes() raises -> List[UInt8]:
+    var out = List[UInt8]()
+    out.append(0xFB)
+    out.append(0x28)
+    return out^
+
+
 def main() raises:
     """Run all MCP OAuth tests."""
+    test_pkce_matches_rfc7636_vector()
     test_token_carries_the_consent()
     test_sse_gate_is_the_post_gate()
     test_authorize_requires_identity_provider()
