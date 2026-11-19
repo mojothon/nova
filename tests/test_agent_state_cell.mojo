@@ -296,6 +296,94 @@ def test_index_matches_scan_through_lifecycle() raises:
             )
 
 
+def test_entry_field_compat_and_gate_edges() raises:
+    """field/set_field dict-compat + the gate's authorization edges.
+
+    ``field``/``set_field`` promise dict semantics: unknown keys read as
+    ``''`` and are ignored on write — the handlers were written against
+    a dict, so a typo'd key must neither crash nor clobber data.  The
+    tool credit is an *authorization* decision: ``decided=yes`` alone
+    (status still pending) must not grant, and a rejected entry must not
+    keep the grant it had.  And ``failed`` — the fifth lifecycle status —
+    appeared in no test at all: it must leave both indexes like any
+    other terminal state.
+    """
+    # 1. every key round-trips; unknown keys read as '' and ignore writes.
+    var names = List[String]()
+    names.append("message")
+    names.append("tool_name")
+    names.append("tool_args")
+    names.append("tool_call_id")
+    names.append("task_id")
+    names.append("status")
+    names.append("decided")
+    for i in range(len(names)):
+        var e = ApprovalEntry()
+        e.set_field(names[i], "v" + String(i))
+        assert_true(
+            e.field(names[i]) == "v" + String(i),
+            "round-trip failed for " + names[i],
+        )
+    var probe = ApprovalEntry()
+    probe.set_field("message", "kept")
+    probe.set_field("decided", "yes")
+    assert_true(probe.field("nope") == "", "an unknown key reads as ''")
+    assert_true(
+        probe.field("nope") != probe.field("decided"),
+        "an unknown key must not read back a set field",
+    )
+    probe.set_field("nope", "junk")
+    assert_true(
+        probe.field("message") == "kept",
+        "a write to an unknown key must not clobber real fields",
+    )
+    assert_true(
+        probe.field("decided") == "yes",
+        "an unknown write must not disturb real fields either",
+    )
+
+    # 2. the gate: decided alone grants nothing; rejected drops the grant.
+    var cell = AgentStateCell()
+    var a = ApprovalEntry()
+    a.set_field("message", "rm")
+    a.set_field("tool_name", "shell")
+    a.set_field("status", "pending")
+    cell.approval_put("a1", a)
+    cell.approval_set_field("a1", "decided", "yes")
+    assert_true(
+        not cell.tool_approved("shell"),
+        "decided=yes with status pending must not grant the tool",
+    )
+    cell.approval_set_field("a1", "status", "approved")
+    assert_true(cell.tool_approved("shell"), "approved + yes grants")
+    cell.approval_set_field("a1", "status", "rejected")
+    assert_true(
+        not cell.tool_approved("shell"),
+        "a rejected entry must not keep its grant",
+    )
+
+    # 3. 'failed' is terminal for both indexes.
+    var b = ApprovalEntry()
+    b.set_field("message", "fm")
+    b.set_field("tool_name", "t2")
+    b.set_field("status", "pending")
+    cell.approval_put("a2", b)
+    assert_true(
+        cell.approval_id_for_message("fm") == "a2",
+        "the pending entry is in flight",
+    )
+    cell.approval_set_field("a2", "status", "failed")
+    assert_true(
+        cell.approval_id_for_message("fm") == "",
+        "failed must leave the message index",
+    )
+    assert_true(
+        not cell.tool_approved("t2"),
+        "failed grants nothing",
+    )
+    print("[PASS] entry_field_compat_and_gate_edges")
+
+
 def main() raises:
     test_approval_put_bounds_the_table()
     test_approval_shrink_prefers_terminal_entries()
@@ -306,4 +394,5 @@ def main() raises:
     test_index_matches_scan_through_lifecycle()
     test_sse_history_capped_by_config()
     test_sse_history_default_cap()
+    test_entry_field_compat_and_gate_edges()
     print("test_agent_state_cell: PASS")
