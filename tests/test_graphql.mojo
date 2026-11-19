@@ -1037,6 +1037,97 @@ def test_custom_directive_inline_fragment() raises:
     print("[OK] test_custom_directive_inline_fragment passed")
 
 
+def test_directive_missing_if_and_raising_handler() raises:
+    """Missing-if coercion, raising custom handlers, resolved args.
+
+    ``@skip(if: true)`` / ``@include(if: false)`` were covered; the
+    coercion of a MISSING ``if`` argument was not: the docstring promises
+    it is treated as falsey, so ``@include`` with no ``if`` drops the
+    node while ``@skip`` with no ``if`` keeps it.  A custom handler that
+    RAISES must keep its node ("directive errors do not abort a query")
+    — the except branch had no witness.  And a custom directive's args
+    must arrive variable-resolved.
+    """
+    var schema = _nested_schema()
+
+    # 1. @skip(if: false) keeps the field — only skip(true) was covered.
+    var ctx = Python.dict()
+    _ = ctx.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'w': False}")()
+    )
+    var r = schema.execute(
+        "query Q($w: Boolean!) { users { id @skip(if: $w) name } }", ctx
+    )
+    _assert_equal_int(len(r["errors"]), 0, "skip(false) is not an error")
+    var has_id = Int(py=Python.int(
+        Python.evaluate("lambda u: int('id' in u)")(r["data"]["users"][0])
+    ))
+    _assert_true(has_id == 1, "@skip(false) keeps the field")
+
+    # 2. A MISSING if is falsey: @include with no if drops the node.
+    var r2 = schema.execute("{ users @include { name } }", Python.dict())
+    _assert_true(
+        _is_none(Python.evaluate("lambda d: d.get('users')")(r2["data"])),
+        "@include without if must drop the field",
+    )
+
+    # 3. ... and @skip with no if keeps it.
+    var r3 = schema.execute("{ users @skip { name } }", Python.dict())
+    _assert_equal_int(len(r3["errors"]), 0, "@skip without if is clean")
+    _assert_equal_str(
+        String(r3["data"]["users"][0]["name"]),
+        "Alice",
+        "@skip without if keeps the field",
+    )
+
+    # 4. A raising custom handler keeps its node and reports no error.
+    var schema2 = _nested_schema()
+    var locs = Python.evaluate("lambda: []")()
+    var boom = Python.evaluate(
+        "lambda a, c: (_ for _ in ()).throw(RuntimeError('boom'))"
+    )
+    schema2.directive("boom", locs, boom)
+    var r4 = schema2.execute("{ users @boom { name } }", Python.dict())
+    _assert_equal_int(len(r4["errors"]), 0, "a raising handler is not an error")
+    _assert_equal_str(
+        String(r4["data"]["users"][0]["name"]),
+        "Alice",
+        "the raising handler keeps its node",
+    )
+
+    # 5. Custom directive args arrive variable-resolved: $r controls it.
+    var schema3 = _nested_schema()
+    var locs3 = Python.evaluate("lambda: []")()
+    var handler = Python.evaluate(
+        "lambda a, c: a.get('role') != c.get('role')"
+    )
+    schema3.directive("auth", locs3, handler)
+    var ctx5 = Python.dict()
+    _ = ctx5.__setitem__("role", value=PythonObject("user"))
+    _ = ctx5.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'r': 'user'}")()
+    )
+    var r5 = schema3.execute(
+        "query Q($r: String) { users @auth(role: $r) { name } }", ctx5
+    )
+    _assert_equal_str(
+        String(r5["data"]["users"][0]["name"]),
+        "Alice",
+        "a variable-resolved matching role keeps the field",
+    )
+    _ = ctx5.__setitem__(
+        "variables", value=Python.evaluate("lambda: {'r': 'admin'}")()
+    )
+    var r6 = schema3.execute(
+        "query Q($r: String) { users @auth(role: $r) { name } }", ctx5
+    )
+    _assert_true(
+        _is_none(Python.evaluate("lambda d: d.get('users')")(r6["data"])),
+        "a variable-resolved mismatching role drops the field",
+    )
+    print("[OK] test_directive_missing_if_and_raising_handler passed")
+
+
 # ── Tests: Two-phase batch loaders (DataLoader) ──────────────────────
 
 
@@ -1533,6 +1624,7 @@ def main() raises:
     test_type_resolver()
     test_variables_and_directives()
     test_directives_on_fields()
+    test_directive_missing_if_and_raising_handler()
     test_fragment_spread()
     test_inline_fragment()
     test_fragment_level_directive()
