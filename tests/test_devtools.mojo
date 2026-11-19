@@ -480,6 +480,71 @@ def test_mount_unmounted_404() raises:
     print("[OK] test_mount_unmounted_404 passed")
 
 
+def test_mw_stats_aggregation_numerics() raises:
+    """avg/min/max of the middleware aggregation, numerically pinned.
+
+    ``_compute_mw_stats`` was only ever checked for *count* — the three
+    numbers it exists to produce (avg/min/max) were never read.  The min
+    starts from a 999999.0 sentinel (a dropped or zeroed sentinel makes
+    every min_ms read 0.0 or 999999.0), and the avg is a running total
+    divided by n (a dropped accumulate or an off-by-one divisor passes a
+    count-only test).
+    """
+    var dev = DevTools()
+
+    def mk(name: String, dur: Float64) raises -> PythonObject:
+        var e = Python.dict()
+        _ = e.__setitem__("name", value=PythonObject(name))
+        _ = e.__setitem__("start_ms", value=Python.float(0.0))
+        _ = e.__setitem__("end_ms", value=Python.float(dur))
+        _ = e.__setitem__("duration_ms", value=Python.float(dur))
+        return e
+
+    # CORS: 1.5 and 0.5 -> avg 1.0, min 0.5, max 1.5 (all exact in FP).
+    var t1 = Python.list()
+    _ = t1.append(mk("CORS", 1.5))
+    _ = t1.append(mk("Logger", 0.1))
+    dev.log_middleware_timeline(t1)
+    var t2 = Python.list()
+    _ = t2.append(mk("CORS", 0.5))
+    _ = t2.append(mk("Logger", 0.2))
+    dev.log_middleware_timeline(t2)
+    var t3 = Python.list()
+    _ = t3.append(mk("Logger", 0.3))
+    dev.log_middleware_timeline(t3)
+
+    var stats = dev.get_middleware_stats_json()
+    var n = Int(py=Python.int(len(stats)))
+    _assert_true(n == 2, "two middlewares aggregated, got " + String(n))
+    for i in range(n):
+        var s = stats[i]
+        var name = String(s["name"])
+        var cnt = Int(py=Python.int(s["count"]))
+        var avg = Float64(py=Python.float(s["avg_ms"]))
+        var mn = Float64(py=Python.float(s["min_ms"]))
+        var mx = Float64(py=Python.float(s["max_ms"]))
+        if name == "CORS":
+            _assert_equal_int(cnt, 2, "CORS count")
+            _assert_true(avg == 1.0, "CORS avg must be 1.0, got " + String(avg))
+            _assert_true(mn == 0.5, "CORS min must be 0.5, got " + String(mn))
+            _assert_true(mx == 1.5, "CORS max must be 1.5, got " + String(mx))
+        if name == "Logger":
+            _assert_equal_int(cnt, 3, "Logger count")
+            _assert_true(
+                abs(avg - 0.2) < 0.0000001,
+                "Logger avg must be 0.2, got " + String(avg),
+            )
+            _assert_true(
+                abs(mn - 0.1) < 0.0000001,
+                "Logger min must be 0.1, got " + String(mn),
+            )
+            _assert_true(
+                abs(mx - 0.3) < 0.0000001,
+                "Logger max must be 0.3, got " + String(mx),
+            )
+    print("[OK] test_mw_stats_aggregation_numerics passed")
+
+
 def main() raises:
     print("=== DevTools Tests ===")
     print()
@@ -490,6 +555,7 @@ def main() raises:
     test_devtools_request_logging()
     test_devtools_orm_profiling()
     test_devtools_middleware_timeline()
+    test_mw_stats_aggregation_numerics()
     test_devtools_status()
     test_devtools_clear_logs()
     test_devtools_set_max_logs()
