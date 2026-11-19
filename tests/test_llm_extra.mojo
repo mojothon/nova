@@ -248,6 +248,37 @@ def test_estimate_request_tokens_system() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_estimate_request_tokens_tool_payloads() raises:
+    """The two tool-payload branches of the request estimator.
+
+    ``estimate_request_tokens`` adds a message's tool_call_id and
+    tool_calls payload at their content estimate — but only user/system
+    messages were ever estimated, so both ``if`` branches had no
+    witness.  The 4-ASCII rounding boundary is pinned too: exactly 4
+    chars must round to 1 token and 8 to 2 (a changed ceiling breaks
+    both).
+    """
+    # 1. role="tool": content + framing + the tool_call_id estimate.
+    var msgs = List[Message]()
+    msgs.append(Message(role="tool", content="result", tool_call_id="call_1"))
+    var req = ChatRequest(model="x", messages=msgs)
+    # "result" → 2, framing +4, "call_1" → 2
+    assert_true(estimate_request_tokens(req) == 8, "tool msg → 8")
+
+    # 2. assistant tool_calls payload counted at its content estimate.
+    var msgs2 = List[Message]()
+    msgs2.append(
+        Message(role="assistant", content="", tool_calls='["a","b"]')
+    )
+    var req2 = ChatRequest(model="x", messages=msgs2)
+    # content "" → 0, framing +4, '["a","b"]' (9 ascii) → 3
+    assert_true(estimate_request_tokens(req2) == 7, "tool_calls msg → 7")
+
+    # 3. the ASCII rounding boundary: 4 chars → 1, 8 chars → 2.
+    assert_true(estimate_tokens("abcd") == 1, "exactly 4 ascii → 1")
+    assert_true(estimate_tokens("abcdefgh") == 2, "exactly 8 ascii → 2")
+
+
 def test_cost_ledger_single() raises:
     """GPT-4o: 10 prompt (2.5/1M) + 5 completion (10/1M) → $0.000075."""
     var ledger = CostLedger()
@@ -372,6 +403,7 @@ def main() raises:
     tests.append("test_estimate_tokens_unicode")
     tests.append("test_estimate_request_tokens_basic")
     tests.append("test_estimate_request_tokens_system")
+    tests.append("test_estimate_request_tokens_tool_payloads")
     tests.append("test_cost_ledger_single")
     tests.append("test_cost_ledger_accumulates")
     tests.append("test_cost_ledger_unknown_model")
@@ -418,6 +450,8 @@ def main() raises:
                 test_estimate_request_tokens_basic()
             if name == "test_estimate_request_tokens_system":
                 test_estimate_request_tokens_system()
+            if name == "test_estimate_request_tokens_tool_payloads":
+                test_estimate_request_tokens_tool_payloads()
             if name == "test_cost_ledger_single":
                 test_cost_ledger_single()
             if name == "test_cost_ledger_accumulates":
