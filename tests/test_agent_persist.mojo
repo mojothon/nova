@@ -23,8 +23,12 @@ from nova.agent.store import (
     AgentPersistence,
     persist_append_event,
     persist_link_task_approval,
+    persist_list_sessions,
+    persist_list_tasks,
     persist_load_events,
     persist_load_pending,
+    persist_save_session,
+    persist_save_task,
     persist_load_pipeline_run,
     persist_list_pipeline_runs,
     persist_save_pipeline_run,
@@ -417,6 +421,64 @@ def test_pipeline_persist_roundtrip() raises:
         _ = rm(db)
     except:
         pass
+def test_persist_list_order_and_limit() raises:
+    """persist_list_tasks / persist_list_sessions: newest first, limit held.
+
+    Both list functions promise ``ORDER BY ... DESC LIMIT``, and neither
+    was ever tested directly: tasks went through the HTTP handler (one
+    task, a limit big enough to be irrelevant) and sessions through a
+    single-row ``list(10)``.  A dropped ``DESC`` silently returns the
+    oldest row first; a dropped ``LIMIT`` returns the whole table.  The
+    upsert paths must also bump ``updated_at`` — otherwise a re-saved
+    older session never resurfaces at the top of the list.
+    """
+    var store = AgentPersistence("/tmp/nova_persist_list.db")
+    var conn = store.conn
+    _ = conn.execute("DELETE FROM agent_tasks")
+    _ = conn.execute("DELETE FROM agent_sessions")
+
+    # 1. tasks: newest first, limit held.
+    persist_save_task(conn, "task-1", "m1", "running", "", "", "")
+    persist_save_task(conn, "task-2", "m2", "running", "", "", "")
+    var one = persist_list_tasks(conn, 1)
+    assert_true(Int(py=one.__len__()) == 1, "limit must cap the task list")
+    assert_true(
+        String(one.__getitem__(0)["task_id"]) == "task-2",
+        "the newest task must come first",
+    )
+    var both = persist_list_tasks(conn, 10)
+    assert_true(Int(py=both.__len__()) == 2, "no limit truncation")
+    assert_true(
+        String(both.__getitem__(1)["task_id"]) == "task-1",
+        "the older task must come second",
+    )
+
+    # 2. sessions: ordering by updated_at, limit held, upsert bumps it.
+    var t0 = String(
+        Python.evaluate("lambda: __import__('datetime').datetime.now().isoformat()")()
+    )
+    persist_save_session(conn, "s-old", "old", "[]", 100, t0)
+    persist_save_session(conn, "s-new", "new", "[]", 100, t0)
+    var s1 = persist_list_sessions(conn, 1)
+    assert_true(Int(py=s1.__len__()) == 1, "limit must cap the session list")
+    assert_true(
+        String(s1.__getitem__(0)["session_id"]) == "s-new",
+        "the most recently updated session must come first",
+    )
+    # re-save the older one: its updated_at bumps, so it resurfaces on top.
+    persist_save_session(conn, "s-old", "old-2", "[]", 100, t0)
+    var s2 = persist_list_sessions(conn, 1)
+    assert_true(
+        String(s2.__getitem__(0)["session_id"]) == "s-old",
+        "an upsert must bump updated_at and resurface the row",
+    )
+    assert_true(
+        String(s2.__getitem__(0)["title"]) == "old-2",
+        "the upsert must carry the new column values",
+    )
+    store.close()
+
+
 def main() raises:
     try:
         test_persist_load_events_window()
@@ -427,6 +489,7 @@ def main() raises:
         print("test_agent_persist: PASS (task records + /agent/tasks)")
         test_agent_persist_sse_replay()
         test_pipeline_persist_roundtrip()
+        test_persist_list_order_and_limit()
         print("test_agent_persist: PASS (pipeline persist roundtrip)")
         print("test_agent_persist: PASS (SSE history replay)")
     except e:
