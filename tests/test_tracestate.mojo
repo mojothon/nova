@@ -27,6 +27,7 @@ from nova.observability import (
     TraceStateEntry,
     TraceMiddleware,
 )
+from nova.observability.trace.native import native_ts_pairs
 from nova.observability.trace import (
     trace_parse_tracestate,
     trace_build_tracestate,
@@ -208,6 +209,90 @@ def test_parse_limit_key_and_value_length() raises:
         raise Error("value over 256 chars should be None")
 
 
+def test_parse_boundary_chars() raises:
+    """Range-END chars: `9` tops the digit run, `z` tops the letter run.
+
+    A flipped range end (the `<` of `<= 57` / `<= 122`) pushes one of
+    them into the other class and a valid header is discarded —
+    the W3C discard rule then silently drops vendor state.
+    """
+    var parsed = trace_parse_tracestate("z9=ab9z")
+    if not parsed:
+        raise Error("boundary chars z/9 should parse")
+    assert_equal(parsed.value().entries[0].key, "z9",
+        "the z-initial key survives")
+    assert_equal(parsed.value().entries[0].value, "ab9z",
+        "9/z inside key and value survive")
+
+    var parsed2 = trace_parse_tracestate("az=vz")
+    if not parsed2:
+        raise Error("a z-tailed key should parse")
+    assert_equal(parsed2.value().entries[0].key, "az",
+        "z at a continuation position survives")
+
+    var parsed3 = trace_parse_tracestate("z9@sys=1")
+    if not parsed3:
+        raise Error("a z-initial tenant should parse")
+    assert_equal(parsed3.value().entries[0].key, "z9@sys",
+        "z tops the tenant first-char class too")
+
+
+def test_parse_length_caps_inclusive() raises:
+    """Every W3C cap is INCLUSIVE: exactly-at-cap input parses.
+
+    key/value 256, tenant 127, system 14, header 512, 32 members —
+    a flipped `>` -> `>=` on any cap rejects the legal boundary,
+    and real vendor state (256-char otel keys are common) drops.
+    """
+    var k256 = _py_str("'z' * 256 + '=1'")
+    var p1 = trace_parse_tracestate(k256)
+    if not p1:
+        raise Error("a 256-char key parses (cap inclusive)")
+
+    var v256 = _py_str("'k=' + 'v' * 256")
+    var p2 = trace_parse_tracestate(v256)
+    if not p2:
+        raise Error("a 256-char value parses (cap inclusive)")
+
+    var t127 = _py_str("'a' * 127 + '@sys=1'")
+    var p3 = trace_parse_tracestate(t127)
+    if not p3:
+        raise Error("a 127-char tenant parses (cap inclusive)")
+
+    var s14 = _py_str("'t@' + 'z' * 14 + '=1'")
+    var p4 = trace_parse_tracestate(s14)
+    if not p4:
+        raise Error("a 14-char system parses (cap inclusive)")
+
+    var hdr512 = _py_str("'z' * 256 + '=' + 'v' * 255")
+    var p5 = trace_parse_tracestate(hdr512)
+    if not p5:
+        raise Error("a 512-char header parses (cap inclusive)")
+
+    var m32 = _py_str("','.join('k%d=1' % i for i in range(32))")
+    var p6 = trace_parse_tracestate(m32)
+    if not p6:
+        raise Error("exactly 32 members parse (cap inclusive)")
+    assert_true(len(p6.value().entries) == 32, "all 32 land")
+
+
+def test_upsert_replace_keeps_position() raises:
+    """Replacing an existing key keeps its slot — including slot 0.
+
+    The index-of guard decides replace-vs-append; a flipped `>= 0`
+    sends the FIRST key down the append path, duplicating it.
+    """
+    trace_reset()
+    _ = trace_state_upsert("a", "1")
+    _ = trace_state_upsert("b", "2")
+    _ = trace_state_upsert("a", "9")
+    var pairs = native_ts_pairs()
+    assert_true(len(pairs) == 4, "still two members, got " + String(len(pairs)))
+    assert_equal(String(pairs[0]), "a", "slot 0 still the first key")
+    assert_equal(String(pairs[1]), "9", "slot 0 carries the new value")
+    assert_equal(String(pairs[2]), "b", "the other key is untouched")
+    trace_reset()
+
 # ═══════════════════════════════════════════════════════════════════
 #  Building
 # ═══════════════════════════════════════════════════════════════════
@@ -252,6 +337,42 @@ def test_upsert_member_cap() raises:
         if not trace_state_upsert(k, "1"):
             raise Error("member " + String(i) + " should fit")
     assert_true(trace_state_upsert("extra", "1") == False, "33rd member rejected")
+
+
+def test_upsert_replace_under_cap() raises:
+    """Replacing an existing key is allowed even at 32 members.
+
+    The replace short-circuit skips the member-count check: a
+    full state still accepts a new VALUE for an old key (no new
+    member is created). A flipped guard makes the replace fall
+    into the cap check and wrongly refuse it.
+    """
+    trace_reset()
+    for i in range(32):
+        var k = "k" + String(i)
+        if not trace_state_upsert(k, "1"):
+            raise Error("member " + String(i) + " should fit")
+    assert_true(trace_state_upsert("k0", "9"),
+        "replacing k0 at a full state still works")
+    var pairs = native_ts_pairs()
+    assert_true(len(pairs) == 64, "still 32 members")
+    assert_equal(String(pairs[1]), "9", "k0 carries the new value")
+    trace_reset()
+
+
+def test_upsert_512_boundary() raises:
+    """A new member that brings the header to EXACTLY 512 is accepted.
+
+    The cap is inclusive on the upsert path too: `new_len > 512`
+    flipped to `>=` rejects the legal boundary.
+    """
+    trace_reset()
+    _ = trace_state_upsert("abc", _py_str("'v' * 253"))
+    var ser = 257
+    var k = _py_str("'w' * 252")
+    assert_true(trace_state_upsert(k, "x"),
+        "257 + 1 + 252 + 1 + 1 == 512 exactly: accepted")
+    trace_reset()
 
 
 def test_upsert_total_length_cap() raises:
@@ -393,10 +514,15 @@ def main() raises:
     tests.append("test_parse_limit_members")
     tests.append("test_parse_limit_total_length")
     tests.append("test_parse_limit_key_and_value_length")
+    tests.append("test_parse_boundary_chars")
+    tests.append("test_parse_length_caps_inclusive")
+    tests.append("test_upsert_replace_keeps_position")
     tests.append("test_build_roundtrip")
     tests.append("test_build_manual")
     tests.append("test_upsert_remove_api")
     tests.append("test_upsert_member_cap")
+    tests.append("test_upsert_replace_under_cap")
+    tests.append("test_upsert_512_boundary")
     tests.append("test_upsert_total_length_cap")
     tests.append("test_middleware_pass_through")
     tests.append("test_middleware_upsert_echo")
@@ -429,6 +555,12 @@ def main() raises:
                 test_parse_limit_total_length()
             elif name == "test_parse_limit_key_and_value_length":
                 test_parse_limit_key_and_value_length()
+            elif name == "test_parse_boundary_chars":
+                test_parse_boundary_chars()
+            elif name == "test_parse_length_caps_inclusive":
+                test_parse_length_caps_inclusive()
+            elif name == "test_upsert_replace_keeps_position":
+                test_upsert_replace_keeps_position()
             elif name == "test_build_roundtrip":
                 test_build_roundtrip()
             elif name == "test_build_manual":
@@ -437,6 +569,10 @@ def main() raises:
                 test_upsert_remove_api()
             elif name == "test_upsert_member_cap":
                 test_upsert_member_cap()
+            elif name == "test_upsert_replace_under_cap":
+                test_upsert_replace_under_cap()
+            elif name == "test_upsert_512_boundary":
+                test_upsert_512_boundary()
             elif name == "test_upsert_total_length_cap":
                 test_upsert_total_length_cap()
             elif name == "test_middleware_pass_through":

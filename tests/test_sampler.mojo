@@ -423,6 +423,33 @@ def test_trace_id_parsing_edges() raises:
     )
 
 
+def test_traceparent_flag_decoding() raises:
+    """The flags byte's boundary digits decode to the right bit.
+
+    `9` is the top of the digit run: a flipped digit-range end
+    (the `<` of `<= 57`) pushes `9` into the letter arm where its
+    value drifts by 55-48 and the sampled verdict flips for flag
+    bytes only `9` carries (e.g. `09`, bit 0 set).
+    """
+    var tid = "4bf92f3577b34da6a3ce929d0e0e4736"
+    var sid = "00f067aa0ba902b7"
+    var base = "00-" + tid + "-" + sid + "-"
+
+    var p9 = trace_parse_traceparent(base + "09")
+    if not p9:
+        raise Error("flags 09 should parse")
+    assert_true(p9.value().sampled, "flags 09: bit 0 set -> sampled")
+
+    var pf = trace_parse_traceparent(base + "0f")
+    if not pf:
+        raise Error("flags 0f should parse")
+    assert_true(pf.value().sampled, "flags 0f: bit 0 set -> sampled")
+
+    var p0 = trace_parse_traceparent(base + "00")
+    if not p0:
+        raise Error("flags 00 should parse")
+    assert_true(not p0.value().sampled, "flags 00 -> not sampled")
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_validate")
@@ -430,6 +457,7 @@ def main() raises:
     tests.append("test_ratio_boundaries")
     tests.append("test_parent_inheritance")
     tests.append("test_env_sampler")
+    tests.append("test_traceparent_flag_decoding")
     tests.append("test_trace_id_parsing_edges")
     tests.append("test_middleware_never")
     tests.append("test_middleware_ratio_zero")
@@ -452,6 +480,8 @@ def main() raises:
                 test_parent_inheritance()
             elif name == "test_env_sampler":
                 test_env_sampler()
+            elif name == "test_traceparent_flag_decoding":
+                test_traceparent_flag_decoding()
             elif name == "test_trace_id_parsing_edges":
                 test_trace_id_parsing_edges()
             elif name == "test_middleware_never":

@@ -22,6 +22,17 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 抽查扩样(185 轮:trace/context)
+trace/context 20 条边界翻转,三测试文件轮跑:test_trace_span 0/20、
+test_sampler 0/20、test_tracestate 3/20 —— 同一模块绑定不同测试
+文件的结果天差地别。**auto 翻转目标是优先序首个 op(<= 先于 >=
+先于 < 先于 >),不是行内第一个比较** —— 分类存活必须先算准翻转
+落点。补边界用例(z/9 字符类边界、256/127/14/512/32 全部含端点、
+满员替换、new_len==512)后 test_tracestate 跑到 17/20 + 1 崩溃;
+line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
+变,TraceContext 只暴露 sampled Bool)+ 359 崩溃。入册 #bounds 键
+(4 变异全杀灭)。
+
 ## --auto 回归抽查(184 轮)
 随机抽两键跑条件边界翻转(> ↔ >=):fsio 3/6 杀灭,3 存活均为等价边界变异
 (空文件 size>=0 与 EOF n<0 边界行为相同,良性);responses 2/3 杀灭,
@@ -29,7 +40,7 @@
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(142 键 601 发 = 600 杀灭 + 1 良性存活)
+## 基线(143 键 605 发 = 604 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -168,6 +179,7 @@
 | `cli/scaffold` | 3 | 3 | — | test_cli_unit |
 | `a2a/types` | 4 | 4 | — | test_a2a |
 | `http/responses#array` | 1 | 1 | — | test_json_response |
+| `observability/trace/context#bounds` | 4 | 4 | — | test_tracestate |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |
