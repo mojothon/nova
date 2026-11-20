@@ -32,6 +32,7 @@ from nova.core.datetime import (
     _days_from_civil,
     _parse_iso_ms,
     iso_diff_ms,
+    now_local_isoformat_naive,
     now_utc_isoformat,
 )
 from nova.testing.check import check
@@ -235,11 +236,56 @@ def case_now_shape_and_roundtrip() raises:
     )
 
 
+def case_local_now_naive_shape_and_clock() raises:
+    """``now_local_isoformat_naive`` had no direct witness.
+
+    The A2A wire format carries naive local timestamps; the contract
+    is CPython's ``datetime.now().isoformat()``: no timezone suffix,
+    fractional microseconds only when non-zero, and the same TZ
+    database CPython consults (localtime_r).  The tm offsets (+1900
+    year, +1 month) had nothing checking them against a real clock.
+    """
+    var t = now_local_isoformat_naive()
+    check(t.find("T") == 10, "T separates date and time")
+    check(t.byte_length() >= 19, "naive second-precision shape")
+    check(t.find("Z") < 0, "naive: never a Z suffix")
+    check(t.find("+") < 0 and t.find("GMT") < 0, "naive: never an offset")
+
+    # CPython is the oracle for BOTH axes: the shape (fromisoformat is
+    # strict about month/day ranges) and the clock (a wrong tm offset
+    # -- year+1899, month 0-based -- lands far away from now, in a
+    # different century or an invalid month).
+    var b = Python.import_module("builtins")
+    var dt = Python.import_module("datetime")
+    var py_now = dt.datetime.now()
+    var parsed = dt.datetime.fromisoformat(PythonObject(t))
+    var delta_s = b.abs(
+        (py_now - parsed).total_seconds()
+    )
+    check(
+        Int(py=Python.int(delta_s)) <= 5,
+        "the local clock reads now (shape and offsets are honest)",
+    )
+
+    # The emit-unless-zero rule: a fractional part is only microseconds
+    # wide, and when present it starts with a dot.
+    var dot = t.find(".")
+    if dot >= 0:
+        var frac_len = t.byte_length() - dot - 1
+        check(
+            frac_len <= 6,
+            "the fraction is microseconds (<=6 digits), got "
+            + String(frac_len),
+        )
+    print("[OK] case_local_now_naive_shape_and_clock")
+
+
 def main() raises:
     print()
     print("=== core datetime regression net ===")
     print()
 
+    case_local_now_naive_shape_and_clock()
     case_anchor_timestamps()
     case_fractional_seconds()
     case_civil_anchor_days()

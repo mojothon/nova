@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(126 键 542 发 = 537 杀灭 + 5 良性存活)
+## 基线(127 键 546 发 = 541 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -145,6 +145,7 @@
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
 | `core/json_escape` (scan) | 4 | 4 | — | test_json_escape |
 | `observability/registry` (global) | 4 | 4 | — | test_metrics_registry |
+| `core/datetime` (localnow) | 4 | 4 | — | test_core_datetime |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 16 | 2 | test_pg_pure |
