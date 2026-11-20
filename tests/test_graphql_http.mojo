@@ -5,6 +5,7 @@
 from std.python import Python, PythonObject
 from json.prelude import Value, dumps, loads
 from nova.graphql import GraphQLSchema, GraphQLHandler
+from nova.graphql.http import _gql_http_cfg, _gql_state, _subscription_runtime
 from nova.app import Nova
 from nova.http import Response
 from nova.http.cancel import Cancel
@@ -558,7 +559,78 @@ def test_post_query_with_subscription_registered() raises:
 # ── Runner ─────────────────────────────────────────────────────────
 
 
+def test_unmounted_state_cfg_and_runtime_singleton() raises:
+    """The three sys-slot helpers had no unit witness.
+
+    Every HTTP test mounts first, so ``_gql_state``'s unmounted raise,
+    ``_gql_http_cfg``'s fallback defaults and its mounted-override
+    precedence, and ``_subscription_runtime``'s exec-once caching all
+    ran their OTHER branch or none at all.  This case runs FIRST in
+    main, before anything mounts, and restores what it touches.
+    """
+    var b = Python.import_module("builtins")
+    var sys_mod = Python.import_module("sys")
+
+    # Unmounted state must refuse, loudly — the docstring names the fix.
+    var raised = False
+    var detail = ""
+    try:
+        _ = _gql_state()
+    except e:
+        raised = True
+        detail = String(e)
+    _assert_true(raised, "an unmounted state raises")
+    _assert_true(
+        detail.find("not mounted") >= 0,
+        "the error names the fix: got " + detail,
+    )
+
+    # The cfg fallback: unmounted reads are the documented defaults.
+    var cfg = _gql_http_cfg()
+    _assert_true(
+        Int(py=Python.int(cfg["poll_ms"])) == 1000,
+        "the fallback poll_ms default is 1000",
+    )
+    _assert_true(
+        Int(py=Python.int(cfg["max_ms"])) == 0,
+        "the fallback max_ms default is 0 (no lifetime cap)",
+    )
+
+    # A mounted cfg overrides the fallback (register_routes writes it).
+    var mounted = Python.dict()
+    _ = mounted.__setitem__("poll_ms", value=PythonObject(250))
+    _ = mounted.__setitem__("max_ms", value=PythonObject(5000))
+    _ = b.setattr(sys_mod, "_nova_graphql_http", mounted)
+    cfg = _gql_http_cfg()
+    _assert_true(
+        Int(py=Python.int(cfg["poll_ms"])) == 250,
+        "a mounted cfg wins over the fallback",
+    )
+    _assert_true(
+        Int(py=Python.int(cfg["max_ms"])) == 5000,
+        "both fields come from the mount",
+    )
+
+    # The subscription runtime execs ONCE: two resolutions hand back
+    # the same cached runtime, not two freshly exec-ed modules.
+    var r1 = _subscription_runtime()
+    var r2 = _subscription_runtime()
+    _assert_true(
+        Int(py=Python.int(b.id(r1["run"]))) == Int(py=Python.int(b.id(r2["run"]))),
+        "the runtime is cached: same callable twice",
+    )
+    _assert_true(
+        Int(py=Python.int(b.id(r1))) == Int(py=Python.int(b.id(r2))),
+        "the same dict is cached on sys",
+    )
+
+    # Restore the cfg slot so later cases see the pre-mount state.
+    _ = b.delattr(sys_mod, "_nova_graphql_http")
+    print("[OK] test_unmounted_state_cfg_and_runtime_singleton")
+
+
 def main() raises:
+    test_unmounted_state_cfg_and_runtime_singleton()
     test_post_query()
     test_post_operation_name()
     test_post_mutation()
