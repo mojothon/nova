@@ -25,8 +25,11 @@ directions:
   chain `python_free`, and no amount of it will: the span store is a
   Python list and the context rides on ``threading.local()``.
 
-Nothing here is trace-specific — these are the generic dict/list ops the
-span store and the context are built out of.
+Only ``_py_len`` is shared today (export, store and otlp all count a
+Python list).  The other generic ops this module once carried are
+single-caller: their only users define them locally beside their
+callers (``nova.cli.dev`` and ``nova.mcp.oauth``) rather than import
+across a module boundary, and the unused copies here were removed.
 """
 
 from std.python import Python, PythonObject
@@ -36,77 +39,3 @@ def _py_len(obj: PythonObject) raises -> Int:
     """``len(obj)``."""
     return Int(py=Python.int(obj.__len__()))
 
-
-def _py_get_int(obj: PythonObject, key: String, default: Int = -1) raises -> Int:
-    """``obj.get(key, default)`` as an ``Int``."""
-    return Int(py=Python.int(obj.get(PythonObject(key), Python.int(default))))
-
-
-def _py_get_str(obj: PythonObject, key: String) raises -> String:
-    """``obj[key]`` as a ``String`` — the key is expected to exist."""
-    return String(obj.__getitem__(PythonObject(key)))
-
-
-def _py_setattr(obj: PythonObject, name: String, value: PythonObject) raises:
-    """``obj.name = value`` — for the thread-local, which has no dict."""
-    var b = Python.import_module("builtins")
-    _ = b.setattr(obj, PythonObject(name), value)
-
-
-def _py_getattr_or_none(obj: PythonObject, name: String) raises -> PythonObject:
-    """``getattr(obj, name, None)`` — the thread-local reads this way."""
-    var b = Python.import_module("builtins")
-    return b.getattr(obj, PythonObject(name), PythonObject(None))
-
-
-def _py_contains(d: PythonObject, key: String) raises -> Bool:
-    """``key in d``."""
-    return Int(py=Python.int(d.__contains__(PythonObject(key)))) != 0
-
-
-def _py_int(obj: PythonObject, base: Int = 10) raises -> Int:
-    """``int(obj, base)`` — for parsing the W3C flags field."""
-    var b = Python.import_module("builtins")
-    return Int(py=Python.int(b.int(obj, Python.int(base))))
-
-
-def _py_tuple(items: PythonObject) raises -> PythonObject:
-    """A tuple from a Python list — one call, no per-element round-trip.
-
-    The thread-local span context is written and read on every span
-    start and end, so it rides as a ``(traceId, spanId, idx)`` tuple:
-    building it costs one call here, and reading it is ``obj[i]``
-    instead of a string-keyed hash lookup.
-    """
-    var b = Python.import_module("builtins")
-    return b.tuple(items)
-
-
-def _py_str_at(obj: PythonObject, i: Int) raises -> String:
-    """``obj[i]`` as a Mojo string — positional read, no key hashing."""
-    return String(obj.__getitem__(Python.int(i)))
-
-
-def _py_int_at(obj: PythonObject, i: Int) raises -> Int:
-    """``obj[i]`` as an Int — positional read, no key hashing."""
-    return Int(py=Python.int(obj.__getitem__(Python.int(i))))
-
-
-def _build_dict(pairs: PythonObject) raises -> PythonObject:
-    """Build a dict from a flat ``[k, v, k, v, ...]`` list.
-
-    Setting keys one at a time costs a round-trip each and a span record
-    has nine of them, so the pairs go over as a list and get zipped into
-    a dict on the Python side: two slices, one zip, one dict, instead of
-    nine calls. The ``builtins`` module is an attribute lookup here, not
-    a compile.
-    """
-    var b = Python.import_module("builtins")
-    var none = PythonObject(None)
-    var two = Python.int(2)
-    return b.dict(
-        b.zip(
-            pairs.__getitem__(b.slice(none, none, two)),
-            pairs.__getitem__(b.slice(Python.int(1), none, two)),
-        )
-    )
