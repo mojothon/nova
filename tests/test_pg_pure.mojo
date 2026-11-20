@@ -333,6 +333,15 @@ def case_date_roundtrip() raises:
           "decode 2026-11-09, got " + String(decode_date("2026-11-09")))
     check(encode_date(Int32(20766)) == "2026-11-09", "encode 2026-11-09")
     check(decode_date("1969-12-31") == Int32(-1), "day before epoch")
+    # The leap-century boundary sits inside the FIRST era divergence
+    # window of the 400-year civil calendar (z 730480..730484): 2000-02-29
+    # is day 11016, and a mutant era divisor (146096) puts that z in the
+    # NEXT era, computing doe = -1 and garbage month/day.
+    check(decode_date("2000-02-29") == Int32(11016),
+          "decode the leap-century day, got " + String(decode_date("2000-02-29")))
+    check(encode_date(Int32(11016)) == "2000-02-29", "encode the leap-century day")
+    check(decode_date("2000-02-28") == Int32(11015),
+          "the day before it is still in the window")
     check(encode_date(Int32(-1)) == "1969-12-31", "encode day before epoch")
     var raised = False
     try:
