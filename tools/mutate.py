@@ -40,11 +40,6 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
-    # and-degenerating _decode_signed's early overflow check: the final
-    # acc > max_pos check still raises the same 'out of range' message
-    # for every input the tests feed, so no observable behaviour
-    # changes — the degenerate check only loses a redundant early-out.
-    "overflow check and-degenerates (large acc passes)",
     # _js's tail append at run_start == n appends an empty byte slice —
     # no observable difference to skipping the append entirely.
     "tail append boundary degenerates",

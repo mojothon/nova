@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(130 键 558 发 = 556 杀灭 + 2 良性存活)
+## 基线(130 键 558 发 = 557 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -151,18 +151,17 @@
 | `graphql/http` | 4 | 4 | — | test_graphql_http |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
-| `orm/pg/text` | 18 | 17 | 1 | test_pg_pure |
+| `orm/pg/text` | 18 | 18 | — | test_pg_pure |
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
 | `core/datetime` | 9 | 9 | — | test_core_datetime |
 | `core/backpressure` | 2 | 2 | — | test_routing_raw |
 | `session/store` | 11 | 11 | — | test_session_store |
 
-## 良性存活白名单(2 条,各有结构理由)
+## 良性存活白名单(1 条,结构理由)
 
 | 变异 | 理由 |
 |---|---|
 | `openapi/gen`: tail append boundary | `run_start == n` 时追加空切片,无观察差异 |
-| `pg/text`: overflow check and-degenerates | 终检 `acc > max_pos` 仍 raise 相同消息,只丢冗余提前退出 |
 | `pg/text`: era divisor off by one | era 商不变,`doe` 行仍用原常数补偿;只跨 400 年 era 边界才发散 |
 | `session/store`: capacity sweep trigger | next_at 丢 1.5x 余量只影响 sweep 频率,不改变任何最终状态 |
 | `session/store`: writes 双计 | writes 只给 sweep 供拍(每 64 写),sweep 幂等,频率提前不改变任何最终状态 |
@@ -174,6 +173,7 @@
   `repr()` 写入工具文件(手拼多反斜杠字面量已两次翻车)。
 - 变异要选**对权重敏感的输入**:`+02` 杀不死分钟权重变异,
   `+02:30` 可以。
+- 白名单条目要**周期性重推**:三条"良性"已先后翻案(era/sweep 余量/writes 双计)。理由里写着"只跨 X 才发散"或"只影响频率"的,X 就是该补的测试输入;真正的良性只有"变异输出与原输出逐字节相同"这一种(如 tail append 的空切片)。复查时先找变异的可观测面 —— 它常就写在旁边函数的 docstring 里。
 - SURVIVED 推演与实测矛盾时,先对变异二进制写直接探针观察
   再下结论(两次先例:std `json.loads` 宽容接受裸控制字节;
   era 补偿结构)。

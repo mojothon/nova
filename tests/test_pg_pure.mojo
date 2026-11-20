@@ -70,6 +70,7 @@ from nova.orm.pg.text import (
     decode_date,
     decode_float64,
     decode_int16,
+    decode_int32,
     decode_int64,
     decode_time,
     decode_timestamp,
@@ -257,6 +258,22 @@ def case_integer_roundtrip_and_bounds() raises:
     except:
         raised2 = True
     check(raised2, "trailing garbage must raise")
+    # A value beyond UInt64 makes the accumulator wrap: 2**64 + 1 mod
+    # 2**64 reads back as 1, so a parser that loses the per-digit
+    # overflow guard answers 1 instead of raising.  max_pos (i64) can
+    # never see the true value, only the wrapped one.
+    var raised3 = False
+    try:
+        var _ = decode_int64("18446744073709551617")
+    except:
+        raised3 = True
+    check(raised3, "a u64-wrapping int8 must raise")
+    var raised4 = False
+    try:
+        var _ = decode_int32("18446744073709551617")
+    except:
+        raised4 = True
+    check(raised4, "a u64-wrapping int4 must raise")
 
 
 def case_float_specials() raises:
