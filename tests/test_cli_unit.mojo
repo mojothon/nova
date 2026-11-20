@@ -15,6 +15,7 @@ from std.python import Python, PythonObject
 
 from nova.cli.commands import (
     BOX_INNER,
+    banner_line,
     banner_row,
     help_text,
     parse_and_run,
@@ -174,3 +175,43 @@ def main() raises:
         "the help banner must not advertise a version nova no longer ships",
     )
     print("PASS: cli banner reports the real version")
+
+    # 5. banner_line: the one-row box the serve banner renders.  The
+    #    centered row was pinned via banner_row, but the box itself —
+    #    corner glyphs, rule fills, top-vs-bottom distinction, and the
+    #    row/rules width agreement — had no witness.  Exact equality on
+    #    a small box pins all of it at once.
+    var box = banner_line("hi", 6)
+    check(
+        box == "╔══════╗" + chr(10) + "║  hi  ║" + chr(10) + "╚══════╝",
+        "the box is top rule, centered row, bottom rule, got: "
+        + box,
+    )
+    # The default width must agree with BOX_INNER on rules AND row.
+    var wide = banner_line(version_string())
+    var lines = wide.split(chr(10))
+    check(
+        lines.__len__() == 3,
+        "the box is exactly three lines",
+    )
+    check(
+        len(lines[0].codepoints()) == BOX_INNER + 2,
+        "the top rule matches the box width",
+    )
+    check(
+        len(lines[2].codepoints()) == BOX_INNER + 2,
+        "the bottom rule matches the box width",
+    )
+    check(
+        len(lines[1].codepoints()) == BOX_INNER + 2,
+        "the centered row matches the rules' width",
+    )
+    check(
+        lines[0].startswith("╔") and lines[0].endswith("╗"),
+        "the top rule has its own corners",
+    )
+    check(
+        lines[2].startswith("╚") and lines[2].endswith("╝"),
+        "the bottom rule has its own corners",
+    )
+    print("PASS: cli banner_line box geometry")
