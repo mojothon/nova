@@ -74,9 +74,25 @@ def _get_int(d: PythonObject, key: String, default: Int = 0) raises -> Int:
 
 
 def _get_bool(d: PythonObject, key: String, default: Bool = False) raises -> Bool:
+    """Read a boolean config value, honouring the snapshot's "1"/"0" strings.
+
+    The snapshot stores ``parallel_tools`` as ``"1"``/``"0"`` (see
+    :func:`_agent_conf`), and Python's ``bool()`` on a *string* is true
+    whenever it is non-empty — ``bool("0")`` is ``True`` — so a plain
+    ``bool()`` coercion silently flipped every rebuilt agent's tool
+    parallelism on.  Strings read by content; real JSON booleans keep
+    the ``bool()`` coercion.
+    """
     var b = Python.import_module("builtins")
-    var v = b.bool(d.get(PythonObject(key), PythonObject(default)))
-    return Bool(py=Python.int(v))
+    var v = d.get(PythonObject(key), PythonObject(default))
+    if b.isinstance(v, b.str):
+        var s = String(v)
+        if s == "1" or s == "true" or s == "True":
+            return True
+        if s == "0" or s == "false" or s == "False" or s == "":
+            return False
+        return default
+    return Bool(py=Python.int(b.bool(v)))
 
 
 # ── Snapshot / rebuild ──────────────────────────────────────────────────

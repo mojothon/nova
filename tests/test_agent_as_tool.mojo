@@ -36,8 +36,15 @@ from nova.mcp.oauth import (
 )
 
 from nova.agent.agent import Agent
-from nova.agent.tool import register_agent_tool, register_as_a2a_skill
+from nova.agent.tool import (
+    _agent_conf,
+    _build_agent,
+    register_agent_tool,
+    register_as_a2a_skill,
+)
+from nova.a2a.client import A2AClient
 from nova.a2a.types import A2AAgent
+from nova.mcp.client import McpClient
 
 
 def _assert_true(condition: Bool, msg: String) raises:
@@ -369,7 +376,130 @@ def test_mcp_rate_limit() raises:
     print("[OK] test_mcp_rate_limit passed")
 
 
+def test_agent_conf_snapshot_rebuild() raises:
+    """The snapshot/rebuild pair behind agent-as-tool dispatch.
+
+    ``register_agent_tool`` / ``register_as_a2a_skill`` copy an agent's
+    connection config into a Python dict and the dispatchers rebuild a
+    FRESH agent per call — the whole bridge rests on that dict carrying
+    every field faithfully.  The roundtrip had no direct witness: the
+    integration tests only prove the rebuilt agent reaches the mock
+    LLM, not that (say) the backup URL, the turn cap or the tool
+    parallelism flag survive the copy.
+    """
+    var agent = Agent(
+        llm_url="http://llm:9000/v1",
+        api_key="sk-test",
+        model="mock-gpt",
+        system_prompt="be nice",
+        max_turns=5,
+        timeout_ms=12345,
+        backup_llm_url="http://backup:9000/v1",
+        backup_api_key="sk-bak",
+        llm_vendor="openai",
+        parallel_tools=True,
+    )
+    agent.add_mcp(McpClient("http://mcp-a"))
+    agent.add_mcp(McpClient("http://mcp-b"))
+    agent.add_peer("peer1", A2AClient("http://p1/a2a"), "does things")
+
+    var conf = _agent_conf(agent)
+    _assert_true(
+        String(conf["parallel_tools"]) == "1",
+        "the parallelism flag is stored as a '1'/'0' string",
+    )
+
+    var reb = _build_agent(conf)
+    _assert_true(reb.llm_url == "http://llm:9000/v1", "llm_url survives")
+    _assert_true(reb.api_key == "sk-test", "api_key survives")
+    _assert_true(reb.model == "mock-gpt", "model survives")
+    _assert_true(reb.system_prompt == "be nice", "system_prompt survives")
+    _assert_true(reb.max_turns == 5, "max_turns survives")
+    _assert_true(reb.timeout_ms == 12345, "timeout_ms survives")
+    _assert_true(
+        reb.backup_llm_url == "http://backup:9000/v1", "backup_llm_url survives"
+    )
+    _assert_true(reb.backup_api_key == "sk-bak", "backup_api_key survives")
+    _assert_true(reb.llm_vendor == "openai", "llm_vendor survives")
+    _assert_true(reb.parallel_tools, "parallel_tools survives as True")
+    _assert_true(
+        len(reb.clients) == 2, "both MCP clients survive"
+    )
+    _assert_true(
+        reb.clients[0].base_url == "http://mcp-a"
+        and reb.clients[1].base_url == "http://mcp-b",
+        "the MCP clients keep their order",
+    )
+    _assert_true(len(reb.peers) == 1, "the peer survives")
+    _assert_true(reb.peers[0].name == "peer1", "peer name survives")
+    _assert_true(
+        reb.peers[0].client.base_url == "http://p1/a2a", "peer url survives"
+    )
+    _assert_true(
+        reb.peers[0].description == "does things", "peer description survives"
+    )
+
+    # A sequential agent must stay sequential across the roundtrip: the
+    # snapshot encodes False as "0" and Python's bool("0") is True, so
+    # this is exactly where a plain bool() coercion would flip it on.
+    var seq = Agent(llm_url="http://llm:9000/v1", parallel_tools=False)
+    var seq_conf = _agent_conf(seq)
+    _assert_true(
+        String(seq_conf["parallel_tools"]) == "0",
+        "a sequential agent snapshots as '0'",
+    )
+    var seq_reb = _build_agent(seq_conf)
+    _assert_true(
+        not seq_reb.parallel_tools,
+        "a sequential agent must rebuild sequential",
+    )
+
+
+def test_agent_conf_rebuild_defaults_and_coercion() raises:
+    """A sparse conf falls back like the Agent constructor does.
+
+    Config coming from JSON may hold the numeric fields as strings; the
+    rebuild must coerce them, and the absent ones must fall back to the
+    same defaults the constructor publishes.
+    """
+    var conf = Python.dict()
+    conf["llm_url"] = "http://llm:9000/v1"
+    conf["max_turns"] = "7"
+    conf["parallel_tools"] = "0"
+
+    var reb = _build_agent(conf)
+    _assert_true(reb.max_turns == 7, "a string max_turns coerces")
+    _assert_true(reb.timeout_ms == 30_000, "absent timeout_ms falls back to 30000")
+
+    _assert_true(not reb.parallel_tools, "'0' means parallelism off")
+    _assert_true(len(reb.clients) == 0, "no MCP clients without mcp_urls")
+    _assert_true(len(reb.peers) == 0, "no peers without peers")
+    # NOTE: an absent model rebuilds as "" (an empty model means "the
+    # provider default") — harmless on the real path, where the
+    # snapshot always copies the live agent's actual values.
+
+    var bare = Python.dict()
+    bare["llm_url"] = "http://llm:9000/v1"
+    var reb3 = _build_agent(bare)
+    _assert_true(reb3.max_turns == 8, "absent max_turns falls back to 8")
+    _assert_true(reb3.timeout_ms == 30_000, "absent timeout_ms falls back to 30000")
+
+    var broken = Python.dict()
+    broken["llm_url"] = "http://llm:9000/v1"
+    broken["peers"] = Python.list()
+    _ = broken["peers"].append(
+        Python.evaluate("lambda: {'name': 'x', 'url': '', 'description': 'd'}")()
+    )
+    var reb2 = _build_agent(broken)
+    _assert_true(
+        len(reb2.peers) == 0,
+        "a peer without a url is dropped, not half-registered",
+    )
+
+
 def main() raises:
+    test_agent_conf_snapshot_rebuild()
+    test_agent_conf_rebuild_defaults_and_coercion()
     test_agent_as_mcp_tool()
     test_agent_as_a2a_skill()
     test_mcp_oauth_pkce()

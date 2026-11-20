@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(121 模块 526 发 = 521 杀灭 + 5 良性存活)
+## 基线(122 模块 530 发 = 525 杀灭 + 5 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -62,6 +62,7 @@
 | `llm/max_engine` | 4 | 4 | — | test_llm_extra |
 | `mcp/server` | 4 | 4 | — | test_mcp |
 | `cli/commands` | 4 | 4 | — | test_cli_unit |
+| `agent/tool` | 4 | 4 | — | test_agent_as_tool |
 | `http/auth` | 4 | 4 | — | test_http_auth |
 | `agent/metrics` | 4 | 4 | — | test_metrics_registry |
 | `validation/field` | 4 | 4 | — | test_validation |
