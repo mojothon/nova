@@ -40,8 +40,6 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
-    "capacity sweep trigger loses headroom",
-    "write counter double-counts (sweep fires early)",  # writes only pace the idempotent sweep
     # and-degenerating _decode_signed's early overflow check: the final
     # acc > max_pos check still raises the same 'out of range' message
     # for every input the tests feed, so no observable behaviour
@@ -50,11 +48,6 @@ BENIGN_SURVIVORS = {
     # _js's tail append at run_start == n appends an empty byte slice —
     # no observable difference to skipping the append entirely.
     "tail append boundary degenerates",
-    # era divisor 146097 -> 146096: the era quotient is unchanged for
-    # every date the tests touch, and doe = z - era*146097 still uses
-    # the original constant, so the whole downstream chain is
-    # bit-identical.  It only diverges across a 400-year era boundary.
-    "era divisor off by one shifts every date",
 }
 
 

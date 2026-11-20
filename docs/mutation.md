@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(130 键 558 发 = 554 杀灭 + 4 良性存活)
+## 基线(130 键 558 发 = 556 杀灭 + 2 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -155,9 +155,9 @@
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
 | `core/datetime` | 9 | 9 | — | test_core_datetime |
 | `core/backpressure` | 2 | 2 | — | test_routing_raw |
-| `session/store` | 11 | 9 | 2 | test_session_store |
+| `session/store` | 11 | 11 | — | test_session_store |
 
-## 良性存活白名单(4 条,各有结构理由)
+## 良性存活白名单(2 条,各有结构理由)
 
 | 变异 | 理由 |
 |---|---|

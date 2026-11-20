@@ -325,6 +325,60 @@ def case_redis_backend_roundtrip() raises:
     )
 
 
+def case_sweep_triggers_seen_through_expired_entries() raises:
+    """The two automatic sweep triggers had no direct witness.
+
+    ``count()`` is the only window on them: an expired-but-not-yet-
+    swept entry still sits in the table, so ``count()`` drops exactly
+    when an automatic sweep fires.  The capacity trigger (table grown
+    past ``sweep_at``) and the write cadence (every 64 ``set`` calls)
+    are amortised-cost machinery — but a mutant that fires them at the
+    WRONG time is observable through one expired entry placed as the
+    canary: the correct code leaves it in the table, the mutant sweeps
+    it away.
+    """
+    # ── Capacity trigger: the 1.5x headroom is real ────────────────
+    # Fill exactly _SWEEP_MAX_PENDING (4096) live entries.  The 4096th
+    # write is also the 64th periodic boundary, and that sweep sets
+    # sweep_at = live + live/2 = 6144 (correct) — or live = 4096 (the
+    # headroom mutant).  The 4097th write (4097 % 64 != 0, so only the
+    # capacity trigger can fire) carries the expired canary: with
+    # headroom it stays in the table, without it the mutant sweeps it.
+    var s = SessionMemory()
+    var d = Dict[String, String]()
+    d["k"] = "v"
+    for i in range(4096):
+        s.set("live-" + String(i), d, 3600)
+    check(s.count() == 4096, "the fill is clean: 4096 live entries")
+    s.set("canary-cap", d, 0)
+    check(
+        s.count() == 4097,
+        "the capacity trigger still has 1.5x headroom: no sweep at 4097",
+    )
+
+    # ── Write cadence: 64 means 64, not 32 ─────────────────────────
+    # The canary goes in FIRST; at exactly 32 writes a double-counting
+    # counter reads 64 and fires the periodic sweep, dropping it.  The
+    # correct counter is still mid-cycle, so the canary stays.
+    var s2 = SessionMemory()
+    s2.set("canary-cad", d, 0)
+    for i in range(31):
+        s2.set("fill-" + String(i), d, 3600)
+    check(
+        s2.count() == 32,
+        "at 32 writes the periodic sweep has not fired (64 means 64)",
+    )
+    # And the real boundary: write 64 sweeps it away.
+    for i in range(31, 64):
+        s2.set("fill-" + String(i), d, 3600)
+    check(
+        s2.count() == 64,
+        "the 64th write fired the periodic sweep and dropped the canary"
+        " (64 live fills remain)",
+    )
+    print("[OK] case_sweep_triggers_seen_through_expired_entries")
+
+
 def main() raises:
     print()
     print("=== session store regression net ===")
@@ -339,6 +393,7 @@ def main() raises:
     case_short_ttl_lapses_with_real_time()
     case_long_ttl_stays_live()
     case_sweep_drops_exactly_expired()
+    case_sweep_triggers_seen_through_expired_entries()
     case_delete_pops_both_tables()
     case_memory_handle_roundtrip_and_missing_cell()
     case_redis_backend_roundtrip()
