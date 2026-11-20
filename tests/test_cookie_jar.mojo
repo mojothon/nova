@@ -20,6 +20,7 @@ from nova.session import (
 )
 from nova.testing.client import TestClient, body_text
 from nova.testing.check import check
+from nova.testing.cookies import TestCookieJar
 
 
 def _fresh_cookie(value: String) raises -> HeaderMap:
@@ -68,7 +69,66 @@ def _sess_app(secret: String) raises -> TestClient:
     return TestClient.from_app(app)
 
 
+def _one_cookie(header: String) raises -> HeaderMap:
+    var h = HeaderMap()
+    h.append("Set-Cookie", header)
+    return h^
+
+
+def test_absorb_contracts() raises:
+    """``absorb_headers``/``_absorb_one`` had no direct witness.
+
+    The e2e session flow only ever feeds one well-formed signed cookie;
+    the jar's parser branches — malformed headers, attribute stripping,
+    the three expiry shapes, whole-word MAX-AGE matching — never ran.
+    A wrong expiry matcher would silently eat live cookies (or keep
+    dead ones) for every TestClient session test to inherit.
+    """
+    var j = TestCookieJar()
+    # malformed headers change nothing: empty, no '=', nameless '='
+    j.absorb_headers(_one_cookie(""))
+    j.absorb_headers(_one_cookie("novalue"))
+    j.absorb_headers(_one_cookie("=orphan"))
+    check(j.is_empty(), "malformed headers leave the jar empty")
+
+    # attributes are stripped: the value ends at the first ';'
+    j.absorb_headers(_one_cookie("sid=abc; Path=/; HttpOnly"))
+    check(j.get("sid") == "abc", "attributes after the value are stripped")
+    check(j.header_value().find("sid=abc") >= 0, "the jar renders a Cookie header")
+
+    # Max-Age=0 drops an existing cookie entirely
+    j.absorb_headers(_one_cookie("sid=abc; Max-Age=0"))
+    check(j.is_empty(), "Max-Age=0 drops the cookie")
+
+    # ...also with spaces around the zero
+    j.absorb_headers(_one_cookie("sid=abc"))
+    j.absorb_headers(_one_cookie("sid=abc; Max-Age = 0"))
+    check(j.is_empty(), "Max-Age = 0 with spaces also drops")
+
+    # ...and via the epoch Expires
+    j.absorb_headers(_one_cookie("sid=abc"))
+    j.absorb_headers(_one_cookie("sid=abc; Expires=Thu, 01 Jan 1970 00:00:00 GMT"))
+    check(j.is_empty(), "the epoch Expires also drops")
+
+    # whole-word matching: a VALUE containing MAX-AGE=0 is data, not
+    # an expiry directive — the cookie must survive
+    j.absorb_headers(_one_cookie("a=MAX-AGE=0"))
+    check(j.get("a") == "MAX-AGE=0", "a value with the substring survives")
+    check(j.len() == 1, "and nothing was dropped")
+
+    # two Set-Cookie entries on one header map are both absorbed
+    var two = HeaderMap()
+    two.append("Set-Cookie", "x=1")
+    two.append("Set-Cookie", "y=2")
+    j.absorb_headers(two)
+    check(j.get("x") == "1" and j.get("y") == "2", "both entries land")
+    check(j.len() == 3, "the jar now holds three cookies")
+    print("[OK] test_absorb_contracts")
+
+
 def main() raises:
+    test_absorb_contracts()
+
     var client = _sess_app("test-secret-0123456789abcdef0123456789abcdef")
 
     # 1. no session on read-only request, jar stays empty
