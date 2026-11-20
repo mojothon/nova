@@ -52,6 +52,9 @@ from nova.observability.registry import (
     MetricsRegistry,
     parse_decimal,
     registry_alloc,
+    registry_from_config,
+    registry_global,
+    registry_raw,
 )
 from nova.testing.check import check
 from nova.testing.client import TestClient, body_text
@@ -585,8 +588,47 @@ def case_le_equality_type_wins_reset_and_bare_hist() raises:
     metrics_reset()
 
 
+def case_global_registry_is_a_true_singleton() raises:
+    """``registry_global`` had no direct witness.
+
+    The middleware resolves it once per install, so the integration
+    suites only ever prove that ONE resolution works.  The contract is
+    the one the docstring states — "one cell per process, found through
+    its address on sys" — and its failure modes are silent: a wrong
+    slot write means every resolution re-allocates, and a wrong slot
+    read means the pointer is rebuilt from garbage (which may or may
+    not segfault, depending on where the address lands).
+    """
+    var a = registry_global()
+    var b = registry_global()
+    check(Int(a) == Int(b), "the global is a singleton: same address twice")
+
+    # The slot carries only an integer; the round-trip must land on a
+    # WORKING registry, not merely a non-crashing pointer.
+    a[].inc("unit_global_singleton_ctr", 1)
+    b[].inc("unit_global_singleton_ctr", 2)
+    check(
+        "unit_global_singleton_ctr 3" in b[].render(),
+        "both handles record into the same store",
+    )
+
+    # The raw handle roundtrip: MetricsConfig carries the registry as
+    # raw bytes because configs.mojo imports no nova module — the
+    # bitcast pair is the only thing that makes that legal.
+    var raw = registry_raw(a)
+    var back = registry_from_config(raw)
+    check(Int(back) == Int(a), "the raw handle roundtrips to the same cell")
+    back[].inc("unit_global_singleton_ctr", 1)
+    check(
+        "unit_global_singleton_ctr 4" in a[].render(),
+        "the rebuilt handle is live, not a copy",
+    )
+    print("[OK] case_global_registry_is_a_true_singleton")
+
+
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
+    case_global_registry_is_a_true_singleton()
     case_threads_share_registry()
     case_metrics_adds_no_python_frames()
     case_two_mounts_share_one_registry()
