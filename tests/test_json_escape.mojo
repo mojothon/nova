@@ -21,6 +21,7 @@ from nova.core.json_escape import (
     json_escape,
     json_escape_bytes,
     needs_escape,
+    scan_plain_bytes,
     scan_plain_string,
 )
 from nova.middlewares.recovery import _escape_json
@@ -318,6 +319,74 @@ def case_jwt_non_ascii_claim_roundtrips() raises:
     check(String(claims["role"]) == "user", "role preserved")
 
 
+def _plain_bytes(n: Int, special_at: Int = -1, special: Int = 0x22) raises -> List[UInt8]:
+    """``n`` plain 'a'.. bytes with (optionally) one special byte."""
+    var buf = List[UInt8]()
+    for i in range(n):
+        buf.append(UInt8(0x61 + (i % 26)))
+    if special_at >= 0:
+        buf[special_at] = UInt8(special)
+    return buf^
+
+
+def case_scan_plain_bytes_offsets() raises:
+    """``scan_plain_bytes`` had NO direct witness.
+
+    Its sibling ``scan_plain_string`` was pinned (offset exactness, the
+    32-byte window), but the bytes variant — the one raw-socket and
+    fuzz-adjacent callers reach — shares neither source nor the same
+    rule set: it ALSO stops at the first byte >= 0x80, which the string
+    variant deliberately does not (a String is trusted UTF-8).  The
+    wide-window loop, the exact window boundary (offset 32) and the
+    byte-at-a-time tail are three different code paths.
+    """
+    # Plain runs report the full length, in and past the window.
+    check(scan_plain_bytes(_plain_bytes(40)) == 40, "40 plain bytes -> 40")
+    check(scan_plain_bytes(_plain_bytes(32)) == 32, "exactly one window -> 32")
+
+    # Specials in the wide loop: first byte, mid-window, and the exact
+    # window boundary (the first byte of the SECOND load).
+    check(scan_plain_bytes(_plain_bytes(40, 0)) == 0, "quote at offset 0")
+    check(scan_plain_bytes(_plain_bytes(40, 3)) == 3, "quote at offset 3")
+    check(
+        scan_plain_bytes(_plain_bytes(40, 32)) == 32,
+        "quote at the exact window boundary",
+    )
+    # Special in the tail loop (past all windows).
+    check(scan_plain_bytes(_plain_bytes(40, 35)) == 35, "quote in the tail")
+    # Backslash and a control byte are specials too.
+    check(
+        scan_plain_bytes(_plain_bytes(40, 7, 0x5C)) == 7, "backslash is special"
+    )
+    check(
+        scan_plain_bytes(_plain_bytes(40, 9, 0x01)) == 9, "a control byte is special"
+    )
+
+    # A space is NOT special anywhere (0x20 is above the control limit).
+    check(scan_plain_bytes(_plain_bytes(40, 35, 0x20)) == 40, "a space stays plain")
+
+    # The asymmetry: raw bytes stop at the first >= 0x80 (the caller
+    # must walk UTF-8 from there), a String does not (trusted UTF-8).
+    check(
+        scan_plain_bytes(_plain_bytes(40, 5, 0x80)) == 5,
+        "a high byte stops the byte scan",
+    )
+    check(
+        scan_plain_bytes(_plain_bytes(45, 41, 0x80)) == 41,
+        "a high byte stops the tail scan too",
+    )
+    check(
+        scan_plain_string("caf\u00e9 1234") == 10,
+        "the string scan trusts UTF-8: high bytes are not specials",
+    )
+
+    # And the string scan's SIMD path: a quote inside the first window
+    # of a 40-byte string (the existing pin only had a short string).
+    var long = String("01234\"6789012345678901234567890123456789")
+    check(scan_plain_string(long) == 5, "a quote inside the window is found")
+    print("[OK] case_scan_plain_bytes_offsets")
+
+
 def main() raises:
     """Run every escaping case."""
     print("[nova.core] json escape")
@@ -329,6 +398,7 @@ def main() raises:
     case_injection_cannot_break_out()
     case_escaped_fragments_inside_a_document()
     case_scan_finds_the_first_special()
+    case_scan_plain_bytes_offsets()
     case_scan_crosses_the_vector_boundary()
     case_valid_utf8_bytes_pass_through()
     case_invalid_utf8_becomes_replacement()
