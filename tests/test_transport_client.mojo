@@ -31,6 +31,8 @@ from nova.core.request import NovaRequest
 from nova.http import Response, HeaderMap
 from nova.http.responses import text
 from nova.testing import (
+    parse_response,
+
     TestClient,
     TransportClient,
     WireRequest,
@@ -424,6 +426,87 @@ def _now_ms() -> Int:
     return Int(perf_counter_ns()) // 1_000_000
 
 
+def case_parse_response_framing_head_and_errors() raises:
+    """parse_response: framing, HEAD semantics, and the error paths.
+
+    The wire-level cases always drove ``parse_response`` through a live
+    Nova server, so every reply it ever saw was one the server framed
+    correctly.  Three contracts had no witness of their own: the body
+    offset starts AFTER the header terminator (not at it), chunked
+    decoding consumes the chunk-terminating CRLF, and a short
+    Content-Length is an ERROR — silently reading a small body would
+    pass today and flake forever (the docstring's own warning).
+    """
+    # 1. Content-Length framing: status, spaced reason, exact body.
+    var r = parse_response(
+        _wire_bytes("HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\n\r\nhello")
+    )
+    check(r.status == 404, "the status code is parsed")
+    check(
+        r.reason == "Not Found",
+        "the reason phrase keeps its spaces, got '" + r.reason + "'",
+    )
+    check(r.text() == "hello", "the body starts after the terminator")
+
+    # 2. Chunked: hex sizes, a chunk extension, the terminating zero.
+    var c = parse_response(
+        _wire_bytes(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            + "5\r\nhello\r\n2;ext\r\nwo\r\n0\r\n\r\n"
+        )
+    )
+    check(
+        c.text() == "hellowo",
+        "chunked decodes across chunks, got '" + c.text() + "'",
+    )
+
+    # 3. HEAD: the advertised length describes the GET, not this reply.
+    var h = parse_response(
+        _wire_bytes("HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n"),
+        method="HEAD",
+    )
+    check(h.text() == "", "a HEAD reply carries no payload")
+
+    # 4. Error paths: no terminator, short CL, unterminated chunks.
+    var raised = False
+    try:
+        _ = parse_response(_wire_bytes("HTTP/1.1 200 OK\r\n"))
+    except e:
+        raised = True
+    check(raised, "no header terminator must raise")
+
+    raised = False
+    try:
+        _ = parse_response(
+            _wire_bytes("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhi")
+        )
+    except e:
+        raised = True
+    check(raised, "a short Content-Length must raise")
+
+    raised = False
+    try:
+        _ = parse_response(
+            _wire_bytes(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + "5\r\nhello"
+            )
+        )
+    except e:
+        raised = True
+    check(raised, "an unterminated chunked body must raise")
+
+    print("[OK] case_parse_response_framing_head_and_errors")
+
+
+def _wire_bytes(s: String) raises -> List[UInt8]:
+    """ASCII wire bytes of *s*."""
+    var out = List[UInt8]()
+    for b in s.as_bytes():
+        out.append(b)
+    return out^
+
+
 def main() raises:
     """Run every transport-client case."""
     print("[nova.testing] transport-level client")
@@ -437,6 +520,7 @@ def main() raises:
     case_event_hooks_rewrite_request()
     case_event_hooks_observe_response()
     case_client_records_history()
+    case_parse_response_framing_head_and_errors()
     case_post_body_reaches_the_route()
     case_cookie_jar_survives_the_wire()
     case_trace_completes_with_redaction()
