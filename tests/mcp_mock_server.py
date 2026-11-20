@@ -47,6 +47,13 @@ _SLEEP = 0.0
 _ACTIVE = 0
 _MAX_CONCURRENT = 0
 
+# The last Authorization header seen on the SSE GET wire and on the JSON-RPC
+# POST config, separately — the with_bearer tests must be able to prove the
+# token rides BOTH transports, and a missing header must not erase the last
+# recorded one.
+_LAST_GET_AUTH = None
+_LAST_POST_AUTH = None
+
 # Per-connection request gauge: the largest number of POSTs served by any
 # single keep-alive connection. The pooled-client test asserts this grows
 # past 5 to prove McpClient(use_pool=True) reuses one connection instead of
@@ -101,6 +108,9 @@ class _Handler(BaseHTTPRequestHandler):
           timeouts)
         - ``notify=N``: number of notification frames (default 2)
         """
+        global _LAST_GET_AUTH
+        if self.headers.get("Authorization"):
+            _LAST_GET_AUTH = self.headers.get("Authorization")
         path = self.path.split("?", 1)[0]
         if path != "/mcp":
             self.send_error(404)
@@ -153,6 +163,9 @@ class _Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode("utf-8")
         self._conn_requests += 1
         global _TOTAL_REQ, _FLAKY
+        global _LAST_POST_AUTH
+        if self.headers.get("Authorization"):
+            _LAST_POST_AUTH = self.headers.get("Authorization")
         with _LOCK:
             _TOTAL_REQ += 1
             owe = _FLAKY
@@ -206,6 +219,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"jsonrpc": "2.0", "id": rid, "result": result})
 
     def _dispatch(self, method, params):
+        global _LAST_GET_AUTH, _LAST_POST_AUTH
         global _TOTAL_REQ
         global _MAX_PER_CONN
         global _TOOLS_LIST_REQ
@@ -275,12 +289,16 @@ class _Handler(BaseHTTPRequestHandler):
             return {"maxConcurrent": _MAX_CONCURRENT,
                     "maxPerConn": _MAX_PER_CONN,
                     "totalRequests": _TOTAL_REQ,
-                    "toolsListRequests": _TOOLS_LIST_REQ}
+                    "toolsListRequests": _TOOLS_LIST_REQ,
+                    "lastGetAuth": _LAST_GET_AUTH,
+                    "lastPostAuth": _LAST_POST_AUTH}
         if method == "test/reset_stats":
             _MAX_PER_CONN = 0
             with _LOCK:
                 _TOTAL_REQ = 0
                 _TOOLS_LIST_REQ = 0
+            _LAST_GET_AUTH = None
+            _LAST_POST_AUTH = None
             return {}
         return _ERR
 

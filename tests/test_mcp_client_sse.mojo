@@ -194,6 +194,61 @@ def test_sse_reply_to_sampling_wire() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_with_bearer_copy_rides_both_transports() raises:
+    """``with_bearer``: the copy carries the session and the token rides
+    BOTH transports.
+
+    ``with_bearer`` had no test at all: neither the copy semantics
+    (state must carry, the original must stay tokenless, chaining must
+    not disturb earlier copies) nor the wire contract — the Authorization
+    header has to reach the JSON-RPC POST config *and* the SSE GET wire.
+    The mock now records the last Authorization seen on each transport.
+    """
+    var client = _new_client()
+    client.connect()
+    _ = client.request("test/reset_stats", "{}")
+
+    # 1. Copy semantics: state carries, the original keeps no token.
+    var c2 = client.with_bearer("tok-1")
+    assert_true(c2.bearer_token == "tok-1", "the token rides the copy")
+    assert_true(client.bearer_token == "", "the original stays tokenless")
+    assert_true(c2.session_id == "sess-123", "the session id rides the copy")
+    assert_true(c2.connected, "the copy is connected")
+    assert_true(
+        c2.next_id == client.next_id and client.next_id > 0,
+        "the rpc id counter rides the copy",
+    )
+
+    # 2. The SSE GET wire carries the bearer.
+    var stream = c2.open_notification_stream(recv_timeout_ms=500)
+    var hello = _next_notification(stream)
+    if not hello:
+        raise Error("expected the hello notification")
+    stream.close()
+    var stats = client.request("test/stats", "{}")
+    assert_true(
+        String(stats["lastGetAuth"].string_value()) == "Bearer tok-1",
+        "the SSE GET must carry the bearer: "
+        + String(stats["lastGetAuth"].string_value()),
+    )
+
+    # 3. The POST config carries it too (a no-bearer stats POST must not
+    #    erase the record — the mock only records present headers).
+    _ = c2.request("ping", "{}")
+    var stats2 = client.request("test/stats", "{}")
+    assert_true(
+        String(stats2["lastPostAuth"].string_value()) == "Bearer tok-1",
+        "the POST config must carry the bearer: "
+        + String(stats2["lastPostAuth"].string_value()),
+    )
+
+    # 4. Chaining: a new token lands on a fresh copy, earlier copies keep
+    #    theirs.
+    var c3 = c2.with_bearer("tok-2")
+    assert_true(c3.bearer_token == "tok-2", "chaining replaces the token")
+    assert_true(c2.bearer_token == "tok-1", "the earlier copy keeps its token")
+
+
 def main() raises:
     _start_mock_server()
     var total = 0
@@ -204,6 +259,7 @@ def main() raises:
     tests.append("test_sse_long_stream_timeout")
     tests.append("test_sse_not_connected_guard")
     tests.append("test_sse_reply_to_sampling_wire")
+    tests.append("test_with_bearer_copy_rides_both_transports")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -217,6 +273,8 @@ def main() raises:
                 test_sse_not_connected_guard()
             elif name == "test_sse_reply_to_sampling_wire":
                 test_sse_reply_to_sampling_wire()
+            elif name == "test_with_bearer_copy_rides_both_transports":
+                test_with_bearer_copy_rides_both_transports()
             passed += 1
             print("  PASS " + name)
         except e:
