@@ -36,6 +36,13 @@ from nova.observability.trace.native import (
     native_clear,
     native_len,
     native_random_hex,
+    native_ts_active,
+    native_ts_clear,
+    native_ts_index_of,
+    native_ts_pairs,
+    native_ts_remove,
+    native_ts_set,
+    native_ts_upsert,
 )
 from nova.observability.trace.store import (
     _is_py_none,
@@ -510,6 +517,71 @@ def _check_lower_hex(s: String) raises:
     check(nonzero, "the draw must not be all zeros")
 
 
+def case_tracestate_pairs_upsert_index_remove() raises:
+    """The native tracestate pair store had no direct witness.
+
+    tracestate propagation round-trips through this flat list: upsert
+    appends or updates in place, index_of reports PAIR offsets (two
+    slots per member — upsert and remove derive the value slot as
+    i+1 from it), and remove must preserve everyone else's order.
+    """
+    native_ts_clear()
+    check(not native_ts_active(), "clear unsets the tracestate")
+
+    # Appends keep the [k, v, k, v] shape and mark the slot active.
+    native_ts_upsert("unit_ts_alpha", "1")
+    check(native_ts_active(), "upsert marks the tracestate active")
+    native_ts_upsert("unit_ts_beta", "2")
+    var ps = native_ts_pairs()
+    check(
+        len(ps) == 4 and ps[0] == "unit_ts_alpha" and ps[1] == "1"
+        and ps[2] == "unit_ts_beta" and ps[3] == "2",
+        "appends keep [k, v, k, v]",
+    )
+    check(native_ts_index_of("unit_ts_alpha") == 0, "the first member is pair-index 0")
+    check(
+        native_ts_index_of("unit_ts_beta") == 2,
+        "the second member is pair-index 2 (pair offsets, not member numbers)",
+    )
+    check(native_ts_index_of("unit_ts_missing") == -1, "a missing key reports -1")
+
+    # An update overwrites the value slot in place; neighbours stay put.
+    native_ts_upsert("unit_ts_alpha", "9")
+    var ps2 = native_ts_pairs()
+    check(
+        len(ps2) == 4 and ps2[0] == "unit_ts_alpha" and ps2[1] == "9"
+        and ps2[2] == "unit_ts_beta",
+        "an update overwrites in place and keeps positions",
+    )
+
+    # The pair-offset contract has a sharp edge: a VALUE that equals a
+    # KEY must not be found.  A member-number scan (i += 1) would find
+    # it at slot 1.
+    var tricky = List[String]()
+    tricky.append("unit_ts_k")
+    tricky.append("unit_ts_m")
+    tricky.append("unit_ts_m")
+    tricky.append("w")
+    native_ts_set(tricky^)
+    check(
+        native_ts_index_of("unit_ts_m") == 2,
+        "a value equal to a key is not a key",
+    )
+
+    # Remove keeps everyone else in order; a second remove is False.
+    check(native_ts_remove("unit_ts_k"), "remove reports True")
+    var ps3 = native_ts_pairs()
+    check(
+        len(ps3) == 2 and ps3[0] == "unit_ts_m" and ps3[1] == "w",
+        "remove preserves the rest's order",
+    )
+    check(not native_ts_remove("unit_ts_k"), "removing an absent key is False")
+
+    native_ts_clear()
+    check(len(native_ts_pairs()) == 0, "clear empties the list")
+    print("[OK] case_tracestate_pairs_upsert_index_remove")
+
+
 def main() raises:
     case_nested_spans_restore_the_parent()
     case_a_drained_store_does_not_trick_the_index()
@@ -521,3 +593,4 @@ def main() raises:
     case_traceparent_w3c_edges()
     case_store_bare_id_marker()
     case_random_hex_format_pool_and_drain_trap()
+    case_tracestate_pairs_upsert_index_remove()
