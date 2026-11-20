@@ -21,7 +21,12 @@ table held. These tests pin the bounds and the scan semantics:
 Run: pixi run mojo run -I src tests/test_agent_state_cell.mojo
 """
 
-from nova.agent.state_cell import AgentStateCell, ApprovalEntry
+from nova.agent.state_cell import (
+    AgentStateCell,
+    ApprovalEntry,
+    agent_state_global,
+    agent_state_reset,
+)
 
 
 def assert_true(condition: Bool, msg: String = "") raises:
@@ -384,7 +389,37 @@ def test_entry_field_compat_and_gate_edges() raises:
     print("[PASS] entry_field_compat_and_gate_edges")
 
 
+def test_global_cell_is_a_true_singleton() raises:
+    """The agent-state singleton pair had no direct witness.
+
+    ``agent_state_reset`` exercises ``agent_state_global`` once per
+    case, but the contract — one cell per process, found through its
+    address on sys — is the same silent-failure shape the registry
+    singleton had: a wrong slot write re-allocates per resolution
+    (every caller gets its own store), a wrong slot read rebuilds the
+    pointer from garbage.
+    """
+    var a = agent_state_global()
+    var b = agent_state_global()
+    assert_true(Int(a) == Int(b), "the global is a singleton: same address twice")
+
+    # The address round-trip must land on a WORKING cell: write through
+    # one handle, read back through the other.
+    a[].cfg_set("unit_singleton_probe", "live")
+    assert_true(
+        b[].cfg_get("unit_singleton_probe") == "live",
+        "both handles hit the same store",
+    )
+    agent_state_reset()
+    assert_true(
+        not b[].has_cfg("unit_singleton_probe"),
+        "reset clears the very cell the slot points at",
+    )
+    print("[OK] test_global_cell_is_a_true_singleton")
+
+
 def main() raises:
+    test_global_cell_is_a_true_singleton()
     test_approval_put_bounds_the_table()
     test_approval_shrink_prefers_terminal_entries()
     test_terminal_entry_stays_readable_until_evicted()
