@@ -13,7 +13,14 @@ from std.python import Python, PythonObject
 
 from flare.net import SocketAddr
 
-from nova.cli.doctor import build_report, _port_accepting
+from nova.cli.doctor import (
+    _int_after,
+    _json_bool,
+    _json_str,
+    _json_value,
+    _port_accepting,
+    build_report,
+)
 from nova.cli.options import ServeOptions
 from nova.http import HttpServer
 from nova.testing.check import check
@@ -260,6 +267,46 @@ def test_doctor_never_imports_the_app() raises:
         _remove_file(path)
 
 
+def test_json_escaping_and_value_literals() raises:
+    """The JSON renderers, unit-pinned: escaping, literal passthrough.
+
+    Report-level tests parse ``to_json()`` with ``json.loads`` — good
+    for gross breakage, but the docs are mostly ASCII, so none of the
+    escape branches was ever exercised, and a literal value ("8000",
+    "true") rendered quoted instead of bare would still parse (it just
+    changes the TYPE, which nothing checked).  Each branch gets a
+    witness here.
+    """
+    # 1. _json_str: backslash, quote, \n, \t, \r all round-trip.  The
+    #    backslash must be escaped FIRST — a reordered escape doubles
+    #    the backslash the quote-escape inserts.
+    var nasty = "a\\b\"c\nd\te\rf"
+    var parsed = _json_of(_json_str(nasty))
+    check(String(parsed) == nasty, "the escaped string must round-trip")
+
+    # 2. _json_value: bare for JSON literals, quoted otherwise.  Quoting
+    #    "8000" would flip the report field's TYPE, not its validity.
+    check(_json_value("true") == "true", "a bool literal stays bare")
+    check(_json_value("false") == "false", "false stays bare")
+    check(_json_value("null") == "null", "null stays bare")
+    check(_json_value("8000") == "8000", "an integer literal stays bare")
+    check(_json_value("True") == "\"True\"", "a non-literal is quoted")
+    check(_json_value("") == "\"\"", "the empty string is quoted")
+    check(_json_bool(True) == "true", "bool renderer true")
+    check(_json_bool(False) == "false", "bool renderer false")
+
+    # 3. _int_after: digits, Mojo's '_' digit separator, and the two
+    #    default fallbacks.
+    check(
+        _int_after("graceful_shutdown_ms=10_000 ms", "graceful_shutdown_ms=", 0)
+        == 10000,
+        "the digit separator must be tolerated",
+    )
+    check(_int_after("abc=12x", "abc=", 0) == 12, "digits stop at non-digit")
+    check(_int_after("nothing here", "=", 7) == 7, "missing marker -> default")
+    check(_int_after("k=", "k=", 9) == 9, "marker without digits -> default")
+
+
 def main() raises:
     test_report_shape()
     test_every_check_carries_detail_and_fix()
@@ -268,4 +315,5 @@ def main() raises:
     test_busy_port_fails()
     test_doctor_never_binds()
     test_doctor_never_imports_the_app()
-    print("test_serve_doctor: 7 passed")
+    test_json_escaping_and_value_literals()
+    print("test_serve_doctor: 8 passed")
