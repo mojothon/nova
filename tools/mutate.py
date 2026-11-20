@@ -1146,6 +1146,27 @@ MUTANTS = {
          '        v.set("oneOf", arr)',
          'any_of writes oneOf instead'),
     ]),
+    "src/nova/cli/scaffold.mojo": ("tests/test_cli_unit.mojo", [
+        ('    var table = _to_snake(name) + "s"',
+         '    var table = _to_snake(name)',
+         'the model table loses its plural suffix'),
+        ('            entry.append("String")',
+         '            entry.append("Int")',
+         'the typeless field defaults to Int'),
+        ('    var out_path = "src/app/" + _to_snake(name) + "_model.mojo"',
+         '    var out_path = "src/app/" + _to_snake(name) + "_models.mojo"',
+         'the model file name loses its singular form'),
+    ]),
+    "src/nova/app.mojo#startup": ("tests/test_lifecycle.mojo", [
+        ('        if len(startup) > 0:',
+         '        if False:',
+         'startup handlers never fire (warmup silently skipped)'),
+    ]),
+    "src/nova/app.mojo#rawpost": ("tests/test_python_free_lane.mojo", [
+        ('        self.raw_route(\n            "POST", path, handler, offload=offload,',
+         '        self.raw_route(\n            "PUT", path, handler, offload=offload,',
+         'raw_post registers the PUT lane instead of POST'),
+    ]),
     "src/nova/agent/types.mojo": ("tests/test_llm_extra.mojo", [
         ('        var ptok = -1 if resp.prompt_tokens == 0 else resp.prompt_tokens',
          '        var ptok = resp.prompt_tokens',

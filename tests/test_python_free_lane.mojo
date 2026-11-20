@@ -440,10 +440,32 @@ def case_cache_middleware_vouches_only_for_the_memory_backend() raises:
     )
 
 
+def case_raw_post_registers_the_post_lane() raises:
+    """``app.raw_post`` had no caller.
+
+    ``raw_get``'s lane is pinned, but the POST delegate's method
+    string is not — a mutant registering ``PUT`` (or ``GET``) would
+    pass every test while the documented POST route 404s on the
+    wire for every real client.
+    """
+    var app = Nova()
+    app.get("/hi", _nova)
+    app.raw_post("/heavy", _raw)
+    var handler = app.build_handler()
+    check(
+        handler.python_free("POST", "/heavy"),
+        "raw_post registers the POST lane",
+    )
+    check(
+        not handler.python_free("GET", "/heavy"),
+        "GET is not in the lane the delegate built",
+    )
+
 def main() raises:
     case_raw_only_app_is_python_free()
     case_an_ordinary_route_binds_python()
     case_a_raw_route_stays_free_inside_a_bound_app()
+    case_raw_post_registers_the_post_lane()
     case_hooks_and_handlers_rollback_the_app_flag()
     case_the_predicate_matches_what_serve_actually_runs()
     case_the_default_served_app_stays_python_free()

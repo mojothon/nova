@@ -297,6 +297,32 @@ def assert_true(cond: Bool, msg: String = "") raises:
 #  Runner
 # ═══════════════════════════════════════════════════════════════════
 
+def _startup_tick() raises -> Bool:
+    var log = _hook_log()
+    _ = Python.evaluate("lambda l: l.append('startup')")(log)
+    return True
+
+
+def test_app_on_startup_fires_in_preflight() raises:
+    """``app.on_startup`` had no caller: registration + firing dead.
+
+    The hooks were only ever built as ``StartHandler`` structs;
+    neither ``app.on_startup`` nor the preflight firing loop
+    (``if len(startup) > 0: for ... .f()``) ever executed.
+    ``run()`` fires these before binding a listener — a mutant
+    skipping the loop would deploy an app whose warmup (cache
+    priming, schema checks) silently never runs.
+    """
+    _reset_hook_log()
+    var app = Nova()
+    app.on_startup(_startup_tick)
+    var handler = app._prepare_for_run()
+    assert_true(
+        _log_len() == 1,
+        "the startup handler fired exactly once during preflight, got "
+        + String(_log_len()),
+    )
+
 def main() raises:
     # Inline test calls — avoids Mojo 1.0b2 function pointer
     # incompatibility between raises->None and raises->()
@@ -339,6 +365,9 @@ def main() raises:
         elif test_idx == 11:
             try: test_many_hooks(); print("  PASS " + name)
             except e: print("  FAIL " + name + " — " + String(e))
+        elif test_idx == 12:
+            try: test_app_on_startup_fires_in_preflight(); print("  PASS " + name)
+            except e: print("  FAIL " + name + " — " + String(e))
 
     run_seq("before_request fires on every request", 0)
     run_seq("before_request for POST/PUT", 1)
@@ -352,3 +381,4 @@ def main() raises:
     run_seq("StartHandler function pointer type", 9)
     run_seq("ShutdownHandler function pointer type", 10)
     run_seq("many hooks", 11)
+    run_seq("app.on_startup fires in preflight", 12)

@@ -23,7 +23,7 @@ from nova.cli.commands import (
     version_string,
 )
 from nova.cli.options import parse_serve_options
-from nova.cli.scaffold import create_project
+from nova.cli.scaffold import create_project, make_model
 from nova.testing.check import check
 from nova.version import __version__
 
@@ -202,8 +202,55 @@ def test_serve_option_parsing() raises:
     print("[OK] test_serve_option_parsing")
 
 
+def test_make_model_materialises_snake_file() raises:
+    """``make_model`` had no caller in the tests.
+
+    ``create_project``'s tree is pinned but the second generator —
+    ``nova make:model`` — never ran: the snake-case table/file
+    naming, the ``name:Type`` field parser and the typeless-field
+    default (``String``) were all unwitnessed.  A mutant dropping
+    the plural ``"s"`` or flipping the default type would emit
+    models whose table name no migration ever created.
+    """
+    var tempfile = Python.import_module("tempfile")
+    var os = Python.import_module("os")
+    var shutil = Python.import_module("shutil")
+    var tmpdir = Python.evaluate(
+        "lambda t: t.mkdtemp(prefix='nova_make_model_')"
+    )(tempfile)
+    var cwd = Python.evaluate("lambda o: o.getcwd()")(os)
+    var chdir = Python.evaluate("lambda o, d: o.chdir(d)")
+    try:
+        chdir(os, tmpdir)
+        var args = List[String]()
+        args.append("BlogPost")
+        args.append("title:String")
+        args.append("views:Int")
+        args.append("draft")
+        make_model(args)
+        var read = Python.evaluate("lambda f: open(f).read()")
+        var code = String(read(
+            Python.evaluate(
+                "lambda d: d + '/src/app/blog_post_model.mojo'")(tmpdir),
+        ))
+        check(code.find("struct BlogPost") >= 0,
+              "the model struct carries the camel name")
+        check(code.find("blog_posts") >= 0,
+              "the table is the plural snake name")
+        check(code.find("views") >= 0 and code.find("Int") >= 0,
+              "the typed field lands")
+        check(code.find("var draft: String") >= 0,
+              "the typeless field defaults to String, verbatim type render")
+    finally:
+        chdir(os, cwd)
+        _ = Python.evaluate(
+            "lambda s, d: s.rmtree(d, ignore_errors=True)"
+        )(shutil, tmpdir)
+    print("PASS: make_model writes the plural snake file with typed fields")
+
 def main() raises:
     test_serve_option_parsing()
+    test_make_model_materialises_snake_file()
 
     # 1. Help paths must return without constructing a Runner.
     _ = parse_and_run(_help_args("--help"))
