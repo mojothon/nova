@@ -26,6 +26,7 @@ from nova.http.responses import Response
 from nova.testing.client import TestClient, body_text, body_json
 
 from nova.mcp.dispatch import mcp_set_verbose_tool_errors
+from nova.mcp.server import mcp_mount
 from nova.mcp.types import (
     JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
     McpServerInfo, McpServerCapabilities,
@@ -898,6 +899,74 @@ def test_mcp_lookup_resolve_prefix() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+
+def test_mount_custom_path_both_transports() raises:
+    """``mcp_mount`` installs BOTH transports at the caller's path.
+
+    Every integration test wires ``/mcp`` by hand, so the mount seam
+    itself — init + POST + GET at a *custom* path — had no witness.  A
+    mount that registers only one transport, or that hard-codes the
+    legacy ``/mcp`` path, would pass every existing test and break the
+    first deployment that mounts MCP anywhere else.
+    """
+    var caps = McpServerCapabilities(tools=True)
+    var server = McpServer(McpServerInfo("MountedServer", "1.0"), caps)
+    server.register_tool(
+        McpTool(name="mounted_tool", description="Mounted", handler_name="mounted"),
+        Python.evaluate("lambda args: [{'type': 'text', 'text': 'ok'}]"),
+    )
+    var app = Nova()
+    mcp_mount(app, "/api/mcp", server^)
+    var client = TestClient.from_app(app)
+
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+
+    # 1. The POST transport answers at the custom path, and the server
+    #    state was really installed (the mounted tool is listable).
+    var init_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize",'
+        '"params":{"protocolVersion":"2024-11-05","capabilities":{},'
+        '"clientInfo":{"name":"test","version":"1.0"}}}'
+    )
+    var resp = client.post("/api/mcp", body=init_body^, headers=headers.copy())
+    assert_true(resp.status == 200, "initialize at the mounted path is 200")
+    assert_true(
+        resp.headers.get("MCP-Session-Id") != "",
+        "initialize issues a session at the mounted path",
+    )
+
+    var list_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+    )
+    var resp2 = client.post("/api/mcp", body=list_body^, headers=headers.copy())
+    assert_true(resp2.status == 200, "tools/list at the mounted path is 200")
+    var body2 = body_text(resp2)
+    assert_true(
+        body2.find("mounted_tool") >= 0,
+        "the mounted server's tools are reachable, got: " + body2,
+    )
+
+    # 3. The GET transport answers too: without a session the SSE gate
+    #    says exactly "Missing MCP-Session-Id" (the POST handler's
+    #    empty-body 400 has a different body, so a swapped handler is
+    #    visible in the text, not just the status).
+    var r_get = client.get("/api/mcp")
+    assert_true(r_get.status == 400, "GET without a session is 400")
+    assert_true(
+        body_text(r_get).find("Missing MCP-Session-Id") >= 0,
+        "the 400 is the SSE gate's, not the POST parse error's",
+    )
+
+    # 4. The mount went to the CUSTOM path, not the legacy /mcp.
+    var legacy_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":9,"method":"initialize",'
+        '"params":{"protocolVersion":"2024-11-05","capabilities":{},'
+        '"clientInfo":{"name":"test","version":"1.0"}}}'
+    )
+    var r_legacy = client.post("/mcp", body=legacy_body^, headers=headers.copy())
+    assert_true(r_legacy.status == 404, "the legacy /mcp must stay unregistered")
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -913,6 +982,7 @@ def main() raises:
     tests.append("test_tool_to_value")
     tests.append("test_server_register_tool")
     tests.append("test_mcp_integration_initialize")
+    tests.append("test_mount_custom_path_both_transports")
     tests.append("test_mcp_integration_tools_list")
     tests.append("test_mcp_integration_tools_call")
     tests.append("test_mcp_integration_ping")
@@ -957,6 +1027,8 @@ def main() raises:
                 test_server_register_tool()
             elif name == "test_mcp_integration_initialize":
                 test_mcp_integration_initialize()
+            elif name == "test_mount_custom_path_both_transports":
+                test_mount_custom_path_both_transports()
             elif name == "test_mcp_integration_tools_list":
                 test_mcp_integration_tools_list()
             elif name == "test_mcp_integration_tools_call":
