@@ -81,6 +81,13 @@ def case_q_parsing_is_thousandths_and_never_imaginative() raises:
 
 def case_specificity_outranks_a_higher_q() raises:
     """``text/*`` beats ``*/*`` even when the wildcard is preferred."""
+    # Specificity outranks q WITHIN the same wanted type: an exact
+    # pattern at q=0.5 must beat type/* at q=1.0.  A mutant ranking
+    # type/* as exact ties the ranks and lets the higher q win.
+    check(
+        media_quality("text/*;q=1.0, text/html;q=0.5", "text/html") == 500,
+        "an exact pattern outranks type/* even at a lower q",
+    )
     var q = media_quality("text/*;q=0.5, */*;q=1.0", "text/html")
     check(q == 500, "the more specific range decides: got " + String(q))
 
