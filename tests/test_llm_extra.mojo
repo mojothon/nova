@@ -13,8 +13,10 @@ Run: pixi run mojo run -I src tests/test_llm_extra.mojo
 """
 
 from std.collections import List, Optional
+from std.python import Python
 
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
+from nova.llm.max_engine import _messages_to_prompt
 from nova.llm.extra import (
     ChatProvider,
     Fallbackable,
@@ -206,6 +208,41 @@ def test_payload_tools_schema() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 4: Token estimation
 # ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_max_engine_prompt_flatten_and_helper_ns() raises:
+    """The MAX-engine offline surface: prompt flattening + helper module.
+
+    ``_messages_to_prompt`` is the input surface of the in-process
+    engine — the prompt is what the model actually sees — and had no
+    witness (every test of the engine needs a real model, so the pure
+    part never ran).  The role prefix, the empty-role default and the
+    exact separator/newline are pinned by exact equality.  (The helper
+    module itself exec's ``max.pipelines`` + numpy at build time — too
+    heavy for the embedded interpreter; its identity contract is
+    exercised by the live engine suites.)
+    """
+    var msgs = List[Message]()
+    msgs.append(Message(role="", content="hi"))
+    msgs.append(Message(role="system", content="be brief"))
+    msgs.append(Message(role="assistant", content="hello"))
+    assert_true(
+        _messages_to_prompt(msgs)
+        == "user: hi\nsystem: be brief\nassistant: hello\n",
+        "the prompt keeps role prefixes and exact separators, got '"
+        + _messages_to_prompt(msgs) + "'",
+    )
+
+    var empty = List[Message]()
+    empty.append(Message(role="", content="only content"))
+    assert_true(
+        _messages_to_prompt(empty) == "user: only content\n",
+        "an empty role defaults to user",
+    )
+
+
+
+    print("[OK] test_max_engine_prompt_flatten_and_helper_ns passed")
 
 
 def test_estimate_tokens_ascii() raises:
@@ -400,6 +437,7 @@ def main() raises:
     tests.append("test_payload_tool_message")
     tests.append("test_payload_tools_schema")
     tests.append("test_estimate_tokens_ascii")
+    tests.append("test_max_engine_prompt_flatten_and_helper_ns")
     tests.append("test_estimate_tokens_unicode")
     tests.append("test_estimate_request_tokens_basic")
     tests.append("test_estimate_request_tokens_system")
@@ -444,6 +482,8 @@ def main() raises:
                 test_payload_tools_schema()
             if name == "test_estimate_tokens_ascii":
                 test_estimate_tokens_ascii()
+            if name == "test_max_engine_prompt_flatten_and_helper_ns":
+                test_max_engine_prompt_flatten_and_helper_ns()
             if name == "test_estimate_tokens_unicode":
                 test_estimate_tokens_unicode()
             if name == "test_estimate_request_tokens_basic":
