@@ -33,7 +33,12 @@ from std.memory import Pointer, stack_allocation
 from std.python import Python, PythonObject
 
 from nova.core.clock import monotonic_ms
-from nova.http.tls_server import _arm_fd_deadlines, _await_client_hello
+from nova.http.tls_server import (
+    _arm_fd_deadlines,
+    _await_client_hello,
+    _hello_budget,
+    _remaining_ms,
+)
 from nova.testing.check import check
 
 
@@ -100,7 +105,48 @@ def _close(fd: Int) raises:
     _ = closer(PythonObject(fd))
 
 
+def test_budget_math_and_deadline_remaining() raises:
+    """_hello_budget / _remaining_ms, pinned without a socket.
+
+    The hello budget exists because two silent peers against
+    ``max_in_flight=2`` once refused every legitimate client for the
+    whole handshake window (measured).  Its decision table was only
+    ever exercised end-to-end, through a live server — the three
+    rules and their boundaries had no direct witness, and neither did
+    the deadline arithmetic behind the steady-state path.
+    """
+    # 1. The hello-budget decision table.
+    check(_hello_budget(5000, 300) == 300, "both enabled: the hello cap wins")
+    check(
+        _hello_budget(5000, 0) == 5000,
+        "no hello cap: the wait shares the handshake budget",
+    )
+    check(
+        _hello_budget(0, 300) == 0,
+        "handshake disabled: nothing to bound",
+    )
+    check(
+        _hello_budget(300, 5000) == 300,
+        "a hello cap past the handshake budget is nonsense",
+    )
+    check(
+        _hello_budget(300, 300) == 300,
+        "equal budgets: the hello side answers (no earlier wait)",
+    )
+
+    # 2. Deadline arithmetic: disabled, expired, and in-flight.
+    check(_remaining_ms(0, 0) == 0, "disabled stays disabled")
+    check(_remaining_ms(0, 1) == -1, "an expired deadline reports expired")
+    var future = Int64(monotonic_ms() + 500)
+    var left = _remaining_ms(future, 1)
+    check(left > 400 and left <= 500, "an in-flight deadline reports its remainder")
+
+    print("[OK] test_budget_math_and_deadline_remaining")
+
+
 def main() raises:
+    test_budget_math_and_deadline_remaining()
+
     # ── 1. Silence is not a handshake candidate ────────────────────────────
     var silent = _socketpair()
     var t0 = monotonic_ms()
