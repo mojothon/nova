@@ -16,6 +16,10 @@
 from std.collections import List
 from std.python import Python, PythonObject
 
+from nova.orm.async_engine import (
+    _py_helpers,
+    _quote_ident,
+)
 from nova.orm import (
     AsyncEngine,
     NovaModel,
@@ -305,8 +309,100 @@ def _mk_params(values: PythonObject) raises -> PythonObject:
 
 # ── main ────────────────────────────────────────────────────────────
 
+def test_pure_helpers_dsn_quote_and_conn_error() raises:
+    """The pure helpers, unit-pinned, driver-free.
+
+    ``_mysql_params`` (URL -> connection kwargs), ``_quote_ident``
+    (double-quote escaping) and ``_is_connection_error`` (retry
+    triage) were only ever exercised through a live backend — the
+    mysql suite needs a real server, so a driver-less CI never ran
+    them at all.  All three are pure and must run before the asyncpg
+    probe (this file returns early without drivers).
+    """
+    # The Python helper runtime (exec'd once per process) owns the URL
+    # parser and the connection-error triage; drive them by name.
+    var ns = _py_helpers()
+    var mp = ns["_mysql_params"]
+    var ice = ns["_is_connection_error"]
+
+    # 1. The DSN parser: explicit port, defaults, colon-bearing password.
+    var d = mp("mysql://u:p@localhost:3307/db1")
+    assert_true(String(d["host"]) == "localhost", "host parsed")
+    assert_true(Int(py=Python.int(d["port"])) == 3307, "explicit port parsed")
+    assert_true(String(d["user"]) == "u", "user parsed")
+    assert_true(String(d["password"]) == "p", "password parsed")
+    assert_true(String(d["database"]) == "db1", "database parsed")
+
+    var d2 = mp("mysql://u@host/db")
+    assert_true(Int(py=Python.int(d2["port"])) == 3306, "the port defaults to 3306")
+    assert_true(String(d2["password"]) == "", "no password reads as empty")
+
+    var d3 = mp("user:pa:ss@h/db")
+    assert_true(
+        String(d3["password"]) == "pa:ss",
+        "the password keeps its colons (split ONCE)",
+    )
+
+    var d4 = mp("u:p@h/db")
+    assert_true(String(d4["host"]) == "h", "the scheme prefix is optional")
+
+    var raised = False
+    try:
+        _ = mp("mysql://no-at-sign.com/db")
+    except e:
+        raised = True
+    assert_true(raised, "a URL without @ must raise")
+
+    raised = False
+    try:
+        _ = mp("mysql://u@no-database")
+    except e:
+        raised = True
+    assert_true(raised, "a URL without a database must raise")
+
+    # 2. Identifier quoting: the double quote is doubled, not dropped.
+    assert_true(_quote_ident("plain") == "\"plain\"", "a plain name wraps in quotes")
+    assert_true(
+        _quote_ident("we\"ird") == "\"we\"\"ird\"",
+        "an embedded quote doubles",
+    )
+
+    # 3. Connection-error triage: retryable vs. healthy-connection SQL errors.
+    var mkerrno = Python.evaluate(
+        "lambda name, errno: type(name, (Exception,), {'errno': errno})()"
+    )
+    assert_true(
+        Bool(py=ice(mkerrno("OperationalError", 2006))),
+        "errno 2006 (server gone) is a connection error",
+    )
+    assert_true(
+        not Bool(py=ice(mkerrno("OperationalError", 1054))),
+        "errno 1054 (bad column) is NOT — the connection is healthy",
+    )
+    assert_true(
+        Bool(py=ice(mkerrno("OperationalError", None))),
+        "OperationalError without errno is a connection error",
+    )
+    assert_true(
+        Bool(py=ice(mkerrno("OperationalError", -1))),
+        "errno -1 (DBAPI unknown) is a connection error",
+    )
+    var reset = Python.evaluate("lambda: __import__('builtins').ConnectionResetError()")
+    assert_true(
+        Bool(py=ice(reset())),
+        "ConnectionResetError is a connection error by class name",
+    )
+    assert_true(
+        not Bool(py=ice(Python.evaluate("lambda: ValueError(\"x\")")())),
+        "an ordinary ValueError is NOT a connection error",
+    )
+
+    print("[OK] test_pure_helpers_dsn_quote_and_conn_error passed")
+
+
 def main() raises:
     print("=== Nova AsyncEngine Tests (asyncpg) ===")
+    test_pure_helpers_dsn_quote_and_conn_error()
 
     # Probe asyncpg availability first (import failure == SKIP).
     # Note: the compiler warns "try body doesn't raise an exception" here —
