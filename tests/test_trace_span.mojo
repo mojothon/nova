@@ -31,7 +31,12 @@ from nova.observability.trace import (
     trace_span_start,
 )
 from nova.observability.trace.context import _current_context
-from nova.observability.trace.native import native_at, native_clear, native_len
+from nova.observability.trace.native import (
+    native_at,
+    native_clear,
+    native_len,
+    native_random_hex,
+)
 from nova.observability.trace.store import (
     _is_py_none,
     _new_hex_id,
@@ -419,6 +424,92 @@ def case_store_bare_id_marker() raises:
     )
 
 
+def case_random_hex_format_pool_and_drain_trap() raises:
+    """native_random_hex: format, freshness, and the drain/refill trap.
+
+    The id generator had no direct test at all — ids only showed up in
+    shape assertions where any string would pass.  Three contracts:
+
+    - Format: exactly 2n **lowercase** hex chars (an uppercase alphabet
+      or a broken nibble shift must fail).
+    - Freshness: successive draws of the same size never repeat (the
+      pool's bookkeeping must consume bytes, or the same window is
+      handed out twice).
+    - The documented drain trap: the slot counts bytes LEFT, not bytes
+      used — so drawing the pool down to exactly zero and then past it
+      must refill and yield real bytes, never the mapping's zeros (the
+      docstring: "zero bytes used would read as a full, untouched pool
+      and hand out the mapping's zeros as random ids").  500 + 12 + 16
+      + 500 walks every branch: mid-pool, exact exhaustion, refill at
+      zero, and a refill followed by a large draw.
+    """
+    trace_reset()
+
+    # 1. Format: 16 bytes -> 32 lowercase hex chars.
+    var id1 = native_random_hex(16)
+    check(id1.byte_length() == 32, "16 bytes must render 32 hex chars")
+    _check_lower_hex(id1)
+
+    # 2. The drain walk: 500 (mid-pool), 12 (exactly empties), 16
+    #    (refill at zero), 500 (post-refill large draw).
+    var d0 = native_random_hex(500)
+    var d1 = native_random_hex(12)
+    var d2 = native_random_hex(16)
+    var d3 = native_random_hex(500)
+    _check_lower_hex(d0)
+    _check_lower_hex(d1)
+    _check_lower_hex(d2)
+    _check_lower_hex(d3)
+
+    # 3. Freshness: no two draws may repeat (a pool that never
+    #    consumes hands out the same window twice).
+    check(d0 != d3, "the two 500-byte draws must differ")
+    check(d1 != d2, "the small draws must differ")
+
+    # 4. Both nibble halves must appear AT THEIR POSITIONS: byte i's
+    #    high nibble sits at char 2i, its low nibble at char 2i+1.  A
+    #    broken high-nibble shift collapses the even positions to 0-7
+    #    while the odd positions still look normal — a whole-string
+    #    charset check cannot see that.
+    var all = d0 + d1 + d2 + d3
+    var saw_low_hi = False
+    var saw_high_hi = False
+    var saw_low_lo = False
+    var saw_high_lo = False
+    for i in range(all.byte_length()):
+        var ch = ord(all[byte=i])
+        if ch <= 55:
+            if i % 2 == 0:
+                saw_low_hi = True
+            else:
+                saw_low_lo = True
+        if ch >= 97 and ch <= 102:
+            if i % 2 == 0:
+                saw_high_hi = True
+            else:
+                saw_high_lo = True
+    check(saw_low_hi, "high nibbles 0-7 must appear")
+    check(saw_high_hi, "high nibbles 8-f must appear")
+    check(saw_low_lo, "low nibbles 0-7 must appear")
+    check(saw_high_lo, "low nibbles 8-f must appear")
+    print("[OK] case_random_hex_format_pool_and_drain_trap")
+
+
+def _check_lower_hex(s: String) raises:
+    """Every char is 0-9a-f, and the string is not all zeros."""
+    var nonzero = False
+    for i in range(s.byte_length()):
+        var ch = ord(s[byte=i])
+        var ok = (
+            (ch >= 48 and ch <= 57)
+            or (ch >= 97 and ch <= 102)
+        )
+        check(ok, "char " + String(i) + " must be lowercase hex")
+        if ch != 48:
+            nonzero = True
+    check(nonzero, "the draw must not be all zeros")
+
+
 def main() raises:
     case_nested_spans_restore_the_parent()
     case_a_drained_store_does_not_trick_the_index()
@@ -429,3 +520,4 @@ def main() raises:
     case_span_records_to_py_shape_and_ids()
     case_traceparent_w3c_edges()
     case_store_bare_id_marker()
+    case_random_hex_format_pool_and_drain_trap()
