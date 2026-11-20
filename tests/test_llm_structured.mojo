@@ -80,6 +80,64 @@ struct MockProvider(ChatProvider, Movable):
         return List[StreamChunk]()
 
 
+def test_schema_advanced_facets() raises:
+    """The 8 advanced facets had no direct witness.
+
+    Each one round-trips the schema JSON through loads/set/dumps —
+    a mutant setting the wrong key (minItems -> maxItems,
+    exclusiveMinimum -> minimum) silently sends a weaker schema to
+    the provider.  Member-level presence AND absence of the
+    sibling key is the contract.
+    """
+    var b = JsonSchema.integer()
+        .exclusive_minimum(0.0)
+        .exclusive_maximum(101.0)
+    var v = loads(b.to_json())
+    assert_equal(dumps(v["exclusiveMinimum"]), "0.0",
+        "the exclusive minimum is set: " + b.to_json())
+    assert_equal(dumps(v["exclusiveMaximum"]), "101.0",
+        "the exclusive maximum is set")
+    assert_true(b.to_json().find('"minimum"') == -1,
+        "no non-exclusive sibling leaks in")
+
+    var arr = JsonSchema.array(JsonSchema.string())
+        .min_items(2)
+        .max_items(9)
+        .unique_items()
+    var av = loads(arr.to_json())
+    assert_equal(Int(av["minItems"].int_value()), 2, "minItems is 2")
+    assert_equal(Int(av["maxItems"].int_value()), 9, "maxItems is 9")
+    assert_true(av["uniqueItems"].is_bool(), "uniqueItems is present")
+
+    var open_obj = JsonSchema.object("O").additional_properties()
+    var closed_obj = JsonSchema.object("C").additional_properties(False)
+    assert_true(
+        loads(open_obj.to_json())["additionalProperties"].is_bool(),
+        "additionalProperties is present (default)",
+    )
+    var closed_doc = closed_obj.to_json()
+    assert_true(
+        closed_doc.find('"additionalProperties":false') >= 0,
+        "allow=False forbids extra keys: " + closed_doc,
+    )
+
+    # anyOf / allOf wrap their members as a JSON array
+    var members = List[JsonSchema]()
+    members.append(JsonSchema.string())
+    members.append(JsonSchema.integer())
+    var any = JsonSchema.any_of(members)
+    var anyv = loads(any.to_json())
+    assert_true(anyv["anyOf"].is_array(), "anyOf is an array")
+    assert_equal(len(anyv["anyOf"].array_items()), 2, "anyOf carries both members")
+    assert_equal(anyv["anyOf"][0]["type"].string_value(), "string",
+        "the first member survives the round-trip")
+    var all = JsonSchema.all_of(members)
+    var allv = loads(all.to_json())
+    assert_true(allv["allOf"].is_array(), "allOf is an array")
+    assert_true(any.to_json().find('"allOf"') == -1,
+        "anyOf does not leak an allOf key")
+    print("[OK] test_schema_advanced_facets")
+
 def person_schema() raises -> JsonSchema:
     """Person: {name: str, age: int}."""
     return (
@@ -293,6 +351,7 @@ def test_openai_payload_omits_response_format_when_empty() raises:
 
 
 def main() raises:
+    test_schema_advanced_facets()
     test_schema_object()
     test_schema_array_and_enum()
     test_schema_constraints()
