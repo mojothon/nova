@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(132 键 570 发 = 569 杀灭 + 1 良性存活)
+## 基线(132 键 573 发 = 572 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -106,7 +106,7 @@
 | `security/hash` | 4 | 4 | — | test_password_hash |
 | `core/exception` | 4 | 4 | — | test_exception |
 | `middlewares/ratelimit` | 4 | 4 | — | test_ratelimit |
-| `http/problem` | 4 | 4 | — | test_problem_details |
+| `http/problem` | 7 | 7 | — | test_problem_details |
 | `http/responses` | 4 | 4 | — | test_responses |
 | `middlewares/compression` | 4 | 4 | — | test_compression |
 | `i18n/middleware` | 4 | 4 | — | test_i18n |

@@ -139,6 +139,32 @@ def case_existing_escapes_are_not_escaped_again() raises:
     )
 
 
+def case_legacy_key_precedence_is_detail_first() raises:
+    """All three legacy keys together: ``detail`` then ``error``.
+
+    Each key was only ever fed ALONE, so a mutant reordering the
+    fallback chain (error before detail, say) passed every test —
+    the precedence contract in the docstring needs a body carrying
+    all three at once.
+    """
+    var p = problem_from_body(
+        404,
+        '{"status":404,"detail":"from-detail","error":"from-error","message":"from-message"}',
+    )
+    check(
+        loads(p.to_json())["detail"].string_value() == "from-detail",
+        "detail beats error and message",
+    )
+    var p2 = problem_from_body(
+        500,
+        '{"error":"from-error","message":"from-message"}',
+    )
+    check(
+        loads(p2.to_json())["detail"].string_value() == "from-error",
+        "error beats message",
+    )
+
+
 def case_validation_arrays_become_extension_members() raises:
     """``{"detail": [...]}`` keeps the array instead of summarising it."""
     var p = problem_from_body(422, '{"detail":["email is required","age must be > 0"]}')
@@ -745,6 +771,7 @@ def main() raises:
     case_strip_instance_removes_the_member_cleanly()
     case_legacy_body_is_the_exact_reverse()
     case_truncate_cuts_exact_and_marks()
+    case_legacy_key_precedence_is_detail_first()
     case_document_parses_and_carries_every_member()
     case_optional_members_are_omitted_when_empty()
     case_response_carries_the_media_type()
