@@ -526,6 +526,59 @@ def test_bad_api_key() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_chat_to_sse_stream_glue() raises:
+    """The OpenAI twin of the Anthropic SSE-response glue.
+
+    Same three proxy headers and the https/clear routing — never
+    witnessed: the source beneath is pinned, the transport renders
+    headers in e2e, but this glue (the seam every streamed LLM
+    response crosses) had no test of its own.
+    """
+    var provider = _new_provider()
+    var msgs = List[Message]()
+    msgs.append(Message.user("Hi"))
+    var resp = provider.chat_to_sse_stream(
+        ChatRequest(model="mock-gpt", messages=msgs)
+    )
+    assert_true(
+        String(resp.headers.get("Content-Type")).find("text/event-stream") >= 0,
+        "the SSE content type is set",
+    )
+    assert_true(
+        String(resp.headers.get("Cache-Control")) == "no-cache",
+        "no-cache for proxy caches",
+    )
+    assert_true(
+        String(resp.headers.get("X-Accel-Buffering")) == "no",
+        "nginx buffering disabled: " + String(resp.headers.get("X-Accel-Buffering")),
+    )
+
+    var out = String()
+    var src = resp.body_stream.take()
+    var cancel = Cancel.never()
+    while True:
+        var maybe = src.next(cancel)
+        if not maybe:
+            break
+        var chunk = maybe.value().copy()
+        for i in range(len(chunk)):
+            out += chr(Int(chunk[i]))
+    # the source re-frames each delta separately (the mock splits
+    # STREAM_TEXT mid-text), so both halves arrive as their own event
+    assert_true(
+        out.find('"content":"Hello from st') >= 0 and
+        out.find('"content":"reaming mock!"') >= 0,
+        "both streamed deltas cross the glue: " + out,
+    )
+    # the re-framing contract (docstring): every chat.completion.chunk
+    # becomes a compact content event; frames WITHOUT content — the
+    # finish chunk, the [DONE] sentinel — are skipped, not forwarded
+    assert_true(
+        out.find("finish_reason") == -1 and out.find("[DONE]") == -1,
+        "contentless frames are skipped: " + out,
+    )
+    print("[OK] test_chat_to_sse_stream_glue")
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -540,6 +593,7 @@ def main() raises:
     tests.append("test_from_openai_json_tool_calls")
     tests.append("test_from_openai_json_null_content")
     tests.append("test_from_openai_json_no_usage")
+    tests.append("test_chat_to_sse_stream_glue")
     tests.append("test_sse_content_delta")
     tests.append("test_sse_finish_frame")
     tests.append("test_sse_done_sentinel")
@@ -578,6 +632,8 @@ def main() raises:
                 test_from_openai_json_null_content()
             if name == "test_from_openai_json_no_usage":
                 test_from_openai_json_no_usage()
+            if name == "test_chat_to_sse_stream_glue":
+                test_chat_to_sse_stream_glue()
             if name == "test_sse_content_delta":
                 test_sse_content_delta()
             if name == "test_sse_finish_frame":

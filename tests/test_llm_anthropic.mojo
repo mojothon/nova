@@ -453,6 +453,59 @@ def test_bad_api_key() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_chat_to_sse_stream_glue() raises:
+    """``chat_to_sse_stream`` had no witness (neither provider).
+
+    The source underneath is pinned (``stream_source_clear``
+    frames), and e2e asserts ``text/event-stream`` through the
+    transport — but the glue between them never ran: the three
+    proxy headers and the https/clear routing.  A mutant dropping
+    X-Accel-Buffering lets nginx buffer the stream into one blob
+    and the typewriter effect dies.
+    """
+    var provider = _new_provider()
+    var msgs = List[Message]()
+    msgs.append(Message.user("Hi"))
+    var resp = provider.chat_to_sse_stream(
+        ChatRequest(model="claude-sonnet-4", messages=msgs)
+    )
+    assert_true(
+        String(resp.headers.get("Content-Type")).find("text/event-stream") >= 0,
+        "the SSE content type is set",
+    )
+    assert_true(
+        String(resp.headers.get("Cache-Control")) == "no-cache",
+        "no-cache for proxy caches",
+    )
+    assert_true(
+        String(resp.headers.get("X-Accel-Buffering")) == "no",
+        "nginx buffering disabled: " + String(resp.headers.get("X-Accel-Buffering")),
+    )
+
+    # the body carries only the re-framed deltas: every
+    # content_block_delta becomes data: {"content": ...}; the
+    # non-content frames (message_start, content_block_stop,
+    # message_stop) are skipped, not passed through
+    var out = String()
+    var src = resp.body_stream.take()
+    var cancel = Cancel.never()
+    while True:
+        var maybe = src.next(cancel)
+        if not maybe:
+            break
+        var chunk = maybe.value().copy()
+        for i in range(len(chunk)):
+            out += chr(Int(chunk[i]))
+    assert_true(
+        out.find('"content":"Echo: Hi"') >= 0,
+        "the delta is re-framed as a content event: " + out,
+    )
+    assert_true(out.find("message_stop") == -1,
+        "message_stop is skipped")
+    assert_true(out.find("content_block_start") == -1,
+        "content_block_start is skipped")
+    print("[OK] test_chat_to_sse_stream_glue")
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -475,6 +528,7 @@ def main() raises:
     tests.append("test_chat_stream")
     tests.append("test_stream_source_crlf_and_trailing_flush")
     tests.append("test_chat_to_sse")
+    tests.append("test_chat_to_sse_stream_glue")
     tests.append("test_bad_api_key")
 
     for i in range(len(tests)):
@@ -509,6 +563,8 @@ def main() raises:
                 test_stream_source_crlf_and_trailing_flush()
             if name == "test_chat_to_sse":
                 test_chat_to_sse()
+            if name == "test_chat_to_sse_stream_glue":
+                test_chat_to_sse_stream_glue()
             if name == "test_bad_api_key":
                 test_bad_api_key()
             passed += 1
