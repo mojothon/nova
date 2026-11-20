@@ -14,7 +14,11 @@ the sample app ``src/app/models.mojo``, which has moved to the standalone
 from json.prelude import deserialize_json, serialize_json
 from json.parser import loads
 from std.collections import List
-from nova.serialization.body import Validatable
+from nova.http.request import Request
+from nova.http.response import Response
+from flare.net import SocketAddr, IpAddr
+from nova.core.request import NovaRequest
+from nova.serialization.body import Validatable, parse_body
 from nova.validation import Schema, Field
 from nova.testing.check import check
 
@@ -191,12 +195,88 @@ def test_serialize_roundtrip() raises:
 # ── Main ────────────────────────────────────────────────────────────
 
 
+def _body_req(text: String) raises -> NovaRequest:
+    """A POST /x request whose body is *text*."""
+    var b = List[UInt8]()
+    var bytes = text.as_bytes()
+    for i in range(len(bytes)):
+        b.append(bytes[i])
+    var raw = Request(
+        method=String("POST"),
+        url="/x",
+        body=b^,
+        version=String("HTTP/1.1"),
+        peer=SocketAddr(IpAddr("127.0.0.1", False), UInt16(0)),
+    )
+    return NovaRequest(raw^, Dict[String, String]())
+
+
+def _resp_str(resp: Response) raises -> String:
+    var s = String(capacity_bytes=len(resp.body) + 1)
+    for b in resp.body:
+        s += chr(Int(b))
+    return s^
+
+
+def test_parse_body_branches() raises:
+    """``parse_body[T]`` had no direct witness.
+
+    Only its components ran in tests (``deserialize_json``, ``Schema.
+    validate``): the three result branches — ok, schema-fail 422,
+    unparseable-body 422 — and the ``BodyResult`` unwrap/error
+    contract never executed.  The outermost try/except is the
+    contract that a bad body is a 422, never a 500.
+    """
+    # ok branch: a valid body unwraps into a deserialized struct.
+    var ok = parse_body[UserRegister](
+        _body_req('{"name":"Alice","email":"a@b.com","password":"secret123"}')
+    )
+    check(ok.is_ok(), "a valid body parses ok")
+    var u = ok.unwrap()
+    check(u.name == "Alice", "the deserialized struct carries the fields")
+
+    # schema-fail branch: a short password is a 422 naming the field,
+    # and unwrap() on the error state raises instead of lying.
+    var bad = parse_body[UserRegister](
+        _body_req('{"name":"Alice","email":"a@b.com","password":"short"}')
+    )
+    check(not bad.is_ok(), "a schema-invalid body fails validation")
+    var raised = False
+    try:
+        var _ = bad.unwrap()
+    except:
+        raised = True
+    check(raised, "unwrap() on the error state raises")
+    var resp = bad.error_response()
+    check(resp.status == 422, "the validation failure is a 422")
+    var txt = _resp_str(resp)
+    check(txt.find("password") >= 0, "the failing field is named: " + txt)
+    check(txt.find("Unprocessable") >= 0, "the RFC 9457 title is there")
+
+    # unparseable branch: garbage JSON hits the outermost safety net
+    # and is STILL a 422 with the static message (never a 500).
+    var junk = parse_body[UserRegister](_body_req("this is not json"))
+    check(not junk.is_ok(), "an unparseable body fails")
+    var resp2 = junk.error_response()
+    check(resp2.status == 422, "a parse failure is also a 422")
+    var txt2 = _resp_str(resp2)
+    check(txt2.find("unable to parse request body") >= 0,
+          "the static outer-net message is there")
+
+
 def main() raises:
     var passed: Int = 0
-    var total: Int = 9
+    var total: Int = 10
 
     # Run all tests (intentionally not using a test runner — explicit
     # so compilation failures are immediately attributable to a test).
+    try:
+        test_parse_body_branches()
+        passed += 1
+        print("[PASS] parse_body_branches")
+    except e:
+        print("[FAIL] parse_body_branches:", e)
+
     try:
         test_deserialize_user_register()
         passed += 1
