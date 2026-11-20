@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(132 键 566 发 = 565 杀灭 + 1 良性存活)
+## 基线(132 键 570 发 = 569 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -99,7 +99,7 @@
 | `routing/router` | 4 | 4 | — | test_router |
 | `routing/versioning` | 4 | 4 | — | test_api_versioning |
 | `security/jwt` | 4 | 4 | — | test_jwt |
-| `validation/schema` | 4 | 4 | — | test_validation |
+| `validation/schema` | 8 | 8 | — | test_validation |
 | `security/csrf` | 4 | 4 | — | test_csrf |
 | `middlewares/cors` | 4 | 4 | — | test_cors |
 | `routing/url_for` | 4 | 4 | — | test_url_for |

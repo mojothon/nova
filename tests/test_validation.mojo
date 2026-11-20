@@ -411,8 +411,68 @@ def test_mixed_schema() raises:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def test_error_response_detail_contract() raises:
+    """The single-error ``detail`` branch of ``error_response``.
+
+    Every existing test greps the whole body, so the msg lands in the
+    ``errors`` extension member either way — dropping the ``len == 1``
+    branch (the message ALSO going into top-level ``detail``) was
+    unobservable.  RFC 9457 clients that render one line read
+    ``detail``, so the contract is pinned exactly, both directions.
+    """
+    # exactly one error: its message IS the top-level detail
+    var s1 = Schema()
+    var f = Field.required()
+    f.min_length(6)
+    s1.field("password", f)
+    var r1 = s1.validate(loads('{"password": "short"}'))
+    var resp = r1.error_response()
+    assert_true(resp.status == 422, "single error -> 422")
+    var doc = loads(body_text(resp))
+    # and the errors member keeps the full shape: loc = ["body", field]
+    var err0 = doc["errors"][0]
+    var detail = doc["detail"].string_value()
+    assert_true(
+        detail == err0["msg"].string_value() and detail.byte_length() > 0,
+        "the top-level detail IS the single error's message: got '" + detail
+        + "'",
+    )
+    var loc0 = err0["loc"][0].string_value()
+    var loc1 = err0["loc"][1].string_value()
+    assert_true(
+        loc0 == "body" and loc1 == "password",
+        "loc is [body, field]: got [" + loc0 + ", " + loc1 + "]",
+    )
+    assert_true(err0["type"].string_value().byte_length() > 0,
+                "the type is present")
+
+    # two errors: NO top-level detail (empty detail is not emitted) —
+    # a mutant with >= 1 would leak the first message there.
+    var s2 = Schema()
+    var f2 = Field.required()
+    f2.min_length(6)
+    s2.field("password", f2)
+    var f3 = Field.required()
+    f3.min_length(1)
+    s2.field("name", f3)
+    var r2 = s2.validate(loads('{"password": "short", "name": ""}'))
+    var resp2 = r2.error_response()
+    assert_true(resp2.status == 422, "two errors -> 422")
+    var raw2 = body_text(resp2)
+    assert_true(
+        raw2.find('"detail"') == -1,
+        "two errors leave the top-level detail out: " + raw2,
+    )
+    var doc2 = loads(raw2)
+    assert_true(
+        doc2["errors"][1]["loc"][1].string_value() == "name",
+        "the second error names its field in the errors member",
+    )
+
+
 def main() raises:
     var tests = List[String]()
+    tests.append("test_error_response_detail_contract")
     tests.append("test_optional_missing_uses_default")
     tests.append("test_required_missing_rejected")
     tests.append("test_required_present_ok")
@@ -441,7 +501,9 @@ def main() raises:
     for i in range(total):
         var name = tests[i]
         try:
-            if name == "test_optional_missing_uses_default":
+            if name == "test_error_response_detail_contract":
+                test_error_response_detail_contract()
+            elif name == "test_optional_missing_uses_default":
                 test_optional_missing_uses_default()
             elif name == "test_required_missing_rejected":
                 test_required_missing_rejected()
