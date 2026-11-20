@@ -22,6 +22,7 @@ from nova.cli.commands import (
     print_help,
     version_string,
 )
+from nova.cli.options import parse_serve_options
 from nova.cli.scaffold import create_project
 from nova.testing.check import check
 from nova.version import __version__
@@ -106,7 +107,104 @@ def _scaffold_tree_ok(
         )(shutil, tmpdir)
 
 
+def test_serve_option_parsing() raises:
+    """``parse_serve_options`` had no direct witness.
+
+    Only its --help callers ran in tests: the five value flags, the
+    trailing-value guard, unknown-flag pass-through, last-wins, and
+    the single/master mode boundary never executed.  These options
+    decide where the server binds and how many processes serve it.
+    """
+    # Empty args: every default stands, and one worker means single.
+    var none = parse_serve_options(List[String]())
+    check(none.host == "127.0.0.1", "the default host is loopback")
+    check(none.port == 8080, "the default port is 8080")
+    check(none.workers == 1, "the default is one worker")
+    check(none.entry == "src/main.mojo", "the default entry")
+    check(none.binary == "nova_server", "the default binary")
+    check(none.mode() == "single", "one worker means single mode")
+    check(not none.reload and not none.doctor and not none.show_help,
+          "absent flags stay False")
+
+    # Value flags capture their following argument.
+    var args = List[String]()
+    args.append("--host")
+    args.append("0.0.0.0")
+    args.append("--port")
+    args.append("9292")
+    args.append("--workers")
+    args.append("4")
+    args.append("--entry")
+    args.append("app/main.mojo")
+    args.append("--binary")
+    args.append("app_server")
+    args.append("--reload")
+    var o = parse_serve_options(args)
+    check(o.host == "0.0.0.0", "the host is captured")
+    check(o.port == 9292, "the port is captured exactly, not off by one")
+    check(o.workers == 4, "the worker count is captured")
+    check(o.entry == "app/main.mojo", "the entry is captured")
+    check(o.binary == "app_server", "the binary is captured")
+    check(o.reload, "--reload turns on reload")
+    check(o.mode() == "master", "multiple workers mean master mode")
+
+    # --help sets show_help and nothing else (a cross-wired flag would
+    # flip reload instead).
+    var hargs = List[String]()
+    hargs.append("--help")
+    var h = parse_serve_options(hargs)
+    check(h.show_help, "--help shows help")
+    check(not h.reload, "--help does not turn on reload")
+
+    # Repeated flags: the last occurrence wins.
+    var twice = List[String]()
+    twice.append("--port")
+    twice.append("1111")
+    twice.append("--port")
+    twice.append("2222")
+    check(parse_serve_options(twice).port == 2222, "the last flag wins")
+
+    # The LAST pair still counts: a guard off by one would exclude it.
+    var last_pair = List[String]()
+    last_pair.append("--port")
+    last_pair.append("9292")
+    check(parse_serve_options(last_pair).port == 9292,
+          "a value pair at the very end of args is still captured")
+
+    # A value flag with no following argument is ignored, not a crash:
+    # the trailing --port falls out of the i+1 < len guard.
+    var trailing = List[String]()
+    trailing.append("--port")
+    check(
+        parse_serve_options(trailing).port == 8080,
+        "a trailing valueless flag keeps the default",
+    )
+
+    # Unknown flags are ignored (they reach the server through argv).
+    var unknown = List[String]()
+    unknown.append("--verbose")
+    unknown.append("extra")
+    unknown.append("--port")
+    unknown.append("3333")
+    check(parse_serve_options(unknown).port == 3333,
+          "unknown flags do not disturb parsing")
+
+    # A non-numeric port is an error, not a silent fallback to 8080.
+    var bad = List[String]()
+    bad.append("--port")
+    bad.append("ninetynine")
+    var raised = False
+    try:
+        var _ = parse_serve_options(bad)
+    except:
+        raised = True
+    check(raised, "a non-numeric port raises")
+    print("[OK] test_serve_option_parsing")
+
+
 def main() raises:
+    test_serve_option_parsing()
+
     # 1. Help paths must return without constructing a Runner.
     _ = parse_and_run(_help_args("--help"))
     _ = parse_and_run(_help_args("-h"))
