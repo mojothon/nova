@@ -172,6 +172,10 @@ def test_list_multiple() raises:
     assert_true('"Alice"' in raw, "first user name")
     assert_true('"Bob"' in raw, "second user name")
     assert_true('"Carol"' in raw, "third user name")
+    # the separator contract: comma BETWEEN elements only — a leading
+    # comma (off-by-one separator) renders invalid JSON, and the
+    # substring asserts above cannot see it
+    assert_true(raw.startswith('[{"'), "no leading comma: " + raw)
 
 
 def test_list_empty() raises:

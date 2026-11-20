@@ -22,7 +22,14 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(140 键 596 发 = 595 杀灭 + 1 良性存活)
+## --auto 回归抽查(184 轮)
+随机抽两键跑条件边界翻转(> ↔ >=):fsio 3/6 杀灭,3 存活均为等价边界变异
+(空文件 size>=0 与 EOF n<0 边界行为相同,良性);responses 2/3 杀灭,
+1 存活暴露 json_response_list 前导逗号缺口 —— 子串断言看不见 [,"a"]
+的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
+结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
+
+## 基线(142 键 601 发 = 600 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -159,6 +166,8 @@
 | `app.mojo#startup` | 1 | 1 | — | test_lifecycle |
 | `app.mojo#rawpost` | 1 | 1 | — | test_python_free_lane |
 | `cli/scaffold` | 3 | 3 | — | test_cli_unit |
+| `a2a/types` | 4 | 4 | — | test_a2a |
+| `http/responses#array` | 1 | 1 | — | test_json_response |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |

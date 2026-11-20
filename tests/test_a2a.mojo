@@ -466,12 +466,46 @@ def test_persistence_clear() raises:
     print("[OK] test_persistence_clear passed")
 
 
+def test_status_value_and_task_ids() raises:
+    """``Task.to_status_value`` / ``TaskTable.task_ids`` had no caller.
+
+    Every wire path renders tasks through ``to_value``/``to_json``,
+    and id enumeration goes through ``order`` directly — these two
+    public API members never executed.  ``to_status_value`` is the
+    "minimal representation" contract (id + status only — no
+    history/messages/artifacts keys), and ``task_ids`` is the
+    insertion-order view the store's dict used to give for free.
+    """
+    var task = Task(task_id="task-042")
+    task.status = "working"
+    _ = task.record_history("working")
+    var sv = task.to_status_value()
+    _assert_equal_str(String(sv["id"].string_value()), "task-042",
+        "the status value carries the id")
+    _assert_equal_str(String(sv["status"].string_value()), "working",
+        "the status value carries the current status")
+    _assert_equal_int(len(sv.object_keys()), 2,
+        "minimal: exactly id and status, nothing else")
+
+    var agent = A2AAgent(name="nova", url="http://localhost/a2a")
+    var a = agent.create_task()
+    var b = agent.create_task()
+    var ids = agent.tasks.task_ids()
+    _assert_equal_int(len(ids), 2, "both ids enumerate")
+    _assert_equal_str(ids[0], a, "insertion order: the first id first")
+    _assert_equal_str(ids[1], b, "insertion order: the second id second")
+    _ = agent.tasks.remove(a)
+    _assert_equal_str(agent.tasks.task_ids()[0], b,
+        "removal compacts the order list")
+    print("[OK] test_status_value_and_task_ids passed")
+
 def main() raises:
     print("=== A2A Tests ===")
     print()
     test_task_status_values()
     test_agent_card_create()
     test_agent_card_to_json()
+    test_status_value_and_task_ids()
     test_task_create()
     test_task_to_py()
     test_task_to_status_py()
