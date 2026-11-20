@@ -14,6 +14,7 @@ Run: pixi run mojo run -I src tests/test_llm_extra.mojo
 
 from std.collections import List, Optional
 from std.python import Python
+from nova.agent.types import _LlmReply
 
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
 from nova.llm.max_engine import _messages_to_prompt
@@ -86,6 +87,67 @@ struct _OkProvider(Fallbackable, Copyable, ImplicitlyCopyable):
 # Test 1: OpenAICompatProvider construction
 # ══════════════════════════════════════════════════════════════════════════════
 
+
+def test_agent_reply_converters() raises:
+    """``_LlmReply.from_chat_response`` / ``from_stream_chunks``.
+
+    Both converters had no direct witness: the run loop only ever
+    saw their OUTPUT through a live provider.  The 0 -> -1 token
+    mapping is the offline-estimate trigger (a mutant keeping 0
+    changes the estimate path), and the stream assembler's "last
+    non-empty finish reason" contract decides why a run ended.
+    """
+    # a real usage report is carried through unchanged
+    var full = _LlmReply.from_chat_response(
+        ChatResponse(content="hi", model="m", finish_reason="stop",
+                     prompt_tokens=10, completion_tokens=5)
+    )
+    assert_true(full.prompt_tokens == 10 and full.completion_tokens == 5,
+          "reported usage is carried through")
+
+    # a response without usage maps 0 -> -1 in BOTH fields: the run
+    # loop's offline estimate only triggers on -1
+    var bare = _LlmReply.from_chat_response(
+        ChatResponse(content="hi", model="m", finish_reason="stop")
+    )
+    assert_true(bare.prompt_tokens == -1 and bare.completion_tokens == -1,
+          "missing usage becomes the -1 estimate flag")
+
+    # the stream assembler concatenates deltas and keeps the LAST
+    # non-empty finish reason
+    var chunks = List[StreamChunk]()
+    chunks.append(StreamChunk(content="He", finish_reason=""))
+    chunks.append(StreamChunk(content="llo", finish_reason=""))
+    chunks.append(StreamChunk(content="", finish_reason="stop"))
+    var streamed = _LlmReply.from_stream_chunks(chunks)
+    assert_true(streamed.content == "Hello", "the deltas concatenate")
+    assert_true(streamed.finish_reason == "stop", "the last non-empty finish wins")
+    assert_true(streamed.prompt_tokens == -1 and streamed.completion_tokens == -1,
+          "streams never report usage (always the estimate flag)")
+
+    # a trailing empty finish must NOT clobber the real one
+    var chunks2 = List[StreamChunk]()
+    chunks2.append(StreamChunk(content="x", finish_reason="stop"))
+    chunks2.append(StreamChunk(content="", finish_reason=""))
+    var streamed2 = _LlmReply.from_stream_chunks(chunks2)
+    assert_true(streamed2.finish_reason == "stop", "an empty trailing finish is ignored")
+
+    # empty tool_calls json yields an empty list; a real payload
+    # parses with the arguments string carried VERBATIM
+    assert_true(
+        len(_LlmReply.from_stream_chunks(List[StreamChunk]()).tool_calls) == 0,
+        "no tool calls json -> no calls",
+    )
+    var tc = _LlmReply.from_stream_chunks(
+        List[StreamChunk](),
+        '[{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\\"path\\": \\"a.txt\\"}"}}]',
+    )
+    assert_true(len(tc.tool_calls) == 1, "the payload parses into one call")
+    assert_true(tc.tool_calls[0].name == "read_file", "the function name is read")
+    assert_true(tc.tool_calls[0].id == "call_1", "the call id is read")
+    assert_true(tc.tool_calls[0].arguments.find("a.txt") >= 0,
+          "the arguments string is carried verbatim")
+    print("[OK] test_agent_reply_converters")
 
 def test_compat_provider_defaults() raises:
     """OpenAICompatProvider defaults."""
@@ -424,6 +486,7 @@ def main() raises:
     var passed = 0
 
     var tests = List[String]()
+    tests.append("test_agent_reply_converters")
     tests.append("test_compat_provider_defaults")
     tests.append("test_compat_provider_custom")
     tests.append("test_compat_provider_key_resolution")
@@ -456,6 +519,8 @@ def main() raises:
         var name = tests[i]
         total += 1
         try:
+            if name == "test_agent_reply_converters":
+                test_agent_reply_converters()
             if name == "test_compat_provider_defaults":
                 test_compat_provider_defaults()
             if name == "test_compat_provider_custom":

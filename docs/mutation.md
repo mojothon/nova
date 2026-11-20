@@ -22,7 +22,7 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
-## 基线(133 键 577 发 = 576 杀灭 + 1 良性存活)
+## 基线(134 键 581 发 = 580 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -152,6 +152,7 @@
 | `cli/options` | 4 | 4 | — | test_cli_unit |
 | `serialization/body` | 4 | 4 | — | test_serialization |
 | `testing/cookies` | 4 | 4 | — | test_cookie_jar |
+| `agent/types` | 4 | 4 | — | test_llm_extra |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |
