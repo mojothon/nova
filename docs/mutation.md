@@ -26,11 +26,10 @@
 test_redis_history 需真 Redis(NOVA_REDIS_PORT 6399)且离线**不
 跳过而是连接失败** —— 与 test_db_smoke 的 SKIP 不同型:连接失败
 在 harness 外直接崩。harness 路径:pixi 环境自带 redis-server,
-daemonize 起 6399 后套件全过。auto 2/5:杀 335 属 432/435 分页
-带 —— wait,实际杀的是 432(skipped < offset 翻 <=:恰界 offset
-多跳一条)与 435(len(out) >= limit 翻 >:恰界 limit 多取一
-条)—— **分页两恰界**(offset/limit 是用户可控参数,既测过形状
-但没测过恰界)。等价 3:296 重试循环翻转仅多一次 10ms sleep
+daemonize 起 6399 后套件全过。auto 2/5:杀 432(skipped < offset 翻 <=:恰界 offset 多跳一
+条)与 435(len(out) >= limit 翻 >:恰界 limit 多取一条)—— 
+**分页两恰界**(offset/limit 是用户可控参数,既有见证测过分页
+形状但没测过恰界)。等价 3:296 重试循环翻转仅多一次 10ms sleep
 (时间边界 no-op)、335 attempts max-merge 相等时同值、343 dur
 == 0 重算同值(**零时长重算幂等**)。
 
