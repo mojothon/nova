@@ -22,6 +22,17 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 见证-变异对称面扫描(188 轮)
+机制化找"已钉变异 A 的对称面 B 有 witness 无注册"模式 ——
+首轮落 trace/context 两族:①tracestate 字符类检查 5 个(z/9
+连续字符、key/tenant/system 的 z 首字符 —— 185 轮边界电池的见
+证背书)收编 #charset 键 5/5 杀灭;②build 侧 new_len>512 上限
+(parse 侧 512 已钉,build 侧对称面)补进 #bounds 至 5/5。六杀
+灭零新用例 —— 对称面注册是清单的零成本增量通道。健康度盘点同
+轮完成:目录级零键目录为空,部分覆盖 Top3(http 13/29、orm
+7/17、agent 11/19)中未绑定文件多为环境制约或 flare 转发;
+headers.mojo 是 flare.http 转发,不在变异范围。
+
 ## --auto 扩样收尾(186 轮:orm/query / agent/pipeline)
 orm/query 23 条边界翻转,16 杀灭,7 存活 —— 其中 4 个是空过滤
 路径的恒真守卫(len > 0 翻成 >= 0):既有调用全带 filter_eq,
@@ -54,7 +65,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(145 键 611 发 = 610 杀灭 + 1 良性存活)
+## 基线(146 键 617 发 = 616 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -193,9 +204,10 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `cli/scaffold` | 3 | 3 | — | test_cli_unit |
 | `a2a/types` | 4 | 4 | — | test_a2a |
 | `http/responses#array` | 1 | 1 | — | test_json_response |
-| `observability/trace/context#bounds` | 4 | 4 | — | test_tracestate |
+| `observability/trace/context#bounds` | 5 | 5 | — | test_tracestate |
 | `orm/query#bare` | 4 | 4 | — | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
+| `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |
