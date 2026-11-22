@@ -285,7 +285,7 @@ def case_negotiate_defaults() raises:
 
 
 def case_negotiate_capability_and_preference() raises:
-    """br beats gzip on a tie; a server that cannot speak br falls to
+    """The br codec beats gzip on a tie; a server that cannot speak br falls to
     gzip; a server that speaks neither stays at identity."""
     check(
         negotiate_encoding("gzip, br", True, True) == "br",

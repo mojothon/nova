@@ -135,7 +135,7 @@ def test_bg_failure_swallowed_and_later_tasks_run() raises:
 
 
 def test_runner_submit_with_one_arg() raises:
-    """submit_with_args passes exactly one positional argument.
+    """The submit_with_args variant passes exactly one positional argument.
 
     Only the two-argument variant was exercised — a dropped or
     mis-ordered single argument went unnoticed.

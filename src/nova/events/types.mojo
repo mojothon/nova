@@ -172,7 +172,7 @@ struct EventBus(Movable):
 
         # Execute handlers outside the lock
         for i in range(len(matching_patterns)):
-            var pat = matching_patterns[i]
+            _ = matching_patterns[i]
             var handlers = handler_snapshots[i]
             var n_h = _py_list_len(handlers)
             for j in range(n_h):

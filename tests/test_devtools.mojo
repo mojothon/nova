@@ -481,7 +481,7 @@ def test_mount_unmounted_404() raises:
 
 
 def test_mw_stats_aggregation_numerics() raises:
-    """avg/min/max of the middleware aggregation, numerically pinned.
+    """The avg/min/max triple of the middleware aggregation, numerically pinned.
 
     ``_compute_mw_stats`` was only ever checked for *count* — the three
     numbers it exists to produce (avg/min/max) were never read.  The min

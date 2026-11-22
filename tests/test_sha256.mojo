@@ -67,7 +67,7 @@ def case_padding_boundaries_match_hashlib() raises:
         lengths.append(n)
     for n in lengths:
         var text = String()
-        for j in range(n):
+        for _ in range(n):
             text += "a"
         var expected = _hashlib_hex(text)
         var got = sha256_hex(_bytes_of(text))

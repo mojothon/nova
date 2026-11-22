@@ -462,31 +462,31 @@ def test_per_user_signals_independently() raises:
         var r = text("x")
         r.headers.set("Cache-Control", directives[i])
         assert_true(
-            _response_is_per_user(r^),
+            _response_is_per_user(r),
             "this directive must block caching on its own: " + directives[i],
         )
 
     # 2. A session cookie alone.
     var c = text("x")
     c.headers.set("Set-Cookie", "sid=abc")
-    assert_true(_response_is_per_user(c^), "a Set-Cookie alone must block")
+    assert_true(_response_is_per_user(c), "a Set-Cookie alone must block")
 
     # 3. Vary: * alone — the response depends on something the key lacks.
     var v = text("x")
     v.headers.set("Vary", "*")
-    assert_true(_response_is_per_user(v^), "Vary: * alone must block")
+    assert_true(_response_is_per_user(v), "Vary: * alone must block")
 
     # 4. Negatives — these must be cacheable, or the cache never hits.
     var plain = text("x")
     plain.headers.set("Cache-Control", "public, max-age=60")
     assert_false(
-        _response_is_per_user(plain^),
+        _response_is_per_user(plain),
         "a public directive must stay cacheable",
     )
     var varied = text("x")
     varied.headers.set("Vary", "Accept-Encoding")
     assert_false(
-        _response_is_per_user(varied^),
+        _response_is_per_user(varied),
         "a Vary without * must stay cacheable",
     )
 

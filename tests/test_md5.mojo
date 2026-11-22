@@ -54,7 +54,7 @@ def case_padding_boundaries_match_hashlib() raises:
     """Lengths 0..130 against hashlib (55/56/57 and 63/64/65)."""
     for n in range(0, 131):
         var text = String()
-        for j in range(n):
+        for _ in range(n):
             text += "a"
         var expected = _hashlib_hex(text)
         var got = md5_hex(_bytes_of(text))

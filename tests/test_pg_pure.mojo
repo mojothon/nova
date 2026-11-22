@@ -857,7 +857,7 @@ def case_row_typed_accessors_by_index_and_null_guards() raises:
     values.append("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
     values.append('{"a":1}')
     var nulls = List[Bool]()
-    for i in range(8):
+    for _ in range(8):
         nulls.append(False)
     var cols = ArcPointer(_Columns(names^, oids^))
     var row = Row(values^, nulls^, cols)

@@ -764,7 +764,7 @@ def case_truncate_cuts_exact_and_marks() raises:
 
 
 def case_instance_stripped_from_foreign_problem_documents() raises:
-    """include_instance=False also reaches into documents the app
+    """The include_instance=False branch also reaches into documents the app
     already produced as problems — the member comes back out."""
     var app = _app_with_problems(False)
     var client = TestClient.from_app(app)

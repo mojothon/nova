@@ -368,7 +368,7 @@ def test_upsert_512_boundary() raises:
     """
     trace_reset()
     _ = trace_state_upsert("abc", _py_str("'v' * 253"))
-    var ser = 257
+    _ = 257
     var k = _py_str("'w' * 252")
     assert_true(trace_state_upsert(k, "x"),
         "257 + 1 + 252 + 1 + 1 == 512 exactly: accepted")

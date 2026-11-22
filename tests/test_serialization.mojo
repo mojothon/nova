@@ -204,11 +204,11 @@ def _body_req(text: String) raises -> NovaRequest:
     var raw = Request(
         method=String("POST"),
         url="/x",
-        body=b^,
+        body=b,
         version=String("HTTP/1.1"),
         peer=SocketAddr(IpAddr("127.0.0.1", False), UInt16(0)),
     )
-    return NovaRequest(raw^, Dict[String, String]())
+    return NovaRequest(raw, Dict[String, String]())
 
 
 def _resp_str(resp: Response) raises -> String:

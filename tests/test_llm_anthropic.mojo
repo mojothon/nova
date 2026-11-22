@@ -241,7 +241,7 @@ def test_from_anthropic_empty_content() raises:
 
 
 def test_from_anthropic_tool_use_and_string_content() raises:
-    """tool_use normalization, string content, partial-parse keep.
+    """The tool_use normalization, string content, and partial-parse keep paths.
 
     ``from_anthropic`` was pinned for text joins and stop mapping —
     but the ``tool_use`` -> neutral-JSON normalization, the plain-

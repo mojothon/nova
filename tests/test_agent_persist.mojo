@@ -422,7 +422,7 @@ def test_pipeline_persist_roundtrip() raises:
     except:
         pass
 def test_persist_list_order_and_limit() raises:
-    """persist_list_tasks / persist_list_sessions: newest first, limit held.
+    """The persist_list_tasks / persist_list_sessions pair: newest first, limit held.
 
     Both list functions promise ``ORDER BY ... DESC LIMIT``, and neither
     was ever tested directly: tasks went through the HTTP handler (one

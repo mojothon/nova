@@ -22,7 +22,7 @@ from nova.testing.check import check
 def _config() -> CorsConfig:
     # CorsConfig() ships with methods GET/HEAD/POST and headers
     # Content-Type/Authorization — the tests pin nothing extra.
-    return CorsConfig()^
+    return CorsConfig()
 
 
 def case_origin_matching_contract() raises:

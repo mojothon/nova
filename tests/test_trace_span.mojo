@@ -440,7 +440,7 @@ def case_store_bare_id_marker() raises:
 
 
 def case_random_hex_format_pool_and_drain_trap() raises:
-    """native_random_hex: format, freshness, and the drain/refill trap.
+    """The native_random_hex contract: format, freshness, and the drain/refill trap.
 
     The id generator had no direct test at all — ids only showed up in
     shape assertions where any string would pass.  Three contracts:
@@ -570,7 +570,7 @@ def case_tracestate_pairs_upsert_index_remove() raises:
     tricky.append("unit_ts_m")
     tricky.append("unit_ts_m")
     tricky.append("w")
-    native_ts_set(tricky^)
+    native_ts_set(tricky)
     check(
         native_ts_index_of("unit_ts_m") == 2,
         "a value equal to a key is not a key",
@@ -591,7 +591,7 @@ def case_tracestate_pairs_upsert_index_remove() raises:
 
 
 def case_native_close_stamps_index_zero() raises:
-    """native_close must stamp index 0 like any other index.
+    """The native_close stamp must cover index 0 like any other index.
 
     The bounds guard is ``i < 0 or i >= len``; a ``<= 0`` flip
     treats the FIRST record as out of range and silently drops

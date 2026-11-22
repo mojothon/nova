@@ -102,12 +102,12 @@ def test_client_command_edges(host: String, port: Int) raises:
     var keys = List[String]()
     var args = List[String]()
     _assert(
-        client.eval_int("return 42", keys^, args^) == 42,
+        client.eval_int("return 42", keys, args) == 42,
         "eval_int returns the script's integer",
     )
     var refused = ""
     try:
-        _ = client.eval_int('return "x"', keys^, args^)
+        _ = client.eval_int('return "x"', keys, args)
     except e:
         refused = String(e)
     _assert(
@@ -116,9 +116,9 @@ def test_client_command_edges(host: String, port: Int) raises:
     )
 
     # 4. eval_optional_text: nil scripts give None, not "".
-    var none_result = client.eval_optional_text("return false", keys^, args^)
+    var none_result = client.eval_optional_text("return false", keys, args)
     _assert(none_result is None, "a nil script reply is None")
-    var text_result = client.eval_optional_text("return 'hi'", keys^, args^)
+    var text_result = client.eval_optional_text("return 'hi'", keys, args)
     _assert(
         text_result is not None and text_result.value() == "hi",
         "a text script reply comes back verbatim",

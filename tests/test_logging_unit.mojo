@@ -190,11 +190,19 @@ def main() raises:
 
         # The ordering of the level constants is the contract the gates
         # rely on: NONE < ERROR < WARN < INFO < DEBUG.
+        # The constants are comptime: feed the chain through runtime
+        # locals or the compiler folds it to True and warns about
+        # dead code.
+        var none_l = LOG_LEVEL_NONE
+        var error_l = LOG_LEVEL_ERROR
+        var warn_l = LOG_LEVEL_WARN
+        var info_l = LOG_LEVEL_INFO
+        var debug_l = LOG_LEVEL_DEBUG
         check(
-            LOG_LEVEL_NONE < LOG_LEVEL_ERROR
-            and LOG_LEVEL_ERROR < LOG_LEVEL_WARN
-            and LOG_LEVEL_WARN < LOG_LEVEL_INFO
-            and LOG_LEVEL_INFO < LOG_LEVEL_DEBUG,
+            none_l < error_l
+            and error_l < warn_l
+            and warn_l < info_l
+            and info_l < debug_l,
             "level constants are strictly ordered",
         )
 

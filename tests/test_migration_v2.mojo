@@ -503,9 +503,8 @@ def test_migration_sql_helpers() raises:
 
 
 def test_rollback_dir_target_is_first() raises:
-    """rollback_dir with the FIRST version as target: exactly the
-
-    versions applied after it revert. The target-index guard is
+    """The rollback_dir twin with the FIRST version as target reverts
+    exactly the versions applied after it. The target-index guard is
     ``< 0`` — at index 0 it must NOT read 'never applied', and the
     scan must pick up versions strictly after the target, not
     before it. The v2 suite only ever exercised rollback_to; the

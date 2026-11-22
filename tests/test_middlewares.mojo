@@ -881,7 +881,7 @@ def _plain_404(req: NovaRequest) raises -> Response:
 
 
 def test_recovery_detail_gate_is_exact() raises:
-    """include_detail is a gate on the message itself: off means the
+    """The include_detail flag is a gate on the message itself: off means the
     exception text never leaves the process, on means it really lands
     in the document — and the body is problem+json like every other
     default error."""

@@ -48,7 +48,7 @@ def case_client_hash_is_fnv_and_never_zero() raises:
 
 
 def case_take_token_burst_refill_and_clamp() raises:
-    """burst=2, rate=1 (one token per second): two spends drain the
+    """The cell is born burst=2, rate=1 (one token per second): two spends drain the
     bucket, a third is refused, two seconds buy exactly two more."""
     var cell = _alloc_cell(STRIPES * CELL_STRIDE)
     var t0 = Int64(1_000_000_000)

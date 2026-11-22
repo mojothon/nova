@@ -188,7 +188,7 @@ def test_query_builder_sql_text() raises:
 
 
 def test_bare_query_operates_on_whole_table() raises:
-    """count/exists/update/delete with NO filters hit the bare-SQL arm.
+    """The count/exists/update/delete quartet with NO filters hits the bare-SQL arm.
 
     Every existing call site carries a ``filter_eq``, so the four
     ``if len(...) > 0:`` guards that choose between ``... WHERE {}``

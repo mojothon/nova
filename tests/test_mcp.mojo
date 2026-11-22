@@ -687,7 +687,7 @@ def test_build_tool_result() raises:
 
 
 def test_try_get_helpers_and_iserror_gate() raises:
-    """try_get_* type gates, plus the isError omission on success.
+    """The try_get_* type gates, plus the isError omission on success.
 
     The suite imported ``try_get_string`` / ``try_get_int`` /
     ``try_get_value`` but never CALLED them: neither the type gate

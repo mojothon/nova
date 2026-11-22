@@ -302,7 +302,7 @@ def test_index_matches_scan_through_lifecycle() raises:
 
 
 def test_entry_field_compat_and_gate_edges() raises:
-    """field/set_field dict-compat + the gate's authorization edges.
+    """Field/set_field dict-compat + the gate's authorization edges.
 
     ``field``/``set_field`` promise dict semantics: unknown keys read as
     ``''`` and are ignored on write — the handlers were written against
@@ -419,7 +419,7 @@ def test_global_cell_is_a_true_singleton() raises:
 
 
 def test_cfg_int_parse_boundaries() raises:
-    """cfg_int parses sign, empty and bare-sign values, and the
+    """The cfg_int parser accepts sign, empty and bare-sign values, and the
     48/57 digit rungs. The empty value is the position-0 boundary:
     a flipped ``len(b) > 0`` guard reads b[0] of an empty string.
     """
@@ -439,7 +439,7 @@ def test_cfg_int_parse_boundaries() raises:
 
 
 def test_cap_one_is_a_real_cap() raises:
-    """cap == 1 still trims: the disable guard is ``cap < 1``.
+    """A cap of 1 still trims: the disable guard is ``cap < 1``.
 
     A ``<= 1`` flip turns the smallest legal cap into "disabled"
     and the table grows past it.

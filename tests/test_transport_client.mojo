@@ -427,7 +427,7 @@ def _now_ms() -> Int:
 
 
 def case_parse_response_framing_head_and_errors() raises:
-    """parse_response: framing, HEAD semantics, and the error paths.
+    """The parse_response contract: framing, HEAD semantics, and the error paths.
 
     The wire-level cases always drove ``parse_response`` through a live
     Nova server, so every reply it ever saw was one the server framed
