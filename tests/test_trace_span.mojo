@@ -204,6 +204,12 @@ def case_the_index_never_reaches_the_export() raises:
     )
     check(out.find("endNs") < 0, "and neither is the raw end timestamp")
     check(out.find("durationMs") >= 0, "duration is still exported")
+    # Both spans above are closed, so every durationMs must be a
+    # number - a ``end_ns != 0`` guard flip leaves null behind.
+    check(
+        out.find('"durationMs":null') < 0,
+        "finished spans carry numeric durations, not null",
+    )
     check(out.find("parentSpanId") >= 0, "and so is the parent span id")
 
 

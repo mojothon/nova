@@ -516,7 +516,18 @@ rc>2 引用计数门判良性:rc==2 窗口要求订阅 dict 除源自身外无�
 ②流式响应的见证要排水 body_stream 且必须有界(队列空时源源发
 keep-alive);③内存契约类变异(缓存淘汰/池上限)加内省访问器
 是合法出路,不必硬等行为发散。
-## 基线(188 键 1041 发 = 814 杀灭 + 79 良性存活 + 15 崩溃类)
+## app 入册 + trace/export curated(225 轮)
+app.mojo 六变异点分类:597(max_body_size 0 契约)由既有
+test_limit_zero_blocks_all 即杀;787 的空 tag 被 _emit_tags 下游
+再滤、869/1046 是空洞长度守卫、998/1017 只在真实 serve 路径
+可达 —— 五点 runner 直接判良性。trace/export 两 curated 即杀:
+parentIdx 改名由既有 parentIdx 不可见见证杀;duration 守卫
+翻转需加严既有断言(finished span 的 durationMs 必须为数字,
+只查键存在杀不掉 —— null 值也算键出现)。orm/driver 判非可变
+异(纯 trait);ws/app 需活 WS 服务器暂缓;span.mojo 无条件面。
+教训:断言键存在 ≠ 断言值正确,守卫翻转常把值变 null,断言要
+钉到值形态(数字 vs null)。
+## 基线(190 键 1049 发 = 817 杀灭 + 84 良性存活 + 15 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -710,6 +721,8 @@ keep-alive);③内存契约类变异(缓存淘汰/池上限)加内省访问器
 | `agent/http_events` | 1 | 1 | auto 1/2 + 1 良性(rc==2 精确窗口不可达) | test_agent_hitl |
 | `agent/http_pipeline` | 1 | 1 | auto 1/1 即杀 | test_agent_pipeline |
 | `orm/sqlite_ffi` | 1 | 1 | auto 1/1(cache_len 内省 + cap 见证) | test_sqlite_ffi |
+| `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
+| `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
