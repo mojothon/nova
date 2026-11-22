@@ -90,6 +90,20 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # core/json_escape#scan auto flips (217 轮定性): 59/87 flip the
+    # SIMD wide-step bound (<= to <) — the stepped bytes then fall
+    # through to the per-byte tail loop, which yields the identical
+    # result (path-equivalence: the tail exists precisely for this).
+    # 66/94 flip the tail bound: at i == n ANY returned value is n,
+    # and n means CLEAN by the caller contract (first == n -> fast
+    # path) — equivalent regardless of what p[n] holds. 140/162
+    # flush an EMPTY plain run — appending s[i:i] is a no-op.
+    "auto: line 59 flip 'while i + _SCAN_WIDTH <= n:'",
+    "auto: line 66 flip 'while i < n:'",
+    "auto: line 87 flip 'while i + _SCAN_WIDTH <= n:'",
+    "auto: line 94 flip 'while i < n:'",
+    "auto: line 140 flip 'if run_start < i:'",
+    "auto: line 162 flip 'if run_start < n:'",
     # trace/native#tracestate auto flips (216 轮定性): 626 flips
     # avail < n to <= — an exact-capacity request triggers a refill
     # that serves fresh bytes, so the observable result is the same

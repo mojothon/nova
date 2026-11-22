@@ -387,6 +387,70 @@ def case_scan_plain_bytes_offsets() raises:
     print("[OK] case_scan_plain_bytes_offsets")
 
 
+def _u(cp: Int) -> String:
+    """The UTF-8 text of one codepoint."""
+    return String(chr(cp))
+
+
+def case_utf8_dispatch_and_validation_edges() raises:
+    """Every width-dispatch and sequence-validation boundary.
+
+    The lead-byte dispatch (C2..DF / E0..EF / F0..F4) and the
+    continuation/overlong/range checks each have an exact edge;
+    a flipped bound must move a REAL byte across it. The killers:
+    the highest valid lead of each width, the first legal value of
+    each overlong-checked band, the first out-of-range sequence,
+    the lone continuation byte, and the lone 0x80 lead (which
+    distinguishes the ASCII-limit flip from the UTF-8 path).
+    """
+    check(json_escape_bytes(_b([0xDF, 0xBF])) == _u(0x7FF), "U+07FF (DF BF) passes")
+    check(json_escape_bytes(_b([0xEF, 0xBF, 0xBF])) == _u(0xFFFF), "U+FFFF passes")
+    check(
+        json_escape_bytes(_b([0xF4, 0x8F, 0xBF, 0xBF])) == _u(0x10FFFF),
+        "U+10FFFF passes",
+    )
+    check(json_escape_bytes(_b([0xC2, 0x80])) == _u(0x80), "U+0080 (C2 80) passes")
+    check(
+        json_escape_bytes(_b([0xE0, 0xA0, 0x80])) == _u(0x800),
+        "U+0800 (E0 A0 80) passes — the first non-overlong 3-byte",
+    )
+    check(
+        json_escape_bytes(_b([0xF0, 0x90, 0x80, 0x80])) == _u(0x10000),
+        "U+10000 (F0 90 80 80) passes — the first non-overlong 4-byte",
+    )
+    check(
+        json_escape_bytes(_b([0xF4, 0x90, 0x80, 0x80])) == _u(0xFFFD) * 4,
+        "the first sequence above U+10FFFF is replaced",
+    )
+    check(
+        json_escape_bytes(_b([0xE0, 0x9F, 0xBF])) == _u(0xFFFD) * 3,
+        "an overlong 3-byte encoding is replaced",
+    )
+    check(
+        json_escape_bytes(_b([0xF0, 0x8F, 0xBF, 0xBF])) == _u(0xFFFD) * 4,
+        "an overlong 4-byte encoding is replaced",
+    )
+    # NOTE: an invalid sequence degrades PER BYTE (documented:
+    # "one U+FFFD, then resume at the next byte"), so a rejected
+    # N-byte sequence renders as N replacement characters — not one.
+    check(json_escape_bytes(_b([0x80])) == _u(0xFFFD), "a lone 0x80 is replaced")
+    # A lone space/DEL string is ALL-plain: scan_plain_bytes sees no
+    # special byte and routes to the String fast path, never reaching
+    # the byte loop / _escape_ascii. A quote forces the byte loop.
+    check(
+        json_escape_bytes(_b([0x22, 0x20])) == "\\\" ", "a space stays verbatim",
+    )
+    check(
+        json_escape_bytes(_b([0x22, 0x7F])) == "\\\"" + String(chr(127)), "DEL stays literal",
+    )
+
+def _b(xs: List[Int]) -> List[UInt8]:
+    """Int literals to a byte list."""
+    var out = List[UInt8]()
+    for x in xs:
+        out.append(UInt8(x))
+    return out^
+
 def main() raises:
     """Run every escaping case."""
     print("[nova.core] json escape")
@@ -400,6 +464,7 @@ def main() raises:
     case_scan_finds_the_first_special()
     case_scan_plain_bytes_offsets()
     case_scan_crosses_the_vector_boundary()
+    case_utf8_dispatch_and_validation_edges()
     case_valid_utf8_bytes_pass_through()
     case_invalid_utf8_becomes_replacement()
     case_rejected_forms_stay_out_of_the_document()

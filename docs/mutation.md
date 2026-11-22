@@ -22,6 +22,20 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 旧债最大键 json_escape#scan 清偿(217 轮)
+16/23 杀 + 6 等价 + 1 崩溃 —— UTF-8 校验面全钉:宽度派发三引
+导档上缘(DF/EF/F4 最高合法)、overlong 拒收侧恰界(E0 9F/F0 8F
+拒、E0 A0/F0 90 收)、越界首列(F4 90 拒)、孤续字节 0x80、孤
+0x80 引导、ASCII 边(空格逐字/DEL 直通)。**见证教训两条**:①
+非法序列按**逐字节退化**(每字节各变一个 U+FFFD,文档明言
+"resume at the next byte")—— 期望值写成单 FFFD 首跑就红;②
+**全净输入走 String 快路径不进字节循环** —— 孤空格测不到 _
+escape_ascii,须加特殊字节触发(byte 循环才被激活)。等价 6:
+SIMD 宽步 <= 翻 < 后字节落入尾循环同结果(**路径等价 —— 尾循
+环的存在意义**)、尾循环翻 <= 在 i == n 处**任意返回值都是 n 即
+干净**(调用方契约 first == n → 快路径,与读到的垃圾无关 —— 返
+回值构造等价)、140/162 空 run 追加 s[i:i] 幂等。
+
 ## 旧债三小面清偿(216 轮)
 tracestate/localnow/registry#global 三债键定性完毕:**17 杀 + 11
 等价 + 6 崩溃类**。杀灭主力:datetime _pad2 恰界(10 是首个不补
@@ -413,7 +427,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(173 键 868 发 = 751 杀灭 + 44 良性存活 + 13 崩溃类)
+## 基线(173 键 891 发 = 767 杀灭 + 50 良性存活 + 14 崩溃类)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
@@ -587,6 +601,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `trace/native (tracestate auto)` | 2 | 2 | auto 2/6 + 2 良性 + 2 崩溃(恰 len OOB 写) | test_trace_span |
 | `core/datetime (localnow auto)` | 12 | 12 | auto 12/14 + 3 良性 + 2 崩溃 | test_core_datetime |
 | `observability/registry (global auto)` | 3 | 3 | auto 3/11 + 6 良性(自补偿/鸽笼) + 2 崩溃 | test_metrics_registry |
+| `core/json_escape (scan auto)` | 16 | 16 | auto 16/23 + 6 良性(路径等价/NUL/空 run) + 1 崩溃 | test_json_escape |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
