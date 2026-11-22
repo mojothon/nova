@@ -22,6 +22,19 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 定性第三轮(189 轮:validation/auth)
+auth.mojo 为 flare.http.auth 转发,field.mojo 无条件行 —— 均
+N/A。schema.mojo 6 条翻转 4 杀灭:line 218(quote-strip 的
+>= 2 翻 > 2)定性**等价入白名单** —— 分支守卫非字符串 raw_
+json,外部 json.value 库对 number/bool/array 的 raw_json 永无
+环绕引号,2 字节带引号 raw("")因 is_string() 先行不可达 ——
+防御分支的等价翻转;**外部库行为是等价定性的一手依据**。
+line 340(_join_enum i>0 → >=0 前导逗号)为真缺口 —— 既有见
+证只查子串 "must be one of",强化为精确拼接断言后入册,
+schema 全键 9/9 杀灭。auto 通道三轮定性累计:白名单 11 条
+(fsio 3 + context 3 + orm.query 3 + schema 1 + 1 良性存活),
+真缺口 3 处全钉死。
+
 ## 见证-变异对称面扫描(188 轮)
 机制化找"已钉变异 A 的对称面 B 有 witness 无注册"模式 ——
 首轮落 trace/context 两族:①tracestate 字符类检查 5 个(z/9
@@ -65,7 +78,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(146 键 617 发 = 616 杀灭 + 1 良性存活)
+## 基线(146 键 618 发 = 617 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -142,7 +155,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `routing/router` | 4 | 4 | — | test_router |
 | `routing/versioning` | 4 | 4 | — | test_api_versioning |
 | `security/jwt` | 4 | 4 | — | test_jwt |
-| `validation/schema` | 8 | 8 | — | test_validation |
+| `validation/schema` | 9 | 9 | — | test_validation |
 | `security/csrf` | 4 | 4 | — | test_csrf |
 | `middlewares/cors` | 4 | 4 | — | test_cors |
 | `routing/url_for` | 4 | 4 | — | test_url_for |

@@ -50,6 +50,11 @@ BENIGN_SURVIVORS = {
     "auto: line 207 flip 'if len(self._filter_joins) > 0:'",
     "auto: line 322 flip 'if len(group_sql) > 0:'",
     "auto: line 595 flip 'if join_idx < n_joins:'",
+    # validation/schema auto flip (189 轮定性): the quote-strip guards
+    # non-string raw_json, which never wraps in surrounding quotes —
+    # a 2-byte quoted raw ("") is unreachable because is_string()
+    # catches strings first. Defensive branch, equivalent flip.
+    'auto: line 218 flip \'if fc.type_name == "string" and raw.byte_length() >= 2:\'',
 }
 
 
@@ -639,6 +644,9 @@ MUTANTS = {
         ('p.add_extra("errors", json_dumps(detail))',
          'p.add_extra("validation", json_dumps(detail))',
          "the errors member is renamed"),
+        ('def _join_enum(values: List[String]) -> String:\n    """Join enum values into a comma‑separated string for error messages."""\n    var result = ""\n    for i in range(len(values)):\n        if i > 0:',
+         'def _join_enum(values: List[String]) -> String:\n    """Join enum values into a comma‑separated string for error messages."""\n    var result = ""\n    for i in range(len(values)):\n        if i >= 0:',
+         'the enum error message leaks a leading comma'),
     ]),
     "src/nova/security/jwt.mojo": ("tests/test_jwt.mojo", [
         ('if diff != UInt8(0):',

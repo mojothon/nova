@@ -176,6 +176,12 @@ def test_enum_invalid_message() raises:
     var resp = result.error_response()
     var body = body_text(resp)
     assert_true(_contains(body, "must be one of"), "enum msg prefix")
+    # exact join contract: no leading separator between the prefix and
+    # the first member — a flipped i > 0 renders "one of: , a, b"
+    assert_true(
+        _contains(body, "must be one of: admin, user, viewer"),
+        "the member list joins with commas BETWEEN members only",
+    )
     assert_true(_contains(body, "admin, user, viewer"), "enum lists members")
     assert_true(_contains(body, "enum"), "enum type tag")
 
