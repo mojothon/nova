@@ -168,7 +168,49 @@ def test_query_builder_sql_text() raises:
     )
 
 
+def test_bare_query_operates_on_whole_table() raises:
+    """count/exists/update/delete with NO filters hit the bare-SQL arm.
+
+    Every existing call site carries a ``filter_eq``, so the four
+    ``if len(...) > 0:`` guards that choose between ``... WHERE {}``
+    and the bare form never took the bare arm — a flipped guard
+    renders a trailing ``WHERE`` and the driver raises, or the
+    bulk update/delete silently touches nothing.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    # bare count: no WHERE clause at all
+    var q = Query[User]()
+    check(q.count_with(engine) == 5,
+          "a bare count sees every row")
+
+    # bare exists: rows exist, no filter needed
+    q = Query[User]()
+    check(q.exists_with(engine),
+          "a bare exists sees any row")
+
+    # bare update: touches every row
+    q = Query[User]()
+    var data = Python.evaluate("lambda: {'role': 'bulk'}")()
+    var affected = q.update_with(engine, data)
+    check(affected == 5,
+          "a bare bulk update affects every row, got " + String(affected))
+
+    # bare delete: removes every row
+    q = Query[User]()
+    var removed = q.delete_with(engine)
+    check(removed == 5,
+          "a bare bulk delete removes every row, got " + String(removed))
+    q = Query[User]()
+    check(q.count_with(engine) == 0,
+          "the table is empty afterwards")
+    engine.close()
+
 def main() raises:
+    test_bare_query_operates_on_whole_table()
+
     # ── 1. Setup ──────────────────────────────────────────────────
     var engine = Engine.connect("sqlite:///:memory:")
     engine.create_table[User]()

@@ -43,6 +43,13 @@ BENIGN_SURVIVORS = {
     # _js's tail append at run_start == n appends an empty byte slice —
     # no observable difference to skipping the append entirely.
     "tail append boundary degenerates",
+    # orm/query auto flips (185-186 轮定性): the trailing join slot is
+    # never indexed (output depends on joins[0..n-2] only), a bare
+    # count appends an unobservable trailing space, and join_idx ==
+    # n_joins is unreachable within range(n_filters).
+    "auto: line 207 flip 'if len(self._filter_joins) > 0:'",
+    "auto: line 322 flip 'if len(group_sql) > 0:'",
+    "auto: line 595 flip 'if join_idx < n_joins:'",
 }
 
 
@@ -82,6 +89,20 @@ MUTANTS = {
         ('out.append(step.__getitem__(PythonObject("name")))',
          'out.append(step.__getitem__(PythonObject("mode")))',
          'names lists the mode instead of the name'),
+    ]),
+    "src/nova/orm/query.mojo#bare": ("tests/test_orm.mojo", [
+        ('            sql_py = PythonObject(\n                "SELECT COUNT(*) FROM {} WHERE {}"\n            ).format(table, where_py)',
+         '            sql_py = PythonObject(\n                "SELECT COUNT(*) FROM {} WHERE "\n            ).format(table)',
+         'a bare count still renders a WHERE clause'),
+        ('            sql_py = PythonObject(\n                "SELECT EXISTS(SELECT 1 FROM {} WHERE {})"\n            ).format(table, where_py)',
+         '            sql_py = PythonObject(\n                "SELECT EXISTS(SELECT 1 FROM {} WHERE )"\n            ).format(table)',
+         'a bare exists still renders a WHERE clause'),
+        ('        if len(where_py) > 0:\n            _ = parts.append("WHERE")\n            _ = parts.append(where_py)\n            # Append WHERE params after SET params',
+         '        if True:\n            _ = parts.append("WHERE")\n            _ = parts.append(where_py)\n            # Append WHERE params after SET params',
+         'a bare bulk update renders a WHERE arm'),
+        ('        if len(where_py) > 0:\n            _ = parts.append("WHERE")\n            _ = parts.append(where_py)\n\n        if self._limit_value > 0:',
+         '        if True:\n            _ = parts.append("WHERE")\n            _ = parts.append(where_py)\n\n        if self._limit_value > 0:',
+         'a bare bulk delete renders a WHERE arm'),
     ]),
     "src/nova/orm/query.mojo": ("tests/test_orm.mojo", [
         ('_ = clause_parts.append(" " + String(self._filter_joins[join_idx]) + " ")',

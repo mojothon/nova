@@ -22,6 +22,20 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 扩样收尾(186 轮:orm/query / agent/pipeline)
+orm/query 23 条边界翻转,16 杀灭,7 存活 —— 其中 4 个是空过滤
+路径的恒真守卫(len > 0 翻成 >= 0):既有调用全带 filter_eq,
+bare-SQL 臂从未执行,翻转渲染出尾部 WHERE 由 driver 报错。补
+空过滤用例(count/exists/update/delete 全走裸 SQL 臂)后复跑
+20/23。余 3 存活定性等价并入 BENIGN_SURVIVORS 白名单(尾部
+join 槽永不索引 / 尾空格不可观测 / join_idx==n_joins 在
+range(n_filters) 内不可达)。agent/pipeline 无条件行 —— auto
+通道不适用于纯 Python-glue 模块(与 datetime 结论同向:算法核
+与 glue 都该走 curated 通道,auto 只吃守卫丰富的业务模块)。
+4 个空过滤守卫收编 #bare 键(4/4 杀灭)。--auto 扩样至此收档:
+五键轮扫(fsio/responses/trace.context/orm.query/agent.
+pipeline),定性存活 7 个等价入白名单,补断言缺口 3 处。
+
 ## --auto 抽查扩样(185 轮:trace/context)
 trace/context 20 条边界翻转,三测试文件轮跑:test_trace_span 0/20、
 test_sampler 0/20、test_tracestate 3/20 —— 同一模块绑定不同测试
@@ -40,7 +54,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(143 键 605 发 = 604 杀灭 + 1 良性存活)
+## 基线(144 键 609 发 = 608 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -180,6 +194,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `a2a/types` | 4 | 4 | — | test_a2a |
 | `http/responses#array` | 1 | 1 | — | test_json_response |
 | `observability/trace/context#bounds` | 4 | 4 | — | test_tracestate |
+| `orm/query#bare` | 4 | 4 | — | test_orm |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |
