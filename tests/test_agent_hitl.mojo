@@ -533,6 +533,48 @@ def test_slow_subscriber_is_kicked() raises:
     )
 
 
+
+
+def test_stream_pause_frame() raises:
+    """``/agent/stream`` pause surfaces as ``event: approval.paused``.
+
+    The stream handler's pause branch must append the paused frame
+    to the subscriber queue — NOT the generic ``event: error`` frame.
+    A ``>= 0``→``> 0`` flip on the approval-prefix probe (find == 0:
+    the engine raises ``NOVA_APPROVAL_REQUIRED:`` at position 0)
+    falls through to the error frame and the client would see a
+    failure instead of a HITL pause.
+    """
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    _configure(llm_tool)
+    agent_cell()[].sse_clear()
+
+    var rs = client.post("/agent/stream", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(rs.status == 200, "stream run → 200, got " + String(rs.status))
+    # The stream source is the Response's body_stream: drain it bounded
+    # (the queue emits keep-alives once empty, so a plain drain never
+    # terminates) and look for the paused frame.
+    var src = rs.body_stream.take()
+    var cancel = Cancel.never()
+    var frames_text = String()
+    for _ in range(200):
+        var maybe = src.next(cancel)
+        if not maybe:
+            break
+        var chunk = maybe.value().copy()
+        for i in range(len(chunk)):
+            frames_text += chr(Int(chunk[i]))
+        if frames_text.find("event: approval.paused") >= 0:
+            break
+    assert_true(
+        frames_text.find("event: approval.paused") >= 0,
+        "stream pause frame, got: " + frames_text,
+    )
+
 def main() raises:
     try:
         test_agent_hitl()
@@ -540,6 +582,7 @@ def main() raises:
         test_agent_hitl_on_pause()
         print("test_agent_hitl: PASS (on_pause callback)")
         test_agent_hitl_sse_events()
+        test_stream_pause_frame()
         print("test_agent_hitl: PASS (SSE approval event bus)")
         test_agent_event_source()
         print("test_agent_hitl: PASS (AgentEventSource)")

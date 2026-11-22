@@ -501,7 +501,22 @@ mcp/resources(6 curated,全杀 —— 逻辑全是内嵌 Python 字符串,
 分发 if 链(tests.append 只入名单不加分支 = unknown test);②
 pattern 要按源码真实文本写(拼接表达式不匹配);③混合形态的转换
 函数,断言要算全链路(剥前缀 + 相对归一化叠加)。
-## 基线(184 键 1035 发 = 809 杀灭 + 78 良性存活 + 15 崩溃类)
+## agent/http 重新绑定 + sqlite_ffi 内省(224 轮)
+agent/\* 六文件评估:auto 面 5 个,绑定测试三缺二 —— http 与
+http_events 改绑 test_agent_hitl(审批/HITL/泄漏清理全覆盖)后,
+同步 202 与空队列排水两个见证现成即杀。新见证:流暂停帧
+(/agent/stream 的 pause 分支必须向订阅队列写 event:
+approval.paused 而非 event:error —— 用 body_stream 有界排水
+断言,keep-alive 永不终止所以不能裸排水)。sqlite_ffi 的缓存
+上限是内存契约非行为契约(淘汰与否行为相同),加 cache_len()
+内省访问器(_db_path_ref 先例)后 cap 见证即杀。__deinit__ 的
+rc>2 引用计数门判良性:rc==2 窗口要求订阅 dict 除源自身外无任
+何持有者,单元测试必有 cell 扇出列表或局部变量的额外引用。
+教训:①绑定文件继续选覆盖最全的 —— hitl 一文件同时覆盖三键;
+②流式响应的见证要排水 body_stream 且必须有界(队列空时源源发
+keep-alive);③内存契约类变异(缓存淘汰/池上限)加内省访问器
+是合法出路,不必硬等行为发散。
+## 基线(188 键 1041 发 = 814 杀灭 + 79 良性存活 + 15 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -691,6 +706,10 @@ pattern 要按源码真实文本写(拼接表达式不匹配);③混合形态的
 | `concurrent` | 2 | 2 | curated 2/2(cancel 令牌忽视/池上限漂零) | test_concurrent |
 | `orm/sqlite` | 3 | 3 | curated 3/3(URL 前缀/相对归一/剥离偏一) | test_async_orm_sqlite |
 | `mcp/resources` | 6 | 6 | curated 6/6(三个 provider 守卫齐杀) | test_mcp |
+| `agent/http` | 2 | 2 | auto 2/2(同步 202/流 approval.paused 双见证) | test_agent_hitl |
+| `agent/http_events` | 1 | 1 | auto 1/2 + 1 良性(rc==2 精确窗口不可达) | test_agent_hitl |
+| `agent/http_pipeline` | 1 | 1 | auto 1/1 即杀 | test_agent_pipeline |
+| `orm/sqlite_ffi` | 1 | 1 | auto 1/1(cache_len 内省 + cap 见证) | test_sqlite_ffi |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

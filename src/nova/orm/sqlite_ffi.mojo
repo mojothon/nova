@@ -394,6 +394,15 @@ struct SQLiteFFIDriver(DatabaseDriver, Copyable, ImplicitlyCopyable, Movable):
             raise Error("sqlite_ffi: connection is closed")
         return db
 
+    def cache_len(self) -> Int:
+        """Number of statements currently held by the cache.
+
+        Introspection for tests: the eviction cap is a memory
+        contract, not a behaviour contract — the only way to observe
+        ``>= STMT_CACHE_CAP`` vs ``> STMT_CACHE_CAP`` is this count.
+        """
+        return len(self._conn[].cache_sql)
+
     def close(mut self):
         """Release the raw ``sqlite3`` handle for every driver copy.
 

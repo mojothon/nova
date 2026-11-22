@@ -403,6 +403,28 @@ def test_statement_cache_reuse() raises:
         db.close()
 
 
+
+
+def test_cache_cap_held() raises:
+    """The statement cache NEVER grows past ``STMT_CACHE_CAP``.
+
+    The eviction guard fires at ``len >= 64``; a ``> 64`` flip lets
+    the cache reach 65 and keeps growing — a memory leak with no
+    behavioural symptom (re-prepare works either way), so the count
+    itself is the contract.  70 distinct statements then cap at 64.
+    """
+    var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
+    try:
+        _ = db.execute("CREATE TABLE c(x INTEGER)", _empty_params())
+        for i in range(70):
+            _ = db.execute("SELECT " + String(i) + " FROM c", _empty_params())
+        _assert_true(
+            db.cache_len() == 64,
+            "cache capped at 64 after 70 distinct, got " + String(db.cache_len()),
+        )
+    finally:
+        db.close()
+
 def main() raises:
     test_basic_crud()
     test_parameter_types()
@@ -412,5 +434,6 @@ def main() raises:
     test_errors()
     test_shared_connection()
     test_statement_cache_reuse()
+    test_cache_cap_held()
     test_perf_probe()
     print("All sqlite_ffi tests done")
