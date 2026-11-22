@@ -90,6 +90,14 @@ MUTANTS = {
          'out.append(step.__getitem__(PythonObject("mode")))',
          'names lists the mode instead of the name'),
     ]),
+    "src/nova/observability/trace/context.mojo#parent": ("tests/test_trace_span.mojo", [
+        ('    if not _is_hex_str(span_id, 16) or _all_zero_hex(span_id):',
+         '    if not _is_hex_str(span_id, 16):',
+         'an all-zero span id parses'),
+        ('    if not _is_hex_str(flags, 2):',
+         '    if False:',
+         'non-hex flags bytes parse'),
+    ]),
     "src/nova/orm/query.mojo#bare": ("tests/test_orm.mojo", [
         ('            sql_py = PythonObject(\n                "SELECT COUNT(*) FROM {} WHERE {}"\n            ).format(table, where_py)',
          '            sql_py = PythonObject(\n                "SELECT COUNT(*) FROM {} WHERE "\n            ).format(table)',

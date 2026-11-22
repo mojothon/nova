@@ -54,7 +54,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(144 键 609 发 = 608 杀灭 + 1 良性存活)
+## 基线(145 键 611 发 = 610 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -195,6 +195,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `http/responses#array` | 1 | 1 | — | test_json_response |
 | `observability/trace/context#bounds` | 4 | 4 | — | test_tracestate |
 | `orm/query#bare` | 4 | 4 | — | test_orm |
+| `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |

@@ -360,6 +360,13 @@ def case_traceparent_w3c_edges() raises:
         "an all-zero span id is invalid",
     )
 
+    check(
+        not trace_parse_traceparent(
+            "00-0123456789abcdef0123456789abcdef-fedcba9876543210-0g"
+        ),
+        "non-hex flags are invalid",
+    )
+
     # the sampled bit is bit 0 — the reserved bits are not garbage
     var reserved = trace_parse_traceparent(
         "00-0123456789abcdef0123456789abcdef-fedcba9876543210-02"
