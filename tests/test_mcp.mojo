@@ -37,7 +37,7 @@ from nova.mcp.types import (
     try_get_string, try_get_int, try_get_value,
     mcp_set_tools, mcp_get_tools_json,
     mcp_set_server_info, mcp_get_server_info,
-    mcp_set_handler, mcp_call_handler,
+    mcp_set_handler, mcp_get_handler, mcp_call_handler,
 )
 
 from nova.mcp.server import (
@@ -236,6 +236,23 @@ def test_server_register_tool() raises:
 
     assert_true(server.capabilities.has_tools, "tools capability should be true")
     assert_true(len(server.tools) == 1, "should have 1 tool")
+
+    # Distinct name vs handler_name: the registry MUST key the
+    # handler by handler_name. A ``!= \"\"``→``== \"\"`` flip in
+    # register_tool stores it under ``name`` instead — dispatch
+    # would then look up the wrong key.
+    var tool2 = McpTool(name="t1", description="d",
+                        input_schema=schema, handler_name="impl_1")
+    var handler2 = Python.evaluate("lambda args: [{'type': 'text', 'text': 'impl'}]")
+    server.register_tool(tool2, handler2)
+    var got = mcp_get_handler("impl_1")
+    var out = Python.evaluate("lambda h: h({})")(got)
+    var text = String(py=out.__getitem__(PythonObject(0)).__getitem__(PythonObject("text")))
+    assert_true(text == "impl", "handler stored under handler_name")
+    assert_true(
+        server.tools[len(server.tools) - 1].name == "t1",
+        "the tool itself keeps its advertised name",
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════

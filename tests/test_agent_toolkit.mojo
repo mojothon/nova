@@ -291,12 +291,75 @@ def test_refusal_bookkeeping_and_dispatch_errors() raises:
     print("[PASS] refusal_bookkeeping_and_dispatch_errors")
 
 
+
+
+def test_grep_cap_and_bash_failure() raises:
+    """The grep 200-result cap and the bash failure shape.
+
+    The cap returns at ``len(out) >= 200``; a ``> 200`` flip emits
+    201 entries. A failing command must come back as
+    ``[exit N]``-prefixed output — a ``!= 0``→``== 0`` flip routes
+    failures through the success arm (\"(empty output)\") and
+    pollutes successes with an ``[exit 0]`` prefix.
+    """
+    var root = _mk_ws()
+    var big = Python.list()
+    for i in range(250):
+        _ = big.append("hit on line")
+    var py_open = Python.import_module("builtins").open
+    var f = py_open(PythonObject(root + "/many.txt"), PythonObject("w"))
+    _ = f.write(Python.evaluate("lambda parts: chr(10).join(parts)")(big))
+    _ = f.close()
+    var gr = invoke_builtin(
+        "grep", '{"pattern":"hit"}', root
+    )
+    var pieces = Python.evaluate("lambda t: t.split('\\n')")(PythonObject(gr))
+    var n = Int(py=Python.int(pieces.__len__()))
+    _assert_true(
+        n == 200,
+        "grep caps at exactly 200 results, got " + String(n),
+    )
+
+    var br = invoke_builtin("bash", '{"command":"exit 3"}', root)
+    # web_fetch SUCCESS path: both guard variants reject every URI
+    # when or->and flips (a URL never starts with both schemes), so
+    # only a real successful fetch kills that mutant. Serve the
+    # workspace itself with a throwaway static file server.
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    _ = args.append(PythonObject("python"))
+    _ = args.append(PythonObject("-m"))
+    _ = args.append(PythonObject("http.server"))
+    _ = args.append(PythonObject("18471"))
+    _ = args.append(PythonObject("--bind"))
+    _ = args.append(PythonObject("127.0.0.1"))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.DEVNULL,
+        stderr=sub.DEVNULL,
+        cwd=PythonObject(root),
+    )
+    _ = Python.evaluate("lambda m: m.sleep(0.5)")(Python.import_module("time"))
+    var fetched = invoke_builtin("web_fetch", '{"url":"http://127.0.0.1:18471/a.txt"}', root)
+    _assert_true(
+        fetched.find("hello from nova") >= 0,
+        "a real http fetch returns the served body: " + fetched,
+    )
+    _ = Python.evaluate("lambda p: p.terminate()")(proc)
+
+
+    _assert_true(
+        br.find("[exit 3]") == 0,
+        "failing command reports [exit 3]: " + br,
+    )
+
 def main() raises:
     test_builtin_specs()
     test_builtin_io()
     test_path_confinement()
     test_glob_confinement()
     test_grep_symlink_confinement()
+    test_grep_cap_and_bash_failure()
     test_agent_policy()
     test_refusal_bookkeeping_and_dispatch_errors()
     print("ALL PASS")

@@ -527,7 +527,25 @@ parentIdx 改名由既有 parentIdx 不可见见证杀;duration 守卫
 异(纯 trait);ws/app 需活 WS 服务器暂缓;span.mojo 无条件面。
 教训:断言键存在 ≠ 断言值正确,守卫翻转常把值变 null,断言要
 钉到值形态(数字 vs null)。
-## 基线(190 键 1049 发 = 817 杀灭 + 84 良性存活 + 15 崩溃类)
+## toolkit + registration curated(226 轮)
+agent/toolkit 七 curated:六杀一编译无效 —— ToolPermission 自定
+义 __eq__ 未派生 __ne__,`p ==`→`p !=` 不编译,此类属编译级无效
+而非行为变异。三新见证:grep 恰 200 条上限(>=→> 发散在
+len==200)、bash 失败 [exit 3] 前缀(flip 把失败走成功臂且污染
+成功输出)、web_fetch 成功路径 —— or→and 后两守卫变体拒绝一切
+URI,拒绝见证无法区分,只能用真 200 响应杀:python -m
+http.server 18471 以 cwd=工作区起静态服务再 fetch a.txt(注意
+mock MCP server 对裸 GET 要 Session-Id 头,web_fetch 不带头,
+不可用)。mcp/registration 五 curated 全杀:五处
+`handler_name if != \"\" else name/uri` 三元键选择,新见证
+用 name=\"t1\" vs handler_name=\"impl_1\" 相异对,
+mcp_get_handler(\"impl_1\") 调用成功才对 —— 既有测试全用
+name==handler_name,键翻转不可观测。
+教训:①相异性是键选择类契约的命门,同名见证测不出键翻转;
+②or→and 守卫翻转会拒绝一切 —— 唯一杀法是补真成功路径见证;
+③自定义 __eq__ 的结构体,p == 翻转常不编译(无 __ne__),属编译
+级无效。
+## 基线(192 键 1061 发 = 828 杀灭 + 84 良性存活 + 15 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -723,6 +741,8 @@ parentIdx 改名由既有 parentIdx 不可见见证杀;duration 守卫
 | `orm/sqlite_ffi` | 1 | 1 | auto 1/1(cache_len 内省 + cap 见证) | test_sqlite_ffi |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
+| `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |
+| `mcp/registration` | 5 | 5 | curated 5/5(handler_name 键契约) | test_mcp |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
