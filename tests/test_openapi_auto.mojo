@@ -7,6 +7,7 @@ Validates:
 """
 
 from std.collections import List
+from std.python import Python
 
 from nova.http import Response, HeaderMap
 
@@ -283,6 +284,107 @@ def _test_full_field_emission() raises:
         "no empty summary",
     )
 
+
+
+def _test_path_tags_and_params() raises:
+    """path_tag title-cases the first segment; params are listed.
+
+    Covers the ``path_tag`` byte scanner (leading slash, segment
+    scan, empty segment, title-case) and the path-parameters and
+    required-array emitters, with JSON-parse and absence checks
+    for the ``>= 0`` flip class.
+    """
+    var router = Router()
+    router.add_route("GET", "/users/{id}/posts", _list_users)
+    router.add_route("GET", "/", _list_users)
+    router.add_route("GET", "/xY", _get_user)
+    router.add_route("GET", "/zoo", _list_users)  # lowercase boundary
+    router.add_route("GET", "/xZ", _get_user)     # uppercase boundary
+    var descs = auto_route_descs(router)
+
+    # tags are title-cased from the first segment
+    var has_users = False
+    var has_xy = False
+    var has_zoo = False
+    var has_xz = False
+    for i in range(len(descs)):
+        if descs[i].tag == "Users":
+            has_users = True
+        if descs[i].tag == "Xy":
+            has_xy = True
+        if descs[i].tag == "Zoo":
+            has_zoo = True
+        if descs[i].tag == "Xz":
+            has_xz = True
+    assert_true(has_users, "tag title-cased from first segment")
+    assert_true(has_xy, "case folding: rest lowercased")
+    assert_true(has_zoo, "lowercase boundary z title-cased")
+    assert_true(has_xz, "uppercase boundary Z lowercased")
+    # the ROOT route derives an empty tag; the emitter must NOT emit
+    # an empty tags array for it (observed on the emitted spec below)
+
+    # path params are listed as required path parameters
+    var json_str = emit_openapi_json(descs, "API", "1.0.0")
+    assert_true(
+        json_str.find('"tags":[""]') < 0,
+        "no empty tag array",
+    )
+    assert_true(
+        json_str.find('"name":"id"') >= 0,
+        "path param listed",
+    )
+    assert_true(
+        json_str.find('"in":"path"') >= 0,
+        "path param in=path",
+    )
+    assert_true(
+        json_str.find('"parameters":[]') < 0,
+        "no empty parameters array",
+    )
+
+    # a body with ONLY optional fields emits no required array, and
+    # the document stays valid JSON (comma joiners)
+    var opt_field = FieldConfig.optional()
+    opt_field.name = "memo"
+    opt_field.type_name = "string"
+    var all_opt = RouteDesc.new("post", "/notes", "Note", "notes")
+    var f2 = List[FieldConfig]()
+    f2.append(opt_field^)
+    all_opt.body_schema(f2^)
+    var routes2 = List[RouteDesc]()
+    routes2.append(all_opt^)
+    var bare = emit_openapi_json(routes2, "Bare", "1.0.0")
+    var py = Python.evaluate(
+        "lambda s: __import__('json').loads(s) is not None",
+    )
+    _ = py(bare)
+    # a body WITH a required field: the comma joiner flip prepends
+    # a comma to the first name — malformed JSON, caught by parse
+    var req_field = FieldConfig.required()
+    req_field.name = "status"
+    req_field.type_name = "string"
+    var opt2 = FieldConfig.optional()
+    opt2.name = "memo"
+    opt2.type_name = "string"
+    var mixed = RouteDesc.new("post", "/tasks", "Create", "tasks")
+    var f1 = List[FieldConfig]()
+    f1.append(req_field^)
+    f1.append(opt2^)
+    mixed.body_schema(f1^)
+    var routes3 = List[RouteDesc]()
+    routes3.append(mixed^)
+    var with_req = emit_openapi_json(routes3, "WithReq", "1.0.0")
+    _ = py(with_req)
+    assert_true(
+        with_req.find('"required":["status"]') >= 0,
+        "required array lists the required field",
+    )
+    assert_true(
+        bare.find('"required":[]') < 0,
+        "no empty required array",
+    )
+
+
 def main() raises:
     print("=== OpenAPI Auto-Derivation Tests ===")
     _test_auto_route_descs()
@@ -290,4 +392,5 @@ def main() raises:
     _test_path_tag()
     _test_emit_json_has_security()
     _test_full_field_emission()
+    _test_path_tags_and_params()
     print("=== All OpenAPI Auto-Derivation Tests PASSED ===")

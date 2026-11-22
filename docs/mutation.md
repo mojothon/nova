@@ -658,7 +658,21 @@ gen.mojo 991 行 95 条件,auto 试点 76 条:37 即杀、38 存活、
 的翻转对非空值与原版同输出,只有空路线才暴露。
 教训:>= 0 翻转对非负长度恒真,只做空值侧才可观测;单见证十
 守卫两方向各一断言,成本极低。
-## 基线(199 键 1134 发 = 893 杀灭 + 91 良性存活 + 16 崩溃类)
+## openapi/gen tag/params 簇(235 轮)
+gen#auto 10 → 20:path_tag 字节扫描器(前导斜杠/段扫描/标题化)
+与 parameters/required 数组发射。四个弯路:
+①path_tag 只在 auto_route_descs 里应用 —— 见证必须走 Router
+派生,RouteDesc.new 的 tag 参数不经过扫描器;
+②auto 生成器翻行内**第一个**匹配算子 —— 829/835 的实际翻转是
+第二个比较的 <=(122/90 边界):见证要用边界字符路径 /zoo →
+"Zoo"、/xZ → "Xz",改 first 比较的手动调试误杀方向;
+③重写见证时丢了 mixed body —— required 数组的逗号连接器翻转
+产生畸形 JSON,必须有含 required 字段的 spec 才暴露(JSON 解析
+断言);④820 end<=start 守卫:end<start 不可能,end==start 落到
+raw-empty 守卫同样返回 "" —— 等价变异白名单。
+教训:同行多算子的 flip 语义要看生成器实现,不看直觉;调试
+变异手动 apply 仍是最快路径(本轮三次)。
+## 基线(199 键 1143 发 = 902 杀灭 + 92 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -854,7 +868,7 @@ gen.mojo 991 行 95 条件,auto 试点 76 条:37 即杀、38 存活、
 | `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
 | `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
 | `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
-| `openapi/gen#auto` | 10 | 10 | auto 字段发射簇 10/10(空值缺席断言杀 >= 0 翻转) | test_openapi_auto |
+| `openapi/gen#auto` | 19 | 19 | auto 19/20 + 1 等价(path_tag end<=start 守卫) | test_openapi_auto |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

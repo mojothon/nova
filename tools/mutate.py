@@ -324,6 +324,11 @@ BENIGN_SURVIVORS = {
     "auto: line 123 flip 'if Int(rc) != 0:'",
     "auto: line 230 flip 'if Int(r1) == -1:'",
     "auto: line 235 flip 'if Int(r2) == -1:'",
+    # openapi/gen auto eq-flips (235 轮定性): path_tag's end<=start
+    # guard — end never drops below start, and end==start falls
+    # through to the raw-empty guard which returns the same "", so
+    # the < flip is behaviorally equivalent.
+    "auto: line 820 flip 'if end <= start:'",
     # sqlite_ffi auto eq-flips (231 轮定性): five NULL/zero guards on
     # errmsg/column_name are defensive (SQLite never returns NULL for
     # valid queries; strlen(0) UB is unreachable in practice), and the
@@ -2790,6 +2795,36 @@ MUTANTS = {
         ('        for i in range(len(enum_vals)):\n            if i > 0:',
          '        for i in range(len(enum_vals)):\n            if i >= 0:',
          "auto: line 336 flip 'if i > 0:' (enum comma joiner)"),
+        ('    if n > 0 and Int(p.unsafe_offset(0)[]) == ord("/"):',
+         '    if n > 0 and Int(p.unsafe_offset(0)[]) != ord("/"):',
+         'auto: line 815 flip \'if n > 0 and Int(p.unsafe_offset(0)[]) == ord("/"):\''),
+        ('    while end < n and Int(p.unsafe_offset(end)[]) != ord("/"):',
+         '    while end < n and Int(p.unsafe_offset(end)[]) == ord("/"):',
+         'auto: line 818 flip \'while end < n and Int(p.unsafe_offset(end)[]) != ord("/"):\''),
+        ('    if end <= start:',
+         '    if end < start:',
+         "auto: line 820 flip 'if end <= start:'"),
+        ('    if raw.byte_length() == 0:',
+         '    if raw.byte_length() != 0:',
+         "auto: line 823 flip 'if raw.byte_length() == 0:'"),
+        ('    if first >= 97 and first <= 122:',
+         '    if first >= 97 and first < 122:',
+         "auto: line 829 flip 'if first >= 97 and first <= 122:'"),
+        ('        if c >= 65 and c <= 90:',
+         '        if c >= 65 and c < 90:',
+         "auto: line 835 flip 'if c >= 65 and c <= 90:'"),
+        ('    if len(path_params) > 0:',
+         '    if len(path_params) >= 0:',
+         "auto: line 588 flip 'if len(path_params) > 0:'"),
+        ('    if req_count > 0:',
+         '    if req_count >= 0:',
+         "auto: line 653 flip 'if req_count > 0:'"),
+        ('                if written > 0:',
+         '                if written >= 0:',
+         "auto: line 658 flip 'if written > 0:'"),
+        ('    for i in range(len(fields)):\n        if i > 0:\n            out += ","\n        out += _field_to_json_schema(fields[i])',
+         '    for i in range(len(fields)):\n        if i >= 0:\n            out += ","\n        out += _field_to_json_schema(fields[i])',
+         "auto: line 644 flip 'if i > 0:' (properties comma joiner)"),
     ]),
     "src/nova/http/template.mojo": ("tests/test_template.mojo", [
         ("var html = child.render_extending(ctx, parent)",
