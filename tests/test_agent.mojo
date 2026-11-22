@@ -882,6 +882,8 @@ def main() raises:
                 test_tool_output_schema_validation()
             elif name == "test_validate_tool_output_direct":
                 test_validate_tool_output_direct()
+            elif name == "test_agent_observability":
+                test_agent_observability()
             passed += 1
             print("  PASS " + name)
         except e:

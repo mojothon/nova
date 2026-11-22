@@ -121,7 +121,15 @@ def test_cron_next_time_computation() raises:
 
 
 def test_cron_job_fires_at_next_minute() raises:
-    """A cron job scheduled for the next minute fires exactly once."""
+    """A cron job scheduled for the next minute fires exactly once.
+
+    NOTE: intentionally NOT wired into the runner below — the '* * *
+    * *' schedule only fires at the next minute boundary, so this
+    test can block for up to 60s. It is kept as a manual/checkable
+    witness; if you wire it in, expect the suite to slow by up to a
+    minute. It is the only unwired test function in this file (210
+    轮 runner 审计确认,其余全部经 main 直调执行).
+    """
     var sched = TaskScheduler(max_workers=2, tick_ms=100)
     var pair = _make_counter()
     var counter = pair[PythonObject(0)]

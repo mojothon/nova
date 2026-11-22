@@ -715,6 +715,8 @@ def main() raises:
                 test_stream_chunk_matches_reference_impl()
             if name == "test_message_sequence":
                 test_message_sequence()
+            if name == "test_stream_chunk_malformed_frames_are_skipped_not_fatal":
+                test_stream_chunk_malformed_frames_are_skipped_not_fatal()
             if name == "test_openai_provider_construction":
                 test_openai_provider_construction()
             if name == "test_openai_provider_custom":

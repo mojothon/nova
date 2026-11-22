@@ -22,6 +22,19 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 派发式 runner 全库审计(210 轮)
+209 轮陷阱的全库排查:44 个派发式 runner 中**仅 datastar 修好,
+另有两处同型假 PASS** —— test_agent(test_agent_observability
+列表有、elif 链无分支)与 test_llm_provider(test_stream_chunk_
+malformed 同型)。两条均从未真正执行过;补派发分支后首跑全过
+(22/22、23/23)—— 无潜伏失败,但覆盖缺口闭合。另有 7 文件的
+未列函数(test_agent_toolkit/test_devtools/test_sse_journal/
+test_ws_heartbeat/test_wsroom 等)经核全部经 main 直调执行,
+非死代码;唯一真死的是 test_task_scheduler 的 cron 分钟边界测
+试(最长阻塞 60s,故意不接线)—— 已注 docstring 说明。**审计
+方法:tests.append 列表 ∩ 派发分支 ∩ def 定义三者对账,差集即
+静默假 PASS 或死函数;grep 调用计数 = 1 仅为定义 = 死。**
+
 ## datastar 入册 + 假 PASS runner 陷阱(209 轮)
 datastar 入册(test_datastar 324 行行为测试,绑定扎实)。6 条
 auto 首轮 2 杀 4 存活:真缺口 —— ①空部件省略守卫(byte_length
