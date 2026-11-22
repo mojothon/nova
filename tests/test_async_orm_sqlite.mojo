@@ -10,6 +10,7 @@
 from std.collections import List
 from std.python import Python, PythonObject
 from nova.orm.async_engine import _py_helpers
+from nova.orm.sqlite import _db_path_from_url
 
 from nova.orm import (
     AsyncEngine,
@@ -570,6 +571,22 @@ finally:
 
 # ── main ────────────────────────────────────────────────────────────
 
+
+
+def test_db_path_from_url() raises:
+    """``sqlite:///`` URL to path conversion, all four shapes.
+
+    Absolute URLs strip the ``sqlite:///`` prefix EXACTLY (an
+    off-by-one leaves a stray slash); relative paths gain ``./``;
+    ``:memory:`` stays untouched; a bare relative path is
+    normalised too.  The strip is what points the engine at the
+    intended file - drift here silently opens a different DB.
+    """
+    assert_true(_db_path_from_url("sqlite:////abs/x.db") == "/abs/x.db", "absolute strips exactly")
+    assert_true(_db_path_from_url("sqlite:///relative.db") == "./relative.db", "stripped then normalised to ./",)
+    assert_true(_db_path_from_url("data.db") == "./data.db", "relative gains ./")
+    assert_true(_db_path_from_url(":memory:") == ":memory:", "memory stays untouched")
+
 def main() raises:
     print("=== Nova AsyncEngine Tests (sqlite thread-pool backend) ===")
 
@@ -583,6 +600,7 @@ def main() raises:
     tests.append("test_multi_save_and_delete")
     tests.append("test_create_all_two_models")
     tests.append("test_raw_sql")
+    tests.append("test_db_path_from_url")
     tests.append("test_transaction")
     tests.append("test_lifecycle_and_introspection")
 
@@ -609,6 +627,8 @@ def main() raises:
                 test_transaction(engine)
             elif name == "test_lifecycle_and_introspection":
                 test_lifecycle_and_introspection(engine)
+            elif name == "test_db_path_from_url":
+                test_db_path_from_url()
             else:
                 raise Error("unknown test: " + name)
             print("PASS: " + name)

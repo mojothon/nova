@@ -488,7 +488,20 @@ _number 的数字三元组守卫 —— auto flip 命中 b0<=57→<57,只有 b0=
 与 https:/// 仍剥离)、max_retries=0 的 policy() 回默认 backoff 0.5、
 body_lines 尾随换行裁剪。auto=0 的四键(lifecycle/concurrent/sqlite/
 mcp/resources)需 curated 面才可入册,留作后续。
-## 基线(181 键 1024 发 = 798 杀灭 + 78 良性存活 + 15 崩溃类)
+## curated 三键全杀 + lifecycle 判非可变异(223 轮)
+auto=0 四键逐一处置:concurrent(2 curated,全杀 —— with-cancel
+重载忽视调用方令牌由 pre-cancelled 见证杀,池上限漂零由 cap>0
+见证杀)、orm/sqlite(3 curated,全杀 —— _db_path_from_url 四形态
+见证:绝对剥净/相对剥后仍归一化 ./、裸相对补 ./、:memory: 不动;
+注意 sqlite:///relative.db 先剥前缀再补 ./,断言别只写剥后值)、
+mcp/resources(6 curated,全杀 —— 逻辑全是内嵌 Python 字符串,
+变异改字符串内守卫即可,现有 file/sqlite/http 正反见证直接杀;新
+补下划线表名见证)。lifecycle.mojo 判非可变异:四个纯委托回调包
+装结构,无任何可观测行为面,不入册。教训:①见证必须接入 main 的
+分发 if 链(tests.append 只入名单不加分支 = unknown test);②
+pattern 要按源码真实文本写(拼接表达式不匹配);③混合形态的转换
+函数,断言要算全链路(剥前缀 + 相对归一化叠加)。
+## 基线(184 键 1035 发 = 809 杀灭 + 78 良性存活 + 15 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -675,6 +688,9 @@ mcp/resources)需 curated 面才可入册,留作后续。
 | `orm/postgres` | 0 | 0 | auto 0/1 + 1 良性(PG lastrowid 恒 None) | test_postgres |
 | `testing/client` | 0 | 0 | auto 0/1 + 1 良性(trim 下界空洞) | test_http_client_policy |
 | `graceful` | 1 | 1 | auto 1/1 | test_graceful_unit |
+| `concurrent` | 2 | 2 | curated 2/2(cancel 令牌忽视/池上限漂零) | test_concurrent |
+| `orm/sqlite` | 3 | 3 | curated 3/3(URL 前缀/相对归一/剥离偏一) | test_async_orm_sqlite |
+| `mcp/resources` | 6 | 6 | curated 6/6(三个 provider 守卫齐杀) | test_mcp |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

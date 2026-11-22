@@ -811,6 +811,8 @@ def test_builtin_sqlite_handler() raises:
         "lambda m, p: (lambda c: ("
         "c.execute('CREATE TABLE users(id INTEGER, name TEXT)'), "
         "c.execute(\"INSERT INTO users VALUES (1, 'alice')\"), "
+        "c.execute('CREATE TABLE user_meta(id INTEGER, k TEXT)'), "
+        "c.execute(\"INSERT INTO user_meta VALUES (7, 'beta')\"), "
         "c.commit(), c.close()))(m.connect(p))"
     )(py_sqlite, PythonObject(db))
 
@@ -821,6 +823,12 @@ def test_builtin_sqlite_handler() raises:
     var text = String(Python.evaluate("lambda r: r[0]['text']")(out))
     assert_true(text.find("alice") >= 0, "sqlite json should contain alice")
     assert_true(text.find("1") >= 0, "sqlite json should contain the row id")
+
+    # underscore in the table name: the identifier gate must accept it
+    _set_uri(params, "sqlite://?table=user_meta")
+    var out2 = _call_py_handler(handler, params)
+    var text2 = String(Python.evaluate("lambda r: r[0]['text']")(out2))
+    assert_true(text2.find("beta") >= 0, "underscore table name should pass the gate")
 
     _rm_file(db)
     print("[OK] test_builtin_sqlite_handler passed")
