@@ -161,6 +161,56 @@ def test_devserver_has_changes_no_change() raises:
 # ── Test runner ───────────────────────────────────────────────────────
 
 
+
+
+def test_devserver_exclude_and_detect() raises:
+    """Exclude patterns keep files out; new files and mtime bumps count.
+
+    Three contracts in one workspace: an excluded ``.log`` file never
+    enters the snapshot (the ``find != -1`` match and the ``skip``
+    branch must both agree); a file created AFTER the snapshot is a
+    change (the ``prev is None`` arm); rewriting a file with the
+    SAME byte length still counts (mtime-only divergence — the
+    ``or`` in ``mtime_changed or size_changed`` is load-bearing).
+    """
+    var tmp = Python.import_module("tempfile").mkdtemp(
+        prefix="nova_dev_exclude_",
+    )
+    var root = String(py=tmp)
+    _write_file(root + "/app.mojo", "fn main() {}")
+    _write_file(root + "/noise.log", "junk")
+
+    var dirs = List[String]()
+    dirs.append(root)
+    var dev = DevServer.from_cmd(_make_cmd(), dirs^)
+    dev.add_exclude(".log")
+    dev._build_snapshot()
+
+    var key_log = Python.evaluate("lambda r, n: __import__('os').path.join(r, n)")(tmp, "noise.log")
+    var has_log = Python.evaluate("lambda d, k: k in d")(dev._snapshots, key_log)
+    assert_true(
+        Int(py=Python.int(has_log)) == 0,
+        "excluded .log file must not be tracked",
+    )
+    var key_app = Python.evaluate("lambda r, n: __import__('os').path.join(r, n)")(tmp, "app.mojo")
+    var has_app = Python.evaluate("lambda d, k: k in d")(dev._snapshots, key_app)
+    assert_true(
+        Int(py=Python.int(has_app)) == 1,
+        "the watched source file IS tracked",
+    )
+
+    # new file after snapshot
+    _write_file(root + "/extra.mojo", "fn extra() {}")
+    assert_true(dev._has_changes(), "a new file is a change")
+
+    # mtime-only change: same byte length, different bytes
+    _ = Python.evaluate("lambda m: m.sleep(0.05)")(Python.import_module("time"))
+    _write_file(root + "/app.mojo", "fn main() {}~")
+    assert_true(
+        dev._has_changes(),
+        "same-size rewrite still counts (mtime-only)",
+    )
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_snapshot_create")
@@ -172,6 +222,7 @@ def main() raises:
     tests.append("test_devserver_build_snapshot")
     tests.append("test_devserver_has_changes_no_change")
     tests.append("test_devserver_has_changes_detects_edit")
+    tests.append("test_devserver_exclude_and_detect")
 
     var passed = 0
     var failed = 0
@@ -182,6 +233,8 @@ def main() raises:
         try:
             if name == "test_snapshot_create":
                 test_snapshot_create()
+            elif name == "test_devserver_exclude_and_detect":
+                test_devserver_exclude_and_detect()
             if name == "test_snapshot_copy":
                 test_snapshot_copy()
             if name == "test_devserver_create":

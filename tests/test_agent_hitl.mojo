@@ -28,6 +28,7 @@ from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.agent import _str_to_bytes
 from nova.agent.http_state import agent_cell
+from nova.agent.store import AgentPersistence, persist_save_task
 from nova.agent.http import (
     AgentEventSource,
     _bytes_to_str,
@@ -612,6 +613,59 @@ def test_inflight_dedupe() raises:
     )
 
 
+
+
+def test_task_row_shape_survives_persistence() raises:
+    """``GET /agent/tasks/{id}`` renders every non-empty field.
+
+    ``_task_json`` omits EMPTY fields only — a flip of the
+    ``!= ""`` guards to ``== ""`` silently drops ``approval_id``,
+    ``content`` and ``error`` from a fully-populated row, and the
+    task-poll contract (approval linkage + result/error payload)
+    loses its data without any error.
+    """
+    var tmp = Python.import_module("tempfile")
+    var os_mod = Python.import_module("os")
+    var mk = tmp.mkstemp(suffix=".sqlite3")
+    _ = os_mod.close(Int(py=mk[0]))
+    var path = String(py=mk[1])
+
+    var p = AgentPersistence(path)
+    persist_save_task(
+        p.conn,
+        "task-shape",
+        "add 1 and 2",
+        "completed",
+        "appr-shape",
+        "the result body",
+        "the error body",
+    )
+    _ = p.close()
+
+    agent_state_reset()
+    agent_cell()[].cfg_set("llm_url", "http://127.0.0.1:9/v1")
+    agent_cell()[].cfg_set("db_path", path)
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+
+    var r = client.get("/agent/tasks/task-shape")
+    assert_true(r.status == 200, "task row polled, got " + String(r.status))
+    var body = body_text(r)
+    assert_true(
+        body.find('"approval_id":"appr-shape"') >= 0,
+        "row keeps its approval link: " + body,
+    )
+    assert_true(
+        body.find('"content":"the result body"') >= 0,
+        "row keeps its result payload",
+    )
+    assert_true(
+        body.find('"error":"the error body"') >= 0,
+        "row keeps its error payload",
+    )
+    _ = os_mod.unlink(path)
+
 def main() raises:
     try:
         test_agent_hitl()
@@ -620,6 +674,7 @@ def main() raises:
         print("test_agent_hitl: PASS (on_pause callback)")
         test_agent_hitl_sse_events()
         test_stream_pause_frame()
+        test_task_row_shape_survives_persistence()
         test_inflight_dedupe()
         print("test_agent_hitl: PASS (SSE approval event bus)")
         test_agent_event_source()

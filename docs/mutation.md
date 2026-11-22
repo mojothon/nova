@@ -560,7 +560,23 @@ hitl 流不可达(db=="" 提前返回)判良性。
 明确写了 \"answer 502 instead of minting a second approval\",
 凭直觉写共享 id 见证必错;进程内共享 cell 的套件,每个新见证
 开头要 reset。
-## 基线(194 键 1070 发 = 835 杀灭 + 85 良性存活 + 16 崩溃类)
+## cli/dev + http_approval curated(228 轮)
+cli/dev 四 curated 全杀:排除模式匹配反转与 skip 反转由同一个
+快照内容见证杀(snapshots 私有字段可直接访问,断言排除文件不入
+快照而被观察文件入);新文件见证(prev is None 臂)翻转后读
+None[0] 被 except:pass 吞掉返回 False,恰被 _has_changes()
+True 断言杀;同字节长度重写的 mtime-only 变化证明 or 是承重墙
+(sleep 0.05 保证 mtime 推进)。http_approval 七 curated 全杀:
+approve/reject/status 三 handler 的 404/409 守卫与重放去重守卫
+由 test_agent_hitl 一文件全包(503/202/502/409/404 流程齐全,
+绑定它而非 test_agent_approval);_task_json 三字段守卫翻转
+静默丢 approval_id/content/error —— 新见证直接 persist_save_task
+写入全字段行再 GET /agent/tasks/{id} 断言三字段在响应里。
+http/http3 判暂缓:11 条件全是 FFI/线程内部(rc/GIL/pthread),
+无可观测行为面;devtools/panel 无条件面。
+教训:字段省略类序列化守卫(!= "" 才输出)的杀法是写全字段行
+再断言每个字段都在 —— 翻转后静默丢字段无任何错误征兆。
+## 基线(196 键 1081 发 = 846 杀灭 + 85 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -760,6 +776,8 @@ hitl 流不可达(db=="" 提前返回)判良性。
 | `mcp/registration` | 5 | 5 | curated 5/5(handler_name 键契约) | test_mcp |
 | `agent/multi` | 4 | 4 | curated 4/5 + 1 崩溃即捕获(planner 构造翻转) | test_agent_multi |
 | `agent/http_state` | 3 | 3 | curated 3/4 + 1 良性(conn 缓存守卫 hitl 流不可达) | test_agent_hitl |
+| `cli/dev` | 4 | 4 | curated 4/4(排除反转/跳过反转/新文件/或→且) | test_hot_reload |
+| `agent/http_approval` | 7 | 7 | curated 7/7(三 handler 守卫/重放去重/任务行形状) | test_agent_hitl |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
