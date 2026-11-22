@@ -57,6 +57,30 @@ def case_raw_key_strips_query() raises:
         "strips at the first question mark only",
     )
     check(_raw_key("POST", "/x") == "POST /x", "no query, no strip")
+    # a leading "?" sits at position 0 — the >= bound must still
+    # strip (to an empty path), a > bound would keep the whole url
+
+    check(_raw_key("GET", "?a=1") == "GET ", "a leading ? strips to empty")
+
+
+def case_methods_for_leading_question_mark() raises:
+    """A route registered with a leading-? path IS the empty path.
+
+    Both ``add`` and ``methods_for`` strip the query — at position 0
+    that strip yields the empty string on BOTH sides, so "?x" and ""
+    are the same key. A > bound in methods_for (strip skipped at
+    position 0) would keep the requested url as "?x", which no longer
+    matches the empty path half, and the route would go invisible in
+    the Allow probe.
+    """
+    var r = RawRouter()
+    r.add("GET", "?x", _ok)
+    check(_raw_key("GET", "?x") == "GET ", "the key IS the empty path")
+    var out = r.methods_for("?x")
+    check(
+        out.__len__() == 1 and String(out[0]) == "GET",
+        "the leading-? route is reachable as the empty path",
+    )
 
 
 # ── lookup semantics ──────────────────────────────────────────────
@@ -183,6 +207,7 @@ def main() raises:
     print()
 
     case_raw_key_strips_query()
+    case_methods_for_leading_question_mark()
     case_lookup_exact_and_per_method()
     case_lookup_case_sensitive_by_contract()
     case_methods_for_allow_header()

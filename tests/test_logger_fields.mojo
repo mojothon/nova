@@ -33,6 +33,8 @@ from nova.observability.logger import (
     log_info,
 )
 from nova.testing.check import check
+from nova.middlewares.logger import _hdr_line_wanted, _out_line_wanted
+from nova.observability.logger import LOG_LEVEL_DEBUG, LOG_LEVEL_INFO, LOG_LEVEL_WARN
 
 
 comptime PATH = "/tmp/nova_logger_fields.log"
@@ -182,12 +184,38 @@ def _contains(s: String, sub: String) raises -> Bool:
 # ── Runner ────────────────────────────────────────────────────────────────
 
 
+def _emission_ladder_boundaries() raises:
+    """Exact boundaries of the middleware emission ladder.
+
+    The decision lives in pure helpers precisely so these three
+    boundaries (DEBUG, 400, INFO) are assertable without capturing
+    native stderr — the flipped bounds sit exactly where the two
+    arms of each rung meet.
+    """
+    check(_hdr_line_wanted(LOG_LEVEL_DEBUG), "HDR line at exactly DEBUG")
+    check(
+        not _hdr_line_wanted(LOG_LEVEL_INFO),
+        "HDR line is off one rung above DEBUG",
+    )
+    check(_out_line_wanted(500, LOG_LEVEL_WARN), "a 500 logs at any level")
+    check(_out_line_wanted(400, LOG_LEVEL_WARN), "a 400 logs at any level")
+    check(_out_line_wanted(499, LOG_LEVEL_WARN), "the top of the 4xx band")
+    check(
+        _out_line_wanted(200, LOG_LEVEL_INFO),
+        "a 200 logs at exactly INFO",
+    )
+    check(
+        not _out_line_wanted(200, LOG_LEVEL_WARN),
+        "a 200 is silent one rung above INFO",
+    )
+
 def main() raises:
     # Start clean: no inherited sink, no file left by an earlier run.
     log_close_file()
     _fresh(PATH)
     log_configure_file(PATH, 1 << 20, 2)
 
+    _emission_ladder_boundaries()
     _scalars_render_natively()
     _strings_keep_their_bytes()
     _nested_containers_take_the_dumps_fallback()

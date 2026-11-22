@@ -22,6 +22,20 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 小面清扫四模块 + 重构可测化(212 轮)
+core/middleware(2:Pipeline 索引双界 —— 两翻转全 OOB 崩溃类,
+恰界语义已杀)、routing/raw(3:_raw_key 与 methods_for 的前导
+'?' 零见证 —— witness 首写反了:注册侧也剥 query,'?x' 路由注册
+后键是 'GET ' 空路径,methods_for('?x') 应当可达 —— **注册/查
+询两侧同剥,空串两侧对称**;145 sp 鸽笼:键恒 'METHOD path',方
+法非空使 sp >= 3)、gateway(1:数字守卫一轮杀)、middlewares/
+logger(4:发射阶梯零测试且原生 stderr 不可捕获 —— **重构可测
+化**:提炼 _hdr_line_wanted/_out_line_wanted 纯判定函数,见证直
+调三恰界 DEBUG/400/INFO;**helper 要用 if 形式 —— return 行不
+在 auto 翻转面内**,return 版首跑 0/0 后改 if 形式 3 杀;98 五百
+带等价:翻 > 后恰 500 落 400 带同文本 —— **带等价**(两带同文
+本,界由下一带兜底)。)
+
 ## app_handler 四绑定入册 + auto/#tag 工具 bug(211 轮)
 app_handler 13 条件行入册,单绑定 test_testclient 首跑 0 杀
 (1 崩溃证明执行) —— 观测面按车道分裂。**拆四键**:main(路由/
@@ -343,7 +357,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(165 键 796 发 = 723 杀灭 + 22 良性存活 + 5 崩溃类)
+## 基线(169 键 806 发 = 729 杀灭 + 24 良性存活 + 7 崩溃类)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
   变异按唯一集计 —— 联合杀灭口径)
 
@@ -503,6 +517,10 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `http/app_handler#bodylimit` | 2 | 2 | auto(杀 218/505) | test_body_limit |
 | `http/app_handler#legacy` | 4 | 4 | auto(杀 593/595/597/602) | test_problem_details |
 | `http/app_handler#purelane` | 1 | 1 | auto(杀 393) | test_python_free_lane |
+| `core/middleware` | 0 | 0 | auto 0/2,2 崩溃类(索引恰界 OOB) | test_middleware |
+| `routing/raw` | 2 | 2 | auto 2/3 + 1 良性(sp 鸽笼) | test_routing_raw |
+| `gateway` | 1 | 1 | auto 1/1 | test_gateway_wsgi_asgi |
+| `middlewares/logger` | 3 | 3 | auto 3/4 + 1 良性(带等价) | test_logger_fields |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

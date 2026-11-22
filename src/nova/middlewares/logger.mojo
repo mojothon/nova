@@ -72,6 +72,39 @@ struct LoggerMiddleware(Movable, Copyable):
         return LoggerMiddleware("[nova-dev]", LOG_LEVEL_DEBUG)
 
 
+# ── Emission decisions ────────────────────────────────────────────────────────
+
+def _hdr_line_wanted(log_level: Int) -> Bool:
+    """The redacted HDR line is a DEBUG-only diagnostic.
+
+    Extracted so the exact-DEBUG boundary is unit-testable without
+    capturing native stderr — the middleware emits this line only
+    when the level sits at (or below) DEBUG.
+    """
+    if log_level <= LOG_LEVEL_DEBUG:
+        return True
+    return False
+
+
+def _out_line_wanted(status: Int, log_level: Int) -> Bool:
+    """The OUT line: every 4xx/5xx always, 2xx/3xx at INFO and below.
+
+    The 5xx and 4xx bands emit identical text today — they exist as
+    separate branches so they can diverge later without touching the
+    level gate. Extracted for the same testability reason as
+    ``_hdr_line_wanted``; the exact 400 and INFO boundaries were
+    previously invisible to any test.
+    """
+    if status >= 500:
+        return True
+    if status >= 400:
+        return True
+    if log_level <= LOG_LEVEL_INFO:
+        return True
+    return False
+
+
+
 # ── Middleware function ───────────────────────────────────────────────────────
 
 def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
@@ -90,7 +123,7 @@ def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     # first, because Authorization/Cookie land in exactly the same log file
     # everything else does, and one debug session should not mean rotating
     # every credential that went through it.
-    if log_level <= LOG_LEVEL_DEBUG:
+    if _hdr_line_wanted(log_level):
         _stderr_line(prefix + " HDR " + method + " " + url + " " + redact_header_summary(req.headers))
 
     var resp = pipeline.next(req^)
@@ -98,17 +131,7 @@ def _logger_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     var elapsed_us = Float64(perf_counter_ns() - start_ns) / 1000.0
     var status = resp.status
 
-    if status >= 500:
-        _stderr_line(
-            prefix + " OUT " + method + " " + url
-            + " → " + String(status) + " (" + String(elapsed_us) + " μs)"
-        )
-    elif status >= 400:
-        _stderr_line(
-            prefix + " OUT " + method + " " + url
-            + " → " + String(status) + " (" + String(elapsed_us) + " μs)"
-        )
-    elif log_level <= LOG_LEVEL_INFO:
+    if _out_line_wanted(status, log_level):
         _stderr_line(
             prefix + " OUT " + method + " " + url
             + " → " + String(status) + " (" + String(elapsed_us) + " μs)"

@@ -90,6 +90,16 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # middlewares/logger auto flip (212 轮定性): line 98 (status >= 500)
+    # flipped to > 500 lands the exact-500 response in the next band
+    # (>= 400), which emits identical text — the 5xx band exists only
+    # so it can diverge later (band-equivalence).
+    "auto: line 98 flip 'if status >= 500:'",
+    # routing/raw auto flip (212 轮定性): line 145 (sp < 0) guards a
+    # space split inside keys built by _raw_key as 'METHOD path' —
+    # a non-empty method puts sp at 3+, so sp == 0 is unconstructible
+    # (pigeonhole on constructed keys).
+    "auto: line 145 flip 'if sp < 0:'",
     # http/app_handler auto flips (211 轮定性,四绑定 main/#bodylimit/
     # #legacy/#purelane): four survivors are defensive guards whose
     # flipped arm is a no-op — an empty before_hooks/static_mounts
@@ -1265,6 +1275,10 @@ MUTANTS = {
     "src/nova/http/app_handler.mojo#bodylimit": ("tests/test_body_limit.mojo", []),
     "src/nova/http/app_handler.mojo#legacy": ("tests/test_problem_details.mojo", []),
     "src/nova/http/app_handler.mojo#purelane": ("tests/test_python_free_lane.mojo", []),
+    "src/nova/core/middleware.mojo": ("tests/test_middleware.mojo", []),
+    "src/nova/routing/raw.mojo": ("tests/test_routing_raw.mojo", []),
+    "src/nova/gateway.mojo": ("tests/test_gateway_wsgi_asgi.mojo", []),
+    "src/nova/middlewares/logger.mojo": ("tests/test_logger_fields.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',
