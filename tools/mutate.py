@@ -90,6 +90,17 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # agent/state_cell#global auto flips (215 轮定性): 200 flips the
+    # empty-string short-circuit — the b[0] read is latent UB but
+    # every path still reaches digits == 0 -> default (same value).
+    # 205 reads one byte past the digit run — NUL is not a digit so
+    # the loop exits where the original did (NUL-terminator family,
+    # 207 轮). 311/335 run the shrink rebuilds at excess == 0 /
+    # drop == 0 — both rebuilds are identity copies.
+    "auto: line 200 flip 'if len(b) > 0 and (b[0] == 45 or b[0] == 43):'",
+    "auto: line 205 flip 'while i < len(b) and b[i] >= 48 and b[i] <= 57:'",
+    "auto: line 311 flip 'if len(self.approval_order) <= cap:'",
+    "auto: line 335 flip 'if drop > 0:'",
     # tasks/history auto flips (214 轮定性): 296 adds ONE extra 10ms
     # retry when waits hits 0 (the loop body only sleeps and
     # decrements — a timing-boundary no-op, the acquire-break path

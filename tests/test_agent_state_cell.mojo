@@ -418,6 +418,89 @@ def test_global_cell_is_a_true_singleton() raises:
     print("[OK] test_global_cell_is_a_true_singleton")
 
 
+def test_cfg_int_parse_boundaries() raises:
+    """cfg_int parses sign, empty and bare-sign values, and the
+    48/57 digit rungs. The empty value is the position-0 boundary:
+    a flipped ``len(b) > 0`` guard reads b[0] of an empty string.
+    """
+    var cell = AgentStateCell()
+    cell.cfg_set("pi", "")
+    assert_true(cell.cfg_int("pi", 7) == 7, "empty value falls to default")
+    cell.cfg_set("pi", "+")
+    assert_true(cell.cfg_int("pi", 7) == 7, "a bare sign falls to default")
+    cell.cfg_set("pi", "+5")
+    assert_true(cell.cfg_int("pi", 5) == 5, "a plus sign is parsed")
+    cell.cfg_set("pi", "-5")
+    assert_true(cell.cfg_int("pi", 0) == -5, "a minus sign is parsed")
+    cell.cfg_set("pi", "0")
+    assert_true(cell.cfg_int("pi", 9) == 0, "the digit-0 rung parses")
+    cell.cfg_set("pi", "9")
+    assert_true(cell.cfg_int("pi", 9) == 9, "the digit-9 rung parses")
+
+
+def test_cap_one_is_a_real_cap() raises:
+    """cap == 1 still trims: the disable guard is ``cap < 1``.
+
+    A ``<= 1`` flip turns the smallest legal cap into "disabled"
+    and the table grows past it.
+    """
+    var cell = AgentStateCell()
+    cell.cfg_set("approval_table_max", "1")
+    cell.approval_put("x1", _entry("pending"))
+    cell.approval_put("x2", _entry("pending"))
+    assert_true(len(cell.approval_order) == 1, "cap 1 holds exactly one")
+    assert_true(cell.approval_has("x2"), "the newest entry survives")
+
+
+def test_shrink_prefers_terminal_over_older_pending() raises:
+    """Pass 1 drops the TERMINAL entries first, not the oldest.
+
+    Shrink runs per insert, so the distinguishing shape needs the
+    terminal entries NEWER than the surviving pending ones: pass 1
+    (terminal first) drops the newer terminal entry and keeps the
+    older pending one; a disabled pass 1 falls to pass 2, which
+    drops the OLDEST entry regardless of status — the two orders
+    diverge on who survives.
+    """
+    var cell = AgentStateCell()
+    cell.cfg_set("approval_table_max", "4")
+    cell.approval_put("p0", _entry("pending"))
+    cell.approval_put("p1", _entry("pending"))
+    cell.approval_put("t2", _entry("pending"))
+    cell.approval_put("t3", _entry("pending"))
+    cell.approval_set_field("t2", "status", "completed")
+    cell.approval_set_field("t3", "status", "completed")
+    # len 4 == cap: no shrink yet. The next insert is the trigger.
+    cell.approval_put("p4", _entry("pending"))
+    assert_true(len(cell.approval_order) == 4, "cap held")
+    assert_true(
+        cell.approval_has("p0"),
+        "the OLDER pending entry survives pass 1 (terminal dropped first)",
+    )
+    assert_true(
+        not cell.approval_has("t2"),
+        "the newer terminal entry is dropped first",
+    )
+    assert_true(cell.approval_has("t3"), "the other terminal entry stays")
+    assert_true(cell.approval_has("p4"), "the newest entry survives")
+
+
+def test_all_in_flight_drops_exactly_the_oldest() raises:
+    """Pass 2 (no terminal entries) drops exactly ``drop`` ids.
+
+    A ``i >= drop`` → ``i > drop`` flip would evict one MORE
+    in-flight entry than the cap requires.
+    """
+    var cell = AgentStateCell()
+    cell.cfg_set("approval_table_max", "2")
+    cell.approval_put("p0", _entry("pending"))
+    cell.approval_put("p1", _entry("pending"))
+    cell.approval_put("p2", _entry("pending"))
+    assert_true(len(cell.approval_order) == 2, "cap held")
+    assert_true(cell.approval_has("p1"), "the middle in-flight entry stays")
+    assert_true(cell.approval_has("p2"), "the newest in-flight entry stays")
+    assert_true(not cell.approval_has("p0"), "exactly the oldest is dropped")
+
 def main() raises:
     test_global_cell_is_a_true_singleton()
     test_approval_put_bounds_the_table()
@@ -427,6 +510,10 @@ def main() raises:
     test_message_index_follows_lifecycle()
     test_tool_index_follows_lifecycle()
     test_index_matches_scan_through_lifecycle()
+    test_cfg_int_parse_boundaries()
+    test_cap_one_is_a_real_cap()
+    test_shrink_prefers_terminal_over_older_pending()
+    test_all_in_flight_drops_exactly_the_oldest()
     test_sse_history_capped_by_config()
     test_sse_history_default_cap()
     test_entry_field_compat_and_gate_edges()
