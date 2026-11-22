@@ -604,7 +604,21 @@ s[a:b] 切片与 loads 导入源(json.prelude 非 flare.json)都编译
 教训:等值守卫与序守卫同等承重,auto 翻转器不翻 == 是历史缺口;
 FFI 密集键(rc 返回码检查)的等值翻转大多崩在 ctypes 层,入册
 前先 --auto 试跑看 CRASHED 比例。
-## 基线(197 键 1087 发 = 852 杀灭 + 85 良性存活 + 16 崩溃类)
+## sqlite_ffi 等值翻转全量入册(231 轮)
+33 个 auto 等值翻转零崩溃、26 个被既有测试即杀 —— sqlite_ffi
+从 1 键扩到 33。7 存活定性:errmsg/column_name 的 ptr==0/n==0
+四守卫是防御性的(SQLite 对合法查询从不返回 NULL,strlen(0)
+不可达);:memory: 守卫是死代码 —— startswith("sqlite:///")
+分支先命中,精确匹配分支两个方向答案相同;__deinit__ 的 db==0
+守卫翻转后 sqlite3_close_v2(0) 是文档化的无操作。剩 547 的
+executemany 步循环:SELECT 进 executemany 才产生 _ROW 步,
+DELETE 与空 SELECT 直接 _DONE —— 首版见证用 DELETE 杀不动,
+换成 SELECT x FROM r WHERE x=?(真有行)后即杀。
+教训:①SQLite 语句类型决定 step 返回序列,见证必须选对语句;
+②防御性 NULL 守卫翻转到 strlen(0) 的 UB 路径,但触发条件在
+真实查询里不存在 —— 白名单并写明理由;③死守卫(被前一分支
+完全覆盖)是两个方向同答案的等价变异。
+## 基线(197 键 1119 发 = 878 杀灭 + 91 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -797,7 +811,7 @@ FFI 密集键(rc 返回码检查)的等值翻转大多崩在 ctypes 层,入册
 | `agent/http` | 2 | 2 | auto 2/2(同步 202/流 approval.paused 双见证) | test_agent_hitl |
 | `agent/http_events` | 1 | 1 | auto 1/2 + 1 良性(rc==2 精确窗口不可达) | test_agent_hitl |
 | `agent/http_pipeline` | 1 | 1 | auto 1/1 即杀 | test_agent_pipeline |
-| `orm/sqlite_ffi` | 1 | 1 | auto 1/1(cache_len 内省 + cap 见证) | test_sqlite_ffi |
+| `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

@@ -425,11 +425,41 @@ def test_cache_cap_held() raises:
     finally:
         db.close()
 
+
+
+def test_executemany_steps_rows() raises:
+    """``executemany`` steps past ROW results, not just DONE.
+
+    The step loop must treat ``_ROW`` as progress and continue — a
+    ``rc == _ROW``→``rc != _ROW`` flip routes every row to
+    ``_check_rc`` and a SELECT-with-rows executemany raises. The
+    INSERT-only tests never step a ROW, so the flip stayed green.
+    """
+    var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
+    try:
+        _ = db.execute("CREATE TABLE r(x INTEGER)", _empty_params())
+        _ = db.execute("INSERT INTO r VALUES (1)", _empty_params())
+        var seq = List[List[DbValue]]()
+        var row = List[DbValue]()
+        _ = row.append(DbValue.integer(Int64(1)))
+        _ = seq.append(row^)
+        # The kill: a SELECT WITH ROWS yields _ROW steps.  DELETE and
+        # empty SELECTs go straight to _DONE, so only a real row
+        # reaches the ``rc == _ROW`` arm — the flip raises there.
+        var seq2 = List[List[DbValue]]()
+        var row2 = List[DbValue]()
+        _ = row2.append(DbValue.integer(Int64(1)))
+        _ = seq2.append(row2^)
+        _ = db.executemany("SELECT x FROM r WHERE x = ?", seq2^)
+    finally:
+        db.close()
+
 def main() raises:
     test_basic_crud()
     test_parameter_types()
     test_pyparams_conversions_direct()
     test_executemany()
+    test_executemany_steps_rows()
     test_transactions()
     test_errors()
     test_shared_connection()
