@@ -576,7 +576,21 @@ http/http3 判暂缓:11 条件全是 FFI/线程内部(rc/GIL/pthread),
 无可观测行为面;devtools/panel 无条件面。
 教训:字段省略类序列化守卫(!= "" 才输出)的杀法是写全字段行
 再断言每个字段都在 —— 翻转后静默丢字段无任何错误征兆。
-## 基线(196 键 1081 发 = 846 杀灭 + 85 良性存活 + 16 崩溃类)
+## agent/agent 收官 + ws/app 判非(229 轮)
+ws/app.mojo 判非可变异:仅有的两个条件(while True/CLOSE 分支)
+在模块文档字符串的示例代码里,真实代码只有两个薄包装
+(run_ws_server/multicore 直通 WsServer.serve),无可观测行为面。
+agent/agent 最后两条件入册:deny_tool 去重早退(翻转后二次
+deny 产生重复项,len 断言杀)与 allow_tool keep 过滤(翻转后
+丢掉其他黑名单项并静默重新启用被拒工具,内容断言杀)。至此
+227 个 .mojo 全部定性:197 键入册,30 个判非(垫片/纯 trait/
+无条件面/文档字符串/FFI 内部)。full gates 长跑回归通过
+(182s)—— 本轮还抓到并修掉一个我自己引入的未用变量警告
+(for i in range(250) → for _),零警告门禁是真的会把新见证
+拦下来的。
+教训:入册新见证后要立刻跑一次 full gates,零警告门禁会盯上
+测试代码里的未用变量。
+## 基线(197 键 1083 发 = 848 杀灭 + 85 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -778,6 +792,7 @@ http/http3 判暂缓:11 条件全是 FFI/线程内部(rc/GIL/pthread),
 | `agent/http_state` | 3 | 3 | curated 3/4 + 1 良性(conn 缓存守卫 hitl 流不可达) | test_agent_hitl |
 | `cli/dev` | 4 | 4 | curated 4/4(排除反转/跳过反转/新文件/或→且) | test_hot_reload |
 | `agent/http_approval` | 7 | 7 | curated 7/7(三 handler 守卫/重放去重/任务行形状) | test_agent_hitl |
+| `agent/agent` | 2 | 2 | curated 2/2(deny 去重/allow 精确移除) | test_agent_toolkit |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

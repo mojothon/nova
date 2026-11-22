@@ -304,7 +304,7 @@ def test_grep_cap_and_bash_failure() raises:
     """
     var root = _mk_ws()
     var big = Python.list()
-    for i in range(250):
+    for _ in range(250):
         _ = big.append("hit on line")
     var py_open = Python.import_module("builtins").open
     var f = py_open(PythonObject(root + "/many.txt"), PythonObject("w"))
@@ -353,6 +353,35 @@ def test_grep_cap_and_bash_failure() raises:
         "failing command reports [exit 3]: " + br,
     )
 
+
+
+def test_deny_dedupe_and_allow_filter() raises:
+    """The blacklist is a SET and ``allow`` removes exactly one name.
+
+    ``deny_tool`` twice for the same tool must leave ONE entry (the
+    early-return guard); ``allow_tool`` removes the named tool and
+    ONLY that tool — a ``!=``→``==`` flip in the keep-filter drops
+    everything else and silently re-enables a denied tool.
+    """
+    var agent = Agent(llm_url="http://127.0.0.1:1/v1")
+    agent.deny_tool("bash")
+    agent.deny_tool("bash")
+    _assert_true(
+        len(agent.denied_tools) == 1,
+        "deny is idempotent, got " + String(len(agent.denied_tools)),
+    )
+
+    agent.deny_tool("grep")
+    agent.allow_tool("bash")
+    _assert_true(
+        len(agent.denied_tools) == 1,
+        "allow removes exactly one entry, got " + String(len(agent.denied_tools)),
+    )
+    _assert_true(
+        agent.denied_tools[0] == "grep",
+        "grep stays denied after allowing bash",
+    )
+
 def main() raises:
     test_builtin_specs()
     test_builtin_io()
@@ -360,6 +389,7 @@ def main() raises:
     test_glob_confinement()
     test_grep_symlink_confinement()
     test_grep_cap_and_bash_failure()
+    test_deny_dedupe_and_allow_filter()
     test_agent_policy()
     test_refusal_bookkeeping_and_dispatch_errors()
     print("ALL PASS")
