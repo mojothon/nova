@@ -22,6 +22,18 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## tasks/history 入册 + 真 Redis harness(214 轮)
+test_redis_history 需真 Redis(NOVA_REDIS_PORT 6399)且离线**不
+跳过而是连接失败** —— 与 test_db_smoke 的 SKIP 不同型:连接失败
+在 harness 外直接崩。harness 路径:pixi 环境自带 redis-server,
+daemonize 起 6399 后套件全过。auto 2/5:杀 335 属 432/435 分页
+带 —— wait,实际杀的是 432(skipped < offset 翻 <=:恰界 offset
+多跳一条)与 435(len(out) >= limit 翻 >:恰界 limit 多取一
+条)—— **分页两恰界**(offset/limit 是用户可控参数,既测过形状
+但没测过恰界)。等价 3:296 重试循环翻转仅多一次 10ms sleep
+(时间边界 no-op)、335 attempts max-merge 相等时同值、343 dur
+== 0 重算同值(**零时长重算幂等**)。
+
 ## app.mojo 三绑定入册(213 轮)
 六条件行分属四行为面,set_max_body_size/路由 tag/startup/
 shutdown/graceful。拆 #lifecycle/#openapi/#bodylimit 三键。联合
@@ -370,7 +382,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(172 键 824 发 = 730 杀灭 + 29 良性存活 + 7 崩溃类)
+## 基线(173 键 829 发 = 732 杀灭 + 32 良性存活 + 7 崩溃类)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
@@ -539,6 +551,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `app.mojo#lifecycle` | 0 | 0 | auto,6 唯一变异 × 3 绑定,联合 1/6 + 5 等价 | test_lifecycle |
 | `app.mojo#openapi` | 0 | 0 | auto(联合口径) | test_openapi_auto |
 | `app.mojo#bodylimit` | 1 | 1 | auto(杀 597 恰零限额) | test_body_limit |
+| `tasks/history` | 2 | 2 | auto 2/5 + 3 良性(重试/merge/dur 等价) | test_redis_history |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

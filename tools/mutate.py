@@ -90,6 +90,15 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # tasks/history auto flips (214 轮定性): 296 adds ONE extra 10ms
+    # retry when waits hits 0 (the loop body only sleeps and
+    # decrements — a timing-boundary no-op, the acquire-break path
+    # is unchanged). 335 is a max-merge: equal attempts assign the
+    # same value. 343 recomputes duration at dur == 0, which yields
+    # the same 0 (identical timestamps).
+    "auto: line 296 flip 'while waits > 0:'",
+    "auto: line 335 flip 'if msg.attempts > old.value().attempts:'",
+    "auto: line 343 flip 'if dur < 0:'",
     # app.mojo auto flips (213 轮定性,三绑定 #lifecycle/#openapi/
     # #bodylimit): line 787 assigns an empty tag the struct already
     # defaults to — the emitter re-guards emptiness (gen.mojo 567),
@@ -1295,6 +1304,7 @@ MUTANTS = {
     "src/nova/app.mojo#lifecycle": ("tests/test_lifecycle.mojo", []),
     "src/nova/app.mojo#openapi": ("tests/test_openapi_auto.mojo", []),
     "src/nova/app.mojo#bodylimit": ("tests/test_body_limit.mojo", []),
+    "src/nova/tasks/history.mojo": ("tests/test_redis_history.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',
