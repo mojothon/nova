@@ -18,7 +18,7 @@ Validates:
 from std.collections import List
 from std.python import Python, PythonObject
 
-from nova.http.httpdate import http_date, parse_http_date
+from nova.http.httpdate import _four_digits, http_date, parse_http_date
 from nova.testing.check import check
 
 
@@ -200,6 +200,46 @@ def _test_two_digit_years() raises:
         "2-digit: 69 is 2069, "
         + String(parse_http_date("Tuesday, 01-Jan-69 00:00:00 GMT")),
     )
+    check(
+        parse_http_date("Wednesday, 01-Jan-00 00:00:00 GMT") == 946684800,
+        "2-digit: 00 is 2000, not rejected as a bad number",
+    )
+
+
+def _test_boundary_letters_and_padding() raises:
+    """Boundary letters in the case ladder and rung boundaries in the
+    year pad.
+
+    The month normalizer shifts the FIRST letter up (lowercase 97-122
+    → uppercase) and the REST down (uppercase 65-90 → lowercase); the
+    existing witnesses use ``nov``/``NOV`` whose letters never sit on
+    the 97/65 rungs. ``apr``/``aug`` start with 'a' (exactly 97) and
+    an all-caps ``jAN`` puts 'A' (exactly 65) in the second slot —
+    a rung shift mis-normalizes exactly there. The four-digit year
+    pad has the same ladder at 10/100/1000.
+    """
+    check(
+        parse_http_date("Sun, 06 apr 1994 08:49:37 GMT")
+            == parse_http_date("Sun, 06 Apr 1994 08:49:37 GMT"),
+        "a month starting with 'a' (97) still normalizes",
+    )
+    check(
+        parse_http_date("Sun, 06 jAN 1994 08:49:37 GMT")
+            == parse_http_date("Sun, 06 Jan 1994 08:49:37 GMT"),
+        "an 'A' (65) in the second slot still normalizes",
+    )
+    check(
+        parse_http_date("Sun, 06 auG 1994 08:49:37 GMT")
+            == parse_http_date("Sun, 06 Aug 1994 08:49:37 GMT"),
+        "a lowercase 'a' first letter in the second month spelling",
+    )
+    # the year pad ladder: every rung boundary renders four digits
+    check(_four_digits(9) == "0009", "one digit year pads")
+    check(_four_digits(10) == "0010", "the 10 rung")
+    check(_four_digits(99) == "0099", "two digit year pads")
+    check(_four_digits(100) == "0100", "the 100 rung")
+    check(_four_digits(999) == "0999", "three digit year pads")
+    check(_four_digits(1000) == "1000", "the 1000 rung")
 
 
 def _test_round_trips() raises:
@@ -253,6 +293,7 @@ def main() raises:
     _test_rejects_what_is_not_a_date()
     _test_accepts_the_lenient_things()
     _test_two_digit_years()
+    _test_boundary_letters_and_padding()
     _test_round_trips()
     _test_agrees_with_python()
     print("httpdate: all passed")

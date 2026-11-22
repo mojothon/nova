@@ -90,6 +90,19 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # http/httpdate auto flips (206 轮定性): the case-normalization
+    # guards flip at the <= boundary (z/Z, 122/90) — no month name
+    # or zone token (GMT/UTC: g,m,t,u,c) contains those letters in
+    # the relevant slot, so a shifted rung never changes a match
+    # (alphabet pigeonhole). line 252 corrupts only parts[0] — the
+    # weekday slot the parser never reads.
+    "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:'",
+    "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:'",
+    "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:'",
+    "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:'",
+    "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:'",
+    "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:'",
+    "auto: line 252 flip 'elif start < 0:'",
     # core/datetime auto flips (205 轮定性): lines 105/161 guard the
     # '.ffffff' emission behind us > 0 — the branch differs only
     # when the realtime clock lands exactly on zero microseconds
