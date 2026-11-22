@@ -121,6 +121,17 @@ MUTANTS = {
          'out.append(step.__getitem__(PythonObject("mode")))',
          'names lists the mode instead of the name'),
     ]),
+    "src/nova/orm/query.mojo#groupby": ("tests/test_orm.mojo", [
+        ('        var n_groups = len(self._group_cols)\n        if n_groups == 0:\n            return PythonObject("")',
+         '        var n_groups = len(self._group_cols)\n        if n_groups == 0:\n            return PythonObject("GROUP BY ")',
+         'a query with no grouping still gains a GROUP BY clause'),
+        ('            var col = _quote_ident(String(self._group_cols[i]))',
+         '            var col = _quote_ident(String(self._group_cols[0]))',
+         'every grouped column quotes the first one'),
+        ('        return PythonObject("GROUP BY " + String(cols_str))',
+         '        return PythonObject(String(cols_str))',
+         'the GROUP BY clause loses its keyword'),
+    ]),
     "src/nova/orm/query.mojo#orderby": ("tests/test_orm.mojo", [
         ('    def order_by(mut self, column: String) raises:\n        _ = self._order_cols.append(String(column))\n        _ = self._order_descs.append(0)',
          '    def order_by(mut self, column: String) raises:\n        _ = self._order_cols.append(String(column))\n        _ = self._order_descs.append(1)',

@@ -22,6 +22,16 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 分隔符模式全库扫描 + group_by 多列面钉死(197 轮)
+196 轮双重叠加分隔符 bug 的推广:全库 grep append(", ") 邻接
+join —— **模式全库唯一**(query.mojo 已修),_build_group_by 走
+的是纯 join 正确形态。但其多列路径同样零见证(所有见证停在单
+列 role)。test_group_by_face:文本精确断言 GROUP BY "role",
+"id" + 执行断言((role,id) 对全异 → 5 组 vs 单列 3 组)。#group
+by 键 3 变异(空表仍得 GROUP BY / 列索引漂移 / 丢关键字)全杀
+灭。**姊妹渲染函数同构但不同形态 —— 一个有 bug 一个没有,分
+隔符形态要逐函数核而非类推。**
+
 ## order_by 多列面钉死 —— 真生产 BUG 首例(196 轮)
 单列见证 blind 多列:order_by(role).order_by_desc(id) 渲染出
 **ORDER BY "role" ASC, , , "id" DESC —— 无效 SQL**。手写分隔
@@ -150,7 +160,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(151 键 647 发 = 646 杀灭 + 1 良性存活)
+## 基线(152 键 650 发 = 649 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -294,6 +304,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#bare` | 4 | 4 | — | test_orm |
 | `orm/query#limoff` | 6 | 6 | — | test_orm |
 | `orm/query#orderby` | 5 | 5 | — | test_orm |
+| `orm/query#groupby` | 3 | 3 | — | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
 | `orm/query#ops` | 6 | 6 | — | test_orm |

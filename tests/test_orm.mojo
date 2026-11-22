@@ -340,7 +340,36 @@ def test_order_by_face() raises:
             + String(top[0].as_int()))
     engine.close()
 
+def test_group_by_face() raises:
+    """Multi-column GROUP BY: every existing witness groups one column.
+
+    The parallel append/join in ``_build_group_by`` was never walked
+    past its first term — a dropped keyword, a column-index drift or
+    a lost separator between terms is invisible to single-column
+    witnesses. Execution sees the difference too: grouping by
+    (role, id) yields five groups where role alone yields three.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    # SQL text: both columns, in call order, comma-separated
+    var q = Query[User]()
+    q.select_col("role")
+    q.group_by("role")
+    q.group_by("id")
+    var built = String(q._build()[0])
+    check(built.find('GROUP BY "role", "id"') >= 0,
+          "multi-column GROUP BY text: " + built)
+
+    # execution: (role, id) pairs are all distinct -> 5 groups,
+    # where grouping by role alone would give 3
+    check(len(q.all_with(engine)) == 5,
+          "grouping by role and id keeps every pair distinct")
+    engine.close()
+
 def main() raises:
+    test_group_by_face()
     test_order_by_face()
     test_limit_offset_boundaries()
     test_filter_op_family()
