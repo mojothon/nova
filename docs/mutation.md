@@ -618,7 +618,22 @@ DELETE 与空 SELECT 直接 _DONE —— 首版见证用 DELETE 杀不动,
 ②防御性 NULL 守卫翻转到 strlen(0) 的 UB 路径,但触发条件在
 真实查询里不存在 —— 白名单并写明理由;③死守卫(被前一分支
 完全覆盖)是两个方向同答案的等价变异。
-## 基线(197 键 1119 发 = 878 杀灭 + 91 良性存活 + 16 崩溃类)
+## app openapidocs 入册 + graceful 定性(232 轮)
+app.mojo 增量 7 等值翻转分两簇:mount_openapi_docs 四守卫
+(GET 过滤/spec 探测/docs 探测/descs 过滤)由 test_openapi_docs
+绑 #tag 第二测试键全杀;SSL 守卫 965/992/993 在 run() serve 路径
+不可达不入册。descs 过滤的杀法走了弯路:用户同时注册两个 doc
+路由会早退(776 if has_spec and has_docs return),descs 循环根本
+不跑 —— 翻转不可达;既有 test 1 的 assert_false(\"/docs\") 杀不
+到,因为挂载路由在 walk 之后才加入,metas 里本就没有。真分支
+是\"只注册其一\":部分注册走 descs 循环,过滤守卫承重 —— 新见证
+只注册 /openapi.json,断言 stored spec 无泄漏。
+graceful 五 auto 翻转:1 即杀(timeout_ms),4 个 pthread/signal
+防御守卫测试流不可达,白名单化并注明理由;键不入册。
+教训:①早退分支让下游守卫不可达,见证要构造\"走到\"该守卫的
+输入(部分注册);②第二测试绑定用 #tag 键复用同一源文件;③
+调试变异最好手动 apply + 临时 dbg 测试打印,比盲改快。
+## 基线(198 键 1123 发 = 882 杀灭 + 91 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -812,6 +827,8 @@ DELETE 与空 SELECT 直接 _DONE —— 首版见证用 DELETE 杀不动,
 | `agent/http_events` | 1 | 1 | auto 1/2 + 1 良性(rc==2 精确窗口不可达) | test_agent_hitl |
 | `agent/http_pipeline` | 1 | 1 | auto 1/1 即杀 | test_agent_pipeline |
 | `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
+| `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
+| `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

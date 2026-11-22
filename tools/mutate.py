@@ -316,6 +316,14 @@ BENIGN_SURVIVORS = {
     # early-returns on db == "" before the guard, and the dedupe and
     # approval tests never configure db_path.
     "persist conn caching inverted",
+    # graceful auto eq-flips (232 轮定性): pthread_create/join rc and
+    # signal()==-1 guards are defensive FFI error paths — the test
+    # flow never spawns/joins threads or hits signal failure, so the
+    # flipped raise-on-success is unreachable.
+    "auto: line 111 flip 'if Int(rc) != 0:'",
+    "auto: line 123 flip 'if Int(rc) != 0:'",
+    "auto: line 230 flip 'if Int(r1) == -1:'",
+    "auto: line 235 flip 'if Int(r2) == -1:'",
     # sqlite_ffi auto eq-flips (231 轮定性): five NULL/zero guards on
     # errmsg/column_name are defensive (SQLite never returns NULL for
     # valid queries; strlen(0) UB is unreachable in practice), and the
@@ -1532,6 +1540,20 @@ MUTANTS = {
         ('    if _is_none(conn):',
          '    if not _is_none(conn):',
          'persist conn caching inverted'),
+    ]),
+    "src/nova/app.mojo#openapidocs": ("tests/test_openapi_docs.mojo", [
+        ('            if metas[i].method != "GET":',
+         '            if metas[i].method == "GET":',
+         'GET filter inverted — user /openapi.json overwritten'),
+        ('            if metas[i].path == "/openapi.json":',
+         '            if metas[i].path != "/openapi.json":',
+         'spec detection inverted — mounted route re-added'),
+        ('            if metas[i].path == "/docs":',
+         '            if metas[i].path != "/docs":',
+         'docs detection inverted — mounted route re-added'),
+        ('            if meta.method == "GET" and (',
+         '            if meta.method != "GET" and (',
+         'spec descs filter inverted — /docs leaks into spec'),
     ]),
     "src/nova/cli/dev.mojo": ("tests/test_hot_reload.mojo", [
         ('                if name.find(self._exclude_patterns[j]) != -1:',

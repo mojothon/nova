@@ -14,6 +14,7 @@ registered appearing in everybody's app.  Validates what replaced it:
 from std.collections import List
 
 from nova import Nova, NovaRequest, Response, text, TestClient, body_text
+from nova.app import _openapi_docs_store_get
 
 
 def assert_true(condition: Bool, msg: String = "") raises:
@@ -82,6 +83,25 @@ def test_user_registered_kept() raises:
                 "user /openapi.json handler must be kept")
     assert_true(body_text(client.get("/docs")) == "world",
                 "user /docs handler must be kept")
+
+    # The user's doc routes are handlers, not spec content: they must
+    # be filtered OUT of the generated descs (a ==-to-!= flip in the
+    # walk filter leaks them into the stored spec).  The stored spec
+    # is never served here (the user handler wins) - the store itself
+    # is the only place the leak is observable.
+    var stored = _openapi_docs_store_get("spec")
+    assert_true(
+        stored.find("/docs") < 0,
+        "user /docs must not leak into the generated spec",
+    )
+    assert_true(
+        stored.find("/openapi.json") < 0,
+        "user /openapi.json must not leak into the generated spec",
+    )
+    assert_true(
+        stored.find("/hello") >= 0,
+        "normal routes still make it into the spec",
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -191,12 +211,40 @@ def test_custom_metadata() raises:
 # Runner
 # ═══════════════════════════════════════════════════════════════════
 
+
+
+def test_partial_doc_registration_filters_spec() raises:
+    """A user-registered /openapi.json must not enter the spec.
+
+    Registering BOTH doc routes early-returns in
+    ``mount_openapi_docs`` - the descs loop never runs. With only
+    ONE doc route registered, the walk proceeds and the descs
+    filter must drop that user doc route from the generated spec.
+    The filter flip leaks it into the store.
+    """
+    var app = Nova()
+    app.get("/hello", hello)
+    app.get("/openapi.json", hello)  # ONLY the spec route
+    app.mount_openapi_docs()
+    var client = TestClient.from_app(app)
+    assert_status(client.get("/openapi.json"), 200)
+    var stored = _openapi_docs_store_get("spec")
+    assert_true(
+        stored.find('"/openapi.json"') < 0,
+        "user /openapi.json must be filtered from the generated spec",
+    )
+    assert_true(
+        stored.find('"/hello"') >= 0,
+        "normal routes still make it into the spec",
+    )
+
 def main() raises:
     var total = 0
     var passed = 0
     var tests = List[String]()
     tests.append("test_explicit_mount")
     tests.append("test_user_registered_kept")
+    tests.append("test_partial_doc_registration_filters_spec")
     tests.append("test_idempotent_mount")
     tests.append("test_no_docs_without_mount")
     tests.append("test_switch_defaults_off_and_flips_both_ways")
@@ -211,6 +259,8 @@ def main() raises:
                 test_explicit_mount()
             elif name == "test_user_registered_kept":
                 test_user_registered_kept()
+            elif name == "test_partial_doc_registration_filters_spec":
+                test_partial_doc_registration_filters_spec()
             elif name == "test_idempotent_mount":
                 test_idempotent_mount()
             elif name == "test_no_docs_without_mount":

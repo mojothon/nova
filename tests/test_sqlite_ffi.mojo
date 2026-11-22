@@ -450,7 +450,7 @@ def test_executemany_steps_rows() raises:
         var row2 = List[DbValue]()
         _ = row2.append(DbValue.integer(Int64(1)))
         _ = seq2.append(row2^)
-        _ = db.executemany("SELECT x FROM r WHERE x = ?", seq2^)
+        _ = db.executemany("SELECT x FROM r WHERE x = ?", seq2)
     finally:
         db.close()
 
