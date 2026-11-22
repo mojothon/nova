@@ -28,7 +28,8 @@ from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.agent import _str_to_bytes
 from nova.agent.http_state import agent_cell
-from nova.agent.store import AgentPersistence, persist_save_task
+from nova.agent.http_state import _approval_id_for_message
+from nova.agent.store import AgentPersistence, persist_save_task, persist_upsert_approval
 from nova.agent.http import (
     AgentEventSource,
     _bytes_to_str,
@@ -666,6 +667,49 @@ def test_task_row_shape_survives_persistence() raises:
     )
     _ = os_mod.unlink(path)
 
+
+
+def test_persisted_pending_lookup() raises:
+    """A persisted pending approval is found by message.
+
+    With no in-memory entry, ``_approval_id_for_message`` falls back
+    to the persisted ``pending`` rows and matches by message — a
+    ``==``→``!=`` flip in that loop answers \"\" for every persisted
+    approval, so the replay guard silently loses its archive.
+    """
+    var tmp = Python.import_module("tempfile")
+    var os_mod = Python.import_module("os")
+    var mk = tmp.mkstemp(suffix=".sqlite3")
+    _ = os_mod.close(Int(py=mk[0]))
+    var path = String(py=mk[1])
+
+    var p = AgentPersistence(path)
+    persist_upsert_approval(
+        p.conn,
+        "appr-persisted",
+        "the unique message",
+        "bash",
+        "{}",
+        "call-1",
+        "task-1",
+        "pending",
+        "",
+    )
+    _ = p.close()
+
+    agent_state_reset()
+    agent_cell()[].cfg_set("llm_url", "http://127.0.0.1:9/v1")
+    agent_cell()[].cfg_set("db_path", path)
+    # nothing in memory: the lookup must reach the persisted row.
+    var got = _approval_id_for_message("the unique message")
+    assert_true(
+        got == "appr-persisted",
+        "persisted pending found by message, got " + got,
+    )
+    var miss = _approval_id_for_message("another message")
+    assert_true(miss == "", "unrelated message answers empty")
+    _ = os_mod.unlink(path)
+
 def main() raises:
     try:
         test_agent_hitl()
@@ -675,6 +719,7 @@ def main() raises:
         test_agent_hitl_sse_events()
         test_stream_pause_frame()
         test_task_row_shape_survives_persistence()
+        test_persisted_pending_lookup()
         test_inflight_dedupe()
         print("test_agent_hitl: PASS (SSE approval event bus)")
         test_agent_event_source()

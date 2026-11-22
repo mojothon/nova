@@ -1540,6 +1540,9 @@ MUTANTS = {
         ('    if _is_none(conn):',
          '    if not _is_none(conn):',
          'persist conn caching inverted'),
+        ('            if String(pending[i]["message"]) == message:',
+         '            if String(pending[i]["message"]) != message:',
+         "persisted pending lookup inverted"),
     ]),
     "src/nova/app.mojo#openapidocs": ("tests/test_openapi_docs.mojo", [
         ('            if metas[i].method != "GET":',

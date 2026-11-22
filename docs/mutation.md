@@ -633,7 +633,19 @@ graceful 五 auto 翻转:1 即杀(timeout_ms),4 个 pthread/signal
 教训:①早退分支让下游守卫不可达,见证要构造\"走到\"该守卫的
 输入(部分注册);②第二测试绑定用 #tag 键复用同一源文件;③
 调试变异最好手动 apply + 临时 dbg 测试打印,比盲改快。
-## 基线(198 键 1123 发 = 882 杀灭 + 91 良性存活 + 16 崩溃类)
+## 白名单复审 + persisted pending 见证(233 轮)
+白名单 116 条全量审计:auto 风格 114 条逐条回查源行(行号 +
+翻转后代码仍在原行)、curated 风格 2 条回查模式唯一性 —— 零漂移
+零孤儿。multi 的 ==/!= 增量为零(auto 1 条,已被 curated 覆盖);
+http_state 增量一条:persisted pending 按消息查回循环 —— 见证
+直接调用 _approval_id_for_message(模块内函数,无需 HTTP 流程):
+persist_upsert_approval 写 pending 行 + cfg_set db_path,内存
+无命中时回查持久层,断言按消息找到 id 且无关消息答空。
+教训:①curated 追加条目要插在该键 rules 列表闭括号之前,插到
+]) 之后会造裸元组语法错(好在 ast.parse 拦住了,文件未写坏);
+②模块内函数直接调用比走 HTTP 快得多,守卫在 db 配置流才可达
+时用 AgentPersistence(path) 造持久层前置。
+## 基线(198 键 1124 发 = 883 杀灭 + 91 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -834,7 +846,7 @@ graceful 五 auto 翻转:1 即杀(timeout_ms),4 个 pthread/signal
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |
 | `mcp/registration` | 5 | 5 | curated 5/5(handler_name 键契约) | test_mcp |
 | `agent/multi` | 4 | 4 | curated 4/5 + 1 崩溃即捕获(planner 构造翻转) | test_agent_multi |
-| `agent/http_state` | 3 | 3 | curated 3/4 + 1 良性(conn 缓存守卫 hitl 流不可达) | test_agent_hitl |
+| `agent/http_state` | 5 | 5 | curated 5/6 + 1 良性(conn 缓存守卫不可达) | test_agent_hitl |
 | `cli/dev` | 4 | 4 | curated 4/4(排除反转/跳过反转/新文件/或→且) | test_hot_reload |
 | `agent/http_approval` | 7 | 7 | curated 7/7(三 handler 守卫/重放去重/任务行形状) | test_agent_hitl |
 | `agent/agent` | 2 | 2 | curated 2/2(deny 去重/allow 精确移除) | test_agent_toolkit |
