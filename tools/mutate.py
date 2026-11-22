@@ -90,6 +90,19 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # app.mojo auto flips (213 轮定性,三绑定 #lifecycle/#openapi/
+    # #bodylimit): line 787 assigns an empty tag the struct already
+    # defaults to — the emitter re-guards emptiness (gen.mojo 567),
+    # so the assignment is idempotent. 869/1046 guard a loop over
+    # the (possibly empty) startup/shutdown handler list — flipped,
+    # the loop over zero handlers is a no-op. 998/1017 guard the
+    # graceful-shutdown paths of Nova.run(), which block in a serve
+    # loop — unreachable offline (environment dependency).
+    "auto: line 787 flip 'if tag.byte_length() > 0:'",
+    "auto: line 869 flip 'if len(startup) > 0:'",
+    "auto: line 998 flip 'if graceful_shutdown_ms > 0:'",
+    "auto: line 1017 flip 'elif graceful_shutdown_ms > 0:'",
+    "auto: line 1046 flip 'if len(shutdown) > 0:'",
     # middlewares/logger auto flip (212 轮定性): line 98 (status >= 500)
     # flipped to > 500 lands the exact-500 response in the next band
     # (>= 400), which emits identical text — the 5xx band exists only
@@ -1279,6 +1292,9 @@ MUTANTS = {
     "src/nova/routing/raw.mojo": ("tests/test_routing_raw.mojo", []),
     "src/nova/gateway.mojo": ("tests/test_gateway_wsgi_asgi.mojo", []),
     "src/nova/middlewares/logger.mojo": ("tests/test_logger_fields.mojo", []),
+    "src/nova/app.mojo#lifecycle": ("tests/test_lifecycle.mojo", []),
+    "src/nova/app.mojo#openapi": ("tests/test_openapi_auto.mojo", []),
+    "src/nova/app.mojo#bodylimit": ("tests/test_body_limit.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',

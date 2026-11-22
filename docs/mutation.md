@@ -22,6 +22,19 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## app.mojo 三绑定入册(213 轮)
+六条件行分属四行为面,set_max_body_size/路由 tag/startup/
+shutdown/graceful。拆 #lifecycle/#openapi/#bodylimit 三键。联合
+1 杀(597:恰零限额 —— set_max_body_size(0) 必须是'全部拒收'
+而非'解除限制',test_body_limit 既有恰零见证跨文件杀灭 —— 
+**键绑对文件后既有见证即杀灭面,无需新写**)。等价 5:787 空 Indi
+tag 赋值幂等(下游发射器 567 行重查空 —— **下游重守卫使上游赋
+值等价**)、869/1046 空列表循环空转(211 型第三次出现)、998/
+1017 run() 阻塞于 serve 循环离线不可达(208 型环境依赖)。本
+轮零新见证 —— 纯定性轮:五个存活全部等价或环境性,唯一真缺口
+已被既有见证覆盖。**绑定全对的模块入册成本趋零** —— 清扫进入
+收益递减区。
+
 ## 小面清扫四模块 + 重构可测化(212 轮)
 core/middleware(2:Pipeline 索引双界 —— 两翻转全 OOB 崩溃类,
 恰界语义已杀)、routing/raw(3:_raw_key 与 methods_for 的前导
@@ -357,7 +370,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(169 键 806 发 = 729 杀灭 + 24 良性存活 + 7 崩溃类)
+## 基线(172 键 824 发 = 730 杀灭 + 29 良性存活 + 7 崩溃类)
+  (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
+  唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
   变异按唯一集计 —— 联合杀灭口径)
 
@@ -521,6 +536,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `routing/raw` | 2 | 2 | auto 2/3 + 1 良性(sp 鸽笼) | test_routing_raw |
 | `gateway` | 1 | 1 | auto 1/1 | test_gateway_wsgi_asgi |
 | `middlewares/logger` | 3 | 3 | auto 3/4 + 1 良性(带等价) | test_logger_fields |
+| `app.mojo#lifecycle` | 0 | 0 | auto,6 唯一变异 × 3 绑定,联合 1/6 + 5 等价 | test_lifecycle |
+| `app.mojo#openapi` | 0 | 0 | auto(联合口径) | test_openapi_auto |
+| `app.mojo#bodylimit` | 1 | 1 | auto(杀 597 恰零限额) | test_body_limit |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
