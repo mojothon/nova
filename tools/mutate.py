@@ -90,6 +90,11 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # orm/mysql auto flips (208 轮定性): line 186 (last_row_id > 0)
+    # guards a cursor.lastrowid read that only executes against a
+    # real MySQL server — unreachable in the offline DSN unit
+    # (test_db_smoke skips without NOVA_TEST_MYSQL_URL).
+    "auto: line 186 flip 'if self._last_row_id > 0:'",
     # orm/rowvalue auto flips (207 轮定性): every survivor reads one
     # byte past the end of a NUL-terminated string — the 0 byte is
     # rejected by every subsequent check exactly where the original
@@ -1241,6 +1246,7 @@ MUTANTS = {
          'the relationships quoter stops escaping embedded quotes'),
     ]),
     "src/nova/orm/rowvalue.mojo": ("tests/test_rowvalue.mojo", []),
+    "src/nova/orm/mysql.mojo": ("tests/test_mysql_dsn.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',

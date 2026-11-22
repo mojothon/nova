@@ -22,6 +22,18 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## MySQL DSN 解析零见证面钉死(208 轮:orm/mysql 入册)
+_parse_mysql_url 是纯函数但唯一覆盖(test_db_smoke)需要真服务
+器且无服务器时 SKIP —— **SKIP 的测试不是见证**:离线时整个面
+盲。新建 test_mysql_dsn(全形状/缺省省略/空部件四型/拒绝两条)
+并入册。auto 6/7 一轮杀灭 —— **空部件边界全部在位置 0**:空
+userinfo(@host)、空用户(:pass@)、空主机(:3308/db 与 u@/db),
+翻转在 0 处或误抛或把两部件粘连。等价 1 白名单:186 last_row_id
+守卫需真服务器 —— **离线不可达白名单要写明依赖**(与 205 轮时
+钟竞态同类:环境依赖不可构造)。SKIP 优先于覆盖的教训:外部服
+务驱动的冒烟测试可以把纯解析逻辑一并带走,使其在 CI 离线环境
+恒盲 —— 纯逻辑要有自己的离线单元见证。
+
 ## --auto 定性第九轮(207 轮:orm/rowvalue 入册)
 rowvalue 15 条件行入册(专测 test_rowvalue 已存在但键未注册 ——
 入册滞后)。15 条 auto:真缺口三处 —— **数字档位**(既有见证
@@ -281,7 +293,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(159 键 731 发 = 703 杀灭 + 17 良性存活 + 4 崩溃类)
+## 基线(160 键 738 发 = 709 杀灭 + 18 良性存活 + 4 崩溃类)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -433,6 +445,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `core/datetime` | 14 | 14 | auto 12/17 + 3 良性,2 崩溃类 | test_core_datetime |
 | `http/httpdate` | 13 | 13 | auto 13/20 + 7 良性 | test_httpdate |
 | `orm/rowvalue` | 4 | 4 | auto 4/15 + 9 良性,2 崩溃类 | test_rowvalue |
+| `orm/mysql` | 6 | 6 | auto 6/7 + 1 良性(186 离线不可达) | test_mysql_dsn |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
