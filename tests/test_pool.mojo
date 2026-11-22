@@ -17,7 +17,7 @@ from std.collections import List
 
 from nova.orm.pool import ConnectionPool
 from nova.orm.pool import _url_to_path
-from nova.orm.pool_session import PooledSession, _quote_ident
+from nova.orm.pool_session import PooledSession, _quote_ident, _quote_py_list
 from nova.orm.model import NovaModel
 from nova.testing.check import check
 
@@ -118,6 +118,15 @@ def test_pool_session_quoter_escapes() raises:
     """
     check(_quote_ident('my"stmt') == '"my""stmt"',
           "the pool_session quoter escapes embedded quotes")
+
+    # the plural sibling in the same module — pinned like the
+    # singular copy
+    var names = Python.list()
+    names.append("a\"b")
+    names.append("plain")
+    var quoted = _quote_py_list(names)
+    check(String(quoted[0]) == '"a""b"' and String(quoted[1]) == '"plain"',
+          "the pool plural quoter escapes and keeps call order")
 
 def test_pool_create_sqlite() raises:
     """Create a SQLite connection pool and verify it opens."""

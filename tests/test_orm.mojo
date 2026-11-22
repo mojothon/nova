@@ -177,6 +177,15 @@ def test_query_builder_sql_text() raises:
         "the Engine method copy escapes embedded quotes",
     )
 
+    # the Engine plural quoter is a FOURTH copy — escaping and
+    # per-index order pinned together
+    var names = Python.list()
+    names.append("a\"b")
+    names.append("plain")
+    var quoted = Engine[SQLiteFFIDriver]._quote_idents(names)
+    check(String(quoted[0]) == '"a""b"' and String(quoted[1]) == '"plain"',
+        "the Engine plural quoter escapes and keeps call order")
+
 
 def test_bare_query_operates_on_whole_table() raises:
     """count/exists/update/delete with NO filters hit the bare-SQL arm.

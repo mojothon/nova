@@ -19,6 +19,7 @@ from std.python import Python, PythonObject
 from nova.orm.async_engine import (
     _py_helpers,
     _quote_ident,
+    _quote_idents,
 )
 from nova.orm import (
     AsyncEngine,
@@ -366,6 +367,15 @@ def test_pure_helpers_dsn_quote_and_conn_error() raises:
         _quote_ident("we\"ird") == "\"we\"\"ird\"",
         "an embedded quote doubles",
     )
+
+    # the async module has its own plural quoter — pinned like the
+    # singular one
+    var names = Python.list()
+    names.append("a\"b")
+    names.append("plain")
+    var quoted = _quote_idents(names)
+    assert_true(String(quoted[0]) == '"a""b"' and String(quoted[1]) == '"plain"',
+                "the async plural quoter escapes and keeps call order")
 
     # 3. Connection-error triage: retryable vs. healthy-connection SQL errors.
     var mkerrno = Python.evaluate(

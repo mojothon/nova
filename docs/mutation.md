@@ -22,6 +22,14 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## _quote_idents 复数姊妹第四层(201 轮)
+200 轮单数副本扫完,第四层自然浮现:engine._quote_idents、
+async_engine._quote_idents、pool_session._quote_py_list 三份
+**批量版零见证**(测试零引用)。补三见证(转义 + 调用序双断
+言:['a"b','plain'] → ["a""b","plain"]) + 6 变异(每副本丢转
+义 + 索引漂移恒取首项)全杀灭。**姊妹面是分层结构:单数钉完
+才见复数 —— 扫描按调用链下钻,不是一次性普查。**
+
 ## 六份 _quote_ident 副本姊妹面(200 轮)
 _quote_ident 在 orm 里有**六份副本**(query/engine/async_
 engine/migration/pool_session/relationships)—— 转义逻辑同形,
@@ -192,7 +200,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(156 键 657 发 = 656 杀灭 + 1 良性存活)
+## 基线(156 键 663 发 = 662 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -227,7 +235,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `observability/trace/native` | 4 | 4 | — | test_trace_span |
 | `cli/doctor` | 4 | 4 | — | test_serve_doctor |
 | `testing/transport` | 4 | 4 | — | test_transport_client |
-| `orm/async_engine` | 4 | 4 | — | test_async_orm |
+| `orm/async_engine` | 6 | 6 | — | test_async_orm |
 | `http/tls_server` | 4 | 4 | — | test_tls_timeouts |
 | `llm/max_engine` | 4 | 4 | — | test_llm_extra |
 | `mcp/server` | 4 | 4 | — | test_mcp |
@@ -242,8 +250,8 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `mcp/wire` | 4 | 4 | — | test_mcp_client |
 | `ws/room` | 4 | 4 | — | test_wsroom |
 | `orm/session` | 4 | 4 | — | test_orm |
-| `orm/pool_session` | 5 | 5 | — | test_pool |
-| `orm/engine` | 1 | 1 | — | test_orm |
+| `orm/pool_session` | 7 | 7 | — | test_pool |
+| `orm/engine` | 3 | 3 | — | test_orm |
 | `orm/relationships` | 1 | 1 | — | test_rel_mig |
 | `agent/vendor` | 4 | 4 | — | test_agent |
 | `http/sse_fanout` | 4 | 4 | — | test_sse_journal_fanout |
