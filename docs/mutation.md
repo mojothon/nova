@@ -22,6 +22,16 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## LIMIT/OFFSET 端点含端点钉死(194 轮)
+"0 = 子句缺席"是 limit/offset 的文档化契约 —— 三个 SQL 臂
+(SELECT/UPDATE/DELETE)的渲染守卫 > 0 翻 >= 0 后:SELECT 侧
+LIMIT 0 静默清空查询(执行级杀灭)、OFFSET 0 渲染进 SQL 文本
+(OFFSET 0 执行级是 no-op —— 只能靠 _build 文本断言杀灭,再次
+验证"SQL 文本断言是执行面的独有观测点");UPDATE/DELETE 侧
+LIMIT 0 是语法错误(既有 bare 测试直接杀灭 —— 恒真守卫在带
+语法的驱动上是免费杀灭面)。值渲染 ±1 由跳行执行测试杀灭
+(ids 4,5)。query#limoff 键 6/6。
+
 ## 共享守卫的调用方边界钉死(193 轮)
 _decode_signed 是 int2/int4/int8 三个调用方共享的严格解析器,
 已注册变异只覆盖共享守卫(if acc > max_pos 翻 >=,int8 见证
@@ -118,7 +128,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(148 键 636 发 = 635 杀灭 + 1 良性存活)
+## 基线(149 键 642 发 = 641 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -259,6 +269,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `http/responses#array` | 1 | 1 | — | test_json_response |
 | `observability/trace/context#bounds` | 5 | 5 | — | test_tracestate |
 | `orm/query#bare` | 4 | 4 | — | test_orm |
+| `orm/query#limoff` | 6 | 6 | — | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
 | `orm/query#ops` | 6 | 6 | — | test_orm |

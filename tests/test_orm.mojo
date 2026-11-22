@@ -255,7 +255,60 @@ def test_filter_op_family() raises:
           "eq OR lt unions: the boundary id is outside the eq branch")
     engine.close()
 
+def test_limit_offset_boundaries() raises:
+    """LIMIT/OFFSET endpoints: 0 means "clause absent", not "zero rows".
+
+    The render guards are ``> 0`` on all three SQL arms; flipped to
+    ``>= 0`` they render ``LIMIT 0``/``OFFSET 0`` into every unset
+    query — LIMIT 0 silently empties a SELECT and, on UPDATE/DELETE,
+    LIMIT 0 is a syntax error the driver rejects. The value
+    renderers are just as observable: an off-by-one changes which
+    rows come back.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    # limit(0) is the documented "no limit" — every row comes back
+    var q = Query[User]()
+    q.order_by("id")
+    q.limit(0)
+    check(len(q.all_with(engine)) == 5,
+          "limit(0) does not cap the query")
+
+    # offset skips rows: limit(2)+offset(3) over id order -> ids 4,5
+    q = Query[User]()
+    q.order_by("id")
+    q.limit(2)
+    q.offset(3)
+    var rows = q.all_with(engine)
+    check(len(rows) == 2,
+          "limit(2)+offset(3) yields two rows")
+    check(rows[0][0].as_int() == 4 and rows[1][0].as_int() == 5,
+          "the first three ids were skipped")
+
+    # offset(0) is a no-op, and the clause must stay ABSENT from the
+    # SQL text — a rendered OFFSET 0 is invisible to execution
+    q = Query[User]()
+    q.order_by("id")
+    q.limit(2)
+    q.offset(0)
+    var built = String(q._build()[0])
+    check(built.endswith("LIMIT 2") and built.find("OFFSET") == -1,
+          "offset(0) renders no OFFSET clause: " + built)
+
+    # limit(0) keeps the clause absent from the SQL text too
+    q = Query[User]()
+    q.order_by("id")
+    q.limit(0)
+    q.offset(1)
+    built = String(q._build()[0])
+    check(built.endswith("OFFSET 1") and built.find("LIMIT") == -1,
+          "limit(0) renders no LIMIT clause: " + built)
+    engine.close()
+
 def main() raises:
+    test_limit_offset_boundaries()
     test_filter_op_family()
     test_bare_query_operates_on_whole_table()
 
