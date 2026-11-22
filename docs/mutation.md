@@ -686,7 +686,21 @@ mixed body 使 required 逗号断言失效 —— 已在 235 轮记过,本轮
 复核发现 operationsId 断言要放 Router 派生 spec 上。
 教训:ref 工具函数直接调用最小化见证面(5 断言杀 5 守卫);
 等价定性要写清不变量(原版在该边界同样不产 ref)。
-## 基线(199 键 1148 发 = 907 杀灭 + 99 良性存活 + 16 崩溃类)
+## openapi/gen 类型工具簇(237 轮)
+gen#auto 24 → 36(28 杀 + 10 白名单)。新杀四条:_json_type_of 的
+List[] 空内层(翻转后发射 items:string)、float SIMD 在下标 0
+映射 number(> 翻转边界,非 float SIMD 走 integer 分支对照)、
+_sub_index 等长针匹配(翻转后等长返回 -1)、全 Optional struct
+无 required 数组(_OptOnly 夹具,len(req) > 0 翻转必发射空数组)。
+白名单两条:点号不可能出现在反射类型名首位(等价)、_char_index
+start<0 归零防护界(调用方传 li+5 >= 5 不可达)。912 Optional
+前缀翻转对非 Optional 类型切片越界 —— 崩溃类定性,不入册。
+弯路:白名单 desc 含双引号(".\")时手写转义必错 —— 用 repr()
+生成;mutate.py 行尾混杂,锚点行尾要按目标行实测。
+教训:下标 0 是 >=/> 翻转的普遍分叉点 —— 反射类型名恰以哨兵串
+开头(SIMD[DType.float)时才可观测;全 Optional struct 是
+required 数组发射守卫的最小见证。
+## 基线(199 键 1152 发 = 911 杀灭 + 101 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -882,7 +896,7 @@ mixed body 使 required 逗号断言失效 —— 已在 235 轮记过,本轮
 | `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
 | `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
 | `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
-| `openapi/gen#auto` | 24 | 24 | auto 24/24 + 8 良性白名单(6 等价边界/2 防护界) | test_openapi_auto |
+| `openapi/gen#auto` | 28 | 28 | auto 28/28 + 10 良性白名单(8 等价/2 防护界) | test_openapi_auto |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

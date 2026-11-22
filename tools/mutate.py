@@ -344,6 +344,11 @@ BENIGN_SURVIVORS = {
     # 的 tag 赋值守卫翻转后把 "" 覆盖到本来就为 "" 的默认值上,行为不变。
     "auto: line 696 flip 'while i < n:'",
     "auto: line 764 flip 'if tag.byte_length() > 0:'",
+    # 237 轮定性:类型名映射的下标守卫 —— 点号不可能出现在反射类型名首位(等价);
+    # _char_index 的 start<0 归零是防护性守卫(调用方传 li+5 >= 5,负值不可达);
+    # 912 Optional 前缀翻转对非 Optional 类型切片越界 —— 崩溃类,不入册。
+    'auto: line 951 flip \'if _sub_index(t, ".") >= 0:\'',
+    "auto: line 985 flip 'if start < 0:'",
     # sqlite_ffi auto eq-flips (231 轮定性): five NULL/zero guards on
     # errmsg/column_name are defensive (SQLite never returns NULL for
     # valid queries; strlen(0) UB is unreachable in practice), and the
@@ -2855,6 +2860,18 @@ MUTANTS = {
         ('        elif c == ord("{") or c == ord("}"):',
          '        elif c != ord("{") or c == ord("}"):',
          'auto: line 724 flip \'elif c == ord("{") or c == ord("}"):\''),
+        ('    if len(req) > 0:',
+         '    if len(req) >= 0:',
+         "auto: line 896 flip 'if len(req) > 0:'"),
+        ('        if close > li + 5:',
+         '        if close >= li + 5:',
+         "auto: line 937 flip 'if close > li + 5:'"),
+        ('    if _sub_index(t, "SIMD[DType.float") >= 0:',
+         '    if _sub_index(t, "SIMD[DType.float") > 0:',
+         'auto: line 944 flip \'if _sub_index(t, "SIMD[DType.float") >= 0:\''),
+        ('    if hn < nn:',
+         '    if hn <= nn:',
+         "auto: line 967 flip 'if hn < nn:'"),
     ]),
     "src/nova/http/template.mojo": ("tests/test_template.mojo", [
         ("var html = child.render_extending(ctx, parent)",

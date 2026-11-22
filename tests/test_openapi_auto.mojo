@@ -21,6 +21,9 @@ from nova.openapi.gen import (
     _append_unique_refs,
     _extract_path_params,
     _short_name,
+    _json_type_of,
+    _sub_index,
+    struct_json_schema,
 )
 from nova.openapi import (
     RouteDesc, auto_route_descs, emit_openapi_json,
@@ -460,6 +463,56 @@ def _test_ref_tools() raises:
         "empty braces yield no parameter",
     )
 
+
+
+struct _OptOnly:
+    var a: Optional[String]
+    var b: Optional[Int]
+
+    def __init__(out self):
+        self.a = None
+        self.b = None
+
+
+def _test_json_type_tools() raises:
+    """Type-name mapping and substring helpers carry real weight.
+
+    Empty ``List[]`` inner must NOT emit items; float SIMD must map
+    to number (not integer) even at byte index 0; equal-length
+    needles still match; an all-Optional struct emits NO required
+    array at all.
+    """
+    assert_true(
+        _json_type_of('List[]') == '{"type":"array"}',
+        "empty list inner yields bare array",
+    )
+    assert_true(
+        _json_type_of('SIMD[DType.float32, 1]') == '{"type":"number"}',
+        "float SIMD maps to number at index 0",
+    )
+    assert_true(
+        _json_type_of('SIMD[DType.int32, 1]') == '{"type":"integer"}',
+        "int SIMD maps to integer",
+    )
+    assert_true(
+        _sub_index("List[", "List[") == 0,
+        "equal-length needle matches at 0",
+    )
+    assert_true(
+        _sub_index("ab", "abc") == -1,
+        "needle longer than hay is absent",
+    )
+
+    var schema = struct_json_schema[_OptOnly]()
+    assert_true(
+        schema.find('"required"') < 0,
+        "all-optional struct has no required array",
+    )
+    assert_true(
+        schema.find('"a"') >= 0,
+        "optional fields still listed as properties",
+    )
+
 def main() raises:
     print("=== OpenAPI Auto-Derivation Tests ===")
     _test_auto_route_descs()
@@ -469,4 +522,5 @@ def main() raises:
     _test_full_field_emission()
     _test_path_tags_and_params()
     _test_ref_tools()
+    _test_json_type_tools()
     print("=== All OpenAPI Auto-Derivation Tests PASSED ===")
