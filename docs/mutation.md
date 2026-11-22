@@ -545,7 +545,22 @@ name==handler_name,键翻转不可观测。
 ②or→and 守卫翻转会拒绝一切 —— 唯一杀法是补真成功路径见证;
 ③自定义 __eq__ 的结构体,p == 翻转常不编译(无 __ne__),属编译
 级无效。
-## 基线(192 键 1061 发 = 828 杀灭 + 84 良性存活 + 15 崩溃类)
+## multi + http_state curated(227 轮)
+agent/multi 五 curated:slot 缓存/空计划/零 worker/planner 分支
+四杀 + 构造翻转崩溃即捕获 —— planner/aggregator 的 Optional 传
+参翻转触发原生崩溃,按崩溃类记。http_state 三杀一良性:审批命中
+反转由 hitl 全流程杀;in-flight 去重反转的新见证走了弯路 —— 我
+先假设同消息二次暂停共享同一 approval_id,实际设计是
+_pause_for_approval 对已存在 in-flight 直接 502(replay
+diverged);见证要按真实契约写,且测试前必须 agent_state_reset
+清前序测试遗留的 pending(否则首跑就 502)。no-db 守卫翻转由
+hitl 无 db 流程杀(AgentPersistence("") 崩溃);conn 缓存守卫在
+hitl 流不可达(db=="" 提前返回)判良性。
+教训:设计守卫的见证先读契约文档字符串 —— _pause_for_approval
+明确写了 \"answer 502 instead of minting a second approval\",
+凭直觉写共享 id 见证必错;进程内共享 cell 的套件,每个新见证
+开头要 reset。
+## 基线(194 键 1070 发 = 835 杀灭 + 85 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -743,6 +758,8 @@ name==handler_name,键翻转不可观测。
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |
 | `mcp/registration` | 5 | 5 | curated 5/5(handler_name 键契约) | test_mcp |
+| `agent/multi` | 4 | 4 | curated 4/5 + 1 崩溃即捕获(planner 构造翻转) | test_agent_multi |
+| `agent/http_state` | 3 | 3 | curated 3/4 + 1 良性(conn 缓存守卫 hitl 流不可达) | test_agent_hitl |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

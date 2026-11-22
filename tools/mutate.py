@@ -311,6 +311,11 @@ BENIGN_SURVIVORS = {
     # framework's serve() teardown after it drops the fan-out
     # reference.
     "auto: line 110 flip 'if rc > 2:'",
+    # http_state curated flip (227 轮定性): the persist-conn caching
+    # guard is unreachable in the hitl flow — _persist_conn
+    # early-returns on db == "" before the guard, and the dedupe and
+    # approval tests never configure db_path.
+    "persist conn caching inverted",
 }
 
 
@@ -1483,6 +1488,37 @@ MUTANTS = {
         ('        var pname = pr.handler_name if pr.handler_name != "" else pr.name',
          '        var pname = pr.handler_name if pr.handler_name == "" else pr.name',
          'prompt dispatch key inverts'),
+    ]),
+    "src/nova/agent/multi.mojo": ("tests/test_agent_multi.mojo", [
+        ('    if Int(py=Python.int(b.hasattr(sys, "_nova_multi_plan_ns"))) != 0:',
+         '    if Int(py=Python.int(b.hasattr(sys, "_nova_multi_plan_ns"))) == 0:',
+         'plan-ns slot cache inverted'),
+        ('        "    if not plan:\\n"',
+         '        "    if plan:\\n"',
+         'non-empty plan treated as empty'),
+        ('        "    mw = max_workers if (not (max_workers is None) and max_workers > 0) else len(plan)\\n"',
+         '        "    mw = max_workers if (not (max_workers is None) and max_workers >= 0) else len(plan)\\n"',
+         'zero workers accepted → executor raises'),
+        ('        if planner:',
+         '        if not planner:',
+         'planner dropped at construction'),
+        ('        if not _is_none(self._planner):',
+         '        if _is_none(self._planner):',
+         'planner branch inverted at decompose'),
+    ]),
+    "src/nova/agent/http_state.mojo": ("tests/test_agent_hitl.mojo", [
+        ('    if cell[].approval_has(approval_id):',
+         '    if not cell[].approval_has(approval_id):',
+         'approval hit path inverted — store bypassed'),
+        ('    if found != "":',
+         '    if found == "":',
+         'in-flight dedupe inverted — duplicate approvals'),
+        ('    if db == "":',
+         '    if db != "":',
+         'no-db guard inverted — persistence opened unconfigured'),
+        ('    if _is_none(conn):',
+         '    if not _is_none(conn):',
+         'persist conn caching inverted'),
     ]),
     "src/nova/agent/http.mojo": ("tests/test_agent_hitl.mojo", []),
     "src/nova/agent/http_events.mojo": ("tests/test_agent_hitl.mojo", []),

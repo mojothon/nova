@@ -575,6 +575,43 @@ def test_stream_pause_frame() raises:
         "stream pause frame, got: " + frames_text,
     )
 
+
+def test_inflight_dedupe() raises:
+    """A second run of the SAME in-flight message must be rejected.
+
+    ``_pause_for_approval`` answers 502 (replay diverged) when
+    ``_approval_id_for_message`` finds the pending id. A
+    ``found != ""``→``found == ""`` flip in the lookup forgets the
+    first pause and the second run mints a duplicate 202 approval.
+    """
+    _start_mcp_server()
+    var llm_tool = _start_llm_server("tool")
+    # drop every leftover approval from earlier tests in this
+    # process - the dedupe guard sees the whole store
+    agent_state_reset()
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    _configure(llm_tool)
+    agent_cell()[].sse_clear()
+
+
+    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(r1.status == 202, "first pause → 202, got " + String(r1.status))
+
+    # No approve/reject in between: replaying the same message must
+    # NOT mint a second approval — it is a 502, not a 202.
+    var r2 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    assert_true(
+        r2.status == 502,
+        "replay while in-flight → 502, got " + String(r2.status) + " body=" + body_text(r2),
+    )
+    assert_true(
+        body_text(r2).find("diverged") >= 0,
+        "502 names the replay divergence: " + body_text(r2),
+    )
+
+
 def main() raises:
     try:
         test_agent_hitl()
@@ -583,6 +620,7 @@ def main() raises:
         print("test_agent_hitl: PASS (on_pause callback)")
         test_agent_hitl_sse_events()
         test_stream_pause_frame()
+        test_inflight_dedupe()
         print("test_agent_hitl: PASS (SSE approval event bus)")
         test_agent_event_source()
         print("test_agent_hitl: PASS (AgentEventSource)")
