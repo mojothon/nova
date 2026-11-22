@@ -22,6 +22,15 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 共享守卫的调用方边界钉死(193 轮)
+_decode_signed 是 int2/int4/int8 三个调用方共享的严格解析器,
+已注册变异只覆盖共享守卫(if acc > max_pos 翻 >=,int8 见证
+杀灭)—— **各调用方的边界常量(32767/2147483647/9223372036
+854775807)是无变异的数据**。见证面同样不对称:int8 有 max 解
+码断言,int2/int4 只测了溢出拒绝,合法 max 无见证。补 int2/int4
+ max 见证 + 三个调用方边界常量变异(每调用方 max_pos 减一),26/
+26。**共享函数只钉守卫不钉调用方常量 —— 常量参数是变异面**。
+
 ## orm/pg/text 小编解码族补钉(192 轮)
 pg/text 已入册 18/18,但扫描名单上的五个名字(encode_float32/
 decode_float32/encode_int32/is_infinite/decode_text)仍零见证:
@@ -109,7 +118,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(148 键 633 发 = 632 杀灭 + 1 良性存活)
+## 基线(148 键 636 发 = 635 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -256,7 +265,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `mcp/dispatch` | 4 | 4 | — | test_mcp |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
-| `orm/pg/text` | 23 | 23 | — | test_pg_pure |
+| `orm/pg/text` | 26 | 26 | — | test_pg_pure |
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
 | `core/datetime` | 9 | 9 | — | test_core_datetime |
 | `core/backpressure` | 2 | 2 | — | test_routing_raw |

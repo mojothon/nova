@@ -251,6 +251,8 @@ def case_integer_roundtrip_and_bounds() raises:
     check(decode_int64("-9223372036854775808") == Int64.MIN, "int8 min back")
     check(decode_int64("9223372036854775807") == Int64.MAX, "int8 max")
     check(encode_int16(Int16(-32768)) == "-32768", "int2 min text")
+    check(decode_int16("32767") == Int16.MAX, "int2 max bound")
+    check(decode_int32("2147483647") == Int32.MAX, "int4 max")
     var raised = False
     try:
         var _ = decode_int16("40000")
