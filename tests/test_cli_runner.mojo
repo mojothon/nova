@@ -39,6 +39,7 @@ from nova.cli.interpreter import (
 from nova.cli.commands import parse_and_run
 from nova.cli.runner import Runner, _exit_code_or_minus_one, _probe_port
 from nova.testing.check import check
+from nova.utils.logging import LOG_LEVEL_ERROR
 
 
 def _tmpdir(prefix: String) raises -> String:
@@ -237,6 +238,97 @@ def _join(dir_path: String, name: String) raises -> String:
     return String(py=os_mod.path.join(dir_path, name))
 
 
+def _write_quickexit(name: String, code: Int) raises:
+    """Write ``#!/bin/sh`` exiting ``code`` INTO THE CURRENT DIRECTORY.
+
+    The caller chdirs into the scratch dir first and keeps living there
+    until the spawned processes are stopped — the runner resolves the
+    binary against the process CWD.
+    """
+    var script = Python.import_module("builtins").open(name, "w")
+    _ = script.write("#!/bin/sh" + chr(10) + "exit " + String(code) + chr(10))
+    _ = script.close()
+    _ = Python.import_module("os").chmod(name, 493)
+
+
+def case_first_exit_code_reports_zero_exit() raises:
+    """``exit 0`` is still an exit — the >= guard must report it.
+
+    A ``>`` flip skips rc == 0 and answers -1 ("nothing died"),
+    which would let the monitor treat a cleanly-exited worker as
+    alive.
+    """
+    var d = _tmpdir("nova-runner-zero-")
+    var os_mod = Python.import_module("os")
+    var saved = String(py=os_mod.getcwd())
+    _ = os_mod.chdir(d)
+    _write_quickexit("quickexit0", 0)
+    var runner = Runner(entry="unused.mojo", binary="quickexit0", workers=1)
+    var procs = Python.list()
+    runner.start_workers(procs)
+    var subprocess = Python.import_module("subprocess")
+    _ = subprocess.run(["sleep", "1"])
+    var rc = runner._first_exit_code(procs)
+    check(rc == 0, "a zero exit is still reported, got " + String(rc))
+    runner.stop_workers(procs)
+    _ = os_mod.remove("quickexit0")
+    _ = os_mod.rmdir(d)
+    _ = os_mod.chdir(saved)
+
+
+def case_run_once_failure_returns_one() raises:
+    """A failed startup returns 1 even when the worker exited 0.
+
+    The failure path maps "no exit code" to 1 and then returns the
+    code only when it is positive — a 0-exiting worker on a dead
+    port must still produce rc 1 ("startup failed"), never 0
+    ("success"). A ``>=`` flip on the final guard returns the
+    worker's 0 as the process exit code.
+
+    The entry is a REAL (trivial) mojo file so ``build()`` succeeds
+    and the guard under test is reached; the runner's info logs are
+    silenced — they say "Startup FAILED" verbatim, which is a
+    legitimate message this path is SUPPOSED to emit, not a test
+    failure.
+    """
+    var d = _tmpdir("nova-runner-once-")
+    var os_mod = Python.import_module("os")
+    var saved = String(py=os_mod.getcwd())
+    _ = os_mod.chdir(d)
+    var src_file = Python.import_module("builtins").open("app.mojo", "w")
+    _ = src_file.write("def main():" + chr(10) + "    pass" + chr(10))
+    _ = src_file.close()
+    var dead = _listen_socket()
+    var dead_port = Int(py=dead[0])
+    _ = dead[1].close()
+    var runner = Runner(entry="app.mojo", binary="app", port=dead_port)
+    runner.logger.set_level(LOG_LEVEL_ERROR)
+        # ``build()`` shells out to a bare ``mojo build``, which locates the
+    # stdlib via MODULAR_HOME (set by pixi activation, absent for a
+    # bare test binary). Derive it from the ``mojo`` on PATH so the
+    # compile succeeds wherever the suite runs.
+    var which = Python.import_module("shutil").which
+    var mojo = which("mojo")
+    var sys_mod = Python.import_module("sys")
+    var saved_prefix = String(py=sys_mod.prefix)
+    if mojo != PythonObject(None):
+        var os_path = Python.import_module("os").path
+        var env_dir = String(py=os_path.dirname(String(py=os_path.dirname(String(py=mojo)))))
+        Python.import_module("os").environ["MODULAR_HOME"] = env_dir + "/share/max"
+        # ``link_flags()`` derives the libpython dir from ``sys.prefix``.
+        # In a bare test binary the embedded interpreter may have picked
+        # up a foreign prefix (e.g. an activated conda env); point it at
+        # the pixi env that owns the ``mojo`` on PATH, then restore.
+        sys_mod.prefix = PythonObject(env_dir)
+    var rc = runner.run_once()
+    sys_mod.prefix = PythonObject(saved_prefix)
+    check(rc == 1, "a failed startup exits 1, got " + String(rc))
+    _ = os_mod.remove("app.mojo")
+    if os_mod.path.exists("app"):
+        _ = os_mod.remove("app")
+    _ = os_mod.rmdir(d)
+    _ = os_mod.chdir(saved)
+
 def main() raises:
     print()
     print("=== cli runner/interpreter regression net ===")
@@ -248,6 +340,8 @@ def main() raises:
     case_exit_code_none_is_minus_one()
     case_worker_lifecycle()
     case_first_exit_code_reports_dead()
+    case_first_exit_code_reports_zero_exit()
+    case_run_once_failure_returns_one()
     case_await_ready_true_on_listener()
     case_await_ready_false_when_worker_dies()
     case_parse_and_run_help_is_zero()

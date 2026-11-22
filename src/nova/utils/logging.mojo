@@ -56,6 +56,18 @@ struct Logger:
         self._tag = tag
         self._level = level
 
+    def set_level(mut self, level: Int):
+        """Re-threshold this logger at runtime.
+
+        One of the ``LOG_LEVEL_*`` constants. Lower means quieter here:
+        ``LOG_LEVEL_ERROR`` silences info/warn chatter but keeps errors.
+        The CLI runner's tests use this to silence a startup-failure
+        path whose legitimate messages read "Build FAILED" /
+        "Startup FAILED" — text that must not be mistaken for a test
+        failure by anything grepping the output.
+        """
+        self._level = level
+
     def error(self, message: String) raises:
         """Log an error message (always emitted)."""
         log_json("error", message, fields_of_str("tag", self._tag))

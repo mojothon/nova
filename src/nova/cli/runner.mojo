@@ -48,17 +48,19 @@ def _exit_code_or_minus_one(poll_result: PythonObject) raises -> Int:
     return Int(py=Python.int(poll_result))
 
 
-def _system(cmd: String) -> Int:
+def _system(mut cmd: String) -> Int:
     """Run *cmd* via libc ``system(3)`` (no Python hop).
 
     Returns the raw wait status, matching the previous ``os.system``
-    semantics: ``0`` means the shell completed the command.  Mojo
-    ``String`` buffers are NUL-terminated, so ``unsafe_ptr()`` can be
-    passed straight to the C ABI without copying.
+    semantics: ``0`` means the shell completed the command.  The
+    command goes in as a ``CStringSpan``: a plain ``String.unsafe_ptr``
+    is NOT NUL-terminated for an append-mutated buffer, and ``system``
+    would happily read stale heap bytes past the logical end as extra
+    shell input — a real corruption, seen when ``build()`` concatenated
+    the link flags and ``ld`` received a stray ``}`` plus a whole
+    garbage line after the version number.
     """
-    var rc = external_call["system", c_int](
-        cmd.unsafe_ptr().unsafe_bitcast[NoneType]()
-    )
+    var rc = external_call["system", c_int](cmd.as_c_string_span())
     return Int(rc)
 
 

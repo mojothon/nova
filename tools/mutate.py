@@ -263,6 +263,31 @@ BENIGN_SURVIVORS = {
     # != ""' — the != "" term alone subsumes the length check,
     # so flipping > to >= (always true) changes nothing.
     "auto: line 527 flip 'if len(has_type) > 0 and String(has_type) != \"\":'",
+    # worker auto flips (220 轮定性): 103/117 are argv-entrypoint
+    # guards — parse_workers_arg/_binary_path read /proc/self/cmdline
+    # and a unit test cannot shape the test binary's argv, so both
+    # flips are unreachable from the suite. 155 is an identity clamp
+    # (n == 1 → n = 1). 230 sits in the master monitor loop that
+    # spawns real servers — no unit test drives it.
+    "auto: line 103 flip 'if argv[i] == \"--workers\" and i + 1 < len(argv):'",
+    "auto: line 117 flip 'if len(argv) > 0:'",
+    "auto: line 155 flip 'if n < 1:'",
+    "auto: line 230 flip 'if num_workers > 0:'",
+    # mcp/session auto flips (220 轮定性): 96/128/139 are
+    # time-boundary guards against _now(), which is not injectable
+    # from a test — the flips differ only at exact float equality
+    # (expires_at == now, age == TTL), a window the suite cannot
+    # hit deterministically.
+    "auto: line 96 flip 'if _now() >= exp:'",
+    "auto: line 128 flip 'if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64('",
+    "auto: line 139 flip 'if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64('",
+    # cli/runner auto flips (220 轮定性): 180/183 only add latency
+    # (the probe loop still exits with the same boolean, 10 s later);
+    # 212's clamp is absorbed by the guard that follows (rc == 0
+    # falls through to return 1 either way).
+    "auto: line 180 flip 'while waited < READY_TIMEOUT_MS:'",
+    "auto: line 183 flip 'if self._first_exit_code(processes) >= 0:'",
+    "auto: line 212 flip 'if rc < 0:'",
 }
 
 
@@ -1383,6 +1408,9 @@ MUTANTS = {
     "src/nova/app.mojo#openapi": ("tests/test_openapi_auto.mojo", []),
     "src/nova/app.mojo#bodylimit": ("tests/test_body_limit.mojo", []),
     "src/nova/tasks/history.mojo": ("tests/test_redis_history.mojo", []),
+    "src/nova/worker.mojo": ("tests/test_worker_units.mojo", []),
+    "src/nova/mcp/session.mojo": ("tests/test_mcp_sse.mojo", []),
+    "src/nova/cli/runner.mojo": ("tests/test_cli_runner.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',

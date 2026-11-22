@@ -458,7 +458,28 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(173 键 996 发 = 787 杀灭 + 64 良性存活 + 15 崩溃类)
+## 三模块入册 + _system NUL 终止 bug(220 轮)
+worker/mcp-session/cli-runner 三键入册(纯 auto 面,各 5 变异,收
+益递减区实测尚有 5 杀可捡)。session 首跑 0/5 的全部原因是绑错
+测试文件 —— 改绑 test_mcp_sse(直连 _broadcast_frame/
+_mcp_sweep_sampling/session 过期)后,空队列心跳与 index-0 prune
+两个见证 sse 套件本就备好,2/5 即杀。runner 补三见证:exit-0 仍是
+退出(>= 翻 > 后 _first_exit_code 报 -1,把干净退出当活着)、
+run_once 失败路径返回 1(rc >= 0 翻转把 worker 的 0 当进程码返
+回)、exit-0 worker + 死端口走完整 build→spawn→probe 链。**额外
+收获:揪出生产级 bug —— runner._system 假设 Mojo String 经
+unsafe_ptr 天然 NUL 结尾,实际拼接后的缓冲区残留堆字节漏进
+system() 当 shell 输入(ld 收到 -lpython3.14} 和整行垃圾,链接随
+机失败);修复为 as_c_string_span()。** 白名单 10 条:argv 入口×2
+(测试进程 argv 固定不可注入)、worker_count 恒等钳制(n==1→n=1)、
+监控环不可达、_now() 不可注入时间恰界×3(等号窗口 racy)、await
+时序×2(同布尔结果只多 10 秒)、rc<0 钳制被二重守卫吸收(rc==0
+两个分支同返回 1)。教训:①绑定文件要选覆盖面最全的那个,不是
+同名前缀的;②"裸 mojo build 找不到 std"是 pixi 激活 env 未注入
+(MODULAR_HOME=…/share/max),测试里从 PATH 上的 mojo 反推即可;
+③strace -f execve 是定位 system() 串损坏的唯一捷径。
+## 基线(176 键 1014 发 = 792 杀灭 + 74 良性存活 + 15 崩溃类)
+(219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
@@ -636,6 +657,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `http/negotiation#cond` | 0 | 0 | auto,35 变异集 × 3 绑定,联合 20/35 + 14 等价 + 1 崩溃 | test_negotiation |
 | `http/negotiation#reval` | 0 | 0 | auto(联合口径) | test_static |
 | `http/negotiation#etag` | 20 | 20 | auto(联合口径,主杀灭绑定) | test_content_negotiation |
+| `worker` | 1 | 1 | auto 1/5 + 4 良性(argv 入口×2/恒等钳制/监控环不可达) | test_worker_units |
+| `mcp/session` | 2 | 2 | auto 2/5 + 3 良性(_now 恰界×3,不可注入) | test_mcp_sse |
+| `cli/runner` | 2 | 2 | auto 2/5 + 3 良性(时序×2/钳制被二重守卫吸收) | test_cli_runner |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
