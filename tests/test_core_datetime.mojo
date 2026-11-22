@@ -30,6 +30,7 @@ from std.python import Python, PythonObject
 
 from nova.core.datetime import (
     _days_from_civil,
+    _pad2,
     _pad6,
     _parse_iso_ms,
     iso_diff_ms,
@@ -321,11 +322,24 @@ def case_pad6_ladder_boundaries() raises:
     print("[OK] case_pad6_ladder_boundaries")
 
 
+def case_pad2_ten_is_not_padded() raises:
+    """The two-digit rung: 10 is the first value that is NOT padded.
+
+    A flipped bound renders October, the tenth minute, and every
+    other 10 with a leading zero. Calendar components run 0..99,
+    so the 10 and 99 rungs are reachable values, not dead branches.
+    """
+    check(_pad2(10) == "10", "10 is the first two-digit value")
+    check(_pad2(9) == "09", "9 is still padded")
+    check(_pad2(0) == "00", "0 is padded")
+    check(_pad2(99) == "99", "99 passes through")
+
 def main() raises:
     print()
     print("=== core datetime regression net ===")
     print()
 
+    case_pad2_ten_is_not_padded()
     case_local_now_naive_shape_and_clock()
     case_anchor_timestamps()
     case_fractional_seconds()

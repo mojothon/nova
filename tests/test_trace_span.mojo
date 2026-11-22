@@ -33,6 +33,7 @@ from nova.observability.trace import (
 from nova.observability.trace.context import _current_context
 from nova.observability.trace.native import (
     native_at,
+    native_close,
     native_clear,
     native_len,
     native_random_hex,
@@ -589,7 +590,32 @@ def case_tracestate_pairs_upsert_index_remove() raises:
     print("[OK] case_tracestate_pairs_upsert_index_remove")
 
 
+def case_native_close_stamps_index_zero() raises:
+    """native_close must stamp index 0 like any other index.
+
+    The bounds guard is ``i < 0 or i >= len``; a ``<= 0`` flip
+    treats the FIRST record as out of range and silently drops
+    the stamp. The guard's other side is exercised too: an
+    out-of-range id closes nothing and raises nothing.
+    """
+    trace_reset()
+    var root = trace_span_start("root")
+    native_close(0, 12345, "timeout")
+    check(native_at(0).status == "timeout", "index 0 is stamped")
+    check(native_at(0).end_ns == 12345, "the end stamp landed")
+    # i == len is the poisoned boundary: the second clause of the
+    # guard is `i >= len`, and flipping it to `>` lets the one-past-
+    # the-end id through into an OOB write.
+    native_close(1, 1, "nope")
+    native_close(99, 1, "nope")
+    native_close(-1, 1, "nope")
+    check(
+        native_at(0).status == "timeout",
+        "an out-of-range close is a no-op",
+    )
+
 def main() raises:
+    case_native_close_stamps_index_zero()
     case_nested_spans_restore_the_parent()
     case_a_drained_store_does_not_trick_the_index()
     case_out_of_order_end_closes_without_moving_the_context()

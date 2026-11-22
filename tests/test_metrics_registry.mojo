@@ -626,8 +626,32 @@ def case_global_registry_is_a_true_singleton() raises:
     print("[OK] case_global_registry_is_a_true_singleton")
 
 
+def case_histogram_with_no_observations_renders_zero_inf() raises:
+    """A registered histogram with zero observations renders.
+
+    The +Inf bucket line reads ``counts[len-1]`` behind an empty
+    guard; with no observation the counts list is EMPTY, so the
+    ``n_counts > 0`` guard is the only thing between the renderer
+    and an out-of-bounds read. The rendered text must be "0".
+    """
+    metrics_reset()
+    var buckets = List[String]()
+    buckets.append("1")
+    buckets.append("2")
+    metrics_histogram("nova_test_empty", "never observed", buckets)
+    var body = metrics_render()
+    check(
+        body.find('nova_test_empty_bucket{le="+Inf"} 0') >= 0,
+        "the +Inf bucket of an unobserved histogram is 0",
+    )
+    check(
+        body.find('nova_test_empty_count 0') >= 0,
+        "and the count is 0",
+    )
+
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
+    case_histogram_with_no_observations_renders_zero_inf()
     case_global_registry_is_a_true_singleton()
     case_threads_share_registry()
     case_metrics_adds_no_python_frames()

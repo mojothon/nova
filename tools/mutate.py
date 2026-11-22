@@ -90,6 +90,26 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # trace/native#tracestate auto flips (216 轮定性): 626 flips
+    # avail < n to <= — an exact-capacity request triggers a refill
+    # that serves fresh bytes, so the observable result is the same
+    # (effect-idempotent). 719 flips idx >= 0 to > 0 — index 0
+    # falls to the _find_unchecked scan, which answers identically
+    # (fallback oracle).
+    "auto: line 626 flip 'if avail < n:'",
+    "auto: line 719 flip 'if is_current and ctx[].idx >= 0 and ctx[].idx < n:'",
+    # registry#global auto flips (216 轮定性): 52 is the empty-string
+    # sign short-circuit (b[0] OOB tolerated, all paths reach 0.0).
+    # 66/75/80 read one byte past the run — NUL family (207 轮).
+    # 86 is SELF-COMPENSATING: the exp<0 loop divides exactly once
+    # more, so the >= flip's extra multiply cancels out. 398 is a
+    # pigeonhole: counts is constructed as len(bounds) + 1 >= 1.
+    "auto: line 52 flip 'if n > 0 and (b[0] == 43 or b[0] == 45):'",
+    "auto: line 66 flip 'while i < n and b[i] >= 48 and b[i] <= 57:'",
+    "auto: line 75 flip 'if i < n and (b[i] == 43 or b[i] == 45):'",
+    "auto: line 80 flip 'while i < n and b[i] >= 48 and b[i] <= 57:'",
+    "auto: line 86 flip 'while exp > 0:'",
+    "auto: line 398 flip 'if n_counts > 0:'",
     # agent/state_cell#global auto flips (215 轮定性): 200 flips the
     # empty-string short-circuit — the b[0] read is latent UB but
     # every path still reaches digits == 0 -> default (same value).

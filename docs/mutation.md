@@ -22,6 +22,21 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 旧债三小面清偿(216 轮)
+tracestate/localnow/registry#global 三债键定性完毕:**17 杀 + 11
+等价 + 6 崩溃类**。杀灭主力:datetime _pad2 恰界(10 是首个不补
+零的值 —— 翻 <= 后十月/十分变 010)、tracestate native_close 恰
+len(i == len 翻 > 放行越界写 —— 崩溃类)、registry parse_decimal
+指数/负号已杀。**新等价机制三条**:①**自补偿循环对** —— exp>
+0 翻 >= 的多余乘法被紧随的 exp<0 循环恰好除掉,两循环串联实现
+×10^exp,翻转臂自抵消(86);②**构造鸽笼** —— counts 按 len(
+bounds)+1 构造恒 ≥ 1,空 counts 不可构造(398,与 routing/raw
+sp 同型);③**回退神谕同解** —— idx 守卫翻转落入 _find_unchecked
+扫描,答案相同(719)。**翻转规则课:复合条件翻首个命中算子** ——
+'i < 0 or i >= len' 的毒点不在 < 0 而在 >= len 翻 > 后的 i ==
+len —— 见证要按算子优先级(<=, >=, <, >)定位真实翻转点,不能凭
+直觉猜。
+
 ## 台账一致性回归 + 旧债发现(215 轮)
 全键 --list 对账(键 173 一致;重放基数 669 vs 台账 829 —— 差额
 是多轮重跑的执行计数,重放基数为单轮口径)。**发现旧债:8 个早
@@ -398,7 +413,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(173 键 837 发 = 734 杀灭 + 33 良性存活 + 7 崩溃类)
+## 基线(173 键 868 发 = 751 杀灭 + 44 良性存活 + 13 崩溃类)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
@@ -569,6 +584,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `app.mojo#bodylimit` | 1 | 1 | auto(杀 597 恰零限额) | test_body_limit |
 | `tasks/history` | 2 | 2 | auto 2/5 + 3 良性(重试/merge/dur 等价) | test_redis_history |
 | `agent/state_cell#global` | 8 | 8 | auto 4/8 + 4 良性(空串/NUL/恒等重建) | test_agent_state_cell |
+| `trace/native (tracestate auto)` | 2 | 2 | auto 2/6 + 2 良性 + 2 崩溃(恰 len OOB 写) | test_trace_span |
+| `core/datetime (localnow auto)` | 12 | 12 | auto 12/14 + 3 良性 + 2 崩溃 | test_core_datetime |
+| `observability/registry (global auto)` | 3 | 3 | auto 3/11 + 6 良性(自补偿/鸽笼) + 2 崩溃 | test_metrics_registry |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
