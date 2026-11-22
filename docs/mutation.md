@@ -22,6 +22,19 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## WHERE 混合 AND/OR join 序钉死(203 轮)
+既有见证停在两条件(filter+or)或全 OR 链 —— 三条件混合
+(filter, or_filter, filter)从未走过,join 索引映射(条件 i 用
+joins[i-1],即它**之前**记录的 join)从未被走过第二元素之外。
+见证:精确文本(name = ? OR name = ? AND role = ?)+ 参数序按
+条件序 + 执行(Alice or (Bob AND admin) → 1 行)。#wherejoins
+键 3 变异(join_idx i-1→i 移位 / 恒取 joins[0] / 首条件获伪
+join)全杀灭。**定性产物两条不注册的等价/死臂**:①if join_idx
+< n_joins 守卫冗余(join_idx 上界 = n_joins-1,翻转恒等价);
+②elif i > 0 的默认 AND 臂经公共 API 不可达(or_filter 作为首
+条件也恒记录 OR —— 过滤器与 join 表永远等长差一)。守卫与死
+臂要在台账记录而非注册变异。
+
 ## --auto 定性第六轮(202 轮:migration)
 migration 6 auto 3 杀 3 存活定性:真缺口 2 —— **rollback_dir
 目标版本边界**(752 target_idx < 0 翻 <=:目标 = 首个已应用版本
@@ -212,7 +225,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(156 键 669 发 = 668 杀灭 + 1 良性存活)
+## 基线(157 键 672 发 = 671 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -359,6 +372,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#limoff` | 6 | 6 | — | test_orm |
 | `orm/query#orderby` | 5 | 5 | — | test_orm |
 | `orm/query#groupby` | 3 | 3 | — | test_orm |
+| `orm/query#wherejoins` | 3 | 3 | — | test_orm |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

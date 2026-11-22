@@ -149,6 +149,17 @@ MUTANTS = {
          '            # Merge HAVING params into the main param list\n            for i in range(0):',
          'the HAVING parameter never binds'),
     ]),
+    "src/nova/orm/query.mojo#wherejoins": ("tests/test_orm.mojo", [
+        ('                var join_idx = i - 1',
+         '                var join_idx = i',
+         'every join keyword shifts one condition late'),
+        ('                    _ = clause_parts.append(" " + String(self._filter_joins[join_idx]) + " ")',
+         '                    _ = clause_parts.append(" " + String(self._filter_joins[0]) + " ")',
+         'every join is the first recorded join'),
+        ('            if i > 0 and n_joins > 0:',
+         '            if i >= 0 and n_joins > 0:',
+         'the first condition gains a spurious join keyword'),
+    ]),
     "src/nova/orm/query.mojo#groupby": ("tests/test_orm.mojo", [
         ('        var n_groups = len(self._group_cols)\n        if n_groups == 0:\n            return PythonObject("")',
          '        var n_groups = len(self._group_cols)\n        if n_groups == 0:\n            return PythonObject("GROUP BY ")',

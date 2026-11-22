@@ -420,7 +420,46 @@ def test_select_and_having_face() raises:
           "the admin group survives the HAVING filter")
     engine.close()
 
+def test_mixed_join_face() raises:
+    """Three conditions with mixed joins: filter, or_filter, filter.
+
+    Every existing witness stops at two conditions or an all-OR
+    chain — the join index map (condition i joins via
+    ``joins[i - 1]``, the join recorded BEFORE it) was never walked
+    past its second element. An off-by-one there silently SHIFTS
+    every join keyword, and the range guard then drops the last
+    join entirely, gluing two clauses together.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    var q = Query[User]()
+    q.filter_eq("name", "Alice")
+    q.or_filter_eq("name", "Bob")
+    q.filter_eq("role", "admin")
+    var built = String(q._build()[0])
+    check(
+        built
+            == 'SELECT id, name, email, role FROM "users" WHERE "name" = ? OR "name" = ? AND "role" = ?',
+        "mixed AND/OR text keeps the recorded join before each condition: "
+            + built,
+    )
+
+    # param order follows condition order, not join order
+    var bp = q._build()
+    check(String(bp[1][0]) == "Alice" and String(bp[1][1]) == "Bob"
+            and String(bp[1][2]) == "admin",
+        "params follow condition order")
+
+    # execution: Alice, or (Bob AND admin) -> only Alice qualifies
+    check(len(q.all_with(engine)) == 1,
+          "the OR/AND grouping resolves to one row")
+    engine.close()
+
+
 def main() raises:
+    test_mixed_join_face()
     test_select_and_having_face()
     test_group_by_face()
     test_order_by_face()
