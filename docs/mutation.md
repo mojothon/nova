@@ -645,7 +645,20 @@ persist_upsert_approval 写 pending 行 + cfg_set db_path,内存
 ]) 之后会造裸元组语法错(好在 ast.parse 拦住了,文件未写坏);
 ②模块内函数直接调用比走 HTTP 快得多,守卫在 db 配置流才可达
 时用 AgentPersistence(path) 造持久层前置。
-## 基线(198 键 1124 发 = 883 杀灭 + 91 良性存活 + 16 崩溃类)
+## openapi/gen 空值发射簇(234 轮)
+gen.mojo 991 行 95 条件,auto 试点 76 条:37 即杀、38 存活、
+1 崩溃 —— 最大的未扫面。本轮入册字段发射簇 10 条(#auto 第二
+测试键,gen 主键绑 test_openapi.mojo 已有 10 curated)。
+关键手法:省略空字段的守卫(`byte_length() > 0` / `len > 0`)
+翻转是 > → >=,两个方向只在**空值侧**分叉 —— 见证必须两头
+钉:满字段行断言逐字段在(byte-exact),再加空字段路线断言
+空值噪声("enum":[]/"minLength":0/"default":\"\"/
+"description":\"\"/"tags":[\"\"]/"summary":\"\")
+缺席。首版见证只有满字段行,5 个 byte_length 守卫存活 —— 它们
+的翻转对非空值与原版同输出,只有空路线才暴露。
+教训:>= 0 翻转对非负长度恒真,只做空值侧才可观测;单见证十
+守卫两方向各一断言,成本极低。
+## 基线(199 键 1134 发 = 893 杀灭 + 91 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -841,6 +854,7 @@ persist_upsert_approval 写 pending 行 + cfg_set db_path,内存
 | `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
 | `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
 | `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
+| `openapi/gen#auto` | 10 | 10 | auto 字段发射簇 10/10(空值缺席断言杀 >= 0 翻转) | test_openapi_auto |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

@@ -12,6 +12,9 @@ from nova.http import Response, HeaderMap
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
+from nova.validation.field import FieldConfig
+from std.testing import assert_true
+from nova.openapi.gen import SchemaComponent, SecurityScheme
 from nova.openapi import (
     RouteDesc, auto_route_descs, emit_openapi_json,
     emit_openapi_from_router,
@@ -129,10 +132,162 @@ def _test_emit_json_has_security() raises:
 # ── Main ───────────────────────────────────────────────────────────
 
 
+
+
+def _test_full_field_emission() raises:
+    """Every omit-empty emission guard carries real weight.
+
+    Populated fields MUST appear byte-exact; EMPTY constraints must
+    NOT appear as \"0\"/\"[]\"/\"\" noise.  The auto flips are
+    ``> 0``→``>= 0`` — they differ from the pristine only on the
+    empty side, so each guard is killed by an absence assertion.
+    """
+    var routes = List[RouteDesc]()
+    var desc = RouteDesc.new("post", "/tasks", "Create a task", "tasks")
+
+    # enum, required, no length bounds
+    var status_field = FieldConfig.required()
+    status_field.name = "status"
+    status_field.type_name = "string"
+    var vals = List[String]()
+    vals.append("todo")
+    vals.append("done")
+    status_field.enum_values(vals^)
+
+    # length bounds, no enum
+    var title_field = FieldConfig.required()
+    title_field.name = "title"
+    title_field.type_name = "string"
+    title_field.min_length(2)
+    title_field.max_length(40)
+
+    # optional with default, and a plain field with nothing
+    var prio_field = FieldConfig.optional(default="3")
+    prio_field.name = "prio"
+    var plain_field = FieldConfig.required()
+    plain_field.name = "note"
+    plain_field.type_name = "string"
+
+    # optional with NO default — the >= 0 flip emits an empty one
+    var bare_field = FieldConfig.optional()
+    bare_field.name = "memo"
+    bare_field.type_name = "string"
+
+    var fields = List[FieldConfig]()
+    fields.append(status_field^)
+    fields.append(title_field^)
+    fields.append(prio_field^)
+    fields.append(plain_field^)
+    fields.append(bare_field^)
+    desc.body_schema(fields^)
+    routes.append(desc^)
+
+    # a route with NO tag and NO summary — the >= 0 flips emit
+    # empty "tags":[""] / "summary":"" noise
+    routes.append(RouteDesc.new("get", "/health"))
+
+    var comps = List[SchemaComponent]()
+    comps.append(SchemaComponent("Item", '{"type":"object"}'))
+    var schemes = List[SecurityScheme]()
+    var api_key = SecurityScheme(name="apiKeyAuth", kind="apiKey")
+    api_key.description = "Key from header"
+    schemes.append(api_key^)
+    var bare_scheme = SecurityScheme(name="basicAuth")
+    bare_scheme.http_scheme = "basic"
+    schemes.append(bare_scheme^)  # description stays empty
+
+    var json_str = emit_openapi_json(
+        routes,
+        "API",
+        "1.0.0",
+        description="Full doc",
+        component_schemas=Optional(comps^),
+        extra_schemes=Optional(schemes^),
+    )
+
+    # populated constraints are emitted byte-exact
+    assert_true(
+        json_str.find('"enum":["todo","done"]') >= 0,
+        "enum emitted in order",
+    )
+    assert_true(
+        json_str.find('"minLength":2') >= 0,
+        "minLength emitted",
+    )
+    assert_true(
+        json_str.find('"maxLength":40') >= 0,
+        "maxLength emitted",
+    )
+    assert_true(
+        json_str.find('"default":"3"') >= 0,
+        "default emitted",
+    )
+    assert_true(
+        json_str.find('"summary":"Create a task"') >= 0,
+        "summary emitted",
+    )
+    assert_true(
+        json_str.find('"description":"Full doc"') >= 0,
+        "doc description emitted",
+    )
+    assert_true(
+        json_str.find('"description":"Key from header"') >= 0,
+        "scheme description emitted",
+    )
+
+    # empty constraints must stay silent — the >= 0 flips emit
+    # "0" / [] / "" noise exactly here
+    assert_true(
+        json_str.find('"enum":[]') < 0,
+        "no empty enum array",
+    )
+    assert_true(
+        json_str.find('"minLength":0') < 0,
+        "no zero minLength",
+    )
+    assert_true(
+        json_str.find('"maxLength":0') < 0,
+        "no zero maxLength",
+    )
+    assert_true(
+        json_str.find('"default":""') < 0,
+        "no empty default",
+    )
+    assert_true(
+        json_str.find('"description":""') < 0,
+        "no empty description",
+    )
+
+    # an empty component list must not open an empty schemas object
+    var empty_comps = List[SchemaComponent]()
+    var bare = emit_openapi_json(
+        routes,
+        "Bare",
+        "1.0.0",
+        component_schemas=Optional(empty_comps^),
+    )
+    assert_true(
+        bare.find('"schemas":{') < 0,
+        "no empty schemas object",
+    )
+    assert_true(
+        bare.find('"description":""') < 0,
+        "bare spec has no empty description",
+    )
+    assert_true(
+        bare.find('"tags":[""]') < 0,
+        "no empty tag array",
+    )
+    assert_true(
+        bare.find('"summary":""') < 0,
+        "no empty summary",
+    )
+
 def main() raises:
     print("=== OpenAPI Auto-Derivation Tests ===")
     _test_auto_route_descs()
     _test_emit_openapi_from_router()
     _test_path_tag()
     _test_emit_json_has_security()
+    _test_full_field_emission()
     print("=== All OpenAPI Auto-Derivation Tests PASSED ===")
