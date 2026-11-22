@@ -90,6 +90,11 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # orm/migration auto flips (202 轮定性): line 527 flips the
+    # redundant half of 'len(has_type) > 0 and String(has_type)
+    # != ""' — the != "" term alone subsumes the length check,
+    # so flipping > to >= (always true) changes nothing.
+    "auto: line 527 flip 'if len(has_type) > 0 and String(has_type) != \"\":'",
 }
 
 

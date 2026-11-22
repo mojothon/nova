@@ -22,6 +22,18 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 定性第六轮(202 轮:migration)
+migration 6 auto 3 杀 3 存活定性:真缺口 2 —— **rollback_dir
+目标版本边界**(752 target_idx < 0 翻 <=:目标 = 首个已应用版本
+时误读为未应用 → 提前返回 0;757 i > target_idx 翻 <:回滚集反
+转 —— v2 套件只走过 rollback_to,目录孪生函数盲)补 target =
+首个版本的 rollback_dir 见证后复跑转杀灭;等价 1 —— 527 的冗
+余条件(len > 0 and != ""),> 翻 >= 只删冗余半,!= "" 仍担
+守卫 —— **冗余守卫的半边翻转恒等价**(与 194 空表归零臂同类
+但机制不同:那条是数学不可达,这条是逻辑子sume)。附带补了
+PRAGMA 类型优先契约见证(表已存在时 VARCHAR(30) 逐字重发,
+非 comptime TEXT 默认)。
+
 ## _quote_idents 复数姊妹第四层(201 轮)
 200 轮单数副本扫完,第四层自然浮现:engine._quote_idents、
 async_engine._quote_idents、pool_session._quote_py_list 三份
@@ -200,7 +212,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(156 键 663 发 = 662 杀灭 + 1 良性存活)
+## 基线(156 键 669 发 = 668 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -354,6 +366,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#ops` | 6 | 6 | — | test_orm |
 | `mcp/dispatch` | 4 | 4 | — | test_mcp |
 | `http/template` | 6 | 6 | — | test_template |
+| `orm/migration` | 5 | 5 | auto 5/6 + 1 良性 | test_migration_v2 |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 26 | 26 | — | test_pg_pure |
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |

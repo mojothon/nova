@@ -6,6 +6,7 @@ from std.collections import List
 from std.python import Python, PythonObject
 from nova.orm.rowvalue import DbValue
 from nova.orm.migration import (
+    MigrationScript,
     _column_sql_type,
     _migration_slug,
     _pad_number,
@@ -106,6 +107,12 @@ def _make_migration(ver: String, desc: String) raises -> PythonObject:
     _ = down.append(PythonObject(down_sql))
     _ = d.__setitem__("down", value=down)
     return d
+
+
+def _rm_dir(path: String) raises:
+    _ = Python.evaluate(
+        "lambda p: __import__('shutil').rmtree(p, ignore_errors=True)"
+    )(PythonObject(path))
 
 
 def _assert_true(v: Bool, msg: String) raises:
@@ -288,6 +295,40 @@ def test_generate_create_table() raises:
     print("[OK] test_generate_create_table passed")
 
 
+def test_generate_create_table_pragma_types_wins() raises:
+    """A pre-existing table's PRAGMA types override the Mojo defaults.
+
+    When the table already exists, ``generate_create_table`` derives
+    each column type from ``PRAGMA table_info`` — a column stored as
+    ``VARCHAR(30)`` must re-emit ``VARCHAR(30)``, not the comptime
+    ``TEXT`` default. The pragma-branch guard was never executed with
+    types that DIFFER from the defaults, so disabling it was invisible.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+
+    _ = engine.driver.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(30) NOT NULL)",
+        List[DbValue](),
+    )
+    var regen = mgr.generate_create_table[User]()
+    _assert_true(
+        Int(
+            py=Python.int(
+                Python.evaluate(
+                    "lambda s: int(s.find('VARCHAR(30)') != -1)"
+                )(PythonObject(regen))
+            )
+        )
+            != 0,
+        "the pragma type re-emits verbatim: " + String(regen),
+    )
+
+    engine.close()
+    print("[OK] test_generate_create_table_pragma_types_wins passed")
+
+
 def test_generate_migration_sql_no_table() raises:
     var engine = Engine.connect("sqlite:///:memory:")
     var mgr = MigrationManager(engine)
@@ -461,9 +502,51 @@ def test_migration_sql_helpers() raises:
     )
 
 
+def test_rollback_dir_target_is_first() raises:
+    """rollback_dir with the FIRST version as target: exactly the
+
+    versions applied after it revert. The target-index guard is
+    ``< 0`` — at index 0 it must NOT read 'never applied', and the
+    scan must pick up versions strictly after the target, not
+    before it. The v2 suite only ever exercised rollback_to; the
+    directory-based twin was blind.
+    """
+    _rm_dir("/tmp/nova_mig_v2_rb_dir")
+    var d = "/tmp/nova_mig_v2_rb_dir"
+    var up1 = Python.list()
+    _ = up1.append("CREATE TABLE rbv1_t (id INTEGER PRIMARY KEY)")
+    var down1 = Python.list()
+    _ = down1.append("DROP TABLE IF EXISTS rbv1_t")
+    var s1 = MigrationScript("001_v2rb", "create rbv1_t")
+    _ = s1.write(d, up1, down1)
+    var up2 = Python.list()
+    _ = up2.append("CREATE TABLE rbv2_t (id INTEGER PRIMARY KEY)")
+    var down2 = Python.list()
+    _ = down2.append("DROP TABLE IF EXISTS rbv2_t")
+    var s2 = MigrationScript("002_v2rb", "create rbv2_t")
+    _ = s2.write(d, up2, down2)
+
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    _assert_equal_int(mgr.migrate_dir(d), 2, "two scripts applied")
+
+    # target IS the first version — index 0, not 'never applied'
+    _assert_equal_int(mgr.rollback_dir(d, "001_v2rb"), 1,
+        "exactly the version after the target rolled back")
+    _assert_true(not mgr.table_exists("rbv2_t"), "rbv2_t dropped")
+    _assert_true(mgr.table_exists("rbv1_t"), "rbv1_t kept")
+    _assert_equal_int(len(mgr.get_applied()), 1, "target remains")
+
+    _rm_dir(d)
+    engine.close()
+    print("[OK] test_rollback_dir_target_is_first passed")
+
+
 def main() raises:
     print("=== Migration V2 Tests ===")
     print()
+    test_rollback_dir_target_is_first()
+    test_generate_create_table_pragma_types_wins()
     test_get_history()
     test_get_latest_version()
     test_rollback_to()
