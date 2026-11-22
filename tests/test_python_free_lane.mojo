@@ -104,6 +104,25 @@ def case_raw_only_app_is_python_free() raises:
         handler.python_free("GET", "/missing"),
         "and so is its 404 — the built-in error response is pure Mojo",
     )
+    # serveable_on_thread is what app.serve(concurrent=True) gates on —
+    # nothing else calls it, so this is its only witness. A raw-only
+    # app has an EMPTY walk_routes() and must still qualify.
+    check(
+        handler.serveable_on_thread(),
+        "a raw-only app is serveable on a thread",
+    )
+
+
+def case_an_ordinary_route_is_not_serveable_on_thread() raises:
+    """One ordinary route disqualifies concurrent-thread serving."""
+    var app = Nova()
+    app.raw_get("/heavy", _raw)
+    app.get("/nova", _nova)
+    var handler = app.build_handler()
+    check(
+        not handler.serveable_on_thread(),
+        "an ordinary route rules out thread serving",
+    )
 
 
 def case_an_ordinary_route_binds_python() raises:
@@ -464,6 +483,7 @@ def case_raw_post_registers_the_post_lane() raises:
 def main() raises:
     case_raw_only_app_is_python_free()
     case_an_ordinary_route_binds_python()
+    case_an_ordinary_route_is_not_serveable_on_thread()
     case_a_raw_route_stays_free_inside_a_bound_app()
     case_raw_post_registers_the_post_lane()
     case_hooks_and_handlers_rollback_the_app_flag()

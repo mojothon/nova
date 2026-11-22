@@ -10,7 +10,7 @@ Covers:
 from std.python import Python, PythonObject
 from std.collections import Optional, List
 
-from nova.http import Response, HeaderMap
+from nova.http import Request, Response, HeaderMap, text
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text
@@ -171,6 +171,31 @@ def test_limit_zero_blocks_all() raises:
 # ── Runner ───────────────────────────────────────────────────────────
 
 
+def _raw_echo(req: Request) raises -> Response:
+    """Raw-lane handler: sees the Flare Request, no NovaRequest."""
+    return text(String(len(req.body)))
+
+
+def test_raw_lane_honours_the_limit() raises:
+    """The raw lane runs its OWN body-limit guard._serve_raw
+    bypasses the middleware chain, so the guard there is the only
+    one a raw POST ever meets — and it must be `len(body) >
+    limit` (exact limit passes), not `>=`.
+    """
+    var app = Nova()
+    app.set_max_body_size(100)
+    app.raw_post("/raw", _raw_echo)
+    var client = TestClient.from_app(app)
+
+    var exact_body = _body_of_size(100)
+    var resp = client.post("/raw", body=exact_body^)
+    _assert_status(resp, 200, "raw body at exact limit passes")
+
+    var large_body = _body_of_size(101)
+    var bad = client.post("/raw", body=large_body^)
+    _assert_status(bad, 413, "raw body over the limit gets 413")
+    print("[PASS] raw_lane_honours_the_limit")
+
 def main() raises:
     test_default_limit_passes_small()
     test_default_limit_rejects_oversize()
@@ -181,4 +206,5 @@ def main() raises:
     test_get_no_body_never_limited()
     test_large_body_significantly_over_limit()
     test_limit_zero_blocks_all()
+    test_raw_lane_honours_the_limit()
     print("\n=== Body Size Limit: ALL TESTS PASSED ===")

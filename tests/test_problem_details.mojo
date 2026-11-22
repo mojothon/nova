@@ -652,6 +652,38 @@ def case_legacy_middleware_restores_the_1x_body() raises:
     )
 
 
+def _empty_400(req: NovaRequest) raises -> Response:
+    """A 400 with no body and no Content-Type at all."""
+    return Response(status=400)
+
+
+def case_legacy_renders_the_exact_400_boundary() raises:
+    """The legacy renderer's status bound is ``< 400`` — 400 itself
+    MUST be rendered.
+
+    Every legacy witness goes through a 404 (or a hand-written body),
+    so the ``resp.status < 400`` guard was only ever walked on its
+    "skip" side. At exactly 400 with an empty body and no
+    Content-Type, all four guards must pass through to the renderer;
+    a ``<=`` there silently returns the empty response and the 1.x
+    client gets no body at all.
+    """
+    var app = Nova()
+    app.get("/ok", _ok)
+    app.get("/empty400", _empty_400)
+    app.use_legacy_error_bodies()
+    var client = TestClient.from_app(app)
+
+    var resp = client.get("/empty400")
+    check(resp.status == 400, "the status is untouched")
+    var doc = loads(body_text(resp))
+    check(doc["status"].int_value() == 400, "the 1.x status member is present")
+    check(
+        doc["detail"].string_value().find("No route matches") >= 0,
+        "the detail is rendered at exactly 400",
+    )
+
+
 def case_strip_instance_removes_the_member_cleanly() raises:
     """``strip_instance`` deletes the member and the comma that goes
     with it — whichever side the comma is on, no ``{,}`` survives."""
@@ -781,6 +813,7 @@ def main() raises:
     print("[nova.http] problem details (RFC 9457)")
     case_strip_instance_removes_the_member_cleanly()
     case_legacy_body_is_the_exact_reverse()
+    case_legacy_renders_the_exact_400_boundary()
     case_truncate_cuts_exact_and_marks()
     case_legacy_key_precedence_is_detail_first()
     case_document_parses_and_carries_every_member()

@@ -22,6 +22,26 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## app_handler 四绑定入册 + auto/#tag 工具 bug(211 轮)
+app_handler 13 条件行入册,单绑定 test_testclient 首跑 0 杀
+(1 崩溃证明执行) —— 观测面按车道分裂。**拆四键**:main(路由/
+派发)、#bodylimit(test_body_limit:恰限 200 + raw 车道 413)、
+#legacy(test_problem_details:legacy 400 恰界)、#purelane
+(test_python_free_lane:serveable_on_thread)。联合 8 杀:
+218(恰限 = limit 通过)、505(_serve_raw 独立限额守卫 —— raw
+车道绕过中间件链,该守卫是唯一一道,零见证)、593(< 400 翻
+<=:恰 400 必须渲染 legacy 体)、595/597/602(空 body/无 CT/
+无 Allow 三守卫短路被翻转则 404 拿不到体)、50(_path_only 前
+导 '?')、393(serveable_on_thread 全库零调用,唯一见证是自建
+raw-only app 断言 True)。等价 4:211/236(空列表循环空转)、
+296(allow_header([]) == "" 同默认)、465(空 pure 集
+declares_pure 恒 False 同 fallthrough)。崩溃 1:525 after_
+hooks 尾递归 OOB。**工具 bug:--auto + #tag 把带 tag 键当文件
+路径打开 —— auto_mutants 须吃去 tag 的 src_path**(203 轮
+#wherejoins 只走过非 auto 路径)。**202 轮'键绑定决定观测面'
+的结构版:同一文件四车道观测面完全不相交 —— 单绑定入册等于
+只测一个车道。**
+
 ## 派发式 runner 全库审计(210 轮)
 209 轮陷阱的全库排查:44 个派发式 runner 中**仅 datastar 修好,
 另有两处同型假 PASS** —— test_agent(test_agent_observability
@@ -323,7 +343,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(161 键 744 发 = 715 杀灭 + 18 良性存活 + 4 崩溃类)
+## 基线(165 键 796 发 = 723 杀灭 + 22 良性存活 + 5 崩溃类)
+  (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
+  变异按唯一集计 —— 联合杀灭口径)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -477,6 +499,10 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/rowvalue` | 4 | 4 | auto 4/15 + 9 良性,2 崩溃类 | test_rowvalue |
 | `orm/mysql` | 6 | 6 | auto 6/7 + 1 良性(186 离线不可达) | test_mysql_dsn |
 | `datastar` | 6 | 6 | auto 6/6 | test_datastar |
+| `http/app_handler` | 1 | 1 | auto,4 绑定联合 8/13 + 4 等价 + 1 崩溃 | test_testclient |
+| `http/app_handler#bodylimit` | 2 | 2 | auto(杀 218/505) | test_body_limit |
+| `http/app_handler#legacy` | 4 | 4 | auto(杀 593/595/597/602) | test_problem_details |
+| `http/app_handler#purelane` | 1 | 1 | auto(杀 393) | test_python_free_lane |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

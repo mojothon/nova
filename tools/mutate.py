@@ -90,6 +90,19 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # http/app_handler auto flips (211 轮定性,四绑定 main/#bodylimit/
+    # #legacy/#purelane): four survivors are defensive guards whose
+    # flipped arm is a no-op — an empty before_hooks/static_mounts
+    # loop body, allow_header([]) == "" (same as the default), and
+    # declares_pure() on an empty pure set returning False into the
+    # same fallthrough. line 525 (after_hooks index >= len) flips
+    # into an OOB read on the tail-recursive hook walk — crash
+    # class, semantically killed. The other flips are killed via
+    # the binding-specific witnesses (see ledger).
+    "auto: line 211 flip 'if len(self.before_hooks) > 0:'",
+    "auto: line 236 flip 'if len(self.static_mounts) > 0:'",
+    "auto: line 296 flip 'if len(allowed) > 0:'",
+    "auto: line 465 flip 'if len(self.router.pure) > 0:'",
     # orm/mysql auto flips (208 轮定性): line 186 (last_row_id > 0)
     # guards a cursor.lastrowid read that only executes against a
     # real MySQL server — unreachable in the offline DSN unit
@@ -1248,6 +1261,10 @@ MUTANTS = {
     "src/nova/orm/rowvalue.mojo": ("tests/test_rowvalue.mojo", []),
     "src/nova/orm/mysql.mojo": ("tests/test_mysql_dsn.mojo", []),
     "src/nova/datastar.mojo": ("tests/test_datastar.mojo", []),
+    "src/nova/http/app_handler.mojo": ("tests/test_testclient.mojo", []),
+    "src/nova/http/app_handler.mojo#bodylimit": ("tests/test_body_limit.mojo", []),
+    "src/nova/http/app_handler.mojo#legacy": ("tests/test_problem_details.mojo", []),
+    "src/nova/http/app_handler.mojo#purelane": ("tests/test_python_free_lane.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',
@@ -2590,7 +2607,7 @@ def main():
         test_rel = args.test or MUTANTS.get(mod, (None, []))[0]
         if not test_rel:
             sys.exit(f"--auto needs a test file for {mod}")
-        rules, test_rel = auto_mutants(mod, test_rel)
+        rules, test_rel = auto_mutants(src_path, test_rel)
         print(f"auto: {len(rules)} condition-flip mutants", file=sys.stderr)
     else:
         test_rel, rules = MUTANTS[mod]

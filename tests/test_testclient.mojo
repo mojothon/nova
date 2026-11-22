@@ -17,6 +17,7 @@ from nova.http import Response, HeaderMap, Request
 from flare.net import SocketAddr, IpAddr
 
 from nova.app import Nova, NovaAppHandler, StaticMount
+from nova.http.app_handler import _path_only
 from nova.core.request import NovaRequest
 from nova.core.exception import ExceptionHandler
 from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook
@@ -421,11 +422,24 @@ def test_handler_constructor() raises:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def test_path_only_query_strip() raises:
+    """`_path_only` strips from the first '?' — including position 0.
+
+    The guard is `q >= 0`; every routed request carries the '?' well
+    past position 0, so a `> 0` bound (which returns the WHOLE url,
+    query and all, when the url starts with '?') was never walked.
+    """
+    assert_true(_path_only("/echo?x=1") == "/echo", "a query is stripped")
+    assert_true(_path_only("/echo") == "/echo", "no query leaves the path alone")
+    assert_true(_path_only("?x=1") == "", "a leading '?' strips to empty")
+
+
 def main() raises:
     var total = 0
     var passed = 0
 
     var tests = List[String]()
+    tests.append("test_path_only_query_strip")
     tests.append("test_basic_get")
     tests.append("test_not_found")
     tests.append("test_path_params")
@@ -442,7 +456,9 @@ def main() raises:
         var name = tests[i]
         total += 1
         try:
-            if name == "test_basic_get":
+            if name == "test_path_only_query_strip":
+                test_path_only_query_strip()
+            elif name == "test_basic_get":
                 test_basic_get()
             elif name == "test_not_found":
                 test_not_found()
