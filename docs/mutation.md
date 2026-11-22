@@ -22,6 +22,18 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 六份 _quote_ident 副本姊妹面(200 轮)
+_quote_ident 在 orm 里有**六份副本**(query/engine/async_
+engine/migration/pool_session/relationships)—— 转义逻辑同形,
+但单元见证只钉 query/async_engine/migration 三份;engine 方法、
+pool_session、relationships 三份零见证 —— 任一副本丢转义无人
+看见。补三见证(各测试文件 import 各自模块的副本)+ 三丢转义
+变异全杀灭。**复制粘贴六份的契约 = 六份都要钉,一份钉了不等
+于六份都钉**;变异注册的 rep 缩进按 pat 前缀判别会翻车(4sp
+前缀判别把 8sp 方法体错降到 struct 层 —— INVALID-COMPILE 排查
+了三轮)。**工具报 INVALID-COMPILE 时手动套用变异编译是唯一
+可靠的判别手段** —— 错误信息里的行号与缩进直接指认缩进 bug。
+
 ## --auto 定性第五轮(199 轮:mcp/types / orm/model)
 types.mojo 4 条 auto 翻转:真缺口 2 处 —— line 339/471(空
 required/arguments 列表仍渲染键)—— 补省略契约见证(空 schema
@@ -180,7 +192,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(154 键 654 发 = 653 杀灭 + 1 良性存活)
+## 基线(156 键 657 发 = 656 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -230,7 +242,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `mcp/wire` | 4 | 4 | — | test_mcp_client |
 | `ws/room` | 4 | 4 | — | test_wsroom |
 | `orm/session` | 4 | 4 | — | test_orm |
-| `orm/pool_session` | 4 | 4 | — | test_pool |
+| `orm/pool_session` | 5 | 5 | — | test_pool |
+| `orm/engine` | 1 | 1 | — | test_orm |
+| `orm/relationships` | 1 | 1 | — | test_rel_mig |
 | `agent/vendor` | 4 | 4 | — | test_agent |
 | `http/sse_fanout` | 4 | 4 | — | test_sse_journal_fanout |
 | `orm/pool` | 8 | 8 | — | test_pool |

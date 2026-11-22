@@ -26,6 +26,7 @@ from nova.orm import (
     MigrationManager,
     SchemaDiff,
 )
+from nova.orm.relationships import _quote_ident
 from nova.testing.check import check
 
 # ColumnInfo is internal — use dict-based column info via mgr.get_columns()
@@ -190,6 +191,12 @@ def _seed_users_and_posts(mut engine: Engine) raises:
 
 def main() raises:
     print("=== Nova ORM V1.1: Relationships + Migrations ===")
+
+    # the relationships module keeps its OWN copy of the identifier
+    # quoter — the escaping witness on the query copy does not see
+    # this one
+    check(_quote_ident('my"stmt') == '"my""stmt"',
+          "the relationships quoter escapes embedded quotes")
     print()
 
     # ── PART 1: Relationships ────────────────────────────────────

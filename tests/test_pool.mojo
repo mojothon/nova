@@ -17,7 +17,7 @@ from std.collections import List
 
 from nova.orm.pool import ConnectionPool
 from nova.orm.pool import _url_to_path
-from nova.orm.pool_session import PooledSession
+from nova.orm.pool_session import PooledSession, _quote_ident
 from nova.orm.model import NovaModel
 from nova.testing.check import check
 
@@ -110,6 +110,14 @@ def _assert_eq_int(a: Int, b: Int, msg: String) raises:
 
 # ── Tests ────────────────────────────────────────────────────────────
 
+
+def test_pool_session_quoter_escapes() raises:
+    """The pool_session quoter is a THIRD copy of the identifier
+    quoter — its escaping is pinned independently of the query and
+    relationships copies.
+    """
+    check(_quote_ident('my"stmt') == '"my""stmt"',
+          "the pool_session quoter escapes embedded quotes")
 
 def test_pool_create_sqlite() raises:
     """Create a SQLite connection pool and verify it opens."""
@@ -837,6 +845,7 @@ def test_pool_max_cap_and_memory_identity() raises:
 
 
 def main() raises:
+    test_pool_session_quoter_escapes()
     test_pool_create_sqlite()
     test_pool_acquire_release()
     test_pool_sqlite_acquire_closed()

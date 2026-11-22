@@ -16,6 +16,8 @@ from nova.orm import (
     Session,
 )
 from nova.testing.check import check
+from nova.orm.engine import Engine as EngineT
+from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.query import _quote_ident
 
 
@@ -165,6 +167,14 @@ def test_query_builder_sql_text() raises:
     check(
         _quote_ident('my"stmt') == '"my""stmt"',
         "an embedded quote is doubled per SQLite rules",
+    )
+
+    # the Engine struct carries its OWN copy of the quoter (a
+    # method, not the query-module function) — pinned separately
+    check(
+        Engine[SQLiteFFIDriver]._quote_ident('my"stmt')
+            == '"my""stmt"',
+        "the Engine method copy escapes embedded quotes",
     )
 
 

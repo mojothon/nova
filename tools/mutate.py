@@ -1157,6 +1157,16 @@ MUTANTS = {
          "c.execute('PRAGMA journal_mode=DELETE')",
          'factory connections leave rollback-journal mode'),
     ]),
+    "src/nova/orm/engine.mojo": ("tests/test_orm.mojo", [
+        ('        var escaped = PythonObject(name).replace(\'"\', \'""\')',
+         '        var escaped = PythonObject(name)',
+         'the Engine method copy stops escaping embedded quotes'),
+    ]),
+    "src/nova/orm/relationships.mojo": ("tests/test_rel_mig.mojo", [
+        ('    var escaped = PythonObject(name).replace(\'"\', \'""\')',
+         '    var escaped = PythonObject(name)',
+         'the relationships quoter stops escaping embedded quotes'),
+    ]),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',
@@ -1170,6 +1180,9 @@ MUTANTS = {
         ('if not self._holding:\n            self._pool.release(conn)',
          'if self._holding:\n            self._pool.release(conn)',
          'statement leases are inverted: leaked outside, released inside'),
+        ('    var escaped = PythonObject(name).replace(\'"\', \'""\')',
+         '    var escaped = PythonObject(name)',
+         'the pool_session quoter stops escaping embedded quotes'),
     ]),
     "src/nova/orm/session.mojo": ("tests/test_orm.mojo", [
         ('``INSERT`` right away — no lost data, no ``flush()``\n        complexity.\n        """\n        return self.engine.save[T](model)',
