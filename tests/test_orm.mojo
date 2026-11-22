@@ -368,7 +368,41 @@ def test_group_by_face() raises:
           "grouping by role and id keeps every pair distinct")
     engine.close()
 
+def test_select_and_having_face() raises:
+    """Projection order and HAVING parameter binding.
+
+    select_col order was only seen through row COUNTS, never
+    through the projected column ORDER — an index drift quotes the
+    first column twice. The HAVING text assert never bound params:
+    the merge appends HAVING params AFTER the WHERE params, and a
+    flipped order makes sqlite bind \'admin\' to the COUNT
+    comparison — the group silently drops out.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    # projection order: the columns come back in call order
+    var q = Query[User]()
+    q.select_col("name")
+    q.select_col("id")
+    var built = String(q._build()[0])
+    check(built.startswith('SELECT "name", "id" FROM'),
+          "the projection keeps call order: " + built)
+
+    # HAVING params bind AFTER the WHERE params: the admin group
+    # (2 members) survives COUNT(*) > 1
+    var q4 = Query[User]()
+    q4.filter_eq("role", "admin")
+    q4.group_by("role")
+    q4.having("COUNT(*) > ?", 1)
+    var grouped = q4.all_with(engine)
+    check(len(grouped) == 1,
+          "the admin group survives the HAVING filter")
+    engine.close()
+
 def main() raises:
+    test_select_and_having_face()
     test_group_by_face()
     test_order_by_face()
     test_limit_offset_boundaries()
