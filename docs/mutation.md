@@ -22,6 +22,23 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 台账一致性回归 + 旧债发现(215 轮)
+全键 --list 对账(键 173 一致;重放基数 669 vs 台账 829 —— 差额
+是多轮重跑的执行计数,重放基数为单轮口径)。**发现旧债:8 个早
+期 #tag 键(state_cell#global/tracestate/localnow/registry#
+global/json_escape#scan/negotiation#cond/#reval/#etag)curated 
+面有台账行,auto 面从未跑过** —— 合计 ~60 存活未定性。本轮定
+性最小的 state_cell#global:4 杀(cap 1 恰界、pass2 恰界、cfg_
+int 解析边界、pass1 偏好 —— **逐条触发的 shrink 使 excess 恒
+为 1,surplus-terminal 见证首写错形状(terminal 恰最旧,pass2 
+兜底同序),改为 terminal 新于 pending 才分岔**)+ 4 等价(空串
+短路 OOB 容忍全路归默认、NUL 终止符、恒等重建 ×2)。**债务登
+记(216+ 轮待清)**:tracestate(2/6 + 1 崩溃)、localnow(11/14
+ + 2 崩溃)、registry#global(3/11 + 2 崩溃)、json_escape#scan
+(7/23 + 1 崩溃)、negotiation#cond/#reval/#etag(大面)。**对账
+方法:--list 归一化短名 ∩ 台账行,差集即未记账面;curated 与
+auto 是两个面,行内注明。**
+
 ## tasks/history 入册 + 真 Redis harness(214 轮)
 test_redis_history 需真 Redis(NOVA_REDIS_PORT 6399)且离线**不
 跳过而是连接失败** —— 与 test_db_smoke 的 SKIP 不同型:连接失败
@@ -381,7 +398,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(173 键 829 发 = 732 杀灭 + 32 良性存活 + 7 崩溃类)
+## 基线(173 键 837 发 = 734 杀灭 + 33 良性存活 + 7 崩溃类)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
@@ -551,6 +568,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `app.mojo#openapi` | 0 | 0 | auto(联合口径) | test_openapi_auto |
 | `app.mojo#bodylimit` | 1 | 1 | auto(杀 597 恰零限额) | test_body_limit |
 | `tasks/history` | 2 | 2 | auto 2/5 + 3 良性(重试/merge/dur 等价) | test_redis_history |
+| `agent/state_cell#global` | 8 | 8 | auto 4/8 + 4 良性(空串/NUL/恒等重建) | test_agent_state_cell |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
