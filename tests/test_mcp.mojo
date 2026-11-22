@@ -533,6 +533,12 @@ def test_mcp_tool_error_is_error() raises:
         "redacted error leaked the exception: " + text,
     )
     assert_true(text.find("failed") >= 0, "generic failure text: " + text)
+    # the tool name is interpolated into the redaction message — a
+    # dropped interpolation gives every failing tool the same text
+    assert_true(
+        text.find("tool 'boom' failed (details in the server log)") >= 0,
+        "generic text names the tool: " + text,
+    )
     mcp_set_verbose_tool_errors(True)
     var body2 = _str_to_bytes(
         '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"boom","arguments":{}}}'
@@ -585,6 +591,52 @@ def test_mcp_tool_timeout() raises:
     var text = result["content"][Int(0)]["text"].string_value()
     assert_true(text.find("timed out") >= 0, "timeout text should mention timed out")
 
+
+def test_mcp_timeout_message_is_sanitized() raises:
+    """A handler exception mentioning "timed out" renders the
+    deterministic timeout message — never the raw detail.
+
+    The timeout arm runs BEFORE the verbose arm: even with verbose
+    tool errors opted in, a \'timed out...\' detail is stripped to
+    \'tool \'x\' timed out\'. Any other content in the exception
+    (here, a fake secret) must not leak to the caller.
+    """
+    var caps = McpServerCapabilities(tools=True)
+    var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
+    server.register_tool(
+        McpTool(name="leaky", description="Raises a timed-out error", handler_name="leaky"),
+        Python.evaluate(
+            "lambda args: (_ for _ in ()).throw(RuntimeError('timed out: secret=10.0.0.1'))"
+        ),
+    )
+    mcp_init_server(server^)
+
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+
+    var client = TestClient.from_app(app)
+
+    var body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"leaky","arguments":{}}}'
+    )
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+
+    mcp_set_verbose_tool_errors(True)
+    var resp = client.post("/mcp", body=body^, headers=headers^)
+    var parsed = body_json(resp)
+    var result = parsed["result"]
+    assert_true(result["isError"].bool_value(), "isError should be true")
+    var text = result["content"][Int(0)]["text"].string_value()
+    assert_true(
+        text == "tool 'leaky' timed out",
+        "the timeout message is the deterministic one: " + text,
+    )
+    assert_true(
+        text.find("secret") == -1,
+        "the raw detail leaked through the timeout arm: " + text,
+    )
+    mcp_set_verbose_tool_errors(False)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 6: Utility helpers
@@ -992,6 +1044,7 @@ def main() raises:
     tests.append("test_mcp_integration_prompts_list")
     tests.append("test_mcp_integration_prompts_get")
     tests.append("test_mcp_tool_error_is_error")
+    tests.append("test_mcp_timeout_message_is_sanitized")
     tests.append("test_mcp_tool_timeout")
     tests.append("test_build_text_content")
     tests.append("test_build_tool_result")
@@ -1047,6 +1100,8 @@ def main() raises:
                 test_mcp_integration_prompts_get()
             elif name == "test_mcp_tool_error_is_error":
                 test_mcp_tool_error_is_error()
+            elif name == "test_mcp_timeout_message_is_sanitized":
+                test_mcp_timeout_message_is_sanitized()
             elif name == "test_mcp_tool_timeout":
                 test_mcp_tool_timeout()
             elif name == "test_build_text_content":

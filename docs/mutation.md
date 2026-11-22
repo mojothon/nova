@@ -22,6 +22,16 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 零见证扫描误报定性 + timeout 脱敏钉死(191 轮)
+全库模块级公共函数零测试引用扫描:80 个命中 —— 逐一核对后绝
+大多数是**间接见证误报**(mcp 六个 store setter/getter 全在
+dispatch 路径上被 test_mcp 触达;url_for 两函数有专测文件;已有的
+入册覆盖)。**名字级零引用 ≠ 零见证** —— 188 轮"结构性缺口已榨
+干"结论第三次成立。真缺口在 dispatch 的 verbose 分支细面:
+timeout 优先序的安全属性(verbose=True 下 handler 抛的 "timed
+out..." 异常仍只回确定消息,内部信息不漏)+ 插值契约(脱敏消息
+带工具名)。mcp/dispatch 首次入册,4 变异全杀灭。
+
 ## filter_* 死委托族钉死(190 轮)
 六个零调用 filter 委托(filter_neq/gte/lte/like + or_filter_
 neq/lt):操作符串流入 _add_filter/_add_or_filter 无见证 ——
@@ -88,7 +98,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(147 键 624 发 = 623 杀灭 + 1 良性存活)
+## 基线(148 键 628 发 = 627 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -232,6 +242,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
 | `orm/query#ops` | 6 | 6 | — | test_orm |
+| `mcp/dispatch` | 4 | 4 | — | test_mcp |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |
