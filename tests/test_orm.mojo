@@ -208,7 +208,55 @@ def test_bare_query_operates_on_whole_table() raises:
           "the table is empty afterwards")
     engine.close()
 
+def test_filter_op_family() raises:
+    """The six zero-caller filter delegates pin their operator strings.
+
+    ``filter_neq``/``filter_gte``/``filter_lte``/``filter_like`` and
+    ``or_filter_neq``/``or_filter_lt`` had no caller: their operator
+    strings flow into ``_add_filter``/``_add_or_filter`` unwitnessed —
+    a swapped op (``!=`` -> ``=``) silently inverts the predicate for
+    every future caller. Row-count assertions see the difference.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)  # 1 Alice admin / 2 Bob user / 3 Charlie viewer
+                     # 4 Diana admin / 5 Eve user
+
+    var q = Query[User]()
+    q.filter_neq("role", "admin")
+    check(len(q.all_with(engine)) == 3,
+          "neq selects the non-admins")
+
+    q = Query[User]()
+    q.filter_gte("id", 4)
+    check(len(q.all_with(engine)) == 2,
+          "gte is inclusive of the boundary id")
+
+    q = Query[User]()
+    q.filter_lte("id", 2)
+    check(len(q.all_with(engine)) == 2,
+          "lte is inclusive of the boundary id")
+
+    q = Query[User]()
+    q.filter_like("name", "A%")
+    check(len(q.all_with(engine)) == 1,
+          "like runs a prefix match, not equality")
+
+    q = Query[User]()
+    q.filter_eq("role", "user")
+    q.or_filter_neq("role", "user")
+    check(len(q.all_with(engine)) == 5,
+          "eq OR neq on the same column spans everyone")
+
+    q = Query[User]()
+    q.filter_eq("name", "Alice")
+    q.or_filter_lt("id", 3)
+    check(len(q.all_with(engine)) == 2,
+          "eq OR lt unions: the boundary id is outside the eq branch")
+    engine.close()
+
 def main() raises:
+    test_filter_op_family()
     test_bare_query_operates_on_whole_table()
 
     # ── 1. Setup ──────────────────────────────────────────────────

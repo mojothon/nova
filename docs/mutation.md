@@ -22,6 +22,16 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## filter_* 死委托族钉死(190 轮)
+六个零调用 filter 委托(filter_neq/gte/lte/like + or_filter_
+neq/lt):操作符串流入 _add_filter/_add_or_filter 无见证 ——
+变异换符(!= → =、>= → >、LIKE → =)静默反转谓词。行数断言
+全杀灭。**首轮 or_filter_lt 存活的教训:OR 组合的边界行被另
+一分支覆盖时 lt/lte 不可观测** —— eq(name,Alice) OR lt(id,3)
+的边界 id3 恰是 viewer,换成 eq(name,Alice) OR lt(id,3)(边界
+行在另一分支外)后杀灭。对称面选 witness 要先验"边界差异点
+是否在集合运算中存活"。
+
 ## --auto 定性第三轮(189 轮:validation/auth)
 auth.mojo 为 flare.http.auth 转发,field.mojo 无条件行 —— 均
 N/A。schema.mojo 6 条翻转 4 杀灭:line 218(quote-strip 的
@@ -78,7 +88,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(146 键 618 发 = 617 杀灭 + 1 良性存活)
+## 基线(147 键 624 发 = 623 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -221,6 +231,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#bare` | 4 | 4 | — | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
+| `orm/query#ops` | 6 | 6 | — | test_orm |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
 | `orm/pg/text` | 18 | 18 | — | test_pg_pure |
