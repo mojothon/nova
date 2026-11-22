@@ -1567,7 +1567,23 @@ MUTANTS = {
     ]),
     "src/nova/agent/http.mojo": ("tests/test_agent_hitl.mojo", []),
     "src/nova/agent/http_events.mojo": ("tests/test_agent_hitl.mojo", []),
-    "src/nova/agent/http_pipeline.mojo": ("tests/test_agent_pipeline.mojo", []),
+    "src/nova/agent/http_pipeline.mojo": ("tests/test_agent_pipeline.mojo", [
+        (86,
+         '    while i <= overflow:',
+         "auto: line 87 flip 'while i < overflow:'"),
+        (226,
+         '    if body_text != "":',
+         'auto: line 227 flip \'if body_text == "":\''),
+        (235,
+         '    if input != "":',
+         'auto: line 236 flip \'if input == "":\''),
+        (288,
+         '    if has_rec == 0:',
+         "auto: line 289 flip 'if has_rec != 0:'"),
+        (324,
+         '        if String(r.__getitem__(PythonObject("name"))) != name:',
+         'auto: line 325 flip \'if String(r.__getitem__(PythonObject("name"))) == name:\''),
+    ]),
     "src/nova/orm/sqlite_ffi.mojo": ("tests/test_sqlite_ffi.mojo", []),
     "src/nova/mcp/resources.mojo": ("tests/test_mcp.mojo", [
         ("if not uri.startswith('file://'):",
@@ -2843,7 +2859,10 @@ MUTANTS = {
 # of identifiers stay untouched; the declaration list in MUTANTS
 # remains the curated channel for surgical mutants.
 _COND_OPS = [("<=", "<"), (">=", ">")]
-_FLIP = {"<": "<=", "<=": "<", ">": ">=", ">=": ">"}
+_FLIP = {
+    "<": "<=", "<=": "<", ">": ">=", ">=": ">",
+    "==": "!=", "!=": "==",
+}
 
 
 def _is_condition(line: str) -> bool:
@@ -2864,6 +2883,13 @@ def auto_mutants(src_rel: str, test_rel: str):
     auto template pays off on business-logic modules rich in guard
     conditions; for algorithmic cores prefer curated MUTANTS entries.
     Crashes are reported separately and never count as kills.
+
+    ``==``/``!=`` flips (added 2026-11-23): equality guards carry real
+    load in guard-heavy business modules, so they are flipped too.
+    Known limit: a struct with a hand-written ``__eq__`` and no
+    ``__ne__`` makes ``x == y``→``x != y`` fail to compile — the runner
+    already reports that as INVALID-COMPILE (never a kill), so no
+    special-casing is needed here.
     """
     text = (ROOT / src_rel).read_text()
     lines = text.split("\n")
@@ -2872,7 +2898,8 @@ def auto_mutants(src_rel: str, test_rel: str):
         if not _is_condition(line):
             continue
         flipped = None
-        for op in ["<=", ">=", "<", ">"]:
+        # longest-first so "<=" wins over "<" at the same position
+        for op in ["<=", ">=", "==", "!=", "<", ">"]:
             j = line.find(op)
             if j >= 0:
                 flipped = line[:j] + _FLIP[op] + line[j + len(op):]

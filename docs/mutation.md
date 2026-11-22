@@ -590,7 +590,21 @@ deny 产生重复项,len 断言杀)与 allow_tool keep 过滤(翻转后
 拦下来的。
 教训:入册新见证后要立刻跑一次 full gates,零警告门禁会盯上
 测试代码里的未用变量。
-## 基线(197 键 1083 发 = 848 杀灭 + 85 良性存活 + 16 崩溃类)
+## auto 翻转器扩面:==/!=(230 轮)
+auto_mutants 此前只翻 < 系四算子,等值守卫全留给人工 curated。
+扩入 == ↔ != 后试跑三键:sqlite_ffi 1→33(FFI rc 检查极多,
+暂不入册)、http_pipeline 1→5(concurrent 无新增)。http_pipeline
+实跑 4 存活全在 HTTP 层,一个见证杀四:空 body→400(flip 后
+loads("") 起垃圾 run)、缺 input→400(flip 后空 input 起真 run
+答 200)、内存命中 run_id 轮询 200(has_rec 翻转让全部内存 run
+落到 404)、/runs 名单只含本管线(名字过滤翻转让别的管线的
+run 混进来)。教训:入册新见证后跑零警告门禁没拦住的点 —— 这次
+s[a:b] 切片与 loads 导入源(json.prelude 非 flare.json)都编译
+器当场抓了,fast gates 不编译测试代码,首验必须 mojo build。
+教训:等值守卫与序守卫同等承重,auto 翻转器不翻 == 是历史缺口;
+FFI 密集键(rc 返回码检查)的等值翻转大多崩在 ctypes 层,入册
+前先 --auto 试跑看 CRASHED 比例。
+## 基线(197 键 1087 发 = 852 杀灭 + 85 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -793,6 +807,7 @@ deny 产生重复项,len 断言杀)与 allow_tool keep 过滤(翻转后
 | `cli/dev` | 4 | 4 | curated 4/4(排除反转/跳过反转/新文件/或→且) | test_hot_reload |
 | `agent/http_approval` | 7 | 7 | curated 7/7(三 handler 守卫/重放去重/任务行形状) | test_agent_hitl |
 | `agent/agent` | 2 | 2 | curated 2/2(deny 去重/allow 精确移除) | test_agent_toolkit |
+| `agent/http_pipeline` | 5 | 5 | auto 5/5(==/!= 扩面:空体/缺 input/内存命中/名单过滤) | test_agent_pipeline |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

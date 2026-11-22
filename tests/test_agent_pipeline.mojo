@@ -14,6 +14,13 @@ from std.python import Python, PythonObject
 
 from nova.agent import AgentPipeline
 from nova.agent.http_pipeline import _cap_pipeline_runs
+from nova.agent.http_pipeline import register_pipeline
+from nova.agent.http import register_agent
+from nova.agent.state_cell import agent_state_reset
+from nova.app import Nova
+from nova.testing.client import TestClient, body_text
+from nova.agent.agent import _str_to_bytes
+from json.prelude import loads
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -289,6 +296,75 @@ def test_to_python_shape_and_roundtrip() raises:
     )
 
 
+
+
+
+def test_http_pipeline_guards() raises:
+    """The run/status/list HTTP guards carry four contracts.
+
+    An empty body is 400 (a ``==``→``!=`` flip feeds ``loads(\"\")``
+    and the run would start with garbage); a body without
+    ``input`` is 400 (a flip would run the pipeline with an empty
+    input and answer 200); a KNOWN run id polls as 200 from memory
+    (the ``has_rec`` guard flip makes every in-memory run 404);
+    and ``/runs`` lists only THAT pipeline's records (the name
+    filter flip swaps in every other pipeline's runs).
+    """
+    agent_state_reset()
+    var app = Nova()
+    register_agent(app)
+    var pipe = AgentPipeline()
+    pipe.add_step("clean", _py_strip())
+    var other = AgentPipeline()
+    other.add_step("lower", _py_lower())
+    register_pipeline(app, "alpha", pipe)
+    register_pipeline(app, "beta", other)
+    var client = TestClient.from_app(app)
+
+    # 1. empty body → 400
+    var r0 = client.post("/agent/pipeline/alpha/run", body=_str_to_bytes(""))
+    assert_true(r0.status == 400, "empty body → 400, got " + String(r0.status))
+
+    # 2. body without input → 400
+    var r1 = client.post("/agent/pipeline/alpha/run", body=_str_to_bytes('{"other":1}'))
+    assert_true(r1.status == 400, "missing input → 400, got " + String(r1.status))
+
+    # 3. real run → 202, then the run id polls 200 from memory
+    var r2 = client.post("/agent/pipeline/alpha/run", body=_str_to_bytes('{"input":"  hi  "}'))
+    assert_true(r2.status == 202, "run → 202, got " + String(r2.status))
+    var run_name = _json_field(body_text(r2), "run_id")
+    var r3 = client.get("/agent/pipeline/alpha/runs/" + run_name)
+    assert_true(
+        r3.status == 200,
+        "in-memory run polls 200, got " + String(r3.status) + " body=" + body_text(r3),
+    )
+
+    # 4. /runs filters by pipeline name — beta's list has no alpha run
+    var r4 = client.post("/agent/pipeline/beta/run", body=_str_to_bytes('{"input":"X"}'))
+    assert_true(r4.status == 202, "beta run → 202, got " + String(r4.status))
+    var la = client.get("/agent/pipeline/alpha/runs")
+    var lb = client.get("/agent/pipeline/beta/runs")
+    assert_true(la.status == 200 and lb.status == 200, "both lists poll 200")
+    var la_text = body_text(la)
+    assert_true(
+        la_text.find('"name":"alpha"') >= 0,
+        "alpha's list carries its own run: " + la_text,
+    )
+    assert_true(
+        la_text.find('"name":"beta"') < 0,
+        "alpha's list must not carry beta runs: " + la_text,
+    )
+    var lb_text = body_text(lb)
+    assert_true(
+        lb_text.find('"name":"beta"') >= 0 and lb_text.find('"name":"alpha"') < 0,
+        "beta's list is beta-only: " + lb_text,
+    )
+
+def _json_field(text: String, key: String) raises -> String:
+    var val = loads(text)
+    return val[key].string_value()
+
+
 def main() raises:
     test_empty_pipeline()
     print("  PASS test_empty_pipeline")
@@ -307,6 +383,7 @@ def main() raises:
     test_run_twice_recomputes()
     print("  PASS test_run_twice_recomputes")
     test_pipeline_run_cap_is_enforced()
+    test_http_pipeline_guards()
     test_to_python_shape_and_roundtrip()
     print("  PASS test_pipeline_run_cap_is_enforced")
     print("test_agent_pipeline: PASS (9 tests)")
