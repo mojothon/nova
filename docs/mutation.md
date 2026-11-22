@@ -22,6 +22,17 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## orm/pg/text 小编解码族补钉(192 轮)
+pg/text 已入册 18/18,但扫描名单上的五个名字(encode_float32/
+decode_float32/encode_int32/is_infinite/decode_text)仍零见证:
+float64 specials 有 witness 而 Float32 姊妹函数没有,错误重包装
+只查 raise 不查消息。case_small_codec_family 补:float32 四特
+值 + 解析、int32 三边界、is_infinite 大小写契约(PostgreSQL 发
+小写 infinity,float 拼写 Infinity 不是时间戳无穷 —— 大小写敏
+感)、decode_text 多字节身份、错误消息带违规文本。5 变异追加
+入现有键,23/23。**错误重包装的钉法:断言必须看消息内容,只
+查 raise 杀不了丢文本的变异**。
+
 ## 零见证扫描误报定性 + timeout 脱敏钉死(191 轮)
 全库模块级公共函数零测试引用扫描:80 个命中 —— 逐一核对后绝
 大多数是**间接见证误报**(mcp 六个 store setter/getter 全在
@@ -98,7 +109,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(148 键 628 发 = 627 杀灭 + 1 良性存活)
+## 基线(148 键 633 发 = 632 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -245,7 +256,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `mcp/dispatch` | 4 | 4 | — | test_mcp |
 | `http/template` | 6 | 6 | — | test_template |
 | `openapi/gen` | 11 | 10 | 1 | test_openapi |
-| `orm/pg/text` | 18 | 18 | — | test_pg_pure |
+| `orm/pg/text` | 23 | 23 | — | test_pg_pure |
 | `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
 | `core/datetime` | 9 | 9 | — | test_core_datetime |
 | `core/backpressure` | 2 | 2 | — | test_routing_raw |

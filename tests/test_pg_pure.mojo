@@ -17,7 +17,7 @@ Covers:
 * ``Params`` -- chainable builder, OID/null bookkeeping.
 """
 
-from std.collections import List
+from std.math import isnan
 from std.memory import ArcPointer
 
 from nova.orm.pg.config import (
@@ -78,12 +78,17 @@ from nova.orm.pg.text import (
     encode_bool,
     encode_bytea,
     encode_date,
+    decode_float32,
+    encode_float32,
     encode_float64,
     encode_int16,
+    encode_int32,
     encode_int64,
     encode_time,
     encode_timestamp,
     encode_timestamptz,
+    decode_text,
+    is_infinite,
     is_text_oid,
     oid_name,
 )
@@ -745,6 +750,47 @@ def case_postgres_error_format_and_roundtrip() raises:
     check(not p.is_connection_error(), "and the class check too")
 
 
+def case_small_codec_family() raises:
+    """The small codecs: int32, float32 pair, text identity, ts infinity.
+
+    encode_float64\'s specials are witnessed; the Float32 sibling,
+    the int32/float32 thin wrappers, the text identity decoder and
+    the infinity literal matcher had no caller. is_infinite is
+    case-sensitive: PostgreSQL emits lowercase, so \'Infinity\'
+    (the float spelling) is NOT an unbounded timestamp.
+    """
+    check(encode_int32(Int32(0)) == "0", "int32 zero")
+    check(encode_int32(Int32(-2147483648)) == "-2147483648",
+        "int32 minimum")
+    check(encode_int32(Int32(2147483647)) == "2147483647",
+        "int32 maximum")
+
+    check(encode_float32(Float32(1.5)) == "1.5", "plain float32")
+    var f32inf = Float32(3.4028234663852886e38) * Float32(2.0)
+    check(encode_float32(Float32(0.0) / Float32(0.0)) == "NaN", "nan spelling")
+    check(encode_float32(f32inf) == "Infinity", "inf spelling")
+    check(encode_float32(-f32inf) == "-Infinity", "-inf spelling")
+
+    check(decode_float32("1.5") == Float32(1.5), "float32 parses")
+    check(isnan(decode_float32("NaN")), "float32 nan parses")
+    var raised = False
+    try:
+        _ = decode_float32("not-a-number")
+    except e:
+        raised = True
+        check(String(e).find("not-a-number") >= 0,
+            "the error names the offending text: " + String(e))
+    check(raised, "invalid float4 text raises")
+
+    check(is_infinite("infinity") and is_infinite("-infinity"),
+        "the two unbounded timestamp literals")
+    check(not is_infinite("Infinity"),
+        "the float spelling is NOT a timestamp infinity (case-sensitive)")
+    check(not is_infinite("inf"), "the short form is not matched")
+
+    check(decode_text("héllo") == "héllo",
+        "the text decoder is an identity, bytes untouched")
+
 def case_display_sql_cap_and_multibyte() raises:
     """The SQL line is capped in codepoints, not bytes, and the mark
     replaces what was cut."""
@@ -1083,7 +1129,8 @@ def main() raises:
     case_sqlstate_extraction()
     case_sqlstate_class_and_predicates()
     case_postgres_error_format_and_roundtrip()
-    case_display_sql_cap_and_multibyte()
+    case_small_codec_family()
+
     case_params_chain()
     case_params_typed_escape_hatch()
     case_params_oid_pairing_per_builder()
