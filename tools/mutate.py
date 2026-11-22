@@ -55,6 +55,32 @@ BENIGN_SURVIVORS = {
     # a 2-byte quoted raw ("") is unreachable because is_string()
     # catches strings first. Defensive branch, equivalent flip.
     'auto: line 218 flip \'if fc.type_name == "string" and raw.byte_length() >= 2:\'',
+
+    # http/problem auto flips (195 轮定性): the pointer-scan boundary
+    # class. Mojo String is NUL-terminated (verified: p[n] == 0), so
+    # one-past-end reads yield a byte that matches no space/quote/
+    # comma predicate — same result. line 283: detail="" renders
+    # identically to unset (to_json guards on byte_length). line 415:
+    # _json_value_of raw always carries surrounding quotes (>= 3
+    # bytes), so == prefix-length is unreachable. line 446: valid
+    # UTF-8 never starts with a continuation byte. 371/384/396:
+    # string scans exit via the closing-quote break on well-formed
+    # JSON; the difference lives only on malformed input where the
+    # result is a crash, not an assertable value.
+    "auto: line 283 flip 'if plain.byte_length() > 0:'",
+    "auto: line 341 flip 'if hi < n and Int(p[unsafe_offset=hi]) == 44:  # ',' after'",
+    "auto: line 343 flip 'elif lo > 0 and Int(p[unsafe_offset=lo - 1]) == 44:  # ',' before'",
+    "auto: line 358 flip 'while i < n and _is_json_space(Int(p[unsafe_offset=i])):'",
+    "auto: line 360 flip 'if i >= n or Int(p[unsafe_offset=i]) != 58:  # ':''",
+    "auto: line 363 flip 'while i < n and _is_json_space(Int(p[unsafe_offset=i])):'",
+    "auto: line 365 flip 'if i >= n:'",
+    "auto: line 371 flip 'while i < n:'",
+    "auto: line 384 flip 'while i < n:'",
+    "auto: line 396 flip 'while i < n:'",
+    "auto: line 415 flip 'if s.byte_length() < prefix.byte_length():'",
+    "auto: line 426 flip 'while lo < hi and _is_json_space(Int(p[unsafe_offset=lo])):'",
+    "auto: line 428 flip 'while hi > lo and _is_json_space(Int(p[unsafe_offset=hi - 1])):'",
+    "auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
 }
 
 
@@ -566,6 +592,7 @@ MUTANTS = {
          'if items[i].q < 0:\n            continue',
          'q=0 no longer means never'),
     ]),
+    "src/nova/a2a/http.mojo": ("tests/test_a2a_http.mojo", []),
     "src/nova/http/problem.mojo": ("tests/test_problem_details.mojo", [
         ('while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:',
          'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) >= 0x80:',

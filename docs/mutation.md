@@ -22,6 +22,18 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 定性第四轮(195 轮:http/problem / a2a/http)
+problem.mojo 24 条 auto 翻转 8 杀灭,16 存活逐一定性:**真缺
+口 2 处**(line 334/353 的 at < 0 翻 <= 0 —— needle 恰在字节 0
+的裸成员文档,补 strip_instance 与 problem_from_body 裸体见证
+后复跑转杀灭,auto 通道 10 杀灭)+ **等价 14 条入白名单** ——
+指针扫描边界类:Mojo String NUL 终结(实验实证 p[n]==0)使越
+界单字节读命中不匹配谓词;detail="" 渲染同缺席(to_json 守
+卫 byte_length);raw 恒带引号 ≥3 字节;合法 UTF-8 不以连续字
+节开头;良构 JSON 恒经引号 break 退出。a2a/http 零比较条件行
+—— auto N/A(与 pipeline 同类)。NUL 终结是本类等价的一手实
+证依据,写 nul_check.mojo 实验而非凭记忆断言。
+
 ## LIMIT/OFFSET 端点含端点钉死(194 轮)
 "0 = 子句缺席"是 limit/offset 的文档化契约 —— 三个 SQL 臂
 (SELECT/UPDATE/DELETE)的渲染守卫 > 0 翻 >= 0 后:SELECT 侧
@@ -128,7 +140,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(149 键 642 发 = 641 杀灭 + 1 良性存活)
+## 基线(150 键 642 发 = 641 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -213,6 +225,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `core/exception` | 4 | 4 | — | test_exception |
 | `middlewares/ratelimit` | 4 | 4 | — | test_ratelimit |
 | `http/problem` | 7 | 7 | — | test_problem_details |
+| `a2a/http` | 0 | 0 | auto N/A | test_a2a_http |
 | `http/responses` | 4 | 4 | — | test_responses |
 | `middlewares/compression` | 4 | 4 | — | test_compression |
 | `i18n/middleware` | 4 | 4 | — | test_i18n |

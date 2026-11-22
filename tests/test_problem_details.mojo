@@ -675,6 +675,17 @@ def case_strip_instance_removes_the_member_cleanly() raises:
     var none = '{"status":404,"title":"Not Found"}'
     check(strip_instance(none) == none, "a document without instance is returned as-is")
 
+    # the degenerate doc: the document IS the member — the needle sits
+    # at byte 0, so an at <= 0 bound check would call it absent
+    check(strip_instance('"instance":"/u"') == "",
+        "a bare instance member strips to an empty document")
+
+    # the bare body case: _json_value_of finds the key needle at byte 0,
+    # so an at <= 0 bound check would treat it as absent
+    var bare = problem_from_body(404, '"error":"boom"')
+    check(bare.to_json().find('"detail":"boom"') >= 0,
+        "a bare quoted body still yields its detail")
+
 
 def case_legacy_body_is_the_exact_reverse() raises:
     """``legacy_body`` renders back into the 1.x shape, copying JSON
