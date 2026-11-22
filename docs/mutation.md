@@ -22,6 +22,17 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 定性第五轮(199 轮:mcp/types / orm/model)
+types.mojo 4 条 auto 翻转:真缺口 2 处 —— line 339/471(空
+required/arguments 列表仍渲染键)—— 补省略契约见证(空 schema
+无 "required" 键、无参 prompt 无 "arguments" 键,dumps 子串断
+言)后复跑转杀灭。等价 2 条入白名单:line 601(n==0 → 空 Span
+→ 空串同结果)、**line 792 同长 tie-break 用鸽笼论证不可达**
+(两个不同等长键不可能同为同一 URI 的前缀 —— later-vs-first 永
+不决定任何东西;docstring 里的 tie-break 语义是旧实现遗迹)。
+orm/model 零比较条件行 —— auto N/A,入册空键。**等价定性第四
+种武器:鸽笼论证(结构不可达,非数据不可达)。**
+
 ## 投影列序 + HAVING 参数序钉死(198 轮)
 select_col 多列见证只有行数(2 列),列序漂移 [i]→[0] 不可见 ——
 补 startswith 文本断言(SELECT "name", "id" 呼叫序);HAVING 文
@@ -169,7 +180,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(153 键 654 发 = 653 杀灭 + 1 良性存活)
+## 基线(154 键 654 发 = 653 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -315,6 +326,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#orderby` | 5 | 5 | — | test_orm |
 | `orm/query#groupby` | 3 | 3 | — | test_orm |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
+| `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
 | `orm/query#ops` | 6 | 6 | — | test_orm |

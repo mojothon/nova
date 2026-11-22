@@ -197,6 +197,28 @@ def test_tool_to_value() raises:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+def test_empty_collections_are_omitted() raises:
+    """Empty required/arguments lists omit their JSON keys.
+
+    A schema with no required properties renders WITHOUT a
+    "required" key, and a prompt with no arguments renders WITHOUT
+    "arguments" — an empty JSON array would advertise a contract
+    that does not exist.
+    """
+    var schema = ToolInputSchema()
+    var val = schema.to_value()
+    assert_true(
+        dumps(val).find("required") == -1,
+        "an empty schema omits the required key: " + dumps(val),
+    )
+
+    var prompt = McpPrompt(name="p", description="d", handler_name="h")
+    var pv = prompt.to_value()
+    assert_true(
+        dumps(pv).find("arguments") == -1,
+        "a prompt without arguments omits the key: " + dumps(pv),
+    )
+
 # Test 4: McpServer registration
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -1031,6 +1053,7 @@ def main() raises:
     tests.append("test_response_to_json")
     tests.append("test_error_response_to_json")
     tests.append("test_tool_input_schema_to_value")
+    tests.append("test_empty_collections_are_omitted")
     tests.append("test_tool_to_value")
     tests.append("test_server_register_tool")
     tests.append("test_mcp_integration_initialize")
@@ -1074,6 +1097,8 @@ def main() raises:
                 test_error_response_to_json()
             elif name == "test_tool_input_schema_to_value":
                 test_tool_input_schema_to_value()
+            elif name == "test_empty_collections_are_omitted":
+                test_empty_collections_are_omitted()
             elif name == "test_tool_to_value":
                 test_tool_to_value()
             elif name == "test_server_register_tool":

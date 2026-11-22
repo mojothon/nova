@@ -81,6 +81,15 @@ BENIGN_SURVIVORS = {
     "auto: line 426 flip 'while lo < hi and _is_json_space(Int(p[unsafe_offset=lo])):'",
     "auto: line 428 flip 'while hi > lo and _is_json_space(Int(p[unsafe_offset=hi - 1])):'",
     "auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
+
+    # mcp/types auto flips (199 轮定性): line 601 (n <= 0 -> n < 0):
+    # a zero-length span builds the empty String — same result.
+    # line 792 (>= -> >): the tie-break arm is unreachable — two
+    # DISTINCT equal-length keys cannot both be prefixes of one
+    # URI (they would have to be identical), so later-vs-first
+    # never decides anything; pigeonhole argument.
+    "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
+    "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
 }
 
 
@@ -368,6 +377,7 @@ MUTANTS = {
          'var sid = String(value[byte=0:dot - 1])',
          'the parsed sid loses its last character'),
     ]),
+    "src/nova/orm/model.mojo": ("tests/test_orm.mojo", []),
     "src/nova/mcp/types.mojo": ("tests/test_mcp.mojo", [
         ('if is_error:',
          'if True:',
