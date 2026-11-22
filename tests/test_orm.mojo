@@ -307,7 +307,41 @@ def test_limit_offset_boundaries() raises:
           "limit(0) renders no LIMIT clause: " + built)
     engine.close()
 
+def test_order_by_face() raises:
+    """Multi-column ORDER BY: direction pairing, separator, column order.
+
+    Every existing witness sorts one column; the parallel
+    ``_order_cols``/``_order_descs`` lists, the per-column direction
+    render and the comma separator between terms were never seen
+    together — a direction swap on the SECOND term, a dropped
+    separator, or a column-index drift is invisible to a
+    single-column witness.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    # SQL text: role ASC, then id DESC within the role group
+    var q = Query[User]()
+    q.select_col("id")
+    q.order_by("role")
+    q.order_by_desc("id")
+    var built = String(q._build()[0])
+    check(
+        built
+            == 'SELECT "id" FROM "users" ORDER BY "role" ASC, "id" DESC',
+        "multi-column ORDER BY text: " + built,
+    )
+
+    # execution: admins come first ASC, and within them id 4 before 1
+    var top = q.first_with(engine)
+    check(top[0].as_int() == 4,
+          "the top row is the highest admin id, got "
+            + String(top[0].as_int()))
+    engine.close()
+
 def main() raises:
+    test_order_by_face()
     test_limit_offset_boundaries()
     test_filter_op_family()
     test_bare_query_operates_on_whole_table()

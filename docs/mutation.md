@@ -22,6 +22,16 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## order_by 多列面钉死 —— 真生产 BUG 首例(196 轮)
+单列见证 blind 多列:order_by(role).order_by_desc(id) 渲染出
+**ORDER BY "role" ASC, , , "id" DESC —— 无效 SQL**。手写分隔
+符(if i > 0 append ", ")与 sep.join(", ")双重叠加,多列排序
+从未被任何测试或调用方走过 —— 见证写下的瞬间 bug 显形。修:
+删手写分隔块,join 独担。query#orderby 键 5 变异(方向配对/
+方向翻转/列索引漂移/分隔符丢失)全杀灭。**清单的价值证明:变
+异测试写见证的过程本身就是找 bug 的过程 —— 契约执行到第二条
+数据时才见分叉。**
+
 ## --auto 定性第四轮(195 轮:http/problem / a2a/http)
 problem.mojo 24 条 auto 翻转 8 杀灭,16 存活逐一定性:**真缺
 口 2 处**(line 334/353 的 at < 0 翻 <= 0 —— needle 恰在字节 0
@@ -140,7 +150,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(150 键 642 发 = 641 杀灭 + 1 良性存活)
+## 基线(151 键 647 发 = 646 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -283,6 +293,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `observability/trace/context#bounds` | 5 | 5 | — | test_tracestate |
 | `orm/query#bare` | 4 | 4 | — | test_orm |
 | `orm/query#limoff` | 6 | 6 | — | test_orm |
+| `orm/query#orderby` | 5 | 5 | — | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
 | `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
 | `orm/query#ops` | 6 | 6 | — | test_orm |

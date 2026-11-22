@@ -517,8 +517,6 @@ struct Query[
         if n_orders > 0:
             var order_parts = Python.list()
             for i in range(n_orders):
-                if i > 0:
-                    _ = order_parts.append(", ")
                 var col = _quote_ident(String(self._order_cols[i]))
                 var is_desc = self._order_descs[i]
                 if is_desc:
