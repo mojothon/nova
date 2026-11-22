@@ -288,6 +288,20 @@ BENIGN_SURVIVORS = {
     "auto: line 180 flip 'while waited < READY_TIMEOUT_MS:'",
     "auto: line 183 flip 'if self._first_exit_code(processes) >= 0:'",
     "auto: line 212 flip 'if rc < 0:'",
+    # coverage-backfill auto flips (222 轮定性): migration_scripts
+    # 158 is vacuous — ``.up.sql`` suffix guarantees >= 7 bytes, so
+    # ``>= 3`` vs ``> 3`` never diverges; 168 is the classic max
+    # scan (``>`` vs ``>=`` keeps overwriting equals, final max
+    # identical).  testing/client 140 is vacuous at the lower
+    # bound — body_lines never reaches the loop with an empty list
+    # (early return), so ``> 0`` vs ``>= 0`` cannot diverge.
+    # postgres 192: the flip diverges only when psycopg2's
+    # ``lastrowid`` is non-None, which never happens on PG
+    # (sequences/RETURNING) — the fallback always yields 0 too.
+    "auto: line 158 flip 'if name.byte_length() >= 3:'",
+    "auto: line 168 flip 'if num > max_num:'",
+    "auto: line 140 flip 'while len(lines) > 0 and lines[len(lines) - 1] == \"\":'",
+    "auto: line 192 flip 'if self._last_row_id > 0:'",
 }
 
 
@@ -1411,6 +1425,11 @@ MUTANTS = {
     "src/nova/worker.mojo": ("tests/test_worker_units.mojo", []),
     "src/nova/mcp/session.mojo": ("tests/test_mcp_sse.mojo", []),
     "src/nova/cli/runner.mojo": ("tests/test_cli_runner.mojo", []),
+    "src/nova/orm/migration_scripts.mojo": ("tests/test_migration_scripts.mojo", []),
+    "src/nova/a2a/client.mojo": ("tests/test_a2a_client.mojo", []),
+    "src/nova/orm/postgres.mojo": ("tests/test_postgres.mojo", []),
+    "src/nova/testing/client.mojo": ("tests/test_http_client_policy.mojo", []),
+    "src/nova/graceful.mojo": ("tests/test_graceful_unit.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',

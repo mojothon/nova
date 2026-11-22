@@ -478,7 +478,17 @@ system() 当 shell 输入(ld 收到 -lpython3.14} 和整行垃圾,链接随
 同名前缀的;②"裸 mojo build 找不到 std"是 pixi 激活 env 未注入
 (MODULAR_HOME=…/share/max),测试里从 PATH 上的 mojo 反推即可;
 ③strace -f execve 是定位 system() 串损坏的唯一捷径。
-## 基线(176 键 1014 发 = 792 杀灭 + 74 良性存活 + 15 崩溃类)
+## 覆盖面回填五键(222 轮)
+源文件审计:227 个 .mojo 中 79 个无键,其中 ~35 个是 re-export 垫片;
+真逻辑未覆盖但有专属测试的 5 键入册(auto 面 10 变异):
+migration_scripts 2/4、a2a/client 3/3、graceful 1/1、testing/client
+0/1、postgres 0/1。新见证:非数字/混合数字迁移文件名(next_migration
+_number 的数字三元组守卫 —— auto flip 命中 b0<=57→<57,只有 b0=='9'
+才发散,901_zzz.up.sql 见证钉住)、退化 scheme 的 _origin_url(://host
+与 https:/// 仍剥离)、max_retries=0 的 policy() 回默认 backoff 0.5、
+body_lines 尾随换行裁剪。auto=0 的四键(lifecycle/concurrent/sqlite/
+mcp/resources)需 curated 面才可入册,留作后续。
+## 基线(181 键 1024 发 = 798 杀灭 + 78 良性存活 + 15 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -660,6 +670,11 @@ system() 当 shell 输入(ld 收到 -lpython3.14} 和整行垃圾,链接随
 | `worker` | 1 | 1 | auto 1/5 + 4 良性(argv 入口×2/恒等钳制/监控环不可达) | test_worker_units |
 | `mcp/session` | 2 | 2 | auto 2/5 + 3 良性(_now 恰界×3,不可注入) | test_mcp_sse |
 | `cli/runner` | 2 | 2 | auto 2/5 + 3 良性(时序×2/钳制被二重守卫吸收) | test_cli_runner |
+| `orm/migration_scripts` | 2 | 2 | auto 2/4 + 2 良性(空洞长度守卫/max 等价) | test_migration_scripts |
+| `a2a/client` | 3 | 3 | auto 3/3(退化 scheme/空路径/零重试默认 backoff) | test_a2a_client |
+| `orm/postgres` | 0 | 0 | auto 0/1 + 1 良性(PG lastrowid 恒 None) | test_postgres |
+| `testing/client` | 0 | 0 | auto 0/1 + 1 良性(trim 下界空洞) | test_http_client_policy |
+| `graceful` | 1 | 1 | auto 1/1 | test_graceful_unit |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

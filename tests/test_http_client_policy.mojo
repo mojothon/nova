@@ -43,6 +43,7 @@ from nova.http import (
     request_pooled,
 )
 from nova.testing.check import check
+from nova.testing.client import body_lines
 from nova.http.client import (
     _build_request,
     _clamp_ms,
@@ -556,6 +557,23 @@ def case_client_helpers_gate_resend_and_build_the_request() raises:
     check(len(bare.body) == 0, "an empty body stays empty")
 
 
+
+
+def case_body_lines_trims_trailing_newline() raises:
+    """A body ending in ``\n`` yields lines without a trailing empty.
+
+    The trim loop pops every trailing ``""``: a ``>``→``>=`` flip
+    pops PAST the last element (negative indexing on an empty list)
+    and crashes on any newline-terminated body.
+    """
+    var body = List[UInt8]()
+    body.append(97)
+    body.append(10)
+    var resp = Response(status=200, body=body^)
+    var lines = body_lines(resp)
+    check(len(lines) == 1, "the trailing newline is trimmed, got " + String(len(lines)))
+    check(lines[0] == "a", "the line content survives the trim")
+
 def main() raises:
     print()
     print("=== Nova outbound HTTP policy ===")
@@ -576,6 +594,7 @@ def main() raises:
     case_pooled_transport_runs_the_same_policy()
     case_request_json_sets_the_json_header_pair()
     case_client_helpers_gate_resend_and_build_the_request()
+    case_body_lines_trims_trailing_newline()
     _stop_server()
 
     print()

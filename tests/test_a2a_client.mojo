@@ -15,7 +15,9 @@ from std.collections import List
 from std.python import Python, PythonObject
 from json.prelude import loads
 
+from nova.a2a.client import _origin_url
 from nova.a2a import A2AClient
+from nova.testing.check import check
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -180,10 +182,32 @@ def test_a2a_stream_task() raises:
     )
 
 
+
+
+def test_a2a_client_unit_edges() raises:
+    """Degenerate-scheme URL stripping and the zero-retry policy.
+
+    ``_origin_url`` must still strip when the scheme is empty
+    (``://host/path``) or the path is empty (``https:///``):
+    ``< 0`` flips to ``<= 0`` leave the URL untouched and the
+    discovery path would then be joined against the full URL.
+    ``max_retries=0`` must produce the PRISTINE default policy
+    (backoff 0.5), not a rebuilt one with backoff 0.25 — the two
+    are indistinguishable while no retries happen and silently
+    differ the moment someone enables them.
+    """
+    check(_origin_url("://host/path") == "://host", "empty scheme still strips")
+    check(_origin_url("https:///") == "https://", "empty path strips to origin root")
+    var client = A2AClient("https://example.com/mount", max_retries=0)
+    var policy = client.policy()
+    check(policy.max_retries == 0, "zero retries stay zero")
+    check(policy.backoff_factor == 0.5, "zero retries keep the default backoff")
+
 def main() raises:
     try:
         test_a2a_client()
         test_a2a_stream_task()
+        test_a2a_client_unit_edges()
         print("test_a2a_client: PASS (8 cases + stream)")
     except e:
         _stop_server()

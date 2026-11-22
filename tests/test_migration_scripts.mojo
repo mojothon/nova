@@ -349,11 +349,56 @@ def test_migrate_dir_rollback_dir() raises:
     print("[OK] test_migrate_dir_rollback_dir passed")
 
 
+
+
+def test_next_number_ignores_non_numeric_files() raises:
+    """A ``.up.sql`` file without a numeric prefix must not count.
+
+    The digit-triple guard falls back to ``0`` for a name like
+    ``notes.up.sql``; an ``and``→``or`` flip feeds the raw head to
+    ``Int()`` and crashes. The next number stays ``max+1`` of the
+    numeric files only.
+    """
+    _rm_dir(_test_dir())
+    var up = Python.list()
+    _ = up.append("CREATE TABLE x (id INTEGER PRIMARY KEY)")
+    var down = Python.list()
+    _ = down.append("DROP TABLE IF EXISTS x")
+    var s1 = MigrationScript("001_first", "one")
+    _ = s1.write(_test_dir(), up, down)
+    var os_mod = Python.import_module("os")
+    var saved = String(py=os_mod.getcwd())
+    _ = os_mod.chdir(_test_dir())
+    var notes = Python.import_module("builtins").open("notes.up.sql", "w")
+    _ = notes.write("SELECT 1;")
+    _ = notes.close()
+    # ``n01_mixed``: head ``n01`` — first byte non-digit, last two
+    # digits. Any ``and``→``or`` flip in the digit-triple guard makes
+    # the condition True and feeds ``n01`` to ``Int()`` → crash.
+    var mixed = Python.import_module("builtins").open("n01_mixed.up.sql", "w")
+    _ = mixed.write("SELECT 2;")
+    _ = mixed.close()
+    # ``901_zzz``: head ``901`` — pins the upper digit boundary. The
+    # auto flip ``b0 <= 57``→``< 57`` rejects ``'9'`` and the whole
+    # numeric-prefix logic collapses to ``0``; the next number must
+    # still be ``max + 1`` = 902.
+    var nine = Python.import_module("builtins").open("901_zzz.up.sql", "w")
+    _ = nine.write("SELECT 3;")
+    _ = nine.close()
+    _ = os_mod.chdir(saved)
+    _assert_equal_int(
+        next_migration_number(_test_dir()),
+        902,
+        "non-numeric files ignored, 901 is the max",
+    )
+    _rm_dir(_test_dir())
+
 def main() raises:
     print("=== Migration Script Tests ===")
     print()
     test_script_write_read()
     test_next_number()
+    test_next_number_ignores_non_numeric_files()
     test_autogenerate_create_table()
     test_autogenerate_add_column()
     test_autogenerate_extra_column()
