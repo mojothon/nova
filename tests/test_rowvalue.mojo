@@ -42,6 +42,12 @@ def test_int_reads() raises:
     check(DbValue.text("+5").as_int() == 5, "a leading + is allowed")
     # A trailing non-digit stops the parse instead of poisoning it.
     check(DbValue.text("12abc").as_int() == 12, "parsing stops at the first non-digit")
+    # digit rungs: '0' (48) and '9' (57) sit ON the range boundaries —
+    # witnesses above only use 1..3, so a shifted rung is invisible
+    check(DbValue.text("10").as_int() == 10, "a '0' digit parses")
+    check(DbValue.text("19").as_int() == 19, "a '9' digit parses")
+    check(DbValue.text("0").as_int() == 0, "a lone zero reads as zero")
+    check(DbValue.text("9").as_int() == 9, "a lone nine reads as nine")
     print("[OK] integer reads")
 
 
@@ -53,6 +59,12 @@ def test_float_reads() raises:
     check(DbValue.text("1.5e2").as_float() == 150.0, "an exponent is honoured")
     check(DbValue.text("-0.25").as_float() == -0.25, "a negative fraction parses")
     check(DbValue.text("3.").as_float() == 3.0, "a trailing point is allowed")
+    # boundary digits in the fraction and the exponent
+    check(DbValue.text("1.09").as_float() == 1.09, "a fraction with '0' and '9'")
+    check(DbValue.text("1e0").as_float() == 1.0, "a zero exponent")
+    check(DbValue.text("1e9").as_float() == 1e9, "a nine exponent")
+    # a '0' INSIDE the exponent: the loop must keep walking after it
+    check(DbValue.text("1e10").as_float() == 1e10, "a two-digit exponent with a zero")
     print("[OK] float reads")
 
 
@@ -114,6 +126,21 @@ def test_error_paths() raises:
     except:
         raised = True
     check(raised, "a negative column raises")
+
+    # exactly one past the end: the >= bound must catch i == len
+    raised = False
+    try:
+        _ = row[1]
+    except:
+        raised = True
+    check(raised, "the column AT the length raises")
+
+    raised = False
+    try:
+        _ = row.column_name(1)
+    except:
+        raised = True
+    check(raised, "column_name AT the length raises")
 
     raised = False
     try:

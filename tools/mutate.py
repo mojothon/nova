@@ -90,6 +90,23 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # orm/rowvalue auto flips (207 轮定性): every survivor reads one
+    # byte past the end of a NUL-terminated string — the 0 byte is
+    # rejected by every subsequent check exactly where the original
+    # loop exits (NUL-terminator equivalence). Lines 217/245 flipped
+    # the == len bound into an OOB read — crash class, semantically
+    # killed by the at-length raise witnesses.
+    "auto: line 217 flip 'if i < 0 or i >= len(self.values):'",
+    "auto: line 245 flip 'if i < 0 or i >= len(self.columns):'",
+    "auto: line 266 flip 'if n > 0:'",
+    "auto: line 275 flip 'while i < n:'",
+    "auto: line 295 flip 'if n > 0:'",
+    "auto: line 304 flip 'while i < n:'",
+    "auto: line 314 flip 'if i < n and p.unsafe_load(i) == _B_DOT:'",
+    "auto: line 317 flip 'while i < n:'",
+    "auto: line 332 flip 'if i < n:'",
+    "auto: line 337 flip 'if i < n:'",
+    "auto: line 343 flip 'while i < n:'",
     # http/httpdate auto flips (206 轮定性): the case-normalization
     # guards flip at the <= boundary (z/Z, 122/90) — no month name
     # or zone token (GMT/UTC: g,m,t,u,c) contains those letters in
@@ -1223,6 +1240,7 @@ MUTANTS = {
          '    var escaped = PythonObject(name)',
          'the relationships quoter stops escaping embedded quotes'),
     ]),
+    "src/nova/orm/rowvalue.mojo": ("tests/test_rowvalue.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',
