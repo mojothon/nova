@@ -207,6 +207,54 @@ def test_patch_signals_only_if_missing() raises:
     var frame = _frame(ev)
     assert_contains(frame, "data: onlyIfMissing true\n", "flag line")
     assert_contains(frame, "data: signals {\"foo\": 1}\n", "signals line")
+    # the flag is the FIRST data line — no leading separator newline
+    assert_true(
+        ev.data.startswith("onlyIfMissing true\n"),
+        "the first line carries no separator newline: " + ev.data,
+    )
+
+
+def test_patch_elements_optional_fields_elided_and_ordered() raises:
+    """Empty optional fields emit nothing; present ones emit in order.
+
+    The elision guards sit on ``byte_length() > 0`` — a bound flipped
+    at zero emits ``namespace `` / ``viewTransitionSelector `` lines
+    for EMPTY values, which substring witnesses never see. And the
+    newline separator guard (``i > 0``) flipped at zero glues a
+    leading blank line onto the payload — again invisible to
+    contains-style checks.
+    """
+    # empty namespace and view-transition selector must be elided
+    var ev = patch_elements("<b>x</b>", use_view_transition=True)
+    var frame = _frame(ev)
+    assert_contains(frame, "data: useViewTransition true\n", "transition flag")
+    assert_true(frame.find("namespace") == -1, "empty namespace elided")
+    assert_true(
+        frame.find("viewTransitionSelector") == -1,
+        "empty view-transition selector elided",
+    )
+    assert_true(
+        ev.data.startswith("useViewTransition true\n"),
+        "the first line carries no separator newline: " + ev.data,
+    )
+
+    # a present namespace and selector emit between mode and elements
+    var svg = patch_elements(
+        "<circle/>",
+        namespace=NAMESPACE_SVG,
+        use_view_transition=True,
+        view_transition_selector="#root",
+    )
+    var f2 = _frame(svg)
+    assert_contains(f2, "data: namespace svg\n", "namespace line")
+    assert_contains(f2, "data: viewTransitionSelector #root\n", "vt selector line")
+    assert_true(
+        f2.find("data: namespace") < f2.find("data: useViewTransition")
+        and f2.find("data: useViewTransition")
+        < f2.find("data: viewTransitionSelector")
+        and f2.find("data: viewTransitionSelector") < f2.find("data: elements"),
+        "optional fields keep the documented order",
+    )
 
 
 def test_patch_signals_multiline_json() raises:
@@ -260,6 +308,7 @@ def main() raises:
     tests.append("test_patch_signals_single_line")
     tests.append("test_patch_signals_only_if_missing")
     tests.append("test_patch_signals_multiline_json")
+    tests.append("test_patch_elements_optional_fields_elided_and_ordered")
     tests.append("test_channel_integration")
 
     var passed: Int = 0
@@ -294,6 +343,8 @@ def main() raises:
                 test_patch_signals_only_if_missing()
             if name == "test_patch_signals_multiline_json":
                 test_patch_signals_multiline_json()
+            if name == "test_patch_elements_optional_fields_elided_and_ordered":
+                test_patch_elements_optional_fields_elided_and_ordered()
             if name == "test_channel_integration":
                 test_channel_integration()
             passed += 1

@@ -1247,6 +1247,7 @@ MUTANTS = {
     ]),
     "src/nova/orm/rowvalue.mojo": ("tests/test_rowvalue.mojo", []),
     "src/nova/orm/mysql.mojo": ("tests/test_mysql_dsn.mojo", []),
+    "src/nova/datastar.mojo": ("tests/test_datastar.mojo", []),
     "src/nova/orm/pool_session.mojo": ("tests/test_pool.mojo", [
         ('if self._holding:\n            raise Error(',
          'if False:\n            raise Error(',

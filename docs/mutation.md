@@ -22,6 +22,23 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## datastar 入册 + 假 PASS runner 陷阱(209 轮)
+datastar 入册(test_datastar 324 行行为测试,绑定扎实)。6 条
+auto 首轮 2 杀 4 存活:真缺口 —— ①空部件省略守卫(byte_length
+> 0 翻 >=:空 namespace/viewTransitionSelector 发出空值行,子串
+断言看不见空值的行);②换行分隔符(i > 0 翻 >=:载荷首行获前导
+\n,contains 式断言恒盲);③字段序(namespace < useViewTransition
+ < viewTransitionSelector < elements)。见证:ev.data.startswith
+(首字段)+ frame.find == -1(空部件)+ 四字段次序三段断言,6/6
+全杀灭。**本轮最大发现是 runner 陷阱:test_datastar 的派发链是
+无 else 的 if 串,新测试名无派发分支时静默落到 passed += 1 ——
+假 PASS。见证接线后 226/230 从存活变杀灭,但中途一度 15/15 全
+过而变异仍在 —— 手动套用变异 + 调试打印才定位。 lessons:①
+派发式 runner 接线要两处(列表 + 派发分支),漏一处即静默跳过;
+②变异工具报 SURVIVED 而见证看似应杀时,先怀疑见证没被执行 ——
+假 PASS 比缺口更隐蔽;③contains 式断言对空值行与首行前导分隔
+符恒盲,首行用 startswith 锚。
+
 ## MySQL DSN 解析零见证面钉死(208 轮:orm/mysql 入册)
 _parse_mysql_url 是纯函数但唯一覆盖(test_db_smoke)需要真服务
 器且无服务器时 SKIP —— **SKIP 的测试不是见证**:离线时整个面
@@ -293,7 +310,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(160 键 738 发 = 709 杀灭 + 18 良性存活 + 4 崩溃类)
+## 基线(161 键 744 发 = 715 杀灭 + 18 良性存活 + 4 崩溃类)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -446,6 +463,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `http/httpdate` | 13 | 13 | auto 13/20 + 7 良性 | test_httpdate |
 | `orm/rowvalue` | 4 | 4 | auto 4/15 + 9 良性,2 崩溃类 | test_rowvalue |
 | `orm/mysql` | 6 | 6 | auto 6/7 + 1 良性(186 离线不可达) | test_mysql_dsn |
+| `datastar` | 6 | 6 | auto 6/6 | test_datastar |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
