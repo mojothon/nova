@@ -30,6 +30,8 @@ from nova.http.negotiation import (
     parse_range,
     select_encoding,
     unsatisfied_range_value,
+    not_modified,
+    unmodified_since,
     weak_etag,
 )
 from nova.http.responses import negotiate
@@ -460,6 +462,87 @@ def _bytes(s: String) -> List[UInt8]:
 # ── Runner ───────────────────────────────────────────────────────
 
 
+def case_ties_and_refusals_across_selectors() raises:
+    """Ties keep the first winner; q=0 refuses everywhere.
+
+    Three selectors share one shape: a q > best_q guard. A >= flip
+    lets an equal-q LATER item steal the win (the server's order is
+    the documented tiebreak), and turns a q=0 refusal into a grant
+    when best_q is still 0.
+    """
+    check(media_quality("text/html;q=0.8, text/html;q=0.4", "text/html") == 800, "a rank tie keeps the first q")
+    check(best_media_match("text/html;q=0", ["text/html"]) == "", "a refused-only offer says no")
+    check(select_encoding("*;q=0", ["br"]) == "", "a q=0 wildcard refuses")
+    check(select_encoding("gzip;q=0", ["gzip"]) == "", "a q=0 named encoding refuses")
+    # The wildcard branch assigns available[0] — at a tie the >= flip
+    # reassigns the SAME value unless a named match claimed the best
+    # first. The named match must come FIRST in header order and must
+    # NOT be available[0].
+    check(best_language_match("en;q=0.8, *;q=0.8", ["fr", "en"]) == "en", "a wildcard tie does not steal a named win")
+    check(best_language_match("fr;q=0.8, en;q=0.8", ["en", "fr"]) == "fr", "a named tie keeps the server's first")
+
+
+def case_etag_list_drops_empty_quotes() raises:
+    """Bare quotes unquote to empty and are dropped.
+
+    The >= 2 bound on the unquote and the > 0 bound on the append
+    are a pair: loosening either turns an empty candidate into a
+    listed etag that can never match a real representation.
+    """
+    var c = parse_etag_list('""')
+    check(len(c) == 0, "an empty quoted etag is dropped")
+
+
+def case_epoch_dates_and_precedence_fallthrough() raises:
+    """Epoch dates are REAL dates; an absent If-None-Match yields.
+
+    last_modified == 0 and since == 0 are genuine (the epoch is a
+    date like any other) - a <= flip on either guard answers
+    modified for everything dated at the epoch. And not_modified
+    must consult the date axis when If-None-Match is ABSENT, not
+    treat empty as always-false.
+    """
+    check(unmodified_since(0, "Thu, 01 Jan 1970 00:00:01 GMT"), "an epoch Last-Modified is a real date")
+    check(unmodified_since(0, "Thu, 01 Jan 1970 00:00:00 GMT"), "an epoch If-Modified-Since is a real date")
+    check(
+        not_modified(
+            "\"x", "", last_modified=0, if_modified_since="Thu, 01 Jan 1970 00:00:01 GMT",
+        ),
+        "an absent If-None-Match hands over to the date axis",
+    )
+
+
+def case_range_end_is_not_clamped_up() raises:
+    """An in-range explicit end is honoured, not clamped to EOF.
+
+    The clamp exists for end > size - 1; flipping it to <= rewrites
+    EVERY explicit end to size - 1 and a 0-5 request becomes 0-99.
+    """
+    var r = parse_range("bytes=0-5", 100)
+    check(r.present and r.satisfiable, "0-5 is satisfiable")
+    check(r.start == 0 and r.end == 5, "an in-range end is honoured")
+
+
+def case_zstd_is_lowercased_for_matching() raises:
+    """The AVAILABLE side is lowercased before comparison.
+
+    The upper bound of the ASCII range includes Z (90): a < flip
+    leaves a trailing capital Z in the lowercased value and the
+    client's zstd no longer matches the server's ZSTD.
+    """
+    check(select_encoding("zstd", ["ZSTD"]) == "ZSTD", "the available side is lowercased for matching")
+
+
+def case_content_etag_is_16_hex() raises:
+    """A 64-bit digest renders as exactly 16 hex digits in quotes.
+
+    The 16-digit walk is a fixed-length contract - a <= flip emits
+    a 17th digit and every length-dependent consumer drifts.
+    """
+    var raw = List[UInt8]()
+    raw.append(UInt8(0x68))
+    check(content_etag(raw).byte_length() == 18, "a 64-bit digest is 16 hex digits in quotes")
+
 def main() raises:
     case_accept_list_keeps_the_media_and_the_q()
     case_empty_and_blank_entries_vanish()
@@ -473,6 +556,12 @@ def main() raises:
     case_content_etag_is_stable_and_content_derived()
     case_size_etag_stays_available_for_stat_having_callers()
     case_etag_comparison_is_weak_and_quotes_are_stripped()
+    case_ties_and_refusals_across_selectors()
+    case_etag_list_drops_empty_quotes()
+    case_epoch_dates_and_precedence_fallthrough()
+    case_range_end_is_not_clamped_up()
+    case_zstd_is_lowercased_for_matching()
+    case_content_etag_is_16_hex()
     case_range_forms()
     case_range_shape_tolerances()
     case_range_edge_clamps()

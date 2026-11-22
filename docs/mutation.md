@@ -22,6 +22,37 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## 旧债清偿完毕:negotiation 三键(218 轮)
+negotiation#cond/#reval/#etag 三键定性完毕(35 变异集 × 3 绑
+定 = 105 发,联合 20 杀 + 14 等价 + 1 崩溃,app_handler 联合口
+径)。#etag 绑定(test_content_negotiation)是主杀灭面 —— 其 q
+值/协商/条件见证最全;#cond/#reval 绑定缺这些面,q 组存活经联
+合杀灭。**新钉 12 组见证**:①选择器三兄弟的 tie 语义 —— >= 翻
+转让同 q 的后到者偷胜(服务器序是文档化 tiebreak):media_
+quality 同秩降 q、language 通配/具名 tie、encoding q=0 拒收
+(通配/具名);②条件请求 epoch 恰界 —— last_modified == 0 与
+since == 0 是真日期(翻 <= 后纪元资源永远 modified),空 If-
+None-Match 必须让位日期轴;③range 显式 end 不得被向上钳到
+EOF;④_lower 的 Z(90)恰界 —— available 侧小写化翻 < 后 zstd
+匹配不上 ZSTD;⑤_hex64 十六位定长契约;⑥空引号 etag 丢弃
+(unquote >= 2 与 append > 0 成对)。**等价 14**:垃圾分片不可
+匹配(86/92/168)、构造鸽笼(173 available 恒含 '/')、恒等钳
+制(130 值 == Q_MAX 时 >= 返回同值/565 start == 0/575 end ==
+ size-1)、恒等截断(121 len == 3 cut 即自身)、恒等重赋(223
+ best 已是 "")、垃圾 want(425 裸引号)、下游同败(545)、子句
+兜底(578)、NUL 族(602)。** witnessing 课:①wildcard 分支恒赋
+ available[0] —— tie 重赋同值,要杀 277 必须让具名 match 先占
+ best 且 available[0] != 该 match(首写 ×2 被探针纠正);②翻
+转方向按算子优先级定 —— 575 直觉翻 <= 会杀,实际翻 >= 是恒等
+(217 课再现)。**
+
+**旧债清偿完毕**(215 轮登记的 8 键:state_cell#global/
+tracestate/localnow/registry#global/json_escape#scan/
+negotiation#cond/#reval/#etag 全部定性)。后续新债:base 键
+ http/negotiation 的 auto 面 = 同 35 变异集同绑定(test_
+content_negotiation),判决与 #etag 键完全一致,不重跑,行内
+注明。
+
 ## 旧债最大键 json_escape#scan 清偿(217 轮)
 16/23 杀 + 6 等价 + 1 崩溃 —— UTF-8 校验面全钉:宽度派发三引
 导档上缘(DF/EF/F4 最高合法)、overlong 拒收侧恰界(E0 9F/F0 8F
@@ -427,7 +458,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(173 键 891 发 = 767 杀灭 + 50 良性存活 + 14 崩溃类)
+## 基线(173 键 996 发 = 787 杀灭 + 64 良性存活 + 15 崩溃类)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
   (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
@@ -602,6 +633,9 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `core/datetime (localnow auto)` | 12 | 12 | auto 12/14 + 3 良性 + 2 崩溃 | test_core_datetime |
 | `observability/registry (global auto)` | 3 | 3 | auto 3/11 + 6 良性(自补偿/鸽笼) + 2 崩溃 | test_metrics_registry |
 | `core/json_escape (scan auto)` | 16 | 16 | auto 16/23 + 6 良性(路径等价/NUL/空 run) + 1 崩溃 | test_json_escape |
+| `http/negotiation#cond` | 0 | 0 | auto,35 变异集 × 3 绑定,联合 20/35 + 14 等价 + 1 崩溃 | test_negotiation |
+| `http/negotiation#reval` | 0 | 0 | auto(联合口径) | test_static |
+| `http/negotiation#etag` | 20 | 20 | auto(联合口径,主杀灭绑定) | test_content_negotiation |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

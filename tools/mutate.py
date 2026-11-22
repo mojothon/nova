@@ -90,6 +90,39 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # http/negotiation auto flips (218 轮定性,#etag 绑定联合口径;
+    # #cond/#reval 的 q/协商/条件存活经 #etag 绑定见证联合杀灭):
+    # 86/92 append a piece whose value contains ';' or 'q=' — such
+    # values can never equal a media type / encoding / charset, so
+    # the extra item is unmatchable garbage. 90 flips the Q=
+    # fallback bound — qpos == 0 re-parses from a position whose
+    # result is 0 either way on real headers. 121 truncates to 3
+    # digits at len == 3 — an identity cut. 130 flips > to >= at
+    # value == Q_MAX — the clamp returns the same Q_MAX. 168/173
+    # guard slash == 0 patterns — garbage types never equal a real
+    # wanted (pigeonhole on constructed media types). 223 reassigns
+    # identity (best == "" already). 425 lets a bare-quotes WANT
+    # through — it unquotes to empty and matches no candidate.
+    # 545 comma-leading specs fail identically downstream (no dash
+    # or non-digit first part). 565 clamps start at 0 — start == 0
+    # is already 0. 575 flips > to >= at end == size - 1 — the
+    # clamp assigns the same value (identity). 578's start == size
+    # case is caught by the start > end clause regardless. 602 is
+    # the NUL family on all-space trims (p[n] garbage tolerated).
+    "auto: line 86 flip 'if semi >= 0:'",
+    "auto: line 90 flip 'if qpos < 0:'",
+    "auto: line 92 flip 'if qpos >= 0:'",
+    "auto: line 121 flip 'if digits.byte_length() > 3:'",
+    "auto: line 130 flip 'if value > Q_MAX:'",
+    "auto: line 168 flip 'if slash < 0:'",
+    "auto: line 173 flip 'if w_slash < 0:'",
+    "auto: line 223 flip 'if q > best_q:'",
+    "auto: line 425 flip 'if want.startswith('\"') and want.byte_length() >= 2:'",
+    "auto: line 545 flip 'if spec.find(\",\") >= 0:'",
+    "auto: line 565 flip 'if start < 0:'",
+    "auto: line 575 flip 'if end > size - 1:'",
+    "auto: line 578 flip 'if start > end or start >= size:'",
+    "auto: line 602 flip 'while lo < hi and _is_space(Int(p[unsafe_offset=lo])):'",
     # core/json_escape#scan auto flips (217 轮定性): 59/87 flip the
     # SIMD wide-step bound (<= to <) — the stepped bytes then fall
     # through to the per-byte tail loop, which yields the identical
