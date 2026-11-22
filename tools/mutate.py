@@ -90,6 +90,16 @@ BENIGN_SURVIVORS = {
     # never decides anything; pigeonhole argument.
     "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
     "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    # core/datetime auto flips (205 轮定性): lines 105/161 guard the
+    # '.ffffff' emission behind us > 0 — the branch differs only
+    # when the realtime clock lands exactly on zero microseconds
+    # (~1e-6 per call), unreachable by construction in a
+    # deterministic test. line 253 is the ternary
+    # 'frac_len if frac_len < 3 else 3' — at frac_len == 3 both
+    # arms yield 3, so < vs <= changes nothing.
+    "auto: line 105 flip 'if us > 0:'",
+    "auto: line 161 flip 'if us > 0:'",
+    "auto: line 253 flip 'if frac_len < 3:'",
     # orm/migration auto flips (202 轮定性): line 527 flips the
     # redundant half of 'len(has_type) > 0 and String(has_type)
     # != ""' — the != "" term alone subsumes the length check,

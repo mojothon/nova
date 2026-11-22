@@ -22,6 +22,19 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## --auto 定性第七轮(205 轮:core/datetime)
+17 条 auto 翻转,首轮 4 杀 13 存活 1 崩溃。定性:真缺口两组
+—— **裸时间戳**(无后缀无小数,length 恰 19,pos==n、b==len、
+无点号、无后缀四条路径全从未走过:219 长度守卫/239 点号探测/
+257 后缀分支/203 数字右界,补 case_bare_timestamps 后复跑转杀
+灭)+ **补零阶梯边界**(38-46 五档 < 翻 <= 在 10/100/1000/
+10000/100000 与下一档交界处歧义,补 case_pad6_ladder_
+boundaries 全边界后转杀灭,auto 12 杀)。等价 3 入白名单:
+105/161(us==0 时钟竞态 ~1e-6/次不可构造)、253(三元两臂在
+frac_len==3 处同值)。2 条 CRASHED(239/241 翻转后越界读崩
+溃)—— 崩溃类语义上已杀(行为差异可见),工具单列不计数。
+**等价定性第五种武器:时钟竞态不可构造(概率不可达)**。
+
 ## UPDATE 执行级值落地面钉死(204 轮)
 UPDATE 渲染见证(占位符文本 + 参数序)在 150 轮已有,但数据
 **真落地**从未确认:SET 列漂移(两 SET 项恒取首列)让 role 永不
@@ -240,7 +253,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(158 键 675 发 = 674 杀灭 + 1 良性存活)
+## 基线(158 键 696 发 = 686 杀灭 + 1 良性存活 + 2 崩溃类)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -389,6 +402,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#groupby` | 3 | 3 | — | test_orm |
 | `orm/query#wherejoins` | 3 | 3 | — | test_orm |
 | `orm/query#updexec` | 3 | 3 | — | test_orm |
+| `core/datetime` | 14 | 14 | auto 12/17 + 3 良性,2 崩溃类 | test_core_datetime |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

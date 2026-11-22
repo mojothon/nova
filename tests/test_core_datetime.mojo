@@ -30,6 +30,7 @@ from std.python import Python, PythonObject
 
 from nova.core.datetime import (
     _days_from_civil,
+    _pad6,
     _parse_iso_ms,
     iso_diff_ms,
     now_local_isoformat_naive,
@@ -280,6 +281,46 @@ def case_local_now_naive_shape_and_clock() raises:
     print("[OK] case_local_now_naive_shape_and_clock")
 
 
+def case_bare_timestamps() raises:
+    """Timestamps with NO suffix and NO fraction — the plain shape.
+
+    Every existing parse witness carries ``Z`` / ``+00:00`` or a
+    fraction, so the bare form ``YYYY-MM-DDTHH:MM:SS`` (length
+    exactly 19, ``pos == n`` after the second field, ``b == len``
+    inside ``_digits``) was never walked — the length guard, the
+    dot probe, the suffix branch and the digit bound all behave
+    differently there.
+    """
+    check(_parse_iso_ms("1970-01-01T00:00:00") == 0,
+          "a bare epoch timestamp parses")
+    check(_parse_iso_ms("2024-03-01T12:30:45") == 1_709_296_245_000,
+          "a bare timestamp parses like the suffixed one")
+    check(_parse_iso_ms("1970-01-01T00:00:00.5") == 500,
+          "a bare timestamp with a fraction parses")
+    print("[OK] case_bare_timestamps")
+
+
+def case_pad6_ladder_boundaries() raises:
+    """Zero-padding at every rung of the digit ladder.
+
+    The pad ladder branches at 10/100/1000/10000/100000 — witnesses
+    that only visit deep values cannot see a rung boundary shift
+    (``<`` to ``<=``) where the two arms of one rung meet.
+    """
+    check(_pad6(9) == "000009", "one digit")
+    check(_pad6(10) == "000010", "the 10 boundary")
+    check(_pad6(99) == "000099", "two digits")
+    check(_pad6(100) == "000100", "the 100 boundary")
+    check(_pad6(999) == "000999", "three digits")
+    check(_pad6(1000) == "001000", "the 1000 boundary")
+    check(_pad6(9999) == "009999", "four digits")
+    check(_pad6(10000) == "010000", "the 10000 boundary")
+    check(_pad6(99999) == "099999", "five digits")
+    check(_pad6(100000) == "100000", "the 100000 boundary")
+    check(_pad6(999999) == "999999", "six digits")
+    print("[OK] case_pad6_ladder_boundaries")
+
+
 def main() raises:
     print()
     print("=== core datetime regression net ===")
@@ -288,6 +329,8 @@ def main() raises:
     case_local_now_naive_shape_and_clock()
     case_anchor_timestamps()
     case_fractional_seconds()
+    case_bare_timestamps()
+    case_pad6_ladder_boundaries()
     case_civil_anchor_days()
     case_calendar_validation()
     case_bad_shapes_rejected()
