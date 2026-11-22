@@ -15,7 +15,13 @@ from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.validation.field import FieldConfig
 from std.testing import assert_true
-from nova.openapi.gen import SchemaComponent, SecurityScheme
+from nova.openapi.gen import (
+    SchemaComponent,
+    SecurityScheme,
+    _append_unique_refs,
+    _extract_path_params,
+    _short_name,
+)
 from nova.openapi import (
     RouteDesc, auto_route_descs, emit_openapi_json,
     emit_openapi_from_router,
@@ -326,6 +332,10 @@ def _test_path_tags_and_params() raises:
     # path params are listed as required path parameters
     var json_str = emit_openapi_json(descs, "API", "1.0.0")
     assert_true(
+        json_str.find('"operationId":"get_users_id_posts"') >= 0,
+        "operationId sanitises braces and slashes",
+    )
+    assert_true(
         json_str.find('"tags":[""]') < 0,
         "no empty tag array",
     )
@@ -385,6 +395,71 @@ def _test_path_tags_and_params() raises:
     )
 
 
+
+
+def _test_ref_tools() raises:
+    """The $ref scanner and short-name helpers carry real weight.
+
+    ``_short_name`` must split on the LAST dot — including a
+    LEADING dot (byte index 0 boundary). ``_append_unique_refs``
+    must collapse duplicates and keep distinct targets in order.
+    """
+    var py = Python.evaluate(
+        "lambda s: __import__('json').loads(s) is not None",
+    )
+    _ = py("{}")  # sanity: the checker itself works
+
+    # leading-dot boundary: r == 0 must still split
+    assert_true(
+        _short_name(".Item") == "Item",
+        "leading dot splits at index 0",
+    )
+    assert_true(
+        _short_name("blog.Item") == "Item",
+        "last dot segment",
+    )
+    assert_true(
+        _short_name("Item") == "Item",
+        "no dot unchanged",
+    )
+
+    # duplicates collapse; distinct targets keep order
+    var dst = List[String]()
+    _append_unique_refs(
+        '{"a":{"$ref":"#/components/schemas/Item"}}',
+        dst,
+    )
+    _append_unique_refs(
+        '{"x":{"$ref":"#/components/schemas/Item"},"y":{"$ref":"#/components/schemas/Item"}}',
+        dst,
+    )
+    assert_true(
+        len(dst) == 1 and dst[0] == "Item",
+        "duplicate refs collapse",
+    )
+    _append_unique_refs(
+        '{"z":{"$ref":"#/components/schemas/Order"}}',
+        dst,
+    )
+    assert_true(
+        len(dst) == 2 and dst[1] == "Order",
+        "distinct ref appended in order",
+    )
+
+    # path-param extraction: normal placeholders are named, empty
+    # braces contribute NOTHING (the >= start flip emits a nameless
+    # "" parameter)
+    var ps = _extract_path_params("/users/{id}/posts/{slug}")
+    assert_true(
+        len(ps) == 2 and ps[0] == "id" and ps[1] == "slug",
+        "placeholders extracted in order",
+    )
+    var pe = _extract_path_params("/x/{}/y")
+    assert_true(
+        len(pe) == 0,
+        "empty braces yield no parameter",
+    )
+
 def main() raises:
     print("=== OpenAPI Auto-Derivation Tests ===")
     _test_auto_route_descs()
@@ -393,4 +468,5 @@ def main() raises:
     _test_emit_json_has_security()
     _test_full_field_emission()
     _test_path_tags_and_params()
+    _test_ref_tools()
     print("=== All OpenAPI Auto-Derivation Tests PASSED ===")

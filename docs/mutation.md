@@ -672,7 +672,21 @@ gen#auto 10 → 20:path_tag 字节扫描器(前导斜杠/段扫描/标题化)
 raw-empty 守卫同样返回 "" —— 等价变异白名单。
 教训:同行多算子的 flip 语义要看生成器实现,不看直觉;调试
 变异手动 apply 仍是最快路径(本轮三次)。
-## 基线(199 键 1143 发 = 902 杀灭 + 92 良性存活 + 16 崩溃类)
+## openapi/gen ref 工具 + 提取器簇(236 轮)
+gen#auto 20 → 32(24 杀 + 8 白名单)。新杀五条:
+_short_name 前导点边界(.Item → Item,一个断言杀 r<=0 翻转与
+_char_rindex 跳过 i=0 两个方向)、_append_unique_refs 去重与
+顺序(翻转后重复入列/新 ref 不入)、_extract_path_params 空花
+括号不产生无名参数、operationId 花括弧跳过分支(翻转后 alnum
+全被吞,断言 get_users_id_posts 字节精确)。白名单七条等价:
+_ref_targets 前缀恰在末尾/空名分支(原版也不产 ref)、escape
+尾发射追加空串、seen_refs 守卫对空 schema 无操作、path_params
+一过尾防护界、tag 赋值守卫覆盖默认空值。弯路:重写见证时丢
+mixed body 使 required 逗号断言失效 —— 已在 235 轮记过,本轮
+复核发现 operationsId 断言要放 Router 派生 spec 上。
+教训:ref 工具函数直接调用最小化见证面(5 断言杀 5 守卫);
+等价定性要写清不变量(原版在该边界同样不产 ref)。
+## 基线(199 键 1148 发 = 907 杀灭 + 99 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -868,7 +882,7 @@ raw-empty 守卫同样返回 "" —— 等价变异白名单。
 | `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
 | `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
 | `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
-| `openapi/gen#auto` | 19 | 19 | auto 19/20 + 1 等价(path_tag end<=start 守卫) | test_openapi_auto |
+| `openapi/gen#auto` | 24 | 24 | auto 24/24 + 8 良性白名单(6 等价边界/2 防护界) | test_openapi_auto |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

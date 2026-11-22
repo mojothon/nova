@@ -329,6 +329,21 @@ BENIGN_SURVIVORS = {
     # through to the raw-empty guard which returns the same "", so
     # the < flip is behaviorally equivalent.
     "auto: line 820 flip 'if end <= start:'",
+    # 236 轮定性:_ref_targets 前缀扫描的边界分支 —— 前缀恰在文本
+    # 末尾(i+pn==n)与空名(end==start_name)两种情况下原版也不产生
+    # ref,翻转等价;escape 尾发射 run_start==n 时追加空串等价;
+    # seen_refs 收集守卫翻转后对空 schema 调 _ref_targets 得空表,
+    # 行为不变。
+    "auto: line 248 flip 'while i + pn <= n:'",
+    "auto: line 259 flip 'if end > start_name:'",
+    "auto: line 312 flip 'if run_start < n:'",
+    "auto: line 403 flip 'if routes[i].response_schema.byte_length() > 0:'",
+    "auto: line 405 flip 'if routes[i].request_schema_override.byte_length() > 0:'",
+    # 236 轮定性(续):_extract_path_params 的 while i < n 循环界 ——
+    # i==n 时读一过尾字节(终止符),防护性循环界等价;auto_route_descs
+    # 的 tag 赋值守卫翻转后把 "" 覆盖到本来就为 "" 的默认值上,行为不变。
+    "auto: line 696 flip 'while i < n:'",
+    "auto: line 764 flip 'if tag.byte_length() > 0:'",
     # sqlite_ffi auto eq-flips (231 轮定性): five NULL/zero guards on
     # errmsg/column_name are defensive (SQLite never returns NULL for
     # valid queries; strlen(0) UB is unreachable in practice), and the
@@ -2825,6 +2840,21 @@ MUTANTS = {
         ('    for i in range(len(fields)):\n        if i > 0:\n            out += ","\n        out += _field_to_json_schema(fields[i])',
          '    for i in range(len(fields)):\n        if i >= 0:\n            out += ","\n        out += _field_to_json_schema(fields[i])',
          "auto: line 644 flip 'if i > 0:' (properties comma joiner)"),
+        ('    if r < 0:',
+         '    if r <= 0:',
+         "auto: line 219 flip 'if r < 0:'"),
+        ('    while i >= 0:',
+         '    while i > 0:',
+         "auto: line 228 flip 'while i >= 0:'"),
+        ('            if dst[j] == r:',
+         '            if dst[j] != r:',
+         "auto: line 274 flip 'if dst[j] == r:'"),
+        ('            if i > start:',
+         '            if i >= start:',
+         "auto: line 702 flip 'if i > start:'"),
+        ('        elif c == ord("{") or c == ord("}"):',
+         '        elif c != ord("{") or c == ord("}"):',
+         'auto: line 724 flip \'elif c == ord("{") or c == ord("}"):\''),
     ]),
     "src/nova/http/template.mojo": ("tests/test_template.mojo", [
         ("var html = child.render_extending(ctx, parent)",
