@@ -22,6 +22,21 @@
   补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
   不允许静默生长。
 
+## UPDATE 执行级值落地面钉死(204 轮)
+UPDATE 渲染见证(占位符文本 + 参数序)在 150 轮已有,但数据
+**真落地**从未确认:SET 列漂移(两 SET 项恒取首列)让 role 永不
+更新、值漂移让每列绑同一个值、WHERE 参数前置让过滤器值落进首
+个 SET 槽(不匹配任何行 → 0 affected)。test_update_exec_face:
+affected == 2 + 逐行持久值断言(get(name).as_text())+ 旧值归
+零 + 过滤 DELETE(删 1 行余 4 行)。#updexec 键 3 变异(值漂移/
+列漂移/WHERE 前置)全杀灭。**渲染见证确认 SQL 形状,执行见证
+确认数据落地 —— 同一语句两层契约,占位符文本对绑定错位恒盲
+(198 轮课的 UPDATE 版)。**附带课:Mojo rvalue 上不可调
+mutating 方法 —— Query[User]().filter_eq(...) 编译错,链式
+Query 构建必须命名变量(TypedRow/Row 取列 API 三次试错:[]= 
+Int 索引、get(name) 返回 DbValue 需 as_text、get_str 属
+TypedRow 不属 Row)。
+
 ## WHERE 混合 AND/OR join 序钉死(203 轮)
 既有见证停在两条件(filter+or)或全 OR 链 —— 三条件混合
 (filter, or_filter, filter)从未走过,join 索引映射(条件 i 用
@@ -225,7 +240,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
 结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
 
-## 基线(157 键 672 发 = 671 杀灭 + 1 良性存活)
+## 基线(158 键 675 发 = 674 杀灭 + 1 良性存活)
 
 | 模块 | 发数 | 杀灭 | 良性 | 测试 |
 |---|---|---|---|---|
@@ -373,6 +388,7 @@ line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
 | `orm/query#orderby` | 5 | 5 | — | test_orm |
 | `orm/query#groupby` | 3 | 3 | — | test_orm |
 | `orm/query#wherejoins` | 3 | 3 | — | test_orm |
+| `orm/query#updexec` | 3 | 3 | — | test_orm |
 | `orm/query#proj` | 4 | 4 | — | test_orm |
 | `orm/model` | 0 | 0 | auto N/A | test_orm |
 | `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |

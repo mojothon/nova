@@ -149,6 +149,17 @@ MUTANTS = {
          '            # Merge HAVING params into the main param list\n            for i in range(0):',
          'the HAVING parameter never binds'),
     ]),
+    "src/nova/orm/query.mojo#updexec": ("tests/test_orm.mojo", [
+        ('            var key = py_keys[i]\n            var value = py_values[i]',
+         '            var key = py_keys[i]\n            var value = py_values[0]',
+         'every SET column binds the first data value'),
+        ('            var key = py_keys[i]\n            var value = py_values[i]',
+         '            var key = py_keys[0]\n            var value = py_values[i]',
+         'every SET term updates the first column'),
+        ('            for i in range(len(where_params)):\n                _ = params.append(where_params[i])',
+         '            for i in range(len(where_params)):\n                _ = params.insert(0, where_params[i])',
+         'WHERE params bind before the SET params'),
+    ]),
     "src/nova/orm/query.mojo#wherejoins": ("tests/test_orm.mojo", [
         ('                var join_idx = i - 1',
          '                var join_idx = i',

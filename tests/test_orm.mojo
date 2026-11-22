@@ -458,8 +458,65 @@ def test_mixed_join_face() raises:
     engine.close()
 
 
+def test_update_exec_face() raises:
+    """Multi-column bulk UPDATE seen through persisted values.
+
+    The render witnesses see placeholders and param order, but never
+    confirm the data actually LANDS: a SET column drift (both SET
+    terms quote the first column) leaves role unupdated, a values
+    drift binds one value to every column, and a WHERE-first param
+    order binds the filter value into the first SET slot — where it
+    matches no row. Only persisted-value assertions see the
+    difference.
+    """
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    _seed_users(engine)
+
+    var q = Query[User]()
+    q.filter_eq("role", "admin")
+    var data = Python.dict()
+    _ = data.__setitem__(PythonObject("name"), value=PythonObject("Boss"))
+    _ = data.__setitem__(PythonObject("role"), value=PythonObject("boss"))
+    var affected = q.update_with(engine, data)
+    check(affected == 2, "two admin rows updated, got " + String(affected))
+
+    # persisted values: BOTH columns landed, per row
+    var qr = Query[User]()
+    qr.filter_eq("role", "boss")
+    var rows = qr.all_with(engine)
+    check(len(rows) == 2, "both rows carry the new role")
+    var ok = True
+    for i in range(len(rows)):
+        if rows[i].get("name").as_text() != "Boss":
+            ok = False
+    check(ok, "every updated row carries the new name")
+
+    # the old role is fully gone
+    var qo = Query[User]()
+    qo.filter_eq("role", "admin")
+    check(qo.count_with(engine) == 0,
+          "the old role value no longer matches any row")
+
+    # filtered DELETE via execution: removes exactly the matching rows
+    var qd = Query[User]()
+    qd.filter_eq("name", "Charlie")
+    var removed = qd.delete_with(engine)
+    check(removed == 1, "one viewer removed")
+    var qg = Query[User]()
+    qg.filter_eq("name", "Charlie")
+    check(qg.count_with(engine) == 0,
+          "the removed row is gone")
+    var qa = Query[User]()
+    check(qa.count_with(engine) == 4,
+          "the other rows survive the filtered delete")
+
+    engine.close()
+
+
 def main() raises:
     test_mixed_join_face()
+    test_update_exec_face()
     test_select_and_having_face()
     test_group_by_face()
     test_order_by_face()
