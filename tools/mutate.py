@@ -94,7 +94,12 @@ BENIGN_SURVIVORS = {
     # line 303: while i<=hi 的 i==hi 一拍读 chunk[n] 越界 —— 任何保留字节的输入立即崩溃(内存安全网),不存在静默错误输出,断言面无法表达
     "auto: line 303 flip 'while i < hi:'",
     # line 460: index='' 时 join(dir,'') 即目录本身;目录无法按文件打开,失败路径同样落 404(实测:全套测试在翻转下通过),无观察差异
-    "auto: line 460 flip 'if self.index.byte_length() > 0:'",    "auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
+    "auto: line 460 flip 'if self.index.byte_length() > 0:'",
+
+    # orm/migration auto flip (241 轮定性): comptime for 展开里的
+    # fname == id_col 翻转产生编译错误 —— 变异不可编译,无运行时
+    # 语义可断言,killed-equivalent(INVALID-COMPILE 类)。
+    "auto: line 519 flip 'if fname == id_col:'",    "auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
 
     # mcp/types auto flips (199 轮定性): line 601 (n <= 0 -> n < 0):
     # a zero-length span builds the empty String — same result.
@@ -2961,6 +2966,81 @@ MUTANTS = {
     ]),
 
 
+
+    "src/nova/orm/migration.mojo#auto": ("tests/test_migration_scripts.mojo", [
+        ('                py=Python.int(db_col_names.__contains__(PythonObject(fname)))\n            )\n            if found == 0:\n',
+         '                py=Python.int(db_col_names.__contains__(PythonObject(fname)))\n            )\n            if found != 0:\n',
+         "auto: line 277 flip 'if found == 0:'"),
+        ('                if fname != String(id_col):\n',
+         '                if fname == String(id_col):\n',
+         "auto: line 279 flip 'if fname != String(id_col):'"),
+        ('                py=Python.int(model_fields.__contains__(PythonObject(ci_name)))\n            )\n            if found == 0:\n',
+         '                py=Python.int(model_fields.__contains__(PythonObject(ci_name)))\n            )\n            if found != 0:\n',
+         "auto: line 294 flip 'if found == 0:'"),
+        ('            if ver == target_version:\n',
+         '            if ver != target_version:\n',
+         "auto: line 363 flip 'if ver == target_version:'"),
+        ('\n        if target_idx < 0:\n',
+         '\n        if target_idx <= 0:\n',
+         "auto: line 367 flip 'if target_idx < 0:'"),
+        ('        # Collect versions AFTER target (newest first for rollback)\n        var to_rollback = Python.list()\n        for i in range(len(applied)):\n            if i > target_idx:\n',
+         '        # Collect versions AFTER target (newest first for rollback)\n        var to_rollback = Python.list()\n        for i in range(len(applied)):\n            if i >= target_idx:\n',
+         "auto: line 374 flip 'if i > target_idx:'"),
+        ('                if String(mig["version"]) == ver:\n',
+         '                if String(mig["version"]) != ver:\n',
+         'auto: line 385 flip \'if String(mig["version"]) == ver:\''),
+        ('        if len(row) == 0:\n',
+         '        if len(row) != 0:\n',
+         "auto: line 434 flip 'if len(row) == 0:'"),
+        ('        if len(data) == 0:\n',
+         '        if len(data) != 0:\n',
+         "auto: line 449 flip 'if len(data) == 0:'"),
+        ('            if fname == id_col:\n',
+         '            if fname != id_col:\n',
+         "auto: line 519 flip 'if fname == id_col:'"),
+        ('            if len(has_type) > 0 and String(has_type) != "":\n',
+         '            if len(has_type) > 0 and String(has_type) == "":\n',
+         'auto: line 527 flip \'if len(has_type) > 0 and String(has_type) != "":\''),
+        ('                    if ci_name == String(id_col):\n',
+         '                    if ci_name != String(id_col):\n',
+         "auto: line 634 flip 'if ci_name == String(id_col):'"),
+        ('                    if ci_type == "":\n',
+         '                    if ci_type != "":\n',
+         'auto: line 637 flip \'if ci_type == "":\''),
+        ('            if len(up) == 0 and len(down) == 0:\n',
+         '            if len(up) != 0 and len(down) == 0:\n',
+         "auto: line 648 flip 'if len(up) == 0 and len(down) == 0:'"),
+        ('            if is_applied != 0:\n',
+         '            if is_applied == 0:\n',
+         "auto: line 707 flip 'if is_applied != 0:'"),
+        ('        if target_version != "":\n',
+         '        if target_version == "":\n',
+         'auto: line 747 flip \'if target_version != "":\''),
+        ('                if String(applied[i]) == target_version:\n',
+         '                if String(applied[i]) != target_version:\n',
+         "auto: line 749 flip 'if String(applied[i]) == target_version:'"),
+        ('            if target_idx < 0:\n',
+         '            if target_idx <= 0:\n',
+         "auto: line 752 flip 'if target_idx < 0:'"),
+        ('                return 0  # target never applied — nothing to do\n\n        var to_rollback = Python.list()\n        for i in range(len(applied)):\n            if i > target_idx:\n',
+         '                return 0  # target never applied — nothing to do\n\n        var to_rollback = Python.list()\n        for i in range(len(applied)):\n            if i >= target_idx:\n',
+         "auto: line 757 flip 'if i > target_idx:'"),
+        ('                if String(mig["version"]) != ver:\n',
+         '                if String(mig["version"]) == ver:\n',
+         'auto: line 767 flip \'if String(mig["version"]) != ver:\''),
+        ('                if len(down) == 0:\n',
+         '                if len(down) != 0:\n',
+         "auto: line 770 flip 'if len(down) == 0:'"),
+        ('        if has != 0:\n',
+         '        if has == 0:\n',
+         "auto: line 816 flip 'if has != 0:'"),
+        ('    if upper.find("INT") != -1 or upper.find("BOOL") != -1:\n',
+         '    if upper.find("INT") == -1 or upper.find("BOOL") != -1:\n',
+         'auto: line 833 flip \'if upper.find("INT") != -1 or upper.find("BOOL") != -1:\''),
+        ('    while s.byte_length() < 3:\n',
+         '    while s.byte_length() <= 3:\n',
+         "auto: line 865 flip 'while s.byte_length() < 3:'"),
+    ]),
     "src/nova/http/static.mojo#auto": ("tests/test_static.mojo", [
         ('    if ext == "html" or ext == "htm":\n',
          '    if ext != "html" or ext == "htm":\n',
@@ -3727,7 +3807,7 @@ def main():
             sys.exit("FATAL: source not restored byte-identical")
 
     for r in results:
-        if r["status"] in ("SURVIVED", "CRASHED") and r["desc"] in BENIGN_SURVIVORS:
+        if r["status"] in ("SURVIVED", "CRASHED", "INVALID-COMPILE") and r["desc"] in BENIGN_SURVIVORS:
             r["status"] = "BENIGN-SURVIVED"
     strict = [r for r in results if r["status"] not in ("BENIGN-SURVIVED",)]
     killed = sum(1 for r in strict if r["status"] == "KILLED")

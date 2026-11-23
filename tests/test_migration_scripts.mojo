@@ -12,6 +12,7 @@ from nova.orm import (
     SQLiteDriver,
     Engine,
     MigrationManager,
+    Migration,
     MigrationScript,
     load_migration_dir,
     next_migration_number,
@@ -393,6 +394,88 @@ def test_next_number_ignores_non_numeric_files() raises:
     )
     _rm_dir(_test_dir())
 
+
+
+def _test_auto_migration_waves() raises:
+    """Witnesses for the migration.mojo auto-mutant classes.
+
+    Sections: the V1 ``rollback_to`` (target found, later versions
+    reverted, target kept), ``get_latest_version`` (None before any
+    apply, last version after), ``seed`` with an empty list, and
+    the extra-column ``down`` rebuild carrying the DB's own type.
+    """
+    # -- V1 rollback_to --
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    var migs = Python.list()
+    var up1 = Python.list()
+    _ = up1.append("CREATE TABLE a_t (id INTEGER PRIMARY KEY)")
+    var down1 = Python.list()
+    _ = down1.append("DROP TABLE IF EXISTS a_t")
+    var d1 = Python.dict()
+    _ = d1.__setitem__("version", value=PythonObject("001"))
+    _ = d1.__setitem__("description", value=PythonObject("one"))
+    _ = d1.__setitem__("up", value=up1)
+    _ = d1.__setitem__("down", value=down1)
+    _ = migs.append(d1)
+    var up2 = Python.list()
+    _ = up2.append("CREATE TABLE b_t (id INTEGER PRIMARY KEY)")
+    var down2 = Python.list()
+    _ = down2.append("DROP TABLE IF EXISTS b_t")
+    var d2 = Python.dict()
+    _ = d2.__setitem__("version", value=PythonObject("002"))
+    _ = d2.__setitem__("description", value=PythonObject("two"))
+    _ = d2.__setitem__("up", value=up2)
+    _ = d2.__setitem__("down", value=down2)
+    _ = migs.append(d2)
+    _ = mgr.apply(Migration("001", "one", up1, down1))
+    _ = mgr.apply(Migration("002", "two", up2, down2))
+    mgr.rollback_to("001", migs)
+    _assert_true(not mgr.table_exists("b_t"), "rollback_to drops later table")
+    _assert_true(mgr.table_exists("a_t"), "rollback_to keeps target table")
+    _assert_equal_int(len(mgr.get_applied()), 1, "target version stays applied")
+    engine.close()
+
+    # -- get_latest_version --
+    var engine2 = Engine.connect("sqlite:///:memory:")
+    var mgr2 = MigrationManager(engine2)
+    var none_check = Python.evaluate(
+        "lambda v: v is None"
+    )
+    var is_none = Int(
+        py=Python.int(none_check(mgr2.get_latest_version()))
+    )
+    _assert_true(is_none == 1, "no history means latest is None")
+    var up3 = Python.list()
+    _ = up3.append("CREATE TABLE c_t (id INTEGER PRIMARY KEY)")
+    var down3 = Python.list()
+    _ = down3.append("DROP TABLE IF EXISTS c_t")
+    _ = mgr2.apply(Migration("003", "three", up3, down3))
+    _assert_equal_str(String(mgr2.get_latest_version()), "003", "latest is last applied")
+    engine2.close()
+
+    # -- seed: empty list is a no-op --
+    var engine3 = Engine.connect("sqlite:///:memory:")
+    var mgr3 = MigrationManager(engine3)
+    var empty = Python.list()
+    _assert_equal_int(mgr3.seed[User](empty), 0, "empty seed list inserts nothing")
+    engine3.close()
+
+    # -- extra column down rebuild keeps the DB type --
+    var engine4 = Engine.connect("sqlite:///:memory:")
+    _apply_sql(
+        engine4,
+        "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        + "name TEXT NOT NULL, legacy INTEGER)",
+    )
+    var mgr4 = MigrationManager(engine4)
+    var m4 = mgr4.autogenerate[User]()
+    _assert_true(
+        _stmt_contains(m4[0]["down"], "ADD COLUMN \"legacy\" INTEGER"),
+        "down rebuilds extra column with its DB type",
+    )
+    engine4.close()
+
 def main() raises:
     print("=== Migration Script Tests ===")
     print()
@@ -405,6 +488,7 @@ def main() raises:
     test_autogenerate_no_changes()
     test_autogenerate_column_types()
     test_migrate_dir_rollback_dir()
+    _test_auto_migration_waves()
     print()
     print("─" * 60)
     print("ALL MIGRATION SCRIPT TESTS PASSED (8/8)")

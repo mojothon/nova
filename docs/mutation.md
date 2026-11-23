@@ -758,7 +758,27 @@ killed-equivalent(303);index='' 时 join(dir,'') 即目录本身,
 的函数(join/ext/trim)见证必须双侧钉:裁剪路径 + 不裁剪路径,
 翻转在任何一侧都会走错;③目录作为文件的读取失败落 404 是
 static 的兜底语义 —— 460 类 flip 先跑全套再定性。
-## 基线(201 键 1274 发 = 1029 杀灭 + 105 良性存活 + 16 崩溃类)
+## orm/migration 开面:回滚/历史/播种簇(241 轮)
+migration#auto 24 候选 → 22 杀 + 2 白名单,基线首扫 15 杀 →
+7 存活 + 1 INVALID-COMPILE → 全灭。脚本面(next_number/
+autogenerate/migrate_dir/rollback_dir)已被既有测试钉死;缺的
+见证全在 V2 API 面上:rollback_to(目标找到/后续回退/目标自留
+三头钉)、get_latest_version(None→版本两态)、seed 空列表、
+extra column 的 down 用 DB 原类型重建(INTEGER 而非 TEXT ——
+既有测试恰好用 TEXT,翻转后结果相同,是假钉)。
+白名单 2 条:pragma 双重守卫(len>0 and != "" 恒等,527);
+comptime for 展开里 fname == id_col 翻转产生编译错误 ——
+INVALID-COMPILE 类 killed-equivalent(519)。
+工具侧:BENIGN_SURVIVORS remap 从 (SURVIVED, CRASHED) 扩到
+(SURVIVED, CRASHED, INVALID-COMPILE) —— 崩溃与不可编译统一
+走白名单重映射。另修一处 239 轮插入造成的白名单行并行(功能
+正常但格式劣化)。
+教训:①假钉形态:既有断言钉的字面量恰好等于翻转后的字面量
+(TEXT vs TEXT)—— down 类型见证必须选与翻转目标不同的类型;
+②PythonObject 的 None 判定走 Python.evaluate('lambda v: v is
+None') + Python.int 桥,Mojo 侧无 is/bool 语义;③mut 参数
+(seed 的 data)传局部 var 直接传值即可,(^) 反而报'必须可变'。
+## 基线(202 键 1298 发 = 1051 杀灭 + 107 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -886,6 +906,7 @@ static 的兜底语义 —— 460 类 flip 先跑全套再定性。
 | `http/negotiation` | 2 | 2 | — | test_content_negotiation |
 | `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
 | `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
+| `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
