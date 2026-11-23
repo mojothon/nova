@@ -13,6 +13,12 @@ from std.python import Python, PythonObject
 from std.collections import List
 
 from nova.http.negotiation import (
+    _lower,
+    best_language_match,
+    best_media_match,
+    media_quality,
+    parse_range,
+    select_encoding,
     ContentHash,
     content_etag,
     etag_matches,
@@ -271,8 +277,194 @@ def test_conditional_etag_and_date_axes() raises:
     print("[OK] test_conditional_etag_and_date_axes")
 
 
+
+
+def _test_auto_negotiation_waves() raises:
+    """Witnesses for the negotiation.mojo auto-mutant classes.
+
+    Sections: q-value scaling, media ranking, encoding selection,
+    language filtering, etag list parsing, conditional dates and
+    range parsing.  Every guard flip here changes exactly one
+    observable return value.
+    """
+    # -- _parse_q: dot split, empty whole, integer q, 1/2-digit scale --
+    _assert_true(
+        media_quality("text/html;q=0.75", "text/html") == 750,
+        "q=0.75 scales to 750",
+    )
+    _assert_true(
+        media_quality("text/html;q=.5", "text/html") == 500,
+        "empty whole part still scales",
+    )
+    _assert_true(
+        media_quality("text/html;q=5", "text/html") == 1000,
+        "integer q clamps to Q_MAX",
+    )
+    _assert_true(
+        media_quality("text/html;q=0.5", "text/html") == 500,
+        "1-digit fraction scale 100",
+    )
+    _assert_true(
+        media_quality("text/html;q=0.25", "text/html") == 250,
+        "2-digit fraction scale 10",
+    )
+
+    # -- media_quality guards --
+    _assert_true(
+        media_quality("text/html;q=0.5", "text/html") == 500,
+        "non-empty items ranked",
+    )
+    _assert_true(
+        media_quality("text/html;q=0.2, text/html;q=0.9", "text/html") == 900,
+        "equal rank keeps higher q",
+    )
+    _assert_true(
+        media_quality("text/*;q=0.2, text/html;q=0.1", "text/html") == 100,
+        "specificity beats wildcard",
+    )
+    _assert_true(
+        media_quality("text/html;q=0.4", "text/html") == 400,
+        "type mismatch never matches",
+    )
+    _assert_true(
+        media_quality("text/*;q=0.6", "text/html") == 600,
+        "type/* ranks 2",
+    )
+
+    # -- best_media_match --
+    _assert_eq(
+        best_media_match("text/html", ["text/html"]),
+        "text/html",
+        "available list consulted",
+    )
+    _assert_eq(
+        best_media_match("text/*", ["text/a", "text/b"]),
+        "text/a",
+        "q ties break on server order",
+    )
+
+    # -- select_encoding --
+    _assert_eq(
+        select_encoding("gzip", ["gzip"]),
+        "gzip",
+        "explicit encoding selected",
+    )
+    _assert_eq(
+        select_encoding("identity", ["identity"]),
+        "",
+        "identity maps to no encoding",
+    )
+    _assert_eq(
+        select_encoding("*", ["gzip"]),
+        "gzip",
+        "wildcard admits unnamed encoding",
+    )
+    _assert_eq(
+        select_encoding("br;q=0.9", ["gzip", "br"]),
+        "br",
+        "exact name match wins",
+    )
+    _assert_eq(
+        select_encoding("gzip;q=0.5, *;q=0.5", ["gzip", "br"]),
+        "gzip",
+        "refused encoding stays refused under *",
+    )
+
+    # -- best_language_match --
+    _assert_eq(
+        best_language_match("de", ["de-DE"]),
+        "de-DE",
+        "prefix range matches full tag",
+    )
+    _assert_eq(
+        best_language_match("", ["de"]),
+        "de",
+        "empty header falls back to first",
+    )
+    _assert_eq(
+        best_language_match("fr", ["de"]),
+        "",
+        "no match returns empty",
+    )
+    _assert_eq(
+        best_language_match("de;q=0.9, en;q=0", ["de", "en"]),
+        "de",
+        "q=0 ranges are refused",
+    )
+    _assert_eq(
+        best_language_match("*", ["de"]),
+        "de",
+        "wildcard takes first available",
+    )
+    _assert_eq(
+        best_language_match("*;q=0.5, de;q=0.5", ["fr", "de"]),
+        "fr",
+        "wildcard and tie keep server order",
+    )
+    _assert_eq(
+        best_language_match("de;q=0.5, *;q=0.5", ["fr", "de"]),
+        "de",
+        "later wildcard cannot demote an exact tag",
+    )
+    _assert_eq(
+        best_language_match("de", ["de"]),
+        "de",
+        "exact tag matches",
+    )
+    _assert_eq(
+        best_language_match("fr;q=0.4, de;q=0.4", ["fr", "de"]),
+        "fr",
+        "equal q keeps server order",
+    )
+
+    # -- parse_etag_list --
+    _assert_true(
+        len(parse_etag_list("\"\", \"x\"")) == 1,
+        "empty quoted validator dropped",
+    )
+    _assert_true(
+        parse_etag_list(",\"x\"")[0] == "x",
+        "empty pieces dropped",
+    )
+
+    # -- unmodified_since --
+    _assert_true(
+        unmodified_since(0, "Thu, 01 Jan 1970 00:00:00 GMT"),
+        "epoch date is a real date",
+    )
+
+    # -- parse_range --
+    var r = parse_range("bytes=0-9", 10)
+    _assert_true(
+        r.present and r.satisfiable and r.start == 0 and r.end == 9,
+        "plain range parsed",
+    )
+    var rs = parse_range("bytes=-5", 10)
+    _assert_true(
+        rs.satisfiable and rs.start == 5 and rs.end == 9,
+        "suffix range parsed",
+    )
+    var ro = parse_range("bytes=100-", 200)
+    _assert_true(
+        ro.satisfiable and ro.start == 100 and ro.end == 199,
+        "open-ended range parsed",
+    )
+    var r1 = parse_range("bytes=5-5", 10)
+    _assert_true(
+        r1.satisfiable and r1.start == 5 and r1.end == 5,
+        "single-byte range satisfiable",
+    )
+
+    # -- _lower --
+    _assert_eq(
+        _lower("AZ"),
+        "az",
+        "A..Z range lowercased inclusive",
+    )
+
 def main() raises:
     test_conditional_etag_and_date_axes()
+    _test_auto_negotiation_waves()
     test_empty_accept_defaults_json()
     test_wildcard_accept_defaults_json()
     test_json_preferred()

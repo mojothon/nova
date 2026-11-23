@@ -719,7 +719,28 @@ checkout 回滚到提交版再干净叠加是唯一正解。
 教训:见证断言的观测点必须与守卫同函数(py(json_str) 丢了导致
 591 假存活);py_one 等计数 lambda 的返回值必须 assert_true 包
 裹;json.loads 对重复键宽容 —— 分组守卫用 count==1 断言。
-## 基线(199 键 1166 发 = 925 杀灭 + 101 良性存活 + 16 崩溃类)
+## http/negotiation 开面:q 值/排序/条件/Range 簇(239 轮)
+negotiation#auto 68 候选 → 53 杀 + 15 白名单,基线首扫 16 杀
+→ 37 存活 → 全灭。新增守卫簇:_parse_q 缩放(点分/空整数位/
+1-2 位小数刻度)、media_quality 排序(等秩升 q、specificity 逆转、
+类型通配)、select_encoding(identity/wildcard/显式拒绝)、
+best_language_match(前缀匹配/q=0 拒绝/通配降级)、etag 列表
+解析(空引号/空片段)、unmodified_since epoch 边界、parse_range
+(后缀/开区间/单字节/越界 416)、_lower 端点。
+关键教训:
+①入册脚本一次成型:splitlines(keepends=True) 原样切片 + 行尾
+保留 + 上下文自动增长,68 条零返工(238 轮六条空操作的教训已
+固化成模式);
+②flip 的算子选择看 rep 不能看行首:line 157 行首是 rank > best
+_rank 但实际翻第二个算子(rank == → !=)——见证必须按 rep 定向;
+③等秩分叉要升序 q(0.2→0.9):降序输入翻转后结果不变是假见证的
+典型形态(157/165 两处);
+④BENIGN_SURVIVORS 只重映射 SURVIVED——CRASHED 型良性(604 _trim
+hi 侧越界读)要同步扩展 remap 条件,白名单加进 rules 列表只会
+多出一条重复变异;
+⑤语言通配降级见证:tag 先行设 best_q,后随等 q 通配才可观测
+(277 单通配无分叉)。
+## 基线(200 键 1220 发 = 978 杀灭 + 102 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -845,6 +866,7 @@ checkout 回滚到提交版再干净叠加是唯一正解。
 | `core/json_escape` | 4 | 4 | — | test_json_escape |
 | `http/httpdate` | 6 | 6 | — | test_httpdate |
 | `http/negotiation` | 2 | 2 | — | test_content_negotiation |
+| `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
