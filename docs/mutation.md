@@ -700,7 +700,26 @@ start<0 归零防护界(调用方传 li+5 >= 5 不可达)。912 Optional
 教训:下标 0 是 >=/> 翻转的普遍分叉点 —— 反射类型名恰以哨兵串
 开头(SIMD[DType.float)时才可观测;全 Optional struct 是
 required 数组发射守卫的最小见证。
-## 基线(199 键 1152 发 = 911 杀灭 + 101 良性存活 + 16 崩溃类)
+## openapi/gen 收官:安全/分组/引用簇(238 轮)
+gen#auto 28 → 42(42 杀 + 10 白名单),gen.mojo 76 条 auto 全扫
+收官:52 即杀(含未入册者)、10 白名单、14 存活全部被 #auto 键
+见证覆盖。新杀 14:tags 去重/跳空、path 模板分组(去重 + found
+边界)、security 空表=public/钉列表、server_url 覆盖、basic
+scheme 无 bearerFormat、组件重名 raise、悬空 $ref raise(需注册
+无关组件才暴露翻转)、组件/安全/参数/required 四处逗号连接器
+(JSON 解析杀)、_char_index 首匹配。
+三个大弯路:
+①--auto 复扫默认绑主键测试(test_openapi.mojo),#auto 见证不
+生效 —— 复扫要 --test 指定;
+②入册脚本的上下文条目曾把 mut 写成 orig(替换条件用错行),六
+条空操作假存活;mutate.py 行尾混杂,ctx 条目必须按目标行实测
+行尾(LF/CRLF 混存)—— 用 splitlines(keepends=True) 原样切片;
+③修文件时一次错误拼接把测试文件复制出 182 行重复段 —— git
+checkout 回滚到提交版再干净叠加是唯一正解。
+教训:见证断言的观测点必须与守卫同函数(py(json_str) 丢了导致
+591 假存活);py_one 等计数 lambda 的返回值必须 assert_true 包
+裹;json.loads 对重复键宽容 —— 分组守卫用 count==1 断言。
+## 基线(199 键 1166 发 = 925 杀灭 + 101 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -896,7 +915,7 @@ required 数组发射守卫的最小见证。
 | `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
 | `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
 | `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
-| `openapi/gen#auto` | 28 | 28 | auto 28/28 + 10 良性白名单(8 等价/2 防护界) | test_openapi_auto |
+| `openapi/gen#auto` | 42 | 42 | auto 42/42 + 10 良性白名单(8 等价/2 防护界) | test_openapi_auto |
 | `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
 | `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
 | `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |

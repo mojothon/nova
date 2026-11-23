@@ -24,6 +24,7 @@ from nova.openapi.gen import (
     _json_type_of,
     _sub_index,
     struct_json_schema,
+    _char_index,
 )
 from nova.openapi import (
     RouteDesc, auto_route_descs, emit_openapi_json,
@@ -334,6 +335,7 @@ def _test_path_tags_and_params() raises:
 
     # path params are listed as required path parameters
     var json_str = emit_openapi_json(descs, "API", "1.0.0")
+
     assert_true(
         json_str.find('"operationId":"get_users_id_posts"') >= 0,
         "operationId sanitises braces and slashes",
@@ -371,6 +373,8 @@ def _test_path_tags_and_params() raises:
         "lambda s: __import__('json').loads(s) is not None",
     )
     _ = py(bare)
+    _ = py(json_str)
+    _ = py(json_str)
     # a body WITH a required field: the comma joiner flip prepends
     # a comma to the first name — malformed JSON, caught by parse
     var req_field = FieldConfig.required()
@@ -513,6 +517,140 @@ def _test_json_type_tools() raises:
         "optional fields still listed as properties",
     )
 
+
+
+struct _Mixed:
+    var name: String
+    var note: Optional[Int]
+
+    def __init__(out self):
+        self.name = ""
+        self.note = None
+
+
+def _test_security_groups_refs() raises:
+    """Grouping, security overrides and component validation."""
+    var py = Python.evaluate(
+        "lambda s: __import__('json').loads(s) is not None",
+    )
+    var py_one = Python.evaluate(
+        "lambda s, n: s.count(n) == 1",
+    )
+
+    # tags: dedup + skip-empty; paths: group by template
+    var routes = List[RouteDesc]()
+    routes.append(RouteDesc.new("post", "/tasks", "Create", "tasks"))
+    routes.append(RouteDesc.new("get", "/tasks", "List", "tasks"))
+    routes.append(RouteDesc.new("get", "/health"))
+    var spec = emit_openapi_json(routes, "A", "1.0.0")
+    _ = py(spec)
+    assert_true(
+        spec.find('"tags":[{"name":"tasks"}]') >= 0,
+        "tags deduped, empty skipped",
+    )
+    assert_true(
+        py_one(spec, '"/tasks":{'),
+        "path template grouped once",
+    )
+
+    # security overrides: empty list is public, pinned list ORs
+    var routes2 = List[RouteDesc]()
+    var pub = RouteDesc.new("get", "/open", "Open", "open")
+    pub.auth(List[String]())
+    routes2.append(pub^)
+    var pinned = RouteDesc.new("get", "/vault", "Vault", "vault")
+    var names = List[String]()
+    names.append("apiKeyAuth")
+    pinned.auth(names^)
+    routes2.append(pinned^)
+    var spec2 = emit_openapi_json(routes2, "B", "1.0.0")
+    _ = py(spec2)
+    assert_true(
+        spec2.find('"security":[]') >= 0,
+        "empty scheme list is public",
+    )
+    assert_true(
+        spec2.find('"security":[{"apiKeyAuth":[]}]') >= 0,
+        "pinned scheme listed",
+    )
+
+    # server url override, basic scheme, component joiner
+    var routes3 = List[RouteDesc]()
+    routes3.append(RouteDesc.new("get", "/x"))
+    var comps = List[SchemaComponent]()
+    comps.append(SchemaComponent("Item", '{"type":"object"}'))
+    var schemes = List[SecurityScheme]()
+    var basic = SecurityScheme(name="basicAuth")
+    basic.http_scheme = "basic"
+    schemes.append(basic^)
+    var spec3 = emit_openapi_json(
+        routes3,
+        "C",
+        "1.0.0",
+        server_url="http://x:1",
+        component_schemas=Optional(comps^),
+        extra_schemes=Optional(schemes^),
+    )
+    _ = py(spec3)
+    assert_true(
+        spec3.find('"url":"http://x:1"') >= 0,
+        "server url override kept",
+    )
+    assert_true(
+        spec3.find('"scheme":"basic"') >= 0,
+        "basic scheme kept",
+    )
+    assert_true(
+        spec3.find('"scheme":"bearer"') >= 0,
+        "bearer scheme kept",
+    )
+    assert_true(
+        spec3.find('"scheme":"basic","bearerFormat"') < 0,
+        "basic scheme gains no bearerFormat",
+    )
+
+    # duplicate component names and dangling refs must raise
+    var dup = List[SchemaComponent]()
+    dup.append(SchemaComponent("Item", '{"type":"object"}'))
+    dup.append(SchemaComponent("Item", '{"type":"object"}'))
+    var raised = False
+    try:
+        var routes4 = List[RouteDesc]()
+        routes4.append(RouteDesc.new("get", "/y"))
+        _ = emit_openapi_json(routes4, "D", "1.0.0", component_schemas=Optional(dup^))
+    except:
+        raised = True
+    assert_true(raised, "duplicate component name raises")
+
+    raised = False
+    try:
+        var routes5 = List[RouteDesc]()
+        var dang = RouteDesc.new("get", "/z")
+        dang.set_response_schema('{"$ref":"#/components/schemas/Missing"}')
+        routes5.append(dang^)
+        # register an UNRELATED component: the found-guard flip marks
+        # the dangling ref found via the != comparison
+        var reg = List[SchemaComponent]()
+        reg.append(SchemaComponent("Item", '{"type":"object"}'))
+        _ = emit_openapi_json(routes5, "E", "1.0.0", component_schemas=Optional(reg^))
+    except:
+        raised = True
+    assert_true(raised, "dangling ref raises")
+
+    # struct with required + optional fields: required joiner, parse
+    var schema = struct_json_schema[_Mixed]()
+    _ = py(schema)
+    assert_true(
+        schema.find('"required":["name"]') >= 0,
+        "required joiner emits valid array",
+    )
+
+    # char index finds the target byte
+    assert_true(
+        _char_index("abc", ord('b'), 0) == 1,
+        "char index finds target",
+    )
+
 def main() raises:
     print("=== OpenAPI Auto-Derivation Tests ===")
     _test_auto_route_descs()
@@ -523,4 +661,5 @@ def main() raises:
     _test_path_tags_and_params()
     _test_ref_tools()
     _test_json_type_tools()
+    _test_security_groups_refs()
     print("=== All OpenAPI Auto-Derivation Tests PASSED ===")
