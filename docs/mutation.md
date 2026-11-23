@@ -740,7 +740,25 @@ hi 侧越界读)要同步扩展 remap 条件,白名单加进 rules 列表只会
 多出一条重复变异;
 ⑤语言通配降级见证:tag 先行设 best_q,后随等 q 通配才可观测
 (277 单通配无分叉)。
-## 基线(200 键 1220 发 = 978 杀灭 + 102 良性存活 + 16 崩溃类)
+## http/static 开面:MIME/路径/Range 读簇(240 轮)
+static#auto 54 候选 → 51 杀 + 3 白名单,基线首扫 42 杀 → 11
+存活 + 1 崩溃 → 全灭。MIME 表 29 条已被既有测试钉死(零补刀)
+—— 好的表驱动测试天然免疫 flip;真正缺的见证在:path join 双侧
+(斜杠裁剪是条件式的,带斜杠/不带斜杠各有独立分叉)、ext 折叠
+端点 Z、_read_span_hashing 零计数保留窗、Last-Modified 戳记
+(epoch 是真日期 / 不可表示日期缺席而非空串 —— contains() 区分
+缺失与空值,HeaderMap.get() 区分不了)。
+白名单 4 条:seek(0,0) 定位当前位置是 no-op(258);left<0 时
+left-=n 更负但 while left!=0 语义不变(267);i<=hi 的 i==hi 一拍
+越界读崩溃 —— 任何保留字节输入立即死,断言面无法表达,归
+killed-equivalent(303);index='' 时 join(dir,'') 即目录本身,
+目录读取失败同样落 404(460,实测翻转下全套测试通过)。
+教训:①flare 库类型(HeaderMap.contains)是区分'缺失 vs 空值'
+的关键 API —— get() 返回 String 时两者不可分;②'裁剪有条件'
+的函数(join/ext/trim)见证必须双侧钉:裁剪路径 + 不裁剪路径,
+翻转在任何一侧都会走错;③目录作为文件的读取失败落 404 是
+static 的兜底语义 —— 460 类 flip 先跑全套再定性。
+## 基线(201 键 1274 发 = 1029 杀灭 + 105 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -867,6 +885,7 @@ hi 侧越界读)要同步扩展 remap 条件,白名单加进 rules 列表只会
 | `http/httpdate` | 6 | 6 | — | test_httpdate |
 | `http/negotiation` | 2 | 2 | — | test_content_negotiation |
 | `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
+| `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

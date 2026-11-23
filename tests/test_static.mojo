@@ -23,7 +23,15 @@ from nova.http import HeaderMap, Response
 from nova.app import Nova, NovaAppHandler, StaticMount
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
-from nova.http.static import StaticFiles, _mime_type, _path_ext
+from nova.http.negotiation import ContentHash
+from nova.http.static import (
+    StaticFiles,
+    _mime_type,
+    _path_ext,
+    _path_join,
+    _read_span_hashing,
+    _with_last_modified,
+)
 from nova.http.responses import text
 from nova.middlewares import CompressionMiddleware
 from nova.testing.client import TestClient, body_text
@@ -178,6 +186,12 @@ def _assert_str_eq(desc: String, s: String, expected: String) raises:
     check(s == expected, desc + " expected '" + expected + "' got '" + s + "'")
     print("PASS: " + desc)
 
+
+
+
+def _assert_true(cond: Bool, desc: String) raises:
+    check(cond, desc)
+    print("PASS: " + desc)
 
 def _assert_contains(desc: String, s: String, substring: String) raises:
     check(substring in s, desc + " expected to contain '" + substring + "' got '" + s + "'")
@@ -779,9 +793,57 @@ def _test_size_mtime_validator_sees_a_same_length_rewrite() raises:
 # ── Main ───────────────────────────────────────────────────────────
 
 
+
+
+def _test_auto_static_waves() raises:
+    """Witnesses for the static.mojo auto-mutant classes.
+
+    Sections: path joining (slash trims are conditional, so each
+    side needs its own witness), extension folding endpoints, the
+    zero-count keep window of the hashing span reader, and the
+    Last-Modified stamping guards (epoch is a real date, and an
+    unrepresentable one stays absent rather than empty).
+    """
+    _setup_test_dir()
+    # -- _path_join: both slash-trim guards need both sides --
+    _assert_str_eq(
+        "join trims base slash", _path_join("base/", "rel"), "base/rel",
+    )
+    _assert_str_eq(
+        "join keeps base without slash", _path_join("base", "rel"), "base/rel",
+    )
+    _assert_str_eq(
+        "join trims rel slash", _path_join("b", "/rel"), "b/rel",
+    )
+    _assert_str_eq(
+        "join keeps rel without slash", _path_join("b", "rel"), "b/rel",
+    )
+    _assert_str_eq("empty base returns rel", _path_join("", "x"), "x")
+    _assert_str_eq("empty rel returns base", _path_join("a", ""), "a")
+
+    # -- _path_ext folding: Z is the inclusive endpoint --
+    _assert_str_eq("ext folds Z endpoint", _path_ext("x.Z"), "z")
+
+    # -- _read_span_hashing: a zero-count window keeps nothing --
+    var acc = ContentHash()
+    var kept = _read_span_hashing(
+        "/tmp/nova_static_test/index.html", 0, 0, True, acc
+    )
+    _assert_true(len(kept) == 0, "zero-count keep window retains nothing")
+
+    # -- _with_last_modified: epoch stamps, out-of-range stays absent --
+    var r0 = _with_last_modified(Response(200), 0)
+    _assert_true(r0.headers.contains("Last-Modified"), "epoch mtime still stamps")
+    var r1 = _with_last_modified(Response(200), 253402300800)
+    _assert_true(
+        not r1.headers.contains("Last-Modified"),
+        "unrepresentable date stays absent, not empty",
+    )
+
 def main() raises:
     print("=== StaticFiles Tests ===")
     _test_mime_table_and_path_ext()
+    _test_auto_static_waves()
     _test_serve_html()
     _test_serve_css()
     _test_serve_js()
