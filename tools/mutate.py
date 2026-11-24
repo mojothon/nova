@@ -217,14 +217,8 @@ BENIGN_SURVIVORS = {
     # line 591: days == Int32.MIN 精确单点在非 BC 年份下不可达(最小 days ≈ -719528),flip 单点不可构造,观察等价
     "auto: line 591 flip 'if days < Int64(Int32.MIN) or days > Int64(Int32.MAX):'",
 
-    # graphql/http auto flips (247 轮定性): sys 模块契约(28/63/82)
-    # 已由 _test_auto_http_glue_waves 钉死;其余为 handler 粘合面:
-    # line 158: handler 粘合面:空体 400 需 Request/Nova mock 设施(当前无 handler harness);kind 契约本身由 types#auto 见证钉死
-    "auto: line 158 flip 'if body.byte_length() == 0:'",
-    # line 190: handler 粘合面:kind 路由分支需 handler harness;kind 契约由 types#auto(1187/1194)覆盖,登记为 handler harness 后续工作
-    'auto: line 190 flip \'if kind == "ok":\'',
-    # line 206: handler 粘合面:同 190
-    'auto: line 206 flip \'if kind == "error":\'',
+    # graphql/http auto flips (247 轮定性): sys 模块契约(28/63/82)与 handler 粘合面
+    # (158/190/206)已由 253 轮改绑 test_graphql_http.mojo 后全杀,白名撤销。
     # orm/pg/text 崩溃与等价重映射(247 轮): while < → <= 的越界读
     # 全部段错误(9 条);bool 解码 flip 行不编译(2 条);三 条
     # 分支内单点不可达或消息收敛等价:
@@ -3970,7 +3964,7 @@ MUTANTS = {
          "auto: line 696 flip 'if pos != n:'"),
     ]),
 
-    "src/nova/graphql/http.mojo#auto": ("tests/test_graphql.mojo", [
+    "src/nova/graphql/http.mojo#auto": ("tests/test_graphql_http.mojo", [
         ('    if Int(py=Python.int(b.hasattr(sys_mod, "_nova_graphql"))) == 0:\n',
          '    if Int(py=Python.int(b.hasattr(sys_mod, "_nova_graphql"))) != 0:\n',
          'auto: line 28 flip \'if Int(py=Python.int(b.hasattr(sys_mod, "_nova_graphql"))) == 0:\''),

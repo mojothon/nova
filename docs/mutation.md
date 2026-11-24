@@ -975,7 +975,21 @@ handler(引用全是 nova.ws 库的 run_ws_server),test_ws 测的
 均为零分支文件或启动面。campaign 从'开面'转入'深挖'阶段:
 handler harness 建设(消 http 粘合白名单)与既有键的复扫
 refresh 是主要方向。
-## 基线(222 键 1775 发 = 1383 杀灭 + 257 良性存活 + 16 崩溃类)
+## handler harness 之债清偿:graphql/http 粘合白名转杀(253 轮)
+graphql/http#auto 的三条粘合白名(158 空体 400 / 190 kind==ok
+/ 206 kind==error)登记于 247 轮,理由是'无 handler harness'。
+253 轮建设 harness 时发现:**TestClient 设施早已存在** ——
+test_graphql_http.mojo 用 Nova() + register_routes + Test-
+Client.post 走完整 handler 流:empty_body_400 杀 158,subs-
+cription_sse 杀 190,subscription_validation 杀 206;sys 模块
+契约(28/63/82)也由 unmounted_state 测试覆盖。
+根因不是缺设施,是 247 轮把 #auto 键绑到了 test_graphql.mojo
+(单元面,无 HTTP 流) —— **改绑测试文件即转杀,零新见证**。
+白名区三条撤销,6/6 全杀。grep 全仓 harness 类白名已清零。
+教训:白名定性时先 grep 是否已有别的测试文件覆盖同一路径 ——
+'缺设施'可能是'绑错文件'。TestClient/Nova() 纯构造就是
+handler harness 的全部要件。
+## 基线(222 键 1775 发 = 1386 杀灭 + 254 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
