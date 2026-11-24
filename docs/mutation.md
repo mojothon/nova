@@ -839,7 +839,30 @@ connection 的 296 联动)、空 COPY 载荷(1028)、nulls 错位校验
 ②Mojo var 形参需要 ^ 转移,借用形参加 ^ 会触发零警告门禁 ——
 按列号区分两类参数;③白名单插入脚本注释续行漏 # 会被 ast.parse
 拦下(写入前解析救了文件)。
-## 基线(205 键 1472 发 = 1156 杀灭 + 176 良性存活 + 16 崩溃类)
+## graphql/types 开面:执行预算/订阅通道/SDL 簇(245 轮)
+types#auto 56 候选 → 50 杀 + 6 白名单,基线首扫 34 杀 → 22 存
+活 → 全灭。见证波:执行预算三边界(恰好达界接受/超界抛/
+plan_call 次达帽)、_validate_input 边界五重(scalar root 恰在
+node/depth 帽、4 键恰满剩余容量、4 列表项同界、字节帽恰好
+落点)、_budget_free(0) no-op、订阅通道规则(命名多操作文档、
+query 文档路由、单字段 ok)、内联片段双侧(不匹配整体丢弃/
+匹配保留且过滤)、嵌套 child_type 驱动子类型 resolver、SDL
+发射器(描述栅栏/非空标记/枚举块)。
+白名单 6 条:byte_length/len >= 0 恒真等价 ×3(1523/1526/
+1830,短路语义下条件与 orig 全输入同值)、空 sub 走 _filter_
+value 早退拷贝(1670)、unsafe_free(NULL) 是 no-op(408,实证)、
+pop 空栈段错误(444,killed-equivalent)。
+两条顽固存活的破局:①1464 flip 把匹配型内联片段丢弃后,子
+选择清空触发叶子透传 —— 原对象键原样出现在响应里,见证必须
+断言'无多余字段'而非'有请求字段'(resolver 数据带 email 键,
+断言其不在结果中);②1826 flip 给无描述类型发空栅栏 —— 见证
+需要注册一个无描述类型,且栅栏 needle 恰为 6 引号(首版差一
+个引号致假阴性)。
+教训:①'过滤器翻转'的观察面在多余字段而非缺失字段 —— 被清
+空的子选择走叶子透传,值反而更多;②字符串 needle 数错一个字
+符,见证就静默失效 —— 首扫后残余存活要手动应用 flip 跑见证,
+看 FAIL 消息是不是预期那条。
+## 基线(206 键 1528 发 = 1206 杀灭 + 182 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -971,6 +994,7 @@ connection 的 296 联动)、空 COPY 载荷(1028)、nulls 错位校验
 | `graphql/parser#auto` | 105 | 95 | auto 95 杀 + 10 良性(白名单含 2 崩溃重映射) | test_graphql |
 | `orm/pg/connection#auto` | 37 | 5 | auto 5 杀 + 32 良性(FFI 守卫面,live 面覆盖) | test_pg_pure |
 | `orm/pg/_ffi#auto` | 32 | 5 | auto 5 杀 + 27 良性(libpq NULL 防御等价 22 + 崩溃重映射 2) | test_pg_pure |
+| `graphql/types#auto` | 56 | 50 | auto 50 杀 + 6 良性(边界恒真等价 4 + NULL 释放 no-op 1 + pop 空栈崩溃 1) | test_graphql |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

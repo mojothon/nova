@@ -4,6 +4,13 @@
 from std.python import Python, PythonObject
 from json.prelude import dumps
 from nova.graphql.parser import GraphQLLimits, _parse_document, _tokenize
+from nova.graphql.types import (
+    _ExecutionBudget,
+    _budget_free,
+    _budget_new,
+    _budget_node,
+    _validate_input,
+)
 
 from nova.graphql import (
     GraphQLSchema,
@@ -1705,9 +1712,185 @@ def _test_auto_graphql_waves() raises:
     var gj = _parse_document(_tokenize("{ a } ,", GraphQLLimits()))
     _assert_true(len(gj["operations"]) == 1, "trailing junk advances, ops intact")
 
+
+
+def _test_auto_types_waves() raises:
+    """Witnesses for the graphql/types.mojo auto-mutant classes.
+
+    Sections: the execution budget boundaries (exactly-at-cap is
+    accepted, above-cap raises, plan_call's second call at the cap),
+    the input-validation boundary quartet (node/depth/keys/list/
+    bytes exactly at their caps), the free-the-null-budget no-op,
+    the subscription channel rules (named multi-op doc, query doc
+    routed away, single-field ok), the dropped inline fragment,
+    the nested child-type lookup that type resolvers hang off, and
+    the SDL emitter (descriptions, non-null marks, enum blocks).
+    """
+    # -- budget boundaries (361/368) --
+    var b1 = _budget_new(GraphQLLimits(max_depth=2, max_expanded_nodes=100))
+    _budget_node(b1, 2)  # exactly at the depth cap: accepted
+    _budget_free(b1)
+    var b2 = _budget_new(GraphQLLimits(max_depth=2, max_expanded_nodes=100))
+    var raised = False
+    try:
+        _budget_node(b2, 3)
+    except err_a:
+        raised = True
+        _assert_true(
+            String(err_a).find("depth budget exceeded") != -1,
+            "depth error text: " + String(err_a),
+        )
+    _assert_true(raised, "depth above the cap must raise")
+    _budget_free(b2)
+
+    var budget = _ExecutionBudget(GraphQLLimits(max_resolver_calls=1))
+    budget.plan_call()  # first call under the cap
+    var raised2 = False
+    try:
+        budget.plan_call()
+    except err_b:
+        raised2 = True
+    _assert_true(raised2, "the second plan_call at the cap must raise")
+
+    # -- _budget_free(0) is a no-op (408) --
+    _budget_free(0)
+
+    # -- _validate_input boundary quartet (444/448/450/454/461/468) --
+    _validate_input(
+        PythonObject("x"),
+        GraphQLLimits(max_depth=0, max_expanded_nodes=1, max_input_bytes=1000),
+        10,
+    )  # the scalar root sits exactly on the node and depth caps
+    var d4 = Python.evaluate("{'1':'a','2':'b','3':'c','4':'d'}")
+    _validate_input(
+        d4, GraphQLLimits(max_depth=5, max_expanded_nodes=5, max_input_bytes=1000),
+        10,
+    )  # 4 keys fit the remaining capacity of 4 exactly
+    var l4 = Python.evaluate("['a','b','c','d']")
+    _validate_input(
+        l4, GraphQLLimits(max_depth=5, max_expanded_nodes=5, max_input_bytes=1000),
+        10,
+    )  # 4 list items, same boundary
+    _validate_input(
+        PythonObject("x"), GraphQLLimits(max_input_bytes=100), 99,
+    )  # query bytes + payload lands exactly on the byte cap
+    var raised3 = False
+    try:
+        _validate_input(PythonObject("x"), GraphQLLimits(max_input_bytes=100), 500)
+    except err_c:
+        raised3 = True
+        _assert_true(
+            String(err_c).find("byte budget") != -1,
+            "byte error text: " + String(err_c),
+        )
+    _assert_true(raised3, "input over the byte budget must raise")
+
+    # -- subscription channel rules (1148/1166/1187/1194) --
+    var poller = Python.evaluate("lambda a, c, cur: {'events': [], 'cursor': None}")
+    var sschema = GraphQLSchema("sub_demo")
+    var ufields = Python.list()
+    _ = ufields.append(FieldDef.string("name").to_py())
+    sschema.object_type("User", ufields, "A user")
+    var rfn = Python.evaluate("lambda a,c: [{'name':'Alice'}]")
+    sschema.query("users", "[User]", rfn)
+    sschema.subscription("ticker", "String!", poller)
+
+    var r1 = sschema.subscribe(
+        "subscription S { ticker } query Q { users }", "S", Python.dict(),
+    )
+    _assert_true(String(r1["kind"]) == "ok", "named subscription resolves")
+
+    var r2 = sschema.subscribe("{ users { name } }", "", Python.dict())
+    _assert_true(
+        String(r2["kind"]) == "not_subscription",
+        "a query document is routed to execute",
+    )
+
+    var r3 = sschema.subscribe("subscription { ticker }", "", Python.dict())
+    _assert_true(String(r3["kind"]) == "ok", "single-field subscription is ok")
+    # -- a dropped inline fragment keeps execution clean (1464) --
+    var fschema = GraphQLSchema("frag_demo")
+    var ffields = Python.list()
+    _ = ffields.append(FieldDef.string("name").to_py())
+    fschema.object_type("User", ffields, "A user")
+    var ofields = Python.list()
+    _ = ofields.append(FieldDef.string("zz").to_py())
+    fschema.object_type("Other", ofields)  # exists, but is not User
+    var f_rfn = Python.evaluate("lambda a,c: [{'name':'Alice','email':'alice@x.com'}]")
+    fschema.query("users", "[User]", f_rfn)
+    var r5 = fschema.execute(
+        "{ users { name ... on Other { zz } } }", Python.dict(),
+    )
+    _assert_true(
+        String(r5["data"]["users"][0]["name"]) == "Alice",
+        "the mismatched fragment is dropped wholesale",
+    )
+
+
+    # -- a matching inline fragment must contribute its fields (1464) --
+    var r4 = fschema.execute(
+        "{ users { ... on User { name } } }", Python.dict(),
+    )
+    _assert_true(
+        String(r4["data"]["users"][0]["name"]) == "Alice",
+        "the matching inline fragment keeps its field",
+    )
+    _assert_true(
+        String(r4["data"]["users"][0]).find("email") == -1,
+        "the collected sub-selection filters, it does not pass through",
+    )
+
+
+    # -- nested child-type lookup drives the child's resolvers (1543) --
+    var pschema = GraphQLSchema("profile_demo")
+    var pfields = Python.list()
+    _ = pfields.append(FieldDef.string("first").to_py())
+    pschema.object_type("Profile", pfields)
+    var ufields2 = Python.list()
+    _ = ufields2.append(FieldDef("profile", "Profile").to_py())
+    pschema.object_type("User", ufields2)
+    var prfn = Python.evaluate("lambda a,c: [{'profile': {'first': 'Ada'}}]")
+    pschema.query("users", "[User]", prfn)
+    var first_resolver = Python.evaluate("lambda a, src: src.upper()")
+    pschema.resolver("Profile", "first", first_resolver)
+    var r6 = pschema.execute("{ users { profile { first } } }", Python.dict())
+    _assert_true(
+        String(r6["data"]["users"][0]["profile"]["first"]) == "ADA",
+        "the child type's resolver fires through the declared type",
+    )
+
+    # -- the SDL emitter (1826/1835/1839) --
+    var sdl_schema = GraphQLSchema("sdl_demo")
+    var sdl_fields = Python.list()
+    _ = sdl_fields.append(FieldDef.string("name").to_py())
+    var age = FieldDef.int("age")
+    age.non_null()
+    _ = sdl_fields.append(age.to_py())
+    sdl_schema.object_type("User", sdl_fields, "A user type")
+    var plain_fields = Python.list()
+    _ = plain_fields.append(FieldDef.string("zz").to_py())
+    sdl_schema.object_type("Plain", plain_fields)  # no description
+    var enums = Python.list()
+    _ = enums.append("ACTIVE")
+    _ = enums.append("INACTIVE")
+    sdl_schema.enum_type("Status", enums)
+    var sdl = sdl_schema.to_sdl()
+    _assert_true(
+        _sdl_contains(sdl, '"""A user type"""'),
+        "the object description is emitted",
+    )
+    _assert_true(
+        not _sdl_contains(sdl, '""""""'),
+        "no empty description fence for undescribed types",
+    )
+    _assert_true(_sdl_contains(sdl, "age: Int!"), "the non-null mark survives")
+    _assert_true(_sdl_contains(sdl, "enum Status {"), "the enum block is emitted")
+    _assert_true(_sdl_contains(sdl, "ACTIVE"), "enum values are listed")
+
 def main() raises:
     test_tokenizer_delimiter_budget()
     _test_auto_graphql_waves()
+    _test_auto_types_waves()
     test_execution_budget()
     print("=== GraphQL Tests ===")
     print()
