@@ -30,9 +30,12 @@ of what it does, kept next to the code that does it.
 """
 
 from std.collections import List
+from std.python import Python, PythonObject
 
 from nova.http.negotiation import best_language_match
+from nova.app import Nova
 from nova.i18n.core import resolve_locale
+from nova.i18n.middleware import _supported_locale, mount_i18n
 from nova.testing.check import check
 
 
@@ -147,6 +150,49 @@ def case_q_zero_is_unacceptable_for_the_rfc_and_accepted_here() raises:
     check(i18n == "en", "i18n currently accepts it, got " + i18n)
 
 
+
+
+def _test_auto_glue_waves() raises:
+    """The mount contract, called without a server.
+
+    ``Nova()`` constructs standalone, so ``mount_i18n`` runs its
+    full validation and pins the sys-module state that
+    ``_supported_locale`` reads back.
+    """
+    var en = Python.dict()
+    _ = en.__setitem__("hi", value=PythonObject("hello"))
+    var zh = Python.dict()
+    _ = zh.__setitem__("hi", value=PythonObject("nihao"))
+    var cat = Python.dict()
+    _ = cat.__setitem__("en", value=en)
+    _ = cat.__setitem__("zh", value=zh)
+
+    # -- a valid mount succeeds and the lookup reads it back --
+    var app = Nova()
+    _ = mount_i18n(app, _ls("en", "zh"), "en", cat)
+    check(_supported_locale("en") == "en", "first-slot supported locale")
+    check(_supported_locale("EN") == "en", "case-insensitive lookup")
+
+    # -- a default outside the locale list raises --
+    var raised = False
+    try:
+        var app2 = Nova()
+        _ = mount_i18n(app2, _ls("en", "zh"), "fr", cat)
+    except err_g1:
+        raised = True
+    check(raised, "default outside locales raises")
+
+    # -- a locale without a catalog bucket raises --
+    raised = False
+    try:
+        var app3 = Nova()
+        var bad = Python.dict()
+        _ = bad.__setitem__("en", value=en)
+        _ = mount_i18n(app3, _ls("en", "zh"), "en", bad)
+    except err_g2:
+        raised = True
+    check(raised, "locale without a bucket raises")
+
 def main() raises:
     case_region_tag_falls_back_to_the_language()
     case_fallback_lands_on_the_language_not_an_intermediate_tag()
@@ -155,6 +201,7 @@ def main() raises:
     case_the_answer_is_the_supported_spelling()
     case_default_is_returned_verbatim()
     case_empty_header_is_the_default()
+    _test_auto_glue_waves()
 
     case_the_two_helpers_disagree_on_a_region_tag()
     case_star_is_a_wildcard_for_the_rfc_and_not_for_i18n()

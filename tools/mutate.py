@@ -121,6 +121,45 @@ BENIGN_SURVIVORS = {
 
 
 
+
+    # src/nova/security/sha256.mojo 崩溃重映射(249 轮):
+    # line 161: padding 循环 flip 死循环/越界段错误 —— 内存安全网兜住,killed-equivalent
+    "auto: line 161 flip 'while len(padded) % 64 != 56:'",
+
+    # src/nova/security/sha512.mojo 崩溃重映射(249 轮):
+    # line 194: padding 循环 flip 越界段错误,killed-equivalent
+    "auto: line 194 flip 'while len(padded) % 128 != 112:'",
+
+    # src/nova/security/md5.mojo 崩溃重映射(249 轮):
+    # line 139: 轮函数分支 flip 越界段错误,killed-equivalent
+    "auto: line 139 flip 'if i < 16:'",
+    # line 176: padding 循环 flip 越界段错误,killed-equivalent
+    "auto: line 176 flip 'while len(padded) % 64 != 56:'",
+
+    # src/nova/i18n/core.mojo 崩溃重映射(249 轮):
+    # line 40: 全空格串 end-1 负偏移读,实证段错误 —— killed-equivalent
+    "auto: line 40 flip 'while end > start and _is_space(p[unsafe_offset=end - 1]):'",
+    # line 134: 排序循环 flip 越界段错误,killed-equivalent
+    "auto: line 134 flip 'while j < len(tags):'",
+
+    # src/nova/i18n/middleware.mojo 崩溃重映射(249 轮):
+    # line 200: 合法 mount 时 locales[len] 越界读崩溃,killed-equivalent
+    "auto: line 200 flip 'while valid and i < len(locales):'",
+    # i18n/core auto flips (249 轮定性): 67/87/126/183/189 已由
+    # _test_auto_boundary_edges 钉死;40 全空格实证段错误(killed-
+        # equivalent);134 排序循环越界崩溃;其余 NUL 收敛:
+    # line 38: flip 放行 start == n 后读 NUL 非空格即 break —— NUL 终止符等价
+    "auto: line 38 flip 'while start < end and _is_space(p[unsafe_offset=start]):'",
+    # line 74: 数字段到串尾 i == n 读 NUL 非数字即 break —— NUL 终止符等价
+    "auto: line 74 flip 'while i < n:'",
+    # line 85: 同 74,NUL 终止符等价
+    "auto: line 85 flip 'while i < n and scale > 0:'",
+    # line 186: dash == 0 的 tag 走 flip 后降级查找空串,supported 不含空串时收敛同值 —— 单点不可构造
+    "auto: line 186 flip 'if dash > 0:'",
+    # line 210: 无 '}' 消息 i == n 读 NUL 后 return -1 同 orig —— NUL 终止符等价
+    "auto: line 210 flip 'while i < n:'",
+    # line 262: close == i+1 的 '{}' 空名查 params[''] 得 None → substituted False 原样输出,与 orig 收敛同值 —— 单点不可构造(params 不含空键)
+    "auto: line 262 flip 'if close > i + 1:'",
     # orm/sqlite_ffi auto flips (248 轮定性): 148/151/248/251 已
     # 由 test_boundary_edges 钉死(错误消息保真 + 列名保真);180 是
     # 死码(第一分支已覆盖),99 析构面等价:
@@ -3237,6 +3276,186 @@ MUTANTS = {
 
 
 
+
+    "src/nova/security/sha256.mojo#auto": ("tests/test_sha256.mojo", [
+        ('    while len(padded) % 64 != 56:\n',
+         '    while len(padded) % 64 == 56:\n',
+         "auto: line 161 flip 'while len(padded) % 64 != 56:'"),
+    ]),
+
+    "src/nova/security/sha512.mojo#auto": ("tests/test_sha512.mojo", [
+        ('    while len(padded) % 128 != 112:\n',
+         '    while len(padded) % 128 == 112:\n',
+         "auto: line 194 flip 'while len(padded) % 128 != 112:'"),
+    ]),
+
+    "src/nova/security/md5.mojo#auto": ("tests/test_md5.mojo", [
+        ('        if block == 0:\n',
+         '        if block != 0:\n',
+         "auto: line 22 flip 'if block == 0:'"),
+        ('        elif block == 1:\n',
+         '        elif block != 1:\n',
+         "auto: line 24 flip 'elif block == 1:'"),
+        ('        elif block == 2:\n',
+         '        elif block != 2:\n',
+         "auto: line 26 flip 'elif block == 2:'"),
+        ('    if i == 0:\n',
+         '    if i != 0:\n',
+         "auto: line 35 flip 'if i == 0:'"),
+        ('    if i == 1:\n',
+         '    if i != 1:\n',
+         "auto: line 37 flip 'if i == 1:'"),
+        ('    if i == 2:\n',
+         '    if i != 2:\n',
+         "auto: line 39 flip 'if i == 2:'"),
+        ('        if i < 16:\n',
+         '        if i <= 16:\n',
+         "auto: line 139 flip 'if i < 16:'"),
+        ('        elif i < 32:\n',
+         '        elif i <= 32:\n',
+         "auto: line 142 flip 'elif i < 32:'"),
+        ('        elif i < 48:\n',
+         '        elif i <= 48:\n',
+         "auto: line 145 flip 'elif i < 48:'"),
+        ('    while len(padded) % 64 != 56:\n',
+         '    while len(padded) % 64 == 56:\n',
+         "auto: line 176 flip 'while len(padded) % 64 != 56:'"),
+    ]),
+
+    "src/nova/i18n/core.mojo#auto": ("tests/test_i18n.mojo", [
+        ('    while start < end and _is_space(p[unsafe_offset=start]):\n',
+         '    while start <= end and _is_space(p[unsafe_offset=start]):\n',
+         "auto: line 38 flip 'while start < end and _is_space(p[unsafe_offset=start]):'"),
+        ('    while end > start and _is_space(p[unsafe_offset=end - 1]):\n',
+         '    while end >= start and _is_space(p[unsafe_offset=end - 1]):\n',
+         "auto: line 40 flip 'while end > start and _is_space(p[unsafe_offset=end - 1]):'"),
+        ('    if idx < 0:\n',
+         '    if idx <= 0:\n',
+         "auto: line 67 flip 'if idx < 0:'"),
+        ('    var seen_digit = False\n    while i < n:\n',
+         '    var seen_digit = False\n    while i <= n:\n',
+         "auto: line 74 flip 'while i < n:'"),
+        ('        var b = p[unsafe_offset=i]\n        if b < 48 or b > 57:\n',
+         '        var b = p[unsafe_offset=i]\n        if b <= 48 or b > 57:\n',
+         "auto: line 76 flip 'if b < 48 or b > 57:'"),
+        ("    if i < n and p[unsafe_offset=i] == 46:  # '.'\n",
+         "    if i < n and p[unsafe_offset=i] != 46:  # '.'\n",
+         "auto: line 83 flip 'if i < n and p[unsafe_offset=i] == 46:  # '.''"),
+        ('        while i < n and scale > 0:\n',
+         '        while i <= n and scale > 0:\n',
+         "auto: line 85 flip 'while i < n and scale > 0:'"),
+        ('            if b < 48 or b > 57:\n',
+         '            if b <= 48 or b > 57:\n',
+         "auto: line 87 flip 'if b < 48 or b > 57:'"),
+        ('    while i <= n:\n',
+         '    while i < n:\n',
+         "auto: line 115 flip 'while i <= n:'"),
+        ("        if i != n and p[unsafe_offset=i] != 44:  # ','\n",
+         "        if i == n and p[unsafe_offset=i] != 44:  # ','\n",
+         "auto: line 116 flip 'if i != n and p[unsafe_offset=i] != 44:  # ',''"),
+        ('        if seg.byte_length() == 0:\n',
+         '        if seg.byte_length() != 0:\n',
+         "auto: line 122 flip 'if seg.byte_length() == 0:'"),
+        ('        if semi >= 0:\n',
+         '        if semi > 0:\n',
+         "auto: line 126 flip 'if semi >= 0:'"),
+        ('    while j < len(tags):\n',
+         '    while j <= len(tags):\n',
+         "auto: line 134 flip 'while j < len(tags):'"),
+        ('        while k > 0 and qs[k - 1] < qs[k]:\n',
+         '        while k > 0 and qs[k - 1] <= qs[k]:\n',
+         "auto: line 136 flip 'while k > 0 and qs[k - 1] < qs[k]:'"),
+        ('        if items[i].lower() == target:\n',
+         '        if items[i].lower() != target:\n',
+         "auto: line 152 flip 'if items[i].lower() == target:'"),
+        ('        if hit >= 0:\n',
+         '        if hit > 0:\n',
+         "auto: line 183 flip 'if hit >= 0:'"),
+        ('        if dash > 0:\n',
+         '        if dash >= 0:\n',
+         "auto: line 186 flip 'if dash > 0:'"),
+        ('            if hit2 >= 0:\n',
+         '            if hit2 > 0:\n',
+         "auto: line 189 flip 'if hit2 >= 0:'"),
+        ('    var i = from_\n    while i < n:\n',
+         '    var i = from_\n    while i <= n:\n',
+         "auto: line 210 flip 'while i < n:'"),
+        ("        if p[unsafe_offset=i] == 125:  # '}'\n",
+         "        if p[unsafe_offset=i] != 125:  # '}'\n",
+         "auto: line 211 flip 'if p[unsafe_offset=i] == 125:  # '}''"),
+        ('    var i = 0\n    while i < n:\n',
+         '    var i = 0\n    while i <= n:\n',
+         "auto: line 233 flip 'while i < n:'"),
+        ('        if p[unsafe_offset=i] == 125 and i + 1 < n and p[unsafe_offset=i + 1] == 125:\n',
+         '        if p[unsafe_offset=i] != 125 and i + 1 < n and p[unsafe_offset=i + 1] == 125:\n',
+         "auto: line 235 flip 'if p[unsafe_offset=i] == 125 and i + 1 < n and p[unsafe_offset=i + 1] == 125:'"),
+        ("        if p[unsafe_offset=i] != 123:  # '{'\n",
+         "        if p[unsafe_offset=i] == 123:  # '{'\n",
+         "auto: line 240 flip 'if p[unsafe_offset=i] != 123:  # '{''"),
+        ('            while j < n:\n',
+         '            while j <= n:\n',
+         "auto: line 242 flip 'while j < n:'"),
+        ('                if c == 123:\n',
+         '                if c != 123:\n',
+         "auto: line 244 flip 'if c == 123:'"),
+        ('                if c == 125 and j + 1 < n and p[unsafe_offset=j + 1] == 125:\n',
+         '                if c != 125 and j + 1 < n and p[unsafe_offset=j + 1] == 125:\n',
+         "auto: line 246 flip 'if c == 125 and j + 1 < n and p[unsafe_offset=j + 1] == 125:'"),
+        ('        if i + 1 < n and p[unsafe_offset=i + 1] == 123:\n',
+         '        if i + 1 < n and p[unsafe_offset=i + 1] != 123:\n',
+         "auto: line 254 flip 'if i + 1 < n and p[unsafe_offset=i + 1] == 123:'"),
+        ('        if close > i + 1:\n',
+         '        if close >= i + 1:\n',
+         "auto: line 262 flip 'if close > i + 1:'"),
+        ('            while k < close:\n',
+         '            while k <= close:\n',
+         "auto: line 265 flip 'while k < close:'"),
+        ('    var msg = _catalog_lookup(catalog, locale, key)\n    if msg == "":\n',
+         '    var msg = _catalog_lookup(catalog, locale, key)\n    if msg != "":\n',
+         'auto: line 311 flip \'if msg == "":\''),
+        ('        msg = _catalog_lookup(catalog, default_locale, key)\n    if msg == "":\n',
+         '        msg = _catalog_lookup(catalog, default_locale, key)\n    if msg != "":\n',
+         'auto: line 313 flip \'if msg == "":\''),
+    ]),
+
+    "src/nova/i18n/middleware.mojo#auto": ("tests/test_i18n.mojo", [
+        ('    if idx >= 0:\n',
+         '    if idx > 0:\n',
+         "auto: line 95 flip 'if idx >= 0:'"),
+        ('        if items[i].lower() == target:\n',
+         '        if items[i].lower() != target:\n',
+         "auto: line 103 flip 'if items[i].lower() == target:'"),
+        ('    if query_param != "":\n',
+         '    if query_param == "":\n',
+         'auto: line 133 flip \'if query_param != "":\''),
+        ('        if qv != "":\n',
+         '        if qv == "":\n',
+         'auto: line 135 flip \'if qv != "":\''),
+        ('    if selected == "" and cookie_name != "":\n',
+         '    if selected != "" and cookie_name != "":\n',
+         'auto: line 139 flip \'if selected == "" and cookie_name != "":\''),
+        ('        if cv != "":\n',
+         '        if cv == "":\n',
+         'auto: line 141 flip \'if cv != "":\''),
+        ('    # 3. standard Accept-Language negotiation\n    if selected == "":\n',
+         '    # 3. standard Accept-Language negotiation\n    if selected != "":\n',
+         'auto: line 145 flip \'if selected == "":\''),
+        ('        if accept != "":\n',
+         '        if accept == "":\n',
+         'auto: line 147 flip \'if accept != "":\''),
+        ('            )\n\n    if selected == "":\n',
+         '            )\n\n    if selected != "":\n',
+         'auto: line 152 flip \'if selected == "":\''),
+        ('            if locales[i] == default_locale:\n',
+         '            if locales[i] != default_locale:\n',
+         "auto: line 192 flip 'if locales[i] == default_locale:'"),
+        ('        while valid and i < len(locales):\n',
+         '        while valid and i <= len(locales):\n',
+         "auto: line 200 flip 'while valid and i < len(locales):'"),
+        ('            if Int(py=Python.int(operator.contains(catalog, tag))) == 0:\n',
+         '            if Int(py=Python.int(operator.contains(catalog, tag))) != 0:\n',
+         "auto: line 202 flip 'if Int(py=Python.int(operator.contains(catalog, tag))) == 0:'"),
+    ]),
     "src/nova/orm/sqlite_ffi.mojo#auto": ("tests/test_sqlite_ffi.mojo", [
         ('        if self.db == 0:\n',
          '        if self.db != 0:\n',

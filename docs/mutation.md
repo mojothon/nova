@@ -909,7 +909,23 @@ past-end 与解析器串尾边界,与 207 轮网重叠但加厚)。
 auto_mutants 的候选池对同一文件恒同,双键就是双计;②'死码'
 与'分支内单点不可达'不同:180 是前缀分支吞掉整个输入空间,
 证明只需读分支顺序,不需要构造输入。
-## 基线(212 键 1684 发 = 1318 杀灭 + 230 良性存活 + 16 崩溃类)
+## security 哈希三件套与 i18n 开面(249 轮)
+五键 55 候选 → 42 杀 + 6 良性白名 + 7 崩溃重映射,全灭。sha256/
+sha512 各 1 条(padding 循环 flip 越界段错误),md5 8 杀 + 2 崩
+溃 —— 算术展开型文件的候选极少,分支集中在 padding/轮函数。
+i18n/core 见证:段首 ';q='(67)、小数含 '0'(87)、';' 开头段产
+生空 tag(126)、首位精确命中与子 tag 命中(183/189)、全空格
+trim 实证段错误(40);白名 6 条 NUL 终止收敛 + 空名/空串单点。
+i18n/middleware 原绑 test_i18n_fallback.mojo 只测 core.resolve_
+locale,12 条全存活 —— 改绑 test_i18n.mojo(含 mount 校验与请
+求流)后 11 杀 + 1 崩溃全灭。95/103 经 sys 挂载契约、192/202
+经 mount_i18n(Nova() 纯构造)钉死。
+教训:①绑定选测试要按语义面,不按 auto_mutants 暴力最优 ——
+middleware 的正确绑定是含 mount/请求流的 test_i18n.mojo;
+②mount_i18n(mut app: Nova) 的 app 参数纯构造即可,校验逻辑
+不需要真服务器;③fmt 后 borrowed ^ 转移警告会卡 full gates
+(非弃用警告零容忍),入册见证要过 fmt 无警。
+## 基线(217 键 1739 发 = 1360 杀灭 + 243 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1045,6 +1061,7 @@ auto_mutants 的候选池对同一文件恒同,双键就是双计;②'死码'
 | `orm/pg/result#auto` / `sqlstate#auto` / `config#auto` | 30 | 19 | result 4 杀 + 9 良性(Result 级 live 面 7 + 等价 2)、sqlstate 9 杀 + 2 良性、config 6/6 全杀 | test_pg_pure |
 | `orm/pg/text#auto` / `graphql/http#auto` | 91 | 62 | text 59 杀 + 26 良性(边界转崩溃 20 + 消息收敛 3 + 单点不可达 3)、http 3 杀 + 3 良性(handler 粘合面) | test_pg_pure / test_graphql |
 | `orm/sqlite_ffi#auto` | 33 | 31 | 148/151/248/251 转杀(错误消息/列名保真见证),180 死码 + 99 析构面 2 白名 | test_sqlite_ffi |
+| `security/sha256` / `sha512` / `md5` / `i18n/core` / `i18n/middleware` | 55 | 42 | sha 系 2 崩溃重映射、md5 8 杀 + 2 崩溃;core 23 杀 + 8 白名;middleware 11 杀 + 1 崩溃(改绑 test_i18n.mojo 后全灭) | 各自测试文件 |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

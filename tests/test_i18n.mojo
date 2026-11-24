@@ -21,6 +21,9 @@ from nova.i18n import (
 )
 from nova.i18n.middleware import _supported_locale
 from nova.i18n.core import (
+    _q_milli,
+    _trim,
+    _q_milli,
     parse_accept_language,
     resolve_locale,
     format_message,
@@ -386,6 +389,41 @@ def _test_supported_locale_lookup() raises:
     _assert(_supported_locale("") == "", "lookup: the empty tag is empty")
 
 
+
+
+def _test_auto_boundary_edges() raises:
+    """Exactly-at-the-edge inputs for the i18n core parsers.
+
+    A ``q=`` in the leading slot, a ``0`` inside the fraction, a
+    segment starting with ``;``, and exact/subtag hits sitting in
+    the first supported slot -- each is the input a one-sided
+    bound flip mishandles.
+    """
+    _assert(_q_milli(";q=0.5") == 500, "edge: q in the leading slot parses")
+    _assert(_trim("   ") == "", "edge: an all-space string trims to empty")
+    _assert(_q_milli("x;q=1.05") == 1050, "edge: fraction '0' is kept")
+
+    var tags = parse_accept_language(";q=1, fr")
+    _assert(
+        len(tags) == 2 and tags[0] == "" and tags[1] == "fr",
+        "edge: a leading semicolon yields an empty tag",
+    )
+
+    var exact = List[String]()
+    exact.append("en")
+    exact.append("fr")
+    _assert(
+        resolve_locale("en", exact, "de") == "en",
+        "edge: an exact hit in the first slot is returned",
+    )
+
+    var only_en = List[String]()
+    only_en.append("en")
+    _assert(
+        resolve_locale("en-US", only_en, "de") == "en",
+        "edge: a subtag hit in the first slot is returned",
+    )
+
 def main() raises:
     print()
     print("=== Nova i18n Tests ===")
@@ -400,6 +438,7 @@ def main() raises:
     _test_request_flow()
     _test_negotiation_fallthrough_edges()
     _test_supported_locale_lookup()
+    _test_auto_boundary_edges()
 
     print()
     print("ALL I18N TESTS PASSED")
