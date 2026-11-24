@@ -804,7 +804,24 @@ runner(三次扫描死于 69/105,r2 幸存纯属竞态)。给变异体二进制
 进程组击杀(防超时残留)+ 内存上限(防 OOM 殃及 runner),缺一
 不可;④OOM 杀手的 victim 选择是竞态 —— 同一变异两次跑结果
 可能不同,不要把单次幸存当修复。
-## 基线(203 键 1403 发 = 1146 杀灭 + 117 良性存活 + 16 崩溃类)
+## orm/pg/connection 开面:libpq FFI 守卫簇(243 轮)
+connection#auto 37 候选 → 5 杀 + 32 白名单。pure 测试面只能
+ import _bind/_quote_ident/_trim 三个纯函数,37 条守卫大多在
+Connection/Statement/Transaction 方法体内。破局点:**坏连接
+依然分配**——PQconnectdb 到拒绝端口返回非 0 的 BAD conn,空
+cell 持 0,两者之间:connect 失败 08001(828)、_open_conn 关闭
+守卫(439)、NULL-result 错误回退(296)、空 PQcmdTuples→0
+(261,libpq 对 NULL res 返回空串,安全)全部纯测可达,4 条
+转杀。裁剪循环 153/160 多读一拍越界崩溃(killed-equivalent)。
+其余 30 条 whitelist 为 live 面:test_pg_live.mojo 覆盖(无服
+务器时优雅跳过),pure 面构造不出非 0 conn 或 PG_DIAG 字段。
+教训:①FFI 守卫面的纯测破局 = '坏连接依然分配'—— refused
+conninfo 的 PGconn 指针非 0,配合 PQmakeEmptyPGresult/PQcmd-
+Tuples(NULL) 可把错误构造路径拉进 pure 面;②libpq 对 NULL
+参数的防御(PQcmdTuples/PQresultErrorField)让 NULL-result 见
+证免于段错误;③live-only 守卫白名单要写明覆盖者(test_pg_live),
+否则白名单变成无人认领的债。
+## 基线(204 键 1440 发 = 1151 杀灭 + 149 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -934,6 +951,7 @@ runner(三次扫描死于 69/105,r2 幸存纯属竞态)。给变异体二进制
 | `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
 | `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
 | `graphql/parser#auto` | 105 | 95 | auto 95 杀 + 10 良性(白名单含 2 崩溃重映射) | test_graphql |
+| `orm/pg/connection#auto` | 37 | 5 | auto 5 杀 + 32 良性(FFI 守卫面,live 面覆盖) | test_pg_pure |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

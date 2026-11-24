@@ -31,7 +31,17 @@ from nova.orm.pg._ffi import (
     _c_string,
     _cstr_to_string,
 )
-from nova.orm.pg.connection import _bind, _quote_ident, _trim
+from nova.orm.pg._ffi import libpq
+from nova.orm.pg.connection import (
+    Connection,
+    _ConnCell,
+    _affected_rows,
+    _open_conn,
+    _quote_ident,
+    _result_error,
+    _trim,
+    _bind,
+)
 from nova.orm.pg.params import Params
 from nova.orm.pg.result import Row, _Columns
 
@@ -1102,6 +1112,56 @@ def case_connection_trim_quote_ident_and_bind() raises:
     check(bnd.oids[2] == OID_JSON, "the typed NULL keeps its oid")
 
 
+
+
+def case_pgconn_guards_without_a_server() raises:
+    """FFI-face guards reachable purely, without a live server.
+
+    A refused conninfo still allocates a non-0 ``PGconn`` in the BAD
+    state, and a never-opened cell holds ``0`` -- between them the
+    connect-failure path (08001), the closed-connection guard (08006),
+    the NULL-result error fallback, and the empty ``PQcmdTuples`` -> 0
+    rule are all reachable.
+    """
+    # -- a rejected conninfo raises 08001, not silent success --
+    var raised = False
+    try:
+        var c = Connection(
+            "host=127.0.0.1 port=1 dbname=nova_mut connect_timeout=2"
+        )
+        _ = c
+    except err:
+        raised = True
+        check(String(err).find("08001") != -1, "refused connect carries 08001")
+    check(raised, "a refused conninfo must raise")
+
+    # -- _open_conn on an empty cell raises the closed error --
+    var cell = ArcPointer(_ConnCell(0))
+    var closed = False
+    try:
+        _ = _open_conn(cell)
+    except err2:
+        closed = True
+        check(String(err2).find("08006") != -1, "closed cell carries 08006")
+    check(closed, "_open_conn on a 0 cell must raise")
+
+    # -- a NULL result falls back to libpq's own message --
+    ref pq = libpq()
+    var conn = pq.PQconnectdb(
+        "host=127.0.0.1 port=1 dbname=nova_mut connect_timeout=2"
+    )
+    check(conn != 0, "a refused connect still allocates a non-0 handle")
+    var nerr = _result_error(0, conn, "SELECT 1")
+    check(
+        String(nerr.message).find("could not be sent") == -1,
+        "the NULL-result message comes from libpq, not the fallback",
+    )
+    check(String(nerr.sqlstate) == "08006", "a NULL result maps to 08006")
+    pq.PQfinish(conn)
+
+    # -- an empty PQcmdTuples reports zero affected rows --
+    check(_affected_rows(0) == 0, "a NULL result reports zero rows")
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -1139,6 +1199,7 @@ def main() raises:
     case_oid_tables_hex_case_pad_and_ts_infinity()
     case_ffi_c_string_roundtrip_and_field_codes()
     case_connection_trim_quote_ident_and_bind()
+    case_pgconn_guards_without_a_server()
     case_oid_constants()
 
     print()

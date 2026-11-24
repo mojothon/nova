@@ -100,7 +100,74 @@ BENIGN_SURVIVORS = {
     # orm/migration auto flip (241 轮定性): comptime for 展开里的
 
     # graphql/parser auto flips (242 轮定性):
-    # 242 轮复扫补遗:
+
+    # orm/pg/connection auto flips (243 轮定性): FFI 守卫面 —— pure
+    # 测试只能到坏连接与空 cell,其余守卫需 live 服务器(test_pg_live
+    # 覆盖,无服务器时优雅跳过):
+    # line 153: 前向裁剪循环 flip 后 start<=end 多读一拍 b[end] 越界 —— 任何以空白结尾的输入立即崩溃(内存安全网),断言面无法表达, killed-equivalent
+    "auto: line 153 flip 'while start < end and ('",
+    # line 160: 尾向裁剪循环 flip 后 end>=start 多读一拍 b[-1] 越界 —— 同 153,崩溃兜底, killed-equivalent
+    "auto: line 160 flip 'while end > start and ('",
+    # line 167: start>=end 翻转为 > 后落入切片路径 —— b[start:end] 为空切片,同样返回空串,观察等价
+    "auto: line 167 flip 'if start >= end:'",
+    # line 294: NULL/空 diag 的 res 在 orig 与 flip 下产出同一 08006 错误(NULL 提前返回与 sqlstate 缺失回填收敛到同值);分歧需服务器真实 diag 字段 —— live 面(test_pg_live)覆盖
+    "auto: line 294 flip 'if res == 0:'",
+    # line 309: severity 回退链需 PG_DIAG_SEVERITY_NONLOCALIZED 字段 —— 只有服务器会发送,live 面覆盖
+    "auto: line 309 flip 'if severity.byte_length() == 0:'",
+    # line 316: message 回退到 PQresultErrorMessage 需真实 result 错误文本 —— live 面覆盖
+    "auto: line 316 flip 'if message.byte_length() == 0:'",
+    # line 318: sqlstate 缺失回填 CONNECTION_FAILURE 的分支需真实 diag 缺失 —— live 面覆盖
+    "auto: line 318 flip 'if sqlstate.byte_length() == 0:'",
+    # line 321: 同 318 分支内的 message 回填 —— live 面覆盖
+    "auto: line 321 flip 'if message.byte_length() == 0:'",
+    # line 323: 同 318 分支内的 severity FATAL 回填 —— live 面覆盖
+    "auto: line 323 flip 'if severity.byte_length() == 0:'",
+    # line 388: _ConnCell 析构 PQfinish 守卫需真实非 0 conn —— pure 面构造不出,live 面覆盖
+    "auto: line 388 flip 'if self.conn != 0:'",
+    # line 517: drain_results 的 res==0 终止守卫需服务器返回结果流 —— live 面覆盖
+    "auto: line 517 flip 'if res == 0:'",
+    # line 519: drain_results 首结果记录守卫需真实结果 —— live 面覆盖
+    "auto: line 519 flip 'if first == 0:'",
+    # line 524: drain_results 后续清除分支需多结果流 —— live 面覆盖
+    "auto: line 524 flip 'if first == 0:'",
+    # line 552: _affected_rows 的 COMMAND_OK 分支需真实结果状态 —— live 面覆盖
+    "auto: line 552 flip 'if res == 0:'",
+    # line 580: COPY_IN 方向守卫需进行中的 COPY —— live 面覆盖
+    "auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:'",
+    # line 582: COPY_OUT 方向守卫需进行中的 COPY —— live 面覆盖
+    "auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:'",
+    # line 586: PQgetCopyData 终止守卫需 COPY 数据流 —— live 面覆盖
+    "auto: line 586 flip 'if pq.PQgetCopyData(conn, sink) < 0:'",
+    # line 766: DEALLOCATE 状态检查需服务器应答 —— live 面覆盖
+    "auto: line 766 flip 'if status != PGRES_COMMAND_OK:'",
+    # line 830: PQerrorMessage 空串回退不可达 —— libpq 在连接失败时必设消息
+    "auto: line 830 flip 'if message.byte_length() == 0:'",
+    # line 881: Connection.close 的 PQfinish 守卫需真实 conn —— live 面覆盖
+    "auto: line 881 flip 'if conn != 0:'",
+    # line 897: is_open 的 0 守卫需 Connection 实例(构造失败即抛,拿不到实例)—— live 面覆盖
+    "auto: line 897 flip 'if conn == 0:'",
+    # line 937: is_alive 的 0 守卫同上 —— live 面覆盖
+    "auto: line 937 flip 'if conn == 0:'",
+    # line 953: is_alive 的 PQstatus 检查需活连接后再断 —— live 面覆盖
+    "auto: line 953 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
+    # line 971: execute 的 _open_conn 结果守卫需 Connection 实例 —— live 面覆盖
+    "auto: line 971 flip 'if conn == 0:'",
+    # line 997: exec 路径守卫同上 —— live 面覆盖
+    "auto: line 997 flip 'if conn == 0:'",
+    # line 1055: 事务路径守卫同上 —— live 面覆盖
+    "auto: line 1055 flip 'if conn == 0:'",
+    # line 1131: PQexec/exec_params 分流需活连接 —— live 面覆盖
+    "auto: line 1131 flip 'if len(params) == 0:'",
+    # line 1242: DEALLOCATE 后的状态检查需服务器应答 —— live 面覆盖
+    "auto: line 1242 flip 'if pq.PQresultStatus(res) != PGRES_COMMAND_OK:'",
+    # line 1339: PQtransactionStatus 的 UNKNOWN 守卫需活连接 —— live 面覆盖
+    "auto: line 1339 flip 'if status == PQTRANS_UNKNOWN:'",
+    # line 1341: 嵌套 BEGIN 守卫需 PQTRANS_INTRANS 状态 —— 只有服务器进入事务后才出现,live 面覆盖
+    "auto: line 1341 flip 'if status != PQTRANS_IDLE:'",
+    # line 1443: Transaction 析构的 ROLLBACK 守卫需真实事务 —— live 面覆盖
+    "auto: line 1443 flip 'if not self._done and self._cell[].conn != 0:'",
+    # line 1601: Transaction 版 exec 分流需活连接 —— live 面覆盖
+    "auto: line 1601 flip 'if len(params) == 0:'",    # 242 轮复扫补遗:
     # line 140: 未终止字符串在 flip 下 j<=n 多读一拍 → String 越界切片直接段错误(实测 CRASHED,非可捕获 Error)—— 内存安全网兜住,断言面无法表达,killed-equivalent
     "auto: line 140 flip 'while j < n:'",
     # line 156: \/ 转义:flip 掉 elif nx == 47 后落入 else 分支逐字追加 query[j+1:j+2] —— 原始字符同样是 '/',观察等价
@@ -2992,6 +3059,120 @@ MUTANTS = {
 
 
 
+
+    "src/nova/orm/pg/connection.mojo#auto": ("tests/test_pg_pure.mojo", [
+        ('    while start < end and (\n',
+         '    while start <= end and (\n',
+         "auto: line 153 flip 'while start < end and ('"),
+        ('    while end > start and (\n',
+         '    while end >= start and (\n',
+         "auto: line 160 flip 'while end > start and ('"),
+        ('    if start >= end:\n',
+         '    if start > end:\n',
+         "auto: line 167 flip 'if start >= end:'"),
+        ('        if b == UInt8(ord(\'"\')):\n',
+         '        if b != UInt8(ord(\'"\')):\n',
+         'auto: line 191 flip \'if b == UInt8(ord(\'"\')):\''),
+        ('    if s.byte_length() == 0:\n',
+         '    if s.byte_length() != 0:\n',
+         "auto: line 261 flip 'if s.byte_length() == 0:'"),
+        ('    ref pq = libpq()\n    if res == 0:\n',
+         '    ref pq = libpq()\n    if res != 0:\n',
+         "auto: line 294 flip 'if res == 0:'"),
+        ('        var message = _trim(pq.PQerrorMessage(conn))\n        if message.byte_length() == 0:\n',
+         '        var message = _trim(pq.PQerrorMessage(conn))\n        if message.byte_length() != 0:\n',
+         "auto: line 296 flip 'if message.byte_length() == 0:'"),
+        ('    var severity = _error_field(res, PG_DIAG_SEVERITY_NONLOCALIZED)\n    if severity.byte_length() == 0:\n',
+         '    var severity = _error_field(res, PG_DIAG_SEVERITY_NONLOCALIZED)\n    if severity.byte_length() != 0:\n',
+         "auto: line 309 flip 'if severity.byte_length() == 0:'"),
+        ('\n    if message.byte_length() == 0:\n',
+         '\n    if message.byte_length() != 0:\n',
+         "auto: line 316 flip 'if message.byte_length() == 0:'"),
+        ('    if sqlstate.byte_length() == 0:\n',
+         '    if sqlstate.byte_length() != 0:\n',
+         "auto: line 318 flip 'if sqlstate.byte_length() == 0:'"),
+        ('        # in practice means the connection went away mid-command.\n        if message.byte_length() == 0:\n',
+         '        # in practice means the connection went away mid-command.\n        if message.byte_length() != 0:\n',
+         "auto: line 321 flip 'if message.byte_length() == 0:'"),
+        ('        if severity.byte_length() == 0:\n',
+         '        if severity.byte_length() != 0:\n',
+         "auto: line 323 flip 'if severity.byte_length() == 0:'"),
+        ('        if self.conn != 0:\n',
+         '        if self.conn == 0:\n',
+         "auto: line 388 flip 'if self.conn != 0:'"),
+        ('    var conn = cell[].conn\n    if conn == 0:\n',
+         '    var conn = cell[].conn\n    if conn != 0:\n',
+         "auto: line 439 flip 'if conn == 0:'"),
+        ('        var res = pq.PQgetResult(conn)\n        if res == 0:\n',
+         '        var res = pq.PQgetResult(conn)\n        if res != 0:\n',
+         "auto: line 517 flip 'if res == 0:'"),
+        ('        if first == 0:\n',
+         '        if first != 0:\n',
+         "auto: line 519 flip 'if first == 0:'"),
+        ('            pq.PQclear(res)\n    if first == 0:\n',
+         '            pq.PQclear(res)\n    if first != 0:\n',
+         "auto: line 524 flip 'if first == 0:'"),
+        ('            if res == 0:\n',
+         '            if res != 0:\n',
+         "auto: line 552 flip 'if res == 0:'"),
+        ('        if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:\n',
+         '        if status != PGRES_COPY_IN or status == PGRES_COPY_BOTH:\n',
+         "auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:'"),
+        ('        if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:\n',
+         '        if status != PGRES_COPY_OUT or status == PGRES_COPY_BOTH:\n',
+         "auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:'"),
+        ('                if pq.PQgetCopyData(conn, sink) < 0:\n',
+         '                if pq.PQgetCopyData(conn, sink) <= 0:\n',
+         "auto: line 586 flip 'if pq.PQgetCopyData(conn, sink) < 0:'"),
+        ('        if status != PGRES_COMMAND_OK:\n',
+         '        if status == PGRES_COMMAND_OK:\n',
+         "auto: line 766 flip 'if status != PGRES_COMMAND_OK:'"),
+        ('        var conn = pq.PQconnectdb(conninfo)\n        if pq.PQstatus(conn) != CONNECTION_OK:\n',
+         '        var conn = pq.PQconnectdb(conninfo)\n        if pq.PQstatus(conn) == CONNECTION_OK:\n',
+         "auto: line 828 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'"),
+        ('            if message.byte_length() == 0:\n',
+         '            if message.byte_length() != 0:\n',
+         "auto: line 830 flip 'if message.byte_length() == 0:'"),
+        ('        if conn != 0:\n',
+         '        if conn == 0:\n',
+         "auto: line 881 flip 'if conn != 0:'"),
+        ('            error -- a rejected query leaves the connection perfectly usable.\n        """\n        var conn = self._cell[].conn\n        if conn == 0:\n',
+         '            error -- a rejected query leaves the connection perfectly usable.\n        """\n        var conn = self._cell[].conn\n        if conn != 0:\n',
+         "auto: line 897 flip 'if conn == 0:'"),
+        ('            to whoever is driving that exchange.\n        """\n        var conn = self._cell[].conn\n        if conn == 0:\n',
+         '            to whoever is driving that exchange.\n        """\n        var conn = self._cell[].conn\n        if conn != 0:\n',
+         "auto: line 937 flip 'if conn == 0:'"),
+        ('                if pq.PQstatus(conn) != CONNECTION_OK:\n',
+         '                if pq.PQstatus(conn) == CONNECTION_OK:\n',
+         "auto: line 953 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'"),
+        ('            The backend PID, or ``0`` if the connection is closed.\n        """\n        var conn = self._cell[].conn\n        if conn == 0:\n',
+         '            The backend PID, or ``0`` if the connection is closed.\n        """\n        var conn = self._cell[].conn\n        if conn != 0:\n',
+         "auto: line 971 flip 'if conn == 0:'"),
+        ('            unusable -- close it.\n        """\n        var conn = self._cell[].conn\n        if conn == 0:\n',
+         '            unusable -- close it.\n        """\n        var conn = self._cell[].conn\n        if conn != 0:\n',
+         "auto: line 997 flip 'if conn == 0:'"),
+        ('            Error: Only if libpq itself could not be reached.\n        """\n        var conn = self._cell[].conn\n        if conn == 0:\n',
+         '            Error: Only if libpq itself could not be reached.\n        """\n        var conn = self._cell[].conn\n        if conn != 0:\n',
+         "auto: line 1055 flip 'if conn == 0:'"),
+        ('                malformed.\n        """\n        var conn = _open_conn(self._cell)\n        if len(params) == 0:\n',
+         '                malformed.\n        """\n        var conn = _open_conn(self._cell)\n        if len(params) != 0:\n',
+         "auto: line 1131 flip 'if len(params) == 0:'"),
+        ('        if pq.PQresultStatus(res) != PGRES_COMMAND_OK:\n',
+         '        if pq.PQresultStatus(res) == PGRES_COMMAND_OK:\n',
+         "auto: line 1242 flip 'if pq.PQresultStatus(res) != PGRES_COMMAND_OK:'"),
+        ('        if status == PQTRANS_UNKNOWN:\n',
+         '        if status != PQTRANS_UNKNOWN:\n',
+         "auto: line 1339 flip 'if status == PQTRANS_UNKNOWN:'"),
+        ('        if status != PQTRANS_IDLE:\n',
+         '        if status == PQTRANS_IDLE:\n',
+         "auto: line 1341 flip 'if status != PQTRANS_IDLE:'"),
+        ('        if not self._done and self._cell[].conn != 0:\n',
+         '        if not self._done and self._cell[].conn == 0:\n',
+         "auto: line 1443 flip 'if not self._done and self._cell[].conn != 0:'"),
+        ('            Error: If the parameter lists are malformed.\n        """\n        var conn = _open_conn(self._cell)\n        if len(params) == 0:\n',
+         '            Error: If the parameter lists are malformed.\n        """\n        var conn = _open_conn(self._cell)\n        if len(params) != 0:\n',
+         "auto: line 1601 flip 'if len(params) == 0:'"),
+    ]),
     "src/nova/graphql/parser.mojo#auto": ("tests/test_graphql.mojo", [
         ('    if i < 0 or i >= s.byte_length():\n',
          '    if i < 0 or i > s.byte_length():\n',
