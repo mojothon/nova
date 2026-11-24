@@ -4,6 +4,7 @@
 from std.python import Python, PythonObject
 from json.prelude import dumps
 from nova.graphql.parser import GraphQLLimits, _parse_document, _tokenize
+from nova.graphql.http import _gql_http_cfg, _gql_state, _subscription_runtime
 from nova.graphql.types import (
     _ExecutionBudget,
     _budget_free,
@@ -1887,10 +1888,57 @@ def _test_auto_types_waves() raises:
     _assert_true(_sdl_contains(sdl, "enum Status {"), "the enum block is emitted")
     _assert_true(_sdl_contains(sdl, "ACTIVE"), "enum values are listed")
 
+
+
+def _sys_pop_keys() raises:
+    var sys_mod = Python.import_module("sys")
+    var pop = Python.evaluate("lambda s, k: s.__dict__.pop(k, None)")
+    _ = pop(sys_mod, "_nova_graphql")
+    _ = pop(sys_mod, "_nova_graphql_http")
+    _ = pop(sys_mod, "_nova_graphql_sub")
+
+
+def _test_auto_http_glue_waves() raises:
+    """The GraphQL-over-HTTP glue's sys-module contracts, purely.
+
+    The glue keeps its state on ``sys`` module attributes: an
+    unmounted state raises the mount error, the HTTP tuning dict
+    falls back to documented defaults, and the subscription runtime
+    is built once and cached.  No HTTP harness needed.
+    """
+    _sys_pop_keys()
+
+    # -- _gql_state without a mount raises the mount error (28) --
+    var raised = False
+    try:
+        var _ = _gql_state()
+    except err_g1:
+        raised = True
+        _assert_true(String(err_g1).find("not mounted") != -1, "unmounted state says so")
+    _assert_true(raised, "_gql_state without a mount must raise")
+
+    # -- _gql_http_cfg defaults when nothing is mounted (63) --
+    _sys_pop_keys()
+    var cfg = _gql_http_cfg()
+    _assert_true(Int(py=Python.int(cfg["poll_ms"])) == 1000, "default poll_ms")
+    _assert_true(Int(py=Python.int(cfg["max_ms"])) == 0, "default max_ms")
+
+    # -- _subscription_runtime builds once and is cached (82) --
+    _sys_pop_keys()
+    var r1 = _subscription_runtime()
+    var r2 = _subscription_runtime()
+    _assert_true(
+        Int(py=Python.int(
+            Python.evaluate("lambda a, b: int(a is b)")(r1, r2)
+        )) == 1,
+        "the subscription runtime is built once",
+    )
+
 def main() raises:
     test_tokenizer_delimiter_budget()
     _test_auto_graphql_waves()
     _test_auto_types_waves()
+    _test_auto_http_glue_waves()
     test_execution_budget()
     print("=== GraphQL Tests ===")
     print()

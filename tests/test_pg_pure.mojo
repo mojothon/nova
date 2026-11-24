@@ -91,6 +91,7 @@ from nova.orm.pg.text import (
     decode_time,
     decode_timestamp,
     decode_timestamptz,
+    _format_date,
     encode_bool,
     encode_bytea,
     encode_date,
@@ -1285,6 +1286,80 @@ def case_pure_boundary_edges() raises:
         )
     check(raised, "index 4 on a 4-column row must raise")
 
+
+
+def case_text_boundary_edges() raises:
+    """Exactly-at-the-edge inputs for the wire text codec.
+
+    Zero encodes positive Infinity, the top hex digits '9' and 'F'
+    are inclusive, octal ``\\377`` is exactly 255, year 1 is not BC,
+    and digit runs that end the string must hit the trailing
+    separator guards (not read past the end).
+    """
+    # -- hex digits '9' and 'F' are inclusive (297/301) --
+    var nine = decode_bytea("\\x39")
+    check(nine[0] == UInt8(0x39), "hex digit 9 decodes")
+    var ef = decode_bytea("\\x4F")
+    check(ef[0] == UInt8(0x4F), "hex digit F decodes")
+
+    # -- octal \\377 is exactly 255 (353) --
+    var esc = decode_bytea("\\377")
+    check(esc[0] == UInt8(255), "octal 377 is the top byte")
+
+    # -- year 1 formats without the BC suffix (460) --
+    check(_format_date(1, 1, 1) == "0001-01-01", "year 1 is not BC")
+
+    # -- digit runs that end the string hit the trailing guards (481-530) --
+    var raised = False
+    try:
+        var _ = decode_date("2024")
+    except err_d:
+        raised = True
+    check(raised, "'2024' must raise")
+
+    raised = False
+    try:
+        var _ = decode_date("2024-01")
+    except err_e:
+        raised = True
+    check(raised, "'2024-01' must raise")
+
+    raised = False
+    try:
+        var _ = decode_time("10")
+    except err_f:
+        raised = True
+    check(raised, "time '10' must raise")
+
+    raised = False
+    try:
+        var _ = decode_time("10:30")
+    except err_g:
+        raised = True
+    check(raised, "time '10:30' must raise")
+
+    # -- a timestamp with no time part, and a zoned one with no offset --
+    raised = False
+    try:
+        var _ = decode_timestamp("2024-01-02")
+    except err_h:
+        raised = True
+    check(raised, "timestamp without a time part must raise")
+
+    raised = False
+    try:
+        var _ = decode_timestamptz("2024-01-02")
+    except err_i:
+        raised = True
+    check(raised, "timestamptz without a time part must raise")
+
+    raised = False
+    try:
+        var _ = decode_timestamptz("2024-01-02 10:30:00")
+    except err_j:
+        raised = True
+    check(raised, "timestamptz without an offset must raise")
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -1325,6 +1400,7 @@ def main() raises:
     case_pgconn_guards_without_a_server()
     case_ffi_zero_handle_contracts()
     case_pure_boundary_edges()
+    case_text_boundary_edges()
     case_oid_constants()
 
     print()

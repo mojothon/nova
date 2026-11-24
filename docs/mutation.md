@@ -877,7 +877,23 @@ PGresult 是为测试改被测源,会让下轮多出新候选,权衡后选 live
 白名单;②_MOJO 字面量差一形即静默失效 —— ellipsis 标记是
 U+2026 单字符,ASCII 三点 find 永假,崩溃栈直接指出是哪条
 check 而非哪一行,证据链要读完。
-## 基线(209 键 1560 发 = 1225 杀灭 + 199 良性存活 + 16 崩溃类)
+## wire codec 大面与 http 粘合:text/http(247 轮)
+text 85 候选 → 59 杀 + 26 白名单;http 6 候选 → 3 杀 + 3 白名
+单。text 见证:hex 顶位 9/F 含端、八进制 \\377 恰 255、year 1
+非 BC、数字串恰在串尾的 11 条边界(日期/时间/时间戳/时区 ——
+flip 全部越界读崩溃);http 见证:sys 模块契约(未挂载状态报
+错、默认调优 dict、订阅运行时单次构建缓存)。
+白名单 26+3:while < → <= 越界读崩溃 20 条(内存安全网)、bool
+解码 flip 行不编译 2 条(INVALID-COMPILE)、消息收敛 2 条(196
+flip 与范围检查抛同一 out-of-range;isinf 分支内 v == 0 不可
+达)、单点不可达 3 条(days == Int32.MIN 等)、handler 粘合 3 条
+(kind 路由需 Request mock 设施,kind 契约由 types#auto 覆盖)。
+教训:①isinf 分支内写 v == 0 见证 —— 断言面在分支外,写见证
+前先证明单点可达,否则崩在原始代码上(这次原始测试直接崩核
+暴露);②Python.evaluate 只编译表达式,import + 语句序列要用
+lambda(s.__dict__.pop(k, None))形式;③handler 粘合面的 kind
+契约已被 types#auto 覆盖,白名单引用上游见证而非留债。
+## 基线(211 键 1651 发 = 1287 杀灭 + 228 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1011,6 +1027,7 @@ check 而非哪一行,证据链要读完。
 | `orm/pg/_ffi#auto` | 32 | 5 | auto 5 杀 + 27 良性(libpq NULL 防御等价 22 + 崩溃重映射 2) | test_pg_pure |
 | `graphql/types#auto` | 56 | 50 | auto 50 杀 + 6 良性(边界恒真等价 4 + NULL 释放 no-op 1 + pop 空栈崩溃 1) | test_graphql |
 | `orm/pg/result#auto` / `sqlstate#auto` / `config#auto` | 30 | 19 | result 4 杀 + 9 良性(Result 级 live 面 7 + 等价 2)、sqlstate 9 杀 + 2 良性、config 6/6 全杀 | test_pg_pure |
+| `orm/pg/text#auto` / `graphql/http#auto` | 91 | 62 | text 59 杀 + 26 良性(边界转崩溃 20 + 消息收敛 3 + 单点不可达 3)、http 3 杀 + 3 良性(handler 粘合面) | test_pg_pure / test_graphql |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
