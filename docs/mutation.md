@@ -821,7 +821,25 @@ Tuples(NULL) 可把错误构造路径拉进 pure 面;②libpq 对 NULL
 参数的防御(PQcmdTuples/PQresultErrorField)让 NULL-result 见
 证免于段错误;③live-only 守卫白名单要写明覆盖者(test_pg_live),
 否则白名单变成无人认领的债。
-## 基线(204 键 1440 发 = 1151 杀灭 + 149 良性存活 + 16 崩溃类)
+## orm/pg/_ffi 开面:零句柄契约簇(244 轮)
+_ffi#auto 32 候选 → 5 杀 + 27 白名单。见证把 libpq 包装层的
+'0 is ignored' 契约逐条钉死:8 个 conn 方法 + 12 个 result 方法
+的 0 句柄安全返回(PQstatus(0)=BAD、PQresultStatus(0)=FATAL、
+PQfnumber(0)=-1、PQgetisnull(0)=True……)、空 COPY 载荷排队
+no-op(_param_arrays 错位 nulls/oids 必抛、65535 线上限恰好
+接受)。5 杀:_cstr 空串短路(184)、错误消息回退路径(624,与
+connection 的 296 联动)、空 COPY 载荷(1028)、nulls 错位校验
+(1303,翻转在空 oids 的 65535 见证上提前抛)、65535 边界
+(1311,>= 多拒一档)。177/1295 段错误重映射(killed-equivalent)。
+白名单最大一簇(22 条):libpq 自身对 NULL 句柄有防御 —— 实测
+翻转后 fn(0) 不崩且返回与守卫一致的安全值,守卫与翻转收敛同
+值,观察等价;3 条泄漏类(freemem 跳过)进程内不可观察。
+教训:①包装层的 0 守卫与 libpq 的 NULL 防御双重兜底时,翻转
+是等价体 —— 见证钉契约仍有价值(防 libpq 版本变化后防御消失);
+②Mojo var 形参需要 ^ 转移,借用形参加 ^ 会触发零警告门禁 ——
+按列号区分两类参数;③白名单插入脚本注释续行漏 # 会被 ast.parse
+拦下(写入前解析救了文件)。
+## 基线(205 键 1472 发 = 1156 杀灭 + 176 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -952,6 +970,7 @@ Tuples(NULL) 可把错误构造路径拉进 pure 面;②libpq 对 NULL
 | `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
 | `graphql/parser#auto` | 105 | 95 | auto 95 杀 + 10 良性(白名单含 2 崩溃重映射) | test_graphql |
 | `orm/pg/connection#auto` | 37 | 5 | auto 5 杀 + 32 良性(FFI 守卫面,live 面覆盖) | test_pg_pure |
+| `orm/pg/_ffi#auto` | 32 | 5 | auto 5 杀 + 27 良性(libpq NULL 防御等价 22 + 崩溃重映射 2) | test_pg_pure |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

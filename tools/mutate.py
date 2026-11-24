@@ -107,7 +107,65 @@ BENIGN_SURVIVORS = {
     # line 153: 前向裁剪循环 flip 后 start<=end 多读一拍 b[end] 越界 —— 任何以空白结尾的输入立即崩溃(内存安全网),断言面无法表达, killed-equivalent
     "auto: line 153 flip 'while start < end and ('",
     # line 160: 尾向裁剪循环 flip 后 end>=start 多读一拍 b[-1] 越界 —— 同 153,崩溃兜底, killed-equivalent
-    "auto: line 160 flip 'while end > start and ('",
+
+    # _ffi 崩溃重映射(244 轮):
+    # line 177: strlen(NULL) 段错误 —— 翻转后空地址直接进入 raw strlen,内存安全网兜住,断言面无法表达,killed-equivalent
+    "auto: line 177 flip 'if addr == 0:'",
+    # line 1295: nulls 错位时翻转跳过校验继续构造错长数组,实测在缓冲区构造中段错误 —— 内存安全网兜住,killed-equivalent
+    "auto: line 1295 flip 'if len(nulls) != 0 and len(nulls) != n:'",
+    # orm/pg/_ffi auto flips (244 轮定性): 零句柄契约面 —— 见证钉死
+    # 0 句柄安全返回后,翻转落入 libpq 自身的 NULL 防御(实测不崩),
+    # 与守卫收敛同值;数据路径与泄漏类不可观察:
+    # line 314: docstring 示例代码内的翻转 —— 不参与编译,观察等价
+    "auto: line 314 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
+    # line 400: 动态库加载器的 except 路径:主/备路径相同时提前报错 —— libpq 正常加载时不可达,纯防御
+    "auto: line 400 flip 'if primary == fallback:'",
+    # line 581: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 581 flip 'if conn != 0:'",
+    # line 596: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 596 flip 'if conn != 0:'",
+    # line 610: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 610 flip 'if conn == 0:'",
+    # line 638: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 638 flip 'if conn == 0:'",
+    # line 654: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 654 flip 'if conn == 0:'",
+    # line 688: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 688 flip 'if conn == 0:'",
+    # line 706: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 706 flip 'if conn == 0:'",
+    # line 801: PQclear(NULL) 被 libpq 防御为 no-op,翻转后同样无操作,观察等价
+    "auto: line 801 flip 'if res != 0:'",
+    # line 814: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 814 flip 'if res == 0:'",
+    # line 842: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 842 flip 'if res == 0:'",
+    # line 860: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 860 flip 'if res == 0:'",
+    # line 876: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 876 flip 'if res == 0:'",
+    # line 890: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 890 flip 'if res == 0:'",
+    # line 905: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 905 flip 'if res == 0:'",
+    # line 921: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 921 flip 'if res == 0:'",
+    # line 940: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 940 flip 'if res == 0:'",
+    # line 958: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 958 flip 'if res == 0:'",
+    # line 974: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 974 flip 'if res == 0:'",
+    # line 989: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 989 flip 'if res == 0:'",
+    # line 1004: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
+    "auto: line 1004 flip 'if res == 0:'",
+    # line 1111: PQgetCopyData 包装的数据拷贝路径需真实 COPY 数据流(n>0 且 addr!=0 同时成立)—— 只有服务器在 COPY TO STDOUT 中才出现,live 面覆盖
+    "auto: line 1111 flip 'if n > 0 and addr != 0:'",
+    # line 1116: 翻转仅跳过 freemem(addr) —— 一次泄漏,进程内不可观察
+    "auto: line 1116 flip 'if addr != 0:'",
+    # line 1133: 翻转仅永不调用 freemem —— 一次泄漏,进程内不可观察
+    "auto: line 1133 flip 'if ptr != 0:'",    "auto: line 160 flip 'while end > start and ('",
     # line 167: start>=end 翻转为 > 后落入切片路径 —— b[start:end] 为空切片,同样返回空串,观察等价
     "auto: line 167 flip 'if start >= end:'",
     # line 294: NULL/空 diag 的 res 在 orig 与 flip 下产出同一 08006 错误(NULL 提前返回与 sqlstate 缺失回填收敛到同值);分歧需服务器真实 diag 字段 —— live 面(test_pg_live)覆盖
@@ -3060,6 +3118,105 @@ MUTANTS = {
 
 
 
+
+    "src/nova/orm/pg/_ffi.mojo#auto": ("tests/test_pg_pure.mojo", [
+        ('    if addr == 0:\n',
+         '    if addr != 0:\n',
+         "auto: line 177 flip 'if addr == 0:'"),
+        ('    var n = Int(external_call["strlen", c_int](addr))\n    if n == 0:\n',
+         '    var n = Int(external_call["strlen", c_int](addr))\n    if n != 0:\n',
+         "auto: line 184 flip 'if n == 0:'"),
+        ('    if pq.PQstatus(conn) != CONNECTION_OK:\n',
+         '    if pq.PQstatus(conn) == CONNECTION_OK:\n',
+         "auto: line 314 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'"),
+        ('            if primary == fallback:\n',
+         '            if primary != fallback:\n',
+         "auto: line 400 flip 'if primary == fallback:'"),
+        ('        above this file is written to rely on that.\n\n        Args:\n            conn: The connection handle; ``0`` is ignored.\n        """\n        if conn != 0:\n',
+         '        above this file is written to rely on that.\n\n        Args:\n            conn: The connection handle; ``0`` is ignored.\n        """\n        if conn == 0:\n',
+         "auto: line 581 flip 'if conn != 0:'"),
+        ('        reporting `CONNECTION_BAD` if it failed.\n\n        Args:\n            conn: The connection handle; ``0`` is ignored.\n        """\n        if conn != 0:\n',
+         '        reporting `CONNECTION_BAD` if it failed.\n\n        Args:\n            conn: The connection handle; ``0`` is ignored.\n        """\n        if conn == 0:\n',
+         "auto: line 596 flip 'if conn != 0:'"),
+        ('            a failed query leaves it OK.\n        """\n        if conn == 0:\n',
+         '            a failed query leaves it OK.\n        """\n        if conn != 0:\n',
+         "auto: line 610 flip 'if conn == 0:'"),
+        ('            has been no error (or `conn` is NULL).\n        """\n        if conn == 0:\n',
+         '            has been no error (or `conn` is NULL).\n        """\n        if conn != 0:\n',
+         "auto: line 624 flip 'if conn == 0:'"),
+        ('            connection is bad.\n        """\n        if conn == 0:\n',
+         '            connection is bad.\n        """\n        if conn != 0:\n',
+         "auto: line 638 flip 'if conn == 0:'"),
+        ('            before anything else will be accepted.\n        """\n        if conn == 0:\n',
+         '            before anything else will be accepted.\n        """\n        if conn != 0:\n',
+         "auto: line 654 flip 'if conn == 0:'"),
+        ('            belongs to whoever is driving it.\n        """\n        if conn == 0:\n',
+         '            belongs to whoever is driving it.\n        """\n        if conn != 0:\n',
+         "auto: line 688 flip 'if conn == 0:'"),
+        ('            The backend PID, or ``0`` if the connection is not open.\n        """\n        if conn == 0:\n',
+         '            The backend PID, or ``0`` if the connection is not open.\n        """\n        if conn != 0:\n',
+         "auto: line 706 flip 'if conn == 0:'"),
+        ('        if res != 0:\n',
+         '        if res == 0:\n',
+         "auto: line 801 flip 'if res != 0:'"),
+        ('            `PGRES_FATAL_ERROR`, which is how libpq itself treats it.\n        """\n        if res == 0:\n',
+         '            `PGRES_FATAL_ERROR`, which is how libpq itself treats it.\n        """\n        if res != 0:\n',
+         "auto: line 814 flip 'if res == 0:'"),
+        ('            `LibpqFFI.PQresultErrorField`.\n        """\n        if res == 0:\n',
+         '            `LibpqFFI.PQresultErrorField`.\n        """\n        if res != 0:\n',
+         "auto: line 842 flip 'if res == 0:'"),
+        ('            no fields at all, so an empty SQLSTATE means "client-side".\n        """\n        if res == 0:\n',
+         '            no fields at all, so an empty SQLSTATE means "client-side".\n        """\n        if res != 0:\n',
+         "auto: line 860 flip 'if res == 0:'"),
+        ('            NULL handle.\n        """\n        if res == 0:\n',
+         '            NULL handle.\n        """\n        if res != 0:\n',
+         "auto: line 876 flip 'if res == 0:'"),
+        ('            for a NULL handle.\n        """\n        if res == 0:\n',
+         '            for a NULL handle.\n        """\n        if res != 0:\n',
+         "auto: line 890 flip 'if res == 0:'"),
+        ('            arrive folded to lower case unless the query quoted them.\n        """\n        if res == 0:\n',
+         '            arrive folded to lower case unless the query quoted them.\n        """\n        if res != 0:\n',
+         "auto: line 905 flip 'if res == 0:'"),
+        ('            The 0-based column index, or ``-1`` if there is no such column.\n        """\n        if res == 0:\n',
+         '            The 0-based column index, or ``-1`` if there is no such column.\n        """\n        if res != 0:\n',
+         "auto: line 921 flip 'if res == 0:'"),
+        ('            an out-of-range index.\n        """\n        if res == 0:\n',
+         '            an out-of-range index.\n        """\n        if res != 0:\n',
+         "auto: line 940 flip 'if res == 0:'"),
+        ('            the NUL-terminated copy is lossless.\n        """\n        if res == 0:\n',
+         '            the NUL-terminated copy is lossless.\n        """\n        if res != 0:\n',
+         "auto: line 958 flip 'if res == 0:'"),
+        ('            the empty string, which `LibpqFFI.PQgetvalue` renders identically.\n        """\n        if res == 0:\n',
+         '            the empty string, which `LibpqFFI.PQgetvalue` renders identically.\n        """\n        if res != 0:\n',
+         "auto: line 974 flip 'if res == 0:'"),
+        ('            The length in bytes, excluding the terminator; ``0`` for SQL NULL.\n        """\n        if res == 0:\n',
+         '            The length in bytes, excluding the terminator; ``0`` for SQL NULL.\n        """\n        if res != 0:\n',
+         "auto: line 989 flip 'if res == 0:'"),
+        ('            the caller maps to ``0``.\n        """\n        if res == 0:\n',
+         '            the caller maps to ``0``.\n        """\n        if res != 0:\n',
+         "auto: line 1004 flip 'if res == 0:'"),
+        ('        if n == 0:\n',
+         '        if n != 0:\n',
+         "auto: line 1028 flip 'if n == 0:'"),
+        ('        if n > 0 and addr != 0:\n',
+         '        if n > 0 and addr == 0:\n',
+         "auto: line 1111 flip 'if n > 0 and addr != 0:'"),
+        ('        if addr != 0:\n',
+         '        if addr == 0:\n',
+         "auto: line 1116 flip 'if addr != 0:'"),
+        ('        if ptr != 0:\n',
+         '        if ptr == 0:\n',
+         "auto: line 1133 flip 'if ptr != 0:'"),
+        ('    if len(nulls) != 0 and len(nulls) != n:\n',
+         '    if len(nulls) == 0 and len(nulls) != n:\n',
+         "auto: line 1295 flip 'if len(nulls) != 0 and len(nulls) != n:'"),
+        ('    if len(oids) != 0 and len(oids) != n:\n',
+         '    if len(oids) == 0 and len(oids) != n:\n',
+         "auto: line 1303 flip 'if len(oids) != 0 and len(oids) != n:'"),
+        ('    if n > 65535:\n',
+         '    if n >= 65535:\n',
+         "auto: line 1311 flip 'if n > 65535:'"),
+    ]),
     "src/nova/orm/pg/connection.mojo#auto": ("tests/test_pg_pure.mojo", [
         ('    while start < end and (\n',
          '    while start <= end and (\n',

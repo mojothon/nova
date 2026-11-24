@@ -31,7 +31,13 @@ from nova.orm.pg._ffi import (
     _c_string,
     _cstr_to_string,
 )
-from nova.orm.pg._ffi import libpq
+from nova.orm.pg._ffi import (
+    CONNECTION_BAD,
+    PGRES_FATAL_ERROR,
+    PQTRANS_UNKNOWN,
+    _param_arrays,
+    libpq,
+)
 from nova.orm.pg.connection import (
     Connection,
     _ConnCell,
@@ -1162,6 +1168,83 @@ def case_pgconn_guards_without_a_server() raises:
     # -- an empty PQcmdTuples reports zero affected rows --
     check(_affected_rows(0) == 0, "a NULL result reports zero rows")
 
+
+
+def case_ffi_zero_handle_contracts() raises:
+    """The FFI zero-handle contracts, pinned at the boundary.
+
+    A raw libpq call with a NULL handle or NULL result dereferences
+    straight into a crash; every wrapper here guards ``0`` and returns
+    the documented safe value instead.  A flipped guard reaches the
+    raw symbol -- these asserts are what the guards are for.  Also
+    pinned: the empty-COPY no-op, ``_param_arrays``' alignment and
+    wire-limit validation.
+    """
+    ref pq = libpq()
+
+    # -- connection handles: 0 is ignored or reads as its safe value --
+    pq.PQfinish(0)
+    pq.PQreset(0)
+    check(pq.PQstatus(0) == CONNECTION_BAD, "a NULL conn reads as BAD")
+    check(pq.PQerrorMessage(0) == "", "a NULL conn has no message")
+    check(pq.PQserverVersion(0) == 0, "a NULL conn has no version")
+    check(pq.PQtransactionStatus(0) == PQTRANS_UNKNOWN, "a NULL conn is UNKNOWN")
+    check(not pq.PQconsumeInput(0), "a NULL conn consumes nothing")
+    check(pq.PQbackendPID(0) == 0, "a NULL conn has no backend")
+
+    # -- result handles: 0 reads as its safe value, never a deref --
+    check(pq.PQresultStatus(0) == PGRES_FATAL_ERROR, "a NULL result is FATAL")
+    check(pq.PQresultErrorMessage(0) == "", "a NULL result has no message")
+    check(
+        pq.PQresultErrorField(0, PG_DIAG_SQLSTATE) == "",
+        "a NULL result has no fields",
+    )
+    check(pq.PQntuples(0) == 0, "a NULL result has no tuples")
+    check(pq.PQnfields(0) == 0, "a NULL result has no columns")
+    check(pq.PQfname(0, 0) == "", "a NULL result has no names")
+    check(pq.PQfnumber(0, "x") == -1, "a NULL result has no column numbers")
+    check(pq.PQftype(0, 0) == 0, "a NULL result has no types")
+    check(pq.PQgetvalue(0, 0, 0) == "", "a NULL result has no values")
+    check(pq.PQgetisnull(0, 0, 0), "a NULL result reads as NULL cells")
+    check(pq.PQgetlength(0, 0, 0) == 0, "a NULL result has no lengths")
+    check(pq.PQcmdTuples(0) == "", "a NULL result counts no rows")
+
+    # -- an empty COPY payload queues without touching libpq --
+    var empty = String("").as_bytes()
+    var conn = pq.PQconnectdb(
+        "host=127.0.0.1 port=1 dbname=nova_mut connect_timeout=2"
+    )
+    check(pq.PQputCopyData(conn, empty) == 1, "an empty chunk is a queued no-op")
+    pq.PQfinish(conn)
+
+    # -- _param_arrays validates alignment --
+    var vals = List[String](capacity=2)
+    vals.append("a")
+    vals.append("b")
+    var mis = List[Bool](capacity=1)
+    mis.append(True)
+    var no_oids = List[UInt32]()
+    var raised_n = False
+    try:
+        _ = _param_arrays(vals, mis, no_oids^)
+    except err_a:
+        raised_n = True
+    check(raised_n, "misaligned null flags must raise")
+    var bad_oids = List[UInt32](capacity=1)
+    bad_oids.append(UInt32(25))
+    var raised_o = False
+    try:
+        _ = _param_arrays(vals, List[Bool](), bad_oids^)
+    except err_b:
+        raised_o = True
+    check(raised_o, "misaligned oids must raise")
+
+    # -- 65535 is the wire limit; exactly at it is still accepted --
+    var many = List[String](capacity=65535)
+    for _ in range(65535):
+        many.append("x")
+    _ = _param_arrays(many, List[Bool](), List[UInt32]())
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -1200,6 +1283,7 @@ def main() raises:
     case_ffi_c_string_roundtrip_and_field_codes()
     case_connection_trim_quote_ident_and_bind()
     case_pgconn_guards_without_a_server()
+    case_ffi_zero_handle_contracts()
     case_oid_constants()
 
     print()
