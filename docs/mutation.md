@@ -989,7 +989,24 @@ cription_sse 杀 190,subscription_validation 杀 206;sys 模块
 教训:白名定性时先 grep 是否已有别的测试文件覆盖同一路径 ——
 '缺设施'可能是'绑错文件'。TestClient/Nova() 纯构造就是
 handler harness 的全部要件。
-## 基线(222 键 1775 发 = 1386 杀灭 + 254 良性存活 + 16 崩溃类)
+## refresh 开面:骨架键的 auto 全集补扫(254 轮)
+对比 MUTANTS 静态条目数与 auto_mutants 全候选发现:200-212 轮
+的骨架键(每键手写 4 条精选)漏掉了 auto 引擎可达的大量条件
+行 —— tasks/redis_client(auto 64 vs 4)、testing/transport
+(42 vs 4)、agent/state_cell(35 vs 4)、routing/router(31 vs
+4)、cli/doctor(28 vs 4)、core/datetime(24 vs 9)……
+首轮补扫 agent/state_cell:35 候选 → 31 杀 + 3 白名(历史定性
+保留),其中三条新见证:①索引 miss 时 tool_approved 的兜底扫描
+仍 grant(pop 索引强制走扫描臂);②撤销 newest credit 后索引
+repoint 到更早的同工具双胞胎(earliest-wins 语义);③gate 拆
+键:decide 属 ApprovalGate 而非 cell,647 改绑 test_agent_
+approval 后 1/1 杀 —— 又一次'绑错文件'而非缺见证。
+教训:①approval_put 的工具索引保 earliest(known_tool 时不覆
+盖),repoint 语义是'指回更早的 credit';②decide 在 Approval-
+Gate 上,cfg_get 的 gate 检查与 cell 的扫描臂属于不同测试文件
+—— 拆键比改绑整键更精确。
+下一轮继续 refresh:cli/doctor 15 存活(serve 参数面)为主攻。
+## 基线(224 键 1811 发 = 1418 杀灭 + 257 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1129,6 +1146,7 @@ handler harness 的全部要件。
 | `a2a/types` / `a2a/http` / `a2a/client` / `ws/app` | 25 | 23 | types 15 + http 3 全杀零见证;client 5 杀 + 1 等价白名(n==0 空 memcpy);ws 唯一候选是 docstring 示例(无观察面);http3 撤键(集成测试依赖外部 h3_server) | 各自测试文件 |
 | `py_capi#auto` | 1 | 0 | 直接契约见证(含键 True/缺键 False/非 dict False/无 stale error);line 47 良性白名(空 dict 收敛) | test_mcp |
 | `ws_server#auto` | 11 | 0 | demo 入口整键白名(全仓无引用,行为无离线面);其余 uncovered 文件零候选(main.mojo 的 workers_arg 为启动面留待 harness) | test_ws(库函数面) |
+| `agent/state_cell#auto` + `#gate` | 36 | 32 | refresh 开面(骨架键仅 4 条,auto 全集 35):索引兜底扫描/撤销 repoint/未开 gate approve 三见证转杀;647 拆键绑 test_agent_approval | test_agent_state_cell + test_agent_approval |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

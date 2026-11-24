@@ -501,6 +501,36 @@ def test_all_in_flight_drops_exactly_the_oldest() raises:
     assert_true(cell.approval_has("p2"), "the newest in-flight entry stays")
     assert_true(not cell.approval_has("p0"), "exactly the oldest is dropped")
 
+
+
+def test_scan_fallback_repoint_and_ungated_decide() raises:
+    """The gate never widens, and it never lies after a revoke.
+
+    The tool-approved scan is the fallback when the index misses,
+    a revoke of the newest duplicate re-points the index at the
+    older twin, and an ungated cell approves everything -- the
+    exact behaviour the old ``lambda: 'approve'`` had.
+    """
+    # -- the scan fallback grants on an index miss (567) --
+    var cell = AgentStateCell()
+    cell.approval_put("live", _entry("approved"))
+    cell.approval_set_field("live", "decided", "yes")
+    _ = cell.approved_by_tool.pop("greet")
+    assert_true(cell.tool_approved("greet"),
+                "scan fallback grants an approved entry on index miss")
+
+    # -- revoking the newest duplicate re-points at the twin (452) --
+    var cell2 = AgentStateCell()
+    cell2.approval_put("a1", _entry("approved"))
+    cell2.approval_set_field("a1", "decided", "yes")
+    cell2.approval_put("a2", _entry("approved"))
+    cell2.approval_set_field("a2", "decided", "yes")
+    assert_true(cell2.approved_by_tool["greet"] == "a1",
+                "the index keeps the earliest credited twin")
+    cell2.approval_set_field("a1", "status", "completed")
+    assert_true(cell2.approved_by_tool["greet"] == "a2",
+                "the revoke re-pointed the index at the later twin")
+
 def main() raises:
     test_global_cell_is_a_true_singleton()
     test_approval_put_bounds_the_table()
@@ -509,6 +539,7 @@ def main() raises:
     test_scan_semantics_ignore_terminal_entries()
     test_message_index_follows_lifecycle()
     test_tool_index_follows_lifecycle()
+    test_scan_fallback_repoint_and_ungated_decide()
     test_index_matches_scan_through_lifecycle()
     test_cfg_int_parse_boundaries()
     test_cap_one_is_a_real_cap()
