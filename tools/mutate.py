@@ -122,6 +122,13 @@ BENIGN_SURVIVORS = {
 
 
 
+    # a2a/client auto flips (250 轮定性): line 50 flip 放行 n == 0 后
+    # resize(0)+memcpy(0) 无害,仍返回空列表 —— 观察等价:
+    "auto: line 50 flip 'if n == 0:'",
+
+    # ws/app auto flips (250 轮定性): line 20 是模块 docstring 里的
+    # echo 示例代码,非可执行路径 —— 突变无观察面(文件正文无分支):
+    "auto: line 20 flip 'if frame.opcode == WsOpcode.CLOSE:'",
     # src/nova/security/sha256.mojo 崩溃重映射(249 轮):
     # line 161: padding 循环 flip 死循环/越界段错误 —— 内存安全网兜住,killed-equivalent
     "auto: line 161 flip 'while len(padded) % 64 != 56:'",
@@ -3276,6 +3283,94 @@ MUTANTS = {
 
 
 
+
+
+    "src/nova/a2a/types.mojo#auto": ("tests/test_a2a.mojo", [
+        ('            if self._slots[].order[i] != task_id:\n',
+         '            if self._slots[].order[i] == task_id:\n',
+         "auto: line 422 flip 'if self._slots[].order[i] != task_id:'"),
+        ('        if db_path != "":\n',
+         '        if db_path == "":\n',
+         'auto: line 484 flip \'if db_path != "":\''),
+        ('        if status == "":\n',
+         '        if status != "":\n',
+         'auto: line 565 flip \'if status == "":\''),
+        ('        if status == "completed" or status == "failed" or status == "cancelled":\n',
+         '        if status != "completed" or status == "failed" or status == "cancelled":\n',
+         'auto: line 567 flip \'if status == "completed" or status == "failed" or status == "cancelled":\''),
+        ('        if self.get_task_status(task_id) == "working":\n',
+         '        if self.get_task_status(task_id) != "working":\n',
+         'auto: line 609 flip \'if self.get_task_status(task_id) == "working":\''),
+        ('        if written == self.get_task_status(task_id):\n',
+         '        if written != self.get_task_status(task_id):\n',
+         "auto: line 627 flip 'if written == self.get_task_status(task_id):'"),
+        ('            if String(sk["id"]) == skill_id:\n',
+         '            if String(sk["id"]) != skill_id:\n',
+         'auto: line 651 flip \'if String(sk["id"]) == skill_id:\''),
+        ('        if _py_is_none(found_skill) != 0:\n',
+         '        if _py_is_none(found_skill) == 0:\n',
+         "auto: line 655 flip 'if _py_is_none(found_skill) != 0:'"),
+        ('        if _py_is_none(agent_conf) == 0:\n',
+         '        if _py_is_none(agent_conf) != 0:\n',
+         "auto: line 665 flip 'if _py_is_none(agent_conf) == 0:'"),
+        ('        if _py_is_none(handler) != 0:\n',
+         '        if _py_is_none(handler) == 0:\n',
+         "auto: line 681 flip 'if _py_is_none(handler) != 0:'"),
+        ('        if _py_is_none(existing) == 0:\n',
+         '        if _py_is_none(existing) != 0:\n',
+         "auto: line 713 flip 'if _py_is_none(existing) == 0:'"),
+        ('        """Upsert one task into the SQLite store (no-op if disabled)."""\n        if self.db_path == "":\n',
+         '        """Upsert one task into the SQLite store (no-op if disabled)."""\n        if self.db_path != "":\n',
+         'auto: line 724 flip \'if self.db_path == "":\''),
+        ('        """\n        if self.db_path == "":\n',
+         '        """\n        if self.db_path != "":\n',
+         'auto: line 744 flip \'if self.db_path == "":\''),
+        ('        _ = self.tasks.remove(task_id)\n        if self.db_path != "":\n',
+         '        _ = self.tasks.remove(task_id)\n        if self.db_path == "":\n',
+         'auto: line 786 flip \'if self.db_path != "":\''),
+        ('        var n = self.tasks.clear()\n        if self.db_path != "":\n',
+         '        var n = self.tasks.clear()\n        if self.db_path == "":\n',
+         'auto: line 799 flip \'if self.db_path != "":\''),
+    ]),
+
+    "src/nova/a2a/http.mojo#auto": ("tests/test_a2a_http.mojo", [
+        ('    if Int(py=Python.int(b.hasattr(sys, "_nova_a2a_http"))) == 0:\n',
+         '    if Int(py=Python.int(b.hasattr(sys, "_nova_a2a_http"))) != 0:\n',
+         'auto: line 37 flip \'if Int(py=Python.int(b.hasattr(sys, "_nova_a2a_http"))) == 0:\''),
+        ('    if address == 0:\n',
+         '    if address != 0:\n',
+         "auto: line 65 flip 'if address == 0:'"),
+        ('        if keys[i] == key:\n',
+         '        if keys[i] != key:\n',
+         "auto: line 79 flip 'if keys[i] == key:'"),
+    ]),
+
+    "src/nova/a2a/client.mojo#auto": ("tests/test_a2a_client.mojo", [
+        ('    if n == 0:\n',
+         '    if n != 0:\n',
+         "auto: line 50 flip 'if n == 0:'"),
+        ('        if keys[i] == key:\n',
+         '        if keys[i] != key:\n',
+         "auto: line 64 flip 'if keys[i] == key:'"),
+        ('    if scheme_end < 0:\n',
+         '    if scheme_end <= 0:\n',
+         "auto: line 85 flip 'if scheme_end < 0:'"),
+        ('    if slash < 0:\n',
+         '    if slash <= 0:\n',
+         "auto: line 89 flip 'if slash < 0:'"),
+        ('        if self.max_retries <= 0:\n',
+         '        if self.max_retries < 0:\n',
+         "auto: line 144 flip 'if self.max_retries <= 0:'"),
+        ('            if payload == "" or payload == "[DONE]":\n',
+         '            if payload != "" or payload == "[DONE]":\n',
+         'auto: line 234 flip \'if payload == "" or payload == "[DONE]":\''),
+    ]),
+
+    "src/nova/ws/app.mojo#auto": ("tests/test_ws.mojo", [
+        ('            if frame.opcode == WsOpcode.CLOSE:\n',
+         '            if frame.opcode != WsOpcode.CLOSE:\n',
+         "auto: line 20 flip 'if frame.opcode == WsOpcode.CLOSE:'"),
+    ]),
 
     "src/nova/security/sha256.mojo#auto": ("tests/test_sha256.mojo", [
         ('    while len(padded) % 64 != 56:\n',

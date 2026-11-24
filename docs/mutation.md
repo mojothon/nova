@@ -925,7 +925,19 @@ middleware 的正确绑定是含 mount/请求流的 test_i18n.mojo;
 ②mount_i18n(mut app: Nova) 的 app 参数纯构造即可,校验逻辑
 不需要真服务器;③fmt 后 borrowed ^ 转移警告会卡 full gates
 (非弃用警告零容忍),入册见证要过 fmt 无警。
-## 基线(217 键 1739 发 = 1360 杀灭 + 243 良性存活 + 16 崩溃类)
+## a2a 家族开面与扫描残留事故(250 轮)
+五键 28 候选 → types 15/15、http 3/3 零见证全杀(既有 a2a 测
+试网已密);client 5 杀 + 1 白名(n==0 flip 放行后 resize(0)+
+memcpy(0) 等价);ws/app 唯一候选在模块 docstring 的 echo 示例
+里 —— 无观察面,白名;http3 三个候选无离线测试面(test_h3 需
+外部 h3_server 起在 8443,BASELINE-FAIL)→ 撤键留待 harness。
+**扫描残留事故**:pkill 打断 mutate.py 于 client line 50 突变
+应用期,源码残留 `!=` 版 _object_has(第一个不匹配键即返回
+True,单键对象恒 False),连环基线失败被误读为"真 bug"排查
+近一小时 —— git diff HEAD 定位后 checkout 还原。mutate.py 的
+try/finally 还原只保护正常退出;**任何强杀后必须 git status
+查残留**。候选定性时若行为诡异,先 diff 工作区再怀疑代码。
+## 基线(220 键 1763 发 = 1383 杀灭 + 245 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1062,6 +1074,7 @@ middleware 的正确绑定是含 mount/请求流的 test_i18n.mojo;
 | `orm/pg/text#auto` / `graphql/http#auto` | 91 | 62 | text 59 杀 + 26 良性(边界转崩溃 20 + 消息收敛 3 + 单点不可达 3)、http 3 杀 + 3 良性(handler 粘合面) | test_pg_pure / test_graphql |
 | `orm/sqlite_ffi#auto` | 33 | 31 | 148/151/248/251 转杀(错误消息/列名保真见证),180 死码 + 99 析构面 2 白名 | test_sqlite_ffi |
 | `security/sha256` / `sha512` / `md5` / `i18n/core` / `i18n/middleware` | 55 | 42 | sha 系 2 崩溃重映射、md5 8 杀 + 2 崩溃;core 23 杀 + 8 白名;middleware 11 杀 + 1 崩溃(改绑 test_i18n.mojo 后全灭) | 各自测试文件 |
+| `a2a/types` / `a2a/http` / `a2a/client` / `ws/app` | 25 | 23 | types 15 + http 3 全杀零见证;client 5 杀 + 1 等价白名(n==0 空 memcpy);ws 唯一候选是 docstring 示例(无观察面);http3 撤键(集成测试依赖外部 h3_server) | 各自测试文件 |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
