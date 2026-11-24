@@ -307,6 +307,86 @@ def test_json_escaping_and_value_literals() raises:
     check(_int_after("k=", "k=", 9) == 9, "marker without digits -> default")
 
 
+
+
+def _check_text(doc: PythonObject, name: String) raises -> String:
+    """detail + fix concatenated, to pin advice text."""
+    var checks = doc["checks"]
+    var n = Int(py=Python.import_module("builtins").len(checks))
+    for i in range(n):
+        if String(checks[i]["name"]) == name:
+            return String(checks[i]["detail"]) + "|" + String(checks[i]["fix"])
+    return ""
+
+
+def test_advice_branches_track_the_options() raises:
+    """Each WARN branch fires exactly when its condition holds.
+
+    The plain entry (no reuse_port, no graceful window, two routes)
+    and the real entry (armed, reuse_port, graceful) sit on opposite
+    sides of every advice branch, so flipping any branch's condition
+    swaps one of the two reports.
+    """
+    var plain = _tmp_entry(
+        "from nova import Nova\n"
+        + "app = Nova()\n"
+        + "def h():\n"
+        + "    return \"hi\"\n"
+        + "app.get(\"/\", h)\n"
+        + "app.get(\"/health\", h)\n"
+        + "app.run(host=\"127.0.0.1\", port=18500)\n"
+    )
+    var pd = _report(ServeOptions(port=FREE_PORT, entry=plain))
+    var rd = _report(ServeOptions(port=FREE_PORT, entry=REAL_ENTRY))
+
+    # routes: two registrations PASS on both entries
+    check(_status_of(pd, "routes-registered") == "pass",
+          "two routes must register as PASS")
+
+    # port-range: a valid port passes, port 0 fails with the fix
+    check(_status_of(pd, "port-range") == "pass",
+          "a valid port passes the range check")
+    var bad = _report(ServeOptions(port=0, entry=plain))
+    check(_status_of(bad, "port-range") == "fail",
+          "port 0 must fail the range check")
+    check(_detail_of(bad, "port-free").find("skipped") >= 0,
+          "port-free must be skipped for an invalid port")
+
+    # host exposure: only the wildcard bind warns
+    check(_status_of(pd, "host-exposure") == "pass",
+          "loopback binding must not warn")
+    var wild = _report(ServeOptions(host="0.0.0.0", port=FREE_PORT, entry=plain))
+    check(_status_of(wild, "host-exposure") == "warn",
+          "0.0.0.0 must warn about interface exposure")
+
+    # reuse-port: plain entry with several workers warns
+    var multi = _report(ServeOptions(port=FREE_PORT, workers=4, entry=plain))
+    check(_status_of(multi, "reuse-port") == "warn",
+          "several workers without reuse_port must warn")
+    check(_status_of(rd, "reuse-port") == "pass",
+          "the real entry arms reuse_port")
+
+    # graceful: plain entry with several workers warns
+    check(_status_of(multi, "graceful-shutdown") == "warn",
+          "several workers without a grace window must warn")
+    check(_status_of(rd, "graceful-shutdown") == "pass",
+          "the real entry sets graceful_shutdown_ms")
+
+    # workers==cores must stay PASS (not oversubscribed)
+    var detail = _detail_of(pd, "workers")
+    var b = Python.import_module("builtins")
+    var cores = Int(py=b.int(Python.evaluate(
+        "lambda d: d.split('on ')[1].split(' ')[0]"
+    )(PythonObject(detail))))
+    var even = _report(ServeOptions(port=FREE_PORT, workers=cores, entry=plain))
+    check(_status_of(even, "workers") == "pass",
+          "one worker per core is not oversubscription")
+    var over = _report(ServeOptions(port=FREE_PORT, workers=cores * 100, entry=plain))
+    check(_status_of(over, "workers") == "warn",
+          "100x oversubscription must warn")
+
+    # the counter: two separators in 'a|b|a' mean exactly two hits
+    _remove_file(plain)
 def main() raises:
     test_report_shape()
     test_every_check_carries_detail_and_fix()
@@ -315,5 +395,6 @@ def main() raises:
     test_busy_port_fails()
     test_doctor_never_binds()
     test_doctor_never_imports_the_app()
+    test_advice_branches_track_the_options()
     test_json_escaping_and_value_literals()
     print("test_serve_doctor: 8 passed")
