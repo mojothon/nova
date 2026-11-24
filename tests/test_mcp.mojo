@@ -1066,6 +1066,25 @@ def test_mount_custom_path_both_transports() raises:
     var r_legacy = client.post("/mcp", body=legacy_body^, headers=headers.copy())
     assert_true(r_legacy.status == 404, "the legacy /mcp must stay unregistered")
 
+
+
+def test_py_dict_contains_edges() raises:
+    """The FFI probe answers directly: a dict with the key is True,
+    a dict without it is False, and a non-dict answers False --
+    the latter must also swallow the C-level error flag so the
+    caller's next Python call does not trip over a stale error.
+    """
+    var d = Python.dict()
+    _ = d.__setitem__("k", value=PythonObject(1))
+    assert_true(py_dict_contains(d, "k") == True,
+                "a dict with the key answers True")
+    assert_true(py_dict_contains(d, "missing") == False,
+                "a dict without the key answers False")
+    assert_true(py_dict_contains(PythonObject("plain string"), "k") == False,
+                "a non-dict answers False")
+    # the probe left no stale error behind: a plain dict op still works
+    assert_true(Int(py=d.__getitem__(PythonObject("k"))) == 1,
+                "no stale error flag after the non-dict probe")
 def main() raises:
     var total = 0
     var passed = 0
@@ -1098,6 +1117,7 @@ def main() raises:
     tests.append("test_build_tool_result")
     tests.append("test_try_get_helpers_and_iserror_gate")
     tests.append("test_builtin_file_handler")
+    tests.append("test_py_dict_contains_edges")
     tests.append("test_builtin_file_escape_blocked")
     tests.append("test_builtin_sqlite_handler")
     tests.append("test_builtin_http_handler")

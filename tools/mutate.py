@@ -122,6 +122,9 @@ BENIGN_SURVIVORS = {
 
 
 
+
+    # py_capi auto flips (251 轮定性): line 47 flip '<= 0' 让空 dict(size==0)走错误臂提前 False,但空 dict 的 PyDict_Contains 也必然 False,且无错误时 PyErr_Clear 是 no-op —— 观察等价(收敛同值);直接契约(含键 True/缺键 False/非 dict False/无 stale error)已由 test_py_dict_contains_edges 钉死:
+    'auto: line 47 flip \'if external_call["PyDict_Size", Int64](d) < 0:\'',
     # a2a/client auto flips (250 轮定性): line 50 flip 放行 n == 0 后
     # resize(0)+memcpy(0) 无害,仍返回空列表 —— 观察等价:
     "auto: line 50 flip 'if n == 0:'",
@@ -3285,6 +3288,13 @@ MUTANTS = {
 
 
 
+
+
+    "src/nova/py_capi.mojo#auto": ("tests/test_mcp.mojo", [
+        ('    if external_call["PyDict_Size", Int64](d) < 0:\n',
+         '    if external_call["PyDict_Size", Int64](d) <= 0:\n',
+         'auto: line 47 flip \'if external_call["PyDict_Size", Int64](d) < 0:\''),
+    ]),
     "src/nova/a2a/types.mojo#auto": ("tests/test_a2a.mojo", [
         ('            if self._slots[].order[i] != task_id:\n',
          '            if self._slots[].order[i] == task_id:\n',
