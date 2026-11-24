@@ -123,6 +123,19 @@ BENIGN_SURVIVORS = {
 
 
 
+
+    # ws_server auto flips (252 轮定性): 全部候选是 demo handler 分支(echo/chat/counter 路由与循环) —— ws_server.mojo 是独立的示例入口(docstring: 'Standalone WebSocket server entry point'),grep 全仓无任何代码引用 dispatch_ws/_echo_loop 等(引用均为 nova.ws 库的 run_ws_server),test_ws 测库函数不测 demo;demo 行为无离线测试面,留待 e2e —— 整键白名:
+    "auto: line 38 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "auto: line 40 flip 'if frame.opcode != WsOpcode.TEXT:'",
+    'auto: line 47 flip \'if cmd == "echo":\'',
+    'auto: line 49 flip \'elif cmd == "chat":\'',
+    'auto: line 51 flip \'elif cmd == "counter":\'',
+    "auto: line 67 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "auto: line 69 flip 'if frame.opcode == WsOpcode.TEXT:'",
+    "auto: line 78 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "auto: line 81 flip 'if frame.opcode == WsOpcode.TEXT:'",
+    "auto: line 92 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "auto: line 94 flip 'if frame.opcode == WsOpcode.TEXT:'",
     # py_capi auto flips (251 轮定性): line 47 flip '<= 0' 让空 dict(size==0)走错误臂提前 False,但空 dict 的 PyDict_Contains 也必然 False,且无错误时 PyErr_Clear 是 no-op —— 观察等价(收敛同值);直接契约(含键 True/缺键 False/非 dict False/无 stale error)已由 test_py_dict_contains_edges 钉死:
     'auto: line 47 flip \'if external_call["PyDict_Size", Int64](d) < 0:\'',
     # a2a/client auto flips (250 轮定性): line 50 flip 放行 n == 0 后
@@ -3290,6 +3303,42 @@ MUTANTS = {
 
 
 
+
+    "src/ws_server.mojo#auto": ("tests/test_ws.mojo", [
+        ('\n    if frame.opcode == WsOpcode.CLOSE:\n',
+         '\n    if frame.opcode != WsOpcode.CLOSE:\n',
+         "auto: line 38 flip 'if frame.opcode == WsOpcode.CLOSE:'"),
+        ('    if frame.opcode != WsOpcode.TEXT:\n',
+         '    if frame.opcode == WsOpcode.TEXT:\n',
+         "auto: line 40 flip 'if frame.opcode != WsOpcode.TEXT:'"),
+        ('    if cmd == "echo":\n',
+         '    if cmd != "echo":\n',
+         'auto: line 47 flip \'if cmd == "echo":\''),
+        ('    elif cmd == "chat":\n',
+         '    elif cmd != "chat":\n',
+         'auto: line 49 flip \'elif cmd == "chat":\''),
+        ('    elif cmd == "counter":\n',
+         '    elif cmd != "counter":\n',
+         'auto: line 51 flip \'elif cmd == "counter":\''),
+        ('    conn.send_text("Entered " + mode + ". Type a message:")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n',
+         '    conn.send_text("Entered " + mode + ". Type a message:")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode != WsOpcode.CLOSE:\n',
+         "auto: line 67 flip 'if frame.opcode == WsOpcode.CLOSE:'"),
+        ('    conn.send_text("Entered " + mode + ". Type a message:")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n            break\n        if frame.opcode == WsOpcode.TEXT:\n',
+         '    conn.send_text("Entered " + mode + ". Type a message:")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n            break\n        if frame.opcode != WsOpcode.TEXT:\n',
+         "auto: line 69 flip 'if frame.opcode == WsOpcode.TEXT:'"),
+        ('    conn.send_text("Welcome to Nova Chat! Type your message:")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n',
+         '    conn.send_text("Welcome to Nova Chat! Type your message:")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode != WsOpcode.CLOSE:\n',
+         "auto: line 78 flip 'if frame.opcode == WsOpcode.CLOSE:'"),
+        ('            conn.send_text("Goodbye!")\n            break\n        if frame.opcode == WsOpcode.TEXT:\n',
+         '            conn.send_text("Goodbye!")\n            break\n        if frame.opcode != WsOpcode.TEXT:\n',
+         "auto: line 81 flip 'if frame.opcode == WsOpcode.TEXT:'"),
+        ('        + ". Send \'next\' or \'reset\':")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n',
+         '        + ". Send \'next\' or \'reset\':")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode != WsOpcode.CLOSE:\n',
+         "auto: line 92 flip 'if frame.opcode == WsOpcode.CLOSE:'"),
+        ('        + ". Send \'next\' or \'reset\':")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n            break\n        if frame.opcode == WsOpcode.TEXT:\n',
+         '        + ". Send \'next\' or \'reset\':")\n    while True:\n        var frame = conn.recv()\n        if frame.opcode == WsOpcode.CLOSE:\n            break\n        if frame.opcode != WsOpcode.TEXT:\n',
+         "auto: line 94 flip 'if frame.opcode == WsOpcode.TEXT:'"),
+    ]),
     "src/nova/py_capi.mojo#auto": ("tests/test_mcp.mojo", [
         ('    if external_call["PyDict_Size", Int64](d) < 0:\n',
          '    if external_call["PyDict_Size", Int64](d) <= 0:\n',

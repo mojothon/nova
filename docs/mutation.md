@@ -961,7 +961,21 @@ python3 -c 的 sys.path[0] 是 CWD,嵌入解释器还有更多路径来源;
 ②诡异行为先查 __file__/sys.path 再怀疑代码 —— 一次 print 定
 位;③strace -e write 直接给 write 来源,比猜测快得多;④环境
 变量(PYTHONPATH shim)会牵连子进程 —— 对照实验隔离变量。
-## 基线(221 键 1764 发 = 1383 杀灭 + 246 良性存活 + 16 崩溃类)
+## 收官探面:全库 uncovered 清零(252 轮)
+全量盘点 src 下未开面文件(修正正则漏数字后):有测试配对的
+小文件(http body/cookie/request/response/url/offload/encod-
+ing/form、trace/span、llm/wire、version)全部零候选 —— 它们
+是转发/别名/单语句文件,无 if/while 翻转面;main.mojo 的
+workers_arg 候选是服务器启动参数,离线不可扫。
+ws_server.mojo(11 候选)是唯一的真发现:独立 demo 入口,
+echo/chat/counter 路由分支 —— grep 全仓无任何代码引用它的
+handler(引用全是 nova.ws 库的 run_ws_server),test_ws 测的
+是库函数。demo 行为没有离线测试面,整键白名留待 e2e。
+至此 **src 下所有含分支的库代码都已有键覆盖**;剩余 uncovered
+均为零分支文件或启动面。campaign 从'开面'转入'深挖'阶段:
+handler harness 建设(消 http 粘合白名单)与既有键的复扫
+refresh 是主要方向。
+## 基线(222 键 1775 发 = 1383 杀灭 + 257 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1100,6 +1114,7 @@ python3 -c 的 sys.path[0] 是 CWD,嵌入解释器还有更多路径来源;
 | `security/sha256` / `sha512` / `md5` / `i18n/core` / `i18n/middleware` | 55 | 42 | sha 系 2 崩溃重映射、md5 8 杀 + 2 崩溃;core 23 杀 + 8 白名;middleware 11 杀 + 1 崩溃(改绑 test_i18n.mojo 后全灭) | 各自测试文件 |
 | `a2a/types` / `a2a/http` / `a2a/client` / `ws/app` | 25 | 23 | types 15 + http 3 全杀零见证;client 5 杀 + 1 等价白名(n==0 空 memcpy);ws 唯一候选是 docstring 示例(无观察面);http3 撤键(集成测试依赖外部 h3_server) | 各自测试文件 |
 | `py_capi#auto` | 1 | 0 | 直接契约见证(含键 True/缺键 False/非 dict False/无 stale error);line 47 良性白名(空 dict 收敛) | test_mcp |
+| `ws_server#auto` | 11 | 0 | demo 入口整键白名(全仓无引用,行为无离线面);其余 uncovered 文件零候选(main.mojo 的 workers_arg 为启动面留待 harness) | test_ws(库函数面) |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
