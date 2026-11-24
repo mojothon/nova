@@ -23,6 +23,7 @@ compile counts as INVALID-COMPILE (still not a test gap).
 import argparse
 import json
 import os
+import resource
 import subprocess
 import sys
 import shutil
@@ -97,7 +98,30 @@ BENIGN_SURVIVORS = {
     "auto: line 460 flip 'if self.index.byte_length() > 0:'",
 
     # orm/migration auto flip (241 轮定性): comptime for 展开里的
-    # fname == id_col 翻转产生编译错误 —— 变异不可编译,无运行时
+
+    # graphql/parser auto flips (242 轮定性):
+    # 242 轮复扫补遗:
+    # line 140: 未终止字符串在 flip 下 j<=n 多读一拍 → String 越界切片直接段错误(实测 CRASHED,非可捕获 Error)—— 内存安全网兜住,断言面无法表达,killed-equivalent
+    "auto: line 140 flip 'while j < n:'",
+    # line 156: \/ 转义:flip 掉 elif nx == 47 后落入 else 分支逐字追加 query[j+1:j+2] —— 原始字符同样是 '/',观察等价
+    "auto: line 156 flip 'elif nx == 47:'",
+    # line 223: _token_value 的越界守卫只在防御分支可达 —— 所有调用点都在 kind 确认之后(在范围内);i==len 分支无触发路径,实证翻转下 parse 行为不变,观察等价
+    "auto: line 223 flip 'if i < 0 or i >= len(tokens):'",    # line 12: _char_at 越界哨兵:唯一越界调用点是字符串转义的 nx 读(i==n),orig 返 -1 后立刻走 else 分支做 query[j+1:j+2] 越界切片抛错 —— flip 只是把同一异常提前一拍,观察等价
+    "auto: line 12 flip 'if i < 0 or i >= s.byte_length():'",
+    # line 104: 主循环 i<=n 多跑一拍 i==n:_char_at 返 -1,非空白/标点/引号/标识符/数字 → 走'未知字符跳过' → 与 orig 直接退出等价
+    "auto: line 104 flip 'while i < n:'",
+    # line 124: closing_delimiters 收口检查翻转后实测段错误崩溃(r1 detail 为 backtrace)—— 无存活输出可断言,内存安全网兜住,killed-equivalent
+    "auto: line 124 flip 'if len(closing_delimiters) == 0:'",
+    # line 175: ident 循环 j<=n 多评一拍 _is_ident_char(_char_at(query,n)) == _is_ident_char(-1) == False → 同位退出,结果相同
+    "auto: line 175 flip 'while j < n and _is_ident_char(_char_at(query, j)):'",
+    # line 190: 数字循环 j<=n 多评一拍:cj == -1 非数字非.eE → break 同位,结果相同
+    "auto: line 190 flip 'while j < n:'",
+    # line 342: @ 指令循环翻转在任何含后续 token 的文档上无限步进(实测挂死)—— 无合法输出可断言,进程组击杀/崩溃兜底,killed-equivalent
+    'auto: line 342 flip \'while _token_kind(tokens, _pos_get(pos)) == "@":\'',
+    # line 384: trailing 指令合并:len(trailing)>=0 时对空列表 __add__([]) —— 空拼接 no-op,列表内容不变
+    "auto: line 384 flip 'if len(trailing) > 0:'",
+    # line 431: 同 384:inline fragment 的 trailing 空列表拼接 no-op
+    "auto: line 431 flip 'if len(trailing) > 0:'",    # fname == id_col 翻转产生编译错误 —— 变异不可编译,无运行时
     # 语义可断言,killed-equivalent(INVALID-COMPILE 类)。
     "auto: line 519 flip 'if fname == id_col:'",    "auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
 
@@ -2967,6 +2991,324 @@ MUTANTS = {
 
 
 
+
+    "src/nova/graphql/parser.mojo#auto": ("tests/test_graphql.mojo", [
+        ('    if i < 0 or i >= s.byte_length():\n',
+         '    if i < 0 or i > s.byte_length():\n',
+         "auto: line 12 flip 'if i < 0 or i >= s.byte_length():'"),
+        ('    """\n    if c == 123:\n',
+         '    """\n    if c != 123:\n',
+         "auto: line 42 flip 'if c == 123:'"),
+        ('    if c == 125:\n',
+         '    if c != 125:\n',
+         "auto: line 44 flip 'if c == 125:'"),
+        ('    if c == 40:\n',
+         '    if c != 40:\n',
+         "auto: line 46 flip 'if c == 40:'"),
+        ('    if c == 41:\n',
+         '    if c != 41:\n',
+         "auto: line 48 flip 'if c == 41:'"),
+        ('    if c == 58:\n',
+         '    if c != 58:\n',
+         "auto: line 50 flip 'if c == 58:'"),
+        ('    if c == 44:\n',
+         '    if c != 44:\n',
+         "auto: line 52 flip 'if c == 44:'"),
+        ('    if c == 91:\n',
+         '    if c != 91:\n',
+         "auto: line 54 flip 'if c == 91:'"),
+        ('    if c == 93:\n',
+         '    if c != 93:\n',
+         "auto: line 56 flip 'if c == 93:'"),
+        ('    if c == 33:\n',
+         '    if c != 33:\n',
+         "auto: line 58 flip 'if c == 33:'"),
+        ('    if c == 64:\n',
+         '    if c != 64:\n',
+         "auto: line 60 flip 'if c == 64:'"),
+        ('    if c == 36:\n',
+         '    if c != 36:\n',
+         "auto: line 62 flip 'if c == 36:'"),
+        ('    if c == 46:\n',
+         '    if c != 46:\n',
+         "auto: line 64 flip 'if c == 46:'"),
+        ('        if (self.max_input_bytes <= 0 or self.max_tokens <= 0\n',
+         '        if (self.max_input_bytes < 0 or self.max_tokens <= 0\n',
+         "auto: line 89 flip 'if (self.max_input_bytes <= 0 or self.max_tokens <= 0'"),
+        ('    if query.byte_length() > limits.max_input_bytes:\n',
+         '    if query.byte_length() >= limits.max_input_bytes:\n',
+         "auto: line 98 flip 'if query.byte_length() > limits.max_input_bytes:'"),
+        ('    while i < n:\n',
+         '    while i <= n:\n',
+         "auto: line 104 flip 'while i < n:'"),
+        ('        if len(tokens) >= limits.max_tokens:\n',
+         '        if len(tokens) > limits.max_tokens:\n',
+         "auto: line 109 flip 'if len(tokens) >= limits.max_tokens:'"),
+        ('        if simple != "":\n',
+         '        if simple == "":\n',
+         'auto: line 113 flip \'if simple != "":\''),
+        ('            if simple == "{" or simple == "[" or simple == "(":\n',
+         '            if simple != "{" or simple == "[" or simple == "(":\n',
+         'auto: line 114 flip \'if simple == "{" or simple == "[" or simple == "(":\''),
+        ('                if len(closing_delimiters) >= limits.max_depth:\n',
+         '                if len(closing_delimiters) > limits.max_depth:\n',
+         "auto: line 115 flip 'if len(closing_delimiters) >= limits.max_depth:'"),
+        ('                if c == 123:\n',
+         '                if c != 123:\n',
+         "auto: line 117 flip 'if c == 123:'"),
+        ('                elif c == 91:\n',
+         '                elif c != 91:\n',
+         "auto: line 119 flip 'elif c == 91:'"),
+        ('            elif simple == "}" or simple == "]" or simple == ")":\n',
+         '            elif simple != "}" or simple == "]" or simple == ")":\n',
+         'auto: line 123 flip \'elif simple == "}" or simple == "]" or simple == ")":\''),
+        ('                if len(closing_delimiters) == 0:\n',
+         '                if len(closing_delimiters) != 0:\n',
+         "auto: line 124 flip 'if len(closing_delimiters) == 0:'"),
+        ('                if closing_delimiters[len(closing_delimiters) - 1] != c:\n',
+         '                if closing_delimiters[len(closing_delimiters) - 1] == c:\n',
+         "auto: line 126 flip 'if closing_delimiters[len(closing_delimiters) - 1] != c:'"),
+        ('        if c == 34 or c == 39:\n',
+         '        if c != 34 or c == 39:\n',
+         "auto: line 136 flip 'if c == 34 or c == 39:'"),
+        ('            var sb = String()\n            while j < n:\n',
+         '            var sb = String()\n            while j <= n:\n',
+         "auto: line 140 flip 'while j < n:'"),
+        ('                if cc == 92:  # backslash escape\n',
+         '                if cc != 92:  # backslash escape\n',
+         "auto: line 142 flip 'if cc == 92:  # backslash escape'"),
+        ('                    if nx == 110:\n',
+         '                    if nx != 110:\n',
+         "auto: line 144 flip 'if nx == 110:'"),
+        ('                    elif nx == 116:\n',
+         '                    elif nx != 116:\n',
+         "auto: line 146 flip 'elif nx == 116:'"),
+        ('                    elif nx == 114:\n',
+         '                    elif nx != 114:\n',
+         "auto: line 148 flip 'elif nx == 114:'"),
+        ('                    elif nx == 34:\n',
+         '                    elif nx != 34:\n',
+         "auto: line 150 flip 'elif nx == 34:'"),
+        ('                    elif nx == 39:\n',
+         '                    elif nx != 39:\n',
+         "auto: line 152 flip 'elif nx == 39:'"),
+        ('                    elif nx == 92:\n',
+         '                    elif nx != 92:\n',
+         "auto: line 154 flip 'elif nx == 92:'"),
+        ('                    elif nx == 47:\n',
+         '                    elif nx != 47:\n',
+         "auto: line 156 flip 'elif nx == 47:'"),
+        ('                if cc == quote:\n',
+         '                if cc != quote:\n',
+         "auto: line 162 flip 'if cc == quote:'"),
+        ('            while j < n and _is_ident_char(_char_at(query, j)):\n',
+         '            while j <= n and _is_ident_char(_char_at(query, j)):\n',
+         "auto: line 175 flip 'while j < n and _is_ident_char(_char_at(query, j)):'"),
+        ('        if _is_digit(c) or c == 45:\n',
+         '        if _is_digit(c) or c != 45:\n',
+         "auto: line 185 flip 'if _is_digit(c) or c == 45:'"),
+        ('            if c == 45:\n',
+         '            if c != 45:\n',
+         "auto: line 188 flip 'if c == 45:'"),
+        ('                j += 1\n            while j < n:\n',
+         '                j += 1\n            while j <= n:\n',
+         "auto: line 190 flip 'while j < n:'"),
+        ('                elif (cj == 46 or cj == 101 or cj == 69) and not is_float:\n',
+         '                elif (cj != 46 or cj == 101 or cj == 69) and not is_float:\n',
+         "auto: line 194 flip 'elif (cj == 46 or cj == 101 or cj == 69) and not is_float:'"),
+        ('    if len(closing_delimiters) != 0:\n',
+         '    if len(closing_delimiters) == 0:\n',
+         "auto: line 208 flip 'if len(closing_delimiters) != 0:'"),
+        ('def _token_kind(tokens: PythonObject, i: Int) raises -> String:\n    if i < 0 or i >= len(tokens):\n',
+         'def _token_kind(tokens: PythonObject, i: Int) raises -> String:\n    if i < 0 or i > len(tokens):\n',
+         "auto: line 217 flip 'if i < 0 or i >= len(tokens):'"),
+        ('def _token_value(tokens: PythonObject, i: Int) raises -> PythonObject:\n    if i < 0 or i >= len(tokens):\n',
+         'def _token_value(tokens: PythonObject, i: Int) raises -> PythonObject:\n    if i < 0 or i > len(tokens):\n',
+         "auto: line 223 flip 'if i < 0 or i >= len(tokens):'"),
+        ('    while _token_kind(tokens, _pos_get(pos)) != stop and _token_kind(\n',
+         '    while _token_kind(tokens, _pos_get(pos)) == stop and _token_kind(\n',
+         "auto: line 243 flip 'while _token_kind(tokens, _pos_get(pos)) != stop and _token_kind('"),
+        ('    if _token_kind(tokens, _pos_get(pos)) == stop:\n',
+         '    if _token_kind(tokens, _pos_get(pos)) != stop:\n',
+         "auto: line 247 flip 'if _token_kind(tokens, _pos_get(pos)) == stop:'"),
+        ('    if kind == "STRING":\n',
+         '    if kind != "STRING":\n',
+         'auto: line 254 flip \'if kind == "STRING":\''),
+        ('    if kind == "INT":\n',
+         '    if kind != "INT":\n',
+         'auto: line 258 flip \'if kind == "INT":\''),
+        ('    if kind == "FLOAT":\n',
+         '    if kind != "FLOAT":\n',
+         'auto: line 262 flip \'if kind == "FLOAT":\''),
+        ('        return v\n    if kind == "IDENT":\n',
+         '        return v\n    if kind != "IDENT":\n',
+         'auto: line 266 flip \'if kind == "IDENT":\''),
+        ('        if v == "true":\n',
+         '        if v != "true":\n',
+         'auto: line 269 flip \'if v == "true":\''),
+        ('        if v == "false":\n',
+         '        if v != "false":\n',
+         'auto: line 271 flip \'if v == "false":\''),
+        ('        if v == "null":\n',
+         '        if v != "null":\n',
+         'auto: line 273 flip \'if v == "null":\''),
+        ('    if kind == "[":\n',
+         '    if kind != "[":\n',
+         'auto: line 276 flip \'if kind == "[":\''),
+        ('        while _token_kind(tokens, _pos_get(pos)) != "]" and _token_kind(\n',
+         '        while _token_kind(tokens, _pos_get(pos)) == "]" and _token_kind(\n',
+         'auto: line 279 flip \'while _token_kind(tokens, _pos_get(pos)) != "]" and _token_kind(\''),
+        ('            var item = _parse_value(tokens, pos)\n            if _token_kind(tokens, _pos_get(pos)) == ",":\n',
+         '            var item = _parse_value(tokens, pos)\n            if _token_kind(tokens, _pos_get(pos)) != ",":\n',
+         'auto: line 283 flip \'if _token_kind(tokens, _pos_get(pos)) == ",":\''),
+        ('        if _token_kind(tokens, _pos_get(pos)) == "]":\n',
+         '        if _token_kind(tokens, _pos_get(pos)) != "]":\n',
+         'auto: line 286 flip \'if _token_kind(tokens, _pos_get(pos)) == "]":\''),
+        ('    if kind == "{":\n',
+         '    if kind != "{":\n',
+         'auto: line 289 flip \'if kind == "{":\''),
+        ('        while _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '        while _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 292 flip \'while _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('            if _token_kind(tokens, _pos_get(pos)) == ":":\n',
+         '            if _token_kind(tokens, _pos_get(pos)) != ":":\n',
+         'auto: line 295 flip \'if _token_kind(tokens, _pos_get(pos)) == ":":\''),
+        ('            _ = obj.__setitem__(PythonObject(key), value=item)\n            if _token_kind(tokens, _pos_get(pos)) == ",":\n',
+         '            _ = obj.__setitem__(PythonObject(key), value=item)\n            if _token_kind(tokens, _pos_get(pos)) != ",":\n',
+         'auto: line 299 flip \'if _token_kind(tokens, _pos_get(pos)) == ",":\''),
+        ('        if _token_kind(tokens, _pos_get(pos)) == "}":\n',
+         '        if _token_kind(tokens, _pos_get(pos)) != "}":\n',
+         'auto: line 301 flip \'if _token_kind(tokens, _pos_get(pos)) == "}":\''),
+        ('    if kind == "$":\n',
+         '    if kind != "$":\n',
+         'auto: line 304 flip \'if kind == "$":\''),
+        ('        var var_name = ""\n        if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '        var var_name = ""\n        if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 309 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('    if _token_kind(tokens, _pos_get(pos)) != "(":\n',
+         '    if _token_kind(tokens, _pos_get(pos)) == "(":\n',
+         'auto: line 322 flip \'if _token_kind(tokens, _pos_get(pos)) != "(":\''),
+        ('    _pos_set(pos, _pos_get(pos) + 1)\n    while _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '    _pos_set(pos, _pos_get(pos) + 1)\n    while _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 325 flip \'while _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('        _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) == ":":\n',
+         '        _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) != ":":\n',
+         'auto: line 328 flip \'if _token_kind(tokens, _pos_get(pos)) == ":":\''),
+        ('        _ = args.__setitem__(PythonObject(key), value=val)\n        if _token_kind(tokens, _pos_get(pos)) == ",":\n',
+         '        _ = args.__setitem__(PythonObject(key), value=val)\n        if _token_kind(tokens, _pos_get(pos)) != ",":\n',
+         'auto: line 332 flip \'if _token_kind(tokens, _pos_get(pos)) == ",":\''),
+        ('    if _token_kind(tokens, _pos_get(pos)) == ")":\n',
+         '    if _token_kind(tokens, _pos_get(pos)) != ")":\n',
+         'auto: line 334 flip \'if _token_kind(tokens, _pos_get(pos)) == ")":\''),
+        ('    while _token_kind(tokens, _pos_get(pos)) == "@":\n',
+         '    while _token_kind(tokens, _pos_get(pos)) != "@":\n',
+         'auto: line 342 flip \'while _token_kind(tokens, _pos_get(pos)) == "@":\''),
+        ('        var dir_name = ""\n        if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '        var dir_name = ""\n        if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 345 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('        var dir_args = Python.dict()\n        if _token_kind(tokens, _pos_get(pos)) == "(":\n',
+         '        var dir_args = Python.dict()\n        if _token_kind(tokens, _pos_get(pos)) != "(":\n',
+         'auto: line 349 flip \'if _token_kind(tokens, _pos_get(pos)) == "(":\''),
+        ('    if kind == ".":\n',
+         '    if kind != ".":\n',
+         'auto: line 368 flip \'if kind == ".":\''),
+        ('        while _token_kind(tokens, _pos_get(pos)) == ".":\n',
+         '        while _token_kind(tokens, _pos_get(pos)) != ".":\n',
+         'auto: line 370 flip \'while _token_kind(tokens, _pos_get(pos)) == ".":\''),
+        ('        if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         '        if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         'auto: line 372 flip \'if _token_kind(tokens, _pos_get(pos)) != "IDENT":\''),
+        ('        if word == "on":\n',
+         '        if word != "on":\n',
+         'auto: line 377 flip \'if word == "on":\''),
+        ('            if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '            if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 380 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('            if len(trailing) > 0:\n',
+         '            if len(trailing) >= 0:\n',
+         "auto: line 384 flip 'if len(trailing) > 0:'"),
+        ('            if _token_kind(tokens, _pos_get(pos)) == "{":\n',
+         '            if _token_kind(tokens, _pos_get(pos)) != "{":\n',
+         'auto: line 387 flip \'if _token_kind(tokens, _pos_get(pos)) == "{":\''),
+        ('    if kind == "@":\n',
+         '    if kind != "@":\n',
+         'auto: line 398 flip \'if kind == "@":\''),
+        ('        # Stray directive where a selection was expected — consume and skip.\n        _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '        # Stray directive where a selection was expected — consume and skip.\n        _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 401 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('            _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) == "(":\n',
+         '            _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) != "(":\n',
+         'auto: line 403 flip \'if _token_kind(tokens, _pos_get(pos)) == "(":\''),
+        ('        return PythonObject(None)\n    if kind != "IDENT":\n',
+         '        return PythonObject(None)\n    if kind == "IDENT":\n',
+         'auto: line 406 flip \'if kind != "IDENT":\''),
+        ('    var alias = ""\n    if _token_kind(tokens, _pos_get(pos)) == ":":\n',
+         '    var alias = ""\n    if _token_kind(tokens, _pos_get(pos)) != ":":\n',
+         'auto: line 415 flip \'if _token_kind(tokens, _pos_get(pos)) == ":":\''),
+        ('    if _token_kind(tokens, _pos_get(pos)) == ":":\n        _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '    if _token_kind(tokens, _pos_get(pos)) == ":":\n        _pos_set(pos, _pos_get(pos) + 1)\n        if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 417 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('    var args = Python.dict()\n    if _token_kind(tokens, _pos_get(pos)) == "(":\n',
+         '    var args = Python.dict()\n    if _token_kind(tokens, _pos_get(pos)) != "(":\n',
+         'auto: line 422 flip \'if _token_kind(tokens, _pos_get(pos)) == "(":\''),
+        ('    var sub = Python.list()\n    if _token_kind(tokens, _pos_get(pos)) == "{":\n',
+         '    var sub = Python.list()\n    if _token_kind(tokens, _pos_get(pos)) != "{":\n',
+         'auto: line 428 flip \'if _token_kind(tokens, _pos_get(pos)) == "{":\''),
+        ('    var trailing = _parse_directives(tokens, pos)\n    if len(trailing) > 0:\n',
+         '    var trailing = _parse_directives(tokens, pos)\n    if len(trailing) >= 0:\n',
+         "auto: line 431 flip 'if len(trailing) > 0:'"),
+        ('def _parse_selection_set(tokens: PythonObject, pos: PythonObject) raises -> PythonObject:\n    if _token_kind(tokens, _pos_get(pos)) != "{":\n',
+         'def _parse_selection_set(tokens: PythonObject, pos: PythonObject) raises -> PythonObject:\n    if _token_kind(tokens, _pos_get(pos)) == "{":\n',
+         'auto: line 443 flip \'if _token_kind(tokens, _pos_get(pos)) != "{":\''),
+        ('    while _token_kind(tokens, _pos_get(pos)) != "}" and _token_kind(\n',
+         '    while _token_kind(tokens, _pos_get(pos)) == "}" and _token_kind(\n',
+         'auto: line 447 flip \'while _token_kind(tokens, _pos_get(pos)) != "}" and _token_kind(\''),
+        ('            _ = selections.append(sel)\n    if _token_kind(tokens, _pos_get(pos)) == "}":\n',
+         '            _ = selections.append(sel)\n    if _token_kind(tokens, _pos_get(pos)) != "}":\n',
+         'auto: line 453 flip \'if _token_kind(tokens, _pos_get(pos)) == "}":\''),
+        ('    var kind = _token_kind(tokens, _pos_get(pos))\n    if kind != "IDENT":\n',
+         '    var kind = _token_kind(tokens, _pos_get(pos))\n    if kind == "IDENT":\n',
+         'auto: line 468 flip \'if kind != "IDENT":\''),
+        ('    if String(_token_value(tokens, _pos_get(pos))) != "fragment":\n',
+         '    if String(_token_value(tokens, _pos_get(pos))) == "fragment":\n',
+         'auto: line 470 flip \'if String(_token_value(tokens, _pos_get(pos))) != "fragment":\''),
+        ('    var name = ""\n    if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '    var name = ""\n    if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 474 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('    var on_word = ""\n    if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '    var on_word = ""\n    if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 478 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('    var type_name = ""\n    if _token_kind(tokens, _pos_get(pos)) == "IDENT":\n',
+         '    var type_name = ""\n    if _token_kind(tokens, _pos_get(pos)) != "IDENT":\n',
+         'auto: line 482 flip \'if _token_kind(tokens, _pos_get(pos)) == "IDENT":\''),
+        ('    if on_word != "on":\n',
+         '    if on_word == "on":\n',
+         'auto: line 485 flip \'if on_word != "on":\''),
+        ('    var selections = Python.list()\n    if _token_kind(tokens, _pos_get(pos)) == "{":\n',
+         '    var selections = Python.list()\n    if _token_kind(tokens, _pos_get(pos)) != "{":\n',
+         'auto: line 488 flip \'if _token_kind(tokens, _pos_get(pos)) == "{":\''),
+        ('    var kind = _token_kind(tokens, _pos_get(pos))\n    if kind == "IDENT":\n',
+         '    var kind = _token_kind(tokens, _pos_get(pos))\n    if kind != "IDENT":\n',
+         'auto: line 501 flip \'if kind == "IDENT":\''),
+        ('        if kw == "query" or kw == "mutation" or kw == "subscription":\n',
+         '        if kw != "query" or kw == "mutation" or kw == "subscription":\n',
+         'auto: line 503 flip \'if kw == "query" or kw == "mutation" or kw == "subscription":\''),
+        ('            if nxt == "IDENT":\n',
+         '            if nxt != "IDENT":\n',
+         'auto: line 507 flip \'if nxt == "IDENT":\''),
+        ('            if nxt == "(":\n',
+         '            if nxt != "(":\n',
+         'auto: line 512 flip \'if nxt == "(":\''),
+        ('                _skip_until(tokens, pos, ")")\n    if _token_kind(tokens, _pos_get(pos)) != "{":\n',
+         '                _skip_until(tokens, pos, ")")\n    if _token_kind(tokens, _pos_get(pos)) == "{":\n',
+         'auto: line 514 flip \'if _token_kind(tokens, _pos_get(pos)) != "{":\''),
+        ('    while _token_kind(tokens, _pos_get(pos)) != "":\n',
+         '    while _token_kind(tokens, _pos_get(pos)) == "":\n',
+         'auto: line 529 flip \'while _token_kind(tokens, _pos_get(pos)) != "":\''),
+        ('        elif _pos_get(pos) == before:\n',
+         '        elif _pos_get(pos) != before:\n',
+         "auto: line 538 flip 'elif _pos_get(pos) == before:'"),
+    ]),
     "src/nova/orm/migration.mojo#auto": ("tests/test_migration_scripts.mojo", [
         ('                py=Python.int(db_col_names.__contains__(PythonObject(fname)))\n            )\n            if found == 0:\n',
          '                py=Python.int(db_col_names.__contains__(PythonObject(fname)))\n            )\n            if found != 0:\n',
@@ -3689,10 +4031,36 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
     # A bare env (only LD_LIBRARY_PATH) makes some tests die earlier than
     # any assertion — the mutant then looks like a segfault instead of a
     # caught regression.  Inherit the caller's environment.
-    r = subprocess.run(
-        [str(exe)], cwd=ROOT, capture_output=True, timeout=timeout,
-        env=run_env,
+    # start_new_session + process-group kill: a hung mutant (an
+    # infinite parse loop) must not take the runner down — on timeout
+    # the whole process group dies, not just the direct child.
+    # RLIMIT_AS caps the child's address space so a leaky mutant (a
+    # loop that appends without bound) dies of its own MemoryError
+    # instead of tripping the system OOM killer, whose victim choice
+    # can be the runner itself (observed 242 轮: the @-directives
+    # append-loop mutant killed three runs before the cap).
+    def _cap_memory():
+        cap = 4 * 1024 * 1024 * 1024  # 4 GiB
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+
+    p = subprocess.Popen(
+        [str(exe)], cwd=ROOT, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, env=run_env, start_new_session=True,
+        preexec_fn=_cap_memory,
     )
+    try:
+        ro, re_ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(p.pid), 9)
+        except ProcessLookupError:
+            pass
+        try:
+            p.communicate(timeout=30)
+        except Exception:
+            pass
+        return "KILLED", "runner timeout (process group killed)"
+    r = subprocess.CompletedProcess(p.args, p.returncode, ro, re_)
     out = (r.stdout + r.stderr).decode(errors="replace")
     if "FAIL" in out:
         # A test assertion failed — the real signal of a killed mutant.
@@ -3716,6 +4084,9 @@ def main():
     ap.add_argument("--module", required=False, help="module key or path")
     ap.add_argument("--test", help="override test file")
     ap.add_argument("--timeout", type=int, default=180)
+    ap.add_argument("--from", type=int, default=0, dest="from_idx",
+                    help="resume: skip the first N mutants (scoring covers "
+                         "the chunk only; merge across chunks by desc)")
     ap.add_argument("--json", action="store_true", help="machine output")
     ap.add_argument("--auto", action="store_true",
                     help="with --module: auto-generate condition-flip mutants")
@@ -3773,7 +4144,9 @@ def main():
 
     results = []
     try:
-        for pat, rep, desc in rules:
+        for chunk_idx, (pat, rep, desc) in enumerate(rules):
+            if chunk_idx < args.from_idx:
+                continue
             text = src.read_text()
             if isinstance(pat, int):
                 lines = text.split("\n")

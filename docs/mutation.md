@@ -778,7 +778,33 @@ INVALID-COMPILE 类 killed-equivalent(519)。
 ②PythonObject 的 None 判定走 Python.evaluate('lambda v: v is
 None') + Python.int 桥,Mojo 侧无 is/bool 语义;③mut 参数
 (seed 的 data)传局部 var 直接传值即可,(^) 反而报'必须可变'。
-## 基线(202 键 1298 发 = 1051 杀灭 + 107 良性存活 + 16 崩溃类)
+## graphql/parser 开面:词法/递归下降解析簇(242 轮)
+parser#auto 105 候选 → 95 杀 + 10 白名单,基线首扫 73 杀 →
+24 存活 + 2 崩溃 → 全灭。见证波覆盖:预算三态(validate 正性/
+恰好达界接受/token 预算)、未终止字符串落 delimiter 检查、全部
+7 种反斜杠转义逐字符钉死、负数 token 整体性、变量定义跳过的
+两侧、列表/对象 VALUE 级相等(长度断言看不见逗号消费失败)、
+游离指令恢复、无进展守卫必须推进、对象吞 } 偷选择。
+白名单 10 条:i==n 多跑一拍类(104/175/190 —— 哨兵 -1 落入
+跳过分支)、空列表拼接 no-op(384/431)、防御分支不可达(223,
+实证)、\/ 转义 else 同字符(156)、@ 循环 append 泄漏挂死
+(342, killed-equivalent)、未终止字符串段错误(140,
+killed-equivalent)、越界哨兵提前一拍抛(12)、收口检查段错误
+(124, killed-equivalent)。
+工具重大修复:342 flip 的 while != "@" 循环每轮 append 一个
+dict —— 无界内存增长触发系统 OOM killer,victim 随机选中
+runner(三次扫描死于 69/105,r2 幸存纯属竞态)。给变异体二进制
+加 RLIMIT_AS 4GiB(preexec_fn + resource.setrlimit)后,泄漏型
+变异自己死于 MemoryError → KILLED,342 首次被杀,runner 全程
+存活。另:runner 加 --from N 断点续扫;killpg 进程组击杀
+(start_new_session)已在此前修复挂死变异。
+教训:①'哨兵多跑一拍'类 flip(-1 落入跳过分支)是天然等价体
+—— OOB 读返 -1 后所有分支不命中;②长度断言防不住消费失败 ——
+列表/对象见证必须值级逐项断言;③挂死变异的两层防护 =
+进程组击杀(防超时残留)+ 内存上限(防 OOM 殃及 runner),缺一
+不可;④OOM 杀手的 victim 选择是竞态 —— 同一变异两次跑结果
+可能不同,不要把单次幸存当修复。
+## 基线(203 键 1403 发 = 1146 杀灭 + 117 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -907,6 +933,7 @@ None') + Python.int 桥,Mojo 侧无 is/bool 语义;③mut 参数
 | `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
 | `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
 | `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
+| `graphql/parser#auto` | 105 | 95 | auto 95 杀 + 10 良性(白名单含 2 崩溃重映射) | test_graphql |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

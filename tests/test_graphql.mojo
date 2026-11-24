@@ -1590,8 +1590,124 @@ def test_document_parser_shapes() raises:
     )
 
 
+
+
+def _test_auto_graphql_waves() raises:
+    """Witnesses for the graphql/parser.mojo auto-mutant classes.
+
+    Sections: the three budgets (validate positivity, exactly-at-
+    input-budget acceptance, token budget), the unterminated string
+    that must fall through to the delimiter check, the whole
+    backslash escape table pinned char by char, the negative number
+    token, the end-of-tokens guards, the variable-definition skip,
+    list and object VALUE equality (a length assert alone cannot
+    see a comma that stops being consumed), the stray-directive
+    recovery, and the no-progress guard that must advance.
+    """
+    # -- GraphQLLimits.validate positivity (89) --
+    var raised = False
+    try:
+        _ = _tokenize("", GraphQLLimits(max_input_bytes=0))
+    except err:
+        raised = True
+        _assert_true(
+            String(err).find("must be positive") != -1,
+            "zero input budget is rejected: " + String(err),
+        )
+    _assert_true(raised, "zero max_input_bytes must raise")
+
+    # -- exactly-at input budget accepted (98) --
+    var one = _tokenize("a", GraphQLLimits(max_input_bytes=1))
+    _assert_true(len(one) == 1, "input at the byte budget is accepted")
+
+    # -- token budget (109) --
+    var raised2 = False
+    try:
+        _ = _tokenize("a b", GraphQLLimits(max_tokens=1))
+    except err:
+        raised2 = True
+        _assert_true(
+            String(err).find("token budget") != -1,
+            "token budget is rejected: " + String(err),
+        )
+    _assert_true(raised2, "two tokens under max_tokens=1 must raise")
+
+    # -- unterminated string falls to the delimiter check (140) --
+    _expect_tokenize_error("{ a(b: \"abc)", "GraphQL unclosed delimiter")
+
+    # -- escape table, char by char (144..156) --
+    var esc = _tokenize(
+        "{ a(s: \"\\n\\t\\r\\\"\\'\\\\\\/x\") }",
+        GraphQLLimits(),
+    )
+    _assert_true(String(esc[5][0]) == "STRING", "the escape string tokenizes")
+    _assert_true(
+        String(esc[5][1]) == "\n\t\r\"'\\/x",
+        "every escape decodes to its char",
+    )
+
+    # -- negative number token (185/188) --
+    var neg = _tokenize("{ a(x: -5) }", GraphQLLimits())
+    _assert_true(String(neg[5][0]) == "INT", "the negative number is one INT")
+    _assert_true(String(neg[5][1]) == "-5", "the minus rides in the token")
+
+    # -- end-of-tokens kind guard (223) --
+    var doc = _parse_document(_tokenize("{ a }", GraphQLLimits()))
+    _assert_true(len(doc["operations"]) == 1, "the bare doc parses")
+    _assert_true(
+        String(doc["operations"][0]["selections"][0]["field"]) == "a",
+        "its field survives the end-of-tokens walk",
+    )
+
+    # -- variable-definition skip (243/247) --
+    var vd = _parse_document(
+        _tokenize("query Q($v: Int) { a }", GraphQLLimits())
+    )
+    _assert_true(len(vd["operations"]) == 1, "the var-def doc parses")
+    _assert_true(
+        String(vd["operations"][0]["name"]) == "Q",
+        "the operation name survives the skip",
+    )
+    _assert_true(
+        String(vd["operations"][0]["selections"][0]["field"]) == "a",
+        "and so does the selection",
+    )
+
+    # -- list values, not just length (283) --
+    var lv = _parse_document(_tokenize("{ a(l: [1, 2]) }", GraphQLLimits()))
+    var l = lv["operations"][0]["selections"][0]["args"]["l"]
+    _assert_true(len(l) == 2, "two list items")
+    _assert_true(String(l[0]) == "1", "first list item is 1")
+    _assert_true(String(l[1]) == "2", "second list item is 2")
+
+    # -- object values, key by key (292/295/299/301) --
+    var ov = _parse_document(_tokenize("{ a(o: {k: 1, j: 2}) }", GraphQLLimits()))
+    var o = ov["operations"][0]["selections"][0]["args"]["o"]
+    _assert_true(len(o) == 2, "two object entries")
+    _assert_true(String(o["k"]) == "1", "object entry k")
+    _assert_true(String(o["j"]) == "2", "object entry j")
+
+    # -- a consumed } must not eat the next selection (301) --
+    var ov2 = _parse_document(
+        _tokenize("{ a(o: {k: 1, j: 2}) b }", GraphQLLimits())
+    )
+    var sels2 = ov2["operations"][0]["selections"]
+    _assert_true(len(sels2) == 2, "the object arg leaves room for field b")
+    _assert_true(String(sels2[1]["field"]) == "b", "and b keeps its name")
+
+    # -- stray directive recovery (401/403) --
+    var sv = _parse_document(_tokenize("{ @x(a: 1) b }", GraphQLLimits()))
+    var svs = sv["operations"][0]["selections"]
+    _assert_true(len(svs) == 1, "the stray directive leaves one selection")
+    _assert_true(String(svs[0]["field"]) == "b", "and it is field b")
+
+    # -- the no-progress guard must advance (538) --
+    var gj = _parse_document(_tokenize("{ a } ,", GraphQLLimits()))
+    _assert_true(len(gj["operations"]) == 1, "trailing junk advances, ops intact")
+
 def main() raises:
     test_tokenizer_delimiter_budget()
+    _test_auto_graphql_waves()
     test_execution_budget()
     print("=== GraphQL Tests ===")
     print()
