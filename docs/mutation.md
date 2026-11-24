@@ -1026,7 +1026,25 @@ PORT),port=65535 才是 auto rep 的区分点 —— **设计杀点前
 gates 过(210s)。台账事故:磁盘满截毁 docs/mutation.md(只剩
 20 行),从 7c182a0 恢复全文并重放两章 —— 写文件前应检查空间,
 重要台账考虑原子写。
-## 基线(224 键 1811 发 = 1438 杀灭 + 264 良性存活 + 17 崩溃类)
+## router 补扫收官 + enroll 工具化(256 轮)
+routing/router refresh:31 候选 = 19 杀 + 7 崩溃等价(while/越
+界读)+ 5 白名。白名定性三条新知:①max_concurrent>=0 设的
+gate(0) 是 disabled(ConcurrencyGate limit<=0 try_acquire 恒
+成功)≡ 无 gate —— **设了等于没设**的语义由 docstring 钉死;
+②506 的 seen 去重反转后被 _canonical_methods 的排序去重兜
+底 —— 两车道 GET 重叠场景实测 Allow 不变,**下游规范化是
+上游 bug 的天然减震**;③612/631/684:auto 单比较限制把防御
+条件的无效分支翻转(node_idx>len 恒假/child_idx==0 不在
+children)—— 与 doctor 313-318 同模式。
+enroll 事故与工具化:首次 enroll 把条目写成扁平行(3 元组结
+构错)导致 unpack 崩;ctx 多行时 rep 必须是**替换后的完整
+ctx**(ctx.replace(orig, rep))而非裸 rep 行 —— 三条 INVAL-ID
+-COMPILE 即此因;行号锚定替换时 desc 'line N flip' 会跨模
+块重复匹配,误改了 parser 的 415 条目,git checkout 回滚后
+以干净公式 enroll 一次到位。**enroll 公式:mut = ctx.replace(
+orig_line, rep_line),ctx 用唯一性扩展,mut≠ctx 自验**。
+下一轮继续 refresh:transport 42 / redis_client 64 补扫。
+## 基线(225 键 1842 发 = 1464 杀灭 + 269 良性存活 + 17 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1168,6 +1186,7 @@ gates 过(210s)。台账事故:磁盘满截毁 docs/mutation.md(只剩
 | `ws_server#auto` | 11 | 0 | demo 入口整键白名(全仓无引用,行为无离线面);其余 uncovered 文件零候选(main.mojo 的 workers_arg 为启动面留待 harness) | test_ws(库函数面) |
 | `agent/state_cell#auto` + `#gate` | 36 | 32 | refresh 开面(骨架键仅 4 条,auto 全集 35):索引兜底扫描/撤销 repoint/未开 gate approve 三见证转杀;647 拆键绑 test_agent_approval | test_agent_state_cell + test_agent_approval |
 | `cli/doctor#auto` | 28 | 20 | 双轮见证(建议分支两侧 + 计数器/PATH/边界端口);7 白名(version/mojo_bin 恒非空、PATH 解析边界、offload 需 harness)+271 崩溃等价 | test_serve_doctor |
+| `routing/router#auto` | 31 | 26 | refresh 补扫:19 杀 + 7 崩溃等价;5 白名(gate(0)≡无 gate/canonical 兜底去重/防御无效分支) | test_router |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
