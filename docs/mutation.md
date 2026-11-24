@@ -1,4 +1,1291 @@
+# Curated 变异基线
 
+`tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
+钉住一处"曾被认为显然、实则被写错过"的语义。本文档是清单的
+权威基线,CI 的 `mutation-weekly` job(周一夜 UTC 04:23)每周
+全量重跑并与本文对照 —— 裸 SURVIVED(不在下表"良性存活"列)
+即回归。
+
+## 方法
+
+- 变异只收**语义感知**的 curated 条目:每条都是一个具体的
+  "如果这样写错,哪个断言会红"的问题,拒绝机械的条件翻转
+  (`--auto` 实测两轮:算术内核与指针切片密集模块的翻转崩溃率
+  85%+,崩溃不等于杀灭)。
+- runner 判 kill 的信号是测试失败:断言 `FAIL` 或未捕获的
+  `raise`(Mojo 测试的两种失败表达);裸 segfault 记 CRASHED,
+  不计入杀灭。
+- **先补盲区再加变异**:变异的意义由它杀死的断言定义。清单里
+  大部分变异是先发现覆盖缺口(写 case),再提交对应的变异
+  验证 case 真的钉住了语义。
+- 裸 SURVIVED 不一定是坏事 —— 但必须**逐个分析定性**:要么
+  补断言杀灭,要么确认为良性并入下表白名单并写明理由。白名单
+  不允许静默生长。
+
+## 旧债清偿完毕:negotiation 三键(218 轮)
+negotiation#cond/#reval/#etag 三键定性完毕(35 变异集 × 3 绑
+定 = 105 发,联合 20 杀 + 14 等价 + 1 崩溃,app_handler 联合口
+径)。#etag 绑定(test_content_negotiation)是主杀灭面 —— 其 q
+值/协商/条件见证最全;#cond/#reval 绑定缺这些面,q 组存活经联
+合杀灭。**新钉 12 组见证**:①选择器三兄弟的 tie 语义 —— >= 翻
+转让同 q 的后到者偷胜(服务器序是文档化 tiebreak):media_
+quality 同秩降 q、language 通配/具名 tie、encoding q=0 拒收
+(通配/具名);②条件请求 epoch 恰界 —— last_modified == 0 与
+since == 0 是真日期(翻 <= 后纪元资源永远 modified),空 If-
+None-Match 必须让位日期轴;③range 显式 end 不得被向上钳到
+EOF;④_lower 的 Z(90)恰界 —— available 侧小写化翻 < 后 zstd
+匹配不上 ZSTD;⑤_hex64 十六位定长契约;⑥空引号 etag 丢弃
+(unquote >= 2 与 append > 0 成对)。**等价 14**:垃圾分片不可
+匹配(86/92/168)、构造鸽笼(173 available 恒含 '/')、恒等钳
+制(130 值 == Q_MAX 时 >= 返回同值/565 start == 0/575 end ==
+ size-1)、恒等截断(121 len == 3 cut 即自身)、恒等重赋(223
+ best 已是 "")、垃圾 want(425 裸引号)、下游同败(545)、子句
+兜底(578)、NUL 族(602)。** witnessing 课:①wildcard 分支恒赋
+ available[0] —— tie 重赋同值,要杀 277 必须让具名 match 先占
+ best 且 available[0] != 该 match(首写 ×2 被探针纠正);②翻
+转方向按算子优先级定 —— 575 直觉翻 <= 会杀,实际翻 >= 是恒等
+(217 课再现)。**
+
+**旧债清偿完毕**(215 轮登记的 8 键:state_cell#global/
+tracestate/localnow/registry#global/json_escape#scan/
+negotiation#cond/#reval/#etag 全部定性)。后续新债:base 键
+ http/negotiation 的 auto 面 = 同 35 变异集同绑定(test_
+content_negotiation),判决与 #etag 键完全一致,不重跑,行内
+注明。
+
+## 旧债最大键 json_escape#scan 清偿(217 轮)
+16/23 杀 + 6 等价 + 1 崩溃 —— UTF-8 校验面全钉:宽度派发三引
+导档上缘(DF/EF/F4 最高合法)、overlong 拒收侧恰界(E0 9F/F0 8F
+拒、E0 A0/F0 90 收)、越界首列(F4 90 拒)、孤续字节 0x80、孤
+0x80 引导、ASCII 边(空格逐字/DEL 直通)。**见证教训两条**:①
+非法序列按**逐字节退化**(每字节各变一个 U+FFFD,文档明言
+"resume at the next byte")—— 期望值写成单 FFFD 首跑就红;②
+**全净输入走 String 快路径不进字节循环** —— 孤空格测不到 _
+escape_ascii,须加特殊字节触发(byte 循环才被激活)。等价 6:
+SIMD 宽步 <= 翻 < 后字节落入尾循环同结果(**路径等价 —— 尾循
+环的存在意义**)、尾循环翻 <= 在 i == n 处**任意返回值都是 n 即
+干净**(调用方契约 first == n → 快路径,与读到的垃圾无关 —— 返
+回值构造等价)、140/162 空 run 追加 s[i:i] 幂等。
+
+## 旧债三小面清偿(216 轮)
+tracestate/localnow/registry#global 三债键定性完毕:**17 杀 + 11
+等价 + 6 崩溃类**。杀灭主力:datetime _pad2 恰界(10 是首个不补
+零的值 —— 翻 <= 后十月/十分变 010)、tracestate native_close 恰
+len(i == len 翻 > 放行越界写 —— 崩溃类)、registry parse_decimal
+指数/负号已杀。**新等价机制三条**:①**自补偿循环对** —— exp>
+0 翻 >= 的多余乘法被紧随的 exp<0 循环恰好除掉,两循环串联实现
+×10^exp,翻转臂自抵消(86);②**构造鸽笼** —— counts 按 len(
+bounds)+1 构造恒 ≥ 1,空 counts 不可构造(398,与 routing/raw
+sp 同型);③**回退神谕同解** —— idx 守卫翻转落入 _find_unchecked
+扫描,答案相同(719)。**翻转规则课:复合条件翻首个命中算子** ——
+'i < 0 or i >= len' 的毒点不在 < 0 而在 >= len 翻 > 后的 i ==
+len —— 见证要按算子优先级(<=, >=, <, >)定位真实翻转点,不能凭
+直觉猜。
+
+## 台账一致性回归 + 旧债发现(215 轮)
+全键 --list 对账(键 173 一致;重放基数 669 vs 台账 829 —— 差额
+是多轮重跑的执行计数,重放基数为单轮口径)。**发现旧债:8 个早
+期 #tag 键(state_cell#global/tracestate/localnow/registry#
+global/json_escape#scan/negotiation#cond/#reval/#etag)curated 
+面有台账行,auto 面从未跑过** —— 合计 ~60 存活未定性。本轮定
+性最小的 state_cell#global:4 杀(cap 1 恰界、pass2 恰界、cfg_
+int 解析边界、pass1 偏好 —— **逐条触发的 shrink 使 excess 恒
+为 1,surplus-terminal 见证首写错形状(terminal 恰最旧,pass2 
+兜底同序),改为 terminal 新于 pending 才分岔**)+ 4 等价(空串
+短路 OOB 容忍全路归默认、NUL 终止符、恒等重建 ×2)。**债务登
+记(216+ 轮待清)**:tracestate(2/6 + 1 崩溃)、localnow(11/14
+ + 2 崩溃)、registry#global(3/11 + 2 崩溃)、json_escape#scan
+(7/23 + 1 崩溃)、negotiation#cond/#reval/#etag(大面)。**对账
+方法:--list 归一化短名 ∩ 台账行,差集即未记账面;curated 与
+auto 是两个面,行内注明。**
+
+## tasks/history 入册 + 真 Redis harness(214 轮)
+test_redis_history 需真 Redis(NOVA_REDIS_PORT 6399)且离线**不
+跳过而是连接失败** —— 与 test_db_smoke 的 SKIP 不同型:连接失败
+在 harness 外直接崩。harness 路径:pixi 环境自带 redis-server,
+daemonize 起 6399 后套件全过。auto 2/5:杀 432(skipped < offset 翻 <=:恰界 offset 多跳一
+条)与 435(len(out) >= limit 翻 >:恰界 limit 多取一条)—— 
+**分页两恰界**(offset/limit 是用户可控参数,既有见证测过分页
+形状但没测过恰界)。等价 3:296 重试循环翻转仅多一次 10ms sleep
+(时间边界 no-op)、335 attempts max-merge 相等时同值、343 dur
+== 0 重算同值(**零时长重算幂等**)。
+
+## app.mojo 三绑定入册(213 轮)
+六条件行分属四行为面,set_max_body_size/路由 tag/startup/
+shutdown/graceful。拆 #lifecycle/#openapi/#bodylimit 三键。联合
+1 杀(597:恰零限额 —— set_max_body_size(0) 必须是'全部拒收'
+而非'解除限制',test_body_limit 既有恰零见证跨文件杀灭 —— 
+**键绑对文件后既有见证即杀灭面,无需新写**)。等价 5:787 空 Indi
+tag 赋值幂等(下游发射器 567 行重查空 —— **下游重守卫使上游赋
+值等价**)、869/1046 空列表循环空转(211 型第三次出现)、998/
+1017 run() 阻塞于 serve 循环离线不可达(208 型环境依赖)。本
+轮零新见证 —— 纯定性轮:五个存活全部等价或环境性,唯一真缺口
+已被既有见证覆盖。**绑定全对的模块入册成本趋零** —— 清扫进入
+收益递减区。
+
+## 小面清扫四模块 + 重构可测化(212 轮)
+core/middleware(2:Pipeline 索引双界 —— 两翻转全 OOB 崩溃类,
+恰界语义已杀)、routing/raw(3:_raw_key 与 methods_for 的前导
+'?' 零见证 —— witness 首写反了:注册侧也剥 query,'?x' 路由注册
+后键是 'GET ' 空路径,methods_for('?x') 应当可达 —— **注册/查
+询两侧同剥,空串两侧对称**;145 sp 鸽笼:键恒 'METHOD path',方
+法非空使 sp >= 3)、gateway(1:数字守卫一轮杀)、middlewares/
+logger(4:发射阶梯零测试且原生 stderr 不可捕获 —— **重构可测
+化**:提炼 _hdr_line_wanted/_out_line_wanted 纯判定函数,见证直
+调三恰界 DEBUG/400/INFO;**helper 要用 if 形式 —— return 行不
+在 auto 翻转面内**,return 版首跑 0/0 后改 if 形式 3 杀;98 五百
+带等价:翻 > 后恰 500 落 400 带同文本 —— **带等价**(两带同文
+本,界由下一带兜底)。)
+
+## app_handler 四绑定入册 + auto/#tag 工具 bug(211 轮)
+app_handler 13 条件行入册,单绑定 test_testclient 首跑 0 杀
+(1 崩溃证明执行) —— 观测面按车道分裂。**拆四键**:main(路由/
+派发)、#bodylimit(test_body_limit:恰限 200 + raw 车道 413)、
+#legacy(test_problem_details:legacy 400 恰界)、#purelane
+(test_python_free_lane:serveable_on_thread)。联合 8 杀:
+218(恰限 = limit 通过)、505(_serve_raw 独立限额守卫 —— raw
+车道绕过中间件链,该守卫是唯一一道,零见证)、593(< 400 翻
+<=:恰 400 必须渲染 legacy 体)、595/597/602(空 body/无 CT/
+无 Allow 三守卫短路被翻转则 404 拿不到体)、50(_path_only 前
+导 '?')、393(serveable_on_thread 全库零调用,唯一见证是自建
+raw-only app 断言 True)。等价 4:211/236(空列表循环空转)、
+296(allow_header([]) == "" 同默认)、465(空 pure 集
+declares_pure 恒 False 同 fallthrough)。崩溃 1:525 after_
+hooks 尾递归 OOB。**工具 bug:--auto + #tag 把带 tag 键当文件
+路径打开 —— auto_mutants 须吃去 tag 的 src_path**(203 轮
+#wherejoins 只走过非 auto 路径)。**202 轮'键绑定决定观测面'
+的结构版:同一文件四车道观测面完全不相交 —— 单绑定入册等于
+只测一个车道。**
+
+## 派发式 runner 全库审计(210 轮)
+209 轮陷阱的全库排查:44 个派发式 runner 中**仅 datastar 修好,
+另有两处同型假 PASS** —— test_agent(test_agent_observability
+列表有、elif 链无分支)与 test_llm_provider(test_stream_chunk_
+malformed 同型)。两条均从未真正执行过;补派发分支后首跑全过
+(22/22、23/23)—— 无潜伏失败,但覆盖缺口闭合。另有 7 文件的
+未列函数(test_agent_toolkit/test_devtools/test_sse_journal/
+test_ws_heartbeat/test_wsroom 等)经核全部经 main 直调执行,
+非死代码;唯一真死的是 test_task_scheduler 的 cron 分钟边界测
+试(最长阻塞 60s,故意不接线)—— 已注 docstring 说明。**审计
+方法:tests.append 列表 ∩ 派发分支 ∩ def 定义三者对账,差集即
+静默假 PASS 或死函数;grep 调用计数 = 1 仅为定义 = 死。**
+
+## datastar 入册 + 假 PASS runner 陷阱(209 轮)
+datastar 入册(test_datastar 324 行行为测试,绑定扎实)。6 条
+auto 首轮 2 杀 4 存活:真缺口 —— ①空部件省略守卫(byte_length
+> 0 翻 >=:空 namespace/viewTransitionSelector 发出空值行,子串
+断言看不见空值的行);②换行分隔符(i > 0 翻 >=:载荷首行获前导
+\n,contains 式断言恒盲);③字段序(namespace < useViewTransition
+ < viewTransitionSelector < elements)。见证:ev.data.startswith
+(首字段)+ frame.find == -1(空部件)+ 四字段次序三段断言,6/6
+全杀灭。**本轮最大发现是 runner 陷阱:test_datastar 的派发链是
+无 else 的 if 串,新测试名无派发分支时静默落到 passed += 1 ——
+假 PASS。见证接线后 226/230 从存活变杀灭,但中途一度 15/15 全
+过而变异仍在 —— 手动套用变异 + 调试打印才定位。 lessons:①
+派发式 runner 接线要两处(列表 + 派发分支),漏一处即静默跳过;
+②变异工具报 SURVIVED 而见证看似应杀时,先怀疑见证没被执行 ——
+假 PASS 比缺口更隐蔽;③contains 式断言对空值行与首行前导分隔
+符恒盲,首行用 startswith 锚。
+
+## MySQL DSN 解析零见证面钉死(208 轮:orm/mysql 入册)
+_parse_mysql_url 是纯函数但唯一覆盖(test_db_smoke)需要真服务
+器且无服务器时 SKIP —— **SKIP 的测试不是见证**:离线时整个面
+盲。新建 test_mysql_dsn(全形状/缺省省略/空部件四型/拒绝两条)
+并入册。auto 6/7 一轮杀灭 —— **空部件边界全部在位置 0**:空
+userinfo(@host)、空用户(:pass@)、空主机(:3308/db 与 u@/db),
+翻转在 0 处或误抛或把两部件粘连。等价 1 白名单:186 last_row_id
+守卫需真服务器 —— **离线不可达白名单要写明依赖**(与 205 轮时
+钟竞态同类:环境依赖不可构造)。SKIP 优先于覆盖的教训:外部服
+务驱动的冒烟测试可以把纯解析逻辑一并带走,使其在 CI 离线环境
+恒盲 —— 纯逻辑要有自己的离线单元见证。
+
+## --auto 定性第九轮(207 轮:orm/rowvalue 入册)
+rowvalue 15 条件行入册(专测 test_rowvalue 已存在但键未注册 ——
+入册滞后)。15 条 auto:真缺口三处 —— **数字档位**(既有见证
+全用 1-3,48('0')/57('9')边界未触:"10"/"19"/"0"/"9"/
+"1.09"/"1e10" 六见证转杀 277/319/345)+ **恰界**(row[len]
+与 column_name(len) 必须抛 —— >= 翻 > 后恰界 OOB 崩溃,2 崩溃
+类)。等价 9 入白名单:**NUL 终止符等价** —— 越界一字节读到
+ \0,后续检查与原循环出口同拒(空串符号探测/while 上界/点号探
+测/指数边界全部同型)。**等价定性第六种武器:NUL 终止符(内存
+布局不变式)** —— unsafe_ptr + byte_length 手写解析器的越界一
+字节由 NUL 终止符兜底,与 195 轮 NUL 越界读(negative 不可达)
+同根源不同形态。入册课:**专测文件存在 ≠ 键已注册** —— 与 202
+轮键绑定课互为镜像(那边是键绑错文件,这边是键根本没建)。
+
+## --auto 定性第八轮(206 轮:http/httpdate)
+20 条 auto,首轮 9 杀 11 存活。真缺口两组 —— **补零阶梯边界**
+(_four_digits 三档 10/100/1000,与 205 轮 _pad6 同构,补 9/
+10/99/100/999/1000 后转杀)+ **两年纪 00**(70 割只测了 69/
+70,00 应读 2000 却被数字守卫拒 —— '01-Jan-00' == 946684800
+转杀,auto 13 杀)。等价 7 入白名单:①大小写归一六条 —— 翻转
+在 <= 边界(z 122/Z 90),而月份/时区字母表(GMT/UTC: g,m,t,u,c)
+不含这些字母 —— **字母表鸽笼**(205 轮鸽笼的变体:边界字母
+不在目标字母表内);②line 252 —— 分词起点漂移只损坏 parts[0]
+星期槽,**解析器从不读星期**(HTTP 日期的星期是装饰性冗余,
+RFC 允许不校验)。**杀 58-62 与 324 的是第二轮 witness,而
+178/180 的边界字母 witness('apr' 的 97、'jAN' 的 65)落在第一
+操作数上 —— 翻转发生在第二操作数,守卫两臂的边界要分别核。**
+
+## --auto 定性第七轮(205 轮:core/datetime)
+17 条 auto 翻转,首轮 4 杀 13 存活 1 崩溃。定性:真缺口两组
+—— **裸时间戳**(无后缀无小数,length 恰 19,pos==n、b==len、
+无点号、无后缀四条路径全从未走过:219 长度守卫/239 点号探测/
+257 后缀分支/203 数字右界,补 case_bare_timestamps 后复跑转杀
+灭)+ **补零阶梯边界**(38-46 五档 < 翻 <= 在 10/100/1000/
+10000/100000 与下一档交界处歧义,补 case_pad6_ladder_
+boundaries 全边界后转杀灭,auto 12 杀)。等价 3 入白名单:
+105/161(us==0 时钟竞态 ~1e-6/次不可构造)、253(三元两臂在
+frac_len==3 处同值)。2 条 CRASHED(239/241 翻转后越界读崩
+溃)—— 崩溃类语义上已杀(行为差异可见),工具单列不计数。
+**等价定性第五种武器:时钟竞态不可构造(概率不可达)**。
+
+## UPDATE 执行级值落地面钉死(204 轮)
+UPDATE 渲染见证(占位符文本 + 参数序)在 150 轮已有,但数据
+**真落地**从未确认:SET 列漂移(两 SET 项恒取首列)让 role 永不
+更新、值漂移让每列绑同一个值、WHERE 参数前置让过滤器值落进首
+个 SET 槽(不匹配任何行 → 0 affected)。test_update_exec_face:
+affected == 2 + 逐行持久值断言(get(name).as_text())+ 旧值归
+零 + 过滤 DELETE(删 1 行余 4 行)。#updexec 键 3 变异(值漂移/
+列漂移/WHERE 前置)全杀灭。**渲染见证确认 SQL 形状,执行见证
+确认数据落地 —— 同一语句两层契约,占位符文本对绑定错位恒盲
+(198 轮课的 UPDATE 版)。**附带课:Mojo rvalue 上不可调
+mutating 方法 —— Query[User]().filter_eq(...) 编译错,链式
+Query 构建必须命名变量(TypedRow/Row 取列 API 三次试错:[]= 
+Int 索引、get(name) 返回 DbValue 需 as_text、get_str 属
+TypedRow 不属 Row)。
+
+## WHERE 混合 AND/OR join 序钉死(203 轮)
+既有见证停在两条件(filter+or)或全 OR 链 —— 三条件混合
+(filter, or_filter, filter)从未走过,join 索引映射(条件 i 用
+joins[i-1],即它**之前**记录的 join)从未被走过第二元素之外。
+见证:精确文本(name = ? OR name = ? AND role = ?)+ 参数序按
+条件序 + 执行(Alice or (Bob AND admin) → 1 行)。#wherejoins
+键 3 变异(join_idx i-1→i 移位 / 恒取 joins[0] / 首条件获伪
+join)全杀灭。**定性产物两条不注册的等价/死臂**:①if join_idx
+< n_joins 守卫冗余(join_idx 上界 = n_joins-1,翻转恒等价);
+②elif i > 0 的默认 AND 臂经公共 API 不可达(or_filter 作为首
+条件也恒记录 OR —— 过滤器与 join 表永远等长差一)。守卫与死
+臂要在台账记录而非注册变异。
+
+## --auto 定性第六轮(202 轮:migration)
+migration 6 auto 3 杀 3 存活定性:真缺口 2 —— **rollback_dir
+目标版本边界**(752 target_idx < 0 翻 <=:目标 = 首个已应用版本
+时误读为未应用 → 提前返回 0;757 i > target_idx 翻 <:回滚集反
+转 —— v2 套件只走过 rollback_to,目录孪生函数盲)补 target =
+首个版本的 rollback_dir 见证后复跑转杀灭;等价 1 —— 527 的冗
+余条件(len > 0 and != ""),> 翻 >= 只删冗余半,!= "" 仍担
+守卫 —— **冗余守卫的半边翻转恒等价**(与 194 空表归零臂同类
+但机制不同:那条是数学不可达,这条是逻辑子sume)。附带补了
+PRAGMA 类型优先契约见证(表已存在时 VARCHAR(30) 逐字重发,
+非 comptime TEXT 默认)。
+
+## _quote_idents 复数姊妹第四层(201 轮)
+200 轮单数副本扫完,第四层自然浮现:engine._quote_idents、
+async_engine._quote_idents、pool_session._quote_py_list 三份
+**批量版零见证**(测试零引用)。补三见证(转义 + 调用序双断
+言:['a"b','plain'] → ["a""b","plain"]) + 6 变异(每副本丢转
+义 + 索引漂移恒取首项)全杀灭。**姊妹面是分层结构:单数钉完
+才见复数 —— 扫描按调用链下钻,不是一次性普查。**
+
+## 六份 _quote_ident 副本姊妹面(200 轮)
+_quote_ident 在 orm 里有**六份副本**(query/engine/async_
+engine/migration/pool_session/relationships)—— 转义逻辑同形,
+但单元见证只钉 query/async_engine/migration 三份;engine 方法、
+pool_session、relationships 三份零见证 —— 任一副本丢转义无人
+看见。补三见证(各测试文件 import 各自模块的副本)+ 三丢转义
+变异全杀灭。**复制粘贴六份的契约 = 六份都要钉,一份钉了不等
+于六份都钉**;变异注册的 rep 缩进按 pat 前缀判别会翻车(4sp
+前缀判别把 8sp 方法体错降到 struct 层 —— INVALID-COMPILE 排查
+了三轮)。**工具报 INVALID-COMPILE 时手动套用变异编译是唯一
+可靠的判别手段** —— 错误信息里的行号与缩进直接指认缩进 bug。
+
+## --auto 定性第五轮(199 轮:mcp/types / orm/model)
+types.mojo 4 条 auto 翻转:真缺口 2 处 —— line 339/471(空
+required/arguments 列表仍渲染键)—— 补省略契约见证(空 schema
+无 "required" 键、无参 prompt 无 "arguments" 键,dumps 子串断
+言)后复跑转杀灭。等价 2 条入白名单:line 601(n==0 → 空 Span
+→ 空串同结果)、**line 792 同长 tie-break 用鸽笼论证不可达**
+(两个不同等长键不可能同为同一 URI 的前缀 —— later-vs-first 永
+不决定任何东西;docstring 里的 tie-break 语义是旧实现遗迹)。
+orm/model 零比较条件行 —— auto N/A,入册空键。**等价定性第四
+种武器:鸽笼论证(结构不可达,非数据不可达)。**
+
+## 投影列序 + HAVING 参数序钉死(198 轮)
+select_col 多列见证只有行数(2 列),列序漂移 [i]→[0] 不可见 ——
+补 startswith 文本断言(SELECT "name", "id" 呼叫序);HAVING 文
+本断言从不绑定参数 —— 参数合并(WHERE 后追加)是绑定序契约,
+翻 insert(0,...) 后 sqlite 把 'admin' 绑到 COUNT 比较,组静默
+消失(1 行 vs 0 行)。#proj 键 4 变异(索引漂移/丢引号/绑定序
+翻转/参数永不绑定)全杀灭。**占位符 SQL 的参数序是纯执行级
+契约 —— 文本断言恒盲,必须走 driver 执行。**
+
+## 分隔符模式全库扫描 + group_by 多列面钉死(197 轮)
+196 轮双重叠加分隔符 bug 的推广:全库 grep append(", ") 邻接
+join —— **模式全库唯一**(query.mojo 已修),_build_group_by 走
+的是纯 join 正确形态。但其多列路径同样零见证(所有见证停在单
+列 role)。test_group_by_face:文本精确断言 GROUP BY "role",
+"id" + 执行断言((role,id) 对全异 → 5 组 vs 单列 3 组)。#group
+by 键 3 变异(空表仍得 GROUP BY / 列索引漂移 / 丢关键字)全杀
+灭。**姊妹渲染函数同构但不同形态 —— 一个有 bug 一个没有,分
+隔符形态要逐函数核而非类推。**
+
+## order_by 多列面钉死 —— 真生产 BUG 首例(196 轮)
+单列见证 blind 多列:order_by(role).order_by_desc(id) 渲染出
+**ORDER BY "role" ASC, , , "id" DESC —— 无效 SQL**。手写分隔
+符(if i > 0 append ", ")与 sep.join(", ")双重叠加,多列排序
+从未被任何测试或调用方走过 —— 见证写下的瞬间 bug 显形。修:
+删手写分隔块,join 独担。query#orderby 键 5 变异(方向配对/
+方向翻转/列索引漂移/分隔符丢失)全杀灭。**清单的价值证明:变
+异测试写见证的过程本身就是找 bug 的过程 —— 契约执行到第二条
+数据时才见分叉。**
+
+## --auto 定性第四轮(195 轮:http/problem / a2a/http)
+problem.mojo 24 条 auto 翻转 8 杀灭,16 存活逐一定性:**真缺
+口 2 处**(line 334/353 的 at < 0 翻 <= 0 —— needle 恰在字节 0
+的裸成员文档,补 strip_instance 与 problem_from_body 裸体见证
+后复跑转杀灭,auto 通道 10 杀灭)+ **等价 14 条入白名单** ——
+指针扫描边界类:Mojo String NUL 终结(实验实证 p[n]==0)使越
+界单字节读命中不匹配谓词;detail="" 渲染同缺席(to_json 守
+卫 byte_length);raw 恒带引号 ≥3 字节;合法 UTF-8 不以连续字
+节开头;良构 JSON 恒经引号 break 退出。a2a/http 零比较条件行
+—— auto N/A(与 pipeline 同类)。NUL 终结是本类等价的一手实
+证依据,写 nul_check.mojo 实验而非凭记忆断言。
+
+## LIMIT/OFFSET 端点含端点钉死(194 轮)
+"0 = 子句缺席"是 limit/offset 的文档化契约 —— 三个 SQL 臂
+(SELECT/UPDATE/DELETE)的渲染守卫 > 0 翻 >= 0 后:SELECT 侧
+LIMIT 0 静默清空查询(执行级杀灭)、OFFSET 0 渲染进 SQL 文本
+(OFFSET 0 执行级是 no-op —— 只能靠 _build 文本断言杀灭,再次
+验证"SQL 文本断言是执行面的独有观测点");UPDATE/DELETE 侧
+LIMIT 0 是语法错误(既有 bare 测试直接杀灭 —— 恒真守卫在带
+语法的驱动上是免费杀灭面)。值渲染 ±1 由跳行执行测试杀灭
+(ids 4,5)。query#limoff 键 6/6。
+
+## 共享守卫的调用方边界钉死(193 轮)
+_decode_signed 是 int2/int4/int8 三个调用方共享的严格解析器,
+已注册变异只覆盖共享守卫(if acc > max_pos 翻 >=,int8 见证
+杀灭)—— **各调用方的边界常量(32767/2147483647/9223372036
+854775807)是无变异的数据**。见证面同样不对称:int8 有 max 解
+码断言,int2/int4 只测了溢出拒绝,合法 max 无见证。补 int2/int4
+ max 见证 + 三个调用方边界常量变异(每调用方 max_pos 减一),26/
+26。**共享函数只钉守卫不钉调用方常量 —— 常量参数是变异面**。
+
+## orm/pg/text 小编解码族补钉(192 轮)
+pg/text 已入册 18/18,但扫描名单上的五个名字(encode_float32/
+decode_float32/encode_int32/is_infinite/decode_text)仍零见证:
+float64 specials 有 witness 而 Float32 姊妹函数没有,错误重包装
+只查 raise 不查消息。case_small_codec_family 补:float32 四特
+值 + 解析、int32 三边界、is_infinite 大小写契约(PostgreSQL 发
+小写 infinity,float 拼写 Infinity 不是时间戳无穷 —— 大小写敏
+感)、decode_text 多字节身份、错误消息带违规文本。5 变异追加
+入现有键,23/23。**错误重包装的钉法:断言必须看消息内容,只
+查 raise 杀不了丢文本的变异**。
+
+## 零见证扫描误报定性 + timeout 脱敏钉死(191 轮)
+全库模块级公共函数零测试引用扫描:80 个命中 —— 逐一核对后绝
+大多数是**间接见证误报**(mcp 六个 store setter/getter 全在
+dispatch 路径上被 test_mcp 触达;url_for 两函数有专测文件;已有的
+入册覆盖)。**名字级零引用 ≠ 零见证** —— 188 轮"结构性缺口已榨
+干"结论第三次成立。真缺口在 dispatch 的 verbose 分支细面:
+timeout 优先序的安全属性(verbose=True 下 handler 抛的 "timed
+out..." 异常仍只回确定消息,内部信息不漏)+ 插值契约(脱敏消息
+带工具名)。mcp/dispatch 首次入册,4 变异全杀灭。
+
+## filter_* 死委托族钉死(190 轮)
+六个零调用 filter 委托(filter_neq/gte/lte/like + or_filter_
+neq/lt):操作符串流入 _add_filter/_add_or_filter 无见证 ——
+变异换符(!= → =、>= → >、LIKE → =)静默反转谓词。行数断言
+全杀灭。**首轮 or_filter_lt 存活的教训:OR 组合的边界行被另
+一分支覆盖时 lt/lte 不可观测** —— eq(name,Alice) OR lt(id,3)
+的边界 id3 恰是 viewer,换成 eq(name,Alice) OR lt(id,3)(边界
+行在另一分支外)后杀灭。对称面选 witness 要先验"边界差异点
+是否在集合运算中存活"。
+
+## --auto 定性第三轮(189 轮:validation/auth)
+auth.mojo 为 flare.http.auth 转发,field.mojo 无条件行 —— 均
+N/A。schema.mojo 6 条翻转 4 杀灭:line 218(quote-strip 的
+>= 2 翻 > 2)定性**等价入白名单** —— 分支守卫非字符串 raw_
+json,外部 json.value 库对 number/bool/array 的 raw_json 永无
+环绕引号,2 字节带引号 raw("")因 is_string() 先行不可达 ——
+防御分支的等价翻转;**外部库行为是等价定性的一手依据**。
+line 340(_join_enum i>0 → >=0 前导逗号)为真缺口 —— 既有见
+证只查子串 "must be one of",强化为精确拼接断言后入册,
+schema 全键 9/9 杀灭。auto 通道三轮定性累计:白名单 11 条
+(fsio 3 + context 3 + orm.query 3 + schema 1 + 1 良性存活),
+真缺口 3 处全钉死。
+
+## 见证-变异对称面扫描(188 轮)
+机制化找"已钉变异 A 的对称面 B 有 witness 无注册"模式 ——
+首轮落 trace/context 两族:①tracestate 字符类检查 5 个(z/9
+连续字符、key/tenant/system 的 z 首字符 —— 185 轮边界电池的见
+证背书)收编 #charset 键 5/5 杀灭;②build 侧 new_len>512 上限
+(parse 侧 512 已钉,build 侧对称面)补进 #bounds 至 5/5。六杀
+灭零新用例 —— 对称面注册是清单的零成本增量通道。健康度盘点同
+轮完成:目录级零键目录为空,部分覆盖 Top3(http 13/29、orm
+7/17、agent 11/19)中未绑定文件多为环境制约或 flare 转发;
+headers.mojo 是 flare.http 转发,不在变异范围。
+
+## --auto 扩样收尾(186 轮:orm/query / agent/pipeline)
+orm/query 23 条边界翻转,16 杀灭,7 存活 —— 其中 4 个是空过滤
+路径的恒真守卫(len > 0 翻成 >= 0):既有调用全带 filter_eq,
+bare-SQL 臂从未执行,翻转渲染出尾部 WHERE 由 driver 报错。补
+空过滤用例(count/exists/update/delete 全走裸 SQL 臂)后复跑
+20/23。余 3 存活定性等价并入 BENIGN_SURVIVORS 白名单(尾部
+join 槽永不索引 / 尾空格不可观测 / join_idx==n_joins 在
+range(n_filters) 内不可达)。agent/pipeline 无条件行 —— auto
+通道不适用于纯 Python-glue 模块(与 datetime 结论同向:算法核
+与 glue 都该走 curated 通道,auto 只吃守卫丰富的业务模块)。
+4 个空过滤守卫收编 #bare 键(4/4 杀灭)。--auto 扩样至此收档:
+五键轮扫(fsio/responses/trace.context/orm.query/agent.
+pipeline),定性存活 7 个等价入白名单,补断言缺口 3 处。
+
+## --auto 抽查扩样(185 轮:trace/context)
+trace/context 20 条边界翻转,三测试文件轮跑:test_trace_span 0/20、
+test_sampler 0/20、test_tracestate 3/20 —— 同一模块绑定不同测试
+文件的结果天差地别。**auto 翻转目标是优先序首个 op(<= 先于 >=
+先于 < 先于 >),不是行内第一个比较** —— 分类存活必须先算准翻转
+落点。补边界用例(z/9 字符类边界、256/127/14/512/32 全部含端点、
+满员替换、new_len==512)后 test_tracestate 跑到 17/20 + 1 崩溃;
+line 69 由 test_sampler 的 flags 09 用例杀灭;余 71 等价(奇偶不
+变,TraceContext 只暴露 sampled Bool)+ 359 崩溃。入册 #bounds 键
+(4 变异全杀灭)。
+
+## --auto 回归抽查(184 轮)
+随机抽两键跑条件边界翻转(> ↔ >=):fsio 3/6 杀灭,3 存活均为等价边界变异
+(空文件 size>=0 与 EOF n<0 边界行为相同,良性);responses 2/3 杀灭,
+1 存活暴露 json_response_list 前导逗号缺口 —— 子串断言看不见 [,"a"]
+的非法 JSON,强化 startswith('[{"') 后入册 #array 键(1/1 杀灭)。
+结论:--auto 存活 = 等价变异或断言弱度信号,两者都要人工定性。
+
+## 三模块入册 + _system NUL 终止 bug(220 轮)
+worker/mcp-session/cli-runner 三键入册(纯 auto 面,各 5 变异,收
+益递减区实测尚有 5 杀可捡)。session 首跑 0/5 的全部原因是绑错
+测试文件 —— 改绑 test_mcp_sse(直连 _broadcast_frame/
+_mcp_sweep_sampling/session 过期)后,空队列心跳与 index-0 prune
+两个见证 sse 套件本就备好,2/5 即杀。runner 补三见证:exit-0 仍是
+退出(>= 翻 > 后 _first_exit_code 报 -1,把干净退出当活着)、
+run_once 失败路径返回 1(rc >= 0 翻转把 worker 的 0 当进程码返
+回)、exit-0 worker + 死端口走完整 build→spawn→probe 链。**额外
+收获:揪出生产级 bug —— runner._system 假设 Mojo String 经
+unsafe_ptr 天然 NUL 结尾,实际拼接后的缓冲区残留堆字节漏进
+system() 当 shell 输入(ld 收到 -lpython3.14} 和整行垃圾,链接随
+机失败);修复为 as_c_string_span()。** 白名单 10 条:argv 入口×2
+(测试进程 argv 固定不可注入)、worker_count 恒等钳制(n==1→n=1)、
+监控环不可达、_now() 不可注入时间恰界×3(等号窗口 racy)、await
+时序×2(同布尔结果只多 10 秒)、rc<0 钳制被二重守卫吸收(rc==0
+两个分支同返回 1)。教训:①绑定文件要选覆盖面最全的那个,不是
+同名前缀的;②"裸 mojo build 找不到 std"是 pixi 激活 env 未注入
+(MODULAR_HOME=…/share/max),测试里从 PATH 上的 mojo 反推即可;
+③strace -f execve 是定位 system() 串损坏的唯一捷径。
+## 覆盖面回填五键(222 轮)
+源文件审计:227 个 .mojo 中 79 个无键,其中 ~35 个是 re-export 垫片;
+真逻辑未覆盖但有专属测试的 5 键入册(auto 面 10 变异):
+migration_scripts 2/4、a2a/client 3/3、graceful 1/1、testing/client
+0/1、postgres 0/1。新见证:非数字/混合数字迁移文件名(next_migration
+_number 的数字三元组守卫 —— auto flip 命中 b0<=57→<57,只有 b0=='9'
+才发散,901_zzz.up.sql 见证钉住)、退化 scheme 的 _origin_url(://host
+与 https:/// 仍剥离)、max_retries=0 的 policy() 回默认 backoff 0.5、
+body_lines 尾随换行裁剪。auto=0 的四键(lifecycle/concurrent/sqlite/
+mcp/resources)需 curated 面才可入册,留作后续。
+## curated 三键全杀 + lifecycle 判非可变异(223 轮)
+auto=0 四键逐一处置:concurrent(2 curated,全杀 —— with-cancel
+重载忽视调用方令牌由 pre-cancelled 见证杀,池上限漂零由 cap>0
+见证杀)、orm/sqlite(3 curated,全杀 —— _db_path_from_url 四形态
+见证:绝对剥净/相对剥后仍归一化 ./、裸相对补 ./、:memory: 不动;
+注意 sqlite:///relative.db 先剥前缀再补 ./,断言别只写剥后值)、
+mcp/resources(6 curated,全杀 —— 逻辑全是内嵌 Python 字符串,
+变异改字符串内守卫即可,现有 file/sqlite/http 正反见证直接杀;新
+补下划线表名见证)。lifecycle.mojo 判非可变异:四个纯委托回调包
+装结构,无任何可观测行为面,不入册。教训:①见证必须接入 main 的
+分发 if 链(tests.append 只入名单不加分支 = unknown test);②
+pattern 要按源码真实文本写(拼接表达式不匹配);③混合形态的转换
+函数,断言要算全链路(剥前缀 + 相对归一化叠加)。
+## agent/http 重新绑定 + sqlite_ffi 内省(224 轮)
+agent/\* 六文件评估:auto 面 5 个,绑定测试三缺二 —— http 与
+http_events 改绑 test_agent_hitl(审批/HITL/泄漏清理全覆盖)后,
+同步 202 与空队列排水两个见证现成即杀。新见证:流暂停帧
+(/agent/stream 的 pause 分支必须向订阅队列写 event:
+approval.paused 而非 event:error —— 用 body_stream 有界排水
+断言,keep-alive 永不终止所以不能裸排水)。sqlite_ffi 的缓存
+上限是内存契约非行为契约(淘汰与否行为相同),加 cache_len()
+内省访问器(_db_path_ref 先例)后 cap 见证即杀。__deinit__ 的
+rc>2 引用计数门判良性:rc==2 窗口要求订阅 dict 除源自身外无任
+何持有者,单元测试必有 cell 扇出列表或局部变量的额外引用。
+教训:①绑定文件继续选覆盖最全的 —— hitl 一文件同时覆盖三键;
+②流式响应的见证要排水 body_stream 且必须有界(队列空时源源发
+keep-alive);③内存契约类变异(缓存淘汰/池上限)加内省访问器
+是合法出路,不必硬等行为发散。
+## app 入册 + trace/export curated(225 轮)
+app.mojo 六变异点分类:597(max_body_size 0 契约)由既有
+test_limit_zero_blocks_all 即杀;787 的空 tag 被 _emit_tags 下游
+再滤、869/1046 是空洞长度守卫、998/1017 只在真实 serve 路径
+可达 —— 五点 runner 直接判良性。trace/export 两 curated 即杀:
+parentIdx 改名由既有 parentIdx 不可见见证杀;duration 守卫
+翻转需加严既有断言(finished span 的 durationMs 必须为数字,
+只查键存在杀不掉 —— null 值也算键出现)。orm/driver 判非可变
+异(纯 trait);ws/app 需活 WS 服务器暂缓;span.mojo 无条件面。
+教训:断言键存在 ≠ 断言值正确,守卫翻转常把值变 null,断言要
+钉到值形态(数字 vs null)。
+## toolkit + registration curated(226 轮)
+agent/toolkit 七 curated:六杀一编译无效 —— ToolPermission 自定
+义 __eq__ 未派生 __ne__,`p ==`→`p !=` 不编译,此类属编译级无效
+而非行为变异。三新见证:grep 恰 200 条上限(>=→> 发散在
+len==200)、bash 失败 [exit 3] 前缀(flip 把失败走成功臂且污染
+成功输出)、web_fetch 成功路径 —— or→and 后两守卫变体拒绝一切
+URI,拒绝见证无法区分,只能用真 200 响应杀:python -m
+http.server 18471 以 cwd=工作区起静态服务再 fetch a.txt(注意
+mock MCP server 对裸 GET 要 Session-Id 头,web_fetch 不带头,
+不可用)。mcp/registration 五 curated 全杀:五处
+`handler_name if != \"\" else name/uri` 三元键选择,新见证
+用 name=\"t1\" vs handler_name=\"impl_1\" 相异对,
+mcp_get_handler(\"impl_1\") 调用成功才对 —— 既有测试全用
+name==handler_name,键翻转不可观测。
+教训:①相异性是键选择类契约的命门,同名见证测不出键翻转;
+②or→and 守卫翻转会拒绝一切 —— 唯一杀法是补真成功路径见证;
+③自定义 __eq__ 的结构体,p == 翻转常不编译(无 __ne__),属编译
+级无效。
+## multi + http_state curated(227 轮)
+agent/multi 五 curated:slot 缓存/空计划/零 worker/planner 分支
+四杀 + 构造翻转崩溃即捕获 —— planner/aggregator 的 Optional 传
+参翻转触发原生崩溃,按崩溃类记。http_state 三杀一良性:审批命中
+反转由 hitl 全流程杀;in-flight 去重反转的新见证走了弯路 —— 我
+先假设同消息二次暂停共享同一 approval_id,实际设计是
+_pause_for_approval 对已存在 in-flight 直接 502(replay
+diverged);见证要按真实契约写,且测试前必须 agent_state_reset
+清前序测试遗留的 pending(否则首跑就 502)。no-db 守卫翻转由
+hitl 无 db 流程杀(AgentPersistence("") 崩溃);conn 缓存守卫在
+hitl 流不可达(db=="" 提前返回)判良性。
+教训:设计守卫的见证先读契约文档字符串 —— _pause_for_approval
+明确写了 \"answer 502 instead of minting a second approval\",
+凭直觉写共享 id 见证必错;进程内共享 cell 的套件,每个新见证
+开头要 reset。
+## cli/dev + http_approval curated(228 轮)
+cli/dev 四 curated 全杀:排除模式匹配反转与 skip 反转由同一个
+快照内容见证杀(snapshots 私有字段可直接访问,断言排除文件不入
+快照而被观察文件入);新文件见证(prev is None 臂)翻转后读
+None[0] 被 except:pass 吞掉返回 False,恰被 _has_changes()
+True 断言杀;同字节长度重写的 mtime-only 变化证明 or 是承重墙
+(sleep 0.05 保证 mtime 推进)。http_approval 七 curated 全杀:
+approve/reject/status 三 handler 的 404/409 守卫与重放去重守卫
+由 test_agent_hitl 一文件全包(503/202/502/409/404 流程齐全,
+绑定它而非 test_agent_approval);_task_json 三字段守卫翻转
+静默丢 approval_id/content/error —— 新见证直接 persist_save_task
+写入全字段行再 GET /agent/tasks/{id} 断言三字段在响应里。
+http/http3 判暂缓:11 条件全是 FFI/线程内部(rc/GIL/pthread),
+无可观测行为面;devtools/panel 无条件面。
+教训:字段省略类序列化守卫(!= "" 才输出)的杀法是写全字段行
+再断言每个字段都在 —— 翻转后静默丢字段无任何错误征兆。
+## agent/agent 收官 + ws/app 判非(229 轮)
+ws/app.mojo 判非可变异:仅有的两个条件(while True/CLOSE 分支)
+在模块文档字符串的示例代码里,真实代码只有两个薄包装
+(run_ws_server/multicore 直通 WsServer.serve),无可观测行为面。
+agent/agent 最后两条件入册:deny_tool 去重早退(翻转后二次
+deny 产生重复项,len 断言杀)与 allow_tool keep 过滤(翻转后
+丢掉其他黑名单项并静默重新启用被拒工具,内容断言杀)。至此
+227 个 .mojo 全部定性:197 键入册,30 个判非(垫片/纯 trait/
+无条件面/文档字符串/FFI 内部)。full gates 长跑回归通过
+(182s)—— 本轮还抓到并修掉一个我自己引入的未用变量警告
+(for i in range(250) → for _),零警告门禁是真的会把新见证
+拦下来的。
+教训:入册新见证后要立刻跑一次 full gates,零警告门禁会盯上
+测试代码里的未用变量。
+## auto 翻转器扩面:==/!=(230 轮)
+auto_mutants 此前只翻 < 系四算子,等值守卫全留给人工 curated。
+扩入 == ↔ != 后试跑三键:sqlite_ffi 1→33(FFI rc 检查极多,
+暂不入册)、http_pipeline 1→5(concurrent 无新增)。http_pipeline
+实跑 4 存活全在 HTTP 层,一个见证杀四:空 body→400(flip 后
+loads("") 起垃圾 run)、缺 input→400(flip 后空 input 起真 run
+答 200)、内存命中 run_id 轮询 200(has_rec 翻转让全部内存 run
+落到 404)、/runs 名单只含本管线(名字过滤翻转让别的管线的
+run 混进来)。教训:入册新见证后跑零警告门禁没拦住的点 —— 这次
+s[a:b] 切片与 loads 导入源(json.prelude 非 flare.json)都编译
+器当场抓了,fast gates 不编译测试代码,首验必须 mojo build。
+教训:等值守卫与序守卫同等承重,auto 翻转器不翻 == 是历史缺口;
+FFI 密集键(rc 返回码检查)的等值翻转大多崩在 ctypes 层,入册
+前先 --auto 试跑看 CRASHED 比例。
+## sqlite_ffi 等值翻转全量入册(231 轮)
+33 个 auto 等值翻转零崩溃、26 个被既有测试即杀 —— sqlite_ffi
+从 1 键扩到 33。7 存活定性:errmsg/column_name 的 ptr==0/n==0
+四守卫是防御性的(SQLite 对合法查询从不返回 NULL,strlen(0)
+不可达);:memory: 守卫是死代码 —— startswith("sqlite:///")
+分支先命中,精确匹配分支两个方向答案相同;__deinit__ 的 db==0
+守卫翻转后 sqlite3_close_v2(0) 是文档化的无操作。剩 547 的
+executemany 步循环:SELECT 进 executemany 才产生 _ROW 步,
+DELETE 与空 SELECT 直接 _DONE —— 首版见证用 DELETE 杀不动,
+换成 SELECT x FROM r WHERE x=?(真有行)后即杀。
+教训:①SQLite 语句类型决定 step 返回序列,见证必须选对语句;
+②防御性 NULL 守卫翻转到 strlen(0) 的 UB 路径,但触发条件在
+真实查询里不存在 —— 白名单并写明理由;③死守卫(被前一分支
+完全覆盖)是两个方向同答案的等价变异。
+## app openapidocs 入册 + graceful 定性(232 轮)
+app.mojo 增量 7 等值翻转分两簇:mount_openapi_docs 四守卫
+(GET 过滤/spec 探测/docs 探测/descs 过滤)由 test_openapi_docs
+绑 #tag 第二测试键全杀;SSL 守卫 965/992/993 在 run() serve 路径
+不可达不入册。descs 过滤的杀法走了弯路:用户同时注册两个 doc
+路由会早退(776 if has_spec and has_docs return),descs 循环根本
+不跑 —— 翻转不可达;既有 test 1 的 assert_false(\"/docs\") 杀不
+到,因为挂载路由在 walk 之后才加入,metas 里本就没有。真分支
+是\"只注册其一\":部分注册走 descs 循环,过滤守卫承重 —— 新见证
+只注册 /openapi.json,断言 stored spec 无泄漏。
+graceful 五 auto 翻转:1 即杀(timeout_ms),4 个 pthread/signal
+防御守卫测试流不可达,白名单化并注明理由;键不入册。
+教训:①早退分支让下游守卫不可达,见证要构造\"走到\"该守卫的
+输入(部分注册);②第二测试绑定用 #tag 键复用同一源文件;③
+调试变异最好手动 apply + 临时 dbg 测试打印,比盲改快。
+## 白名单复审 + persisted pending 见证(233 轮)
+白名单 116 条全量审计:auto 风格 114 条逐条回查源行(行号 +
+翻转后代码仍在原行)、curated 风格 2 条回查模式唯一性 —— 零漂移
+零孤儿。multi 的 ==/!= 增量为零(auto 1 条,已被 curated 覆盖);
+http_state 增量一条:persisted pending 按消息查回循环 —— 见证
+直接调用 _approval_id_for_message(模块内函数,无需 HTTP 流程):
+persist_upsert_approval 写 pending 行 + cfg_set db_path,内存
+无命中时回查持久层,断言按消息找到 id 且无关消息答空。
+教训:①curated 追加条目要插在该键 rules 列表闭括号之前,插到
+]) 之后会造裸元组语法错(好在 ast.parse 拦住了,文件未写坏);
+②模块内函数直接调用比走 HTTP 快得多,守卫在 db 配置流才可达
+时用 AgentPersistence(path) 造持久层前置。
+## openapi/gen 空值发射簇(234 轮)
+gen.mojo 991 行 95 条件,auto 试点 76 条:37 即杀、38 存活、
+1 崩溃 —— 最大的未扫面。本轮入册字段发射簇 10 条(#auto 第二
+测试键,gen 主键绑 test_openapi.mojo 已有 10 curated)。
+关键手法:省略空字段的守卫(`byte_length() > 0` / `len > 0`)
+翻转是 > → >=,两个方向只在**空值侧**分叉 —— 见证必须两头
+钉:满字段行断言逐字段在(byte-exact),再加空字段路线断言
+空值噪声("enum":[]/"minLength":0/"default":\"\"/
+"description":\"\"/"tags":[\"\"]/"summary":\"\")
+缺席。首版见证只有满字段行,5 个 byte_length 守卫存活 —— 它们
+的翻转对非空值与原版同输出,只有空路线才暴露。
+教训:>= 0 翻转对非负长度恒真,只做空值侧才可观测;单见证十
+守卫两方向各一断言,成本极低。
+## openapi/gen tag/params 簇(235 轮)
+gen#auto 10 → 20:path_tag 字节扫描器(前导斜杠/段扫描/标题化)
+与 parameters/required 数组发射。四个弯路:
+①path_tag 只在 auto_route_descs 里应用 —— 见证必须走 Router
+派生,RouteDesc.new 的 tag 参数不经过扫描器;
+②auto 生成器翻行内**第一个**匹配算子 —— 829/835 的实际翻转是
+第二个比较的 <=(122/90 边界):见证要用边界字符路径 /zoo →
+"Zoo"、/xZ → "Xz",改 first 比较的手动调试误杀方向;
+③重写见证时丢了 mixed body —— required 数组的逗号连接器翻转
+产生畸形 JSON,必须有含 required 字段的 spec 才暴露(JSON 解析
+断言);④820 end<=start 守卫:end<start 不可能,end==start 落到
+raw-empty 守卫同样返回 "" —— 等价变异白名单。
+教训:同行多算子的 flip 语义要看生成器实现,不看直觉;调试
+变异手动 apply 仍是最快路径(本轮三次)。
+## openapi/gen ref 工具 + 提取器簇(236 轮)
+gen#auto 20 → 32(24 杀 + 8 白名单)。新杀五条:
+_short_name 前导点边界(.Item → Item,一个断言杀 r<=0 翻转与
+_char_rindex 跳过 i=0 两个方向)、_append_unique_refs 去重与
+顺序(翻转后重复入列/新 ref 不入)、_extract_path_params 空花
+括号不产生无名参数、operationId 花括弧跳过分支(翻转后 alnum
+全被吞,断言 get_users_id_posts 字节精确)。白名单七条等价:
+_ref_targets 前缀恰在末尾/空名分支(原版也不产 ref)、escape
+尾发射追加空串、seen_refs 守卫对空 schema 无操作、path_params
+一过尾防护界、tag 赋值守卫覆盖默认空值。弯路:重写见证时丢
+mixed body 使 required 逗号断言失效 —— 已在 235 轮记过,本轮
+复核发现 operationsId 断言要放 Router 派生 spec 上。
+教训:ref 工具函数直接调用最小化见证面(5 断言杀 5 守卫);
+等价定性要写清不变量(原版在该边界同样不产 ref)。
+## openapi/gen 类型工具簇(237 轮)
+gen#auto 24 → 36(28 杀 + 10 白名单)。新杀四条:_json_type_of 的
+List[] 空内层(翻转后发射 items:string)、float SIMD 在下标 0
+映射 number(> 翻转边界,非 float SIMD 走 integer 分支对照)、
+_sub_index 等长针匹配(翻转后等长返回 -1)、全 Optional struct
+无 required 数组(_OptOnly 夹具,len(req) > 0 翻转必发射空数组)。
+白名单两条:点号不可能出现在反射类型名首位(等价)、_char_index
+start<0 归零防护界(调用方传 li+5 >= 5 不可达)。912 Optional
+前缀翻转对非 Optional 类型切片越界 —— 崩溃类定性,不入册。
+弯路:白名单 desc 含双引号(".\")时手写转义必错 —— 用 repr()
+生成;mutate.py 行尾混杂,锚点行尾要按目标行实测。
+教训:下标 0 是 >=/> 翻转的普遍分叉点 —— 反射类型名恰以哨兵串
+开头(SIMD[DType.float)时才可观测;全 Optional struct 是
+required 数组发射守卫的最小见证。
+## openapi/gen 收官:安全/分组/引用簇(238 轮)
+gen#auto 28 → 42(42 杀 + 10 白名单),gen.mojo 76 条 auto 全扫
+收官:52 即杀(含未入册者)、10 白名单、14 存活全部被 #auto 键
+见证覆盖。新杀 14:tags 去重/跳空、path 模板分组(去重 + found
+边界)、security 空表=public/钉列表、server_url 覆盖、basic
+scheme 无 bearerFormat、组件重名 raise、悬空 $ref raise(需注册
+无关组件才暴露翻转)、组件/安全/参数/required 四处逗号连接器
+(JSON 解析杀)、_char_index 首匹配。
+三个大弯路:
+①--auto 复扫默认绑主键测试(test_openapi.mojo),#auto 见证不
+生效 —— 复扫要 --test 指定;
+②入册脚本的上下文条目曾把 mut 写成 orig(替换条件用错行),六
+条空操作假存活;mutate.py 行尾混杂,ctx 条目必须按目标行实测
+行尾(LF/CRLF 混存)—— 用 splitlines(keepends=True) 原样切片;
+③修文件时一次错误拼接把测试文件复制出 182 行重复段 —— git
+checkout 回滚到提交版再干净叠加是唯一正解。
+教训:见证断言的观测点必须与守卫同函数(py(json_str) 丢了导致
+591 假存活);py_one 等计数 lambda 的返回值必须 assert_true 包
+裹;json.loads 对重复键宽容 —— 分组守卫用 count==1 断言。
+## http/negotiation 开面:q 值/排序/条件/Range 簇(239 轮)
+negotiation#auto 68 候选 → 53 杀 + 15 白名单,基线首扫 16 杀
+→ 37 存活 → 全灭。新增守卫簇:_parse_q 缩放(点分/空整数位/
+1-2 位小数刻度)、media_quality 排序(等秩升 q、specificity 逆转、
+类型通配)、select_encoding(identity/wildcard/显式拒绝)、
+best_language_match(前缀匹配/q=0 拒绝/通配降级)、etag 列表
+解析(空引号/空片段)、unmodified_since epoch 边界、parse_range
+(后缀/开区间/单字节/越界 416)、_lower 端点。
+关键教训:
+①入册脚本一次成型:splitlines(keepends=True) 原样切片 + 行尾
+保留 + 上下文自动增长,68 条零返工(238 轮六条空操作的教训已
+固化成模式);
+②flip 的算子选择看 rep 不能看行首:line 157 行首是 rank > best
+_rank 但实际翻第二个算子(rank == → !=)——见证必须按 rep 定向;
+③等秩分叉要升序 q(0.2→0.9):降序输入翻转后结果不变是假见证的
+典型形态(157/165 两处);
+④BENIGN_SURVIVORS 只重映射 SURVIVED——CRASHED 型良性(604 _trim
+hi 侧越界读)要同步扩展 remap 条件,白名单加进 rules 列表只会
+多出一条重复变异;
+⑤语言通配降级见证:tag 先行设 best_q,后随等 q 通配才可观测
+(277 单通配无分叉)。
+## http/static 开面:MIME/路径/Range 读簇(240 轮)
+static#auto 54 候选 → 51 杀 + 3 白名单,基线首扫 42 杀 → 11
+存活 + 1 崩溃 → 全灭。MIME 表 29 条已被既有测试钉死(零补刀)
+—— 好的表驱动测试天然免疫 flip;真正缺的见证在:path join 双侧
+(斜杠裁剪是条件式的,带斜杠/不带斜杠各有独立分叉)、ext 折叠
+端点 Z、_read_span_hashing 零计数保留窗、Last-Modified 戳记
+(epoch 是真日期 / 不可表示日期缺席而非空串 —— contains() 区分
+缺失与空值,HeaderMap.get() 区分不了)。
+白名单 4 条:seek(0,0) 定位当前位置是 no-op(258);left<0 时
+left-=n 更负但 while left!=0 语义不变(267);i<=hi 的 i==hi 一拍
+越界读崩溃 —— 任何保留字节输入立即死,断言面无法表达,归
+killed-equivalent(303);index='' 时 join(dir,'') 即目录本身,
+目录读取失败同样落 404(460,实测翻转下全套测试通过)。
+教训:①flare 库类型(HeaderMap.contains)是区分'缺失 vs 空值'
+的关键 API —— get() 返回 String 时两者不可分;②'裁剪有条件'
+的函数(join/ext/trim)见证必须双侧钉:裁剪路径 + 不裁剪路径,
+翻转在任何一侧都会走错;③目录作为文件的读取失败落 404 是
+static 的兜底语义 —— 460 类 flip 先跑全套再定性。
+## orm/migration 开面:回滚/历史/播种簇(241 轮)
+migration#auto 24 候选 → 22 杀 + 2 白名单,基线首扫 15 杀 →
+7 存活 + 1 INVALID-COMPILE → 全灭。脚本面(next_number/
+autogenerate/migrate_dir/rollback_dir)已被既有测试钉死;缺的
+见证全在 V2 API 面上:rollback_to(目标找到/后续回退/目标自留
+三头钉)、get_latest_version(None→版本两态)、seed 空列表、
+extra column 的 down 用 DB 原类型重建(INTEGER 而非 TEXT ——
+既有测试恰好用 TEXT,翻转后结果相同,是假钉)。
+白名单 2 条:pragma 双重守卫(len>0 and != "" 恒等,527);
+comptime for 展开里 fname == id_col 翻转产生编译错误 ——
+INVALID-COMPILE 类 killed-equivalent(519)。
+工具侧:BENIGN_SURVIVORS remap 从 (SURVIVED, CRASHED) 扩到
+(SURVIVED, CRASHED, INVALID-COMPILE) —— 崩溃与不可编译统一
+走白名单重映射。另修一处 239 轮插入造成的白名单行并行(功能
+正常但格式劣化)。
+教训:①假钉形态:既有断言钉的字面量恰好等于翻转后的字面量
+(TEXT vs TEXT)—— down 类型见证必须选与翻转目标不同的类型;
+②PythonObject 的 None 判定走 Python.evaluate('lambda v: v is
+None') + Python.int 桥,Mojo 侧无 is/bool 语义;③mut 参数
+(seed 的 data)传局部 var 直接传值即可,(^) 反而报'必须可变'。
+## graphql/parser 开面:词法/递归下降解析簇(242 轮)
+parser#auto 105 候选 → 95 杀 + 10 白名单,基线首扫 73 杀 →
+24 存活 + 2 崩溃 → 全灭。见证波覆盖:预算三态(validate 正性/
+恰好达界接受/token 预算)、未终止字符串落 delimiter 检查、全部
+7 种反斜杠转义逐字符钉死、负数 token 整体性、变量定义跳过的
+两侧、列表/对象 VALUE 级相等(长度断言看不见逗号消费失败)、
+游离指令恢复、无进展守卫必须推进、对象吞 } 偷选择。
+白名单 10 条:i==n 多跑一拍类(104/175/190 —— 哨兵 -1 落入
+跳过分支)、空列表拼接 no-op(384/431)、防御分支不可达(223,
+实证)、\/ 转义 else 同字符(156)、@ 循环 append 泄漏挂死
+(342, killed-equivalent)、未终止字符串段错误(140,
+killed-equivalent)、越界哨兵提前一拍抛(12)、收口检查段错误
+(124, killed-equivalent)。
+工具重大修复:342 flip 的 while != "@" 循环每轮 append 一个
+dict —— 无界内存增长触发系统 OOM killer,victim 随机选中
+runner(三次扫描死于 69/105,r2 幸存纯属竞态)。给变异体二进制
+加 RLIMIT_AS 4GiB(preexec_fn + resource.setrlimit)后,泄漏型
+变异自己死于 MemoryError → KILLED,342 首次被杀,runner 全程
+存活。另:runner 加 --from N 断点续扫;killpg 进程组击杀
+(start_new_session)已在此前修复挂死变异。
+教训:①'哨兵多跑一拍'类 flip(-1 落入跳过分支)是天然等价体
+—— OOB 读返 -1 后所有分支不命中;②长度断言防不住消费失败 ——
+列表/对象见证必须值级逐项断言;③挂死变异的两层防护 =
+进程组击杀(防超时残留)+ 内存上限(防 OOM 殃及 runner),缺一
+不可;④OOM 杀手的 victim 选择是竞态 —— 同一变异两次跑结果
+可能不同,不要把单次幸存当修复。
+## orm/pg/connection 开面:libpq FFI 守卫簇(243 轮)
+connection#auto 37 候选 → 5 杀 + 32 白名单。pure 测试面只能
+ import _bind/_quote_ident/_trim 三个纯函数,37 条守卫大多在
+Connection/Statement/Transaction 方法体内。破局点:**坏连接
+依然分配**——PQconnectdb 到拒绝端口返回非 0 的 BAD conn,空
+cell 持 0,两者之间:connect 失败 08001(828)、_open_conn 关闭
+守卫(439)、NULL-result 错误回退(296)、空 PQcmdTuples→0
+(261,libpq 对 NULL res 返回空串,安全)全部纯测可达,4 条
+转杀。裁剪循环 153/160 多读一拍越界崩溃(killed-equivalent)。
+其余 30 条 whitelist 为 live 面:test_pg_live.mojo 覆盖(无服
+务器时优雅跳过),pure 面构造不出非 0 conn 或 PG_DIAG 字段。
+教训:①FFI 守卫面的纯测破局 = '坏连接依然分配'—— refused
+conninfo 的 PGconn 指针非 0,配合 PQmakeEmptyPGresult/PQcmd-
+Tuples(NULL) 可把错误构造路径拉进 pure 面;②libpq 对 NULL
+参数的防御(PQcmdTuples/PQresultErrorField)让 NULL-result 见
+证免于段错误;③live-only 守卫白名单要写明覆盖者(test_pg_live),
+否则白名单变成无人认领的债。
+## orm/pg/_ffi 开面:零句柄契约簇(244 轮)
+_ffi#auto 32 候选 → 5 杀 + 27 白名单。见证把 libpq 包装层的
+'0 is ignored' 契约逐条钉死:8 个 conn 方法 + 12 个 result 方法
+的 0 句柄安全返回(PQstatus(0)=BAD、PQresultStatus(0)=FATAL、
+PQfnumber(0)=-1、PQgetisnull(0)=True……)、空 COPY 载荷排队
+no-op(_param_arrays 错位 nulls/oids 必抛、65535 线上限恰好
+接受)。5 杀:_cstr 空串短路(184)、错误消息回退路径(624,与
+connection 的 296 联动)、空 COPY 载荷(1028)、nulls 错位校验
+(1303,翻转在空 oids 的 65535 见证上提前抛)、65535 边界
+(1311,>= 多拒一档)。177/1295 段错误重映射(killed-equivalent)。
+白名单最大一簇(22 条):libpq 自身对 NULL 句柄有防御 —— 实测
+翻转后 fn(0) 不崩且返回与守卫一致的安全值,守卫与翻转收敛同
+值,观察等价;3 条泄漏类(freemem 跳过)进程内不可观察。
+教训:①包装层的 0 守卫与 libpq 的 NULL 防御双重兜底时,翻转
+是等价体 —— 见证钉契约仍有价值(防 libpq 版本变化后防御消失);
+②Mojo var 形参需要 ^ 转移,借用形参加 ^ 会触发零警告门禁 ——
+按列号区分两类参数;③白名单插入脚本注释续行漏 # 会被 ast.parse
+拦下(写入前解析救了文件)。
+## graphql/types 开面:执行预算/订阅通道/SDL 簇(245 轮)
+types#auto 56 候选 → 50 杀 + 6 白名单,基线首扫 34 杀 → 22 存
+活 → 全灭。见证波:执行预算三边界(恰好达界接受/超界抛/
+plan_call 次达帽)、_validate_input 边界五重(scalar root 恰在
+node/depth 帽、4 键恰满剩余容量、4 列表项同界、字节帽恰好
+落点)、_budget_free(0) no-op、订阅通道规则(命名多操作文档、
+query 文档路由、单字段 ok)、内联片段双侧(不匹配整体丢弃/
+匹配保留且过滤)、嵌套 child_type 驱动子类型 resolver、SDL
+发射器(描述栅栏/非空标记/枚举块)。
+白名单 6 条:byte_length/len >= 0 恒真等价 ×3(1523/1526/
+1830,短路语义下条件与 orig 全输入同值)、空 sub 走 _filter_
+value 早退拷贝(1670)、unsafe_free(NULL) 是 no-op(408,实证)、
+pop 空栈段错误(444,killed-equivalent)。
+两条顽固存活的破局:①1464 flip 把匹配型内联片段丢弃后,子
+选择清空触发叶子透传 —— 原对象键原样出现在响应里,见证必须
+断言'无多余字段'而非'有请求字段'(resolver 数据带 email 键,
+断言其不在结果中);②1826 flip 给无描述类型发空栅栏 —— 见证
+需要注册一个无描述类型,且栅栏 needle 恰为 6 引号(首版差一
+个引号致假阴性)。
+教训:①'过滤器翻转'的观察面在多余字段而非缺失字段 —— 被清
+空的子选择走叶子透传,值反而更多;②字符串 needle 数错一个字
+符,见证就静默失效 —— 首扫后残余存活要手动应用 flip 跑见证,
+看 FAIL 消息是不是预期那条。
+## orm/pg 纯函数三键开面:result/sqlstate/config(246 轮)
+result 13 + sqlstate 11 + config 6 = 30 候选 → 19 杀 + 11 白名
+单 + 1 崩溃重映射(259 one-past-end 越界直读,非法指令)。config
+6/6 零见证全杀(既有测试已密);sqlstate 见证钉字节 0 的 token、
+恰两字节的 class、恰超一个码点的 display 截断;result 见证钉
+Row 的 one-past-end 列索引(259,flip 越界直读即崩)。
+白名单 11:sqlstate 2 条等价(a==z 空切片收敛;end==0 不可达
+分支);result 8 条 Result 级守卫 —— 纯面构造不出真实 PGresult
+(_ffi 未包装 PQmakeEmptyPGresult),test_pg_live 覆盖。
+教训:①'构造不可达'与'守卫不可达'要分开定性 —— Result 级边
+界守卫逻辑上可测,但纯面没有 PGresult 工厂;包装 PQmakeEmpty-
+PGresult 是为测试改被测源,会让下轮多出新候选,权衡后选 live
+白名单;②_MOJO 字面量差一形即静默失效 —— ellipsis 标记是
+U+2026 单字符,ASCII 三点 find 永假,崩溃栈直接指出是哪条
+check 而非哪一行,证据链要读完。
+## wire codec 大面与 http 粘合:text/http(247 轮)
+text 85 候选 → 59 杀 + 26 白名单;http 6 候选 → 3 杀 + 3 白名
+单。text 见证:hex 顶位 9/F 含端、八进制 \\377 恰 255、year 1
+非 BC、数字串恰在串尾的 11 条边界(日期/时间/时间戳/时区 ——
+flip 全部越界读崩溃);http 见证:sys 模块契约(未挂载状态报
+错、默认调优 dict、订阅运行时单次构建缓存)。
+白名单 26+3:while < → <= 越界读崩溃 20 条(内存安全网)、bool
+解码 flip 行不编译 2 条(INVALID-COMPILE)、消息收敛 2 条(196
+flip 与范围检查抛同一 out-of-range;isinf 分支内 v == 0 不可
+达)、单点不可达 3 条(days == Int32.MIN 等)、handler 粘合 3 条
+(kind 路由需 Request mock 设施,kind 契约由 types#auto 覆盖)。
+教训:①isinf 分支内写 v == 0 见证 —— 断言面在分支外,写见证
+前先证明单点可达,否则崩在原始代码上(这次原始测试直接崩核
+暴露);②Python.evaluate 只编译表达式,import + 语句序列要用
+lambda(s.__dict__.pop(k, None))形式;③handler 粘合面的 kind
+契约已被 types#auto 覆盖,白名单引用上游见证而非留债。
+## sqlite_ffi 开面与 rowvalue 重复入册撤销(248 轮)
+sqlite_ffi 33 候选 → 31 杀 + 2 白名单。148/151(错误消息
+保真:flip 把一切 SQLite 错误坍缩成占位符/空串)、248/251(列
+名保真:flip 让列名坍缩空串)由见证转杀;180 是死码 —— starts-
+with('sqlite:///')第一分支已把 :memory: URL 截走,第二分支不
+可达;99 是 __deinit__ 析构面(close(NULL) no-op,析构顺序不
+可观察)。
+rowvalue 重复入册撤销:36 候选其实在 207 轮已全量定性(NUL
+终止符等价 + 崩溃类),#auto 键与 207 轮 manual 键同源双计 ——
+撤销本轮 #auto 键,见证波保留(test_boundary_edges 钉 one-
+past-end 与解析器串尾边界,与 207 轮网重叠但加厚)。
+教训:①入册前先 grep 工具里有没有同源键 —— mutate.py 的键既
+可以挂在 manual 名下(207 轮 rowvalue)也可以挂在 #auto 名下,
+auto_mutants 的候选池对同一文件恒同,双键就是双计;②'死码'
+与'分支内单点不可达'不同:180 是前缀分支吞掉整个输入空间,
+证明只需读分支顺序,不需要构造输入。
+## security 哈希三件套与 i18n 开面(249 轮)
+五键 55 候选 → 42 杀 + 6 良性白名 + 7 崩溃重映射,全灭。sha256/
+sha512 各 1 条(padding 循环 flip 越界段错误),md5 8 杀 + 2 崩
+溃 —— 算术展开型文件的候选极少,分支集中在 padding/轮函数。
+i18n/core 见证:段首 ';q='(67)、小数含 '0'(87)、';' 开头段产
+生空 tag(126)、首位精确命中与子 tag 命中(183/189)、全空格
+trim 实证段错误(40);白名 6 条 NUL 终止收敛 + 空名/空串单点。
+i18n/middleware 原绑 test_i18n_fallback.mojo 只测 core.resolve_
+locale,12 条全存活 —— 改绑 test_i18n.mojo(含 mount 校验与请
+求流)后 11 杀 + 1 崩溃全灭。95/103 经 sys 挂载契约、192/202
+经 mount_i18n(Nova() 纯构造)钉死。
+教训:①绑定选测试要按语义面,不按 auto_mutants 暴力最优 ——
+middleware 的正确绑定是含 mount/请求流的 test_i18n.mojo;
+②mount_i18n(mut app: Nova) 的 app 参数纯构造即可,校验逻辑
+不需要真服务器;③fmt 后 borrowed ^ 转移警告会卡 full gates
+(非弃用警告零容忍),入册见证要过 fmt 无警。
+## a2a 家族开面与扫描残留事故(250 轮)
+五键 28 候选 → types 15/15、http 3/3 零见证全杀(既有 a2a 测
+试网已密);client 5 杀 + 1 白名(n==0 flip 放行后 resize(0)+
+memcpy(0) 等价);ws/app 唯一候选在模块 docstring 的 echo 示例
+里 —— 无观察面,白名;http3 三个候选无离线测试面(test_h3 需
+外部 h3_server 起在 8443,BASELINE-FAIL)→ 撤键留待 harness。
+**扫描残留事故**:pkill 打断 mutate.py 于 client line 50 突变
+应用期,源码残留 `!=` 版 _object_has(第一个不匹配键即返回
+True,单键对象恒 False),连环基线失败被误读为"真 bug"排查
+近一小时 —— git diff HEAD 定位后 checkout 还原。mutate.py 的
+try/finally 还原只保护正常退出;**任何强杀后必须 git status
+查残留**。候选定性时若行为诡异,先 diff 工作区再怀疑代码。
+## /tmp/inspect.py 污染事故与 MCP 回归修复(251 轮)
+探面:devtools/panel、http/offload、trace/span、trace/pyops、
+core/lifecycle、llm/provider/wire 全部零候选(无 if/while 面)。
+**事故**:235 轮遗留的调试脚本 /tmp/inspect.py 撞了 stdlib 模块
+名 —— Mojo 运行时初始化 CPython 时 spawn ``python3 -c`` 子进程
+定位 stdlib,``python3 -c`` 把 CWD 前置 sys.path,而二进制位于
+/tmp 时嵌入解释器的模块解析落在 /tmp/inspect.py 上:import
+inspect 即执行调试脚本(打印 235 轮的 4 条候选报告 —— "报告
+行之谜"),且模块无 signature 属性 → concurrent.futures 的
+submit 链路(3.14 内部走 inspect)在 MCP _invoke_handler 处抛
+AttributeError,异常臂遮蔽超时臂,test_mcp_tool_timeout 红。
+连环误导:先当成真 bug 排查 handler/线程池,再当成环境敏感;
+最终 strace -e write,execve 抓到 shim sitecustomize 的加载
+链,打印 inspect.__file__ 定位到 /tmp/inspect.py。删除后
+test_mcp 32/32 回绿(33/33 含新见证)。
+py_capi 回补:直接契约见证钉死(含键 True/缺键 False/非 dict
+False/无 stale error),line 47 flip '<= 0' 只影响空 dict ——
+空 dict 的 contains 也必 False,PyErr_Clear 无错误时 no-op,
+收敛同值,白名。
+教训:①调试脚本绝不能以 stdlib 名字放进 CWD 或 /tmp ——
+python3 -c 的 sys.path[0] 是 CWD,嵌入解释器还有更多路径来源;
+②诡异行为先查 __file__/sys.path 再怀疑代码 —— 一次 print 定
+位;③strace -e write 直接给 write 来源,比猜测快得多;④环境
+变量(PYTHONPATH shim)会牵连子进程 —— 对照实验隔离变量。
+## 收官探面:全库 uncovered 清零(252 轮)
+全量盘点 src 下未开面文件(修正正则漏数字后):有测试配对的
+小文件(http body/cookie/request/response/url/offload/encod-
+ing/form、trace/span、llm/wire、version)全部零候选 —— 它们
+是转发/别名/单语句文件,无 if/while 翻转面;main.mojo 的
+workers_arg 候选是服务器启动参数,离线不可扫。
+ws_server.mojo(11 候选)是唯一的真发现:独立 demo 入口,
+echo/chat/counter 路由分支 —— grep 全仓无任何代码引用它的
+handler(引用全是 nova.ws 库的 run_ws_server),test_ws 测的
+是库函数。demo 行为没有离线测试面,整键白名留待 e2e。
+至此 **src 下所有含分支的库代码都已有键覆盖**;剩余 uncovered
+均为零分支文件或启动面。campaign 从'开面'转入'深挖'阶段:
+handler harness 建设(消 http 粘合白名单)与既有键的复扫
+refresh 是主要方向。
+## handler harness 之债清偿:graphql/http 粘合白名转杀(253 轮)
+graphql/http#auto 的三条粘合白名(158 空体 400 / 190 kind==ok
+/ 206 kind==error)登记于 247 轮,理由是'无 handler harness'。
+253 轮建设 harness 时发现:**TestClient 设施早已存在** ——
+test_graphql_http.mojo 用 Nova() + register_routes + Test-
+Client.post 走完整 handler 流:empty_body_400 杀 158,subs-
+cription_sse 杀 190,subscription_validation 杀 206;sys 模块
+契约(28/63/82)也由 unmounted_state 测试覆盖。
+根因不是缺设施,是 247 轮把 #auto 键绑到了 test_graphql.mojo
+(单元面,无 HTTP 流) —— **改绑测试文件即转杀,零新见证**。
+白名区三条撤销,6/6 全杀。grep 全仓 harness 类白名已清零。
+教训:白名定性时先 grep 是否已有别的测试文件覆盖同一路径 ——
+'缺设施'可能是'绑错文件'。TestClient/Nova() 纯构造就是
+handler harness 的全部要件。
+## refresh 开面:骨架键的 auto 全集补扫(254 轮)
+对比 MUTANTS 静态条目数与 auto_mutants 全候选发现:200-212 轮
+的骨架键(每键手写 4 条精选)漏掉了 auto 引擎可达的大量条件
+行 —— tasks/redis_client(auto 64 vs 4)、testing/transport
+(42 vs 4)、agent/state_cell(35 vs 4)、routing/router(31 vs
+4)、cli/doctor(28 vs 4)、core/datetime(24 vs 9)……
+首轮补扫 agent/state_cell:35 候选 → 31 杀 + 3 白名(历史定性
+保留),其中三条新见证:①索引 miss 时 tool_approved 的兜底扫描
+仍 grant(pop 索引强制走扫描臂);②撤销 newest credit 后索引
+repoint 到更早的同工具双胞胎(earliest-wins 语义);③gate 拆
+键:decide 属 ApprovalGate 而非 cell,647 改绑 test_agent_
+approval 后 1/1 杀 —— 又一次'绑错文件'而非缺见证。
+教训:①approval_put 的工具索引保 earliest(known_tool 时不覆
+盖),repoint 语义是'指回更早的 credit';②decide 在 Approval-
+Gate 上,cfg_get 的 gate 检查与 cell 的扫描臂属于不同测试文件
+—— 拆键比改绑整键更精确。
+下一轮继续 refresh:cli/doctor 15 存活(serve 参数面)为主攻。
+## doctor 收官 + auto 单比较限制的发现(255 轮补完)
+第二轮见证(计数器从首字节计数/PATH 走查/port 1/无路由 WARN/
+单 worker 不需 reuse_port)再转杀 3 条;port 双比较行的 auto
+rep 只翻首个比较(<=→<),port=65535 是唯一区分点 —— 第三个
+断言杀掉 634/652 双条。auto_mutants 的**单比较限制**:每行
+只翻第一个出现的比较符(longest-first),双比较行的一半变异
+空间永久缺席 —— 这是引擎已知边界,双比较行需 manual 键补。
+7 白名:514/616(version/mojo_bin 恒非空,>= 恒真同臂)、
+313/316/318(PATH 解析边界收敛)、322(目标在首段命中,末段
+break 不可达,留 PATH 注入 harness)、772(需 raw offload
+entry)。271 CRASHED(越界读)= killed-equivalent。
+附带发现:_count_of 的 docstring 说 non-overlapping 但实现是
+重叠计数(find 从 pos+1) —— 修 docstring 对齐实现,行为不变。
+意外收获:port=1 边界断言设计失误(round-2 只测了 FREE_
+PORT),port=65535 才是 auto rep 的区分点 —— **设计杀点前
+先看引擎实际生成的 rep**,不要按对称假设。
+**终态:doctor 28 发 = 20 杀 + 7 白名 + 1 崩溃等价,fast+full
+gates 过(210s)。台账事故:磁盘满截毁 docs/mutation.md(只剩
+20 行),从 7c182a0 恢复全文并重放两章 —— 写文件前应检查空间,
+重要台账考虑原子写。
+## 基线(224 键 1811 发 = 1438 杀灭 + 264 良性存活 + 17 崩溃类)
+(219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
+  (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
+  唯一集计 —— 联合杀灭口径)
+  (app_handler 四键为同一 13 变异集 × 4 绑定:52 次执行按发计,
+  变异按唯一集计 —— 联合杀灭口径)
+
+| 模块 | 发数 | 杀灭 | 良性 | 测试 |
+|---|---|---|---|---|
+| `http/static` | 3 | 3 | — | test_static |
+| `core/clock` | 3 | 3 | — | test_clock |
+| `core/fsio` | 4 | 4 | — | test_fsio |
+| `core/mmap` | 3 | 3 | — | test_mmap |
+| `security/redact` | 4 | 4 | — | test_credential_redaction |
+| `security/sha256` | 4 | 4 | — | test_sha256 |
+| `security/sha512` | 4 | 4 | — | test_sha512 |
+| `security/md5` | 4 | 4 | — | test_md5 |
+| `i18n/core` | 4 | 4 | — | test_i18n |
+| `http/streaming` | 4 | 4 | — | test_streaming |
+| `observability/sampler` | 4 | 4 | — | test_sampler |
+| `security/headers` | 4 | 4 | — | test_middleware_config |
+| `middlewares/requestid` | 4 | 4 | — | test_middlewares |
+| `middlewares/legacy_errors` | 4 | 4 | — | test_middlewares |
+| `orm/pyparams` | 4 | 4 | — | test_sqlite_ffi |
+| `orm/pg/config` | 4 | 4 | — | test_pg_pure |
+| `middlewares/recovery` | 4 | 4 | — | test_middlewares |
+| `middlewares/problem` | 4 | 4 | — | test_problem_details |
+| `routing/group` | 4 | 4 | — | test_url_for |
+| `observability/trace/store` | 6 | 6 | — | test_trace_span |
+| `cache/types` | 4 | 4 | — | test_response_cache |
+| `graphql/types` | 4 | 4 | — | test_graphql |
+| `agent/state_cell` | 4 | 4 | — | test_agent_state_cell |
+| `agent/store` | 4 | 4 | — | test_agent_persist |
+| `mcp/oauth` | 4 | 4 | — | test_mcp_oauth |
+| `devtools/types` | 4 | 4 | — | test_devtools |
+| `llm/extra` | 4 | 4 | — | test_llm_extra |
+| `mcp/client` | 4 | 4 | — | test_mcp_client_sse |
+| `observability/trace/native` | 4 | 4 | — | test_trace_span |
+| `cli/doctor` | 4 | 4 | — | test_serve_doctor |
+| `testing/transport` | 4 | 4 | — | test_transport_client |
+| `orm/async_engine` | 6 | 6 | — | test_async_orm |
+| `http/tls_server` | 4 | 4 | — | test_tls_timeouts |
+| `llm/max_engine` | 4 | 4 | — | test_llm_extra |
+| `mcp/server` | 4 | 4 | — | test_mcp |
+| `cli/commands` | 4 | 4 | — | test_cli_unit |
+| `agent/tool` | 4 | 4 | — | test_agent_as_tool |
+| `http/auth` | 4 | 4 | — | test_http_auth |
+| `agent/metrics` | 4 | 4 | — | test_metrics_registry |
+| `validation/field` | 4 | 4 | — | test_validation |
+| `utils/logging` | 4 | 4 | — | test_logging_unit |
+| `core/optional_deps` | 4 | 4 | — | test_optional_deps |
+| `cli/interpreter` | 4 | 4 | — | test_cli_runner |
+| `mcp/wire` | 4 | 4 | — | test_mcp_client |
+| `ws/room` | 4 | 4 | — | test_wsroom |
+| `orm/session` | 4 | 4 | — | test_orm |
+| `orm/pool_session` | 7 | 7 | — | test_pool |
+| `orm/engine` | 3 | 3 | — | test_orm |
+| `orm/relationships` | 1 | 1 | — | test_rel_mig |
+| `agent/vendor` | 4 | 4 | — | test_agent |
+| `http/sse_fanout` | 4 | 4 | — | test_sse_journal_fanout |
+| `orm/pool` | 8 | 8 | — | test_pool |
+| `http/sse_journal` | 4 | 4 | — | test_sse_journal |
+| `agent/engine_tools` | 4 | 4 | — | test_agent_toolkit |
+| `events/redis_bus` | 4 | 4 | — | test_redis_bus |
+| `http/sse` | 4 | 4 | — | test_sse_replay |
+| `tasks/redis_client` | 4 | 4 | — | test_redis_broker |
+| `events/types` | 4 | 4 | — | test_event_bus |
+| `tasks/scheduler` | 4 | 4 | — | test_task_scheduler |
+| `tasks/broker` | 4 | 4 | — | test_redis_broker |
+| `ws/heartbeat` | 4 | 4 | — | test_ws_heartbeat |
+| `events/bus` | 4 | 4 | — | test_event_bus_cross_process |
+| `cache/redis_cache` | 4 | 4 | — | test_redis_cache |
+| `agent/parallel` | 4 | 4 | — | test_agent_parallel |
+| `agent/session` | 4 | 4 | — | test_agent_session |
+| `cache/store` | 4 | 4 | — | test_response_cache |
+| `ws/bus` | 4 | 4 | — | test_wsroombus |
+| `di/container` | 4 | 4 | — | test_di |
+| `observability/metrics` | 4 | 4 | — | test_metrics_registry |
+| `observability/registry` | 4 | 4 | — | test_metrics_registry |
+| `core/scope` | 4 | 4 | — | test_session_scope |
+| `core/request` | 4 | 4 | — | test_request |
+| `routing/router` | 4 | 4 | — | test_router |
+| `routing/versioning` | 4 | 4 | — | test_api_versioning |
+| `security/jwt` | 4 | 4 | — | test_jwt |
+| `validation/schema` | 9 | 9 | — | test_validation |
+| `security/csrf` | 4 | 4 | — | test_csrf |
+| `middlewares/cors` | 4 | 4 | — | test_cors |
+| `routing/url_for` | 4 | 4 | — | test_url_for |
+| `security/hash` | 4 | 4 | — | test_password_hash |
+| `core/exception` | 4 | 4 | — | test_exception |
+| `middlewares/ratelimit` | 4 | 4 | — | test_ratelimit |
+| `http/problem` | 7 | 7 | — | test_problem_details |
+| `a2a/http` | 0 | 0 | auto N/A | test_a2a_http |
+| `http/responses` | 4 | 4 | — | test_responses |
+| `middlewares/compression` | 4 | 4 | — | test_compression |
+| `i18n/middleware` | 4 | 4 | — | test_i18n |
+| `observability/health` | 4 | 4 | — | test_observability |
+| `orm/pg/sqlstate` | 4 | 4 | — | test_pg_pure |
+| `orm/pg/result` | 4 | 4 | — | test_pg_pure |
+| `orm/pg/params` | 4 | 4 | — | test_pg_pure |
+| `orm/pg/_ffi` | 4 | 4 | — | test_pg_pure |
+| `orm/pg/connection` | 4 | 4 | — | test_pg_pure |
+| `middlewares/configs` | 4 | 4 | — | test_middleware_config |
+| `graphql/parser` | 4 | 4 | — | test_graphql |
+| `security/bcrypt_pbkdf` | 4 | 4 | — | test_bcrypt_pbkdf |
+| `security/blowfish` | 4 | 4 | — | test_bcrypt_pbkdf |
+| `orm/query` | 4 | 4 | — | test_orm |
+| `http/client` | 4 | 4 | — | test_http_client_policy |
+| `observability/trace/context` | 4 | 4 | — | test_trace_span |
+| `llm/provider/sse` | 4 | 4 | — | test_llm_openai_e2e |
+| `llm/types` | 4 | 4 | — | test_llm_anthropic |
+| `orm/migration` | 4 | 4 | — | test_migration_v2 |
+| `llm/streaming` | 4 | 4 | — | test_llm_anthropic |
+| `tasks/types` | 4 | 4 | — | test_background_tasks |
+| `mcp/types` | 4 | 4 | — | test_mcp |
+| `session/middleware` | 4 | 4 | — | test_session |
+| `observability/logger` | 4 | 4 | — | test_logging_unit |
+| `observability/otlp` | 4 | 4 | — | test_otlp |
+| `security/blowfish_tables` | 4 | 4 | — | test_bcrypt_pbkdf |
+| `mcp/sse` | 4 | 4 | — | test_mcp_client |
+| `agent/pipeline` | 4 | 4 | — | test_agent_pipeline |
+| `core/rand` | 3 | 3 | — | test_rand_uuid |
+| `core/uuid` | 3 | 3 | — | test_rand_uuid |
+| `core/json_escape` | 4 | 4 | — | test_json_escape |
+| `http/httpdate` | 6 | 6 | — | test_httpdate |
+| `http/negotiation` | 2 | 2 | — | test_content_negotiation |
+| `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
+| `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
+| `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
+| `graphql/parser#auto` | 105 | 95 | auto 95 杀 + 10 良性(白名单含 2 崩溃重映射) | test_graphql |
+| `orm/pg/connection#auto` | 37 | 5 | auto 5 杀 + 32 良性(FFI 守卫面,live 面覆盖) | test_pg_pure |
+| `orm/pg/_ffi#auto` | 32 | 5 | auto 5 杀 + 27 良性(libpq NULL 防御等价 22 + 崩溃重映射 2) | test_pg_pure |
+| `graphql/types#auto` | 56 | 50 | auto 50 杀 + 6 良性(边界恒真等价 4 + NULL 释放 no-op 1 + pop 空栈崩溃 1) | test_graphql |
+| `orm/pg/result#auto` / `sqlstate#auto` / `config#auto` | 30 | 19 | result 4 杀 + 9 良性(Result 级 live 面 7 + 等价 2)、sqlstate 9 杀 + 2 良性、config 6/6 全杀 | test_pg_pure |
+| `orm/pg/text#auto` / `graphql/http#auto` | 91 | 62 | text 59 杀 + 26 良性(边界转崩溃 20 + 消息收敛 3 + 单点不可达 3)、http 3 杀 + 3 良性(handler 粘合面) | test_pg_pure / test_graphql |
+| `orm/sqlite_ffi#auto` | 33 | 31 | 148/151/248/251 转杀(错误消息/列名保真见证),180 死码 + 99 析构面 2 白名 | test_sqlite_ffi |
+| `security/sha256` / `sha512` / `md5` / `i18n/core` / `i18n/middleware` | 55 | 42 | sha 系 2 崩溃重映射、md5 8 杀 + 2 崩溃;core 23 杀 + 8 白名;middleware 11 杀 + 1 崩溃(改绑 test_i18n.mojo 后全灭) | 各自测试文件 |
+| `a2a/types` / `a2a/http` / `a2a/client` / `ws/app` | 25 | 23 | types 15 + http 3 全杀零见证;client 5 杀 + 1 等价白名(n==0 空 memcpy);ws 唯一候选是 docstring 示例(无观察面);http3 撤键(集成测试依赖外部 h3_server) | 各自测试文件 |
+| `py_capi#auto` | 1 | 0 | 直接契约见证(含键 True/缺键 False/非 dict False/无 stale error);line 47 良性白名(空 dict 收敛) | test_mcp |
+| `ws_server#auto` | 11 | 0 | demo 入口整键白名(全仓无引用,行为无离线面);其余 uncovered 文件零候选(main.mojo 的 workers_arg 为启动面留待 harness) | test_ws(库函数面) |
+| `agent/state_cell#auto` + `#gate` | 36 | 32 | refresh 开面(骨架键仅 4 条,auto 全集 35):索引兜底扫描/撤销 repoint/未开 gate approve 三见证转杀;647 拆键绑 test_agent_approval | test_agent_state_cell + test_agent_approval |
+| `cli/doctor#auto` | 28 | 20 | 双轮见证(建议分支两侧 + 计数器/PATH/边界端口);7 白名(version/mojo_bin 恒非空、PATH 解析边界、offload 需 harness)+271 崩溃等价 | test_serve_doctor |
+| `http/negotiation` (reval) | 2 | 2 | — | test_static |
+| `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
+| `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
+| `core/json_escape` (scan) | 4 | 4 | — | test_json_escape |
+| `observability/registry` (global) | 4 | 4 | — | test_metrics_registry |
+| `core/datetime` (localnow) | 4 | 4 | — | test_core_datetime |
+| `observability/trace/native` (tracestate) | 4 | 4 | — | test_trace_span |
+| `agent/state_cell` (global) | 4 | 4 | — | test_agent_state_cell |
+| `graphql/http` | 4 | 4 | — | test_graphql_http |
+| `cli/options` | 4 | 4 | — | test_cli_unit |
+| `serialization/body` | 4 | 4 | — | test_serialization |
+| `testing/cookies` | 4 | 4 | — | test_cookie_jar |
+| `agent/types` | 4 | 4 | — | test_llm_extra |
+| `llm/structured` | 4 | 4 | — | test_llm_structured |
+| `llm/provider/anthropic` | 3 | 3 | — | test_llm_anthropic |
+| `llm/provider/openai` | 3 | 3 | — | test_llm_openai_e2e |
+| `app.mojo#startup` | 1 | 1 | — | test_lifecycle |
+| `app.mojo#rawpost` | 1 | 1 | — | test_python_free_lane |
+| `cli/scaffold` | 3 | 3 | — | test_cli_unit |
+| `a2a/types` | 4 | 4 | — | test_a2a |
+| `http/responses#array` | 1 | 1 | — | test_json_response |
+| `observability/trace/context#bounds` | 5 | 5 | — | test_tracestate |
+| `orm/query#bare` | 4 | 4 | — | test_orm |
+| `orm/query#limoff` | 6 | 6 | — | test_orm |
+| `orm/query#orderby` | 5 | 5 | — | test_orm |
+| `orm/query#groupby` | 3 | 3 | — | test_orm |
+| `orm/query#wherejoins` | 3 | 3 | — | test_orm |
+| `orm/query#updexec` | 3 | 3 | — | test_orm |
+| `core/datetime` | 14 | 14 | auto 12/17 + 3 良性,2 崩溃类 | test_core_datetime |
+| `http/httpdate` | 13 | 13 | auto 13/20 + 7 良性 | test_httpdate |
+| `orm/rowvalue` | 4 | 4 | auto 4/15 + 9 良性,2 崩溃类 | test_rowvalue |
+| `orm/mysql` | 6 | 6 | auto 6/7 + 1 良性(186 离线不可达) | test_mysql_dsn |
+| `datastar` | 6 | 6 | auto 6/6 | test_datastar |
+| `http/app_handler` | 1 | 1 | auto,4 绑定联合 8/13 + 4 等价 + 1 崩溃 | test_testclient |
+| `http/app_handler#bodylimit` | 2 | 2 | auto(杀 218/505) | test_body_limit |
+| `http/app_handler#legacy` | 4 | 4 | auto(杀 593/595/597/602) | test_problem_details |
+| `http/app_handler#purelane` | 1 | 1 | auto(杀 393) | test_python_free_lane |
+| `core/middleware` | 0 | 0 | auto 0/2,2 崩溃类(索引恰界 OOB) | test_middleware |
+| `routing/raw` | 2 | 2 | auto 2/3 + 1 良性(sp 鸽笼) | test_routing_raw |
+| `gateway` | 1 | 1 | auto 1/1 | test_gateway_wsgi_asgi |
+| `middlewares/logger` | 3 | 3 | auto 3/4 + 1 良性(带等价) | test_logger_fields |
+| `app.mojo#lifecycle` | 0 | 0 | auto,6 唯一变异 × 3 绑定,联合 1/6 + 5 等价 | test_lifecycle |
+| `app.mojo#openapi` | 0 | 0 | auto(联合口径) | test_openapi_auto |
+| `app.mojo#bodylimit` | 1 | 1 | auto(杀 597 恰零限额) | test_body_limit |
+| `tasks/history` | 2 | 2 | auto 2/5 + 3 良性(重试/merge/dur 等价) | test_redis_history |
+| `agent/state_cell#global` | 8 | 8 | auto 4/8 + 4 良性(空串/NUL/恒等重建) | test_agent_state_cell |
+| `trace/native (tracestate auto)` | 2 | 2 | auto 2/6 + 2 良性 + 2 崩溃(恰 len OOB 写) | test_trace_span |
+| `core/datetime (localnow auto)` | 12 | 12 | auto 12/14 + 3 良性 + 2 崩溃 | test_core_datetime |
+| `observability/registry (global auto)` | 3 | 3 | auto 3/11 + 6 良性(自补偿/鸽笼) + 2 崩溃 | test_metrics_registry |
+| `core/json_escape (scan auto)` | 16 | 16 | auto 16/23 + 6 良性(路径等价/NUL/空 run) + 1 崩溃 | test_json_escape |
+| `http/negotiation#cond` | 0 | 0 | auto,35 变异集 × 3 绑定,联合 20/35 + 14 等价 + 1 崩溃 | test_negotiation |
+| `http/negotiation#reval` | 0 | 0 | auto(联合口径) | test_static |
+| `http/negotiation#etag` | 20 | 20 | auto(联合口径,主杀灭绑定) | test_content_negotiation |
+| `worker` | 1 | 1 | auto 1/5 + 4 良性(argv 入口×2/恒等钳制/监控环不可达) | test_worker_units |
+| `mcp/session` | 2 | 2 | auto 2/5 + 3 良性(_now 恰界×3,不可注入) | test_mcp_sse |
+| `cli/runner` | 2 | 2 | auto 2/5 + 3 良性(时序×2/钳制被二重守卫吸收) | test_cli_runner |
+| `orm/migration_scripts` | 2 | 2 | auto 2/4 + 2 良性(空洞长度守卫/max 等价) | test_migration_scripts |
+| `a2a/client` | 3 | 3 | auto 3/3(退化 scheme/空路径/零重试默认 backoff) | test_a2a_client |
+| `orm/postgres` | 0 | 0 | auto 0/1 + 1 良性(PG lastrowid 恒 None) | test_postgres |
+| `testing/client` | 0 | 0 | auto 0/1 + 1 良性(trim 下界空洞) | test_http_client_policy |
+| `graceful` | 1 | 1 | auto 1/1 | test_graceful_unit |
+| `concurrent` | 2 | 2 | curated 2/2(cancel 令牌忽视/池上限漂零) | test_concurrent |
+| `orm/sqlite` | 3 | 3 | curated 3/3(URL 前缀/相对归一/剥离偏一) | test_async_orm_sqlite |
+| `mcp/resources` | 6 | 6 | curated 6/6(三个 provider 守卫齐杀) | test_mcp |
+| `agent/http` | 2 | 2 | auto 2/2(同步 202/流 approval.paused 双见证) | test_agent_hitl |
+| `agent/http_events` | 1 | 1 | auto 1/2 + 1 良性(rc==2 精确窗口不可达) | test_agent_hitl |
+| `agent/http_pipeline` | 1 | 1 | auto 1/1 即杀 | test_agent_pipeline |
+| `orm/sqlite_ffi` | 27 | 27 | auto 27/33 + 6 良性(防御 NULL 守卫×4/死 :memory: 守卫/close(0) 无操作) | test_sqlite_ffi |
+| `app#openapidocs` | 4 | 4 | curated 4/4(docs 探测/GET 过滤/spec 泄漏,第二测试绑定) | test_openapi_docs |
+| `graceful` | — | — | auto 5 判暂缓(4 FFI 防御守卫白名单化 + 1 已杀) | test_graceful_unit |
+| `openapi/gen#auto` | 42 | 42 | auto 42/42 + 10 良性白名单(8 等价/2 防护界) | test_openapi_auto |
+| `app` | 1 | 1 | auto 1/6 + 5 良性(空 tag 下游再滤/启动关闭空洞×2/serve 路径不可达×2) | test_body_limit |
+| `observability/trace/export` | 2 | 2 | curated 2/2(parentIdx 泄漏/duration 守卫) | test_trace_span |
+| `agent/toolkit` | 6 | 6 | curated 6/7 + 1 编译无效(__ne__ 未派生) | test_agent_toolkit |
+| `mcp/registration` | 5 | 5 | curated 5/5(handler_name 键契约) | test_mcp |
+| `agent/multi` | 4 | 4 | curated 4/5 + 1 崩溃即捕获(planner 构造翻转) | test_agent_multi |
+| `agent/http_state` | 5 | 5 | curated 5/6 + 1 良性(conn 缓存守卫不可达) | test_agent_hitl |
+| `cli/dev` | 4 | 4 | curated 4/4(排除反转/跳过反转/新文件/或→且) | test_hot_reload |
+| `agent/http_approval` | 7 | 7 | curated 7/7(三 handler 守卫/重放去重/任务行形状) | test_agent_hitl |
+| `agent/agent` | 2 | 2 | curated 2/2(deny 去重/allow 精确移除) | test_agent_toolkit |
+| `agent/http_pipeline` | 5 | 5 | auto 5/5(==/!= 扩面:空体/缺 input/内存命中/名单过滤) | test_agent_pipeline |
+| `orm/query#proj` | 4 | 4 | — | test_orm |
+| `orm/model` | 0 | 0 | auto N/A | test_orm |
+| `observability/trace/context#parent` | 2 | 2 | — | test_trace_span |
+| `observability/trace/context#charset` | 5 | 5 | — | test_tracestate |
+| `orm/query#ops` | 6 | 6 | — | test_orm |
+| `mcp/dispatch` | 4 | 4 | — | test_mcp |
+| `http/template` | 6 | 6 | — | test_template |
+| `orm/migration` | 5 | 5 | auto 5/6 + 1 良性 | test_migration_v2 |
+| `openapi/gen` | 11 | 10 | 1 | test_openapi |
+| `orm/pg/text` | 26 | 26 | — | test_pg_pure |
+| `agent/engine_loop` | 5 | 5 | — | test_engine_loop |
+| `core/datetime` | 9 | 9 | — | test_core_datetime |
+| `core/backpressure` | 2 | 2 | — | test_routing_raw |
+| `session/store` | 11 | 11 | — | test_session_store |
+
+## 良性存活白名单(1 条,结构理由)
+
+| 变异 | 理由 |
+|---|---|
+| `openapi/gen`: tail append boundary | `run_start == n` 时追加空切片,无观察差异 |
+| `pg/text`: era divisor off by one | era 商不变,`doe` 行仍用原常数补偿;只跨 400 年 era 边界才发散 |
+| `session/store`: capacity sweep trigger | next_at 丢 1.5x 余量只影响 sweep 频率,不改变任何最终状态 |
+| `session/store`: writes 双计 | writes 只给 sweep 供拍(每 64 写),sweep 幂等,频率提前不改变任何最终状态 |
+
+## 给维护者的提示
+
+- 新增变异的标准动作:`--list` 核对发数、import 后逐条
+  `src.count(pattern) == 1`、复杂 pattern 用程序构造 +
+  `repr()` 写入工具文件(手拼多反斜杠字面量已两次翻车)。
+- 变异要选**对权重敏感的输入**:`+02` 杀不死分钟权重变异,
+  `+02:30` 可以。
+- 白名单条目要**周期性重推**:三条"良性"已先后翻案(era/sweep 余量/writes 双计)。理由里写着"只跨 X 才发散"或"只影响频率"的,X 就是该补的测试输入;真正的良性只有"变异输出与原输出逐字节相同"这一种(如 tail append 的空切片)。复查时先找变异的可观测面 —— 它常就写在旁边函数的 docstring 里。
+- SURVIVED 推演与实测矛盾时,先对变异二进制写直接探针观察
+  再下结论(两次先例:std `json.loads` 宽容接受裸控制字节;
+  era 补偿结构)。
+- runner 的退出码语义:全 KILLED/BENIGN-SURVIVED 为 0,任何
+  裸 SURVIVED 非零 —— CI job 据此报警。
 
 ## doctor 见证建设 + 磁盘满阻塞(255 轮,复扫待补)
 cli/doctor refresh 开面:28 候选 r1 = 12 杀 + 15 存活 + 1 崩溃。
@@ -12,9 +1299,10 @@ REAL_ENTRY 立于每个建议分支两侧;workers==cores 的 PASS 由
 首版大写断言全假阴。见证本地 9 用例全过,fast gates 过。
 **复扫未完成 + 一场磁盘事故**:首次复扫被 timeout 杀在突变
 应用期,doctor.mojo 残留 697 行删改(git checkout 还原;250 轮
-强杀教训第二次应验);随后 root 916G 100% 满(可用 0-400M) ——
-我 push 触发的 CI(自托管 runner, pixi run test)正在重建
-Mojo 编译缓存,删掉的 19G cache 被实时写回;等 CI 结束后
-磁盘回升至 20G 可用。full gates 与 doctor 复扫留待补跑。
+强杀教训第二次应验);随后 root 916G 100% 满 —— 我 push 触发
+的 CI(自托管 runner, pixi run test)正重建 Mojo 编译缓存,删
+掉的 19G cache 被实时写回;等 CI 结束后磁盘回升 20G。期间
+台账被磁盘满截毁(只剩本轮章节),已从 7c182a0 恢复全文并
+重放本章。full gates 与 doctor 复扫留待补跑。
 **遗留**:①磁盘恢复后重跑 doctor 复扫(28 发)与 full gates;
 ②refresh 队列:router 31/transport 42/redis_client 64。

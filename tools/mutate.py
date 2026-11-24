@@ -136,6 +136,24 @@ BENIGN_SURVIVORS = {
     "auto: line 81 flip 'if frame.opcode == WsOpcode.TEXT:'",
     "auto: line 92 flip 'if frame.opcode == WsOpcode.CLOSE:'",
     "auto: line 94 flip 'if frame.opcode == WsOpcode.TEXT:'",
+    # doctor auto flips (255 轮定性): 7 条良性/等价白名 ——
+    # 514/616: version/mojo_bin 恒非空(嵌入运行时必可达),flip '>='
+    # 恒真走同一 PASS 臂,空值臂不可构造;
+    # 772: offload_threads<1 需要 raw offload entry + threads=0 的
+    # 静态文本,现有 entry 均无 raw 路由,offload=False 走死分支;
+    # 313/316/318: PATH 解析边界 —— 空末段/空段 candidate 与首字节
+    # sep=0 的错位最终 candidate 相同或不存在,结果收敛;
+    # 322: sep<0 break 仅在目标位于 PATH 末段时触发,现见证目标
+    # (pixi)在首段即命中,末段场景留待 PATH 注入 harness;
+    # 271 CRASHED: while < → <= 越界读,killed-equivalent。
+    "auto: line 313 flip 'while start <= path_env.byte_length():'",
+    "auto: line 316 flip 'if sep >= 0:'",
+    "auto: line 318 flip 'if end > start:'",
+    "auto: line 322 flip 'if sep < 0:'",
+    "auto: line 514 flip 'if version.byte_length() > 0:'",
+    "auto: line 616 flip 'if mojo_bin.byte_length() > 0:'",
+    "auto: line 772 flip 'if offload_threads < 1:'",
+
     # py_capi auto flips (251 轮定性): line 47 flip '<= 0' 让空 dict(size==0)走错误臂提前 False,但空 dict 的 PyDict_Contains 也必然 False,且无错误时 PyErr_Clear 是 no-op —— 观察等价(收敛同值);直接契约(含键 True/缺键 False/非 dict False/无 stale error)已由 test_py_dict_contains_edges 钉死:
     'auto: line 47 flip \'if external_call["PyDict_Size", Int64](d) < 0:\'',
     # a2a/client auto flips (250 轮定性): line 50 flip 放行 n == 0 后

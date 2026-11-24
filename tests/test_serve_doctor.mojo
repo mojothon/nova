@@ -14,6 +14,8 @@ from std.python import Python, PythonObject
 from flare.net import SocketAddr
 
 from nova.cli.doctor import (
+    _count_of,
+    _find_on_path,
     _int_after,
     _json_bool,
     _json_str,
@@ -387,6 +389,65 @@ def test_advice_branches_track_the_options() raises:
 
     # the counter: two separators in 'a|b|a' mean exactly two hits
     _remove_file(plain)
+
+
+def test_counter_path_scan_and_edge_ports() raises:
+    """The counter counts, the PATH scan walks, edge ports speak.
+
+    _count_of must count non-overlapping hits from the first byte,
+    the PATH walk must find a real binary, port 1 must pass the
+    range check (it is a legal port), and a single worker without
+    reuse_port must not warn.
+    """
+    # -- the counter counts from the very first byte (255) --
+    check(_count_of("a|b|a", "|") == 2,
+          "two separators mean exactly two hits")
+    check(_count_of("|||", "||") == 2,
+          "the next search starts past the hit, abutting counts")
+
+    # -- the PATH walk finds something real (313-322) --
+    var found = _find_on_path("pixi")
+    check(found.byte_length() > 0,
+          "pixi is on PATH and the walk must find it")
+
+    # -- port 1 is legal: the range check must pass (634/652) --
+    var doc1 = _report(ServeOptions(port=1, entry=REAL_ENTRY))
+    check(_status_of(doc1, "port-range") == "pass",
+          "port 1 is a legal TCP port")
+    check(_detail_of(doc1, "port-free").find("skipped") == -1,
+          "port-free must run for a legal port")
+
+    # port 65535 is also legal (the top of the range)
+    var doc_hi = _report(ServeOptions(port=65535, entry=REAL_ENTRY))
+    check(_status_of(doc_hi, "port-range") == "pass",
+          "port 65535 is a legal TCP port")
+    check(_detail_of(doc_hi, "port-free").find("skipped") == -1,
+          "port-free must run for the top-of-range port")
+
+    # -- a no-routes entry must WARN (495) --
+    var bare = _tmp_entry(
+        "from nova import Nova\n"
+        + "app = Nova()\n"
+        + "app.run(host=\"127.0.0.1\", port=18500)\n"
+    )
+    var bd = _report(ServeOptions(port=FREE_PORT, entry=bare))
+    check(_status_of(bd, "routes-registered") == "warn",
+          "zero routes must warn: every path would 404")
+
+    # -- a single worker needs no reuse_port (731) --
+    var plain2 = _tmp_entry(
+        "from nova import Nova\n"
+        + "app = Nova()\n"
+        + "def h():\n"
+        + "    return \"hi\"\n"
+        + "app.get(\"/\", h)\n"
+        + "app.run(host=\"127.0.0.1\", port=18500)\n"
+    )
+    var single = _report(ServeOptions(port=FREE_PORT, entry=plain2))
+    check(_status_of(single, "reuse-port") == "pass",
+          "single worker: reuse_port is moot, no warn")
+    _remove_file(bare)
+    _remove_file(plain2)
 def main() raises:
     test_report_shape()
     test_every_check_carries_detail_and_fix()
@@ -396,5 +457,6 @@ def main() raises:
     test_doctor_never_binds()
     test_doctor_never_imports_the_app()
     test_advice_branches_track_the_options()
+    test_counter_path_scan_and_edge_ports()
     test_json_escaping_and_value_literals()
     print("test_serve_doctor: 8 passed")
