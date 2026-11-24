@@ -18,7 +18,7 @@ text that is not a number is exactly what a refactor of the drivers would
 otherwise turn into a silent zero.
 """
 
-from nova.orm.rowvalue import DbValue, Row
+from nova.orm.rowvalue import DbValue, Row, _parse_float, _parse_int
 from nova.testing.check import check
 
 
@@ -168,6 +168,56 @@ def test_error_paths() raises:
     print("[OK] error paths")
 
 
+
+
+def test_boundary_edges() raises:
+    """Exactly-at-the-edge inputs for the row and the text fallbacks.
+
+    An index exactly at the column count raises, the empty string
+    cannot be read as a number, and digit runs that end the string
+    parse cleanly through every parser stage.
+    """
+    # -- an index exactly at the column count raises (217/245) --
+    var row = Row()
+    row.append("a", DbValue.integer(1))
+    var raised = False
+    try:
+        var _ = row[1]
+    except err_r1:
+        raised = True
+        check(String(err_r1).find("out of range") != -1, "one-past-end says so")
+    check(raised, "index 1 on a 1-column row must raise")
+
+    raised = False
+    try:
+        var _ = row.column_name(1)
+    except err_r2:
+        raised = True
+    check(raised, "column_name at exactly the column count must raise")
+
+    # -- the empty string is not a number (266/295) --
+    raised = False
+    try:
+        var _ = _parse_int("")
+    except err_r3:
+        raised = True
+    check(raised, "_parse_int of an empty string must raise")
+
+    raised = False
+    try:
+        var _ = _parse_float("")
+    except err_r4:
+        raised = True
+    check(raised, "_parse_float of an empty string must raise")
+
+    # -- digit runs that end the string parse through every stage --
+    check(_parse_int("42") == 42, "digits ending at string end")
+    check(_parse_float("42") == 42.0, "whole part ending at string end")
+    check(_parse_float("4.5") == 4.5, "fraction ending at string end")
+    check(_parse_float("42e2") == 4200.0, "exponent ending at string end")
+    check(_parse_float("42e-2") == 0.42, "signed exponent ending at end")
+    check(_parse_int("-42") == -42, "signed int digits ending at end")
+
 def main() raises:
     test_kinds()
     test_int_reads()
@@ -176,6 +226,7 @@ def main() raises:
     test_bool_reads()
     test_row()
     test_error_paths()
+    test_boundary_edges()
     print("──────────────────────────────────────")
     print(" ALL TESTS PASSED — DbValue / Row")
     print("──────────────────────────────────────")

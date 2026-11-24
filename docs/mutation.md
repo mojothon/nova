@@ -893,7 +893,23 @@ flip 与范围检查抛同一 out-of-range;isinf 分支内 v == 0 不可
 暴露);②Python.evaluate 只编译表达式,import + 语句序列要用
 lambda(s.__dict__.pop(k, None))形式;③handler 粘合面的 kind
 契约已被 types#auto 覆盖,白名单引用上游见证而非留债。
-## 基线(211 键 1651 发 = 1287 杀灭 + 228 良性存活 + 16 崩溃类)
+## sqlite_ffi 开面与 rowvalue 重复入册撤销(248 轮)
+sqlite_ffi 33 候选 → 31 杀 + 2 白名单。148/151(错误消息
+保真:flip 把一切 SQLite 错误坍缩成占位符/空串)、248/251(列
+名保真:flip 让列名坍缩空串)由见证转杀;180 是死码 —— starts-
+with('sqlite:///')第一分支已把 :memory: URL 截走,第二分支不
+可达;99 是 __deinit__ 析构面(close(NULL) no-op,析构顺序不
+可观察)。
+rowvalue 重复入册撤销:36 候选其实在 207 轮已全量定性(NUL
+终止符等价 + 崩溃类),#auto 键与 207 轮 manual 键同源双计 ——
+撤销本轮 #auto 键,见证波保留(test_boundary_edges 钉 one-
+past-end 与解析器串尾边界,与 207 轮网重叠但加厚)。
+教训:①入册前先 grep 工具里有没有同源键 —— mutate.py 的键既
+可以挂在 manual 名下(207 轮 rowvalue)也可以挂在 #auto 名下,
+auto_mutants 的候选池对同一文件恒同,双键就是双计;②'死码'
+与'分支内单点不可达'不同:180 是前缀分支吞掉整个输入空间,
+证明只需读分支顺序,不需要构造输入。
+## 基线(212 键 1684 发 = 1318 杀灭 + 230 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1028,6 +1044,7 @@ lambda(s.__dict__.pop(k, None))形式;③handler 粘合面的 kind
 | `graphql/types#auto` | 56 | 50 | auto 50 杀 + 6 良性(边界恒真等价 4 + NULL 释放 no-op 1 + pop 空栈崩溃 1) | test_graphql |
 | `orm/pg/result#auto` / `sqlstate#auto` / `config#auto` | 30 | 19 | result 4 杀 + 9 良性(Result 级 live 面 7 + 等价 2)、sqlstate 9 杀 + 2 良性、config 6/6 全杀 | test_pg_pure |
 | `orm/pg/text#auto` / `graphql/http#auto` | 91 | 62 | text 59 杀 + 26 良性(边界转崩溃 20 + 消息收敛 3 + 单点不可达 3)、http 3 杀 + 3 良性(handler 粘合面) | test_pg_pure / test_graphql |
+| `orm/sqlite_ffi#auto` | 33 | 31 | 148/151/248/251 转杀(错误消息/列名保真见证),180 死码 + 99 析构面 2 白名 | test_sqlite_ffi |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

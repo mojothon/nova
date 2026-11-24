@@ -13,7 +13,7 @@
 from std.python import Python, PythonObject
 from std.collections import List
 from std.os import abort
-from nova.orm.sqlite_ffi import SQLiteFFIDriver
+from nova.orm.sqlite_ffi import SQLiteFFIDriver, _parse_sqlite_url
 from nova.orm.pyparams import params_from_python, params_to_python, rows_from_cursor, value_to_dbvalue
 from nova.orm.rowvalue import DbValue, KIND_INT, KIND_TEXT
 
@@ -454,6 +454,47 @@ def test_executemany_steps_rows() raises:
     finally:
         db.close()
 
+
+
+def test_boundary_edges() raises:
+    """Exactly-at-the-edge inputs for FFI strings and URL mapping.
+
+    The in-memory URL maps to exactly ``:memory:``, a real SQLite
+    error keeps its server text rather than a placeholder or the
+    empty string, and column names come back from the driver.
+    """
+    # -- the in-memory URL maps to exactly ':memory:' (180) --
+    _assert_true(
+        _parse_sqlite_url("sqlite:///:memory:") == ":memory:",
+        "in-memory URL maps to :memory:",
+    )
+
+    # -- a real SQLite error keeps its server text (148/151) --
+    var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
+    var msg = ""
+    try:
+        _ = db.execute("SELECT * FROM no_such_table", _empty_params())
+    except err_s1:
+        msg = String(err_s1)
+    _assert_true(
+        msg.find("no such table") != -1,
+        "error keeps server text: " + msg,
+    )
+    _assert_true(msg.byte_length() > 0, "error message is not empty")
+
+    # -- column names come back from the driver (248/251) --
+    _ = db.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)", _empty_params()
+    )
+    _ = db.execute(
+        "INSERT INTO t(id, name) VALUES (1, 'ada')", _empty_params()
+    )
+    var row = db.fetch_one(
+        "SELECT id, name FROM t LIMIT 1", _empty_params()
+    )
+    _assert_true(row.column_name(0) == "id", "first column name")
+    _assert_true(row.column_name(1) == "name", "second column name")
+
 def main() raises:
     test_basic_crud()
     test_parameter_types()
@@ -466,4 +507,5 @@ def main() raises:
     test_statement_cache_reuse()
     test_cache_cap_held()
     test_perf_probe()
+    test_boundary_edges()
     print("All sqlite_ffi tests done")
