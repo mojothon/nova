@@ -114,7 +114,34 @@ BENIGN_SURVIVORS = {
     # line 1295: nulls 错位时翻转跳过校验继续构造错长数组,实测在缓冲区构造中段错误 —— 内存安全网兜住,killed-equivalent
     "auto: line 1295 flip 'if len(nulls) != 0 and len(nulls) != n:'",
     # orm/pg/_ffi auto flips (244 轮定性): 零句柄契约面 —— 见证钉死
-    # 0 句柄安全返回后,翻转落入 libpq 自身的 NULL 防御(实测不崩),
+
+    # result 崩溃重映射(246 轮):
+    # line 259: one-past-end 索引直读 _values[4] 越界,实测非法指令崩溃 —— 内存安全网兜住,断言面无法表达,killed-equivalent
+    "auto: line 259 flip 'if col < 0 or col >= len(self._values):'",
+    # orm/pg/result auto flips (246 轮定性): Result 级守卫面 ——
+    # 纯面构造不出真实 PGresult(未包装 PQmakeEmptyPGresult),
+    # Row 级边界已由 case_pure_boundary_edges 钉死:
+    # line 936: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 936 flip 'if col < 0 or col >= self._ncols:'",
+    # line 958: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 958 flip 'if i < 0:'",
+    # line 978: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 978 flip 'if col < 0 or col >= self._ncols:'",
+    # line 997: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 997 flip 'if s.byte_length() == 0:'",
+    # line 1005: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 1005 flip 'if row < 0 or row >= self._nrows:'",
+    # line 1007: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 1007 flip 'if col < 0 or col >= self._ncols:'",
+    # line 1068: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 1068 flip 'if row < 0 or row >= self._nrows:'",
+    # line 1142: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
+    "auto: line 1142 flip 'if self._index >= self._len:'",
+    # orm/pg/sqlstate auto flips (246 轮定性):
+    # line 76: a == z 时 Span[b][a:z] 为空切片,与提前 return 空串收敛同值 —— 观察等价
+    "auto: line 76 flip 'if a >= z:'",
+    # line 113: end = find(后缀, code_start) 只能返回 >= code_start(>=10)或 -1,end == 0 不可达 —— 分支死码,观察等价
+    "auto: line 113 flip 'if end < 0:'",    # 0 句柄安全返回后,翻转落入 libpq 自身的 NULL 防御(实测不崩),
     # 与守卫收敛同值;数据路径与泄漏类不可观察:
     # line 314: docstring 示例代码内的翻转 —— 不参与编译,观察等价
     "auto: line 314 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
@@ -3131,6 +3158,105 @@ MUTANTS = {
 
 
 
+
+    "src/nova/orm/pg/result.mojo#auto": ("tests/test_pg_pure.mojo", [
+        ('            if self.names[i] == name:\n',
+         '            if self.names[i] != name:\n',
+         "auto: line 101 flip 'if self.names[i] == name:'"),
+        ('            if i > 0:\n',
+         '            if i >= 0:\n',
+         "auto: line 109 flip 'if i > 0:'"),
+        ('    if len(cols) == 0:\n',
+         '    if len(cols) != 0:\n',
+         "auto: line 117 flip 'if len(cols) == 0:'"),
+        ('            name: The column name, matched exactly (see `_Columns.index_of`).\n\n        Returns:\n            The 0-based column index.\n\n        Raises:\n            Error: If there is no such column; the message lists the ones\n                there are.\n        """\n        var i = self._cols[].index_of(name)\n        if i < 0:\n',
+         '            name: The column name, matched exactly (see `_Columns.index_of`).\n\n        Returns:\n            The 0-based column index.\n\n        Raises:\n            Error: If there is no such column; the message lists the ones\n                there are.\n        """\n        var i = self._cols[].index_of(name)\n        if i <= 0:\n',
+         "auto: line 235 flip 'if i < 0:'"),
+        ('        if col < 0 or col >= len(self._values):\n',
+         '        if col < 0 or col > len(self._values):\n',
+         "auto: line 259 flip 'if col < 0 or col >= len(self._values):'"),
+        ('            it.\n\n        Raises:\n            Error: If `col` is out of range.\n        """\n        if col < 0 or col >= self._ncols:\n',
+         '            it.\n\n        Raises:\n            Error: If `col` is out of range.\n        """\n        if col < 0 or col > self._ncols:\n',
+         "auto: line 936 flip 'if col < 0 or col >= self._ncols:'"),
+        ('            name: The column name.\n\n        Returns:\n            The 0-based column index.\n\n        Raises:\n            Error: If there is no such column; the message lists the ones\n                there are.\n        """\n        var i = self._cols[].index_of(name)\n        if i < 0:\n',
+         '            name: The column name.\n\n        Returns:\n            The 0-based column index.\n\n        Raises:\n            Error: If there is no such column; the message lists the ones\n                there are.\n        """\n        var i = self._cols[].index_of(name)\n        if i <= 0:\n',
+         "auto: line 958 flip 'if i < 0:'"),
+        ('            The column\'s type OID.\n\n        Raises:\n            Error: If `col` is out of range.\n        """\n        if col < 0 or col >= self._ncols:\n',
+         '            The column\'s type OID.\n\n        Raises:\n            Error: If `col` is out of range.\n        """\n        if col < 0 or col > self._ncols:\n',
+         "auto: line 978 flip 'if col < 0 or col >= self._ncols:'"),
+        ('        if s.byte_length() == 0:\n',
+         '        if s.byte_length() != 0:\n',
+         "auto: line 997 flip 'if s.byte_length() == 0:'"),
+        ('        """Raise unless `row` and `col` are both in range."""\n        if row < 0 or row >= self._nrows:\n',
+         '        """Raise unless `row` and `col` are both in range."""\n        if row < 0 or row > self._nrows:\n',
+         "auto: line 1005 flip 'if row < 0 or row >= self._nrows:'"),
+        ('            raise _out_of_range("row", row, self._nrows)\n        if col < 0 or col >= self._ncols:\n',
+         '            raise _out_of_range("row", row, self._nrows)\n        if col < 0 or col > self._ncols:\n',
+         "auto: line 1007 flip 'if col < 0 or col >= self._ncols:'"),
+        ('        """\n        if row < 0 or row >= self._nrows:\n',
+         '        """\n        if row < 0 or row > self._nrows:\n',
+         "auto: line 1068 flip 'if row < 0 or row >= self._nrows:'"),
+        ('        if self._index >= self._len:\n',
+         '        if self._index > self._len:\n',
+         "auto: line 1142 flip 'if self._index >= self._len:'"),
+    ]),
+
+    "src/nova/orm/pg/sqlstate.mojo#auto": ("tests/test_pg_pure.mojo", [
+        ('    if a >= z:\n',
+         '    if a > z:\n',
+         "auto: line 76 flip 'if a >= z:'"),
+        ('    if len(b) != 5:\n',
+         '    if len(b) == 5:\n',
+         "auto: line 85 flip 'if len(b) != 5:'"),
+        ('    if start < 0:\n',
+         '    if start <= 0:\n',
+         "auto: line 109 flip 'if start < 0:'"),
+        ('    if end < 0:\n',
+         '    if end <= 0:\n',
+         "auto: line 113 flip 'if end < 0:'"),
+        ('    if code.byte_length() < 2:\n',
+         '    if code.byte_length() <= 2:\n',
+         "auto: line 135 flip 'if code.byte_length() < 2:'"),
+        ('        if self.sqlstate == "":\n',
+         '        if self.sqlstate != "":\n',
+         'auto: line 239 flip \'if self.sqlstate == "":\''),
+        ('        if self.detail != "":\n',
+         '        if self.detail == "":\n',
+         'auto: line 243 flip \'if self.detail != "":\''),
+        ('        if self.hint != "":\n',
+         '        if self.hint == "":\n',
+         'auto: line 245 flip \'if self.hint != "":\''),
+        ('        if self.sql != "":\n',
+         '        if self.sql == "":\n',
+         'auto: line 247 flip \'if self.sql != "":\''),
+        ('        if c == UInt8(ord("\\n")) or c == UInt8(ord("\\r")):\n',
+         '        if c != UInt8(ord("\\n")) or c == UInt8(ord("\\r")):\n',
+         'auto: line 307 flip \'if c == UInt8(ord("\\n")) or c == UInt8(ord("\\r")):\''),
+        ('        if count >= _SQL_DISPLAY_LIMIT:\n',
+         '        if count > _SQL_DISPLAY_LIMIT:\n',
+         "auto: line 317 flip 'if count >= _SQL_DISPLAY_LIMIT:'"),
+    ]),
+
+    "src/nova/orm/pg/config.mojo#auto": ("tests/test_pg_pure.mojo", [
+        ('    if value.byte_length() == 0:\n',
+         '    if value.byte_length() != 0:\n',
+         "auto: line 28 flip 'if value.byte_length() == 0:'"),
+        ('        if b == UInt8(ord("\\\\")) or b == UInt8(ord("\'")):\n',
+         '        if b != UInt8(ord("\\\\")) or b == UInt8(ord("\'")):\n',
+         'auto: line 53 flip \'if b == UInt8(ord("\\\\")) or b == UInt8(ord("\'")):\''),
+        ('            if self._extra_keys[i] == key:\n',
+         '            if self._extra_keys[i] != key:\n',
+         "auto: line 112 flip 'if self._extra_keys[i] == key:'"),
+        ('        if self.dbname.byte_length() > 0:\n',
+         '        if self.dbname.byte_length() >= 0:\n',
+         "auto: line 126 flip 'if self.dbname.byte_length() > 0:'"),
+        ('        if self.user.byte_length() > 0:\n',
+         '        if self.user.byte_length() >= 0:\n',
+         "auto: line 128 flip 'if self.user.byte_length() > 0:'"),
+        ('        if self.password.byte_length() > 0:\n',
+         '        if self.password.byte_length() >= 0:\n',
+         "auto: line 130 flip 'if self.password.byte_length() > 0:'"),
+    ]),
     "src/nova/orm/pg/_ffi.mojo#auto": ("tests/test_pg_pure.mojo", [
         ('    if addr == 0:\n',
          '    if addr != 0:\n',

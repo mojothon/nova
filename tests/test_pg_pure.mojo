@@ -1245,6 +1245,46 @@ def case_ffi_zero_handle_contracts() raises:
         many.append("x")
     _ = _param_arrays(many, List[Bool](), List[UInt32]())
 
+
+
+def case_pure_boundary_edges() raises:
+    """Exactly-at-the-edge inputs for the pure guard faces.
+
+    A token at byte 0, a two-byte SQLSTATE class, a display string
+    one codepoint over the limit, and a column index exactly one
+    past the end of a row -- each is the input a one-sided bound
+    flip mishandles.
+    """
+    # -- a token at byte 0 is found (109) --
+    check(sqlstate_of("[SQLSTATE 08006]") == "08006", "token at byte 0")
+
+    # -- a two-byte code is its own class (135) --
+    check(sqlstate_class("23") == "23", "exactly two bytes is a class")
+
+    # -- one codepoint over the display limit truncates with the mark (317) --
+    var long_sql = String("")
+    for _ in range(_SQL_DISPLAY_LIMIT + 1):
+        long_sql += "a"
+    var shown = _display_sql(long_sql)
+    check(shown.find("\u2026") != -1, "over-limit display carries the mark")
+    check(
+        shown.byte_length() == _SQL_DISPLAY_LIMIT * 1 + 3,
+        "200 kept 'a' bytes plus the 3-byte mark",
+    )
+
+    # -- a column index exactly one past the end raises (259) --
+    var row = _sample_row()
+    var raised = False
+    try:
+        var _ = row.text(4)
+    except err_x:
+        raised = True
+        check(
+            String(err_x).find("out of range") != -1,
+            "one-past-end says out of range",
+        )
+    check(raised, "index 4 on a 4-column row must raise")
+
 def main() raises:
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
@@ -1284,6 +1324,7 @@ def main() raises:
     case_connection_trim_quote_ident_and_bind()
     case_pgconn_guards_without_a_server()
     case_ffi_zero_handle_contracts()
+    case_pure_boundary_edges()
     case_oid_constants()
 
     print()

@@ -862,7 +862,22 @@ pop 空栈段错误(444,killed-equivalent)。
 空的子选择走叶子透传,值反而更多;②字符串 needle 数错一个字
 符,见证就静默失效 —— 首扫后残余存活要手动应用 flip 跑见证,
 看 FAIL 消息是不是预期那条。
-## 基线(206 键 1528 发 = 1206 杀灭 + 182 良性存活 + 16 崩溃类)
+## orm/pg 纯函数三键开面:result/sqlstate/config(246 轮)
+result 13 + sqlstate 11 + config 6 = 30 候选 → 19 杀 + 11 白名
+单 + 1 崩溃重映射(259 one-past-end 越界直读,非法指令)。config
+6/6 零见证全杀(既有测试已密);sqlstate 见证钉字节 0 的 token、
+恰两字节的 class、恰超一个码点的 display 截断;result 见证钉
+Row 的 one-past-end 列索引(259,flip 越界直读即崩)。
+白名单 11:sqlstate 2 条等价(a==z 空切片收敛;end==0 不可达
+分支);result 8 条 Result 级守卫 —— 纯面构造不出真实 PGresult
+(_ffi 未包装 PQmakeEmptyPGresult),test_pg_live 覆盖。
+教训:①'构造不可达'与'守卫不可达'要分开定性 —— Result 级边
+界守卫逻辑上可测,但纯面没有 PGresult 工厂;包装 PQmakeEmpty-
+PGresult 是为测试改被测源,会让下轮多出新候选,权衡后选 live
+白名单;②_MOJO 字面量差一形即静默失效 —— ellipsis 标记是
+U+2026 单字符,ASCII 三点 find 永假,崩溃栈直接指出是哪条
+check 而非哪一行,证据链要读完。
+## 基线(209 键 1560 发 = 1225 杀灭 + 199 良性存活 + 16 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -995,6 +1010,7 @@ pop 空栈段错误(444,killed-equivalent)。
 | `orm/pg/connection#auto` | 37 | 5 | auto 5 杀 + 32 良性(FFI 守卫面,live 面覆盖) | test_pg_pure |
 | `orm/pg/_ffi#auto` | 32 | 5 | auto 5 杀 + 27 良性(libpq NULL 防御等价 22 + 崩溃重映射 2) | test_pg_pure |
 | `graphql/types#auto` | 56 | 50 | auto 50 杀 + 6 良性(边界恒真等价 4 + NULL 释放 no-op 1 + pop 空栈崩溃 1) | test_graphql |
+| `orm/pg/result#auto` / `sqlstate#auto` / `config#auto` | 30 | 19 | result 4 杀 + 9 良性(Result 级 live 面 7 + 等价 2)、sqlstate 9 杀 + 2 良性、config 6/6 全杀 | test_pg_pure |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
