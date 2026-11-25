@@ -13,6 +13,8 @@
 | `ws_server#auto` | 11 | 11 | 整键白名维持(demo 入口无测试面,252 轮定性,相符 ✓) | test_ws |
 | `i18n/middleware#auto` | 12 | 12 | 11 杀 + 1 白名维持(locales 越界崩溃等价,注释相符 ✓) | test_i18n |
 | `http/httpdate#auto`(all-ops) | 52 | 52 | 引擎升级首战:17 新 cmp = 10 杀 + 7 白名(字母表边界同源/year==1 域外) | test_httpdate |
+| `orm/pg/text#auto`(all-ops) | 114 | 114 | 29 新 cmp:80 杀 + 4 CRASHED(i>=n 越界族入账)+ 2 INVALID-COMPILE(!= 转换缺失)+ 1 白名(days==MAX 域外) | test_pg_pure |
+| `i18n/core#auto`(all-ops) | 42 | 42 | 12 新 cmp:27 杀 + 14 白名(域受限 q 整数位/乘零幂等/NUL 哨兵) + 1 CRASHED | test_i18n |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1269,7 +1271,24 @@ ws_server/i18n 23 发 —— 下一轮可清。
 基线 242 键 2519 发 = 2004 杀 + 404 良性 + 20 崩溃。
 下一轮:其余键 re-enroll 清理新 cmp 面(228 行双比较,~436
 条,可分批);或字符串常量变异评估。
-## 基线(242 键 2519 发 = 2004 杀灭 + 404 良性存活 + 20 崩溃类)
+## all-ops 第二批:pg/text + i18n/core(270 轮)
+orm/pg/text 114 发 = 80 杀 + 22 白名 + 4 CRASHED + 2 INVALID-
+COMPILE:483 族 `i >= n` 翻 `> n` 的越界读**正式入账崩溃类**
+(266 轮实证的同族 #cmp2);146/148 #cmp2 的 != 缺 StringSpan
+转换(INVALID-COMPILE,与 266 轮发现一致)。i18n/core 42 发
+= 27 杀 + 14 白名 + 1 CRASHED。
+**排查弯路与教训**:76 #cmp2@>(q 解析 b>57 翻 >=57)初判
+"'9' 提前 break 应可杀",harness 实证 flip 后 q=0.9 仍解析
+900 —— 细读函数才发现 **76 行是 q 整数位循环**,'9' 只出现
+在小数位(87 行);q<=1 域内整数位 ∈ {0,1},'9' 域外 —— 
+**域受限白名,harness 的不变输出本身就是域事实的证据**。
+另有 desc 截断误读教训:输出截到 100 字符会把 #cmp2 标签
+切掉,把 #cmp2 条误认成 legacy 条(235 "SURVIVED" 实为
+#cmp2@<,legacy 同行 KILLED)—— **多标签时代必须完整读 desc**。
+白名新增 7 条(域受限 q / 乘零幂等 / NUL 哨兵 / days==MAX
+域外)。剩余 all-ops 面:~150 条,下轮继续。
+基线 242 键 2661 发 = 2101 杀 + 427 良性 + 29 崩溃。
+## 基线(242 键 2661 发 = 2101 杀灭 + 427 良性存活 + 29 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
