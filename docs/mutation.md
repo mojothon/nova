@@ -1087,7 +1087,23 @@ unsubscribe kind**(RESP3 推送交错才有)。
 基线 227 键 1948 发 = 1539 杀 + 300 良性 + 17 崩溃。
 下一轮:datetime 24-9 补扫(refresh 队列收尾);或 auto 引擎
 多比较翻转升级。
-## 基线(227 键 1948 发 = 1539 杀灭 + 300 良性存活 + 17 崩溃类)
+## datetime 补扫:refresh 计划收官(259 轮)
+core/datetime#auto enroll(24 候选,主键 9 静态历法条目 +
+localnow 4 骨架之外的 auto 全集):20 杀 + 3 白名 + 1 崩溃等
+价 —— **零新见证**,现有 12 用例套件(历法校验/ISO 解析/
+pad6 阶梯/civil 锚点)已把可达分支钉死。3 白名:①105/161 的
+序列化 us 来自 clock_gettime,us==0 是 1e-6 概率事件不可确
+定性注入(真时钟源不可 mock,同 doctor version 恒非空模
+式);②253 的 frac_len==3 时 orig/flip 都取 3 位,边界值两
+分支同值等价;③241 while<→<= 越界读 = killed-equivalent。
+**refresh 计划收官**:state_cell 35/doctor 28/router 31/
+transport 42/redis_client 64/datetime 24 全清,骨架键债
+(200-212 轮手写 4 条 vs auto 全集)偿毕,基线 228 键 1972
+发 = 1559 杀 + 303 良性 + 18 崩溃。
+下一轮候选:①auto 引擎多比较翻转升级(扩大双比较行的变异
+空间);②enroll 公式沉淀 tools/enroll.py;③全仓 docstring-
+实现矛盾 lint(_count_of 类)。
+## 基线(228 键 1972 发 = 1559 杀灭 + 303 良性存活 + 18 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1232,6 +1248,7 @@ unsubscribe kind**(RESP3 推送交错才有)。
 | `routing/router#auto` | 31 | 26 | refresh 补扫:19 杀 + 7 崩溃等价;5 白名(gate(0)≡无 gate/canonical 兜底去重/防御无效分支) | test_router |
 | `testing/transport#auto` | 42 | 27 | 三轮见证(hex 全字母位/状态行字段数/空头不 raise/header 大小写契约/clear_hooks 幂等);15 白名(CR 边界/chunked 边界/EOF 面/等价组合) | test_transport_client |
 | `tasks/redis_client#auto` | 64 | 48 | 最大骨架债补扫:pub/sub 生命周期 + 命令 kind 守卫 + ttl0 拒绝 + BRPOPLPUSH 跨列表,两轮转杀 15+2;16 白名(fd 守卫/RESP 恶意流/ack 不可达) | test_redis_broker |
+| `core/datetime#auto` | 24 | 24 | refresh 收官:零新见证 —— 12 用例套件已钉死历法/ISO 面,20 杀 + 3 白名(us 真时钟不可注入/frac_len==3 边界同值)+ 1 崩溃等价 | test_core_datetime |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
