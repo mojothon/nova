@@ -1065,7 +1065,29 @@ pos+size==len 用尽的 raise 仅错误文本不同);③socket EOF 面
 时差一轮 poll)。
 基线 226 键 1884 发 = 1491 杀 + 284 良性 + 17 崩溃。
 下一轮:redis_client 64 / datetime 24-9 补扫。
-## 基线(226 键 1884 发 = 1491 杀灭 + 284 良性存活 + 17 崩溃类)
+## redis_client 补扫:pub/sub 见证大丰收(258 轮)
+tasks/redis_client 64 候选 = 48 杀 + 16 白名,零崩溃。测试
+基础设施:扫描前需 6399 端口有 redis-server(run_tests 66 节
+同款实例,mutate.py 只继承环境不起服务),见证结束 shutdown。
+r2 见证 test_pubsub_and_command_kinds 一次转杀 15 条:
+subscribe/publish/NUMSUB/unsubscribe 全链路 + hash/list/key
+命令的 kind 守卫(661/674/685/742 之外的 kind!=1 raise 类)
++ read_subscription 的 message/timeout 分支。r3 补两条:
+①SET EX 0 服务端拒绝(ttl_sec>=0 翻 >0 的唯一区分点是 0 ——
+上限值即杀点定律再次应验,这次是**下限值**);②BRPOPLPUSH
+跨列表(broker 主链路不走它,值存活性断言)。
+**状态残留事故**:首轮复扫 BASELINE-FAIL —— 见证的 l1 键跨运
+行累积,LPUSH 返回 len 2 ≠ 1。修法:见证开头 FLUSHALL(测试
+实例专用 flushall 方法),双跑幂等验证。**有状态集成测试的见
+证必须自带清理**。
+16 白名:fd/poll 守卫(坏值臂需 fake socket)、RESP 上限与整
+数溢出(恶意流不可达)、862/866 的 ack 分支不可达 —— **ack 由
+_cmd 同步应答吃掉,read_subscription 永不见 subscribe/
+unsubscribe kind**(RESP3 推送交错才有)。
+基线 227 键 1948 发 = 1539 杀 + 300 良性 + 17 崩溃。
+下一轮:datetime 24-9 补扫(refresh 队列收尾);或 auto 引擎
+多比较翻转升级。
+## 基线(227 键 1948 发 = 1539 杀灭 + 300 良性存活 + 17 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1209,6 +1231,7 @@ pos+size==len 用尽的 raise 仅错误文本不同);③socket EOF 面
 | `cli/doctor#auto` | 28 | 20 | 双轮见证(建议分支两侧 + 计数器/PATH/边界端口);7 白名(version/mojo_bin 恒非空、PATH 解析边界、offload 需 harness)+271 崩溃等价 | test_serve_doctor |
 | `routing/router#auto` | 31 | 26 | refresh 补扫:19 杀 + 7 崩溃等价;5 白名(gate(0)≡无 gate/canonical 兜底去重/防御无效分支) | test_router |
 | `testing/transport#auto` | 42 | 27 | 三轮见证(hex 全字母位/状态行字段数/空头不 raise/header 大小写契约/clear_hooks 幂等);15 白名(CR 边界/chunked 边界/EOF 面/等价组合) | test_transport_client |
+| `tasks/redis_client#auto` | 64 | 48 | 最大骨架债补扫:pub/sub 生命周期 + 命令 kind 守卫 + ttl0 拒绝 + BRPOPLPUSH 跨列表,两轮转杀 15+2;16 白名(fd 守卫/RESP 恶意流/ack 不可达) | test_redis_broker |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

@@ -218,6 +218,99 @@ def test_broker_dlq_peek_flush_and_limit_edges(host: String, port: Int) raises:
     safe.close()
 
 
+
+
+def test_pubsub_and_command_kinds(host: String, port: Int) raises:
+    """The pub/sub lifecycle and every command's reply-kind guard.
+
+    subscribe → publish → message push → timeout → unsubscribe,
+    plus the kind guards of hash/list/key commands and the TTL
+    branch of SET: flipping any guard must either raise or change
+    an observable answer.
+    """
+    var sub = RedisClient.connect(host, port)
+    var cmd = RedisClient.connect(host, port)
+
+    # a leftover key from an earlier run must not shift counts
+    _assert(cmd.flushall(), "flushall clears earlier runs")
+
+    # -- subscribe acknowledgement (822) --
+    _assert(sub.subscribe("ch1") == 1, "SUBSCRIBE ch1 -> 1 channel")
+
+    # -- publish reaches exactly one subscriber (806) --
+    _assert(cmd.publish("ch1", "hello") == 1,
+            "PUBLISH ch1 hello -> 1 subscriber")
+
+    # -- the message push carries channel and payload (860) --
+    var m = sub.read_subscription(2000)
+    _assert(
+        m is not None and m.value().kind == "message" and m.value().channel == "ch1" and m.value().body == "hello",
+        "read_subscription -> message on ch1 'hello'",
+    )
+
+    # -- a quiet window answers None, not an error (852) --
+    var quiet = sub.read_subscription(120)
+    _assert(quiet is None, "read_subscription timeout -> None")
+
+    # -- subscriber_count observes the subscription (885) --
+    _assert(cmd.subscriber_count("ch1") == 1,
+            "PUBSUB NUMSUB ch1 -> 1")
+
+    # -- the unsubscribe acknowledgement (832/866) --
+    _assert(sub.unsubscribe("ch1") == 0, "UNSUBSCRIBE ch1 -> 0 left")
+
+    # -- hash command kinds: newly-added count, miss -> None (661/674) --
+    _assert(cmd.hset("h1", "f1", "v1") == 1, "HSET h1 f1 -> 1 new field")
+    _assert(cmd.hset("h1", "f1", "v2") == 0, "HSET same field -> 0")
+    var hv = cmd.hget("h1", "f1")
+    _assert(hv is not None and hv.value() == "v2", "HGET h1 f1 -> v2")
+    _assert(cmd.hget("h1", "miss") is None, "HGET missing field -> None")
+    _assert(cmd.hdel("h1", "f1") == 1, "HDEL h1 f1 -> 1")
+
+    # -- list command kinds (685/742) --
+    _assert(cmd.lpush("l1", "b") == 1, "LPUSH l1 b -> len 1")
+    _assert(cmd.lpush("l1", "a") == 2, "LPUSH l1 a -> len 2")
+    var items = cmd.lrange("l1", 0, -1)
+    _assert(len(items) == 2 and items[0] == "a", "LRANGE sees newest first")
+    _assert(cmd.lrem("l1", 1, "a") == 1, "LREM l1 a -> 1 removed")
+
+    # -- key command kinds (788) and the TTL branch of SET (630) --
+    _assert(cmd.exists("l1") == 1, "EXISTS l1 -> 1")
+    _assert(cmd.llen("l1") == 1, "LLEN l1 -> 1")
+    _assert(cmd.set("exp1", "x", ttl_sec=100), "SET with EX -> True")
+    var no_args = List[String]()
+    _assert(cmd.eval_int("return redis.call('TTL', KEYS[1])", ["exp1"], no_args) > 0,
+            "the EX branch really set a positive TTL")
+    _assert(cmd.delete("exp1"), "DEL exp1 -> True")
+
+    # -- ttl_sec == 0 is refused by the server (630): the EX branch
+    #    is what carries the zero into the command --
+    var refused = False
+    try:
+        _ = cmd.set("exp0", "x", ttl_sec=0)
+    except:
+        refused = True
+    _assert(refused, "SET with EX 0 must be refused")
+
+    # -- BRPOPLPUSH survives the pop: the value reappears (742) --
+    _assert(cmd.lpush("src", "one") == 1, "LPUSH src one -> 1")
+    var popped = cmd.brpoplpush("src", "dst", 1)
+    _assert(
+        popped is not None and popped.value() == "one",
+        "BRPOPLPUSH carries the payload across",
+    )
+    _assert(cmd.lrange("dst", 0, -1).__len__() == 1,
+            "the payload sits on the destination list")
+    var quiet_pop = cmd.brpoplpush("src", "dst", 1)
+    _assert(quiet_pop is None, "BRPOPLPUSH on an empty list -> None")
+
+
+    _assert(cmd.keys("test:missing-prefix-*").__len__() == 0,
+            "KEYS of an empty prefix -> empty array")
+    _assert(cmd.client_id() > 0, "CLIENT ID is positive")
+
+    sub.close()
+    cmd.close()
 def main() raises:
     var host = "127.0.0.1"
     var port = _redis_port()
@@ -240,6 +333,9 @@ def main() raises:
 
     # 1c. DLQ peek bounds, flush covenant, reclaim limit, error chains
     test_broker_dlq_peek_flush_and_limit_edges(host, port)
+
+    # 2. pub/sub lifecycle + command reply-kind guards
+    test_pubsub_and_command_kinds(host, port)
 
     # 2. Broker: enqueue + pending
     var broker = TaskBroker.connect(host, port, reliable=False)
