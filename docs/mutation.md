@@ -1044,7 +1044,28 @@ ctx**(ctx.replace(orig, rep))而非裸 rep 行 —— 三条 INVAL-ID
 以干净公式 enroll 一次到位。**enroll 公式:mut = ctx.replace(
 orig_line, rep_line),ctx 用唯一性扩展,mut≠ctx 自验**。
 下一轮继续 refresh:transport 42 / redis_client 64 补扫。
-## 基线(225 键 1842 发 = 1464 杀灭 + 269 良性存活 + 17 崩溃类)
+## transport 补扫:三轮见证 + 下游契约钉死(257 轮)
+testing/transport 42 候选 = 27 杀 + 15 白名,零崩溃类(解析
+函数全是纯分支,flip 不越界)。三轮见证逐层收紧:
+r1 解析探针(hex 全字母位 0a/a/A/ff/zz;非 1.1 版本行 verbatim;
+teapot 短语保空格;空头 \r\n\r\n 不 raise 只 status=0;raw 头
+查大小写)→ 转杀 4;r2 补 hex 边界位(9/F/f9 —— auto 单比较
+限制把 <=57 翻成 <57,'9' 与 'F' 是唯一区分点)与单字段状态
+行 + clear_hooks 幂等(空队列 pop 不炸)→ 再转杀 5。
+**契约发现的意外**:_header_value_in 只对 wire 侧 candidate 小
+写化,caller 传的名字必须已小写 —— 半边不敏感是易踩坑,见
+证钉死为契约(首版断言'caller 任意大小写'是错的,实测红后
+改为钉真实行为)。docstring 小写开头也会被风格门禁拦
+(clear_hooks 见证首版 c 开头)。
+15 白名四类:①colon<=0 双重防御(name=='' 二次 skip);②CR/
+CRLF 与 chunked 尾边界(下游消化空行/line_end==0 不可达/
+pos+size==len 用尽的 raise 仅错误文本不同);③socket EOF 面
+(n<=0 死循环需 wire-EOF 场景,现有 keep-alive case 不触发);
+④等价组合(gate 无 CL:0 重复设置/timeout 0 组合/deadline 等
+时差一轮 poll)。
+基线 226 键 1884 发 = 1491 杀 + 284 良性 + 17 崩溃。
+下一轮:redis_client 64 / datetime 24-9 补扫。
+## 基线(226 键 1884 发 = 1491 杀灭 + 284 良性存活 + 17 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1187,6 +1208,7 @@ orig_line, rep_line),ctx 用唯一性扩展,mut≠ctx 自验**。
 | `agent/state_cell#auto` + `#gate` | 36 | 32 | refresh 开面(骨架键仅 4 条,auto 全集 35):索引兜底扫描/撤销 repoint/未开 gate approve 三见证转杀;647 拆键绑 test_agent_approval | test_agent_state_cell + test_agent_approval |
 | `cli/doctor#auto` | 28 | 20 | 双轮见证(建议分支两侧 + 计数器/PATH/边界端口);7 白名(version/mojo_bin 恒非空、PATH 解析边界、offload 需 harness)+271 崩溃等价 | test_serve_doctor |
 | `routing/router#auto` | 31 | 26 | refresh 补扫:19 杀 + 7 崩溃等价;5 白名(gate(0)≡无 gate/canonical 兜底去重/防御无效分支) | test_router |
+| `testing/transport#auto` | 42 | 27 | 三轮见证(hex 全字母位/状态行字段数/空头不 raise/header 大小写契约/clear_hooks 幂等);15 白名(CR 边界/chunked 边界/EOF 面/等价组合) | test_transport_client |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |

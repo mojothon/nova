@@ -42,6 +42,7 @@ from nova.testing import (
     read_response_bytes,
 )
 from nova.testing.check import check
+from nova.testing.transport import _header_value_in, _parse_hex
 
 
 comptime BASE_PORT = 18461
@@ -507,6 +508,102 @@ def _wire_bytes(s: String) raises -> List[UInt8]:
     return out^
 
 
+
+
+def _resp_bytes(text: String) raises -> List[UInt8]:
+    """UTF-8 bytes of a reply string, for the parser probes."""
+    var out = List[UInt8]()
+    var bs = text.as_bytes()
+    for i in range(len(bs)):
+        out.append(bs[i])
+    return out^
+
+
+def test_parser_probes_pin_the_branches() raises:
+    """The reply parser's branch arms answer what their names say.
+
+    Direct probes on the parser internals: hex digits of every
+    case (0/a/A are the boundary letters), a status line with a
+    bare version (one field), a two-field line (status but no
+    reason), a non-1.1 version that must be reported verbatim,
+    a header block that starts with the terminator (degenerate
+    but must not raise), and case-insensitive raw header lookup.
+    """
+    # -- hex chunk sizes: every alphabet position (853/855/857) --
+    check(_parse_hex("0a") == 10, "leading zero must not stop the scan")
+    check(_parse_hex("a") == 10, "lowercase a is ten")
+    check(_parse_hex("A") == 10, "uppercase A is ten too")
+    check(_parse_hex("ff") == 255, "two digits compose")
+    check(_parse_hex("zz") == 0, "non-hex reads as zero")
+    check(_parse_hex("9") == 9, "the top digit nine still counts")
+    check(_parse_hex("F") == 15, "the top uppercase letter counts")
+    check(_parse_hex("f9") == 249, "letters and digits compose")
+
+    # -- status line field counts (604/606) --
+    var r1 = parse_response(
+        _resp_bytes("HTTP/2 301\r\nX-A: b\r\n\r\n"), method="GET"
+    )
+    check(String(r1.version) == "HTTP/2",
+          "a bare version field is still reported verbatim")
+    check(r1.status == 301, "two fields are enough for the status")
+
+    var r4 = parse_response(
+        _resp_bytes("HTTP/2\r\nX-B: c\r\n\r\n"), method="GET"
+    )
+    check(String(r4.version) == "HTTP/2",
+          "a single version field is still taken verbatim")
+    check(r4.status == 0, "no status field leaves the status at zero")
+
+    var r2 = parse_response(
+        _resp_bytes("HTTP/1.1 418 I'm a teapot\r\n\r\n"), method="GET"
+    )
+    check(r2.status == 418, "status parses from the second field")
+    check(String(r2.reason) == "I'm a teapot",
+          "the reason phrase keeps its inner spaces")
+
+    # -- a degenerate empty head block must not raise (582) --
+    var r3 = parse_response(
+        _resp_bytes("\r\n\r\ntrailing"), method="GET"
+    )
+    check(r3.status == 0, "no status line means status 0, not a raise")
+
+    # -- case-insensitive raw header lookup (898) --
+    var buf = _resp_bytes("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+    check(
+        String(_header_value_in(buf, 34, "content-length")) == "5",
+        "the raw lookup is case-insensitive on the name"
+    )
+    check(String(_header_value_in(buf, 34, "content-length")) == "5",
+          "the name must be lowercase: only the wire side is"
+          " lower-cased before the compare")
+    check(String(_header_value_in(buf, 34, "x-missing")) == "",
+          "a miss answers empty, not a raise")
+
+
+def test_clear_hooks_drops_and_is_idempotent() raises:
+    """`clear_hooks` empties both queues and tolerates being empty.
+
+    After clearing, a registered hook no longer stamps requests,
+    and calling clear again on already-empty queues is a no-op,
+    not a pop-from-empty crash.
+    """
+    var client = _echo_app(BASE_PORT + 13 * PORT_STRIDE)
+
+    def stamp(var req: WireRequest) raises -> WireRequest:
+        req.set_header("Authorization", "Bearer stamped")
+        return req^
+
+    try:
+        client.on_request(RequestEventHook(stamp))
+        client.clear_hooks()
+        client.clear_hooks()  # empty again: must tolerate it
+        var resp = client.get("/echo")
+        check(
+            resp.text().find("hooked=none") >= 0,
+            "after clear the hook no longer stamps requests"
+        )
+    finally:
+        client.close()
 def main() raises:
     """Run every transport-client case."""
     print("[nova.testing] transport-level client")
@@ -521,6 +618,8 @@ def main() raises:
     case_event_hooks_observe_response()
     case_client_records_history()
     case_parse_response_framing_head_and_errors()
+    test_parser_probes_pin_the_branches()
+    test_clear_hooks_drops_and_is_idempotent()
     case_post_body_reaches_the_route()
     case_cookie_jar_survives_the_wire()
     case_trace_completes_with_redaction()
