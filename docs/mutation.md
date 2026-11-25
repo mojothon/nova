@@ -15,6 +15,8 @@
 | `http/httpdate#auto`(all-ops) | 52 | 52 | 引擎升级首战:17 新 cmp = 10 杀 + 7 白名(字母表边界同源/year==1 域外) | test_httpdate |
 | `orm/pg/text#auto`(all-ops) | 114 | 114 | 29 新 cmp:80 杀 + 4 CRASHED(i>=n 越界族入账)+ 2 INVALID-COMPILE(!= 转换缺失)+ 1 白名(days==MAX 域外) | test_pg_pure |
 | `i18n/core#auto`(all-ops) | 42 | 42 | 12 新 cmp:27 杀 + 14 白名(域受限 q 整数位/乘零幂等/NUL 哨兵) + 1 CRASHED | test_i18n |
+| `graphql/parser#auto`(all-ops) | 118 | 118 | 29 新 cmp:108 杀 + 9 白名 + 1 CRASHED(124 入账);89 #cmp2 由 max_tokens=0 见证转杀 | test_graphql |
+| `http/static#auto`(all-ops) | 66 | 66 | 12 新 cmp:59 杀 + 7 白名;174/182 由 .hidden/x.A 见证转杀 | test_static |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1288,7 +1290,23 @@ COMPILE:483 族 `i >= n` 翻 `> n` 的越界读**正式入账崩溃类**
 白名新增 7 条(域受限 q / 乘零幂等 / NUL 哨兵 / days==MAX
 域外)。剩余 all-ops 面:~150 条,下轮继续。
 基线 242 键 2661 发 = 2101 杀 + 427 良性 + 29 崩溃。
-## 基线(242 键 2661 发 = 2101 杀灭 + 427 良性存活 + 29 崩溃类)
+## all-ops 第三批:parser + static + 磁盘满事故(271 轮)
+graphql/parser 118 发 = 108 杀 + 9 白名 + 1 CRASHED:124 崩溃
+等价正式入账;89 #cmp2(max_tokens<=0 翻 <0)由 max_tokens=0
+见证转杀 —— **all-ops 的 #cmp 条目首例真杀**,多比较行的第
+二比较符带真载荷。12/223 #cmp2 域不可达同源白名。
+http/static 66 发 = 59 杀 + 7 白名:174(dot<=0)/182(c>65)
+由 .hidden/x.A 见证转杀;152/156/447 空串负偏移读收敛白名;
+300 clamp 幂等;341 框架 CL 兜底收敛。
+**磁盘满事故链**:根分区 100% 满 → 扫描器 src 写回**截毁
+static.mojo(-183 行)**(255 轮教训重演,git checkout 恢复)
+→ 清 /tmp 残留 + rattler 缓存释放 34G → 重扫通过。**扫描
+器磁盘探针缺失**:enroll.py 有 <512MB 拒写,mutate.py 的
+write_text 没有 —— 待补(防再截毁源码)。
+基线 242 键 2845 发 = 2274 杀 + 441 良性 + 31 崩溃。
+下一轮:补 mutate.py 磁盘探针;transport/redis_client 等键
+re-enroll;或字符串常量变异评估。
+## 基线(242 键 2845 发 = 2274 杀灭 + 441 良性存活 + 31 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

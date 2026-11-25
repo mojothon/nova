@@ -1624,6 +1624,18 @@ def _test_auto_graphql_waves() raises:
         )
     _assert_true(raised, "zero max_input_bytes must raise")
 
+    # -- zero token budget is also rejected (89 #cmp2) --
+    var raised_tok = False
+    try:
+        _ = _tokenize("{ a }", GraphQLLimits(max_tokens=0))
+    except err:
+        raised_tok = True
+        _assert_true(
+            String(err).find("must be positive") != -1,
+            "zero token budget is rejected: " + String(err),
+        )
+    _assert_true(raised_tok, "zero max_tokens must raise")
+
     # -- exactly-at input budget accepted (98) --
     var one = _tokenize("a", GraphQLLimits(max_input_bytes=1))
     _assert_true(len(one) == 1, "input at the byte budget is accepted")

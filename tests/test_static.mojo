@@ -180,6 +180,8 @@ def _test_mime_table_and_path_ext() raises:
     _assert_str_eq("multi-dot uses the last", _path_ext("a.b.c/json.JSON"), "json")
     _assert_str_eq("no dot is empty", _path_ext("noext"), "")
     _assert_str_eq("trailing dot is empty", _path_ext("file."), "")
+    _assert_str_eq("leading-A ext folds", _path_ext("x.A"), "a")
+    _assert_str_eq("dotfile ext still folds", _path_ext(".hidden"), "hidden")
 
 
 def _assert_str_eq(desc: String, s: String, expected: String) raises:
@@ -840,6 +842,34 @@ def _test_auto_static_waves() raises:
         "unrepresentable date stays absent, not empty",
     )
 
+
+def _test_head_empty_body_and_edges() raises:
+    """HEAD on an already-empty body must stay untouched."""
+    var py = Python.import_module("os")
+    _ = py.makedirs("/tmp/st_head/sub", exist_ok=True)
+    with open("/tmp/st_head/sub/data.bin", "w") as f:
+        _ = f.write("hello")
+    _ = py.makedirs("/tmp/st_head/empty", exist_ok=True)
+    with open("/tmp/st_head/empty/zero.txt", "w") as f:
+        _ = f.write("")
+    var sf = StaticFiles("/tmp/st_head", index="")
+
+    # -- normal HEAD: body dropped, length kept --
+    var r1 = sf.serve("/sub/data.bin", method="HEAD")
+    _assert_true(r1.body.byte_length() == 0, "HEAD drops the body")
+    _assert_true(
+        r1.headers.contains("Content-Length") and r1.headers.get("Content-Length") == "5",
+        "HEAD advertises the original length",
+    )
+
+    # -- HEAD on an empty file: guard must not fire --
+    var r2 = sf.serve("/empty/zero.txt", method="HEAD")
+    _assert_true(r2.status == 200, "empty-file HEAD is 200")
+    _assert_true(r2.status == 200, "empty-file HEAD is 200")
+    _assert_true(
+        r2.body.byte_length() == 0,
+        "empty-file HEAD has no body",
+    )
 def main() raises:
     print("=== StaticFiles Tests ===")
     _test_mime_table_and_path_ext()
@@ -858,6 +888,7 @@ def main() raises:
     _test_cache_control()
     _test_no_cache_by_default()
     _test_empty_file()
+    _test_head_empty_body_and_edges()
     _test_range_is_read_at_its_own_offset()
     _test_a_partial_answer_validates_the_whole_representation()
     _test_size_validator_is_weak_on_purpose()
