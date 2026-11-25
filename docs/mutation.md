@@ -1103,7 +1103,26 @@ transport 42/redis_client 64/datetime 24 全清,骨架键债
 下一轮候选:①auto 引擎多比较翻转升级(扩大双比较行的变异
 空间);②enroll 公式沉淀 tools/enroll.py;③全仓 docstring-
 实现矛盾 lint(_count_of 类)。
-## 基线(228 键 1972 发 = 1559 杀灭 + 303 良性存活 + 18 崩溃类)
+## enroll.py 沉淀 + fsio 首战(260 轮)
+**tools/enroll.py** 落地:enroll11.py 公式工具化 —— CLI 入口
+(src test [--dry-run])、锚点自动发现(首个 #auto 键行)、原子
+写(tmp+rename,255 轮磁盘满截毁教训)、磁盘空间探针(<512MB
+拒写)、desc 唯一性自验(跨模块重复即刻报错,256 轮误改事故
+的预防)、mut=ctx.replace 公式 + mut≠ctx 自验内置。dry-run
+验证后真实 enroll fsio 一次成功零事故 —— 四轮临时脚本模式
+终结。
+**fsio 23 发 = 20 杀 + 3 白名**。150 死循环疑案:翻转 n<=0→
+<0 后 split_nul 空文件理应死循环(独立 fread harness 实证
+EOF 恒返回 0),但测试 PASS —— DEBUG 打印实证 n=0 后循环正
+常退出:**循环体尾部的第二退出条件 'if n < chunk: break' 兜
+底**,EOF 时 0<chunk 必触发 —— **双重退出条件的第二个是翻转
+天然减震**,与 router 506 的 canonical 兜底同模式(现在有两
+例:下游规范化类兜底)。51/85:size==0 flip 后 malloc(0) 在
+glibc 返回唯一指针,fread 0 请求返回 0,观察等价。
+基线 229 键 1995 发 = 1579 杀 + 306 良性 + 18 崩溃。
+下一轮:①httpdate 35 / negotiation 68 / static 54 等大键
+refresh(enroll.py 加速);②auto 引擎多比较翻转升级评估。
+## 基线(229 键 1995 发 = 1579 杀灭 + 306 良性存活 + 18 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1249,6 +1268,7 @@ transport 42/redis_client 64/datetime 24 全清,骨架键债
 | `testing/transport#auto` | 42 | 27 | 三轮见证(hex 全字母位/状态行字段数/空头不 raise/header 大小写契约/clear_hooks 幂等);15 白名(CR 边界/chunked 边界/EOF 面/等价组合) | test_transport_client |
 | `tasks/redis_client#auto` | 64 | 48 | 最大骨架债补扫:pub/sub 生命周期 + 命令 kind 守卫 + ttl0 拒绝 + BRPOPLPUSH 跨列表,两轮转杀 15+2;16 白名(fd 守卫/RESP 恶意流/ack 不可达) | test_redis_broker |
 | `core/datetime#auto` | 24 | 24 | refresh 收官:零新见证 —— 12 用例套件已钉死历法/ISO 面,20 杀 + 3 白名(us 真时钟不可注入/frac_len==3 边界同值)+ 1 崩溃等价 | test_core_datetime |
+| `core/fsio#auto` | 23 | 23 | enroll.py 首战:20 杀 + 3 白名(size==0 malloc(0) 非 NULL 等价 / n<chunk 双退出兜底减震) | test_fsio |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
