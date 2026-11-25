@@ -41,6 +41,34 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # negotiation auto flips (263 轮定性): 14 条良性白名 ——
+    # 90/92: qpos==0 需 params 以 'q=' 开头,但进入该分支要求
+    # piece 以 ';' 开头,两者互斥 —— 边界不可达;
+    # 121: digits==3 位时截前 3 位 = 自身,截断幂等;
+    # 130/575: clamp 到边界值 = 自身,clamp 幂等(等式两侧同值);
+    # 168/173: pattern/wanted 以 '/' 开头不在类型域内(slash==0
+    # 不可达,域受限);
+    # 223: identity 分支 best 恒空串,重赋幂等;
+    # 425: want 为孤立引号对 '""' 的畸形域外输入;
+    # 545: 首字符逗号由下游 dash<0 兜底拒绝;
+    # 565: flip 是 <= 0 的赋值幂等扩展,包含 orig 行为;
+    # 578: start>=size ⇒ start>end,or 第二臂被第一臂覆盖;
+    # 602: 全空格串 lo==hi 时 p[lo] 读 NUL 哨兵,非空格自然停;
+    # 604: 同理域外(全空格串不出现于真实头值)。
+    "auto: line 90 flip 'if qpos < 0:'",
+    "auto: line 92 flip 'if qpos >= 0:'",
+    "auto: line 121 flip 'if digits.byte_length() > 3:'",
+    "auto: line 130 flip 'if value > Q_MAX:'",
+    "auto: line 168 flip 'if slash < 0:'",
+    "auto: line 173 flip 'if w_slash < 0:'",
+    "auto: line 223 flip 'if q > best_q:'",
+    'auto: line 425 flip \'if want.startswith(\'"\') and want.byte_length() >= 2:\'',
+    'auto: line 545 flip \'if spec.find(",") >= 0:\'',
+    "auto: line 565 flip 'if start < 0:'",
+    "auto: line 575 flip 'if end > size - 1:'",
+    "auto: line 578 flip 'if start > end or start >= size:'",
+    "auto: line 602 flip 'while lo < hi and _is_space(Int(p[unsafe_offset=lo])):'",
+    "auto: line 604 flip 'while hi > lo and _is_space(Int(p[unsafe_offset=hi - 1])):'",
     # static auto flips (262 轮定性): 3 条良性白名 ——
     # 258: start==0 时 flip 多执行 seek(0,0) —— seek 到文件头
     # 幂等(已从头),观察等价(幂等操作类);

@@ -1151,7 +1151,25 @@ index=''),实证后归白名 —— **可构造 ≠ 可区分,答案路径同
 归于同值即等价**。
 基线 230 键 2084 发 = 1658 杀 + 316 良性 + 18 崩溃。
 下一轮:negotiation 68 / graphql/types 56。
-## 基线(230 键 2084 发 = 1658 杀灭 + 316 良性存活 + 18 崩溃类)
+## negotiation 补扫:幂等扩展与互斥不可达(263 轮)
+http/negotiation 68 发 = 54 杀 + 14 白名,零崩溃。见证一条:
+parse_accept_list(";q=0.5") —— 开头分号的 piece 无媒体类型,
+orig 切空 continue,flip 原样 append —— reject 臂钉死。
+14 白名五类新知:
+①**互斥不可达**:qpos==0 需 params 以 q= 开头,但进分支要求
+piece 以 ; 开头 —— 两条件互斥,90/92 边界双条不可达;
+②**clamp 幂等**:130/575 等号边界 flip 后 clamp 到自身 ——
+等式两侧同值;565 flip 是 <= 的**赋值幂等扩展,包含 orig 行
+为**(窄化推断失误:`<` 翻 `<=` 是放宽不是收窄,行为完全
+相同 —— 与 256 轮 port 的收窄翻转化方向相反);
+③截断幂等(121,3 位截前 3 位=自身);④or 臂覆盖(578,
+start>=size ⇒ start>end);⑤NUL 哨兵(602,全空格串 lo==hi
+读终止符自然停)。
+教训重申:定性前先看 rep 的翻转方向 —— `>=` 翻 `>` 是收窄
+(可杀),`<` 翻 `<=` 是放宽(幂等扩展恒等价)。基线 230 键
+2152 发 = 1712 杀 + 330 良性 + 18 崩溃。
+下一轮:graphql/types 56 / orm/pg/text 85(最大)。
+## 基线(230 键 2152 发 = 1712 杀灭 + 330 良性存活 + 18 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1279,6 +1297,7 @@ index=''),实证后归白名 —— **可构造 ≠ 可区分,答案路径同
 | `http/negotiation` | 2 | 2 | — | test_content_negotiation |
 | `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
 | `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
+| `http/negotiation#auto` | 68 | 68 | 1 见证转杀(开头分号 piece 丢弃) + 14 白名(qpos 互斥不可达/clamp 幂等/截断幂等/or 臂覆盖/NUL 哨兵) | test_negotiation |
 | `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
 | `graphql/parser#auto` | 105 | 95 | auto 95 杀 + 10 良性(白名单含 2 崩溃重映射) | test_graphql |
 | `orm/pg/connection#auto` | 37 | 5 | auto 5 杀 + 32 良性(FFI 守卫面,live 面覆盖) | test_pg_pure |

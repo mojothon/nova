@@ -17,6 +17,7 @@ from nova.http.negotiation import (
     best_language_match,
     best_media_match,
     media_quality,
+    parse_accept_list,
     parse_range,
     select_encoding,
     ContentHash,
@@ -462,8 +463,34 @@ def _test_auto_negotiation_waves() raises:
         "A..Z range lowercased inclusive",
     )
 
+
+
+def test_malformed_pieces_pin_the_reject_arms() raises:
+    """`Malformed` entries land in the reject arms, not somewhere
+    near them."""
+
+    # -- a piece that starts with the parameter separator has no
+    #    media type at all: it is dropped, not kept verbatim (86) --
+    var pieces = parse_accept_list(";q=0.5")
+    _assert_true(
+        len(pieces) == 0,
+        "a leading-semicolon piece is dropped, not appended raw",
+    )
+
+    # -- a suffix range asking for more bytes than the file has
+    #    clamps to the whole file, it does not go negative (565) --
+    var big = parse_range("bytes=-99999", 10)
+    _assert_true(
+        big.present and big.satisfiable,
+        "an oversized suffix is still present and satisfiable",
+    )
+    _assert_true(
+        big.start == 0 and big.end == 9,
+        "an oversized suffix clamps to the whole file",
+    )
 def main() raises:
     test_conditional_etag_and_date_axes()
+    test_malformed_pieces_pin_the_reject_arms()
     _test_auto_negotiation_waves()
     test_empty_accept_defaults_json()
     test_wildcard_accept_defaults_json()
