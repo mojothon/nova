@@ -4,6 +4,14 @@
 | `orm/pg/config#auto` | 6 | 6 | 零白名全杀 | test_pg_pure |
 | `security/md5#auto` | 10 | 10 | 8 杀 + 2 白名维持(139/176 崩溃等价,249 轮实证,注释相符 ✓) | test_md5 |
 | `orm/pg/sqlstate#auto` | 11 | 11 | 9 杀 + 2 白名维持(76 空切片收敛 / 113 分支死码,注释相符 ✓) | test_pg_pure |
+| `security/sha256#auto` | 1 | 1 | 白名维持(padding 崩溃等价,注释相符 ✓) | test_sha256 |
+| `security/sha512#auto` | 1 | 1 | 白名维持(padding 崩溃等价,注释相符 ✓) | test_sha512 |
+| `py_capi#auto` | 1 | 1 | 白名维持(空 dict 收敛同值,注释相符 ✓) | test_mcp |
+| `ws/app#auto` | 1 | 1 | 白名维持(docstring 示例代码,注释相符 ✓) | test_ws |
+| `a2a/http#auto` | 3 | 3 | 零白名全杀 | test_a2a_http |
+| `a2a/client#auto` | 6 | 6 | 5 杀 + 1 白名维持(n==0 resize 幂等,注释相符 ✓) | test_a2a_client |
+| `ws_server#auto` | 11 | 11 | 整键白名维持(demo 入口无测试面,252 轮定性,相符 ✓) | test_ws |
+| `i18n/middleware#auto` | 12 | 12 | 11 杀 + 1 白名维持(locales 越界崩溃等价,注释相符 ✓) | test_i18n |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1231,7 +1239,19 @@ sqlstate 76(a==z 空切片与提前 return 收敛)、113(end==0 不
 剩余小键:py_capi/ws_app/sha256/sha512 各 1 发、a2a 9 发、
 ws_server/i18n 23 发 —— 下一轮可清。
 基线 234 键 2431 发 = 1945 杀 + 375 良性 + 20 崩溃。
-## 基线(234 键 2431 发 = 1945 杀灭 + 375 良性存活 + 20 崩溃类)
+## 剩余小键清空:预标相符性 8/8 全符(268 轮)
+八键 36 发 = 19 杀 + 17 白名维持,零新见证零事故。a2a/http
+3/3 全杀;i18n 12 发 11 杀(locale 协商面钉死);ws_server 整
+键白名(demo 示例入口,无离线测试面)。**预标相符性抽查
+8/8 全符** —— 267 轮 4/4 + 本轮 8/8,白名注释体系 12 连符,
+登记质量稳定。
+事故:扫描结果解析脚本 glob 取最后文件致六键输出错乱 ——
+多键批量扫描用 desc/module 字段核对或精确文件名。
+**所有已注册 #auto 键清零** —— 全仓 mutant 面只剩 269 轮起
+的升级评估:①auto 引擎多比较翻转(双比较行另一半变异空
+间);②字符串常量变异;③新模块 enroll 补面。
+基线 242 键 2467 发 = 1964 杀 + 392 良性 + 20 崩溃。
+## 基线(242 键 2467 发 = 1964 杀灭 + 392 良性存活 + 20 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
