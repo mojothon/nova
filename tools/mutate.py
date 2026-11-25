@@ -41,6 +41,16 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # static auto flips (262 轮定性): 3 条良性白名 ——
+    # 258: start==0 时 flip 多执行 seek(0,0) —— seek 到文件头
+    # 幂等(已从头),观察等价(幂等操作类);
+    # 267: left==0 时 flip 多递减 —— count==0 已在入口 early
+    # return,left==0 不可达(前置早退使边界不可达);
+    # 460: index=='' 时 flip 仍解析,idx_path join 出目录自身,
+    # 手动实证 serve 目录 -> 404 与 orig 相同(观察等价)。
+    "auto: line 258 flip 'if start > 0:'",
+    "auto: line 267 flip 'if left > 0:'",
+    "auto: line 460 flip 'if self.index.byte_length() > 0:'",
     # httpdate auto flips (261 轮定性): 7 条良性白名 ——
     # 178/180/182/223/225/227: <=122 翻 <122 的区分字符是 'z'
     # (<=90 的是 'Z'),而月名/星期名首字母无 z/Z(Jan..Dec,

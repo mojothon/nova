@@ -1138,7 +1138,20 @@ start==0 用例),252 `elif start < 0` 翻 `<= 0` 不可达 —— 互
 enroll.py 第二战:一次成功零事故。基线 230 键 2030 发 =
 1607 杀 + 313 良性 + 18 崩溃。
 下一轮:static 54 / negotiation 68 / graphql/types 56 大键。
-## 基线(230 键 2030 发 = 1607 杀灭 + 313 良性存活 + 18 崩溃类)
+## static 补扫:最强套件零见证(262 轮)
+http/static 54 发 = 51 杀 + 3 白名,**零新见证** —— 24+ 用例
+套件(mime/404/403 路径穿越/索引/Range/etag/416/middleware
+洋葱)把 54 个分支几乎全钉死,r1 即 94% 杀灭率,refresh 以
+来最高。3 白名:①start==0 多 seek(0) 幂等(幂等操作类,与
+httpdate token 起点同族);②left==0 由入口 count==0 早退保
+证不可达(**前置早退使边界不可达** —— if/elif 互补对的又一
+变体);③index=='' 手动实证:join 出目录自身 -> serve 目录
+404 与 orig 相同。460 是本轮唯一疑似可杀的(构造器可传
+index=''),实证后归白名 —— **可构造 ≠ 可区分,答案路径同
+归于同值即等价**。
+基线 230 键 2084 发 = 1658 杀 + 316 良性 + 18 崩溃。
+下一轮:negotiation 68 / graphql/types 56。
+## 基线(230 键 2084 发 = 1658 杀灭 + 316 良性存活 + 18 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1286,6 +1299,7 @@ enroll.py 第二战:一次成功零事故。基线 230 键 2030 发 =
 | `core/datetime#auto` | 24 | 24 | refresh 收官:零新见证 —— 12 用例套件已钉死历法/ISO 面,20 杀 + 3 白名(us 真时钟不可注入/frac_len==3 边界同值)+ 1 崩溃等价 | test_core_datetime |
 | `core/fsio#auto` | 23 | 23 | enroll.py 首战:20 杀 + 3 白名(size==0 malloc(0) 非 NULL 等价 / n<chunk 双退出兜底减震) | test_fsio |
 | `http/httpdate#auto` | 35 | 35 | 零新见证:28 杀 + 7 白名(字母表边界与月/星期名真实域不交 / if-elif 互补对不可达 / token 起点赋值幂等) | test_httpdate |
+| `http/static#auto` | 54 | 54 | 零新见证最强套件:51 杀 + 3 白名(seek 幂等/left==0 早退不可达/index='' 目录 404 实证等价) | test_static |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
