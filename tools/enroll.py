@@ -67,7 +67,7 @@ def _disk_ok(path: str) -> bool:
         return True
 
 
-def enroll(src: str, test: str, dry_run: bool = False) -> int:
+def enroll(src: str, test: str, dry_run: bool = False, force: bool = False) -> int:
     m = _load_mutator()
     rules, suggested = m.auto_mutants(src, test)
     if suggested != test:
@@ -112,8 +112,8 @@ def enroll(src: str, test: str, dry_run: bool = False) -> int:
     if "\r\n" in s:
         NL = "\r\n"
     key = f'    "{src}#auto": ("{test}", ['
-    if key in s:
-        raise SystemExit(f"key already enrolled: {key.strip()}")
+    if key in s and not force:
+        raise SystemExit(f"key already enrolled (use --force to re-enroll): {key.strip()}")
     anchor = _find_anchor(s)
     assert s.count(anchor) == 1
 
@@ -132,12 +132,21 @@ def enroll(src: str, test: str, dry_run: bool = False) -> int:
         for o, mu, d in entries
     )
     block = key + NL + inner + NL + "    ])," + NL
-    s2 = s.replace(anchor, block + anchor, 1)
-    ast.parse(s2)
-    assert s2.count(key) == 1
-
+    s = io.open(MUTATE, newline="").read()
     if not _disk_ok(MUTATE):
         raise SystemExit("low disk space (<512MB) — refusing to write (see round 255)")
+    if force and key in s:
+        # replace the existing key block: find its start and the matching
+        # "    ])," line at the same nesting level
+        start = s.index(key)
+        end = s.index(NL + "    ])," + NL, start) + len(NL + "    ]),") 
+        old_block = s[start:end + 1]
+        s = s.replace(old_block, block.rstrip(NL) + NL, 1)
+        s2 = s
+    else:
+        s2 = s.replace(anchor, block + anchor, 1)
+    ast.parse(s2)
+    assert s2.count(key) == 1
 
     tmp = MUTATE + ".enroll_tmp"
     with io.open(tmp, "w", newline="") as f:
@@ -152,5 +161,6 @@ if __name__ == "__main__":
         print(__doc__)
         raise SystemExit(2)
     dry = "--dry-run" in sys.argv
+    force = "--force" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    enroll(args[0], args[1], dry)
+    enroll(args[0], args[1], dry, force)

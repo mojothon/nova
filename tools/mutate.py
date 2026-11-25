@@ -41,6 +41,19 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # httpdate all-ops 扩展 flips (269 轮定性): 7 条 ——
+    # 178-182/223-227 #cmp2@<=: c<=122 翻 c<122,区分字符 'z'
+    # 不存在于月/星期名 —— 字母表边界与真实域不交(261 轮规律,
+    # 与同行 legacy 条目同源);
+    # 277 #cmp3@<: year<1 翻 <=1 的区分点是 year==1,真实日期域
+    # 不含公元元年(域外边界)。
+    "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<=",
+    "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:' #cmp2@<=",
+    "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:' #cmp2@<=",
+    "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<=",
+    "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:' #cmp2@<=",
+    "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:' #cmp2@<=",
+    "auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:' #cmp3@<",
     # negotiation auto flips (263 轮定性): 14 条良性白名 ——
     # 90/92: qpos==0 需 params 以 'q=' 开头,但进入该分支要求
     # piece 以 ';' 开头,两者互斥 —— 边界不可达;
@@ -3274,12 +3287,24 @@ MUTANTS = {
         ('    if seconds < 0 or seconds > _MAX_SECONDS:\n',
          '    if seconds <= 0 or seconds > _MAX_SECONDS:\n',
          "auto: line 78 flip 'if seconds < 0 or seconds > _MAX_SECONDS:'"),
+        ('    if seconds < 0 or seconds > _MAX_SECONDS:\n',
+         '    if seconds < 0 or seconds >= _MAX_SECONDS:\n',
+         "auto: line 78 flip 'if seconds < 0 or seconds > _MAX_SECONDS:' #cmp2@>"),
         ('    if month == 2:\n',
          '    if month != 2:\n',
          "auto: line 130 flip 'if month == 2:'"),
         ('    if month == 4 or month == 6 or month == 9 or month == 11:\n',
          '    if month != 4 or month == 6 or month == 9 or month == 11:\n',
          "auto: line 132 flip 'if month == 4 or month == 6 or month == 9 or month == 11:'"),
+        ('    if month == 4 or month == 6 or month == 9 or month == 11:\n',
+         '    if month == 4 or month != 6 or month == 9 or month == 11:\n',
+         "auto: line 132 flip 'if month == 4 or month == 6 or month == 9 or month == 11:' #cmp2@=="),
+        ('    if month == 4 or month == 6 or month == 9 or month == 11:\n',
+         '    if month == 4 or month == 6 or month != 9 or month == 11:\n',
+         "auto: line 132 flip 'if month == 4 or month == 6 or month == 9 or month == 11:' #cmp3@=="),
+        ('    if month == 4 or month == 6 or month == 9 or month == 11:\n',
+         '    if month == 4 or month == 6 or month == 9 or month != 11:\n',
+         "auto: line 132 flip 'if month == 4 or month == 6 or month == 9 or month == 11:' #cmp4@=="),
         ('    if s.byte_length() == 0:\n',
          '    if s.byte_length() != 0:\n',
          "auto: line 158 flip 'if s.byte_length() == 0:'"),
@@ -3287,14 +3312,23 @@ MUTANTS = {
          '    if name.byte_length() <= 3:\n',
          "auto: line 172 flip 'if name.byte_length() < 3:'"),
         ('    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 <= 122:\n        c0 -= 32\n    if c1 >= 65 and c1 <= 90:\n',
-         '    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 < 122:\n        c0 -= 32\n    if c1 >= 65 and c1 <= 90:\n',
+         '    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 > 97 and c0 <= 122:\n        c0 -= 32\n    if c1 >= 65 and c1 <= 90:\n',
          "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:'"),
+        ('    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 <= 122:\n        c0 -= 32\n    if c1 >= 65 and c1 <= 90:\n',
+         '    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 < 122:\n        c0 -= 32\n    if c1 >= 65 and c1 <= 90:\n',
+         "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<="),
+        ('    if c1 >= 65 and c1 <= 90:\n',
+         '    if c1 > 65 and c1 <= 90:\n',
+         "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:'"),
         ('    if c1 >= 65 and c1 <= 90:\n',
          '    if c1 >= 65 and c1 < 90:\n',
-         "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:'"),
+         "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:' #cmp2@<="),
+        ('    if c2 >= 65 and c2 <= 90:\n',
+         '    if c2 > 65 and c2 <= 90:\n',
+         "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:'"),
         ('    if c2 >= 65 and c2 <= 90:\n',
          '    if c2 >= 65 and c2 < 90:\n',
-         "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:'"),
+         "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:' #cmp2@<="),
         ('        if probe == _month_name(i):\n',
          '        if probe != _month_name(i):\n',
          "auto: line 186 flip 'if probe == _month_name(i):'"),
@@ -3310,21 +3344,42 @@ MUTANTS = {
         ('    if hour < 0 or minute < 0 or second < 0:\n',
          '    if hour <= 0 or minute < 0 or second < 0:\n',
          "auto: line 207 flip 'if hour < 0 or minute < 0 or second < 0:'"),
+        ('    if hour < 0 or minute < 0 or second < 0:\n',
+         '    if hour < 0 or minute <= 0 or second < 0:\n',
+         "auto: line 207 flip 'if hour < 0 or minute < 0 or second < 0:' #cmp2@<"),
+        ('    if hour < 0 or minute < 0 or second < 0:\n',
+         '    if hour < 0 or minute < 0 or second <= 0:\n',
+         "auto: line 207 flip 'if hour < 0 or minute < 0 or second < 0:' #cmp3@<"),
         ('    if hour > 23 or minute > 59 or second > 60:\n',
          '    if hour >= 23 or minute > 59 or second > 60:\n',
          "auto: line 209 flip 'if hour > 23 or minute > 59 or second > 60:'"),
+        ('    if hour > 23 or minute > 59 or second > 60:\n',
+         '    if hour > 23 or minute >= 59 or second > 60:\n',
+         "auto: line 209 flip 'if hour > 23 or minute > 59 or second > 60:' #cmp2@>"),
+        ('    if hour > 23 or minute > 59 or second > 60:\n',
+         '    if hour > 23 or minute > 59 or second >= 60:\n',
+         "auto: line 209 flip 'if hour > 23 or minute > 59 or second > 60:' #cmp3@>"),
         ('    if t.byte_length() != 3:\n',
          '    if t.byte_length() == 3:\n',
          "auto: line 217 flip 'if t.byte_length() != 3:'"),
         ('    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 <= 122:\n        c0 -= 32\n    if c1 >= 97 and c1 <= 122:\n',
-         '    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 < 122:\n        c0 -= 32\n    if c1 >= 97 and c1 <= 122:\n',
+         '    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 > 97 and c0 <= 122:\n        c0 -= 32\n    if c1 >= 97 and c1 <= 122:\n',
          "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:'"),
+        ('    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 <= 122:\n        c0 -= 32\n    if c1 >= 97 and c1 <= 122:\n',
+         '    var c1 = Int(p[unsafe_offset=1])\n    var c2 = Int(p[unsafe_offset=2])\n    if c0 >= 97 and c0 < 122:\n        c0 -= 32\n    if c1 >= 97 and c1 <= 122:\n',
+         "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<="),
+        ('    if c1 >= 97 and c1 <= 122:\n',
+         '    if c1 > 97 and c1 <= 122:\n',
+         "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:'"),
         ('    if c1 >= 97 and c1 <= 122:\n',
          '    if c1 >= 97 and c1 < 122:\n',
-         "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:'"),
+         "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:' #cmp2@<="),
+        ('    if c2 >= 97 and c2 <= 122:\n',
+         '    if c2 > 97 and c2 <= 122:\n',
+         "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:'"),
         ('    if c2 >= 97 and c2 <= 122:\n',
          '    if c2 >= 97 and c2 < 122:\n',
-         "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:'"),
+         "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:' #cmp2@<="),
         ('        if i < n:\n',
          '        if i <= n:\n',
          "auto: line 245 flip 'if i < n:'"),
@@ -3340,6 +3395,15 @@ MUTANTS = {
         ('    if day < 1 or month < 0 or year < 1 or clock < 0:\n',
          '    if day <= 1 or month < 0 or year < 1 or clock < 0:\n',
          "auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:'"),
+        ('    if day < 1 or month < 0 or year < 1 or clock < 0:\n',
+         '    if day < 1 or month <= 0 or year < 1 or clock < 0:\n',
+         "auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:' #cmp2@<"),
+        ('    if day < 1 or month < 0 or year < 1 or clock < 0:\n',
+         '    if day < 1 or month < 0 or year <= 1 or clock < 0:\n',
+         "auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:' #cmp3@<"),
+        ('    if day < 1 or month < 0 or year < 1 or clock < 0:\n',
+         '    if day < 1 or month < 0 or year < 1 or clock <= 0:\n',
+         "auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:' #cmp4@<"),
         ('    if day > _days_in_month(year, month + 1):\n',
          '    if day >= _days_in_month(year, month + 1):\n',
          "auto: line 279 flip 'if day > _days_in_month(year, month + 1):'"),
@@ -6475,6 +6539,13 @@ def auto_mutants(src_rel: str, test_rel: str):
     ``__ne__`` makes ``x == y``→``x != y`` fail to compile — the runner
     already reports that as INVALID-COMPILE (never a kill), so no
     special-casing is needed here.
+
+    ``all-ops`` expansion (added 2026-11-25): lines with two or more
+    comparisons now get one mutant per comparison, not just the first.
+    The first comparison keeps the legacy desc (``auto: line N flip
+    '...'``) so existing BENIGN_SURVIVORS entries keep matching; the
+    extra comparisons append a ``#k`` ordinal tag so their descs are
+    unique and never collide with whitelisted ones.
     """
     text = (ROOT / src_rel).read_text()
     lines = text.split("\n")
@@ -6482,16 +6553,33 @@ def auto_mutants(src_rel: str, test_rel: str):
     for i, line in enumerate(lines):
         if not _is_condition(line):
             continue
-        flipped = None
-        # longest-first so "<=" wins over "<" at the same position
-        for op in ["<=", ">=", "==", "!=", "<", ">"]:
-            j = line.find(op)
-            if j >= 0:
-                flipped = line[:j] + _FLIP[op] + line[j + len(op):]
-                break
-        if flipped is None:
+        # enumerate every comparison occurrence: position-by-position,
+        # longest op that starts exactly there wins ("<= beats <")
+        hits = []
+        j = 0
+        while j < len(line):
+            matched = None
+            for op in ["<=", ">=", "==", "!=", "<", ">"]:
+                if line.startswith(op, j):
+                    matched = op
+                    break
+            if matched:
+                hits.append((j, matched))
+                j += len(matched)
+            else:
+                j += 1
+        if not hits:
             continue
-        out.append((i, flipped, f"auto: line {i + 1} flip '{line.strip()}'"))
+        for rank, (k, op) in enumerate(hits):
+            flipped = line[:k] + _FLIP[op] + line[k + len(op):]
+            if rank == 0:
+                desc = f"auto: line {i + 1} flip '{line.strip()}'"
+            else:
+                desc = (
+                    f"auto: line {i + 1} flip '{line.strip()}' "
+                    f"#cmp{rank + 1}@{op}"
+                )
+            out.append((i, flipped, desc))
     return out, test_rel
 
 
