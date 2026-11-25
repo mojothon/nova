@@ -1169,7 +1169,22 @@ start>=size ⇒ start>end);⑤NUL 哨兵(602,全空格串 lo==hi
 (可杀),`<` 翻 `<=` 是放宽(幂等扩展恒等价)。基线 230 键
 2152 发 = 1712 杀 + 330 良性 + 18 崩溃。
 下一轮:graphql/types 56 / orm/pg/text 85(最大)。
-## 基线(230 键 2152 发 = 1712 杀灭 + 330 良性存活 + 18 崩溃类)
+## graphql/types 补扫:恒真守卫规律(264 轮)
+graphql/types 56 发 = 50 杀 + 6 白名维持,零新见证零崩溃
+(59 用例套件已钉死 SDL/遍历/解析器面)。6 白名定性:
+①恒真守卫(1523/1526):byte_length() >= 0 恒真但主条件
+(startswith/endswith)控制退出 —— **恒真化白名**:守卫翻成恒
+真时由主条件兜底,观察等价;
+②空遍历幂等(1670/1830):sub/fields 空 flip 仍进分支,range(0)
+无操作 —— 恒真化 + 空循环体幂等;
+③域不可达(408):budget free 前必有 new,addr==0 域外;
+④444 疑案:**245 轮登记的白名本轮实证 flip 实为 SIGILL**
+(depths 空 pop 越界)—— 不是良性而是崩溃等价类(无测试钉
+住但域内可达),维持登记不追杀。教训:**历史白名定性未经实
+证的可能暗藏 CRASHED —— 白名注释要注明是否实证过**。
+基线 230 键 2208 发 = 1762 杀 + 336 良性 + 18 崩溃。
+下一轮:orm/pg/text 85(最大键)/graphql/parser 105。
+## 基线(230 键 2208 发 = 1762 杀灭 + 336 良性存活 + 18 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1296,6 +1311,7 @@ start>=size ⇒ start>end);⑤NUL 哨兵(602,全空格串 lo==hi
 | `http/httpdate` | 6 | 6 | — | test_httpdate |
 | `http/negotiation` | 2 | 2 | — | test_content_negotiation |
 | `http/negotiation#auto` | 68 | 54 | auto 53 杀 + 1 良性(15 白名单条目) | test_negotiation |
+| `graphql/types#auto` | 56 | 56 | 零新见证:50 杀 + 6 白名维持(budget 域不可达/恒真守卫/空遍历幂等/444 实证 SIGILL 归崩溃等价) | test_graphql |
 | `http/static#auto` | 54 | 51 | auto 51 杀 + 3 良性(白名单含 1 崩溃重映射) | test_static |
 | `http/negotiation#auto` | 68 | 68 | 1 见证转杀(开头分号 piece 丢弃) + 14 白名(qpos 互斥不可达/clamp 幂等/截断幂等/or 臂覆盖/NUL 哨兵) | test_negotiation |
 | `orm/migration#auto` | 24 | 22 | auto 22 杀 + 2 良性(1 等价 + 1 INVALID-COMPILE) | test_migration_scripts |
