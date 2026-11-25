@@ -214,6 +214,9 @@ BENIGN_SURVIVORS = {
 
     # orm/migration auto flip (241 轮定性): comptime for 展开里的
 
+    # 264 轮修正:parser 124 曾在 242 轮误标白名 —— 手动实证 flip
+    # 后合法查询的闭括号路径即 SIGILL(pop 空),与 444 同模式。
+    # 移除白名,归崩溃等价。
     # graphql/parser auto flips (242 轮定性):
 
     # orm/pg/connection auto flips (243 轮定性): FFI 守卫面 —— pure
@@ -540,7 +543,6 @@ BENIGN_SURVIVORS = {
     # line 104: 主循环 i<=n 多跑一拍 i==n:_char_at 返 -1,非空白/标点/引号/标识符/数字 → 走'未知字符跳过' → 与 orig 直接退出等价
     "auto: line 104 flip 'while i < n:'",
     # line 124: closing_delimiters 收口检查翻转后实测段错误崩溃(r1 detail 为 backtrace)—— 无存活输出可断言,内存安全网兜住,killed-equivalent
-    "auto: line 124 flip 'if len(closing_delimiters) == 0:'",
     # line 175: ident 循环 j<=n 多评一拍 _is_ident_char(_char_at(query,n)) == _is_ident_char(-1) == False → 同位退出,结果相同
     "auto: line 175 flip 'while j < n and _is_ident_char(_char_at(query, j)):'",
     # line 190: 数字循环 j<=n 多评一拍:cj == -1 非数字非.eE → break 同位,结果相同
