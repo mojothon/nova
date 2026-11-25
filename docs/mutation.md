@@ -1122,7 +1122,23 @@ glibc 返回唯一指针,fread 0 请求返回 0,观察等价。
 基线 229 键 1995 发 = 1579 杀 + 306 良性 + 18 崩溃。
 下一轮:①httpdate 35 / negotiation 68 / static 54 等大键
 refresh(enroll.py 加速);②auto 引擎多比较翻转升级评估。
-## 基线(229 键 1995 发 = 1579 杀灭 + 306 良性存活 + 18 崩溃类)
+## httpdate 补扫:域受限枚举的白名规律(261 轮)
+http/httpdate 35 发 = 28 杀 + 7 白名,**零新见证** —— 6 静态
+条目之上的 12 用例套件已把三格式(RFC1123/850/asctime)解析
+面钉死。7 白名两条新规律:
+①**字母表边界与真实域不交**:月名/星期名首字母枚举(Jan..
+Dec,Mon..Sun)无 z/Z,`c <= 122` 翻 `< 122` 的区分字符不存
+在于输入域 —— **域受限枚举(月名/星期名/协议关键字)的字母
+边界守卫是系统性白名源**,与防御边界、真时钟源并列第三类
+结构性白名;
+②**if/elif 互补对**:249 `if start >= 0` 翻 `> 0` 被杀(有
+start==0 用例),252 `elif start < 0` 翻 `<= 0` 不可达 —— 互
+补对的一半杀点全在另一半的不可达臂上;另 token 起点重赋值
+幂等(start=0 重赋 0)。
+enroll.py 第二战:一次成功零事故。基线 230 键 2030 发 =
+1607 杀 + 313 良性 + 18 崩溃。
+下一轮:static 54 / negotiation 68 / graphql/types 56 大键。
+## 基线(230 键 2030 发 = 1607 杀灭 + 313 良性存活 + 18 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
@@ -1269,6 +1285,7 @@ refresh(enroll.py 加速);②auto 引擎多比较翻转升级评估。
 | `tasks/redis_client#auto` | 64 | 48 | 最大骨架债补扫:pub/sub 生命周期 + 命令 kind 守卫 + ttl0 拒绝 + BRPOPLPUSH 跨列表,两轮转杀 15+2;16 白名(fd 守卫/RESP 恶意流/ack 不可达) | test_redis_broker |
 | `core/datetime#auto` | 24 | 24 | refresh 收官:零新见证 —— 12 用例套件已钉死历法/ISO 面,20 杀 + 3 白名(us 真时钟不可注入/frac_len==3 边界同值)+ 1 崩溃等价 | test_core_datetime |
 | `core/fsio#auto` | 23 | 23 | enroll.py 首战:20 杀 + 3 白名(size==0 malloc(0) 非 NULL 等价 / n<chunk 双退出兜底减震) | test_fsio |
+| `http/httpdate#auto` | 35 | 35 | 零新见证:28 杀 + 7 白名(字母表边界与月/星期名真实域不交 / if-elif 互补对不可达 / token 起点赋值幂等) | test_httpdate |
 | `http/negotiation` (reval) | 2 | 2 | — | test_static |
 | `http/negotiation` (etag) | 9 | 9 | — | test_content_negotiation |
 | `http/negotiation` (cond) | 4 | 4 | — | test_negotiation |
