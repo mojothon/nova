@@ -207,6 +207,8 @@ def _test_full_field_emission() raises:
     var bare_scheme = SecurityScheme(name="basicAuth")
     bare_scheme.http_scheme = "basic"
     schemes.append(bare_scheme^)  # description stays empty
+    var jwt = SecurityScheme(name="jwtAuth")
+    schemes.append(jwt^)  # defaults: kind=http, scheme=bearer, JWT
 
     var json_str = emit_openapi_json(
         routes,
@@ -245,6 +247,11 @@ def _test_full_field_emission() raises:
     assert_true(
         json_str.find('"description":"Key from header"') >= 0,
         "scheme description emitted",
+    )
+    # explicit bearer scheme emits its format field (484 auto-str pin)
+    assert_true(
+        json_str.find('"jwtAuth":{"type":"http","scheme":"bearer","bearerFormat":"JWT"') >= 0,
+        "explicit bearer scheme carries bearerFormat",
     )
 
     # empty constraints must stay silent — the >= 0 flips emit
@@ -507,6 +514,14 @@ def _test_json_type_tools() raises:
     assert_true(
         _json_type_of('SIMD[DType.float32, 1]') == '{"type":"number"}',
         "float SIMD maps to number at index 0",
+    )
+    assert_true(
+        _json_type_of('Bool') == '{"type":"boolean"}',
+        "Bool maps to boolean",
+    )
+    assert_true(
+        _json_type_of('String') == '{"type":"string"}',
+        "String maps to string",
     )
     assert_true(
         _json_type_of('SIMD[DType.int32, 1]') == '{"type":"integer"}',

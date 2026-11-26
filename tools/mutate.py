@@ -41,6 +41,10 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # auto-str 试点白名 (278 轮定性) ——
+    # openapi 932 'String'->'Xtring': _json_type_of 尾部 fallthrough
+    #   恰为 {"type":"string"} —— flip 只改路径不改结果,观察收敛;
+    "auto-str: line 932 'String' -> 'Xtring'",
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;
@@ -7207,6 +7211,50 @@ def _is_condition(line: str) -> bool:
     )
 
 
+def _string_mutants(src_rel: str, test_rel: str):
+    """Generate one mutant per string literal on a condition line.
+
+    A pilot tier (added 2026-11-26, round 278): a condition like
+    ``if header == "*/*"`` or ``if ext.startswith(".mojo")`` carries
+    business semantics in its literal — swapping the first character
+    (``"*/*"`` → ``"X/*"``) changes exactly one comparison target, the
+    same one-flip-one-observable discipline as the operator tier but
+    on the value axis. Only lines the operator tier already visits
+    (if/elif/while with a comparison) are scanned, so the mutant
+    count stays an order of magnitude below a full-literal sweep and
+    the condition-line infra (enroll snapshots, line-branch restore)
+    is reused unchanged.
+
+    Excluded: literals containing backslash escapes (the swap can
+    break the string's own syntax), and 0/1-character literals where
+    the swap carries no partial-similarity signal.
+    """
+    import re as _re
+
+    text = (ROOT / src_rel).read_text()
+    lines = text.split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        if not _is_condition(line):
+            continue
+        made = 0
+        for m in _re.finditer(r'"([^"\\]{2,})"', line):
+            if made >= 2:
+                break
+            s = m.group(1)
+            # A pair of short literals on one line ("if c == ord("{") or
+            # ... ord("}")") lets the regex swallow the code between them;
+            # a real string literal never contains parens.
+            if "(" in s or ")" in s:
+                continue
+            mut = "X" + s[1:]
+            rep = line[: m.start(1)] + mut + line[m.end(1):]
+            desc = f"auto-str: line {i + 1} '{s}' -> '{mut}'"
+            out.append((i, rep, desc))
+            made += 1
+    return out, test_rel
+
+
 def auto_mutants(src_rel: str, test_rel: str):
     """Generate one mutant per comparison-bearing condition line.
 
@@ -7369,6 +7417,8 @@ def main():
     ap.add_argument("--json", action="store_true", help="machine output")
     ap.add_argument("--auto", action="store_true",
                     help="with --module: auto-generate condition-flip mutants")
+    ap.add_argument("--auto-str", action="store_true",
+                    help="with --module: auto-generate string-literal mutants")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
 
@@ -7394,6 +7444,12 @@ def main():
             sys.exit(f"--auto needs a test file for {mod}")
         rules, test_rel = auto_mutants(src_path, test_rel)
         print(f"auto: {len(rules)} condition-flip mutants", file=sys.stderr)
+    elif args.auto_str:
+        test_rel = args.test or MUTANTS.get(mod, (None, []))[0]
+        if not test_rel:
+            sys.exit(f"--auto-str needs a test file for {mod}")
+        rules, test_rel = _string_mutants(src_path, test_rel)
+        print(f"auto-str: {len(rules)} string-literal mutants", file=sys.stderr)
     else:
         test_rel, rules = MUTANTS[mod]
         if args.test:
