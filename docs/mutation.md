@@ -1517,7 +1517,21 @@ str SURVIVED 剩 ~121 条:llm 双键互补后剩 anthropic SSE 与
 from_openai_sse 族(~39)/static 9/oauth 23/migration 17/
 http_approval 9/llm anthropic 主键域待扫。
 基线 242 键 3521 发 + str 462 发 = 3131 杀 + 548 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 462 发 = 3131 杀灭 + 548 良性存活 + 45 崩溃类)
+## 字符串常量变异第七批:full gates 恢复 + llm 双键交集分析(284 轮)
+**full gates 过(262s)** —— 283 轮 OOM 竞态确系 ATService 索引
+器挤爆,环境恢复后一次过。
+**llm/types 主键重扫 r3 = r1(26/77 完全一致)** —— 收回污染怀
+疑,数据稳定。**双键交集分析**:主键(anthropic)SURV 51 与
+#str2(provider)SURV 39 并集杀后,**真 SURVIVED ≈ 20 条**:
+①637/427 = **docstring 内文本/代码示例** —— 白名候选;
+②138 'json'(Message tool_calls 往返 import_module)+ 376
+'stop'(from_anthropic 无 stop_reason 默认)—— 可杀,下轮见证;
+③707-753 OpenAI SSE 族 16 条 —— from_openai_sse 无测试,
+下轮补(同 from_openai_json 模式)。
+**教训:双绑定键的账要按交集算** —— 单键 SURVIVED 是视角不是
+结论,并集杀 = 任一键杀即杀。
+基线 242 键 3521 发 + str 539 发 = 3173 杀 + 548 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 539 发 = 3173 杀灭 + 548 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
