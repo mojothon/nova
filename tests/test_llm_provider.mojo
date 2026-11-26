@@ -15,6 +15,8 @@ Note: Provider construction is offline; live API round-trips live in
 from std.collections import List
 from std.python import Python, PythonObject
 
+from json.prelude import loads
+
 from nova.llm.types import (
     Message, ChatRequest, ChatResponse, StreamChunk,
 )
@@ -566,6 +568,40 @@ def test_openai_provider_custom() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_openai_json_parse() raises:
+    """From_openai_json reads every field off native-HTTP JSON:
+    content, finish_reason, model, usage, reasoning fallback and
+    tool_calls serialization (auto-str pins)."""
+    var v = loads(
+        '{"model":"gpt-4o","choices":[{"message":{"role":"assistant",'
+        '"content":"Hello JSON"},"finish_reason":"stop"}],'
+        '"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+    )
+    var r = ChatResponse.from_openai_json(v)
+    assert_true(r.content == "Hello JSON", "json content: " + r.content)
+    assert_true(r.model == "gpt-4o", "json model: " + r.model)
+    assert_true(r.finish_reason == "stop", "json finish: " + r.finish_reason)
+    assert_true(r.prompt_tokens == 10, "json prompt tokens")
+    assert_true(r.completion_tokens == 5, "json completion tokens")
+    # reasoning fallback when content is null
+    var v2 = loads(
+        '{"model":"qwen3","choices":[{"message":{"content":null,'
+        '"reasoning_content":"thinking..."},"finish_reason":"stop"}]}'
+    )
+    var r2 = ChatResponse.from_openai_json(v2)
+    assert_true(r2.content == "thinking...", "reasoning fallback: " + r2.content)
+    # tool_calls serialized; finish reason carried
+    var v3 = loads(
+        '{"model":"m","choices":[{"message":{"content":null,'
+        '"tool_calls":[{"id":"c1","type":"function",'
+        '"function":{"name":"add","arguments":"{}"}}]},'
+        '"finish_reason":"tool_calls"}]}'
+    )
+    var r3 = ChatResponse.from_openai_json(v3)
+    assert_true(r3.tool_calls.find('"name":"add"') >= 0, "tool calls serialized: " + r3.tool_calls)
+    assert_true(r3.finish_reason == "tool_calls", "tool finish: " + r3.finish_reason)
+
+
 def test_frame_usage_openai() raises:
     """Usage off OpenAI stream frames — one call per stream frame."""
     var trailer = String(
@@ -673,6 +709,7 @@ def main() raises:
     tests.append("test_message_sequence")
     tests.append("test_openai_provider_construction")
     tests.append("test_openai_provider_custom")
+    tests.append("test_openai_json_parse")
     tests.append("test_frame_usage_openai")
     tests.append("test_frame_usage_anthropic")
     tests.append("test_anthropic_delta_text")
@@ -721,6 +758,8 @@ def main() raises:
                 test_openai_provider_construction()
             if name == "test_openai_provider_custom":
                 test_openai_provider_custom()
+            if name == "test_openai_json_parse":
+                test_openai_json_parse()
             if name == "test_frame_usage_openai":
                 test_frame_usage_openai()
             if name == "test_frame_usage_anthropic":

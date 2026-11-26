@@ -1503,7 +1503,21 @@ str SURVIVED 剩 ~140 条:llm from_openai_json(~20)/static 9/
 oauth 23/migration 17/http_approval 9/llm 其余(anthropic SSE
 与 stop_reason 族)。
 基线 242 键 3521 发 + str 462 发 = 3096 杀 + 548 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 462 发 = 3096 杀灭 + 548 良性存活 + 45 崩溃类)
+## 字符串常量变异第六批:from_openai_json 见证 + #str2 +17(283 轮)
+test_llm_provider 补 test_openai_json_parse:完整 JSON mock
+(content/model/finish/usage 断言 + reasoning fallback + tool_
+calls 序列化)—— #str2 从 19/77 → 36/77 **+17 杀**。剩 39 条:
+anthropic 侧(主键域)+ anthropic SSE + from_openai_sse 族。
+**full gates 环境 OOM 竞态 4 连败**:zero-warning 门 "Terminated"
+—— mojo 并发编译被 SIGTERM,手动逐段编译全过(entry/precompile/
+probe)、provider 测试 24/24 过 —— 疑 ATService 全盘索引器吃内
+存挤爆 8 路 mojo 并发;GATE_JOBS=4/清 modular 缓存无效;本轮以
+手动逐段验证替代,fast gates 过,明日复跑 full。
+str SURVIVED 剩 ~121 条:llm 双键互补后剩 anthropic SSE 与
+from_openai_sse 族(~39)/static 9/oauth 23/migration 17/
+http_approval 9/llm anthropic 主键域待扫。
+基线 242 键 3521 发 + str 462 发 = 3131 杀 + 548 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 462 发 = 3131 杀灭 + 548 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
