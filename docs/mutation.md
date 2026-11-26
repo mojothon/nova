@@ -1531,7 +1531,25 @@ http_approval 9/llm anthropic 主键域待扫。
 **教训:双绑定键的账要按交集算** —— 单键 SURVIVED 是视角不是
 结论,并集杀 = 任一键杀即杀。
 基线 242 键 3521 发 + str 539 发 = 3173 杀 + 548 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 539 发 = 3173 杀灭 + 548 良性存活 + 45 崩溃类)
+## 字符串常量变异第八批:OpenAI SSE 见证 + append 丢失事故(285 轮)
+test_llm_provider 补 test_openai_sse_frames(内容帧/终帧 stop/
+tool_calls 片段/reasoning fallback/[DONE]/空帧 None)—— #str2
+48/77。test_message_to_dict 补 tool_calls 往返(138 域)、
+test_from_anthropic_stop_reasons 补默认 stop(376 域)。
+**append 丢失事故**:285 轮脚本把 openai_json_parse 的 append
+**替换**成 sse_frames(应插入)—— dispatch 在但用例不跑,#str2
+从 36 杀倒退 30 —— **测试计数变化(24→24)是静默丢失信号**;
+恢复 append 后 25/25,r4 48 杀(比 r2 再 +12:SSE 见证 15 条中
+717-753 全转杀)。**教训:改 main 注册用插入不用替换,验证
+测试数逐个点名 PASS 输出**。
+**扫描器 376 不一致待查**:手工 flip 376(默认 stop)→ FAIL
+(default stop: Xtop),扫描器 r6 报 SURVIVED —— 单发执行/构建
+缓存路径待 286 轮专查;138(json 往返)同族。
+主键 r6 = 27/77;**双键账**:并集杀后真 SURVIVED = anthropic
+主键域(32-39/313-327/378/386/427 docstring/637 docstring)+
+707 [DONE](防御收敛白名候选)+ 扫描器不一致 2 条 ≈ 25 条。
+基线 242 键 3521 发 + str 593 发 = 3226 杀 + 548 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 593 发 = 3226 杀灭 + 548 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

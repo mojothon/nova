@@ -84,6 +84,14 @@ def test_message_to_dict() raises:
     assert_true(role == "system", "dict role should be system")
     var content = String(d["content"])
     assert_true(content == "Instructions", "dict content should match")
+    # tool_calls round-trip: the JSON string is parsed back into a
+    # Python object (needs the real json module name).
+    var tc = Message(role="assistant", content="",
+        tool_calls='[{"id":"c1","type":"function","function":{"name":"add"}}]')
+    var dtc = tc.to_dict()
+    var tcs = String(dtc["tool_calls"])
+    assert_true(tcs.find("'name': 'add'") >= 0 or tcs.find('"name": "add"') >= 0,
+        "tool_calls parsed back: " + tcs)
 
 
 def test_message_with_name() raises:
@@ -602,6 +610,44 @@ def test_openai_json_parse() raises:
     assert_true(r3.finish_reason == "tool_calls", "tool finish: " + r3.finish_reason)
 
 
+def test_openai_sse_frames() raises:
+    """From_openai_sse parses each frame shape: content delta, final
+    stop, tool-call fragments, reasoning fallback, [DONE] sentinel
+    and empty frames yielding None (auto-str pins)."""
+    # content delta frame
+    var c = StreamChunk.from_openai_sse(
+        '{"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}'
+    )
+    assert_true(c is not None, "content frame parses")
+    assert_true(c.value().content == "Hi", "sse content: " + c.value().content)
+    # final frame with finish_reason
+    var f = StreamChunk.from_openai_sse(
+        '{"choices":[{"delta":{},"finish_reason":"stop"}]}'
+    )
+    assert_true(f is not None, "final frame parses")
+    assert_true(f.value().finish_reason == "stop", "sse finish: " + f.value().finish_reason)
+    # tool_calls fragment frame
+    var t = StreamChunk.from_openai_sse(
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1"}]}}]}'
+    )
+    assert_true(t is not None, "tool_calls frame parses")
+    assert_true(t.value().tool_calls_delta.find("t1") >= 0,
+        "tool fragment carried: " + t.value().tool_calls_delta)
+    # reasoning fallback frame
+    var r = StreamChunk.from_openai_sse(
+        '{"choices":[{"delta":{"reasoning_content":"chain"}}]}'
+    )
+    assert_true(r is not None, "reasoning frame parses")
+    assert_true(r.value().content == "chain", "reasoning surfaced: " + r.value().content)
+    # [DONE] sentinel and empty frame both yield None
+    var done = StreamChunk.from_openai_sse("[DONE]")
+    assert_true(done is None, "[DONE] yields None")
+    var empty = StreamChunk.from_openai_sse('{"choices":[{"delta":{}}]}')
+    assert_true(empty is None, "all-empty frame yields None")
+    var noch = StreamChunk.from_openai_sse('{"object":"chat.chunk"}')
+    assert_true(noch is None, "no-choices frame yields None")
+
+
 def test_frame_usage_openai() raises:
     """Usage off OpenAI stream frames — one call per stream frame."""
     var trailer = String(
@@ -710,6 +756,7 @@ def main() raises:
     tests.append("test_openai_provider_construction")
     tests.append("test_openai_provider_custom")
     tests.append("test_openai_json_parse")
+    tests.append("test_openai_sse_frames")
     tests.append("test_frame_usage_openai")
     tests.append("test_frame_usage_anthropic")
     tests.append("test_anthropic_delta_text")
@@ -758,6 +805,8 @@ def main() raises:
                 test_openai_provider_construction()
             if name == "test_openai_provider_custom":
                 test_openai_provider_custom()
+            if name == "test_openai_sse_frames":
+                test_openai_sse_frames()
             if name == "test_openai_json_parse":
                 test_openai_json_parse()
             if name == "test_frame_usage_openai":

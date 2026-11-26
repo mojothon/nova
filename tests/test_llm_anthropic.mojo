@@ -218,6 +218,11 @@ def test_from_anthropic_stop_reasons() raises:
     var resp = ChatResponse.from_anthropic(val)
     assert_true(resp.finish_reason == "length", "max_tokens -> length")
 
+    # No stop_reason field: the default "stop" stands (auto-str pin).
+    var vald = loads('{"content":[{"type":"text","text":"plain"}]}')
+    var respd = ChatResponse.from_anthropic(vald)
+    assert_true(respd.finish_reason == "stop", "default stop: " + respd.finish_reason)
+
     var val2 = loads(
         '{"content":[{"type":"text","text":""}],"stop_reason":"tool_use"}'
     )
