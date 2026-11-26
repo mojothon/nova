@@ -350,6 +350,13 @@ def _test_status_reason_pins() raises:
     _assert_str_eq(
         "404 reason (missing dir)", r404b.reason, "Not Found",
     )
+    # a directory request with no index answers 404 from its own branch
+    var py = Python.import_module("os")
+    _ = py.makedirs("/tmp/nova_static_test/empty-dir", exist_ok=True)
+    var r404c = client.get("/static/empty-dir/")
+    _assert_str_eq(
+        "404 reason (directory without index)", r404c.reason, "Not Found",
+    )
 
     var r206 = client.get("/static/pattern.txt", _h("Range", "bytes=0-9"))
     _assert_str_eq(

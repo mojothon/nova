@@ -52,6 +52,13 @@ BENIGN_SURVIVORS = {
     # 707 '[DONE]': from_openai_sse 的防御哨兵 —— flip 后 loads 失败
     #   走 except 同样返回 None,行为收敛;
     "auto-str: line 707 '[DONE]' -> 'XDONE]'",
+    # static.mojo HEAD 防线冗余 (287 轮定性) ——
+    # 341: want_body=False 已保证 HEAD body 空,341 是死防御;
+    # 469/485: flip 后 want_body=True 读出 body,仍由 341 兜底
+    #   drop —— want_body 是读盘性能优化,行为收敛;
+    "auto-str: line 341 'HEAD' -> 'XEAD'",
+    "auto-str: line 469 'HEAD' -> 'XEAD'",
+    "auto-str: line 485 'HEAD' -> 'XEAD'",
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;
