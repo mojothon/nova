@@ -41,6 +41,23 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # pg 组 all-ops 扩展 flips (276 轮定性): 8 条 ——
+    # _ffi 1111 #cmp2(addr==0): libpq 契约 n>0 ⇒ addr 非 0
+    #   (PQgetCopyData 返回行地址),互斥域外;
+    # connection 580/582 #cmp2(COPY_BOTH 翻 !=): 非 COPY status 时
+    #   flip 的 putCopyEnd 失败被 except 吞,getCopyData drain 同
+    #   orig —— 契约静默族观察收敛(扫描器实证);
+    # result 936/978/1005/1007/1068 #cmp2(恰界翻 >): Result 类守卫,
+    #   构造依赖 libpq PQresult 指针 —— 纯逻辑套件不可达,live 套件
+    #   覆盖(恰界见证在 test_pg_live 域)。
+    "auto: line 1111 flip 'if n > 0 and addr != 0:' #cmp2@!=",
+    "auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:' #cmp2@==",
+    "auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:' #cmp2@==",
+    "auto: line 936 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
+    "auto: line 978 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
+    "auto: line 1005 flip 'if row < 0 or row >= self._nrows:' #cmp2@>=",
+    "auto: line 1007 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
+    "auto: line 1068 flip 'if row < 0 or row >= self._nrows:' #cmp2@>=",
     # negotiation 剩余 2 条 (275 轮定性) ——
     # 177 #cmp2@!= 翻 ==: p_type=="*" 仅 "*/*" 可达,而它在函数
     #   开头 pattern=="*/*" or "*" 短路 return 1 —— 不可达白名;

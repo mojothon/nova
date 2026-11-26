@@ -921,6 +921,7 @@ def case_row_typed_accessors_by_index_and_null_guards() raises:
     check(msg.find("is NULL") >= 0, "bool on NULL raises: " + msg)
 
 
+
 def case_params_oid_pairing_per_builder() raises:
     """Every typed builder pairs its value with its own OID.
 
@@ -1389,6 +1390,7 @@ def main() raises:
     case_sqlstate_extraction()
     case_sqlstate_class_and_predicates()
     case_postgres_error_format_and_roundtrip()
+    case_display_sql_cap_and_multibyte()
     case_small_codec_family()
 
     case_params_chain()

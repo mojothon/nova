@@ -24,6 +24,11 @@
 | `openapi/gen#auto`(all-ops) | 83 | 83 | 7 新 cmp:68 杀 + 11 白名 + 1 CRASHED(818 入账);257/700 翻转循环由 _ref_targets/_extract_path_params 内容见证转杀 | test_openapi_auto |
 | `http/negotiation#auto`(all-ops) | 78 | 78 | 10 新 cmp:60 杀 + 13 白名 + 5 SURVIVED(1 收敛白名,4 可杀候选待见证) | test_negotiation |
 | `graphql/types#auto`(all-ops) | 61 | 61 | 5 新 cmp:55 杀 + 6 白名(全清) | test_graphql |
+| `orm/pg/_ffi#auto`(all-ops) | 35 | 35 | 3 新 cmp:6 杀 + 27 白名 + 1 CRASHED 入账;1111 libpq 契约互斥白名 | test_pg_pure |
+| `orm/pg/connection#auto`(all-ops) | 39 | 39 | 2 新 cmp:5 杀 + 32 白名;580/582 except 吞差观察收敛(实证) | test_pg_pure |
+| `orm/pg/config#auto`(all-ops) | 7 | 7 | 1 新 cmp:全杀 | test_pg_pure |
+| `orm/pg/result#auto`(all-ops) | 19 | 19 | 6 新 cmp:5 杀 + 1 CRASHED + 13 白名;5 守卫 FFI 依赖不可达(live 域) | test_pg_pure |
+| `orm/pg/sqlstate#auto`(all-ops) | 12 | 12 | 1 新 cmp:307 死用例激活(case_display_sql 未被 main 调用)转杀 | test_pg_pure |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1386,7 +1391,22 @@ graphql/types 61 发 = 55 杀 + 6 白名(全清)。
 基线 242 键 3284 发 = 2594 杀 + 515 良性 + 39 崩溃。
 残余:pg 组(112)+ doctor/sqlite_ffi/datetime/migration/a2a/
 i18n-middleware(~180)约 300 发待扫;字符串常量变异评估。
-## 基线(242 键 3284 发 = 2594 杀灭 + 515 良性存活 + 39 崩溃类)
+## all-ops 第八批:pg 组收官 + 死用例激活(276 轮)
+pg 组五键 112 发收官:_ffi(35)/connection(39)/config(7 全杀)/
+result(19)/sqlstate(12)。定性 8 白名:_ffi 1111 libpq 契约互斥
+(n>0 ⇒ addr≠0);connection 580/582 except 吞差观察收敛(扫描器
+实证);result 5 守卫 Result 类 FFI 依赖 —— **纯逻辑套件不可达**
+(构造需 PQresult 指针,live 套件覆盖)。
+**死用例发现**:case_display_sql_cap_and_multibyte 定义了但
+main 从未调用 —— sqlstate 307(_display_sql 折叠)无覆盖,激活
+后转杀。**教训:枚举死用例(case 定义 vs main 调用差集)是测试
+套件体检项**。
+排查弯路:Row.column_name 与 Result.column_name 同名(206/923)
+—— 见证先写错对象撤回;Result 守卫 5 条逐一核对类归属。
+基线 242 键 3357 发 = 2643 杀 + 523 良性 + 41 崩溃。
+残余:doctor 35 + sqlite_ffi 36 + datetime 29 + migration 27 +
+a2a types 17/client 7 + i18n/middleware 13 ≈ 164 发待扫。
+## 基线(242 键 3357 发 = 2643 杀灭 + 523 良性存活 + 41 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
