@@ -175,6 +175,72 @@ def _test_mime_table_and_path_ext() raises:
     _assert_str_eq(
         "unknown ext falls back", _mime_type("xyz"), "application/octet-stream",
     )
+    _assert_str_eq(
+        "xml maps exactly", _mime_type("xml"), "application/xml; charset=utf-8",
+    )
+    _assert_str_eq(
+        "txt maps exactly", _mime_type("txt"), "text/plain; charset=utf-8",
+    )
+    _assert_str_eq(
+        "csv maps exactly", _mime_type("csv"), "text/csv; charset=utf-8",
+    )
+    _assert_str_eq(
+        "png maps exactly", _mime_type("png"), "image/png",
+    )
+    _assert_str_eq(
+        "jpg maps exactly", _mime_type("jpg"), "image/jpeg",
+    )
+    _assert_str_eq(
+        "jpeg maps exactly", _mime_type("jpeg"), "image/jpeg",
+    )
+    _assert_str_eq(
+        "gif maps exactly", _mime_type("gif"), "image/gif",
+    )
+    _assert_str_eq(
+        "ico maps exactly", _mime_type("ico"), "image/x-icon",
+    )
+    _assert_str_eq(
+        "webp maps exactly", _mime_type("webp"), "image/webp",
+    )
+    _assert_str_eq(
+        "woff maps exactly", _mime_type("woff"), "font/woff",
+    )
+    _assert_str_eq(
+        "ttf maps exactly", _mime_type("ttf"), "font/ttf",
+    )
+    _assert_str_eq(
+        "eot maps exactly", _mime_type("eot"), "application/vnd.ms-fontobject",
+    )
+    _assert_str_eq(
+        "otf maps exactly", _mime_type("otf"), "font/otf",
+    )
+    _assert_str_eq(
+        "mp3 maps exactly", _mime_type("mp3"), "audio/mpeg",
+    )
+    _assert_str_eq(
+        "mp4 maps exactly", _mime_type("mp4"), "video/mp4",
+    )
+    _assert_str_eq(
+        "webm maps exactly", _mime_type("webm"), "video/webm",
+    )
+    _assert_str_eq(
+        "ogg maps exactly", _mime_type("ogg"), "audio/ogg",
+    )
+    _assert_str_eq(
+        "wav maps exactly", _mime_type("wav"), "audio/wav",
+    )
+    _assert_str_eq(
+        "pdf maps exactly", _mime_type("pdf"), "application/pdf",
+    )
+    _assert_str_eq(
+        "zip maps exactly", _mime_type("zip"), "application/zip",
+    )
+    _assert_str_eq(
+        "gz maps exactly", _mime_type("gz"), "application/gzip",
+    )
+    _assert_str_eq(
+        "tar maps exactly", _mime_type("tar"), "application/x-tar",
+    )
     _assert_str_eq("empty ext falls back", _mime_type(""), "application/octet-stream")
     _assert_str_eq("ext folds to lowercase", _path_ext("README.TXT"), "txt")
     _assert_str_eq("multi-dot uses the last", _path_ext("a.b.c/json.JSON"), "json")

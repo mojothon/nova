@@ -1333,7 +1333,9 @@ MUTANTS = {
          'while s.byte_length() < 1:',
          'the migration number stops padding'),
     ]),
-    "src/nova/llm/types.mojo": ("tests/test_llm_anthropic.mojo", [
+        "src/nova/llm/types.mojo": ("tests/test_llm_anthropic.mojo", [
+        ]),
+        "src/nova/llm/types.mojo#str2": ("tests/test_llm_provider.mojo", [
         ('tc_args = dumps(blk["input"])',
          'tc_args = "{}"',
          'tool arguments are replaced by an empty object'),

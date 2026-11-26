@@ -1487,7 +1487,23 @@ oauth)+ MIME 表(static)+ SQL 文本(migration)——逐条不现实,
 解析失败路径断言;③503/persist 域受限评估白名;④错误消息文
 本断言(migration/oauth)。
 基线 242 键 3521 发 + str 411 发 = 3055 杀 + 548 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 411 发 = 3055 杀灭 + 548 良性存活 + 45 崩溃类)
+## 字符串常量变异第五批:MIME 表驱动全胜 + llm 双键布局(282 轮)
+**static MIME 表驱动见证:22 断言一网打尽 +24 杀(40/52)** ——
+剩 9 条 = HEAD 分支(341/469/485)+ 状态文本(Forbidden/Not
+Found/Partial Content/Not Modified/Range Not Satisfiable)。
+**llm/types 双键布局**:主键绑 anthropic(anthropic 族)+ 新增
+#str2 键绑 provider(OpenAI 族)—— 73/77 r2 与 19/77 #str2
+证明**单测试绑定无法覆盖双侧解析**。SURVIVED 集中于
+**from_openai_json(402-477):无任何纯逻辑测试**(from_openai/
+chunk 有 provider 测试但 from_openai_json 缺席)—— 283 轮补
+JSON mock 测试可杀 ~20 条。
+弯路:双键插入漏闭合括号(键值对开 [ 未闭)→ 补 ]), 修复;
+改绑主键试验(26 杀→21 杀)证明不如双键。
+str SURVIVED 剩 ~140 条:llm from_openai_json(~20)/static 9/
+oauth 23/migration 17/http_approval 9/llm 其余(anthropic SSE
+与 stop_reason 族)。
+基线 242 键 3521 发 + str 462 发 = 3096 杀 + 548 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 462 发 = 3096 杀灭 + 548 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
