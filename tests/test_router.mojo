@@ -503,6 +503,22 @@ def test_any_fallback_params_and_slash_equivalence() raises:
     assert_true(r2.status == 200, "a trailing slash matches the same route")
 
 
+
+# ######################################################################
+# Test: an empty-parameter segment braces stay a literal (123 #cmp3)
+# ######################################################################
+
+def test_empty_param_braces_stay_literal() raises:
+    var router = Router()
+    router.add_route("GET", "/a/{}", _h_echo_ok)
+    # the literal path matches itself
+    var req = Request(method="GET", url="/a/{}")
+    var resp = router.dispatch(req)
+    assert_true(resp.status == 200, "the braces segment matches itself literally")
+    # flip hazard: treating an empty param as a wildcard would match any value
+    var req2 = Request(method="GET", url="/a/x")
+    var resp2 = router.dispatch(req2)
+    assert_true(resp2.status == 404, "a bare braces segment must not become a wildcard")
 def main() raises:
     var total = 0
     var passed = 0
@@ -525,6 +541,7 @@ def main() raises:
     tests.append("test_allow_order_does_not_follow_registration")
     tests.append("test_allow_covers_raw_lane_and_omits_any")
     tests.append("test_any_fallback_params_and_slash_equivalence")
+    tests.append("test_empty_param_braces_stay_literal")
 
     for i in range(len(tests)):
         var name = tests[i]

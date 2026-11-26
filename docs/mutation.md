@@ -19,6 +19,8 @@
 | `http/static#auto`(all-ops) | 66 | 66 | 12 新 cmp:59 杀 + 7 白名;174/182 由 .hidden/x.A 见证转杀 | test_static |
 | `testing/transport#auto`(all-ops) | 54 | 54 | 12 新 cmp:39 杀 + 15 白名;430/693/959 由 PUT-PATCH CL:0/等长 needle/and 链混合符号见证转杀 | test_transport_client |
 | `tasks/redis_client#auto`(all-ops) | 76 | 76 | 12 新 cmp:56 杀 + 20 白名(143 fd 域外/448 空串收敛/862-866 死代码同源) | test_redis_broker |
+| `routing/router#auto`(all-ops) | 36 | 36 | 5 新 cmp:22 杀 + 7 CRASHED(238/377/625/679/699-703 越界族入账) + 6 白名;123 空段实证收敛/612-684 防御守卫 | test_router |
+| `agent/state_cell#auto`(all-ops) | 41 | 41 | 6 新 cmp:37 杀 + 4 白名;205 数字 9/647 decide 极性由见证转杀 | test_agent_state_cell |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1330,7 +1332,24 @@ redis-cli ping)。
 基线 242 键 2975 发 = 2385 杀 + 463 良性 + 31 崩溃。
 残余 all-ops 面 ~100 条(openapi/cli/orm-pg-result/state_cell/
 router 等),下轮继续。
-## 基线(242 键 2975 发 = 2385 杀灭 + 463 良性存活 + 31 崩溃类)
+## all-ops 第五批:行尾修复 + router/state_cell + openapi 登记(273 轮)
+**write_text 保行尾修复**:扫描循环读回 CRLF 源时规范化成 LF
+再写回曾把 redis_client.mojo 整文件改写 —— 现在 _write_
+preserving_newlines 检测原行尾并按原样写回(272 轮事故根治)。
+router 36 发 = 22 杀 + 7 CRASHED + 6 白名:123 #cmp3(> 翻 >=)
+手动 flip 实证 —— "{}" 参数化(param_name="")后 trie 按 segment
+键组织,空名参数与字面段观察收敛 —— **真等价白名(实证过)**;
+612/631/684 防御守卫域不可达。238/377/625/679/699-703 七条
+越界族 CRASHED 入账。
+state_cell 41 发 = 37 杀 + 4 白名:205 #cmp3('9' 收窄)由 pi=999
+见证转杀;647(decide 极性)由 test_gate_decide_polarity 转杀 ——
+**覆盖缺口**:decide 用例原在 test_agent_approval.mojo 而键绑定
+test_agent_state_cell.mojo —— 跨测试覆盖盲区,见证入绑定套件。
+openapi/gen re-enroll(83 条含 7 cmp)登记待扫。
+**fmt 门禁教训**:docstring 首字母必须大写 —— 小写 'r' 触发
+non-deprecation warning 挡 full gates。
+基线 242 键 3092 发 = 2450 杀 + 488 良性 + 38 崩溃。
+## 基线(242 键 3092 发 = 2450 杀灭 + 488 良性存活 + 38 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

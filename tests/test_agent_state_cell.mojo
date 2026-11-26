@@ -24,6 +24,7 @@ Run: pixi run mojo run -I src tests/test_agent_state_cell.mojo
 from nova.agent.state_cell import (
     AgentStateCell,
     ApprovalEntry,
+    ApprovalGate,
     agent_state_global,
     agent_state_reset,
 )
@@ -434,6 +435,8 @@ def test_cfg_int_parse_boundaries() raises:
     assert_true(cell.cfg_int("pi", 0) == -5, "a minus sign is parsed")
     cell.cfg_set("pi", "0")
     assert_true(cell.cfg_int("pi", 9) == 0, "the digit-0 rung parses")
+    cell.cfg_set("pi", "999")
+    assert_true(cell.cfg_int("pi", 0) == 999, "the top digit 9 parses")
     cell.cfg_set("pi", "9")
     assert_true(cell.cfg_int("pi", 9) == 9, "the digit-9 rung parses")
 
@@ -531,6 +534,14 @@ def test_scan_fallback_repoint_and_ungated_decide() raises:
     assert_true(cell2.approved_by_tool["greet"] == "a2",
                 "the revoke re-pointed the index at the later twin")
 
+
+def test_gate_decide_polarity() raises:
+    """With require_approval set, decide routes through tool_approved: an unapproved tool waits even though the config equals 1."""
+    agent_state_reset()
+    agent_state_global()[].cfg_set("require_approval", "1")
+    var gate = ApprovalGate(agent_state_global(), True)
+    assert_true(gate.decide("shell") == "wait", "gated unapproved tool waits")
+    assert_true(gate.decide("rm_rf") == "wait", "second unapproved tool waits too")
 def main() raises:
     test_global_cell_is_a_true_singleton()
     test_approval_put_bounds_the_table()
@@ -548,4 +559,5 @@ def main() raises:
     test_sse_history_capped_by_config()
     test_sse_history_default_cap()
     test_entry_field_compat_and_gate_edges()
+    test_gate_decide_polarity()
     print("test_agent_state_cell: PASS")
