@@ -237,6 +237,15 @@ def test_agent_hitl() raises:
     assert_true(r404.status == 404, "unknown approve → 404, got " + String(r404.status))
     var r404b = client.get("/agent/appr-nonexistent")
     assert_true(r404b.status == 404, "unknown status → 404, got " + String(r404b.status))
+    # error responses carry their error key verbatim (auto-str pins)
+    assert_true(
+        body_text(r404).find('"error":"unknown approval_id"') >= 0,
+        "404 body names the error: " + body_text(r404),
+    )
+    assert_true(
+        body_text(r404b).find('"error":"unknown approval_id"') >= 0,
+        "404 status body names the error: " + body_text(r404b),
+    )
 
     # 8. Reject flow: run again → 202 → reject → 200 rejected, tool never run.
     var r2 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
@@ -252,6 +261,17 @@ def test_agent_hitl() raises:
     assert_true(ts3.find('"status":"rejected"') >= 0, "rejected persists: " + ts3)
     var rr2 = client.post("/agent/" + aid2 + "/approve")
     assert_true(rr2.status == 409, "approve after reject → 409, got " + String(rr2.status))
+    var rdup3 = client.post("/agent/" + aid2 + "/reject")
+    assert_true(rdup3.status == 409, "reject after reject → 409, got " + String(rdup3.status))
+    # 409 bodies name the error with the decided status (auto-str pins)
+    assert_true(
+        body_text(rr2).find('"error":"approval already decided') >= 0,
+        "409 approve body names the error: " + body_text(rr2),
+    )
+    assert_true(
+        body_text(rdup3).find('"error":"approval already decided') >= 0,
+        "409 reject body names the error: " + body_text(rdup3),
+    )
 
 
 def test_agent_hitl_on_pause() raises:

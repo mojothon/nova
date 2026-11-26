@@ -1473,7 +1473,21 @@ JSON 同字段名但断言宽松 —— flip 后解析失败静默降级,断言�
 MUTANTS.get 提供测试绑定。
 graphql/types 55 发 30 分钟跑完(每发 ~30s,远快于预估)。
 基线 242 键 3521 发 + str 231 发 = 2942 杀 + 548 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 231 发 = 2942 杀灭 + 548 良性存活 + 45 崩溃类)
+## 字符串常量变异第四批:http_approval 见证 + 五键数据(281 轮)
+http_approval error 键断言(404/409 响应体含 error 名)+4 杀
+(17/27)—— 一个断言杀多条同族。
+五键 str-all 数据:graphql 55 全清/http_approval 27 = 17 杀 +
+9 SURV(503 未配置场景 + persist 分支域)/oauth 69 = 41 杀 +
+23 SURV/static 52 = 16 杀 + 33 SURV(mime 表 96-140 行 24 条
+**表驱动见证一网打尽**——遍历扩展断言 content_type)/migration
+37 = 19 杀 + 17 SURV(SQL 文本/日志消息/name 字段)。
+**str SURVIVED 总量 153 条** —— JSON 字段名族(llm/approval/
+oauth)+ MIME 表(static)+ SQL 文本(migration)——逐条不现实,
+**专项路线**:①static MIME 表驱动(最先,1 函数杀 24);②llm
+解析失败路径断言;③503/persist 域受限评估白名;④错误消息文
+本断言(migration/oauth)。
+基线 242 键 3521 发 + str 411 发 = 3055 杀 + 548 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 411 发 = 3055 杀灭 + 548 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
