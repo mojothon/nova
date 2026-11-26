@@ -45,6 +45,13 @@ BENIGN_SURVIVORS = {
     # openapi 932 'String'->'Xtring': _json_type_of 尾部 fallthrough
     #   恰为 {"type":"string"} —— flip 只改路径不改结果,观察收敛;
     "auto-str: line 932 'String' -> 'Xtring'",
+    # llm/types docstring (286 轮定性) ——
+    # 637/427: docstring 内文本/代码示例,flip 不影响行为;
+    "auto-str: line 637 'text_delta' -> 'Xext_delta'",
+    "auto-str: line 427 'stop' -> 'Xtop'",
+    # 707 '[DONE]': from_openai_sse 的防御哨兵 —— flip 后 loads 失败
+    #   走 except 同样返回 None,行为收敛;
+    "auto-str: line 707 '[DONE]' -> 'XDONE]'",
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;

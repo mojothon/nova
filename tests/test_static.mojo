@@ -329,6 +329,45 @@ def _test_404_missing() raises:
     _assert_eq("404_missing: status", resp.status, 404)
 
 
+def _test_status_reason_pins() raises:
+    """The reason phrases travel verbatim on every error and
+    conditional reply (auto-str pins)."""
+    _setup_test_dir()
+    var app = Nova()
+    app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
+    var client = TestClient.from_app(app)
+
+    var r403 = client.get("/static/../etc/passwd")
+    _assert_str_eq(
+        "403 reason", r403.reason, "Forbidden",
+    )
+
+    var r404 = client.get("/static/no-such-file.txt")
+    _assert_str_eq(
+        "404 reason (missing file)", r404.reason, "Not Found",
+    )
+    var r404b = client.get("/static/missing-dir/nope.txt")
+    _assert_str_eq(
+        "404 reason (missing dir)", r404b.reason, "Not Found",
+    )
+
+    var r206 = client.get("/static/pattern.txt", _h("Range", "bytes=0-9"))
+    _assert_str_eq(
+        "206 reason", r206.reason, "Partial Content",
+    )
+
+    var r416 = client.get("/static/pattern.txt", _h("Range", "bytes=99999-"))
+    _assert_str_eq(
+        "416 reason", r416.reason, "Range Not Satisfiable",
+    )
+
+    var etag = String(client.get("/static/pattern.txt").headers.get("ETag"))
+    var r304 = client.get("/static/pattern.txt", _h("If-None-Match", etag))
+    _assert_str_eq(
+        "304 reason", r304.reason, "Not Modified",
+    )
+
+
 def _test_403_path_traversal() raises:
     """Path traversal (..) returns 403."""
     _setup_test_dir()
@@ -945,6 +984,7 @@ def main() raises:
     _test_serve_js()
     _test_serve_json()
     _test_404_missing()
+    _test_status_reason_pins()
     _test_403_path_traversal()
     _test_positional_traversal()
     _test_index_serving()
