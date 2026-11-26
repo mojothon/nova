@@ -86,21 +86,11 @@ def enroll(src: str, test: str, dry_run: bool = False, force: bool = False) -> i
         if d in descs:
             raise SystemExit(f"duplicate desc (would collide in scan output): {d!r}")
         descs.add(d)
-        orig_line = lines[ln]
-        ctx = orig_line
-        k = 0
-        while whole.count(ctx) != 1 and k < 6:
-            k += 1
-            lo = max(0, ln - k)
-            hi = min(len(lines), ln + k + 1)
-            ctx = "".join(lines[lo:hi])
-        if whole.count(ctx) != 1:
-            raise SystemExit(f"no unique context for line {ln + 1}")
-        rep_line = rep if rep.endswith("\n") else rep + "\n"
-        mut = ctx.replace(orig_line, rep_line)
-        if mut == ctx and orig_line != rep_line:
-            raise SystemExit(f"no-op mutant at line {ln + 1}")
-        entries.append((ctx, mut, d))
+        # #auto entries go straight through the scanner's int-line branch:
+        # line-numbered mutants need no unique pattern context, which once
+        # dead-locked enrollment on a module with several identical
+        # `if i < 0:` lines (orm/pg/result.mojo, round 274).
+        entries.append((ln, rep, d))
 
     if dry_run:
         for ctx, mut, d in entries:

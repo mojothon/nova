@@ -21,6 +21,8 @@
 | `tasks/redis_client#auto`(all-ops) | 76 | 76 | 12 新 cmp:56 杀 + 20 白名(143 fd 域外/448 空串收敛/862-866 死代码同源) | test_redis_broker |
 | `routing/router#auto`(all-ops) | 36 | 36 | 5 新 cmp:22 杀 + 7 CRASHED(238/377/625/679/699-703 越界族入账) + 6 白名;123 空段实证收敛/612-684 防御守卫 | test_router |
 | `agent/state_cell#auto`(all-ops) | 41 | 41 | 6 新 cmp:37 杀 + 4 白名;205 数字 9/647 decide 极性由见证转杀 | test_agent_state_cell |
+| `openapi/gen#auto`(all-ops) | 83 | 83 | 7 新 cmp:68 杀 + 11 白名 + 1 CRASHED(818 入账);257/700 翻转循环由 _ref_targets/_extract_path_params 内容见证转杀 | test_openapi_auto |
+| `http/negotiation#auto`(all-ops) | 78 | 78 | 10 新 cmp:60 杀 + 13 白名 + 5 SURVIVED(1 收敛白名,4 可杀候选待见证) | test_negotiation |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1349,7 +1351,28 @@ openapi/gen re-enroll(83 条含 7 cmp)登记待扫。
 **fmt 门禁教训**:docstring 首字母必须大写 —— 小写 'r' 触发
 non-deprecation warning 挡 full gates。
 基线 242 键 3092 发 = 2450 杀 + 488 良性 + 38 崩溃。
-## 基线(242 键 3092 发 = 2450 杀灭 + 488 良性存活 + 38 崩溃类)
+## all-ops 第六批:enroll 行号化 + 备份 pid 隔离 + 并发事故(274 轮)
+**enroll.py 行号条目化**:#auto 键不再构造唯一 pattern 上下文,
+直接 (行号, 翻转行, desc) 走扫描器 int 分支 —— result.mojo 的
+"no unique context for line 235"(if i < 0: 多处重复)根治。
+**备份 pid 隔离**:backup 全局固定路径 /tmp/nova_mutate_backup
+被并发扫描器交叉覆盖 —— restore 把 graphql/types 内容写进
+negotiation.mojo/openapi.gen.mojo(2748 行串写)—— 改为
+backup_{src.name}_{pid},checkout 还原三文件。**教训重申:
+同一时刻只跑一个扫描器**;negotiation r1 判定在恢复前完成,
+结果可信。
+openapi/gen 83 发 = 68 杀 + 11 白名 + 1 CRASHED:257(_ref_
+targets)/700(_extract_path_params)翻转循环反转由**精确内容
+见证**(refs[0]=="Pet"/params==[id,pid])转杀 —— 循环语义反转
+类 mutant 的杀点是**输出内容断言**而非数量;815/835 空串读
+收敛/首字符跳过域外白名。
+negotiation 78 发 = 60 杀 + 13 白名 + 5 SURVIVED:157#cmp3 同 q
+幂等收敛白名;157#cmp1(rank tie 顺序)/177("*/*" 用例缺)/236
+(available 同 q tie)/578(start==size 恰界)可杀候选待见证。
+14 键批量 re-enroll(+50 条)完成;fmt 教训:List 用 len() 而非
+byte_length()(后者是字节总长,报 48 谜题根源)。
+基线 242 键 3223 发 = 2539 杀 + 509 良性 + 39 崩溃。
+## 基线(242 键 3223 发 = 2539 杀灭 + 509 良性存活 + 39 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

@@ -19,6 +19,7 @@ from nova.openapi.gen import (
     SchemaComponent,
     SecurityScheme,
     _append_unique_refs,
+    _ref_targets,
     _extract_path_params,
     _short_name,
     _json_type_of,
@@ -404,6 +405,19 @@ def _test_path_tags_and_params() raises:
 
 
 
+
+def test_path_params_and_ref_targets_content() raises:
+    """Exact contents of the two byte scanners: the path template
+    yields its parameter names in order, and the ref scanner yields
+    the schema name inside the $ref prefix."""
+    var params = _extract_path_params("/users/{id}/posts/{pid}")
+    check(len(params) == 2, "two path params, got " + String(len(params)))
+    check(params[0] == "id", "first param is id")
+    check(params[1] == "pid", "second param is pid")
+
+    var refs = _ref_targets('{"$ref":"#/components/schemas/Pet"}')
+    check(len(refs) == 1, "one ref target")
+    check(refs[0] == "Pet", "ref target is the schema name")
 def _test_ref_tools() raises:
     """The $ref scanner and short-name helpers carry real weight.
 
@@ -660,6 +674,7 @@ def main() raises:
     _test_full_field_emission()
     _test_path_tags_and_params()
     _test_ref_tools()
+    test_path_params_and_ref_targets_content()
     _test_json_type_tools()
     _test_security_groups_refs()
     print("=== All OpenAPI Auto-Derivation Tests PASSED ===")
