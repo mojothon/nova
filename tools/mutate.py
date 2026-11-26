@@ -41,6 +41,25 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # redis_client all-ops 扩展 flips (272 轮定性): 4 条 ——
+    # 143 #cmp2@>= 翻 >: fd==_FD_SET_BITS(1024) 域外 —— 真实 fd
+    #   远低于 select 上限(域受限);
+    # 448: 空 bulk($0)字节长 0,flip 进臂 unsafe_load 读垃圾非 '-',
+    #   不裁负号与 orig 不进臂收敛同值(空串读收敛族,与 static
+    #   152/156/447 同模式);
+    # 862/866 #cmp2@> 翻 <=: items==3 收窄,但该臂是同步应答吃掉
+    #   的推送死代码(258 轮定性)—— 与 legacy 同源不可达。
+    "auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:' #cmp2@>=",
+    "auto: line 448 flip 'if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:'",
+    'auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\' #cmp2@>=',
+    'auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\' #cmp2@>=',
+    # transport all-ops 扩展 flips (272 轮定性): 1 条 ——
+    # 879 #cmp2@>= 翻 >: chunked 出现于位置 0 需头区以 chunked 开头,
+    #   但该臂前置要求 transfer-encoding: 在段内 —— 段首是请求行,
+    #   find('chunked') 恒 > 0 —— 域受限(与 261 轮规律③同族)。
+    # 430 #cmp2/#cmp3、693 #cmp2、959 #cmp2/#cmp3 由 272 轮新见证
+    #   转杀(PUT/PATCH 无 body CL:0 / 等长 needle / timeout 0)。
+    'auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\' #cmp2@>=',
     # static all-ops 扩展 flips (271 轮定性): 5 条 ——
     # 152/156/447 #cmp1@> 翻 >=: 空串进臂后 unsafe_offset(-1/0) 读
     #   非字符不崩且非 '/',不裁剪与 orig 不进臂收敛同值(空串兜底
@@ -4032,6 +4051,12 @@ MUTANTS = {
         ('        elif method == "POST" or method == "PUT" or method == "PATCH":\n',
          '        elif method != "POST" or method == "PUT" or method == "PATCH":\n',
          'auto: line 430 flip \'elif method == "POST" or method == "PUT" or method == "PATCH":\''),
+        ('        elif method == "POST" or method == "PUT" or method == "PATCH":\n',
+         '        elif method == "POST" or method != "PUT" or method == "PATCH":\n',
+         'auto: line 430 flip \'elif method == "POST" or method == "PUT" or method == "PATCH":\' #cmp2@=='),
+        ('        elif method == "POST" or method == "PUT" or method == "PATCH":\n',
+         '        elif method == "POST" or method == "PUT" or method != "PATCH":\n',
+         'auto: line 430 flip \'elif method == "POST" or method == "PUT" or method == "PATCH":\' #cmp3@=='),
         ('    var header_end = _find_bytes(raw, _crlfcrlf())\n    if header_end < 0:\n        raise Error(\n',
          '    var header_end = _find_bytes(raw, _crlfcrlf())\n    if header_end <= 0:\n        raise Error(\n',
          "auto: line 582 flip 'if header_end < 0:'"),
@@ -4065,6 +4090,9 @@ MUTANTS = {
         ('    if len(needle) == 0 or len(buf) < len(needle):\n',
          '    if len(needle) != 0 or len(buf) < len(needle):\n',
          "auto: line 693 flip 'if len(needle) == 0 or len(buf) < len(needle):'"),
+        ('    if len(needle) == 0 or len(buf) < len(needle):\n',
+         '    if len(needle) == 0 or len(buf) <= len(needle):\n',
+         "auto: line 693 flip 'if len(needle) == 0 or len(buf) < len(needle):' #cmp2@<"),
         ('    for i in range(len(buf) - len(needle) + 1):\n        var matched = True\n        for j in range(len(needle)):\n            if buf[i + j] != needle[j]:\n                matched = False\n                break\n        if matched:\n',
          '    for i in range(len(buf) - len(needle) + 1):\n        var matched = True\n        for j in range(len(needle)):\n            if buf[i + j] == needle[j]:\n                matched = False\n                break\n        if matched:\n',
          "auto: line 698 flip 'if buf[i + j] != needle[j]:'"),
@@ -4074,6 +4102,9 @@ MUTANTS = {
         ('        if raw[i] == 13 and raw[i + 1] == 10:\n',
          '        if raw[i] != 13 and raw[i + 1] == 10:\n',
          "auto: line 712 flip 'if raw[i] == 13 and raw[i + 1] == 10:'"),
+        ('        if raw[i] == 13 and raw[i + 1] == 10:\n',
+         '        if raw[i] == 13 and raw[i + 1] != 10:\n',
+         "auto: line 712 flip 'if raw[i] == 13 and raw[i + 1] == 10:' #cmp2@=="),
         ('    if start < len(raw):\n',
          '    if start <= len(raw):\n',
          "auto: line 721 flip 'if start < len(raw):'"),
@@ -4086,6 +4117,9 @@ MUTANTS = {
         ('        if b < 48 or b > 57:\n',
          '        if b <= 48 or b > 57:\n',
          "auto: line 746 flip 'if b < 48 or b > 57:'"),
+        ('        if b < 48 or b > 57:\n',
+         '        if b < 48 or b >= 57:\n',
+         "auto: line 746 flip 'if b < 48 or b > 57:' #cmp2@>"),
         ('    if transfer.find("chunked") >= 0:\n',
          '    if transfer.find("chunked") > 0:\n',
          'auto: line 763 flip \'if transfer.find("chunked") >= 0:\''),
@@ -4107,24 +4141,39 @@ MUTANTS = {
         ('    if len(needle) == 0 or start < 0:\n',
          '    if len(needle) != 0 or start < 0:\n',
          "auto: line 818 flip 'if len(needle) == 0 or start < 0:'"),
+        ('    if len(needle) == 0 or start < 0:\n',
+         '    if len(needle) == 0 or start <= 0:\n',
+         "auto: line 818 flip 'if len(needle) == 0 or start < 0:' #cmp2@<"),
         ('    for i in range(start, len(buf) - len(needle) + 1):\n        var matched = True\n        for j in range(len(needle)):\n            if buf[i + j] != needle[j]:\n                matched = False\n                break\n        if matched:\n',
          '    for i in range(start, len(buf) - len(needle) + 1):\n        var matched = True\n        for j in range(len(needle)):\n            if buf[i + j] == needle[j]:\n                matched = False\n                break\n        if matched:\n',
          "auto: line 823 flip 'if buf[i + j] != needle[j]:'"),
         ('        if b >= 48 and b <= 57:\n',
-         '        if b >= 48 and b < 57:\n',
+         '        if b > 48 and b <= 57:\n',
          "auto: line 853 flip 'if b >= 48 and b <= 57:'"),
+        ('        if b >= 48 and b <= 57:\n',
+         '        if b >= 48 and b < 57:\n',
+         "auto: line 853 flip 'if b >= 48 and b <= 57:' #cmp2@<="),
+        ('        elif b >= 97 and b <= 102:\n',
+         '        elif b > 97 and b <= 102:\n',
+         "auto: line 855 flip 'elif b >= 97 and b <= 102:'"),
         ('        elif b >= 97 and b <= 102:\n',
          '        elif b >= 97 and b < 102:\n',
-         "auto: line 855 flip 'elif b >= 97 and b <= 102:'"),
+         "auto: line 855 flip 'elif b >= 97 and b <= 102:' #cmp2@<="),
+        ('        elif b >= 65 and b <= 70:\n',
+         '        elif b > 65 and b <= 70:\n',
+         "auto: line 857 flip 'elif b >= 65 and b <= 70:'"),
         ('        elif b >= 65 and b <= 70:\n',
          '        elif b >= 65 and b < 70:\n',
-         "auto: line 857 flip 'elif b >= 65 and b <= 70:'"),
+         "auto: line 857 flip 'elif b >= 65 and b <= 70:' #cmp2@<="),
         ('    var header_end = _find_bytes(buf, _crlfcrlf())\n    if header_end < 0:\n        return False\n',
          '    var header_end = _find_bytes(buf, _crlfcrlf())\n    if header_end <= 0:\n        return False\n',
          "auto: line 874 flip 'if header_end < 0:'"),
         ('    if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\n',
          '    if transfer.find("transfer-encoding:") > 0 and transfer.find("chunked") >= 0:\n',
          'auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\''),
+        ('    if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\n',
+         '    if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") > 0:\n',
+         'auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\' #cmp2@>='),
         ('    if cl == "":\n',
          '    if cl != "":\n',
          'auto: line 882 flip \'if cl == "":\''),
@@ -4137,14 +4186,23 @@ MUTANTS = {
         ('    if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:\n',
          '    if idle_timeout_ms <= 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:\n',
          "auto: line 959 flip 'if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:'"),
+        ('    if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:\n',
+         '    if idle_timeout_ms < 0 and write_timeout_ms <= 0 and read_body_timeout_ms < 0:\n',
+         "auto: line 959 flip 'if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:' #cmp2@<"),
+        ('    if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:\n',
+         '    if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms <= 0:\n',
+         "auto: line 959 flip 'if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:' #cmp3@<"),
         ('            if _now_ms() >= deadline:\n',
          '            if _now_ms() > deadline:\n',
          "auto: line 988 flip 'if _now_ms() >= deadline:'"),
     ]),
     "src/nova/tasks/redis_client.mojo#auto": ("tests/test_redis_broker.mojo", [
         ('    if fd < 0 or Int(fd) >= _FD_SET_BITS:\n',
-         '    if fd < 0 or Int(fd) > _FD_SET_BITS:\n',
+         '    if fd <= 0 or Int(fd) >= _FD_SET_BITS:\n',
          "auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:'"),
+        ('    if fd < 0 or Int(fd) >= _FD_SET_BITS:\n',
+         '    if fd < 0 or Int(fd) > _FD_SET_BITS:\n',
+         "auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:' #cmp2@>="),
         ('    if rc <= 0:\n',
          '    if rc < 0:\n',
          "auto: line 161 flip 'if rc <= 0:'"),
@@ -4197,14 +4255,20 @@ MUTANTS = {
          '            if Int(n) < 0:\n',
          "auto: line 440 flip 'if Int(n) <= 0:'"),
         ('        if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:\n',
-         '        if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() != _K_MINUS:\n',
+         '        if s.byte_length() >= 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:\n',
          "auto: line 448 flip 'if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:'"),
+        ('        if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:\n',
+         '        if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() != _K_MINUS:\n',
+         "auto: line 448 flip 'if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:' #cmp2@=="),
         ('        if start == s.byte_length():\n',
          '        if start != s.byte_length():\n',
          "auto: line 451 flip 'if start == s.byte_length():'"),
         ('            if ch < Byte(48) or ch > Byte(57):\n',
          '            if ch <= Byte(48) or ch > Byte(57):\n',
          "auto: line 458 flip 'if ch < Byte(48) or ch > Byte(57):'"),
+        ('            if ch < Byte(48) or ch > Byte(57):\n',
+         '            if ch < Byte(48) or ch >= Byte(57):\n',
+         "auto: line 458 flip 'if ch < Byte(48) or ch > Byte(57):' #cmp2@>"),
         ('            if v < -922337203685477580 or (\n',
          '            if v <= -922337203685477580 or (\n',
          "auto: line 461 flip 'if v < -922337203685477580 or ('"),
@@ -4278,8 +4342,11 @@ MUTANTS = {
          '        var r = self._cmd(args)\n        if r.kind == 1:\n            raise Error("redis: LPUSH returned a non-integer reply")\n',
          "auto: line 696 flip 'if r.kind != 1:'"),
         ('        if r.kind == 2 and len(r.items) >= 2:\n',
-         '        if r.kind == 2 and len(r.items) > 2:\n',
+         '        if r.kind != 2 and len(r.items) >= 2:\n',
          "auto: line 716 flip 'if r.kind == 2 and len(r.items) >= 2:'"),
+        ('        if r.kind == 2 and len(r.items) >= 2:\n',
+         '        if r.kind == 2 and len(r.items) > 2:\n',
+         "auto: line 716 flip 'if r.kind == 2 and len(r.items) >= 2:' #cmp2@>="),
         ('        if r.is_null:\n            return None\n        if r.kind == 0:\n            return r.text\n        raise Error("redis: unexpected BRPOPLPUSH reply")\n',
          '        if r.is_null:\n            return None\n        if r.kind != 0:\n            return r.text\n        raise Error("redis: unexpected BRPOPLPUSH reply")\n',
          "auto: line 742 flip 'if r.kind == 0:'"),
@@ -4295,9 +4362,21 @@ MUTANTS = {
         ('        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":\n',
          '        if r.kind == 2 or len(r.items) < 3 or r.items[0] != "subscribe":\n',
          'auto: line 822 flip \'if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":\''),
+        ('        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":\n',
+         '        if r.kind != 2 or len(r.items) <= 3 or r.items[0] != "subscribe":\n',
+         'auto: line 822 flip \'if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":\' #cmp2@<'),
+        ('        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":\n',
+         '        if r.kind != 2 or len(r.items) < 3 or r.items[0] == "subscribe":\n',
+         'auto: line 822 flip \'if r.kind != 2 or len(r.items) < 3 or r.items[0] != "subscribe":\' #cmp3@!='),
         ('        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\n',
          '        if r.kind == 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\n',
          'auto: line 832 flip \'if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\''),
+        ('        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\n',
+         '        if r.kind != 2 or len(r.items) <= 3 or r.items[0] != "unsubscribe":\n',
+         'auto: line 832 flip \'if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\' #cmp2@<'),
+        ('        if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\n',
+         '        if r.kind != 2 or len(r.items) < 3 or r.items[0] == "unsubscribe":\n',
+         'auto: line 832 flip \'if r.kind != 2 or len(r.items) < 3 or r.items[0] != "unsubscribe":\' #cmp3@!='),
         ('        if ready < 0:\n',
          '        if ready <= 0:\n',
          "auto: line 849 flip 'if ready < 0:'"),
@@ -4311,17 +4390,29 @@ MUTANTS = {
          '        if len(r.items) != 0:\n',
          "auto: line 857 flip 'if len(r.items) == 0:'"),
         ('        if kind == "message" and len(r.items) >= 3:\n',
-         '        if kind == "message" and len(r.items) > 3:\n',
+         '        if kind != "message" and len(r.items) >= 3:\n',
          'auto: line 860 flip \'if kind == "message" and len(r.items) >= 3:\''),
+        ('        if kind == "message" and len(r.items) >= 3:\n',
+         '        if kind == "message" and len(r.items) > 3:\n',
+         'auto: line 860 flip \'if kind == "message" and len(r.items) >= 3:\' #cmp2@>='),
+        ('        if kind == "subscribe" and len(r.items) >= 3:\n',
+         '        if kind != "subscribe" and len(r.items) >= 3:\n',
+         'auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\''),
         ('        if kind == "subscribe" and len(r.items) >= 3:\n',
          '        if kind == "subscribe" and len(r.items) > 3:\n',
-         'auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\''),
+         'auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\' #cmp2@>='),
+        ('        if kind == "unsubscribe" and len(r.items) >= 3:\n',
+         '        if kind != "unsubscribe" and len(r.items) >= 3:\n',
+         'auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\''),
         ('        if kind == "unsubscribe" and len(r.items) >= 3:\n',
          '        if kind == "unsubscribe" and len(r.items) > 3:\n',
-         'auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\''),
+         'auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\' #cmp2@>='),
         ('        if r.kind != 2 or len(r.items) < 2:\n',
          '        if r.kind == 2 or len(r.items) < 2:\n',
          "auto: line 885 flip 'if r.kind != 2 or len(r.items) < 2:'"),
+        ('        if r.kind != 2 or len(r.items) < 2:\n',
+         '        if r.kind != 2 or len(r.items) <= 2:\n',
+         "auto: line 885 flip 'if r.kind != 2 or len(r.items) < 2:' #cmp2@<"),
         ('        var r = self._cmd(args)\n        if r.kind != 1:\n            raise Error("redis: EXISTS returned a non-integer reply")\n',
          '        var r = self._cmd(args)\n        if r.kind == 1:\n            raise Error("redis: EXISTS returned a non-integer reply")\n',
          "auto: line 895 flip 'if r.kind != 1:'"),
@@ -6881,6 +6972,21 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
     return "SURVIVED", ""
 
 
+def _disk_ok(path: str) -> bool:
+    """True when the filesystem holding *path* has more than 512MB free.
+
+    Mirrors the guard in enroll.py: the scan loop rewrites the source file
+    once per mutant, and a write that fails midway (ENOSPC) truncates the
+    module — exactly what mangled src/http/static.mojo once disk hit 100%.
+    """
+    try:
+        st = os.statvfs(os.path.dirname(os.path.abspath(path)))
+        free_mb = st.f_bavail * st.f_frsize // (1024 * 1024)
+        return free_mb > 512
+    except OSError:
+        return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--module", required=False, help="module key or path")
@@ -6949,6 +7055,9 @@ def main():
         for chunk_idx, (pat, rep, desc) in enumerate(rules):
             if chunk_idx < args.from_idx:
                 continue
+            if not _disk_ok(str(src)):
+                sys.exit("FATAL: disk below 512MB — refusing to mutate "
+                         + str(src) + " (a failed write would truncate it)")
             text = src.read_text()
             if isinstance(pat, int):
                 lines = text.split("\n")

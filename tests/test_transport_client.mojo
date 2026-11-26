@@ -42,7 +42,7 @@ from nova.testing import (
     read_response_bytes,
 )
 from nova.testing.check import check
-from nova.testing.transport import _header_value_in, _parse_hex
+from nova.testing.transport import _find_bytes, _header_value_in, _parse_hex, _server_config
 
 
 comptime BASE_PORT = 18461
@@ -539,6 +539,32 @@ def test_parser_probes_pin_the_branches() raises:
     check(_parse_hex("F") == 15, "the top uppercase letter counts")
     check(_parse_hex("f9") == 249, "letters and digits compose")
 
+    # -- exact-length needle matches the whole buffer (693 #cmp2) --
+    var hay = List[UInt8]()
+    for b in "abc".as_bytes():
+        hay.append(b)
+    var exact = List[UInt8]()
+    for b in "abc".as_bytes():
+        exact.append(b)
+    check(_find_bytes(hay, exact) == 0, "an equal-length needle is found")
+    check(_find_bytes(hay, hay) == 0, "self-search matches at zero")
+
+    # -- a zero timeout is explicit, not "leave the default" (959 #cmp2/#cmp3) --
+    var zero = _server_config(0, 0, 0)
+    check(zero.idle_timeout_ms == 0, "zero idle timeout is kept verbatim")
+    check(zero.write_timeout_ms == 0, "zero write timeout is kept verbatim")
+    check(zero.read_body_timeout_ms == 0, "zero body timeout is kept verbatim")
+    var neg = _server_config(-1, -1, -1)
+    check(neg.idle_timeout_ms > 0, "negatives fall back to defaults")
+    # -- mixed signs pin each and-arm: only the flipped arm may fall
+    #    back, the other negatives keep the explicit zero (959) --
+    var w0 = _server_config(-1, 0, -1)
+    check(w0.write_timeout_ms == 0, "zero write timeout with the rest negative is explicit")
+    var b0 = _server_config(-1, -1, 0)
+    check(b0.read_body_timeout_ms == 0, "zero body timeout with the rest negative is explicit")
+    var i0 = _server_config(0, -1, -1)
+    check(i0.idle_timeout_ms == 0, "zero idle timeout with the rest negative is explicit")
+
     # -- status line field counts (604/606) --
     var r1 = parse_response(
         _resp_bytes("HTTP/2 301\r\nX-A: b\r\n\r\n"), method="GET"
@@ -604,6 +630,30 @@ def test_clear_hooks_drops_and_is_idempotent() raises:
         )
     finally:
         client.close()
+
+def case_put_patch_without_body_still_frames_length() raises:
+    """A bodyless PUT or PATCH must still advertise Content-Length: 0 —
+    a missing header would leave the server waiting for a body."""
+    var app = Nova()
+
+    def echo_cl(req: NovaRequest) raises -> Response:
+        return text(String(req.headers.get("Content-Length")))
+
+    app.put("/echo-cl", echo_cl)
+    app.patch("/echo-cl", echo_cl)
+    var client = TransportClient.from_app(app, base_port=BASE_PORT + 11 * PORT_STRIDE)
+    try:
+
+        var empty1 = List[UInt8]()
+        var r1 = client.put("/echo-cl", body=empty1^)
+        check(r1.status == 200, "bodyless PUT routes")
+        check(r1.text() == "0", "bodyless PUT advertises Content-Length: 0")
+        var empty2 = List[UInt8]()
+        var r2 = client.patch("/echo-cl", body=empty2^)
+        check(r2.status == 200, "bodyless PATCH routes")
+        check(r2.text() == "0", "bodyless PATCH advertises Content-Length: 0")
+    finally:
+        client.close()
 def main() raises:
     """Run every transport-client case."""
     print("[nova.testing] transport-level client")
@@ -621,6 +671,7 @@ def main() raises:
     test_parser_probes_pin_the_branches()
     test_clear_hooks_drops_and_is_idempotent()
     case_post_body_reaches_the_route()
+    case_put_patch_without_body_still_frames_length()
     case_cookie_jar_survives_the_wire()
     case_trace_completes_with_redaction()
     print("PASS: transport-level client")

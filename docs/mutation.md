@@ -17,6 +17,8 @@
 | `i18n/core#auto`(all-ops) | 42 | 42 | 12 新 cmp:27 杀 + 14 白名(域受限 q 整数位/乘零幂等/NUL 哨兵) + 1 CRASHED | test_i18n |
 | `graphql/parser#auto`(all-ops) | 118 | 118 | 29 新 cmp:108 杀 + 9 白名 + 1 CRASHED(124 入账);89 #cmp2 由 max_tokens=0 见证转杀 | test_graphql |
 | `http/static#auto`(all-ops) | 66 | 66 | 12 新 cmp:59 杀 + 7 白名;174/182 由 .hidden/x.A 见证转杀 | test_static |
+| `testing/transport#auto`(all-ops) | 54 | 54 | 12 新 cmp:39 杀 + 15 白名;430/693/959 由 PUT-PATCH CL:0/等长 needle/and 链混合符号见证转杀 | test_transport_client |
+| `tasks/redis_client#auto`(all-ops) | 76 | 76 | 12 新 cmp:56 杀 + 20 白名(143 fd 域外/448 空串收敛/862-866 死代码同源) | test_redis_broker |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1306,7 +1308,29 @@ write_text 没有 —— 待补(防再截毁源码)。
 基线 242 键 2845 发 = 2274 杀 + 441 良性 + 31 崩溃。
 下一轮:补 mutate.py 磁盘探针;transport/redis_client 等键
 re-enroll;或字符串常量变异评估。
-## 基线(242 键 2845 发 = 2274 杀灭 + 441 良性存活 + 31 崩溃类)
+## all-ops 第四批:transport + redis_client + 键冲突修复(272 轮)
+**mutate.py 补磁盘探针**:扫描循环写源码前 _disk_ok(<512MB
+拒写)—— 271 轮 static 截毁事故的根治。
+**键冲突修复(重要)**:transport 与 redis_client 各有两块同名
+#auto 键(dict 后块覆盖前块)—— 其中一块绑定**不存在的测试
+文件**(test_transport.mojo/test_redis_client.mojo,死块)——
+删死块 + 存活块改回主键名 + force re-enroll。**enroll.py 不
+校验测试文件存在性,历史双块如何产生待考**;教训:enroll 前
+ls tests/ 确认文件真实存在。
+transport 54 发 = 39 杀 + 15 白名:430 PUT/PATCH 无 body CL:0
+见证、693 等长 needle、959 **and 链单项翻转被其余项压制** ——
+暴露需混合符号见证(-1,0,-1 各向)—— 三项 and 的单项翻转只在
+其余项为真时可观察,这是 and/or 链变异的通用结构律。
+redis_client 76 发 = 56 杀 + 20 白名:143 fd==1024 域外、448 空
+串读收敛、862/866 死代码同源。redis 6399 需常驻(基线失败先
+redis-cli ping)。
+事故:扫描器写回把 CRLF 源文件规范化成 LF(redis_client.mojo
+整文件 diff)—— git checkout 还原;**扫描器 write_text 不保行尾**
+待修。
+基线 242 键 2975 发 = 2385 杀 + 463 良性 + 31 崩溃。
+残余 all-ops 面 ~100 条(openapi/cli/orm-pg-result/state_cell/
+router 等),下轮继续。
+## 基线(242 键 2975 发 = 2385 杀灭 + 463 良性存活 + 31 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
