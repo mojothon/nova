@@ -23,6 +23,7 @@
 | `agent/state_cell#auto`(all-ops) | 41 | 41 | 6 新 cmp:37 杀 + 4 白名;205 数字 9/647 decide 极性由见证转杀 | test_agent_state_cell |
 | `openapi/gen#auto`(all-ops) | 83 | 83 | 7 新 cmp:68 杀 + 11 白名 + 1 CRASHED(818 入账);257/700 翻转循环由 _ref_targets/_extract_path_params 内容见证转杀 | test_openapi_auto |
 | `http/negotiation#auto`(all-ops) | 78 | 78 | 10 新 cmp:60 杀 + 13 白名 + 5 SURVIVED(1 收敛白名,4 可杀候选待见证) | test_negotiation |
+| `graphql/types#auto`(all-ops) | 61 | 61 | 5 新 cmp:55 杀 + 6 白名(全清) | test_graphql |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1372,7 +1373,20 @@ negotiation 78 发 = 60 杀 + 13 白名 + 5 SURVIVED:157#cmp3 同 q
 14 键批量 re-enroll(+50 条)完成;fmt 教训:List 用 len() 而非
 byte_length()(后者是字节总长,报 48 谜题根源)。
 基线 242 键 3223 发 = 2539 杀 + 509 良性 + 39 崩溃。
-## 基线(242 键 3223 发 = 2539 杀灭 + 509 良性存活 + 39 崩溃类)
+## all-ops 第七批:negotiation 见证收官 + graphql/types(275 轮)
+negotiation 4 见证(rank tie 前高 q/"*/*" 通配/encoding tie 先者/
+start==size 416)转杀 157#cmp1/236 —— 剩余 177/578 定性为白名:
+177 p_type=="*" 被 "*/*" 开头短路(不可达);578 第二臂被第一臂
+**蕴含**(start==size ⇒ start>end,or 链镜像律:或链单项翻转若其
+蕴含域则无害)。157#cmp3 同 q 幂等收敛同轮确认。
+**排查弯路**:见证写入三次失败/逐字符断行(271 轮 static 同模式)
+—— git checkout + 一次性 block 重写根治;witness 需补 _media_rank
+import。并发教训延续:本轮单链串行,无互踩。
+graphql/types 61 发 = 55 杀 + 6 白名(全清)。
+基线 242 键 3284 发 = 2594 杀 + 515 良性 + 39 崩溃。
+残余:pg 组(112)+ doctor/sqlite_ffi/datetime/migration/a2a/
+i18n-middleware(~180)约 300 发待扫;字符串常量变异评估。
+## 基线(242 键 3284 发 = 2594 杀灭 + 515 良性存活 + 39 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

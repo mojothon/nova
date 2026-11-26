@@ -14,6 +14,7 @@ from std.collections import List
 
 from nova.http.negotiation import (
     _lower,
+    _media_rank,
     best_language_match,
     best_media_match,
     media_quality,
@@ -488,6 +489,33 @@ def test_malformed_pieces_pin_the_reject_arms() raises:
         big.start == 0 and big.end == 9,
         "an oversized suffix clamps to the whole file",
     )
+
+# Tie-order and boundary pins for the all-ops comparison flips:
+# rank tie keeps the higher q regardless of order, a star-slash-star
+# pattern still ranks as a wildcard, an encoding tie keeps the first
+# listed candidate, and a range starting exactly at EOF is 416.
+
+def test_tie_order_and_boundary_pins() raises:
+    _assert_true(
+        media_quality("text/html;q=0.9, text/html;q=0.2", "text/html") == 900,
+        "rank tie keeps the higher q even when listed first",
+    )
+    _assert_true(
+        _media_rank("*/*", "text/html") == 1,
+        "a star-slash-star pattern ranks as a wildcard",
+    )
+    var encs = List[String]()
+    encs.append("gzip")
+    encs.append("deflate")
+    _assert_true(
+        select_encoding("gzip; q=0.8, deflate; q=0.8", encs) == "gzip",
+        "an encoding tie keeps the first listed candidate",
+    )
+    var r = parse_range("bytes=200-", 200)
+    _assert_true(
+        r.present and not r.satisfiable,
+        "a range starting exactly at EOF is 416",
+    )
 def main() raises:
     test_conditional_etag_and_date_axes()
     test_malformed_pieces_pin_the_reject_arms()
@@ -504,4 +532,5 @@ def main() raises:
     test_negotiate_response_json()
     test_negotiate_response_html()
     test_negotiate_response_text()
+    test_tie_order_and_boundary_pins()
     print("\n=== Content Negotiation: ALL TESTS PASSED ===")

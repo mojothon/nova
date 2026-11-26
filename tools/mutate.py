@@ -41,6 +41,14 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # negotiation 剩余 2 条 (275 轮定性) ——
+    # 177 #cmp2@!= 翻 ==: p_type=="*" 仅 "*/*" 可达,而它在函数
+    #   开头 pattern=="*/*" or "*" 短路 return 1 —— 不可达白名;
+    # 578 #cmp2@>= 翻 >: start==size 时 end 初值 size-1,第一臂
+    #   start>end 恒真先行拒 416 —— 第二臂被第一臂蕴含(or 链
+    #   镜像:第一臂假时 start<=size-1 ⇒ 第二臂假) —— 蕴含不可达。
+    'auto: line 177 flip \'if p_type != w_type and p_type != "*":\' #cmp2@!=',
+    "auto: line 578 flip 'if start > end or start >= size:' #cmp2@>=",
     # negotiation all-ops 扩展 flips (274 轮定性): 1 条,4 条待办 ——
     # 157 #cmp3@> 翻 >=: 同 rank 同 q 时 best 更新为相同值 —— 幂等
     #   更新观察收敛(白名);157 #cmp1(rank tie 顺序)/177("*/*" 用
