@@ -7346,7 +7346,7 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
         "-Xlinker", "-lpython3.14", "-Xlinker", "-lsqlite3",
     ]
     b = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=600)
-    if b.returncode != 0:
+    if b.returncode != 0 or not exe.exists():
         return "INVALID-COMPILE", (b.stderr or b.stdout).decode(errors="replace")[-800:]
     run_env = dict(os.environ)
     run_env["LD_LIBRARY_PATH"] = str(ROOT / ".pixi/envs/default/lib")
