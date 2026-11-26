@@ -29,6 +29,13 @@
 | `orm/pg/config#auto`(all-ops) | 7 | 7 | 1 新 cmp:全杀 | test_pg_pure |
 | `orm/pg/result#auto`(all-ops) | 19 | 19 | 6 新 cmp:5 杀 + 1 CRASHED + 13 白名;5 守卫 FFI 依赖不可达(live 域) | test_pg_pure |
 | `orm/pg/sqlstate#auto`(all-ops) | 12 | 12 | 1 新 cmp:307 死用例激活(case_display_sql 未被 main 调用)转杀 | test_pg_pure |
+| `cli/doctor#auto`(all-ops) | 35 | 35 | 7 新 cmp:26 杀 + 1 CRASHED + 8 白名;751 workers=1 见证转杀/532 环境域受限 | test_serve_doctor |
+| `orm/sqlite_ffi#auto`(all-ops) | 36 | 36 | 3 新 cmp:34 杀 + 2 白名 | test_sqlite_ffi |
+| `core/datetime#auto`(all-ops) | 29 | 29 | 5 新 cmp:24 杀 + 2 CRASHED + 3 白名 | test_core_datetime |
+| `orm/migration#auto`(all-ops) | 27 | 27 | 3 新 cmp:24 杀 + 3 白名;527 同源重合 | test_migration_scripts |
+| `a2a/types#auto`(all-ops) | 17 | 17 | 1 新 cmp:全杀 | test_a2a |
+| `a2a/client#auto`(all-ops) | 7 | 7 | 1 新 cmp:6 杀 + 1 白名 | test_a2a_client |
+| `i18n/middleware#auto`(all-ops) | 13 | 13 | 1 新 cmp:12 杀 + 1 白名 | test_i18n |
 # Curated 变异基线
 
 `tools/mutate.py` 的 curated 变异清单是持续投资:每一个变异都
@@ -1406,7 +1413,20 @@ main 从未调用 —— sqlstate 307(_display_sql 折叠)无覆盖,激活
 基线 242 键 3357 发 = 2643 杀 + 523 良性 + 41 崩溃。
 残余:doctor 35 + sqlite_ffi 36 + datetime 29 + migration 27 +
 a2a types 17/client 7 + i18n/middleware 13 ≈ 164 发待扫。
-## 基线(242 键 3357 发 = 2643 杀灭 + 523 良性存活 + 41 崩溃类)
+## all-ops 第九批:残余七键收官 —— all-ops 面清零(277 轮)
+七键 164 发:doctor 35/sqlite_ffi 36/datetime 29/migration 27/
+a2a types 17/client 7/i18n middleware 13。四键全清(sqlite_ffi/
+datetime/a2a 两键/middleware)。3 SURVIVED 定性:doctor 751 补
+workers=1 见证转杀(and 链 workers>=1 单 worker 不 warn);
+doctor 532 环境域受限(minor==14 恰窗上界,行为差仅 minor>14);
+migration 527 **同源重合白名**——第二项被第一项蕴含(len>0 ⇒
+非空)且 pragma 类型与 comptime 默认同源(测试域内表由模型生
+成)——flip 落回默认观察重合。
+**all-ops 面清零里程碑**:269 轮引擎升级释放的 436 条 cmp 面
+历经 269-277 轮全部清理完毕。
+基线 242 键 3521 发 = 2786 杀 + 541 良性 + 44 崩溃。
+**下一轮**:字符串常量变异评估;all-ops 二轮稳定抽检。
+## 基线(242 键 3521 发 = 2786 杀灭 + 541 良性存活 + 44 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

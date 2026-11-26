@@ -371,6 +371,10 @@ def test_advice_branches_track_the_options() raises:
     # graceful: plain entry with several workers warns
     check(_status_of(multi, "graceful-shutdown") == "warn",
           "several workers without a grace window must warn")
+    # a single worker needs no grace window: no warning (751 #cmp1)
+    var solo = _report(ServeOptions(port=FREE_PORT, workers=1, entry=plain))
+    check(_status_of(solo, "graceful-shutdown") == "pass",
+          "a single worker without a grace window must not warn")
     check(_status_of(rd, "graceful-shutdown") == "pass",
           "the real entry sets graceful_shutdown_ms")
 

@@ -41,6 +41,14 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # doctor/migration 残余 (277 轮定性) ——
+    # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
+    #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;
+    # migration 527 #cmp2(!= 翻 ==): 第二项被第一项蕴含(len>0 ⇒
+    #   非空)且 pragma 类型与 comptime 默认同源重合(测试域内表由
+    #   模型生成)—— flip 恒 False 落回默认,观察重合白名;
+    "auto: line 532 flip 'if major == 3 and minor >= 10 and minor <= 14:' #cmp2@>=",
+    'auto: line 527 flip \'if len(has_type) > 0 and String(has_type) != "":\' #cmp2@!=',
     # pg 组 all-ops 扩展 flips (276 轮定性): 8 条 ——
     # _ffi 1111 #cmp2(addr==0): libpq 契约 n>0 ⇒ addr 非 0
     #   (PQgetCopyData 返回行地址),互斥域外;
