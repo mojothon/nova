@@ -7462,7 +7462,7 @@ def main():
             sys.exit(f"--auto needs a test file for {mod}")
         rules, test_rel = auto_mutants(src_path, test_rel)
         print(f"auto: {len(rules)} condition-flip mutants", file=sys.stderr)
-    elif args.auto_str:
+    elif args.auto_str or args.auto_str_all:
         test_rel = args.test or MUTANTS.get(mod, (None, []))[0]
         if not test_rel:
             sys.exit(f"--auto-str needs a test file for {mod}")

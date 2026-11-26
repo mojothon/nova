@@ -1457,7 +1457,23 @@ graphql/types 115 / doctor 17 / a2a/types 24。
 approval/oauth(各 ~100 发)等语义重键逐键推进,~1500 发全仓
 预估 50 扫描时。
 基线 242 键 3521 发 + str 51 发 = 2835 杀 + 542 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 51 发 = 2835 杀灭 + 542 良性存活 + 45 崩溃类)
+## 字符串常量变异第三批:graphql 全清 + JSON 字段名大潮(280 轮)
+str-all 四键 180 发:graphql/types 55 全清(6 白名匹配);
+llm/types 77 = 26 杀 + 51 SURVIVED;llm/structured 21 = 13 杀 +
+7 SURVIVED + 1 INVALID;http_approval 27 = 13 杀 + 13 SURVIVED
++ 1 INVALID。
+**JSON 字段名族大潮(71 SURVIVED)**:LLM/approval 解析器的
+字段名硬编码(choices/message/content/error/task_id),测试 mock
+JSON 同字段名但断言宽松 —— flip 后解析失败静默降级,断言不拦。
+**这不是白名是测试盲区** —— 见证方向:对解析函数增补失败路径
+断言(喂错字段 JSON 断言错误/空),专项 281+ 轮,逐条 71 不现实。
+**弯路两起**:①--auto-str-all 只查 args.auto_str,argparse dest
+漏 --auto-str-all —— 三键跑了 curated 规则(4 发假象),修 elif
+条件;②键名无 #auto 后缀的 curated 键直接 --module 路径即可,
+MUTANTS.get 提供测试绑定。
+graphql/types 55 发 30 分钟跑完(每发 ~30s,远快于预估)。
+基线 242 键 3521 发 + str 231 发 = 2942 杀 + 548 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 231 发 = 2942 杀灭 + 548 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
