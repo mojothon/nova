@@ -1628,7 +1628,20 @@ test_migration_v2 22→24 用例(main 计数 print 同步 22/22)。
 (target 之后);②down 是语句列表,断言前须 join;③main 的
 PASSED 计数是硬编码 print。
 基线 242 键 3521 发 + str 803 发 = 3441 杀 + 564 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 803 发 = 3441 杀灭 + 564 良性存活 + 45 崩溃类)
+## 字符串常量变异第十四批:整体重扫盘点,五面全绿(291 轮)
+**5 面重扫确认全绿(0 SURVIVED + 0 INVALID)**:approval 21/21
++6 白名、static 46/46 +6 白名、oauth 62/62 +7 白名、migration
+35/35 +2 白名、llm 全条目白名 0 发。白名逻辑收编
+INVALID-COMPILE(mutate.py:7585)——10 条稳定误匹配转 BENIGN:
+①Py_* C API 名 flip 必崩 4 条(oauth 53/58/66/71)+ ②跨引号
+条件段产物 6 条(approval 91/static 91/103/356/oauth 384/
+migration 797)。多轮扫描稳定复现,非代码行为变异。
+**白名收编后活跃发数 734**(历史累计 803,69 条白名不再运行)。
+**str 面清零总账**:openapi/llm/types/graphql/approval/oauth/
+migration/static 八面 SURVIVED 归零,残余全部定性白名。
+fast + full gates 过。
+## 基线(242 键 3521 发 + str 803 发 = 3441 杀灭 + 574 良性存活 + 45 崩溃类;
+白名收编后活跃 str 发数 734:approval 21/static 46/oauth 62/migration 35/llm 0)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

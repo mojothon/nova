@@ -75,6 +75,27 @@ BENIGN_SURVIVORS = {
     #   NOT NULL flip 后仍由 notnull 变量(另一行 " NOT NULL")兜底
     #   拼接 —— 双重 NOT NULL 防线冗余,行为收敛;
     "auto-str: line 523 ' NOT NULL' -> 'XNOT NULL'",
+
+    # INVALID-COMPILE 误匹配白名 (291 轮定性) ——
+    # 两类: ①Py_* C API 名 flip 必然编译崩 (Python 桥模块共通);
+    #   ②扫描器把条件行里跨引号的文本段当字面量, flip 破坏语法;
+    #   两者均非代码行为变异, 多轮扫描稳定复现, 收编为 BENIGN;
+    # approval 91: mcp_urls 校验条件跨引号段;
+    "auto-str: line 91 ' and purl != ' -> 'Xand purl != '",
+    # oauth 53/58/66/71: Python C API 函数名 (变异即崩);
+    "auto-str: line 53 'Py_IsNone' -> 'Xy_IsNone'",
+    "auto-str: line 58 'PyObject_IsTrue' -> 'XyObject_IsTrue'",
+    "auto-str: line 66 'PySequence_Contains' -> 'XySequence_Contains'",
+    "auto-str: line 71 'PyFloat_AsDouble' -> 'XyFloat_AsDouble'",
+    # oauth 384: authorize redirect_uri 校验跨引号段;
+    "auto-str: line 384 ' or redirect_uri == ' -> 'Xor redirect_uri == '",
+    # static 91/103: MIME 表 ext 条件跨引号段; 356: method 条件;
+    "auto-str: line 91 ' or ext == ' -> 'Xor ext == '",
+    "auto-str: line 103 ' or ext == ' -> 'Xor ext == '",
+    "auto-str: line 356 ' or method == ' -> 'Xor method == '",
+    # migration 797: 空串对参数跨引号段;
+    "auto-str: line 797 '', '' -> 'X, ''",
+
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;
