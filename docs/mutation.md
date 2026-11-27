@@ -1774,8 +1774,17 @@ fast + full gates 过(268s)。str 面清零总账 **35 面**。
 磁盘 2.4G 单面推进:agent/pipeline 2 SURV 白名(26/36
 docstring 示例)。fast + full gates 过(258s)。
 str 面清零总账 **36 面**。
-## 基线(242 键 3521 发 + str 1013 发 = 3539 杀灭 + 672 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 606:300 轮 2 白名)
+## 字符串常量变异第二十四批:orm/pool(301 轮)
+①nova-downstream 1.4G(conda 打包下游验证环境)备份三文件
+到 packaging/downstream-verify/ 后删除——pixi 环境硬链接共享,
+df 仅回收 0.1G。②orm/pool:closed 错误双见证(acquire/
+release startswith("ConnectionPool.acquire:/release:"),原
+只断言 raised=True);白名 11(注释、scheme 分派由驱动面覆盖、
+sqlite 前缀 :memory: 收敛、postgres 分支无测试面、close 分支
+吞错收敛)。fast + full gates 过(266s)。磁盘 945M **告急**。
+str 面清零总账 **37 面**。
+## 基线(242 键 3521 发 + str 1037 发 = 3541 杀灭 + 684 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 589:301 轮 11 白名)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

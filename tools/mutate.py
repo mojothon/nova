@@ -259,6 +259,22 @@ BENIGN_SURVIVORS = {
     # agent/pipeline (300 轮定性): 26/36 docstring 示例;
     "auto-str: line 26 '  Hello world  ' -> 'X Hello world  '",
     "auto-str: line 36 'HELLO' -> 'XELLO'",
+    # orm/pool (301 轮定性): 50 注释;101/110 scheme 分派由驱动面
+    #   覆盖;136 sqlite 前缀 flip 后 :memory: 仍可开(路径解析
+    #   收敛);235/243/262/299/370 postgres 分支无测试面;365/378
+    #   close 分支 except: pass 吞错——收敛;
+    "auto-str: line 50 'sqlite' -> 'Xqlite'",
+    "auto-str: line 101 'postgresql://' -> 'Xostgresql://'",
+    "auto-str: line 110 'mysql://' -> 'Xysql://'",
+    "auto-str: line 136 'sqlite:///' -> 'Xqlite:///'",
+    "auto-str: line 235 'builtins' -> 'Xuiltins'",
+    "auto-str: line 243 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 262 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 299 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 365 'sqlite' -> 'Xqlite'",
+    "auto-str: line 370 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 378 'queue' -> 'Xueue'",
+
 
 
 

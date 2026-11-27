@@ -172,7 +172,37 @@ def test_pool_sqlite_acquire_closed() raises:
     except e:
         raised = True
     _assert_true(raised, "acquire on closed pool raises")
+
+    # the closed-pool error carries its named prefix
+    var msg = ""
+    try:
+        _ = pool.acquire()
+    except e:
+        msg = String(e)
+    _assert_true(
+        msg.startswith("ConnectionPool.acquire:"),
+        "acquire-closed names the pool: " + msg,
+    )
     print("[PASS] pool_acquire_closed")
+
+
+def test_pool_sqlite_release_closed() raises:
+    """Releasing into a closed pool must raise with its own name."""
+    var pool = ConnectionPool.connect(
+        "sqlite:///:memory:", min_size=1, max_size=3,
+    )
+    var conn = pool.acquire()
+    pool.close()
+    var raised = ""
+    try:
+        pool.release(conn)
+    except e:
+        raised = String(e)
+    _assert_true(
+        raised.startswith("ConnectionPool.release:"),
+        "release-closed names the pool: " + raised,
+    )
+    print("[PASS] pool_release_closed")
 
 
 def test_pool_sqlite_double_close() raises:
@@ -859,6 +889,7 @@ def main() raises:
     test_pool_acquire_release()
     test_pool_sqlite_acquire_closed()
     test_pool_sqlite_double_close()
+    test_pool_sqlite_release_closed()
     test_pooled_session_crud()
     test_pool_reuse_connections()
     test_pool_sqlite_file_backed()

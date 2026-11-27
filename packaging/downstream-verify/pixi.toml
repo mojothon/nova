@@ -1,0 +1,41 @@
+[workspace]
+channels = [
+    "https://conda.modular.com/max/",
+    "conda-forge",
+    "https://repo.prefix.dev/modular-community",
+    "https://prefix.dev/mojo-force",
+    "https://conda.modular.com/max-nightly"
+]
+name = "downstream-verify"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[dependencies]
+# ⚠️ mojo 必须带上界:nova 的 recipe 上界写的是 "mojo <2",拦不住 1.1 ⇒
+#    不钉就会解析到 mojo 1.1.0,而 nova 5.0.0 是拿 mojo 1.0.0 预编译的
+#    ⇒ smoke 报 "Mojo precompiled file is incompatible with the current
+#    version of the Mojo compiler"。run 37887964422 首次真跑即复现。
+# ⚠️ mojo 上界两件事:①nova 5.0.1(当前发布)是 mojo 1.0.0 预编译的,
+#    编译器必须 <1.1;②**必须带 !=1.1.0.dev*** —— conda 排序把
+#    1.1.0.dev* 排在 1.0.0 final 之前,且 1.1.0.dev < 1.1 ⇒ 光有
+#    <1.1 拦不住它。2026-11-06 实录:Downstream 十一轮挂/十二轮过/
+#    十三十四轮挂,flaky 根因是 max-nightly 频道内容漂移——一有
+#    1.1.0.dev 构建,解算就选它,smoke 报 "Mojo precompiled file is
+#    incompatible with the current version"(recipe 的
+#    !=1.1.0.dev* 同款教训,run 42087341245 等三轮)。
+# ⚠️⚠️ 2026-11-06 定案(取代上面的 flaky 判断):根因是**频道文件与
+#    repodata 不一致**——维护者把 nova-5.0.1-hb0f4dca_0.conda 原地
+#    替换成了 mojo 1.2 构建(实测:该 mojoc 在 mojo 1.2 下 smoke
+#    全绿;mojo 1.0.0 下报 "incompatible"),而 repodata 的 depends
+#    还是旧 pin(mojo>=1.0.0,<1.1)⇒ 解算必然给 1.0.0 编译器 vs
+#    新 mojoc,**不存在能通过解算并加载的组合**,本门在频道修复前
+#    必红(证据:本地 ds-verify/ds-verify12/ds-verify3 三连实验)。
+#    修复 = S3 发布时把 recipe build 号 bump 到 1,正式重发
+#    nova-5.0.1-hb0f4dca_1(新 pin + 1.2 mojoc,repodata 一致)。
+#    本 heredoc 现在就按真身 pin(>=1.2.0,<2)——_1 落地即绿。
+#    这里与文档教新项目的写法保持一致(>=1.2.0,<2)。
+#    ⚠️ 这段 heredoc 的定界符是未加引号的 EOF(变量要能展开)⇒ **里面不能写反引号**,
+#    bash 会把它当命令替换执行。
+python = "3.14.*"
+mojo = ">=1.2.0,<2"
+nova = ">=5.0.1,<5.1"
