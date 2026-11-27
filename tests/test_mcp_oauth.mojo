@@ -13,6 +13,7 @@ from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text, body_json
 from nova.app import Nova
 from nova.mcp.oauth import (
+    oauth_exchange_code,
     mount_oauth, pkce_pair, pkce_challenge, pkce_verifier,
     mcp_oauth_check_auth, _oauth_store, _b64url,
     mcp_set_oauth_authorizer, mcp_oauth_subject, mcp_oauth_scope,
@@ -124,6 +125,28 @@ def test_register_defaults_without_body() raises:
         parsed["redirect_uris"].array_count() == 0,
         "missing redirect_uris serializes as an empty array",
     )
+
+
+def test_exchange_code_patches_urlopen() raises:
+    """Oauth_exchange_code builds the PKCE token request and reads
+    access_token — with urlopen monkeypatched so no network is
+    touched. The fake captures the form body so the code and
+    verifier travel (auto-str pins)."""
+    _init_store()
+    _ = Python.evaluate(
+        "exec('import urllib.request\\nimport json\\nclass R:\\n    def read(self): return json.dumps({\"access_token\": \"tok-123\", \"token_type\": \"bearer\"}).encode()\\ndef _f(req, timeout=None):\\n    globals()[\"_cb\"] = req.data.decode(\"utf-8\")\\n    return R()\\nurllib.request.urlopen = _f')"
+    )
+    var tok = oauth_exchange_code(
+        "https://authz.example/", "client-1", "code-xyz",
+        "verifier-abc", "https://app.example/cb",
+    )
+    assert_true(tok == "tok-123", "exchange returns access_token: " + tok)
+    var body = String(Python.evaluate("_cb"))
+    assert_true(body.find("code=code-xyz") >= 0, "code travels: " + body)
+    assert_true(body.find("code_verifier=verifier-abc") >= 0,
+        "verifier travels: " + body)
+    assert_true(body.find("grant_type=authorization_code") >= 0,
+        "grant type form field: " + body)
 
 
 def test_authorize_oob_returns_code_and_state() raises:
@@ -887,6 +910,7 @@ def main() raises:
     test_identity_enforcement_opt_out()
     test_dynamic_client_registration_shape()
     test_register_defaults_without_body()
+    test_exchange_code_patches_urlopen()
     test_authorize_oob_returns_code_and_state()
     test_full_pkce_exchange_issues_token()
     test_token_rejects_bad_verifier()

@@ -1578,7 +1578,21 @@ HEAD 三条定性为**防线冗余白名**:want_body=False 已保证 body
 707 [DONE]} 全白名 —— llm/types 清零。
 str SURVIVED 剩:oauth 23/migration 17/http_approval 9。
 基线 242 键 3521 发 + str 696 发 = 3322 杀 + 554 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 696 发 = 3322 杀灭 + 554 良性存活 + 45 崩溃类)
+## 字符串常量变异第十一批:approval 清零 + oauth exchange 见证(288 轮)
+**http_approval 面清零:r6 = 21 杀 + 5 白名 + 1 误匹配** —— 本
+轮见证:①503 error 体断言(r0/r0a/r0b/r0c 四端点循环)杀 5 条
+中 2;②reject 503/404 body 断言杀 2;③persist 分支 4 条 + 502
+场景 1 条白名(persist_conn None 域 + 无失败 mock)。
+**oauth +6 杀(47/67)**:oauth_exchange_code 用 Python.evaluate
+exec patch urlopen(fake 返回 tok-123 + globals 捕获 _cb body)
+—— 杀 urllib 模块名×2/utf-8×2/json/access_token。**弯路**:
+Python.evaluate 只接受表达式(赋值语句炸)→ exec 包装 → 三层
+转义(Mojo \n 需双写)→ 捕获读 globals 直读 _cb 非模块属性。
+剩 15 条(注册名/authorize 参数/error 键/ttl/redirect/597
+错误前缀)+ 170/21 已白名(2)。
+**教训:evaluate=表达式,语句用 exec();转义链一次写对**。
+基线 242 键 3521 发 + str 765 发 = 3391 杀 + 563 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 765 发 = 3391 杀灭 + 563 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

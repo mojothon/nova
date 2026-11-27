@@ -193,6 +193,15 @@ def test_agent_hitl() raises:
     assert_true(r0a.status == 503, "unconfigured approve → 503, got " + String(r0a.status))
     var r0b = client.get("/agent/nope")
     assert_true(r0b.status == 503, "unconfigured status → 503, got " + String(r0b.status))
+    # every 503 body names the error key verbatim (auto-str pins)
+    var r0c = client.post("/agent/nope/reject")
+    assert_true(r0c.status == 503, "unconfigured reject → 503, got " + String(r0c.status))
+    var fifties = List[String]([body_text(r0), body_text(r0a), body_text(r0b), body_text(r0c)])
+    for text in fifties:
+        assert_true(
+            text.find('\"error\":\"agent not configured\"') >= 0,
+            "503 body names the error: " + text,
+        )
 
     # 2. Configure with approval required, run → paused at 202.
     _configure(llm_tool)
@@ -236,6 +245,11 @@ def test_agent_hitl() raises:
     var r404 = client.post("/agent/appr-nonexistent/approve")
     assert_true(r404.status == 404, "unknown approve → 404, got " + String(r404.status))
     var r404b = client.get("/agent/appr-nonexistent")
+    var r404c = client.post("/agent/appr-nonexistent/reject")
+    assert_true(
+        body_text(r404c).find('\"error\":\"unknown approval_id\"') >= 0,
+        "reject 404 body names the error: " + body_text(r404c),
+    )
     assert_true(r404b.status == 404, "unknown status → 404, got " + String(r404b.status))
     # error responses carry their error key verbatim (auto-str pins)
     assert_true(

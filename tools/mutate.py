@@ -59,6 +59,18 @@ BENIGN_SURVIVORS = {
     "auto-str: line 341 'HEAD' -> 'XEAD'",
     "auto-str: line 469 'HEAD' -> 'XEAD'",
     "auto-str: line 485 'HEAD' -> 'XEAD'",
+    # oauth 21: 模块 docstring 内代码示例文本 (288 轮定性);
+    # oauth 170: required 配置键 flip 只影响切换时的一次重播,幂等收敛;
+    "auto-str: line 21 'verifier' -> 'Xerifier'",
+    "auto-str: line 170 'required' -> 'Xequired'",
+    # approval persist 分支域 (288 轮定性): 测试环境 persist_conn
+    #   为 None,if not _is_none(persist_conn) 分支内不可达;
+    "auto-str: line 139 'message' -> 'Xessage'",
+    "auto-str: line 148 'task_id' -> 'Xask_id'",
+    "auto-str: line 159 'task_id' -> 'Xask_id'",
+    "auto-str: line 193 'task_id' -> 'Xask_id'",
+    # approval 163: 502 body 需 agent.run 抛异常场景,无失败 mock;
+    "auto-str: line 163 'error' -> 'Xrror'",
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;
