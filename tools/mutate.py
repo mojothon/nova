@@ -253,6 +253,10 @@ BENIGN_SURVIVORS = {
     # testing/transport 653 (298 轮手工探针定性): no_body flip 后
     #   HEAD 响应读体仍得 0 字节,断言面无差异——真收敛;
     "auto-str: line 653 'HEAD' -> 'XEAD'",
+    # agent/parallel (299 轮探测): 0 发;
+    # agent/session 15 (299 轮定性): docstring 示例 db 路径;
+    "auto-str: line 15 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
+
 
 
 
