@@ -1592,7 +1592,26 @@ Python.evaluate 只接受表达式(赋值语句炸)→ exec 包装 → 三层
 错误前缀)+ 170/21 已白名(2)。
 **教训:evaluate=表达式,语句用 exec();转义链一次写对**。
 基线 242 键 3521 发 + str 765 发 = 3391 杀 + 563 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 765 发 = 3391 杀灭 + 563 良性存活 + 45 崩溃类)
+## 字符串常量变异第十二批:oauth 面清零(289 轮)
+**mcp_oauth 面清零:r6 = 62/67(2 白名 + 5 误匹配,0 SURV)** ——
+从 47→62 杀(+15):①exchange mock urlopen(288 轮遗留 +6);
+②注册 client_name store 回读断言(335/337);③unknown client/
+未注册 redirect_uri error 体断言(398/408);④redirect 流
+Location 断言 code=/state(469);⑤plain PKCE 全流程(376/520/
+523);⑥code_ttl=0 过期 400(458);⑦token_ttl=90 → expires_in=90
+(543);⑧authorizer 异常/空返回 403 body 断言(423/425);⑨
+Authorization 头经 authorizer 绑定 subject(417);⑩unsupported
+grant_type body 断言(490);⑪597 错误路径(_fail_mode 开关)。
+**关键手法**:JSON 错误体断言用 startswith(find 会穿透串首
+flip);exchange 的 fake 加 _fail_mode 全局开关复用同一 exec;
+authorizer lambda 返回空串测 subject=="" 分支。
+**弯路**:①authorize 参数校验在 client 检查前——错误用例必须
+带全 client_id/redirect_uri/code_challenge;②JSON 拼接数组内
+误塞键;③Mojo 无 starts_with(是 startswith);④断言串长度要
+匹配 body(带 error_description 时截短)。
+test_mcp_oauth 26 用例。基线 242 键 3521 发 + str 765 发 =
+3406 杀 + 563 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 765 发 = 3406 杀灭 + 563 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

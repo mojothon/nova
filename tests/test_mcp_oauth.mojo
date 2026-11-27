@@ -126,6 +126,65 @@ def test_register_defaults_without_body() raises:
         "missing redirect_uris serializes as an empty array",
     )
 
+    # the default client_name is stored verbatim (auto-str pin)
+    var stored = String(
+        _oauth_store()["clients"][parsed["client_id"].string_value()]["client_name"]
+    )
+    assert_true(stored == "nova-client", "default client_name stored: " + stored)
+
+
+def test_authorize_error_bodies_and_redirect() raises:
+    """Unknown client and unregistered redirect_uri answer named errors,
+    and the redirect flow carries code= in Location (auto-str pins)."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var unknown = client.get(
+        "/oauth/authorize?client_id=client-none"
+        + "&redirect_uri=" + OOB
+        + "&code_challenge=whatever"
+    )
+    assert_true(unknown.status == 400, "unknown client is 400")
+    assert_true(
+        body_text(unknown).find('\"error\":\"invalid_client\"') >= 0,
+        "unknown client error body: " + body_text(unknown),
+    )
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes('{"redirect_uris":["https://app.example/cb"]}'),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var baduri = client.get(
+        "/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB
+        + "&code_challenge=whatever"
+    )
+    assert_true(baduri.status == 400, "unregistered redirect is 400")
+    assert_true(
+        body_text(baduri).find('\"error\":\"invalid_request\"') >= 0,
+        "unregistered redirect error body: " + body_text(baduri),
+    )
+    assert_true(
+        body_text(baduri).startswith('{\"error\":\"invalid_request\"'),
+        "error body starts verbatim: " + body_text(baduri),
+    )
+    var pair = pkce_pair()
+    var redir = client.get(
+        "/oauth/authorize?client_id=" + cid
+        + "&redirect_uri=https://app.example/cb"
+        + "&code_challenge=" + String(pair["challenge"])
+        + "&code_challenge_method=S256"
+        + "&state=st-9"
+    )
+    assert_true(redir.status == 302, "redirect flow answers 302")
+    var loc = redir.headers.get("Location")
+    assert_true(loc.find("code=") >= 0, "Location carries code=: " + loc)
+    assert_true(loc.find("state=st-9") >= 0, "Location carries state: " + loc)
+
 
 def test_exchange_code_patches_urlopen() raises:
     """Oauth_exchange_code builds the PKCE token request and reads
@@ -134,7 +193,7 @@ def test_exchange_code_patches_urlopen() raises:
     verifier travel (auto-str pins)."""
     _init_store()
     _ = Python.evaluate(
-        "exec('import urllib.request\\nimport json\\nclass R:\\n    def read(self): return json.dumps({\"access_token\": \"tok-123\", \"token_type\": \"bearer\"}).encode()\\ndef _f(req, timeout=None):\\n    globals()[\"_cb\"] = req.data.decode(\"utf-8\")\\n    return R()\\nurllib.request.urlopen = _f')"
+        "exec('import urllib.request\\nimport json\\n_fail_mode = False\\nclass R:\\n    def read(self): return json.dumps({\"access_token\": \"tok-123\", \"token_type\": \"bearer\"}).encode() if not globals().get(\"_fail_mode\") else json.dumps({\"error\": \"server_error\"}).encode()\\ndef _f(req, timeout=None):\\n    globals()[\"_cb\"] = req.data.decode(\"utf-8\")\\n    return R()\\nurllib.request.urlopen = _f')"
     )
     var tok = oauth_exchange_code(
         "https://authz.example/", "client-1", "code-xyz",
@@ -147,6 +206,279 @@ def test_exchange_code_patches_urlopen() raises:
         "verifier travels: " + body)
     assert_true(body.find("grant_type=authorization_code") >= 0,
         "grant type form field: " + body)
+
+    # empty access_token raises with the exchange-failed prefix
+    _ = Python.evaluate(
+        "exec('_fail_mode = True')"
+    )
+    var raised = False
+    var msg = ""
+    try:
+        _ = oauth_exchange_code(
+            "https://authz.example/", "client-1", "code-xyz",
+            "verifier-abc", "https://app.example/cb",
+        )
+    except e:
+        raised = True
+        msg = String(e)
+    assert_true(raised, "empty access_token raises")
+    assert_true(
+        msg.find("OAuth token exchange failed") >= 0, 
+        "raise names the exchange failure: " + msg
+    )
+
+
+def test_plain_pkce_flow() raises:
+    """The plain challenge method travels authorize -> token verbatim."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"]}'
+            ),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=PLAIN-VERIFIER"
+            + "&code_challenge_method=plain"
+        )
+    )["code"].string_value()
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=PLAIN-VERIFIER"
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var tok = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    assert_true(tok.status == 200, "plain PKCE exchange is 200: " + body_text(tok))
+
+
+def test_code_ttl_expiry_rejects_exchange() raises:
+    """A zero code_ttl makes the code expire before the exchange."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    _ = _oauth_store().__setitem__(PythonObject("code_ttl"), value=PythonObject(0))
+    _ = Python.evaluate("exec('import time; time.sleep(0.05)')")
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"]}'
+            ),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pair["challenge"])
+        )
+    )["code"].string_value()
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var tok = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    assert_true(tok.status == 400, "expired code is 400: " + String(tok.status))
+    _ = _oauth_store().__setitem__(PythonObject("code_ttl"), value=PythonObject(600))
+
+
+def test_token_ttl_reaches_expires_in() raises:
+    """A custom token_ttl surfaces as expires_in on the answer."""
+    _init_store()
+    _ = _oauth_store().__setitem__(PythonObject("token_ttl"), value=PythonObject(90))
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"]}'
+            ),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var pair = pkce_pair()
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid
+            + "&redirect_uri=" + OOB
+            + "&code_challenge=" + String(pair["challenge"])
+        )
+    )["code"].string_value()
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=" + String(pair["verifier"])
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var tok = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    assert_true(
+        body_json(tok)["expires_in"].int_value() == 90,
+        "token_ttl surfaces as expires_in: " + body_text(tok),
+    )
+    _ = _oauth_store().__setitem__(PythonObject("token_ttl"), value=PythonObject(3600))
+
+
+def test_unsupported_grant_type_body() raises:
+    """A non-authorization-code grant answers its named error verbatim."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var resp = client.post(
+        "/oauth/token",
+        body=_str_to_bytes("grant_type=password&code=x"),
+        headers=form_headers^,
+    )
+    assert_true(resp.status == 400, "password grant is 400")
+    assert_true(
+        body_text(resp).startswith('{\"error\":\"unsupported_grant_type\"}'),
+        "grant error body starts verbatim: " + body_text(resp),
+    )
+
+
+def test_authorizer_empty_string_denies() raises:
+    """An authorizer that returns an empty string denies access."""
+    _init_store()
+    mcp_set_oauth_authorizer(Python.evaluate("lambda a, b, c, d: ''"))
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"]}'
+            ),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var resp = client.get(
+        "/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB
+        + "&code_challenge=whatever",
+    )
+    assert_true(resp.status == 403, "empty subject is 403, got " + String(resp.status))
+    assert_true(
+        body_text(resp).startswith('{\"error\":\"access_denied\"}'),
+        "denied body starts verbatim: " + body_text(resp),
+    )
+
+
+def test_authorizer_exception_is_access_denied() raises:
+    """An authorizer that throws answers 403 with a named error."""
+    _init_store()
+    mcp_set_oauth_authorizer(Python.evaluate("lambda a, b, c, d: 1 / 0"))
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"]}'
+            ),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var resp = client.get(
+        "/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB
+        + "&code_challenge=whatever"
+    )
+    assert_true(resp.status == 403, "authorizer failure is 403, got " + String(resp.status) + ": " + body_text(resp))
+    assert_true(
+        body_text(resp).find('\"error\":\"access_denied\"') >= 0,
+        "authorizer failure error body: " + body_text(resp),
+    )
+    assert_true(
+        body_text(resp).startswith('{\"error\":\"access_denied\"}'),
+        "403 body starts verbatim: " + body_text(resp),
+    )
+
+
+def test_authorization_header_reaches_authorizer() raises:
+    """The Authorization header is what the authorizer receives."""
+    _init_store()
+    mcp_set_oauth_authorizer(Python.evaluate("lambda a, b, c, d: a"))
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var cid = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"]}'
+            ),
+            headers=headers^,
+        )
+    )["client_id"].string_value()
+    var auth_headers = HeaderMap()
+    auth_headers.set("Authorization", "Bearer alpha-9")
+    var code = body_json(
+        client.get(
+            "/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB
+            + "&code_challenge=PLAIN-VERIFIER&code_challenge_method=plain",
+            headers=auth_headers^,
+        )
+    )["code"].string_value()
+    var form_headers = HeaderMap()
+    form_headers.set("Content-Type", "application/x-www-form-urlencoded")
+    var form = (
+        "grant_type=authorization_code&code=" + code
+        + "&code_verifier=PLAIN-VERIFIER"
+        + "&client_id=" + cid
+        + "&redirect_uri=" + OOB
+    )
+    var tok = client.post(
+        "/oauth/token", body=_str_to_bytes(form), headers=form_headers^
+    )
+    var t = body_json(tok)
+    assert_true(
+        mcp_oauth_subject("Bearer " + t["access_token"].string_value())
+        == "Bearer alpha-9",
+        "Authorization header bound as subject",
+    )
 
 
 def test_authorize_oob_returns_code_and_state() raises:
@@ -180,6 +512,29 @@ def test_authorize_oob_returns_code_and_state() raises:
         "authorization code has the code- prefix",
     )
     assert_true(d["state"].string_value() == "xyz", "state is echoed back")
+
+
+def test_named_registration_stores_client_name() raises:
+    """A registration body's client_name lands in the client entry."""
+    _init_store()
+    var app = Nova()
+    mount_oauth(app)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var parsed = body_json(
+        client.post(
+            "/oauth/register",
+            body=_str_to_bytes(
+                '{"redirect_uris":["' + OOB + '"],"client_name":"my-app"}'
+            ),
+            headers=headers^,
+        )
+    )
+    var stored = String(
+        _oauth_store()["clients"][parsed["client_id"].string_value()]["client_name"]
+    )
+    assert_true(stored == "my-app", "asked client_name stored: " + stored)
 
 
 def test_full_pkce_exchange_issues_token() raises:
@@ -475,6 +830,10 @@ def test_authorize_requires_identity_provider() raises:
     _ = oauth.pop(PythonObject("authorize"), PythonObject(None))
     var resp = client.get("/oauth/authorize?client_id=" + cid + "&redirect_uri=" + OOB + "&code_challenge=" + String(pkce_pair()["challenge"]))
     assert_true(resp.status == 403, "PKCE alone must not authorize an identity")
+    assert_true(
+        body_text(resp).startswith('{\"error\":\"access_denied\"'),
+        "403 body starts verbatim: " + body_text(resp),
+    )
     assert_true(Int(py=oauth["codes"].__len__()) == 0, "unauthenticated authorize must not issue a code")
 
 
@@ -911,6 +1270,15 @@ def main() raises:
     test_dynamic_client_registration_shape()
     test_register_defaults_without_body()
     test_exchange_code_patches_urlopen()
+    test_named_registration_stores_client_name()
+    test_authorize_error_bodies_and_redirect()
+    test_plain_pkce_flow()
+    test_code_ttl_expiry_rejects_exchange()
+    test_token_ttl_reaches_expires_in()
+    test_unsupported_grant_type_body()
+    test_authorizer_empty_string_denies()
+    test_authorizer_exception_is_access_denied()
+    test_authorization_header_reaches_authorizer()
     test_authorize_oob_returns_code_and_state()
     test_full_pkce_exchange_issues_token()
     test_token_rejects_bad_verifier()
