@@ -28,6 +28,8 @@ from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.agent import _str_to_bytes
 from nova.agent.http_state import agent_cell
+from nova.agent.http_state import _db_path, _new_task_id, _persist_conn
+from nova.agent.http_state import _is_none
 from nova.agent.http_state import _approval_id_for_message
 from nova.agent.store import AgentPersistence, persist_save_task, persist_upsert_approval
 from nova.agent.http import (
@@ -146,6 +148,57 @@ def _configure(llm_url: String, on_pause: Optional[PythonObject] = None) raises:
         agent_init(agent, require_approval=True)
 
 
+def test_task_ids_carry_prefix() raises:
+    """Minted task ids start with the task- prefix."""
+    var tid = _new_task_id()
+    assert_true(
+        tid.startswith("task-"),
+        "task id prefix: " + tid,
+    )
+
+
+def test_db_path_configures_persistence() raises:
+    """A configured db_path surfaces through the state accessors."""
+    var agent = Agent(
+        llm_url="http://127.0.0.1:1", model="mock-gpt", max_turns=2, timeout_ms=1000,
+    )
+    agent_init(agent, db_path="/tmp/hitl_db_path_probe.db")
+    assert_true(
+        _db_path() == "/tmp/hitl_db_path_probe.db",
+        "db_path surfaces verbatim: " + _db_path(),
+    )
+    var conn = _persist_conn()
+    assert_true(
+        not _is_none(conn),
+        "a configured db_path opens a persist connection",
+    )
+    agent_state_reset()
+
+
+def test_sse_token_gate() raises:
+    """A configured sse_token turns tokenless /agent/events into 401."""
+    _start_mcp_server()
+    var llm = _start_llm_server("tool")
+    var agent = Agent(
+        llm_url=llm, model="mock-gpt", max_turns=2, timeout_ms=1000,
+    )
+    agent_init(agent, sse_token="tok-x")
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    var r = client.get("/agent/events")
+    assert_true(
+        r.status == 401,
+        "tokenless SSE is 401, got " + String(r.status),
+    )
+    var r2 = client.get("/agent/events?token=tok-x")
+    assert_true(
+        r2.status == 200,
+        "the query-token bearer passes, got " + String(r2.status),
+    )
+    agent_state_reset()
+
+
 def _json_field(text: String, key: String) raises -> String:
     var val = loads(text)
     return val[key].string_value()
@@ -196,7 +249,11 @@ def test_agent_hitl() raises:
     # every 503 body names the error key verbatim (auto-str pins)
     var r0c = client.post("/agent/nope/reject")
     assert_true(r0c.status == 503, "unconfigured reject → 503, got " + String(r0c.status))
-    var fifties = List[String]([body_text(r0), body_text(r0a), body_text(r0b), body_text(r0c)])
+    var r0d = client.get("/agent/events")
+    assert_true(r0d.status == 503, "unconfigured events → 503, got " + String(r0d.status))
+    var fifties = List[String](
+        [body_text(r0), body_text(r0a), body_text(r0b), body_text(r0c), body_text(r0d)]
+    )
     for text in fifties:
         assert_true(
             text.find('\"error\":\"agent not configured\"') >= 0,
@@ -746,6 +803,9 @@ def test_persisted_pending_lookup() raises:
 
 def main() raises:
     try:
+        test_task_ids_carry_prefix()
+        test_sse_token_gate()
+        test_db_path_configures_persistence()
         test_agent_hitl()
         print("test_agent_hitl: PASS (approval lifecycle)")
         test_agent_hitl_on_pause()

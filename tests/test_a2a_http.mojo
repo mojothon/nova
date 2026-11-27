@@ -171,6 +171,29 @@ def main() raises:
     )
 
     # 5. stream events
+    # malformed bodies get the named 400 problem
+    var rm = client.post("/a2a/tasks", body=_str_to_bytes("{not json"))
+    assert_true(
+        rm.status == 400,
+        "malformed create is 400, got " + String(rm.status),
+    )
+    assert_true(
+        body_text(rm).startswith('{"error"'),
+        "create error body: " + body_text(rm),
+    )
+    var rm2 = client.post(
+        "/a2a/tasks/" + task_id + "/message",
+        body=_str_to_bytes("[broken"),
+    )
+    assert_true(
+        rm2.status == 400,
+        "malformed message is 400, got " + String(rm2.status),
+    )
+    assert_true(
+        body_text(rm2).startswith('{"error"'),
+        "message error body: " + body_text(rm2),
+    )
+
     var r_stream = client.get("/a2a/tasks/" + task_id + "/stream")
     var stream_body = body_text(r_stream)
     assert_true(

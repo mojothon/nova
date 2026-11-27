@@ -93,6 +93,33 @@ def case_leaves_an_already_encoded_body_alone() raises:
     check(len(r.body) == BIG_BYTES, "and the body is not compressed twice")
 
 
+def case_same_q_tiebreaks() raises:
+    """Equal quality values have stable winners."""
+    check(
+        negotiate_encoding("gzip;q=1.0, br;q=1.0", True, True) == "br",
+        "an equal-q br is not displaced by gzip (br was picked first)",
+    )
+    check(
+        negotiate_encoding("identity;q=1.0, gzip;q=1.0", False, True) == "gzip",
+        "an equal-q gzip displaces identity",
+    )
+
+
+def case_identity_encoding_sends_uncompressed() raises:
+    """A client offering only identity gets the body as-is."""
+    var app = Nova()
+    app.get("/big", _repeat_route)
+    app.add_middleware(_install(32, False))
+    var client = TestClient.from_app(app)
+    var r = client.get("/big", _h("Accept-Encoding", "identity"))
+    check(
+        String(r.headers.get("Content-Encoding")) == "",
+        "identity means no Content-Encoding, got "
+        + String(r.headers.get("Content-Encoding")),
+    )
+    check(len(r.body) == BIG_BYTES, "the body is byte-identical")
+
+
 def case_leaves_a_206_alone() raises:
     """``Content-Range`` describes the uncompressed bytes; so must the body."""
     var app = Nova()
@@ -344,6 +371,8 @@ def main() raises:
     case_compresses_a_plain_body()
     case_leaves_small_bodies_alone()
     case_leaves_an_already_encoded_body_alone()
+    case_same_q_tiebreaks()
+    case_identity_encoding_sends_uncompressed()
     case_leaves_a_206_alone()
     case_leaves_a_206_without_its_header_alone()
     case_leaves_bodyless_statuses_alone_at_zero_threshold()

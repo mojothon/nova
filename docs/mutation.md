@@ -1667,8 +1667,27 @@ session_memory_of 空 Optional raise 消息(同一用例内加分支,
 臂冗余 pass(掉进 int/float 链尾,链无尾 else,约束区另一处
 string 比较兜底)。middleware 4 条 docstring 白名(32/35/37/38)。
 fast + full gates 过(210s)。str 面清零总账 **13 面**。
-## 基线(242 键 3521 发 + str 822 发 = 3455 杀灭 + 581 良性存活 + 45 崩溃类;
-白名收编后活跃 str 发数 727:session/store 9/security 3 + 7 白名)
+## 字符串常量变异第十七批:六面全绿(294 轮)
+**批 3 域探测六面**(health/i18n/compression/a2a/agent_http_events/
+agent_http_state)+ 见证一轮收口:
+①health 11/11 原生绿;②a2a 11/11 —— malformed body 两处
+见证(create + message,startswith('{"error"'));③events 8 发
+—— 503 家族加 /agent/events 端点(r0d)+ sse_token 门见证
+(tokenless 401 + ?token= 200);④state 8 发 —— task- 前缀
+直测 + db_path 配置断言(_db_path/_persist_conn);⑤i18n 5 发
+全白名(34 docstring + 139 跨引号段);⑥compression 11 发
+—— 同 q tie-break 两断言(160/163)+ identity 请求不压缩(228)。
+**手工探针定性白名 8 条**:compression 101(best_enc 死初始化,
+best_q==0 走兜底)/163(identity 臂 flip 后不注册 → 兜底)
+/228(掉进 br/gzip 编码名守卫,两臂不命中不压缩)/240
+(Content-Range 与 206 状态双防线);events 308(_sse_lock
+单线程不可观察);state 180(persist_conn 缓存 miss 收敛)
+;i18n 34/139。
+**磁盘满事故**:43 个 plinthos_pkg_* 目录(每个 779M)吃满
+磁盘,扫描器触发 512MB 保护拒绝变异——清出 12G 恢复。
+fast + full gates 过(255s)。str 面清零总账 **19 面**。
+## 基线(242 键 3521 发 + str 866 发 = 3484 杀灭 + 592 良性存活 + 46 崩溃类;
+白名收编后活跃 str 发数 713)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

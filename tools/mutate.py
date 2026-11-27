@@ -110,6 +110,33 @@ BENIGN_SURVIVORS = {
     "auto-str: line 218 'string' -> 'Xtring'",
     "auto-str: line 236 'string' -> 'Xtring'",
 
+    # i18n 34 (294 轮定性): 模块 docstring 示例 _hello 的键名;
+    "auto-str: line 34 'greeting' -> 'Xreeting'",
+    # compression 101: best_enc 初始值永不返回(best_q==0 时走独立
+    #   兜底 return "identity",否则必被某臂覆盖) —— 死初始化收敛;
+    "auto-str: line 101 'identity' -> 'Xdentity'",
+    # compression 240: Content-Range 头与 243 行 status==206 双防线,
+    #   flip 头检查由状态检查兜底收敛;
+    "auto-str: line 240 'Content-Range' -> 'Xontent-Range'",
+    # compression 163 (294 轮定性): identity 臂 flip 后 identity 不注册
+    #   → best_q==0 走尾部兜底 return "identity";gzip 覆盖路径不变;
+    "auto-str: line 163 'identity' -> 'Xdentity'",
+    # compression 228: identity 不跳过时掉进 br/gzip 两臂编码名守卫,
+    #   两臂均不命中 → 不压缩,行为收敛;
+    "auto-str: line 228 'identity' -> 'Xdentity'",
+
+    # agent/http_events 308 (294 轮定性): _sse_lock 键 get/set 自洽,
+    #   flip 后单线程测试无法观察锁退化(每次 miss 新建锁),结构不可测;
+    "auto-str: line 308 '_sse_lock' -> 'Xsse_lock'",
+    # agent/http_state 180: persist_conn 缓存键 flip → miss → 重建
+    #   连接,行为收敛(仅性能差异);
+    "auto-str: line 180 'persist_conn' -> 'Xersist_conn'",
+    # i18n 139: cookie_name 校验条件跨引号段(扫描器产物);
+    "auto-str: line 139 ' and cookie_name != ' -> 'Xand cookie_name != '",
+
+
+
+
 
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
