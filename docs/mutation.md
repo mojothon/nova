@@ -1749,8 +1749,25 @@ msg/:r:lease/:r:delivery)+ reserve(-1) 守卫消息(409);白名 5:
 分派(test_redis_history 错配)。③group 43 docstring、④cli 128
 Logger 名无断言面。
 fast + full gates 过(224s)。str 面清零总账 **30 面**。
-## 基线(242 键 3521 发 + str 962 发 = 3523 杀灭 + 640 良性存活 + 48 崩溃类;
-白名收编后活跃 str 发数 652:297 轮 29 白名 + 342 白名撤销)
+## 字符串常量变异第二十一批:pipeline/transport 清零(298 轮)
+**批 7 域探测六面**:orm-session 0 发跳过历史计数;http_pipeline
+7 SURV、agent-multi 1、events-bus 1+4 FFI、orm-engine 5+2、
+tasks-history 4、testing-transport 12+1。
+**两面见证**:①http_pipeline:错误 JSON 四见证(unknown
+pipeline 404 / empty body 400 / missing input 400 / unknown
+run_id 404,body startswith('{"error"')+ run_id 前缀直测
+(_new_pipeline_run_id startswith("pipeline-"));白名 2(119
+worker 缓存键、254 db_path 透传)。②testing-transport:方法
+矩阵(head/options/delete 各路由 + **HEAD 响应无体断言**);
+白名 9(20/22 docstring、136 跨引号段、423 Host 无回显、425
+Cookie 显式头优先分支、430 无体 POST 缺观察、596 版本兜底、
+790/879 畸形 chunked 无 mock、653 **手工探针真收敛**)。
+**白名 27 条**:multi 94(sys 键自洽)、bus 322(handler_count
+错配)+ 60/65/76/79 C FFI 符号名、orm 45/46/47/51/166 + 91/
+105 跨引号段、history 25/26/29/240(锁键单进程不可观察)。
+fast + full gates 过(243s)。str 面清零总账 **33 面**。
+## 基线(242 键 3521 发 + str 1005 发 = 3537 杀灭 + 664 良性存活 + 49 崩溃类;
+白名收编后活跃 str 发数 614:298 轮 27 白名)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

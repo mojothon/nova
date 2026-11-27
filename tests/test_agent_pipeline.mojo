@@ -14,6 +14,7 @@ from std.python import Python, PythonObject
 
 from nova.agent import AgentPipeline
 from nova.agent.http_pipeline import _cap_pipeline_runs
+from nova.agent.http_pipeline import _new_pipeline_run_id
 from nova.agent.http_pipeline import register_pipeline
 from nova.agent.http import register_agent
 from nova.agent.state_cell import agent_state_reset
@@ -324,10 +325,47 @@ def test_http_pipeline_guards() raises:
     # 1. empty body → 400
     var r0 = client.post("/agent/pipeline/alpha/run", body=_str_to_bytes(""))
     assert_true(r0.status == 400, "empty body → 400, got " + String(r0.status))
+    assert_true(
+        body_text(r0).startswith(
+            '{"error"',
+        ),
+        "empty body error envelope: " + body_text(r0),
+    )
 
     # 2. body without input → 400
     var r1 = client.post("/agent/pipeline/alpha/run", body=_str_to_bytes('{"other":1}'))
     assert_true(r1.status == 400, "missing input → 400, got " + String(r1.status))
+    assert_true(
+        body_text(r1).startswith(
+            '{"error"',
+        ),
+        "missing input error envelope: " + body_text(r1),
+    )
+
+    # an unknown pipeline name and an unknown run id name their fault
+    var rn = client.post("/agent/pipeline/ghost/run", body=_str_to_bytes('{"input":"x"}'))
+    assert_true(rn.status == 404, "unknown pipeline → 404, got " + String(rn.status))
+    assert_true(
+        body_text(rn).startswith(
+            '{"error"',
+        ),
+        "unknown pipeline error envelope: " + body_text(rn),
+    )
+    var ru = client.get("/agent/pipeline/alpha/runs/nope-123")
+    assert_true(ru.status == 404, "unknown run_id → 404, got " + String(ru.status))
+    assert_true(
+        body_text(ru).startswith(
+            '{"error"',
+        ),
+        "unknown run_id error envelope: " + body_text(ru),
+    )
+
+    # the run id minter carries its prefix
+    var minted = _new_pipeline_run_id()
+    assert_true(
+        minted.startswith("pipeline-"),
+        "the run id minter carries its prefix: " + minted,
+    )
 
     # 3. real run → 202, then the run id polls 200 from memory
     var r2 = client.post("/agent/pipeline/alpha/run", body=_str_to_bytes('{"input":"  hi  "}'))

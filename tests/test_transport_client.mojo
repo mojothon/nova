@@ -654,6 +654,46 @@ def case_put_patch_without_body_still_frames_length() raises:
         check(r2.text() == "0", "bodyless PATCH advertises Content-Length: 0")
     finally:
         client.close()
+def case_method_helpers_issue_their_verbs() raises:
+    """Each verb helper issues its own method; HEAD carries no body."""
+    var app = Nova()
+
+    def h_head(req: NovaRequest) raises -> Response:
+        return text("h")
+
+    def h_options(req: NovaRequest) raises -> Response:
+        return text("o")
+
+    def h_delete(req: NovaRequest) raises -> Response:
+        return text("d")
+
+    app.head("/m", h_head)
+    app.options("/m", h_options)
+    app.delete("/m", h_delete)
+    var client = TransportClient.from_app(
+        app, base_port=BASE_PORT + 12 * PORT_STRIDE,
+    )
+    try:
+        var rh = client.head("/m")
+        check(rh.status == 200, "head helper sends HEAD")
+        check(
+            rh.text() == "",
+            "a HEAD answer carries no body: " + rh.text(),
+        )
+        var ro = client.options("/m")
+        check(
+            ro.status == 200 and ro.text() == "o",
+            "options helper sends OPTIONS",
+        )
+        var rd = client.delete("/m")
+        check(
+            rd.status == 200 and rd.text() == "d",
+            "delete helper sends DELETE",
+        )
+    finally:
+        client.close()
+
+
 def main() raises:
     """Run every transport-client case."""
     print("[nova.testing] transport-level client")
@@ -671,6 +711,7 @@ def main() raises:
     test_parser_probes_pin_the_branches()
     test_clear_hooks_drops_and_is_idempotent()
     case_post_body_reaches_the_route()
+    case_method_helpers_issue_their_verbs()
     case_put_patch_without_body_still_frames_length()
     case_cookie_jar_survives_the_wire()
     case_trace_completes_with_redaction()
