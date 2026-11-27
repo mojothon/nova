@@ -274,6 +274,9 @@ BENIGN_SURVIVORS = {
     "auto-str: line 365 'sqlite' -> 'Xqlite'",
     "auto-str: line 370 'postgresql' -> 'Xostgresql'",
     "auto-str: line 378 'queue' -> 'Xueue'",
+    # http/negotiation (303 轮定性): 165 跨引号段;
+    "auto-str: line 165 ' or pattern == ' -> 'Xor pattern == '",
+
 
 
 

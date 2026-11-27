@@ -133,6 +133,13 @@ def case_wildcard_cannot_resurrect_a_refused_encoding() raises:
     check(select_encoding("gzip;q=0", available) == "", "everything refused → identity")
     check(select_encoding("", available) == "", "no header → identity")
     check(select_encoding("identity;q=1", available) == "", "identity → identity")
+    var avail_identity = List[String]()
+    avail_identity.append("gzip")
+    avail_identity.append("identity")
+    check(
+        select_encoding("identity", avail_identity) == "",
+        "an identity answer with identity offered stays identity",
+    )
 
 
 # ── Accept-Language ──────────────────────────────────────────────
