@@ -274,7 +274,24 @@ def test_version_check_unconfigured_passes_through() raises:
 # ── Test runner ───────────────────────────────────────────────────────
 
 
+def test_parse_header_vendor_mime() raises:
+    """The vendor MIME form surfaces its version verbatim."""
+    assert_equal_str(
+        parse_version_header("application/vnd.nova.v2+json"), "v2",
+        "vendor MIME yields v2",
+    )
+    assert_equal_str(
+        parse_version_header("application/json; version=2"), "2",
+        "parameter form yields 2",
+    )
+    assert_equal_str(
+        parse_version_header(""), "",
+        "empty Accept yields empty",
+    )
+
+
 def main() raises:
+    test_parse_header_vendor_mime()
     var tests = List[String]()
     tests.append("test_strategy_values")
     tests.append("test_strategy_copy")

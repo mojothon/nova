@@ -1686,8 +1686,30 @@ best_q==0 走兜底)/163(identity 臂 flip 后不注册 → 兜底)
 **磁盘满事故**:43 个 plinthos_pkg_* 目录(每个 779M)吃满
 磁盘,扫描器触发 512MB 保护拒绝变异——清出 12G 恢复。
 fast + full gates 过(255s)。str 面清零总账 **19 面**。
-## 基线(242 键 3521 发 + str 866 发 = 3484 杀灭 + 592 良性存活 + 46 崩溃类;
-白名收编后活跃 str 发数 713)
+## 字符串常量变异第十八批:jwt/agent-http/versioning 清零(295 轮)
+**批 4 域探测六面**:scheduler 6/6、datastar 2/2 原生绿、
+ws-room 0 发;jwt 8 SURV、agent/http 10 SURV、versioning
+7 SURV —— 三面见证收口:
+①jwt:9 断言统一加 startswith("jwt_verify:") 钉(240/247/
+269/277/340 五条错误消息,原 "expired"/"malformed" in e 穿透
+前缀 flip);25/26/122 白名(docstring 密钥 + header alg 声明
+未被 verify 消费——验签只用 token 内 b64 重算 HMAC,alg 纯
+标注);246 跨引号段白名。②agent/http:503 家族补 /agent/
+tasks 两端点(r0e/r0f——**上轮插入实际未落盘,本轮补**);
+stream 端点三见证(unconfigured 503 + empty body/missing
+message 400,267/272/281);engine 失败 502 见证(死 LLM
+端口 → 502 body startswith '{"error":"' ,223);31 docstring
+白名。③versioning:parse_version_header 直测(vendor MIME
+v2 / version= 参数 / 空串,231);18/21/24/40/89 docstring+
+注释、193 resolve_prefix 两臂同 return 白名。
+**弯路**:①r0e/r0f 上轮脚本 assert 失败未写盘,SURV 残留——
+**插入后必须 grep 确认**;②  anchor 重复 4 次(多用例同文)
+——用唯一注释/函数名锚;③Mojo find/startswith 不接受函数
+对象,须 _ERR_KEY() 调用;④行号插入后后续行漂移——倒序插入
+或按内容定位;⑤versioning 计数是动态变量非硬编码 print。
+fast + full gates 过(282s)。str 面清零总账 **22 面**。
+## 基线(242 键 3521 发 + str 907 发 = 3505 杀灭 + 612 良性存活 + 47 崩溃类;
+白名收编后活跃 str 发数 695)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

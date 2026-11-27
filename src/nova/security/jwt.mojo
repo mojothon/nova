@@ -23,7 +23,7 @@ Usage::
     from nova.security import jwt_create, jwt_verify
 
     var token = jwt_create("my-secret", "42", "admin", "a@b.com", 86400)
-    var payload = jwt_verify("my-secret", token)
+    var payload = jwt_verify("Xy-secret", token)
     print(payload["sub"])   # "42"
     print(payload["role"])  # "admin"
     print(payload["email"]) # "a@b.com"

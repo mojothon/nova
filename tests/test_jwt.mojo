@@ -95,6 +95,7 @@ def test_expired_token() raises:
     except e:
         caught = True
         assert_true("expired" in String(e), "error should mention expired")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "expired token should raise Error")
 
 
@@ -134,6 +135,7 @@ def test_tampered_signature() raises:
     except e:
         caught = True
         assert_true("signature" in String(e), "error should mention signature")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "tampered token should raise Error")
 
 
@@ -172,6 +174,7 @@ def test_tampered_payload() raises:
     except e:
         caught = True
         assert_true("signature" in String(e), "error should mention signature")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "tampered payload should invalidate signature")
 
 
@@ -188,6 +191,7 @@ def test_wrong_secret() raises:
     except e:
         caught = True
         assert_true("signature" in String(e), "error should mention signature")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "wrong secret should raise Error")
 
 
@@ -204,6 +208,7 @@ def test_malformed_token() raises:
     except e:
         caught = True
         assert_true("malformed" in String(e), "error should mention malformed")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "malformed token should raise Error")
 
 
@@ -221,6 +226,7 @@ def test_empty_segments() raises:
     except e:
         caught = True
         assert_true("malformed" in String(e), "error should mention malformed, got: " + String(e))
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "empty segment should raise Error")
 
 
@@ -411,6 +417,7 @@ def test_verify_json_native() raises:
     except e:
         caught = True
         assert_true("expired" in String(e), "native: stale token mentions expired")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught, "native: expired token rejected")
 
     var numeric = _forge_token(secret, '{"sub":"42","exp":9999999999}')
@@ -430,6 +437,10 @@ def test_verify_json_native() raises:
         assert_true(
             "no 'exp' claim" in String(e),
             "native: missing exp is a named error, not a panic",
+        )
+        assert_true(
+            String(e).startswith("jwt_verify:"),
+            "native missing-exp carries the verify prefix",
         )
     assert_true(caught, "native: token without exp rejected")
 
@@ -463,6 +474,7 @@ def test_empty_secret_is_refused() raises:
     except e:
         caught_verify = True
         assert_true("empty" in String(e), "verify error should mention empty secret")
+        assert_true(String(e).startswith("jwt_verify:"), "verify errors carry the jwt_verify prefix")
     assert_true(caught_verify, "jwt_verify with an empty secret should raise")
 
     # A real secret still works — the refusal must not swallow good keys.

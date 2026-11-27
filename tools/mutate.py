@@ -134,6 +134,27 @@ BENIGN_SURVIVORS = {
     # i18n 139: cookie_name 校验条件跨引号段(扫描器产物);
     "auto-str: line 139 ' and cookie_name != ' -> 'Xand cookie_name != '",
 
+    # jwt 25/26 (295 轮定性): 模块 docstring 示例的密钥;
+    "auto-str: line 25 'my-secret' -> 'Xy-secret'",
+    "auto-str: line 26 'Xy-secret' -> 'Xy-secret'",
+    # jwt 122: header alg 声明未被 verify 消费(验签只用 token 内 b64
+    #   段重算 HMAC,alg 值纯标注,无 alg 白名单检查)——收敛;
+    "auto-str: line 122 'HS256' -> 'XS256'",
+    # agent/http 31: 模块 docstring 示例的 LLM url;
+    "auto-str: line 31 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
+    # versioning 18/21/24/89: docstring 示例路径;40: 行尾注释;
+    "auto-str: line 18 '/api/v1' -> 'Xapi/v1'",
+    "auto-str: line 21 '/api' -> 'Xapi'",
+    "auto-str: line 24 '/api' -> 'Xapi'",
+    "auto-str: line 40 'path' -> 'Xath'",
+    "auto-str: line 89 '/api/v1' -> 'Xapi/v1'",
+    # versioning 193: resolve_prefix 两臂同 return self.prefix,死分支收敛;
+    "auto-str: line 193 'path' -> 'Xath'",
+    # jwt 246 (295 轮定性): 条件行跨引号段(与 approval 91 同类);
+    "auto-str: line 246 ' or payload_b64 == ' -> 'Xor payload_b64 == '",
+
+
+
 
 
 

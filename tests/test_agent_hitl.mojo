@@ -148,6 +148,30 @@ def _configure(llm_url: String, on_pause: Optional[PythonObject] = None) raises:
         agent_init(agent, require_approval=True)
 
 
+def _E_EMPTY_BODY() -> String:
+    return '{\"error\":\"empty body\"}'
+
+
+def _E_MISSING_MSG() -> String:
+    return '{\"error\":\"missing '
+
+
+def _E_NO_PERSIST() -> String:
+    return '{\"error\":\"task persistence '
+
+
+def _ERR_KEY() -> String:
+    return '\"error\":\"agent not configured\"'
+
+
+def _E_ENVELOPE() -> String:
+    return '{\"error\":\"'
+
+
+def _E_UNKNOWN_TASK() -> String:
+    return '{\"error\":\"unknown task_id\"}'
+
+
 def test_task_ids_carry_prefix() raises:
     """Minted task ids start with the task- prefix."""
     var tid = _new_task_id()
@@ -195,6 +219,68 @@ def test_sse_token_gate() raises:
     assert_true(
         r2.status == 200,
         "the query-token bearer passes, got " + String(r2.status),
+    )
+    agent_state_reset()
+
+
+def test_stream_gates() raises:
+    """The stream endpoint gates unconfigured/empty/missing verbatim."""
+    var app0 = Nova()
+    register_agent(app0)
+    var client0 = TestClient.from_app(app0)
+    var r = client0.post("/agent/stream", body=_str_to_bytes(""))
+    assert_true(r.status == 503, "unconfigured stream → 503, got " + String(r.status))
+    assert_true(
+        body_text(r).find(
+            _ERR_KEY(),
+        ) >= 0,
+        "stream 503 body: " + body_text(r),
+    )
+
+    _start_mcp_server()
+    var llm = _start_llm_server("tool")
+    var agent = Agent(
+        llm_url=llm, model="mock-gpt", max_turns=2, timeout_ms=1000,
+    )
+    agent_init(agent)
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    var rb = client.post("/agent/stream", body=_str_to_bytes(""))
+    assert_true(rb.status == 400, "stream empty body → 400, got " + String(rb.status))
+    assert_true(
+        body_text(rb).startswith(
+            _E_EMPTY_BODY(),
+        ),
+        "stream empty body error: " + body_text(rb),
+    )
+    var rn = client.post("/agent/stream", body=_str_to_bytes('{"nope":1}'))
+    assert_true(rn.status == 400, "stream missing message → 400, got " + String(rn.status))
+    assert_true(
+        body_text(rn).startswith(
+            _E_MISSING_MSG(),
+        ),
+        "stream missing message error: " + body_text(rn),
+    )
+    agent_state_reset()
+
+
+def test_engine_failure_is_502() raises:
+    """A dead LLM endpoint surfaces a verbatim 502 error envelope."""
+    var agent = Agent(
+        llm_url="http://127.0.0.1:1/v1", model="x", max_turns=2, timeout_ms=500,
+    )
+    agent_init(agent)
+    var app = Nova()
+    register_agent(app)
+    var client = TestClient.from_app(app)
+    var r = client.post("/agent", body=_str_to_bytes('{"message":"hi"}'))
+    assert_true(r.status == 502, "dead LLM → 502, got " + String(r.status))
+    assert_true(
+        body_text(r).startswith(
+            _E_ENVELOPE(),
+        ),
+        "502 body: " + body_text(r),
     )
     agent_state_reset()
 
@@ -251,8 +337,15 @@ def test_agent_hitl() raises:
     assert_true(r0c.status == 503, "unconfigured reject → 503, got " + String(r0c.status))
     var r0d = client.get("/agent/events")
     assert_true(r0d.status == 503, "unconfigured events → 503, got " + String(r0d.status))
+    var r0e = client.get("/agent/tasks")
+    assert_true(r0e.status == 503, "unconfigured tasks → 503, got " + String(r0e.status))
+    var r0f = client.get("/agent/tasks/none")
+    assert_true(r0f.status == 503, "unconfigured task lookup → 503, got " + String(r0f.status))
     var fifties = List[String](
-        [body_text(r0), body_text(r0a), body_text(r0b), body_text(r0c), body_text(r0d)]
+        [
+            body_text(r0), body_text(r0a), body_text(r0b), body_text(r0c),
+            body_text(r0d), body_text(r0e), body_text(r0f),
+        ]
     )
     for text in fifties:
         assert_true(
@@ -262,6 +355,33 @@ def test_agent_hitl() raises:
 
     # 2. Configure with approval required, run → paused at 202.
     _configure(llm_tool)
+    # 400 bodies carry their named errors verbatim
+    var rb = client.post("/agent", body=_str_to_bytes(""))
+    assert_true(rb.status == 400, "empty body → 400, got " + String(rb.status))
+    assert_true(
+        body_text(rb).startswith(
+            _E_EMPTY_BODY(),
+        ),
+        "empty body error: " + body_text(rb),
+    )
+    var rn = client.post("/agent", body=_str_to_bytes('{"nope":1}'))
+    assert_true(rn.status == 400, "missing message → 400, got " + String(rn.status))
+    assert_true(
+        body_text(rn).startswith(
+            _E_MISSING_MSG(),
+        ),
+        "missing message error: " + body_text(rn),
+    )
+    # tasks endpoints without a db_path say persistence is off
+    var rt = client.get("/agent/tasks")
+    assert_true(rt.status == 503, "tasks without db_path → 503, got " + String(rt.status))
+    assert_true(
+        body_text(rt).startswith(
+            _E_NO_PERSIST(),
+        ),
+        "no-persist error: " + body_text(rt),
+    )
+
     var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
     assert_true(r1.status == 202, "tool run → 202 awaiting, got " + String(r1.status))
     var t1 = body_text(r1)
@@ -742,6 +862,16 @@ def test_task_row_shape_survives_persistence() raises:
     var client = TestClient.from_app(app)
 
     var r = client.get("/agent/tasks/task-shape")
+
+    var r404 = client.get("/agent/tasks/task-none")
+    assert_true(
+        r404.status == 404,
+        "unknown task is 404, got " + String(r404.status),
+    )
+    assert_true(
+        body_text(r404).startswith(_E_UNKNOWN_TASK()),
+        "unknown task error: " + body_text(r404),
+    )
     assert_true(r.status == 200, "task row polled, got " + String(r.status))
     var body = body_text(r)
     assert_true(
@@ -804,6 +934,8 @@ def test_persisted_pending_lookup() raises:
 def main() raises:
     try:
         test_task_ids_carry_prefix()
+        test_stream_gates()
+        test_engine_failure_is_502()
         test_sse_token_gate()
         test_db_path_configures_persistence()
         test_agent_hitl()
