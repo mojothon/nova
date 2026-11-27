@@ -1774,6 +1774,29 @@ fast + full gates 过(268s)。str 面清零总账 **35 面**。
 磁盘 2.4G 单面推进:agent/pipeline 2 SURV 白名(26/36
 docstring 示例)。fast + full gates 过(258s)。
 str 面清零总账 **36 面**。
+## 全史收尾总结(301 轮后)
+**三层变异体系**:
+①**条件键层**(242 键 3521 发):auto 模板(逐行逐比较算子
+flip)+ curated MUTANTS;269-277 轮 all-ops 升级(每条件行每
+比较一发,#cmp 序号)后 11 个 all-ops 键面清零。
+②**字符串常量层**(str 1037 发,278 轮上线):auto-str 两模式
+(cond 行/all 行,首字符 X 替换);278-301 轮 24 批,36 面
+清零 + 活跃发数 589。
+③**良性白名单**(684 条):docstring 示例、跨引号段、缓存键
+自洽、postgres 无测试面、C FFI 符号名、吞错收敛、崩溃等价。
+**总基线**:3541 杀灭 + 684 良性存活 + 50 崩溃类;fast+full
+gates 常绿。
+**方法论沉淀**(七条):①穿透式断言("x" in e)必配 startswith
+前缀钉;②SURVIVED 首查绑定文件错配(见证必须在绑定测试内;
+router 342 谜团实证);③手工探针定性三分法——真收敛/吞错收敛/
+killed-equivalent,均可正当白名;④插入后必须 grep 确认落盘
+(assert 静默失败事故 ×2);⑤desc 白名条目从 json 精确复制;
+⑥倒序插入防行号漂移,块删除数清空行;⑦磁盘是硬约束——512MB
+保护、pixi 硬链接共享、每面 0.3-0.4G。
+**未竟事项**:绑定模块 168 个,已扫 37 个;余 131 个待后续磁盘
+恢复后按候选序推进(events/redis_bus、security/hash、
+ws/heartbeat、agent/store 等);negotiation 4 条可杀候选待见证。
+
 ## 字符串常量变异第二十四批:orm/pool(301 轮)
 ①nova-downstream 1.4G(conda 打包下游验证环境)备份三文件
 到 packaging/downstream-verify/ 后删除——pixi 环境硬链接共享,
