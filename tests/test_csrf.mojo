@@ -6,10 +6,19 @@ path must agree with plain ``==`` on every input, and the length
 check stays outside the loop (length is not a secret).
 """
 
+from nova.app import Nova
 from nova.http.responses import html
+from nova.http import Response
+from nova.core.request import NovaRequest
 from nova.middlewares.configs import CsrfConfig
-from nova.security.csrf import _generate_token, _token_matches, csrf_set_cookie
+from nova.security.csrf import (
+    _generate_token,
+    _token_matches,
+    csrf_set_cookie,
+    CsrfMiddleware,
+)
 from nova.testing.check import check
+from nova.testing.client import TestClient, body_text
 
 
 def case_token_matches_agrees_in_both_modes() raises:
@@ -87,7 +96,27 @@ def case_cookie_carries_a_fresh_token() raises:
     check(cookie3.find("my_csrf=") == 0, "a custom cookie name is honoured")
 
 
+def _echo_submit(req: NovaRequest) raises -> Response:
+    return html("<ok/>")
+
+
+def case_reject_body_names_csrf() raises:
+    """A POST without a token answers the named problem document."""
+    var app = Nova()
+    var csrf = CsrfMiddleware()
+    app.add_middleware(csrf.install())
+    app.post("/submit", _echo_submit)
+    var client = TestClient.from_app(app)
+    var resp = client.post("/submit")
+    check(resp.status == 403, "a tokenless POST is refused")
+    check(
+        body_text(resp).find("CSRF token missing or invalid") >= 0,
+        "the 403 body names CSRF: " + body_text(resp),
+    )
+
+
 def main() raises:
+    case_reject_body_names_csrf()
     case_token_matches_agrees_in_both_modes()
     case_generated_tokens_are_hex_and_fresh()
     case_cookie_carries_a_fresh_token()

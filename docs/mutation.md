@@ -1640,8 +1640,19 @@ migration 797)。多轮扫描稳定复现,非代码行为变异。
 **str 面清零总账**:openapi/llm/types/graphql/approval/oauth/
 migration/static 八面 SURVIVED 归零,残余全部定性白名。
 fast + full gates 过。
-## 基线(242 键 3521 发 + str 803 发 = 3441 杀灭 + 574 良性存活 + 45 崩溃类;
-白名收编后活跃 str 发数 734:approval 21/static 46/oauth 62/migration 35/llm 0)
+## 字符串常量变异第十五批:security 三面清零(292 轮)
+**security 组探测 + 见证一轮清零**:redact/headers/csrf 各 1 发
+——headers 原生绿;csrf 110 见证(Nova + CsrfMiddleware.install +
+tokenless POST → 403 body 断言 'CSRF token missing or
+invalid');redact 180 见证(171 行 find("…+1 more") 穿透串首
+flip → 收紧为 find("; …+1 more"))。终扫 1/1 + 1/1 全杀。
+**弯路**:①Response/NovaRequest 路径是 nova.http 与
+nova.core.request(非 nova.http.type);②add_middleware
+(install()^) 的 ^ 转移触发 full gates 警告门——owned 值转移
+无效果,须去掉 ^(13 行模块示例同款写法也有此问题,测试侧先修)。
+基线 242 键 3521 发 + str 806 发 = 3443 杀 + 574 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 806 发 = 3443 杀灭 + 574 良性存活 + 45 崩溃类;
+白名收编后活跃 str 发数 737:security 三面 +3)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

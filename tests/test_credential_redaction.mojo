@@ -168,7 +168,7 @@ def case_summary_honours_a_limit() raises:
     headers["C"] = "c"
     var line = redact_header_summary(headers, limit=2)
     check(line.find("SUPER-SECRET") < 0, "truncation must not expose the credential")
-    check(line.find("…+1 more") >= 0, "the reader should know entries were dropped")
+    check(line.find("; …+1 more") >= 0, "the reader should know entries were dropped")
 
 
 # ── Raw wire view ────────────────────────────────────────────────
