@@ -71,6 +71,10 @@ BENIGN_SURVIVORS = {
     "auto-str: line 193 'task_id' -> 'Xask_id'",
     # approval 163: 502 body 需 agent.run 抛异常场景,无失败 mock;
     "auto-str: line 163 'error' -> 'Xrror'",
+    # migration 523 (290 轮定性): generate_create_table 的 col_type
+    #   NOT NULL flip 后仍由 notnull 变量(另一行 " NOT NULL")兜底
+    #   拼接 —— 双重 NOT NULL 防线冗余,行为收敛;
+    "auto-str: line 523 ' NOT NULL' -> 'XNOT NULL'",
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;

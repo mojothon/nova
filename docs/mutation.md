@@ -1611,7 +1611,24 @@ authorizer lambda 返回空串测 subject=="" 分支。
 匹配 body(带 error_description 时截短)。
 test_mcp_oauth 26 用例。基线 242 键 3521 发 + str 765 发 =
 3406 杀 + 563 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 765 发 = 3406 杀灭 + 563 良性存活 + 45 崩溃类)
+## 字符串常量变异第十三批:migration 清零(290 轮)
+**orm/migration 面清零:r3 = 35/37(1 白名 + 1 误匹配,0 SURV)**
+—— 从 19→35 杀(+16):①FLOAT/DECIMAL 默认值断言(837/840);
+②no_table/no_changes 的 DDL 注释 startswith(545/549);③
+_col_info_name/_col_info_is_pk 直测(79/84);④autogenerate
+往返(version 前缀/up ADD COLUMN/down DROP COLUMN/extra 列
+只 DROP 不 ADD)(615/633/636);⑤6 条错误消息断言(apply/
+rollback/rollback_to/seed/migrate_dir/rollback_dir 失败路径,
+179/200/401/490/726/786);⑥autogenerate_to_dir 写盘(681)。
+test_migration_v2 22→24 用例(main 计数 print 同步 22/22)。
+**523 白名**:generate_create_table 的 col_type NOT NULL flip
+后由 notnull 变量(另一行)兜底拼接——双重防线收敛(手工探针
+实证 flip 后 22/22 仍过)。
+**弯路**:①rollback_to 不回滚 target 自身——失败用例须两层
+(target 之后);②down 是语句列表,断言前须 join;③main 的
+PASSED 计数是硬编码 print。
+基线 242 键 3521 发 + str 803 发 = 3441 杀 + 564 良性 + 45 崩。
+## 基线(242 键 3521 发 + str 803 发 = 3441 杀灭 + 564 良性存活 + 45 崩溃类)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

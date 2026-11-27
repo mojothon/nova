@@ -7,6 +7,7 @@ from std.python import Python, PythonObject
 from nova.orm.rowvalue import DbValue
 from nova.orm.migration import (
     MigrationScript,
+    _col_info_name, _col_info_is_pk,
     _column_sql_type,
     _migration_slug,
     _pad_number,
@@ -139,6 +140,247 @@ def _check(v: Bool) raises:
 
 
 # ── Tests ───────────────────────────────────────────────────────────
+
+
+def test_col_info_helpers() raises:
+    """PRAGMA column dicts answer name and is_pk through the helpers."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    engine.create_table[User]()
+    var mgr = MigrationManager(engine)
+    var cols = mgr.get_columns("users")
+    var first = cols[0]
+    _assert_true(
+        _col_info_name(first) == "id",
+        "first column is id: " + _col_info_name(first),
+    )
+    _assert_true(
+        _col_info_is_pk(first),
+        "id reports as the primary key",
+    )
+    engine.close()
+    print("[OK] test_col_info_helpers passed")
+
+
+def test_autogenerate_roundtrip() raises:
+    """Autogenerate answers version/up/down dicts keyed by name and type."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    # a partial table: autogenerate adds the missing model columns
+    _ = engine.driver.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, stale TEXT)", List[DbValue]()
+    )
+    var mgr = MigrationManager(engine)
+    var migs = mgr.autogenerate[User]()
+    _assert_equal_int(len(migs), 1, "one autogeneration")
+    var mig = migs[0]
+    var ver = String(mig["version"])
+    _assert_true(ver.startswith("auto_users"), "version names the table: " + ver)
+    var up0 = String(mig["up"][0])
+    _assert_true(
+        up0.find("ADD COLUMN") >= 0,
+        "up carries ADD COLUMN: " + up0,
+    )
+    var down0 = String(
+        Python.evaluate("lambda lst: chr(10).join(lst)")(mig["down"])
+    )
+    _assert_true(
+        down0.find("DROP COLUMN") >= 0,
+        "down carries DROP COLUMN: " + down0,
+    )
+    # the stale extra column is dropped and never added
+    _assert_true(
+        down0.find("stale") >= 0,
+        "down drops the stale column: " + down0,
+    )
+    _assert_true(
+        up0.find("stale") == -1,
+        "up never adds the stale column",
+    )
+    engine.close()
+    print("[OK] test_autogenerate_roundtrip passed")
+
+def test_autogenerate_to_dir_writes_scripts() raises:
+    """Autogenerate_to_dir writes numbered scripts and counts them."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    var py = Python.import_module("os")
+    _ = py.makedirs("/tmp/nova_mig_dir_gen", exist_ok=True)
+    var count = mgr.autogenerate_to_dir[User]("/tmp/nova_mig_dir_gen")
+    _assert_equal_int(count, 1, "one script written")
+    engine.close()
+    print("[OK] test_autogenerate_to_dir_writes_scripts passed")
+
+
+def test_apply_failure_message() raises:
+    """A failing apply raises with the versioned rolled-back message."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+    var up = Python.list()
+    _ = up.append(PythonObject("INSERT INTO nonexistent_table VALUES (1)"))
+    var down = Python.list()
+    _ = down.append(PythonObject("SELECT 1"))
+    var raised = False
+    var msg = ""
+    try:
+        mgr.apply(Migration("001_bf", "broken", up, down))
+    except e:
+        raised = True
+        msg = String(e)
+    _assert_true(raised, "broken apply raises")
+    _assert_true(
+        msg.startswith("Migration 001_bf failed"),
+        "apply failure names the version: " + msg,
+    )
+    _assert_true(
+        msg.find("failed") >= 0,
+        "apply failure says failed: " + msg,
+    )
+    engine.close()
+    print("[OK] test_apply_failure_message passed")
+
+def test_rollback_failure_message() raises:
+    """A failing rollback raises with the versioned message."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+    var up = Python.list()
+    _ = up.append(PythonObject("CREATE TABLE rb_ok (id INTEGER PRIMARY KEY)"))
+    var down = Python.list()
+    _ = down.append(PythonObject("DROP TABLE nonexistent_rb"))
+    mgr.apply(Migration("002_bf", "rb broken", up, down))
+    var raised = False
+    var msg = ""
+    try:
+        mgr.rollback(Migration("002_bf", "rb broken", up, down))
+    except e:
+        raised = True
+        msg = String(e)
+    _assert_true(raised, "broken rollback raises")
+    _assert_true(
+        msg.startswith("Rollback 002_bf failed"),
+        "rollback failure names the version: " + msg,
+    )
+    engine.close()
+    print("[OK] test_rollback_failure_message passed")
+
+def test_rollback_to_failure_message() raises:
+    """A failing rollback_to raises naming the target and version."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+    var up1 = Python.list()
+    _ = up1.append(PythonObject("CREATE TABLE rt_ok (id INTEGER PRIMARY KEY)"))
+    var up2 = Python.list()
+    _ = up2.append(PythonObject("CREATE TABLE rt2_ok (id INTEGER PRIMARY KEY)"))
+    mgr.apply(Migration("001_rt", "rt base", up1, Python.list()))
+    mgr.apply(Migration("002_rt", "rt top", up2, Python.list()))
+    var bad_down = Python.list()
+    _ = bad_down.append(PythonObject("DROP TABLE nonexistent_rt"))
+    var d2 = Python.dict()
+    _ = d2.__setitem__("version", value=PythonObject("002_rt"))
+    _ = d2.__setitem__("description", value=PythonObject("rt top"))
+    _ = d2.__setitem__("up", value=up2)
+    _ = d2.__setitem__("down", value=bad_down)
+    var mig_list = Python.list()
+    _ = mig_list.append(d2)
+    var raised = False
+    var msg = ""
+    try:
+        mgr.rollback_to("001_rt", mig_list)
+    except e:
+        raised = True
+        msg = String(e)
+    _assert_true(raised, "broken rollback_to raises")
+    _assert_true(
+        msg.startswith("Rollback to 001_rt failed"),
+        "rollback_to failure names the target: " + msg,
+    )
+    engine.close()
+    print("[OK] test_rollback_to_failure_message passed")
+
+def test_seed_failure_message() raises:
+    """Seed data that cannot insert raises naming the table."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    # a partial table the model's INSERT cannot satisfy
+    _ = engine.driver.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY)", List[DbValue]()
+    )
+    var mgr = MigrationManager(engine)
+    var data = Python.list()
+    var row = Python.dict()
+    _ = row.__setitem__("name", value=PythonObject("Alice"))
+    _ = data.append(row)
+    var raised = False
+    var msg = ""
+    try:
+        _ = mgr.seed[User](data)
+    except e:
+        raised = True
+        msg = String(e)
+    _assert_true(raised, "broken seed raises")
+    _assert_true(
+        msg.startswith("Seed data insert failed for table users"),
+        "seed failure names the table: " + msg,
+    )
+    engine.close()
+    print("[OK] test_seed_failure_message passed")
+
+def test_migrate_dir_failure_message() raises:
+    """A broken script in the dir fails migrate_dir naming the version."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+    var py = Python.import_module("os")
+    _ = py.makedirs("/tmp/nova_mig_dir_f1", exist_ok=True)
+    var script = MigrationScript("001_bd", "broken dir")
+    var up = Python.list()
+    _ = up.append(PythonObject("INSERT INTO nonexistent_dir_t VALUES (1)"))
+    var down = Python.list()
+    _ = down.append(PythonObject("SELECT 1"))
+    _ = script.write("/tmp/nova_mig_dir_f1", up, down)
+    var raised = False
+    var msg = ""
+    try:
+        _ = mgr.migrate_dir("/tmp/nova_mig_dir_f1")
+    except e:
+        raised = True
+        msg = String(e)
+    _assert_true(raised, "broken dir migration raises")
+    _assert_true(
+        msg.startswith("Migration 001_bd failed"),
+        "dir failure names the version: " + msg,
+    )
+    engine.close()
+    print("[OK] test_migrate_dir_failure_message passed")
+
+def test_rollback_dir_failure_message() raises:
+    """A script whose down SQL fails fails rollback_dir naming the version."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    mgr.ensure_table()
+    var py = Python.import_module("os")
+    _ = py.makedirs("/tmp/nova_mig_dir_f2", exist_ok=True)
+    var script = MigrationScript("001_bd2", "bad down")
+    var up = Python.list()
+    _ = up.append(PythonObject("CREATE TABLE bd2_t (id INTEGER PRIMARY KEY)"))
+    var down = Python.list()
+    _ = down.append(PythonObject("DROP TABLE nonexistent_bd2"))
+    _ = script.write("/tmp/nova_mig_dir_f2", up, down)
+    _ = mgr.migrate_dir("/tmp/nova_mig_dir_f2")
+    var raised = False
+    var msg = ""
+    try:
+        _ = mgr.rollback_dir("/tmp/nova_mig_dir_f2")
+    except e:
+        raised = True
+        msg = String(e)
+    _assert_true(raised, "broken dir rollback raises")
+    _assert_true(
+        msg.startswith("Rollback 001_bd2 failed"),
+        "dir rollback failure names the version: " + msg,
+    )
+    engine.close()
+    print("[OK] test_rollback_dir_failure_message passed")
 
 
 def test_get_history() raises:
@@ -295,6 +537,19 @@ def test_generate_create_table() raises:
     print("[OK] test_generate_create_table passed")
 
 
+def test_create_table_ddl_not_null() raises:
+    """Generated CREATE TABLE carries the NOT NULL affix verbatim."""
+    var engine = Engine.connect("sqlite:///:memory:")
+    var mgr = MigrationManager(engine)
+    var sql = mgr.generate_create_table[User]()
+    _assert_true(
+        sql.find(" NOT NULL") >= 0,
+        "DDL keeps NOT NULL: " + sql,
+    )
+    engine.close()
+    print("[OK] test_create_table_ddl_not_null passed")
+
+
 def test_generate_create_table_pragma_types_wins() raises:
     """A pre-existing table's PRAGMA types override the Mojo defaults.
 
@@ -337,6 +592,10 @@ def test_generate_migration_sql_no_table() raises:
         Python.evaluate("lambda s: int(s.find('does not exist') != -1)")(PythonObject(sql))
     ))
     _assert_true(found != 0, "table not exist hint")
+    _assert_true(
+        sql.startswith("-- Table users"),
+        "no-table hint starts with the DDL comment",
+    )
 
     engine.close()
     print("[OK] test_generate_migration_sql_no_table passed")
@@ -351,6 +610,10 @@ def test_generate_migration_sql_no_changes() raises:
         Python.evaluate("lambda s: int(s.find('No schema changes') != -1)")(PythonObject(sql))
     ))
     _assert_true(found != 0, "no changes hint")
+    _assert_true(
+        sql.startswith("-- No schema changes for users"),
+        "no-changes hint starts with the DDL comment",
+    )
 
     engine.close()
     print("[OK] test_generate_migration_sql_no_changes passed")
@@ -467,6 +730,12 @@ def test_migration_sql_helpers() raises:
     _assert_true(_sql_default_for_type("BIGINT") == "0", "BIGINT defaults to 0")
     _assert_true(_sql_default_for_type("DOUBLE PRECISION") == "0.0", "DOUBLE defaults to 0.0")
     _assert_true(_sql_default_for_type("NUMERIC") == "0.0", "NUMERIC defaults to 0.0")
+    _assert_true(
+        _sql_default_for_type("FLOAT") == "0.0", "FLOAT defaults to 0.0",
+    )
+    _assert_true(
+        _sql_default_for_type("DECIMAL(10,2)") == "0.0", "DECIMAL defaults to 0.0",
+    )
 
     # a caller-supplied column_types entry wins verbatim — no NOT NULL
     # or DEFAULT is appended to it
@@ -546,6 +815,16 @@ def main() raises:
     print()
     test_rollback_dir_target_is_first()
     test_generate_create_table_pragma_types_wins()
+    test_col_info_helpers()
+    test_autogenerate_roundtrip()
+    test_create_table_ddl_not_null()
+    test_autogenerate_to_dir_writes_scripts()
+    test_apply_failure_message()
+    test_rollback_failure_message()
+    test_rollback_to_failure_message()
+    test_seed_failure_message()
+    test_migrate_dir_failure_message()
+    test_rollback_dir_failure_message()
     test_get_history()
     test_get_latest_version()
     test_rollback_to()
@@ -560,4 +839,4 @@ def main() raises:
     test_migration_sql_helpers()
     print()
     print("─" * 60)
-    print("ALL MIGRATION V2 TESTS PASSED (11/11)")
+    print("ALL MIGRATION V2 TESTS PASSED (22/22)")
