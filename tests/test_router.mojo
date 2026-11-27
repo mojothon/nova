@@ -519,7 +519,32 @@ def test_empty_param_braces_stay_literal() raises:
     var req2 = Request(method="GET", url="/a/x")
     var resp2 = router.dispatch(req2)
     assert_true(resp2.status == 404, "a bare braces segment must not become a wildcard")
+def test_url_for_named_roundtrip() raises:
+    """A named route round-trips and an unknown name raises verbatim."""
+    var router = Router()
+    router.add_route("GET", "/users/{id}", _h_echo_ok, name="user")
+    var params = Dict[String, String]()
+    params["id"] = "42"
+    assert_true(
+        router.url_for("user", params) == "/users/42",
+        "a named route builds its path: " + router.url_for("user", params),
+    )
+    var caught = False
+    var msg = ""
+    try:
+        _ = router.url_for("no_such_route", params)
+    except e:
+        caught = True
+        msg = String(e)
+    assert_true(caught, "an unknown route name raises")
+    assert_true(
+        msg.startswith("url_for: no route named '"),
+        "the error names the route lookup: " + msg,
+    )
+
+
 def main() raises:
+    test_url_for_named_roundtrip()
     var total = 0
     var passed = 0
 

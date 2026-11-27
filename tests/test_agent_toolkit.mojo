@@ -278,7 +278,8 @@ def test_refusal_bookkeeping_and_dispatch_errors() raises:
     except e:
         raised = String(e)
     _assert_true(
-        "'peer'" in raised, "a missing peer is named: " + raised
+        raised.startswith("call_agent requires"),
+        "a missing peer is named: " + raised
     )
     raised = ""
     try:
@@ -286,7 +287,30 @@ def test_refusal_bookkeeping_and_dispatch_errors() raises:
     except e:
         raised = String(e)
     _assert_true(
-        "'message'" in raised, "a missing message is named: " + raised
+        raised.startswith("call_agent requires"),
+        "a missing message is named: " + raised
+    )
+
+    # A fully-formed call against an unknown peer names the peer.
+    raised = ""
+    try:
+        _ = _invoke_peer_call(agent, '{"peer":"ghost","message":"hi"}')
+    except e:
+        raised = String(e)
+    _assert_true(
+        raised.startswith("No peer agent named '"),
+        "an unknown peer is named: " + raised
+    )
+
+    # The call_agent dispatch routes into the peer path, not MCP.
+    raised = ""
+    try:
+        _ = _invoke_tool(agent, "call_agent", "{}")
+    except e:
+        raised = String(e)
+    _assert_true(
+        raised.startswith("call_agent requires"),
+        "call_agent dispatch reaches its own validation: " + raised
     )
     print("[PASS] refusal_bookkeeping_and_dispatch_errors")
 

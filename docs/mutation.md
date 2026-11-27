@@ -1728,8 +1728,29 @@ mutate 判定管线返回 SURVIVED(detail 空),与手工矛盾——以手工
 实证为准白名,**判定管线待下轮深查**(stdout 缓冲/RLIMIT
 嫌疑)。
 fast + full gates 过(320s)。str 面清零总账 **26 面**。
-## 基线(242 键 3521 发 + str 933 发 = 3513 杀灭 + 622 良性存活 + 48 崩溃类;
-白名收编后活跃 str 发数 687)
+## 字符串常量变异第二十批:router 判定谜团破解 + 四面清零(297 轮)
+**router 342 谜团破解**:296 轮的"判定管线矛盾"实为**绑定文件
+错配**——router.mojo 绑定 tests/test_router.mojo,而 url_for 见证
+写在 test_url_for.mojo(mutate 跑绑定文件 → 无观察者 →
+SURVIVED;手工探针编译 test_url_for → KILLED)。**验证方法**:
+mutate 加 DBG-FLIP 打印 + 查绑定表。修复:url_for 命名往返 +
+未知名 raise 见证搬进 test_router.mojo → 2/2 全绿,**白名撤销**。
+**批 6 域探测六面**:orm-session 0 发、ws-app 无绑定(跳过)、
+engine-tools 21 SURV、tasks-broker 11 SURV、group/cli 各 1。
+**四面收口**:①engine-tools:169/171 前缀钉(call_agent requires
+——原 'peer'/'message' in 穿透)+ _invoke_tool("call_agent")
+分派见证(143)+ ghost peer → "No peer agent named '"(166+205
+双杀);白名 16:91 trace span 无断言面、190-195 peer 状态
+(test_agent_peers 错配)、333-561 approval 动作(test_agent_hitl
+错配)、425/429/518 parallel 批路径 + JSON-RPC 版本常量。
+②tasks-broker:六键名直测(_dlq_key 等,:dlq/:r/:r:inflight/:r:
+msg/:r:lease/:r:delivery)+ reserve(-1) 守卫消息(409);白名 5:
+15/18 docstring、176 'time'(reclaim 路径不测)、877/879 history
+分派(test_redis_history 错配)。③group 43 docstring、④cli 128
+Logger 名无断言面。
+fast + full gates 过(224s)。str 面清零总账 **30 面**。
+## 基线(242 键 3521 发 + str 962 发 = 3523 杀灭 + 640 良性存活 + 48 崩溃类;
+白名收编后活跃 str 发数 652:297 轮 29 白名 + 342 白名撤销)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

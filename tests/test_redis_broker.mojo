@@ -311,10 +311,51 @@ def test_pubsub_and_command_kinds(host: String, port: Int) raises:
 
     sub.close()
     cmd.close()
+def test_key_construction_and_reserve_guard(host: String, port: Int) raises:
+    """The reliable-queue key names and the reserve guard are verbatim."""
+    var broker = TaskBroker.connect(host, port)
+    var q = "keyprobe:jobs"
+    _assert(
+        broker._dlq_key(q) == q + ":dlq",
+        "the dlq key appends :dlq",
+    )
+    _assert(
+        broker._r_ready_key(q) == q + ":r",
+        "the ready key appends :r",
+    )
+    _assert(
+        broker._r_inflight_key(q) == q + ":r:inflight",
+        "the inflight key appends :r:inflight",
+    )
+    _assert(
+        broker._r_msgs_key(q) == q + ":r:msg",
+        "the msgs key appends :r:msg",
+    )
+    _assert(
+        broker._r_lease_key(q) == q + ":r:lease",
+        "the lease key appends :r:lease",
+    )
+    _assert(
+        broker._r_delivery_key(q) == q + ":r:delivery",
+        "the delivery key appends :r:delivery",
+    )
+    var raised = ""
+    try:
+        _ = broker.reserve(q, timeout_sec=-1)
+    except e:
+        raised = String(e)
+    _assert(
+        raised.startswith("reserve: timeout_sec"),
+        "a negative timeout names the guard: " + raised,
+    )
+
+
 def main() raises:
     var host = "127.0.0.1"
     var port = _redis_port()
     var queue = "test:jobs"
+
+    test_key_construction_and_reserve_guard(host, port)
 
     # 1. PING + basic string ops through the raw client
     var client = RedisClient.connect(host, port)
