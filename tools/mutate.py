@@ -256,6 +256,10 @@ BENIGN_SURVIVORS = {
     # agent/parallel (299 轮探测): 0 发;
     # agent/session 15 (299 轮定性): docstring 示例 db 路径;
     "auto-str: line 15 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
+    # agent/pipeline (300 轮定性): 26/36 docstring 示例;
+    "auto-str: line 26 '  Hello world  ' -> 'X Hello world  '",
+    "auto-str: line 36 'HELLO' -> 'XELLO'",
+
 
 
 
