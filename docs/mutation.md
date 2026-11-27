@@ -1651,8 +1651,24 @@ nova.core.request(非 nova.http.type);②add_middleware
 (install()^) 的 ^ 转移触发 full gates 警告门——owned 值转移
 无效果,须去掉 ^(13 行模块示例同款写法也有此问题,测试侧先修)。
 基线 242 键 3521 发 + str 806 发 = 3443 杀 + 574 良性 + 45 崩。
-## 基线(242 键 3521 发 + str 806 发 = 3443 杀灭 + 574 良性存活 + 45 崩溃类;
-白名收编后活跃 str 发数 737:security 三面 +3)
+## 字符串常量变异第十六批:session/store 清零 + schema 白名(293 轮)
+**六模块域探测**(session/middleware、session/store、cache/store、
+validation/field、validation/schema、serialization/body):
+cache/field/body 0 发(无字符串);middleware 7 发 4 SURV;
+store 9 发 4 SURV;schema 5 发 3 SURV。
+**session/store 清零 r3 = 9/9**:①_to_int 消息断言(68/74:
+except 里 startswith("session: ") + 找 "' is not a number");
+②397 struct API set→get→delete 往返(get 读错前缀即 miss——
+原 SURV 因 struct 见证在 test_session 不在绑定文件);③276
+session_memory_of 空 Optional raise 消息(同一用例内加分支,
+注意局部变量重定义须改名)。
+**schema 三条全白名**(手工探针 flip 实证 23/23 过):14 docstring
+示例、218 剥引号死防御(raw_json 不产带引号输出)、236 string
+臂冗余 pass(掉进 int/float 链尾,链无尾 else,约束区另一处
+string 比较兜底)。middleware 4 条 docstring 白名(32/35/37/38)。
+fast + full gates 过(210s)。str 面清零总账 **13 面**。
+## 基线(242 键 3521 发 + str 822 发 = 3455 杀灭 + 581 良性存活 + 45 崩溃类;
+白名收编后活跃 str 发数 727:session/store 9/security 3 + 7 白名)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

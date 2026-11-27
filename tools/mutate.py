@@ -96,6 +96,21 @@ BENIGN_SURVIVORS = {
     # migration 797: 空串对参数跨引号段;
     "auto-str: line 797 '', '' -> 'X, ''",
 
+    # session/middleware 32/35/37/38 (293 轮定性): 模块 docstring 内
+    #   的示例 login/me 处理器文本,flip 不影响行为;
+    "auto-str: line 32 'logged in' -> 'Xogged in'",
+    "auto-str: line 35 'user' -> 'Xser'",
+    "auto-str: line 37 'hello ' -> 'Xello '",
+    "auto-str: line 38 'hello guest' -> 'Xello guest'",
+    # validation/schema 14 (docstring 示例) / 218 (数字转 string 的
+    #   剥引号死防御,raw_json 不产带引号输出) / 236 (string 臂是冗余
+    #   pass,flip 后掉进 int/float 链尾且链无尾 else,行为收敛;
+    #   约束区另一处 string 比较兜底) —— 293 轮手工探针实证 23/23 过;
+    "auto-str: line 14 'user' -> 'Xser'",
+    "auto-str: line 218 'string' -> 'Xtring'",
+    "auto-str: line 236 'string' -> 'Xtring'",
+
+
     # doctor/migration 残余 (277 轮定性) ——
     # doctor 532 #cmp2(<= 翻 >=): 窗上界 14 恰为本环境 minor
     #   (python3.14)—— 行为差仅在 minor>14,环境域受限白名;

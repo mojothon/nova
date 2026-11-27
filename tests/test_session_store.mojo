@@ -106,18 +106,31 @@ def case_to_int() raises:
     check(_to_int("0") == 0, "zero parses")
 
     var raised_empty = False
+    var empty_msg = ""
     try:
         var _ = _to_int("")
     except e:
         raised_empty = True
+        empty_msg = String(e)
     check(raised_empty, "empty string raises")
+    check(
+        empty_msg.startswith("session: expected a number"),
+        "empty message names the parse: " + empty_msg,
+    )
 
     var raised_text = False
+    var text_msg = ""
     try:
         var _ = _to_int("6a79")
     except e:
         raised_text = True
+        text_msg = String(e)
     check(raised_text, "non-digit raises, never a silent 0")
+    check(
+        text_msg.startswith("session: ")
+        and text_msg.find("' is not a number") >= 0,
+        "non-digit message quotes the input: " + text_msg,
+    )
 
 
 # ── _parse_addr ───────────────────────────────────────────────────
@@ -245,6 +258,22 @@ def case_memory_handle_roundtrip_and_missing_cell() raises:
     var s = SessionMemory()
     var rebuilt = session_memory_of(s.raw())
 
+    # a configured-without-cell backend raises with its named message
+    var cell_raised = False
+    var cell_msg = ""
+    try:
+        var _ = session_memory_of(
+            Optional[Pointer[UInt8, MutUntrackedOrigin]]()
+        )
+    except e:
+        cell_raised = True
+        cell_msg = String(e)
+    check(cell_raised, "a missing store cell raises")
+    check(
+        cell_msg.startswith("session: no memory store was installed"),
+        "missing-cell message names the install path: " + cell_msg,
+    )
+
     var data = Dict[String, String]()
     data["user"] = "alice"
     s.set("sid-h", data, 60)
@@ -285,6 +314,18 @@ def case_memory_handle_roundtrip_and_missing_cell() raises:
         not _store_get("memory", "sid-d", "", s.raw(), out),
         "delete drops it from the dispatched view too",
     )
+
+
+def case_redis_store_struct_roundtrip() raises:
+    """The struct API must share one key prefix with the dispatch layer."""
+    var rs = RedisSessionStore("127.0.0.1", 6399)
+    _ = rs.set("sid-st", '{"d": {"user": "erin"}, "e": 9999999999}', 60)
+    var got = rs.get("sid-st")
+    check(got is not None, "struct set makes the payload readable")
+    _ = rs.delete("sid-st")
+    var gone = rs.get("sid-st")
+    check(gone is None, "struct delete removes the key")
+    rs.close()
 
 
 def case_redis_backend_roundtrip() raises:
@@ -396,6 +437,7 @@ def main() raises:
     case_sweep_triggers_seen_through_expired_entries()
     case_delete_pops_both_tables()
     case_memory_handle_roundtrip_and_missing_cell()
+    case_redis_store_struct_roundtrip()
     case_redis_backend_roundtrip()
 
     print()
