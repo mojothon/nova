@@ -43,6 +43,9 @@ from nova.http import (
     request_pooled,
 )
 from nova.testing.check import check
+from nova.testing.client import TestClient
+from nova import Nova
+from nova.core.request import NovaRequest
 from nova.testing.client import body_lines
 from nova.http.client import (
     _build_request,
@@ -574,9 +577,46 @@ def case_body_lines_trims_trailing_newline() raises:
     check(len(lines) == 1, "the trailing newline is trimmed, got " + String(len(lines)))
     check(lines[0] == "a", "the line content survives the trim")
 
+def _m200(req: NovaRequest) raises -> Response:
+    return Response(status=200, body=List[UInt8]())
+
+
+def _m201(req: NovaRequest) raises -> Response:
+    return Response(status=201, body=List[UInt8]())
+
+
+def _m202(req: NovaRequest) raises -> Response:
+    return Response(status=202, body=List[UInt8]())
+
+
+def _m203(req: NovaRequest) raises -> Response:
+    return Response(status=203, body=List[UInt8]())
+
+
+def _m204(req: NovaRequest) raises -> Response:
+    return Response(status=204, body=List[UInt8]())
+
+
+def case_client_method_helpers_reach_matching_routes() raises:
+    """Each verb helper issues its own method, not a misnamed one."""
+    var app = Nova()
+    app.head("/m", _m200)
+    app.options("/m", _m201)
+    app.post("/m", _m202)
+    app.patch("/m", _m203)
+    app.delete("/m", _m204)
+    var client = TestClient.from_app(app)
+    check(client.head("/m").status == 200, "head helper sends HEAD")
+    check(client.options("/m").status == 201, "options helper sends OPTIONS")
+    check(client.post("/m").status == 202, "post helper sends POST")
+    check(client.patch("/m").status == 203, "patch helper sends PATCH")
+    check(client.delete("/m").status == 204, "delete helper sends DELETE")
+
+
 def main() raises:
     print()
     print("=== Nova outbound HTTP policy ===")
+    case_client_method_helpers_reach_matching_routes()
     print()
 
     case_timeout_splits_the_budgets()

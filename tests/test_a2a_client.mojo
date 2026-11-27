@@ -203,6 +203,36 @@ def test_a2a_client_unit_edges() raises:
     check(policy.max_retries == 0, "zero retries stay zero")
     check(policy.backoff_factor == 0.5, "zero retries keep the default backoff")
 
+    # A 404 from the remote surfaces with the A2A HTTP envelope.
+    var base = _start_server()
+    var notfound = A2AClient(base, max_retries=0)
+    var nf_raised = False
+    var nf_msg = ""
+    try:
+        _ = notfound.get_task("ghost-task")
+    except e:
+        nf_raised = True
+        nf_msg = String(e)
+    check(nf_raised, "a missing task lookup raises")
+    check(
+        nf_msg.startswith("A2A HTTP "),
+        "the HTTP error carries its envelope prefix: " + nf_msg,
+    )
+
+    # The POST path carries the same envelope.
+    var post_raised = False
+    var post_msg = ""
+    try:
+        _ = notfound.send_message("ghost-task", "hi")
+    except e:
+        post_raised = True
+        post_msg = String(e)
+    check(post_raised, "a missing task update raises")
+    check(
+        post_msg.startswith("A2A HTTP "),
+        "the POST error carries its envelope prefix: " + post_msg,
+    )
+
 def main() raises:
     try:
         test_a2a_client()

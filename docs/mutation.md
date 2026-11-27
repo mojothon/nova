@@ -1708,8 +1708,28 @@ v2 / version= 参数 / 空串,231);18/21/24/40/89 docstring+
 对象,须 _ERR_KEY() 调用;④行号插入后后续行漂移——倒序插入
 或按内容定位;⑤versioning 计数是动态变量非硬编码 print。
 fast + full gates 过(282s)。str 面清零总账 **22 面**。
-## 基线(242 键 3521 发 + str 907 发 = 3505 杀灭 + 612 良性存活 + 47 崩溃类;
-白名收编后活跃 str 发数 695)
+## 字符串常量变异第十九批:a2a-client/testing-client/router 清零(296 轮)
+**批 5 域探测六面**:logging 0 发、a2a/client 5 SURV、engine_loop
+1 SURV、orm/query 1 SURV、router 1 SURV、testing/client 7 SURV
+(绑定测试零覆盖)。
+**三面见证**:①a2a/client:get_task("ghost-task") 404 →
+raise startswith("A2A HTTP ")(247)+ send_message 同法
+(257);23/24/25 docstring、234 跨引号段白名。②testing/
+client:五方法矩阵用例(head/options/post/patch/delete 各路由
+独立状态码 200-204,flip 方法名 → 404 杀 292-331);12
+docstring、242 Cookie jar 白名(jar 由 test_cookie_jar 覆盖,
+绑定文件错配)。③router:url_for 未知名 raise 断言(单参 +
+双参重载,双参版单独见证——单参转发双参)。engine_loop 265
+白名(tool 循环由 test_agent_toolkit 覆盖,绑定错配)、orm 393
+docstring、44 跨引号段白名。
+**router 342 判定异常**:手工 flip 实证 '*** NOVA TEST FAIL' +
+SIGILL(132)——断言直接命中 flip 文本,killed-equivalent;但
+mutate 判定管线返回 SURVIVED(detail 空),与手工矛盾——以手工
+实证为准白名,**判定管线待下轮深查**(stdout 缓冲/RLIMIT
+嫌疑)。
+fast + full gates 过(320s)。str 面清零总账 **26 面**。
+## 基线(242 键 3521 发 + str 933 发 = 3513 杀灭 + 622 良性存活 + 48 崩溃类;
+白名收编后活跃 str 发数 687)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

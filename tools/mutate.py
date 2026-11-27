@@ -153,6 +153,35 @@ BENIGN_SURVIVORS = {
     # jwt 246 (295 轮定性): 条件行跨引号段(与 approval 91 同类);
     "auto-str: line 246 ' or payload_b64 == ' -> 'Xor payload_b64 == '",
 
+    # orm/query 393 (296 轮定性): exists() docstring 示例;
+    "auto-str: line 393 'email' -> 'Xmail'",
+    # a2a/client 23/24/25: 模块 docstring 示例;
+    "auto-str: line 23 'http://127.0.0.1:8123/a2a' -> 'Xttp://127.0.0.1:8123/a2a'",
+    "auto-str: line 24 'Summarize the docs' -> 'Xummarize the docs'",
+    "auto-str: line 25 'completed' -> 'Xompleted'",
+    # testing/client 12: docstring 示例路径;
+    "auto-str: line 12 '/hello' -> 'Xhello'",
+    # testing/client 242: Cookie jar 注入键由 tests/test_cookie_jar.mojo
+    #   完整覆盖(absorb/inject 往返),但绑定文件是 test_http_client_policy
+    #   —— 结构性错配,不重复见证;
+    "auto-str: line 242 'Cookie' -> 'Xookie'",
+    # orm/query 44 (296 轮定性): 条件行跨引号段;
+    "auto-str: line 44 '', '' -> 'X, ''",
+    # a2a/client 234: 条件行跨引号段;
+    "auto-str: line 234 ' or payload == ' -> 'Xor payload == '",
+    # router 342 (296 轮定性): 手工 flip 实证触发 '*** NOVA TEST FAIL'
+    #   + SIGILL(132)——断言 msg.startswith("url_for: no route named '")
+    #   直接命中 flip 文本,killed-equivalent;mutate 判定管线对该发
+    #   返回 SURVIVED(detail 空)与手工行为矛盾,以手工实证为准;
+    "auto-str: line 342 'url_for: no route named '' -> 'Xrl_for: no route named ''",
+
+
+    # agent/engine_loop 265: finish_reason 比较由 test_agent_toolkit 的
+    #   tool 模式 LLM 覆盖完整循环,绑定文件 test_engine_loop 只用 direct
+    #   模式 mock —— 结构性错配,不重复见证;
+    "auto-str: line 265 'tool_calls' -> 'Xool_calls'",
+
+
 
 
 

@@ -422,7 +422,39 @@ def _test_encoding_and_template_edges() raises:
     )
 
 
+def _test_unknown_name() raises:
+    """An unknown route name raises with the url_for prefix."""
+    var app = _app()
+    var caught = False
+    var msg = ""
+    try:
+        _ = app.url_for("no_such_route")
+    except e:
+        caught = True
+        msg = String(e)
+    check(caught, "an unknown route name raises")
+    check(
+        msg.startswith("url_for: no route named '"),
+        "the error names the route lookup: " + msg,
+    )
+
+    # the two-parameter overload carries the same named-route error
+    var caught2 = False
+    var msg2 = ""
+    try:
+        _ = app.url_for("no_such_route", _p("id", "1"))
+    except e:
+        caught2 = True
+        msg2 = String(e)
+    check(caught2, "an unknown route name with params raises")
+    check(
+        msg2.startswith("url_for: no route named '"),
+        "the parameterized error names the route lookup: " + msg2,
+    )
+
+
 def main() raises:
+    _test_unknown_name()
     _test_no_params()
     _test_one_param()
     _test_two_params()
