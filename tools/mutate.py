@@ -368,6 +368,35 @@ BENIGN_SURVIVORS = {
     #   handler 不设 Cache-Control,get 恒空,flip 后判定等价;
     #   handler 设了 private no-store 则响应不可缓存,515 不可达;
     "auto-str: line 515 'Cache-Control' -> 'Xache-Control'",
+    # 批 12 (309 轮定性): C FFI 符号名(clock_gettime x6/
+    #   localtime_r/PyObject_Size/Py_IsNone);cli/dev 249 time
+    #   模块名自洽 + 259 builtins 键自洽 + 14/74 docstring;
+    #   294 hot-reload raise 由 Ctrl+C 中断触发,测试面无;
+    #   exception 154 跨引号段;datetime 140 localtime_r 失败
+    #   C 调用不可模拟;
+    "auto-str: line 34 'clock_gettime' -> 'Xlock_gettime'",
+    "auto-str: line 57 'clock_gettime' -> 'Xlock_gettime'",
+    "auto-str: line 77 'clock_gettime' -> 'Xlock_gettime'",
+    "auto-str: line 79 'clock_gettime' -> 'Xlock_gettime'",
+    "auto-str: line 171 'clock_gettime' -> 'Xlock_gettime'",
+    "auto-str: line 187 'clock_gettime' -> 'Xlock_gettime'",
+    "auto-str: line 136 'localtime_r' -> 'Xocaltime_r'",
+    "auto-str: line 34 'PyObject_Size' -> 'XyObject_Size'",
+    "auto-str: line 39 'Py_IsNone' -> 'Xy_IsNone'",
+    "auto-str: line 249 'time' -> 'Xime'",
+    "auto-str: line 259 'builtins' -> 'Xuiltins'",
+    "auto-str: line 14 'nova' -> 'Xova'",
+    "auto-str: line 74 'nova' -> 'Xova'",
+    "auto-str: line 294 '[nova-dev] Hot-reload stopped.' -> 'Xnova-dev] Hot-reload stopped.'",
+    "auto-str: line 154 ' + label + ' -> 'X+ label + '",
+    "auto-str: line 140 'datetime: localtime_r failed' -> 'Xatetime: localtime_r failed'",
+    # datetime 204 (309 轮定性): 防御性 raise——len>=19 检查先行,
+    #   所有 _digits 调用 b<=n 恒成立,路径不可达;243/259 跨引号段;
+    "auto-str: line 204 'datetime: truncated timestamp '' -> 'Xatetime: truncated timestamp ''",
+    "auto-str: line 243 ' and c <= ' -> 'Xand c <= '",
+    "auto-str: line 259 ' and suffix != ' -> 'Xand suffix != '",
+
+
 
 
 

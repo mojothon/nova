@@ -48,9 +48,13 @@ def _raises_on(s: String) raises -> Bool:
         raised = True
         var msg = String(e)
         check(
-            msg.find("cannot parse") >= 0
-            or msg.find("out of range") >= 0
-            or msg.find("unsupported offset") >= 0,
+            msg.startswith("datetime: ")
+            and (
+                msg.find("cannot parse") >= 0
+                or msg.find("out of range") >= 0
+                or msg.find("unsupported offset") >= 0
+                or msg.find("truncated timestamp") >= 0
+            ),
             "the error names the problem: " + msg,
         )
     return raised
@@ -129,6 +133,9 @@ def case_bad_shapes_rejected() raises:
     check(_raises_on("2020-01-01 00:00:00"), "space separator is rejected")
     check(_raises_on("2020-01-01T00:00:00+01:00"), "non-UTC offset rejected")
     check(_raises_on("2020-01-01T00:00:00."), "bare dot is rejected")
+    check(_raises_on("2020-01-01T00"), "truncated input is rejected")
+    check(_raises_on("2020-01-01_00:00:00"), "a wrong T separator is rejected")
+    check(_raises_on("2020_01-01T00:00:00"), "a wrong dash is rejected")
 
 
 # ── iso_diff_ms ───────────────────────────────────────────────────

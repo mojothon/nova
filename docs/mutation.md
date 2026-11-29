@@ -1879,8 +1879,29 @@ private no-store 响应不可缓存——「保留指令」与「缓存回放」
 写回必须在每段脚本末尾立即执行。
 fast + full gates 过(264s,docstring 大写门再应验)。
 str 面清零 **48 面**。
-## 基线(242 键 3521 发 + str 1172 发 = 3582 杀灭 + 722 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 557:308 轮 20 白名 + cache-types 5 见证杀)
+## 字符串常量变异第二十九批:批 12 六面(309 轮)
+**批 12 域探测六面**:cli/interpreter 0/0 全绿、
+core/backpressure 0/0 全绿、core/clock 3 白名(C FFI)、
+cli/dev 7 白名(C FFI + docstring + 自洽 + 中断面)、
+core/exception 3 → 见证清零、core/datetime 15 → 见证收口。
+**两见证**:①exception:_parse_int 直调用例加 verbatim
+消息钉(empty digit string / non-digit character in status)
+——原只断言 caught 无钉;②datetime:_raises_on 加前缀钉
+startswith("datetime: ") 并扩条件(truncated timestamp)+
+两新触发用例(2020-01-01T00 truncated→220、2020_01-01T…
+dash→228)——7 条解析消息杀(220/228/232/249/260/267/283)。
+**白名 19 条**:C FFI clock_gettime x6/localtime_r/
+PyObject_Size/Py_IsNone;dev 249/259 模块名键自洽、14/74
+docstring、294 Ctrl+C 中断面;exception 154 跨引号段;
+datetime 140 C 调用失败不可模拟、204 防御性不可达
+(len>=19 检查先行,b<=n 恒成立)、243/259 跨引号段。
+**方法论**:①错误消息验证用例升级——caught 断言 + verbatim
+消息钉缺一不可(caught-only 是弱观察者);②_前缀钉统一
+收敛一族消息变体,触发用例按分支条件设计(s[4:5] 错 dash)
+③防御性 raise 判定——前置检查使路径不可达。
+fast + full gates 过(235s)。str 面清零 **51 面**。
+## 基线(242 键 3521 发 + str 1204 发 = 3595 杀灭 + 734 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 542:309 轮 19 白名 + datetime 7 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

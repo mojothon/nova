@@ -389,6 +389,10 @@ def test_parse_int_edges() raises:
         _ = _parse_int("")
     except e:
         caught_empty = True
+        assert_true(
+            String(e) == "empty digit string",
+            "the empty message is verbatim: " + String(e),
+        )
     if not caught_empty:
         raise Error("FAIL: an empty digit string must raise")
     var caught_junk = False
@@ -396,6 +400,10 @@ def test_parse_int_edges() raises:
         _ = _parse_int("4a2")
     except e:
         caught_junk = True
+        assert_true(
+            String(e) == "non-digit character in status",
+            "the junk message is verbatim: " + String(e),
+        )
     if not caught_junk:
         raise Error("FAIL: a non-digit character must raise")
 
