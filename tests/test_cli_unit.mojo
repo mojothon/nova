@@ -96,7 +96,11 @@ def _scaffold_tree_ok(
             "'handler_signature': ("
             "'NovaRequest' in rd(p + '/src/main.mojo') and "
             "'app.get(' in rd(p + '/src/main.mojo')),"
-            "'honours_launcher_env': 'NOVA_PORT' in rd(p + '/src/main.mojo')"
+            "'honours_launcher_env': 'getenv(\"NOVA_PORT\"' in rd(p + '/src/main.mojo'),"
+            "'honours_launcher_host': 'getenv(\"NOVA_HOST\"' in rd(p + '/src/main.mojo'),"
+            "'welcome_json': '\"message\": \"Welcome to probe_app!\"' in rd(p + '/src/main.mojo'),"
+            "'model_tables': ('return \"posts\"' in rd(p + '/src/app/models.mojo') and "
+            "'return \"users\"' in rd(p + '/src/app/models.mojo'))"
             "}"
         )(os, probe, Python.evaluate("lambda f: open(f).read()"))
         return verdict
@@ -226,6 +230,8 @@ def test_make_model_materialises_snake_file() raises:
         args.append("BlogPost")
         args.append("title:String")
         args.append("views:Int")
+        args.append("flag:Bool")
+        args.append("ratio:Float64")
         args.append("draft")
         make_model(args)
         var read = Python.evaluate("lambda f: open(f).read()")
@@ -241,6 +247,12 @@ def test_make_model_materialises_snake_file() raises:
               "the typed field lands")
         check(code.find("var draft: String") >= 0,
               "the typeless field defaults to String, verbatim type render")
+        check(code.find('self.draft = ""') >= 0,
+              "a String field initialises to an empty string")
+        check(code.find("self.flag = False") >= 0,
+              "a Bool field initialises to False")
+        check(code.find("self.ratio = 0.0") >= 0,
+              "a Float64 field initialises to 0.0")
     finally:
         chdir(os, cwd)
         _ = Python.evaluate(
@@ -248,7 +260,19 @@ def test_make_model_materialises_snake_file() raises:
         )(shutil, tmpdir)
     print("PASS: make_model writes the plural snake file with typed fields")
 
+def test_doctor_flag_parses() raises:
+    """--doctor sets the doctor option, verbatim flag."""
+    var args = List[String]()
+    args.append("--doctor")
+    var opts = parse_serve_options(args)
+    check(opts.doctor, "--doctor sets the doctor option")
+    var plain = List[String]()
+    var none = parse_serve_options(plain)
+    check(not none.doctor, "default run is not a doctor run")
+
+
 def main() raises:
+    test_doctor_flag_parses()
     test_serve_option_parsing()
     test_make_model_materialises_snake_file()
 
@@ -290,6 +314,18 @@ def main() raises:
     check(
         _dict_bool(verdict, "honours_launcher_env"),
         "the generated entry must read NOVA_PORT from the launcher",
+    )
+    check(
+        _dict_bool(verdict, "honours_launcher_host"),
+        "the generated entry must read NOVA_HOST from the launcher",
+    )
+    check(
+        _dict_bool(verdict, "welcome_json"),
+        "the generated index route answers with the welcome json",
+    )
+    check(
+        _dict_bool(verdict, "model_tables"),
+        "the generated models pin their table names",
     )
 
     print("PASS: cli scaffold roundtrip (create_project in temp dir)")

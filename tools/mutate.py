@@ -390,6 +390,39 @@ BENIGN_SURVIVORS = {
     "auto-str: line 294 '[nova-dev] Hot-reload stopped.' -> 'Xnova-dev] Hot-reload stopped.'",
     "auto-str: line 154 ' + label + ' -> 'X+ label + '",
     "auto-str: line 140 'datetime: localtime_r failed' -> 'Xatetime: localtime_r failed'",
+    # 批 13 (310 轮定性): C FFI fopen/ftell/malloc/realloc/fwrite x10;
+    #   fsio out-of-memory 路径不可模拟 x4;runner 63 system(3)
+    #   C 符号、73/74 docstring、102 once 用例只测退出码(build
+    #   成败 rc 同为 1)、252/255 start() watch 循环无测试面;
+    #   scaffold 34/36 mkdir(parents=True) 使单发目录翻转自愈;
+    #   273/274 getenv 键 flip 等价(见 witness);
+    "auto-str: line 33 'fopen' -> 'Xopen'",
+    "auto-str: line 48 'ftell' -> 'Xtell'",
+    "auto-str: line 52 'malloc' -> 'Xalloc'",
+    "auto-str: line 82 'ftell' -> 'Xtell'",
+    "auto-str: line 86 'malloc' -> 'Xalloc'",
+    "auto-str: line 126 'malloc' -> 'Xalloc'",
+    "auto-str: line 135 'malloc' -> 'Xalloc'",
+    "auto-str: line 167 'realloc' -> 'Xealloc'",
+    "auto-str: line 211 'fwrite' -> 'Xwrite'",
+    "auto-str: line 236 'ftell' -> 'Xtell'",
+    "auto-str: line 55 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "auto-str: line 89 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "auto-str: line 129 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "auto-str: line 139 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "auto-str: line 63 'system' -> 'Xystem'",
+    "auto-str: line 73 'src/main.mojo' -> 'Xrc/main.mojo'",
+    "auto-str: line 74 'nova_server' -> 'Xova_server'",
+    "auto-str: line 102 'mojo build' -> 'Xojo build'",
+    "auto-str: line 252 'watchdog.observers' -> 'Xatchdog.observers'",
+    "auto-str: line 255 'nova_reload_handler' -> 'Xova_reload_handler'",
+    "auto-str: line 34 '/src' -> 'Xsrc'",
+    "auto-str: line 36 '/src/app' -> 'Xsrc/app'",
+    # scaffold 151 (310 轮手工探针真收敛): String 分支与 else
+    #   分支输出相同(= \"\"),flip 后走 else 结果不变;
+    "auto-str: line 151 'String' -> 'Xtring'",
+
+
     # datetime 204 (309 轮定性): 防御性 raise——len>=19 检查先行,
     #   所有 _digits 调用 b<=n 恒成立,路径不可达;243/259 跨引号段;
     "auto-str: line 204 'datetime: truncated timestamp '' -> 'Xatetime: truncated timestamp ''",

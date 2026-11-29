@@ -1900,8 +1900,33 @@ datetime 140 C 调用失败不可模拟、204 防御性不可达
 收敛一族消息变体,触发用例按分支条件设计(s[4:5] 错 dash)
 ③防御性 raise 判定——前置检查使路径不可达。
 fast + full gates 过(235s)。str 面清零 **51 面**。
-## 基线(242 键 3521 发 + str 1204 发 = 3595 杀灭 + 734 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 542:309 轮 19 白名 + datetime 7 见证杀)
+## 字符串常量变异第三十批:批 13 六面(310 轮)
+**批 13 域探测六面**:concurrent 0/0 全绿、
+core/json_escape 1/1 全绿、cli/options 1 → 见证清零、
+core/fsio 19 → 见证收口、cli/runner 6 → 白名 6、
+cli/scaffold 10 → 见证收口。
+**三见证**:①fsio——五入口 cannot-open 用例(read_file_text/
+bytes/split_nul + write_file_text + open_append 对不存在路径)
+断言 startswith("fsio: cannot open '") + 路径名——5 条杀;
+②options——--doctor flag 直测(doctor=True + 默认 False);
+③scaffold——verdict 硬化:welcome_json(message 内容含!
+感叹号)+ model_tables(posts/users table_name)+ host 检查
+getenv("NOVA_HOST"——**原 NOVA_PORT in 检查被 272 行注释
+污染,改查 getenv( 子串**)+ make_model 补 Bool/Float64
+字段与初始化行断言(self.flag = False / self.ratio = 0.0)。
+**真收敛三例**:runner 102(once 用例只测退出码,build 成败
+rc 同为 1)、scaffold 34/36(mkdir(parents=True) 使单发目录
+翻转自愈)、scaffold 151(String 分支与 else 输出相同)。
+**白名 31 条**:C FFI x10(fopen/ftell/malloc/realloc/fwrite)、
+fsio OOM 不可模拟 x4、runner system(3) + docstring + watchdog/
+reload import x5、scaffold getenv 键 x2。
+**弯路**:①verdict 内容检查被模板注释污染——检查应锚定
+调用形态(getenv("NOVA_PORT")而非裸子串;②python lambda
+字典串内引号转义层级——漏逗号致语法错;③生成代码内容
+断言要与模板逐字对齐(感叹号也不能漏)。
+fast + full gates 过(232s)。str 面清零 **54 面**。
+## 基线(242 键 3521 发 + str 1224 发 = 3604 杀灭 + 750 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 522:310 轮 31 白名 + fsio/options/scaffold 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

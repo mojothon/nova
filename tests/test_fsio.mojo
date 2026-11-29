@@ -160,7 +160,59 @@ def case_append_handle() raises:
     check(read_file_text(p) == "first second third", "reopening keeps appending")
 
 
+def _open_msg_ok(msg: String, path: String) raises:
+    check(
+        msg.startswith("fsio: cannot open '") and msg.find(path) >= 0,
+        "the error names the path: " + msg,
+    )
+
+
+def case_cannot_open_names_path() raises:
+    """Every reader/writer raises fsio: cannot open naming the path."""
+    var missing = "/tmp/nova-fsio-missing-no-such-dir/f"
+    var caught = False
+    try:
+        _ = read_file_text(missing)
+    except e:
+        caught = True
+        _open_msg_ok(String(e), missing)
+    check(caught, "read_file_text on a missing path raises")
+
+    caught = False
+    try:
+        _ = read_file_bytes(missing)
+    except e:
+        caught = True
+        _open_msg_ok(String(e), missing)
+    check(caught, "read_file_bytes on a missing path raises")
+
+    caught = False
+    try:
+        _ = read_file_split_nul(missing)
+    except e:
+        caught = True
+        _open_msg_ok(String(e), missing)
+    check(caught, "read_file_split_nul on a missing path raises")
+
+    caught = False
+    try:
+        write_file_text("/tmp/nova-fsio-missing-no-such-dir/f", "x")
+    except e:
+        caught = True
+        _open_msg_ok(String(e), "/tmp/nova-fsio-missing-no-such-dir/f")
+    check(caught, "write_file_text into a missing directory raises")
+
+    caught = False
+    try:
+        _ = open_append("/tmp/nova-fsio-missing-no-such-dir/f")
+    except e:
+        caught = True
+        _open_msg_ok(String(e), "/tmp/nova-fsio-missing-no-such-dir/f")
+    check(caught, "open_append into a missing directory raises")
+
+
 def main() raises:
+    case_cannot_open_names_path()
     case_text_roundtrip_utf8()
     case_write_truncates()
     case_empty_file()
