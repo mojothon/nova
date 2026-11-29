@@ -20,6 +20,8 @@ from json.prelude import loads
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
 from nova.agent.store import (
+    persist_delete_session,
+    persist_load_session,
     AgentPersistence,
     persist_append_event,
     persist_link_task_approval,
@@ -479,7 +481,25 @@ def test_persist_list_order_and_limit() raises:
     store.close()
 
 
+def test_persist_delete_session_roundtrip() raises:
+    """A deleted session disappears from the store."""
+    var p = AgentPersistence("/tmp/nova-mut-persist.db")
+    var t0 = String(
+        Python.evaluate(
+            "lambda: __import__('datetime').datetime.now().isoformat()",
+        )(),
+    )
+    persist_save_session(p.conn, "sess-del", "del", "[]", 100, t0)
+    persist_delete_session(p.conn, "sess-del")
+    var loaded = persist_load_session(p.conn, "sess-del")
+    assert_true(
+        Int(py=Python.evaluate("lambda o: int(o is None)")(loaded)) == 1,
+        "a deleted session must not reload",
+    )
+
+
 def main() raises:
+    test_persist_delete_session_roundtrip()
     try:
         test_persist_load_events_window()
         print("test_agent_persist: PASS (load window)")

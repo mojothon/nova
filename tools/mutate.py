@@ -276,6 +276,33 @@ BENIGN_SURVIVORS = {
     "auto-str: line 378 'queue' -> 'Xueue'",
     # http/negotiation (303 轮定性): 165 跨引号段;
     "auto-str: line 165 ' or pattern == ' -> 'Xor pattern == '",
+    # events/redis_bus (306 轮定性): 17 docstring;293 订阅确认
+    #   kind 不可观察(需真 redis push 服务端行为);
+    "auto-str: line 17 '127.0.0.1' -> 'X27.0.0.1'",
+    "auto-str: line 293 'message' -> 'Xessage'",
+    # redis_bus 182: SUBSCRIBE 失败路径不可达——死端口在 publisher
+    #   连接阶段先 raise('cannot reach Redis'),构造走不到 SUBSCRIBE;
+    "auto-str: line 182 'RedisBus: SUBSCRIBE ' -> 'XedisBus: SUBSCRIBE '",
+
+    # security/hash: 28 docstring;295/296 bcrypt fallback 的
+    #   Python encode 参数(fallback 路径无独立测试面);
+    "auto-str: line 28 's3cret!!' -> 'X3cret!!'",
+    "auto-str: line 295 'utf-8' -> 'Xtf-8'",
+    # security/hash 93/104: _from_hex raise 被 verify 吞错(除 284
+    #   调用点 try/except → return False),消息不可观察;
+    "auto-str: line 93 'nova.security.hash: not a hex digit' -> 'Xova.security.hash: not a hex digit'",
+    "auto-str: line 104 'nova.security.hash: hex string has odd length' -> 'Xova.security.hash: hex string has odd length'",
+
+    "auto-str: line 296 'utf-8' -> 'Xtf-8'",
+    # agent/store 26 docstring;agent/agent 19/20/22 docstring;
+    # orm/pool_session 413/423 跨引号段;ws/heartbeat 0 发;
+    "auto-str: line 26 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
+    "auto-str: line 19 'http://127.0.0.1:8000/mcp' -> 'Xttp://127.0.0.1:8000/mcp'",
+    "auto-str: line 20 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
+    "auto-str: line 22 'What is 1 + 2?' -> 'Xhat is 1 + 2?'",
+    "auto-str: line 413 '', '' -> 'X, ''",
+    "auto-str: line 423 '', '' -> 'X, ''",
+
 
 
 

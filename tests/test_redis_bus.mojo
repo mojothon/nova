@@ -255,6 +255,7 @@ def test_unreachable_redis_is_named(port: Int) raises:
     _assert(msg.find("CrossProcessBus") >= 0, "error names the alternative")
 
 
+
 def main() raises:
     var host = "127.0.0.1"
     var port = _redis_port()

@@ -1815,8 +1815,25 @@ test_content_negotiation,而 identity 用例在 test_negotiation
 ——手工探针 FAIL 与 mutate SURVIVED 矛盾时**先查 exact key
 绑定**(每源文件可有 #cond/#reval/#auto 多 key,绑定各异)。
 fast + full gates 过(239s)。磁盘 860M。str 面清零 **37 面**。
-## 基线(242 键 3521 发 + str 1043 发 = 3542 杀灭 + 686 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 588:303 轮 1 白名 + negotiation 2 杀)
+## 字符串常量变异第二十六批:批 9 六面(306 轮)
+**磁盘恢复(13G)**,恢复批扫。六面:ws/heartbeat 0 发、
+pool_session 2 跨引号段白名、agent/agent 3 docstring 白名;
+redis_bus 3、security/hash 5、agent/store 2 见证收口:
+①store:persist_delete_session roundtrip(保存 → 删除 →
+load 返回 Python None——Int(py=evaluate("lambda o: int(o is
+None)")(loaded)) 判断,634 DELETE 语句杀);②hash/redis_bus
+白名定性:hash 93/104 _from_hex raise 被 verify 吞错(284 调用
+点 try/except → return False,消息不可观察)、28 docstring、
+295/296 bcrypt fallback;redis_bus 182 SUBSCRIBE 失败路径
+不可达(**死端口在 publisher 连接阶段先 raise 'cannot reach
+Redis'**)、17 docstring、293 订阅确认 kind 不可观察。
+**弯路**:①模块级私有 def(_from_hex)在测试不可见——与
+struct 私有方法(_dlq_key)不同;②Python.is_none 不存在,
+None 判断用 evaluate("lambda o: int(o is None)");③死端口
+构造在连接阶段先失败,后续步骤不可观察。
+fast + full gates 过(227s)。str 面清零 **42 面**。
+## 基线(242 键 3521 发 + str 1067 发 = 3554 杀灭 + 697 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 578:306 轮 13 白名 + store DELETE 杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
