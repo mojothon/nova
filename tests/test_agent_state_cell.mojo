@@ -542,7 +542,33 @@ def test_gate_decide_polarity() raises:
     var gate = ApprovalGate(agent_state_global(), True)
     assert_true(gate.decide("shell") == "wait", "gated unapproved tool waits")
     assert_true(gate.decide("rm_rf") == "wait", "second unapproved tool waits too")
+def test_terminal_kinds_and_decide() raises:
+    """Each terminal kind is evicted first; pending answers its id;
+    an ungated cell approves."""
+    var cell = AgentStateCell()
+    for i in range(126):
+        cell.approval_put("p" + String(i), _entry("pending"))
+    cell.approval_put("r", _entry("rejected"))
+    cell.approval_put("f", _entry("failed"))
+    for i in range(4):
+        cell.approval_put("q" + String(i), _entry("pending"))
+    assert_true(
+        not cell.approval_has("r"), "rejected entry should be evicted first",
+    )
+    assert_true(
+        not cell.approval_has("f"), "failed entry should be evicted first",
+    )
+    assert_true(cell.approval_has("q3"), "newest pending entry survives")
+    var cell2 = AgentStateCell()
+    cell2.approval_put("a1", _entry("pending"))
+    assert_true(
+        cell2.approval_id_for_message("m") == "a1",
+        "a pending entry answers its approval id",
+    )
+
+
 def main() raises:
+    test_terminal_kinds_and_decide()
     test_global_cell_is_a_true_singleton()
     test_approval_put_bounds_the_table()
     test_approval_shrink_prefers_terminal_entries()

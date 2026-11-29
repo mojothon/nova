@@ -499,7 +499,66 @@ def test_status_value_and_task_ids() raises:
         "removal compacts the order list")
     print("[OK] test_status_value_and_task_ids passed")
 
+def test_a2a_error_messages() raises:
+    """Ghost lookups and terminal cancels name their fault."""
+    var agent = A2AAgent(name="nova", url="http://localhost/a2a")
+    var caught = False
+    var msg = ""
+    try:
+        _ = agent.get_task("ghost")
+    except e:
+        caught = True
+        msg = String(e)
+    _assert_true(caught and msg.startswith("Task not found: "),
+                 "get_task names the missing task: " + msg)
+    caught = False
+    try:
+        agent.cancel_task("ghost")
+    except e:
+        caught = True
+        msg = String(e)
+    _assert_true(caught and msg.startswith("Task not found: "),
+                 "cancel_task names the missing task: " + msg)
+    caught = False
+    try:
+        agent.delete_task("ghost")
+    except e:
+        caught = True
+        msg = String(e)
+    _assert_true(caught and msg.startswith("Task not found: "),
+                 "delete_task names the missing task: " + msg)
+    var tid = agent.create_task()
+    _assert_true(tid.startswith("task-"), "task ids carry the prefix")
+    agent.update_task_status(tid, "completed")
+    caught = False
+    try:
+        agent.cancel_task(tid)
+    except e:
+        caught = True
+        msg = String(e)
+    _assert_true(caught and msg.startswith("Cannot cancel task in terminal state: "),
+                 "a terminal task refuses cancel: " + msg)
+    var t2 = agent.create_task()
+    caught = False
+    try:
+        _ = agent.execute_skill(t2, "ghost-skill", Python.dict())
+    except e:
+        caught = True
+        msg = String(e)
+    _assert_true(caught and msg.startswith("Skill not found: "),
+                 "execute_skill names the missing skill: " + msg)
+    caught = False
+    try:
+        _ = agent.execute_skill("ghost-task", "any-skill", Python.dict())
+    except e:
+        caught = True
+        msg = String(e)
+    _assert_true(caught and msg.startswith("Task not found: "),
+                 "execute_skill names the missing task: " + msg)
+
+
 def main() raises:
+    test_a2a_error_messages()
     print("=== A2A Tests ===")
     print()
     test_task_status_values()

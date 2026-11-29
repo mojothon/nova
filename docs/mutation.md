@@ -1832,8 +1832,32 @@ struct 私有方法(_dlq_key)不同;②Python.is_none 不存在,
 None 判断用 evaluate("lambda o: int(o is None)");③死端口
 构造在连接阶段先失败,后续步骤不可观察。
 fast + full gates 过(227s)。str 面清零 **42 面**。
-## 基线(242 键 3521 发 + str 1067 发 = 3554 杀灭 + 697 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 578:306 轮 13 白名 + store DELETE 杀)
+## 字符串常量变异第二十七批:批 10 六面(307 轮)
+**批 10 域探测六面**:agent-metrics 3/3 全绿、redis-cache
+2/2 全绿、agent-tool 5 SURV 白名(docstring + builtins 单例 +
+跨引号段)、a2a-types 12、cli-doctor 8、state_cell 5。
+**三面见证**:①a2a-types:get/cancel/delete ghost task 三
+raise + task- 前缀 + 终态 cancel 拒绝 + Skill not found +
+execute_skill ghost-task(Task not found 先于 Skill not found)
+——七杀;②cli-doctor:topology 解析见证(REAL_ENTRY 的
+reuse_port/graceful 断言)+ TLS entry 直测(临时 entry 文件
+带 ssl_certfile → tls=true——422 flip 后 find 不到 → false 杀);
+③state_cell:rejected/failed 条目优先丢(cap 128 语义,126+2+4
+混排)——322/324 双杀。
+**白名 21 条**:a2a 86 C FFI 符号、661 dict 键自洽、673/698
+skill 失败注入面、682 handler 内省;doctor 343/344/346 平台
+分支、374 in_pixi 断言面无差异、574 env、182 跨引号段;
+state_cell 122/567 跨引号段、539 fallback 扫描(index 命中时
+不可达)、648/650 decide 需 _install_approval 装配;tool
+docstring x4 + 54 builtins + 跨引号段 x3。
+**弯路**:①白名 desc 复制笔误('Xystem' vs 'XSystem')——
+desc 必须从 json 精确复制的教训再度应验;②Mojo 测试里无
+python 的 NL——多行字符串用显式 \n 拼接;③message index 命中
+时 fallback 扫描不可达;④docstring 小写开头是 full gate 的
+warning 门——新用例 docstring 首词须大写。
+fast + full gates 过(237s)。str 面清零 **45 面**。
+## 基线(242 键 3521 发 + str 1141 发 = 3577 杀灭 + 711 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 568:307 轮 21 白名 + a2a/doctor/state_cell 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

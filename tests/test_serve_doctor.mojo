@@ -452,7 +452,42 @@ def test_counter_path_scan_and_edge_ports() raises:
           "single worker: reuse_port is moot, no warn")
     _remove_file(bare)
     _remove_file(plain2)
+def test_topology_resolves_entry_declarations() raises:
+    """Reuse_port/graceful/tls resolve out of the entry text, not defaults."""
+    var doc = _report(ServeOptions(port=FREE_PORT, entry=REAL_ENTRY))
+    check(
+        _bool_field(doc, "topology", "reuse_port") == "true",
+        "the demo entry arms reuse_port",
+    )
+    check(
+        String(doc["topology"]["graceful_shutdown_ms"]) != "0",
+        "the demo entry declares a graceful window",
+    )
+    check(
+        _bool_field(doc, "topology", "tls") == "false",
+        "the demo entry declares no TLS",
+    )
+
+
+def test_tls_detection_comes_from_entry_text() raises:
+    """TLS is resolved by finding ssl_certfile in the entry text."""
+    var body = "\"\"\"TLS demo entry.\"\"\"\n"
+        + "from nova.app import Nova\n"
+        + "var app = Nova()\n"
+        + "app.run(host=\"127.0.0.1\", port=8443, ssl_certfile=\"a.pem\",\n"
+        + "        ssl_keyfile=\"b.key\")\n"
+    var path = _tmp_entry(body)
+    var doc = _report(ServeOptions(port=FREE_PORT, entry=path))
+    _remove_file(path)
+    check(
+        _bool_field(doc, "topology", "tls") == "true",
+        "an entry with ssl_certfile reports tls",
+    )
+
+
 def main() raises:
+    test_tls_detection_comes_from_entry_text()
+    test_topology_resolves_entry_declarations()
     test_report_shape()
     test_every_check_carries_detail_and_fix()
     test_healthy_startup_exits_zero()
