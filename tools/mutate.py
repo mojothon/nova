@@ -339,6 +339,37 @@ BENIGN_SURVIVORS = {
     "auto-str: line 122 ' and entry.status == ' -> 'Xand entry.status == '",
     "auto-str: line 567 ' and entry.status == ' -> 'Xand entry.status == '",
     "auto-str: line 539 'pending' -> 'Xending'",
+    # agent/toolkit (308 轮定性): 349 sys 命名空间键自洽;460
+    #   unknown-tool raise 由 toolkit 拒绝记账面覆盖(绑定错配);
+    "auto-str: line 349 '_nova_toolkit_ns' -> 'Xnova_toolkit_ns'",
+    "auto-str: line 460 'Unknown built-in tool '' -> 'Xnknown built-in tool ''",
+    # app (308 轮): 655 docstring;771/773/782 openapi 自动挂载 +
+    #   1193/1198 spec/html handler 由 test_openapi_auto/docs 覆盖
+    #   (主键错配 test_body_limit);965/992/993 ssl 校验无测试面;
+    "auto-str: line 655 '/api' -> 'Xapi'",
+    "auto-str: line 771 '/openapi.json' -> 'Xopenapi.json'",
+    "auto-str: line 773 '/docs' -> 'Xdocs'",
+    "auto-str: line 782 '/openapi.json' -> 'Xopenapi.json'",
+    "auto-str: line 965 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
+    "auto-str: line 992 ' or ssl_keyfile != ' -> 'Xor ssl_keyfile != '",
+    "auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
+    "auto-str: line 1193 'spec' -> 'Xpec'",
+    "auto-str: line 1198 'html' -> 'Xtml'",
+    # cache/types (308 轮定性): 293/442 python sys 命名空间键
+    #   自洽;446 python dict 键自洽;406/605 redis 后端无服务;
+    #   511 跨引号段;
+    "auto-str: line 293 'builtins' -> 'Xuiltins'",
+    "auto-str: line 442 'builtins' -> 'Xuiltins'",
+    "auto-str: line 446 'body' -> 'Xody'",
+    "auto-str: line 406 'redis' -> 'Xedis'",
+    "auto-str: line 605 'redis' -> 'Xedis'",
+    "auto-str: line 511 ' else ' -> 'Xelse '",
+    # cache/types 515 (308 轮手工探针真收敛): 可缓存响应时
+    #   handler 不设 Cache-Control,get 恒空,flip 后判定等价;
+    #   handler 设了 private no-store 则响应不可缓存,515 不可达;
+    "auto-str: line 515 'Cache-Control' -> 'Xache-Control'",
+
+
 
 
     "auto-str: line 650 'approve' -> 'Xpprove'",

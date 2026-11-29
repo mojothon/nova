@@ -566,7 +566,133 @@ def test_prefix_anchor_and_reset_self_eviction() raises:
     assert_equal(tight.size(), 1, "the recency order keeps one slot per key")
 
 
+def test_body_hash_etag_is_hex() raises:
+    """Body_hash yields 16 legal hex chars, distinct from sha256."""
+    var body = List[UInt8]()
+    body.resize(1, UInt8(97))
+    var et = _gen_etag(body, "body_hash")
+    var mid = String(et[byte=1:])
+    var n = mid.byte_length()
+    var inner = String(mid[byte=0 : n - 1])
+    assert_true(inner.byte_length() == 16, "body_hash etag is 16 chars")
+    var legal = True
+    for ci in range(inner.byte_length()):
+        var c = inner[byte=ci : ci + 1]
+        var ok = (c >= "0" and c <= "9") or (c >= "a" and c <= "f")
+        if not ok:
+            legal = False
+    assert_true(legal, "body_hash etag chars are all hex")
+    assert_true(
+        et != _gen_etag(body, "sha256"),
+        "body_hash differs from sha256",
+    )
+
+
+def test_cache_headers_fill_and_replay() raises:
+    """Defaults fill blank directives; content type replays on hits."""
+    var mc = _mem_cache()
+    mc.clear()
+    var cfg = CacheConfig()
+    cfg.ttl_seconds = 30.0
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+
+    def h_typed(req: NovaRequest) raises -> Response:
+        var r = text("typed")
+        r.headers.set("Content-Type", "text/html")
+        return r^
+
+    app.get("/typed", h_typed)
+    var client = TestClient.from_app(app)
+    var r1 = client.get("/typed")
+    assert_true(
+        String(r1.headers.get("Cache-Control")).startswith("public, max-age="),
+        "a blank directive gets the default fill",
+    )
+    assert_true(
+        String(r1.headers.get("Content-Type")).startswith("text/html"),
+        "handler content type survives",
+    )
+    var r2 = client.get("/typed")
+    assert_true(r2.headers.get("X-Cache") == "HIT", "second is a hit")
+    assert_true(
+        String(r2.headers.get("Content-Type")).startswith("text/html"),
+        "cached content type replays",
+    )
+    assert_true(
+        String(r2.headers.get("Cache-Control")).startswith("public, max-age="),
+        "the replayed hit carries the default directive",
+    )
+
+
+def test_cache_credential_bypass_and_304() raises:
+    """Cookies disable caching; If-None-Match yields a 304."""
+    var mc = _mem_cache()
+    mc.clear()
+    var cfg = CacheConfig()
+    cfg.ttl_seconds = 30.0
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+
+    def h_plain(req: NovaRequest) raises -> Response:
+        return text("plain")
+
+    app.get("/plain", h_plain)
+    var client = TestClient.from_app(app)
+    var r1 = client.get("/plain")
+    var etag = String(r1.headers.get("ETag"))
+    assert_true(etag.startswith('\"'), "first response carries an etag")
+
+    # credentialed request: never cached, never a HIT
+    var h_cookie = HeaderMap()
+    _ = h_cookie.set("Cookie", "session=1")
+    var rc1 = client.get("/plain", headers=h_cookie^)
+    var h_cookie2 = HeaderMap()
+    _ = h_cookie2.set("Cookie", "session=1")
+    var rc2 = client.get("/plain", headers=h_cookie2^)
+    assert_true(
+        rc2.headers.get("X-Cache") != "HIT",
+        "a credentialed request is never served from cache",
+    )
+
+    # conditional request with a matching etag -> 304
+    var h_cond = HeaderMap()
+    _ = h_cond.set("If-None-Match", etag)
+    var r304 = client.get("/plain", headers=h_cond^)
+    assert_true(
+        body_text(r304) == "",
+        "matching If-None-Match yields an empty body (304)",
+    )
+
+
+def test_cache_preserves_handler_directives() raises:
+    """A handler-set cache directive is never overwritten."""
+    var mc = _mem_cache()
+    mc.clear()
+    var cfg = CacheConfig()
+    cfg.ttl_seconds = 30.0
+    var app = Nova()
+    app.add_middleware(CacheMiddleware(cfg).install())
+
+    def h_private(req: NovaRequest) raises -> Response:
+        var r = text("secret")
+        r.headers.set("Cache-Control", "private, no-store")
+        return r^
+
+    app.get("/private", h_private)
+    var client = TestClient.from_app(app)
+    var r1 = client.get("/private")
+    assert_true(
+        String(r1.headers.get("Cache-Control")) == "private, no-store",
+        "handler cache directive is never overwritten",
+    )
+
+
 def main() raises:
+    test_cache_preserves_handler_directives()
+    test_cache_credential_bypass_and_304()
+    test_cache_headers_fill_and_replay()
+    test_body_hash_etag_is_hex()
     var tests = List[String]()
     tests.append("test_etag_generation")
     tests.append("test_etag_starts_with_quote")

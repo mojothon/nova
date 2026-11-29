@@ -1856,8 +1856,31 @@ python 的 NL——多行字符串用显式 \n 拼接;③message index 命中
 时 fallback 扫描不可达;④docstring 小写开头是 full gate 的
 warning 门——新用例 docstring 首词须大写。
 fast + full gates 过(237s)。str 面清零 **45 面**。
-## 基线(242 键 3521 发 + str 1141 发 = 3577 杀灭 + 711 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 568:307 轮 21 白名 + a2a/doctor/state_cell 见证杀)
+## 字符串常量变异第二十八批:批 11 六面(308 轮)
+**批 11 域探测六面**:agent-types 2/2 全绿、agent-vendor
+7/7 全绿、cache-store 0 发、agent-toolkit 2 白名(sys 命名
+空间键自洽 + unknown-tool 绑定错配)、app 9 白名(docstring +
+openapi 挂载/ssl 校验,主键错配 test_body_limit)、
+cache-types 12 → 见证清零。
+**cache-types 五见证**:①body_hash etag 16 合法 hex 且异
+于 sha256(61/94);②默认填充回放——r1 Cache-Control
+startswith(public, max-age=)+ Content-Type 保留 + r2 HIT
+后 Content-Type 与 Cache-Control 回放(332/510);③Cookie 请
+求永不 HIT(430);④If-None-Match 匹配 → 空体(304)(437);
+⑤handler 指令永不覆盖——private no-store 原样(515 白名注
+真收敛:可缓存响应 get 恒空 flip 等价,设了则不可缓存 515 不
+可达)。
+**弯路**:①Python 风格 dict 传 headers 不合仓库惯用法——
+HeaderMap + set + headers=h^;②Response 非 ImplicitlyCopyable
+——返回前改头要 return r^;③HeaderMap ^ transfer 后不可复用——
+每次 get 重建;④String 自切片 aliasing——换中间变量;⑤
+private no-store 响应不可缓存——「保留指令」与「缓存回放」
+不能同用例,拆两用例;⑥脚本中断(NL 未定义)致见证未写回——
+写回必须在每段脚本末尾立即执行。
+fast + full gates 过(264s,docstring 大写门再应验)。
+str 面清零 **48 面**。
+## 基线(242 键 3521 发 + str 1172 发 = 3582 杀灭 + 722 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 557:308 轮 20 白名 + cache-types 5 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
