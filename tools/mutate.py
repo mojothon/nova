@@ -497,6 +497,17 @@ BENIGN_SURVIVORS = {
     "auto-str: line 402 'NOVA_OTLP_TIMEOUT_S' -> 'XOVA_OTLP_TIMEOUT_S'",
     "auto-str: line 400 ' + inf + ' -> 'X+ inf + '",
     "auto-str: line 38 'ratio' -> 'Xatio'",
+    # mcp/resources 17 (318 轮): docstring McpServerInfo 示例;
+    # mcp/session 402 (319 轮): closed 子跳过检查无独立观察面
+    #   (oauth revoke 用例只看 _is_closed);
+    "auto-str: line 17 'Data' -> 'Xata'",
+    "auto-str: line 402 'closed' -> 'Xlosed'",
+    #   38 sessions store 键唯一且自洽(flip 后读写同键);
+    #   75  见证杀(mcp-session- 前缀钉);
+    "auto-str: line 38 'sessions' -> 'Xessions'",
+
+    #   542 跨引号段(319 轮);
+    "auto-str: line 542 'sampling_results' -> 'Xampling_results'",
 
 
 

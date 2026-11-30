@@ -24,6 +24,7 @@ from json.prelude import loads, dumps
 
 from nova.http import RetryPolicy
 from json.prelude import loads
+from nova.mcp.wire import _parse_input_schema
 from nova.mcp.client import (
     McpClient,
     _count_blob_blocks,
@@ -743,7 +744,26 @@ def test_wire_helpers_sse_object_and_schema() raises:
     )
 
 
+def test_parse_input_schema_defaults() raises:
+    """A property without a \"type\" key parses as \"string\"."""
+    var doc = loads(
+        '{"type": "object", "properties": {"q": {}, "n": {"type": "integer"}},'
+        ' "required": ["q"]}'
+    )
+    var schema = _parse_input_schema(doc)
+    assert_true(schema.properties["q"].type_name == "string",
+        "the type-less property defaults to string",
+    )
+    assert_true(schema.properties["n"].type_name == "integer",
+        "the typed property keeps its declared type",
+    )
+    assert_true(schema.properties["q"].required,
+        "the required list flows into the property",
+    )
+
+
 def main() raises:
+    test_parse_input_schema_defaults()
 
 
     _start_mock_server()

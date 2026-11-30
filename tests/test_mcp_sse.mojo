@@ -491,19 +491,39 @@ def test_unknown_session_rejected() raises:
     h.set("MCP-Session-Id", "never-issued")
     var resp = mcp_handler_get(_make_req("/mcp", h^))
     assert_true(resp.status == 404, "unknown session must not open SSE")
+    var invalid_body = _bytes_to_str(resp.body)
+    assert_true(invalid_body.find('"error"') != -1,
+        "the invalid-session body carries the error member: " + invalid_body,
+    )
     assert_true(_pool_len() == 0, "unknown session must not register subscriber")
+
+
+def test_sampling_target_without_stream() raises:
+    """An issued session with no live SSE stream cannot be a target."""
+    _clear_pool()
+    _mcp_sessions()["sess-no-stream"] = _mcp_session_entry("", 3600.0)
+    var raised = ""
+    try:
+        _ = mcp_request_sampling('[]', 8, session_id="sess-no-stream")
+    except err_nostream:
+        raised = String(err_nostream)
+    assert_true(
+        raised.find("Sampling target has no active SSE stream") != -1,
+        "the no-stream error names the requirement: " + raised,
+    )
 
 
 def test_sampling_isolation() raises:
     _clear_pool()
     var a = _open_sub("isolate-a")
     var b = _open_sub("isolate-b")
-    var rejected = False
+    var rejected = ""
     try:
         _ = mcp_request_sampling('[]', 8)
-    except:
-        rejected = True
-    assert_true(rejected, "ambiguous legacy sampling must fail closed")
+    except err_amb:
+        rejected = String(err_amb)
+    assert_true(rejected.find("Sampling requires an explicit target session") != -1,
+        "the ambiguous-target error names the rule: " + rejected)
     var rid = mcp_request_sampling('[]', 8, session_id="isolate-a")
     assert_true(_qlen(a) == 2 and _qlen(b) == 1, "sampling must reach only target session")
     var frame = '{"jsonrpc":"2.0","id":' + String(rid) + ',"result":{"text":"private"}}'
@@ -542,10 +562,17 @@ def test_authenticated_session_isolation() raises:
     assert_true(initialized.status == 200, "authenticated initialize succeeds")
     var sid = initialized.headers.get("MCP-Session-Id")
     assert_true(sid != "", "initialize issues a session")
+    assert_true(String(sid).startswith("mcp-session-"),
+        "the issued session id carries the mcp-session- prefix: " + String(sid),
+    )
     var absent = HeaderMap()
     absent.set("MCP-Session-Id", sid)
     var missing = mcp_handler_get(_make_req("/mcp", absent^))
     assert_true(missing.status == 401, "GET requires same authentication as POST")
+    var missing_body = _bytes_to_str(missing.body)
+    assert_true(missing_body.find('"error"') != -1,
+        "the unauthorized body carries the error member: " + missing_body,
+    )
     var wrong = HeaderMap()
     wrong.set("MCP-Session-Id", sid)
     wrong.set("Authorization", "Bearer bob-token")
@@ -591,12 +618,13 @@ def test_oauth_mode_change_revokes_streams() raises:
     assert_true(_qlen(sub) == 0, "old stream cannot receive protected broadcasts")
     var frame = '{"jsonrpc":"2.0","id":' + String(rid) + ',"result":{}}'
     assert_true(not _try_handle_response_frame(frame, "anonymous-before-oauth"), "old pending sampling is revoked")
-    var rejected = False
+    var revoked = ""
     try:
         _ = mcp_request_sampling('[]', 8, session_id="anonymous-before-oauth")
-    except:
-        rejected = True
-    assert_true(rejected, "old session cannot be a sampling target")
+    except err_rev:
+        revoked = String(err_rev)
+    assert_true(revoked.find("Sampling requires") != -1,
+        "the revoked-target error names the rule: " + revoked)
     mcp_set_oauth_required(False)
 
 
@@ -808,6 +836,7 @@ def main() raises:
 
     var tests = List[String]()
     tests.append("test_unknown_session_rejected")
+    tests.append("test_sampling_target_without_stream")
     tests.append("test_authenticated_session_isolation")
     tests.append("test_sampling_isolation")
     tests.append("test_unprotected_post_unknown_session")
@@ -838,6 +867,8 @@ def main() raises:
         try:
             if name == "test_unknown_session_rejected":
                 test_unknown_session_rejected()
+            elif name == "test_sampling_target_without_stream":
+                test_sampling_target_without_stream()
             elif name == "test_authenticated_session_isolation":
                 test_authenticated_session_isolation()
             elif name == "test_sampling_isolation":

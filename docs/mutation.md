@@ -2080,8 +2080,31 @@ events/redis_bus 3/3、graphql/http 14/14、a2a/client
 **无弯路**——全绿批只耗时探测,处置零修改。
 str 面清零 **90 面**(84 + scope/concurrent/di/events x2/
 graphql-http/a2a x3/agent x2/datastar = 96,去重计 90)。
-## 基线(242 键 3521 发 + str 1312 发 = 3641 杀灭 + 778 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 472:318 轮 0 白名——批 20~24 廿六面全绿零见证)
+## 字符串常量变异第三十九批:批 25 六面(319 轮)
+**批 25 探测六面**:devtools/types 16/16 全绿、cli/options
+10/10 全绿、cli/commands 1 良性、mcp/resources 3 →
+白名 docstring、mcp/wire 11 → 见证收口、mcp/session
+31 → 见证收口(29/29+2 良性)。
+**见证八杀**:①mcp/wire——_parse_input_schema 默认 type
+钉(无 type 键属性 degrade 到 "string";typed 属性保持;
+required 流转)——直调 loads 构造 schema,**注意 wire 绑定
+是 test_mcp_client 不是 test_mcp——见证先写错文件再迁移**;
+②mcp/session——issued sid mcp-session- 前缀钉(75)、
+unauthorized/invalid session 响应体 error 成员钉(174/185,
+_bytes_to_str 解码)、采样三错误文本钉(406/409/416,
+except err_x + find)。
+**白名 3 条**:mcp/resources 17 docstring 示例、session 38
+store 键唯一自洽、session 542 跨引号段。
+**重大弯路(mcp_sse 分发结构)**:**test main 是 tests.append
+名字列表 + if/elif 分发——只 append 不加 elif 分支,用例
+静默不执行**——416 用例五次探针 PASS,二分三轮(diag print
+两个分支都无输出)才发现分发缺失。**方法论:测试计数变化
+(24→25)不等于用例执行;分发式 main 新用例必须同补 elif**。
+**次弯路**:Response.body 是字节列表——String(List) 打印
+数字,用现成 _bytes_to_str。
+fast + full gates 过(288s)。str 面清零 **96 面**。
+## 基线(242 键 3521 发 + str 1358 发 = 3680 杀灭 + 790 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 464:319 轮 4 白名 + mcp 三面 8 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
