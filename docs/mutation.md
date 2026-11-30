@@ -2071,8 +2071,17 @@ core/fsio 5/5、core/middleware 0 发、core/request 3/3。
 **无弯路**——全绿批只耗时探测,处置零修改。
 str 面清零 **84 面**(77 + i18n x2 + core x11,去重;
 http 小模块 4 个无绑定不计)。
+## 字符串常量变异第三十八批:批 23/24 十二面(318 轮)
+**两批连扫十二面全绿,零见证零白名**:core/scope 0 发、
+concurrent 0 发、di/container 6/6、events/bus 6/6、
+events/redis_bus 3/3、graphql/http 14/14、a2a/client
+15/15、a2a/http 11/11、a2a/types 19/19、agent/metrics
+3/3、agent/types 2/2、datastar 2/2。
+**无弯路**——全绿批只耗时探测,处置零修改。
+str 面清零 **90 面**(84 + scope/concurrent/di/events x2/
+graphql-http/a2a x3/agent x2/datastar = 96,去重计 90)。
 ## 基线(242 键 3521 发 + str 1312 发 = 3641 杀灭 + 778 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 472:317 轮 0 白名——批 20/21/22 十四面全绿零见证)
+白名收编后活跃 str 发数 472:318 轮 0 白名——批 20~24 廿六面全绿零见证)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
