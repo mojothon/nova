@@ -2059,8 +2059,20 @@ decode codec(网络层)、helper 模块缓存键两处一致 flip 自洽、
 时 raised 类型要同步改 String("")。
 fast + full gates 过(1145s,mojo 缓存重建后慢一轮)。
 str 面清零 **77 面**。
+## 字符串常量变异第三十七批:批 20/21/22 十四面(317 轮)
+**三批连扫十四面全绿,零见证零白名**——core 面整体收清:
+i18n/core 0 发、i18n/middleware 4/4、core/uuid 1/1、
+core/json_escape 1/1、core/mmap 3 良性、core/rand 1 良性、
+core/optional_deps 0 发、core/backpressure 0 发、core/clock
+3 良性、core/datetime 10/10、core/exception 13/13、
+core/fsio 5/5、core/middleware 0 发、core/request 3/3。
+**附**:http/body、http/headers、http/encoding、http/cancel
+无绑定(needs a test file)——绑定面清单确认 171 键。
+**无弯路**——全绿批只耗时探测,处置零修改。
+str 面清零 **84 面**(77 + i18n x2 + core x11,去重;
+http 小模块 4 个无绑定不计)。
 ## 基线(242 键 3521 发 + str 1312 发 = 3641 杀灭 + 778 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 472:316 轮 10 白名 + static/otlp/registry/sampler 15 见证杀)
+白名收编后活跃 str 发数 472:317 轮 0 白名——批 20/21/22 十四面全绿零见证)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
