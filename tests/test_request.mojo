@@ -19,7 +19,7 @@
 
 from std.collections import Dict, List
 from nova.core.request import NovaRequest
-from nova.http import Request
+from nova.http import Request, HeaderMap
 from nova.testing.check import check
 
 
@@ -154,7 +154,46 @@ def test_query_parsing_and_param_lookup() raises:
     check(_req().param("id") == "", "an unrouted request has no params")
 
 
+def test_flask_proxied_headers_are_grabbed() raises:
+    """Authorization/Content-Type/Cookie are copied at construction."""
+    var hm = HeaderMap()
+    _ = hm.set("Authorization", "Bearer tok")
+    _ = hm.set("Content-Type", "application/json")
+    _ = hm.set("Cookie", "session=1")
+    var inner = Request(method="GET", url="/h")
+    inner.headers = hm^
+    var req = NovaRequest(inner, Dict[String, String]())
+    check(req.header("Authorization") == "Bearer tok",
+          "Authorization survives construction")
+    check(req.header("Content-Type") == "application/json",
+          "Content-Type survives construction")
+    check(req.header("Cookie") == "session=1",
+          "Cookie survives construction")
+
+
+def test_content_type_accessor_and_missing_ct_multipart() raises:
+    """The content_type() accessor answers; bare multipart raises."""
+    var req = _req()
+    req.headers["Content-Type"] = "application/json"
+    check(req.content_type() == "application/json",
+          "the accessor answers the stored content type")
+
+    var bare = _req()
+    var caught = False
+    try:
+        _ = bare.multipart()
+    except e:
+        caught = True
+        check(
+            String(e).startswith("multipart: missing Content-Type"),
+            "the error names the missing header: " + String(e),
+        )
+    check(caught, "multipart without a Content-Type header raises")
+
+
 def main() raises:
+    test_content_type_accessor_and_missing_ct_multipart()
+    test_flask_proxied_headers_are_grabbed()
     test_exact_spelling_answers()
     test_canonically_stored_header_is_reachable_from_lowercase()
     test_lowercase_stored_header_is_reachable_from_any_case()

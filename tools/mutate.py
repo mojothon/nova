@@ -421,6 +421,20 @@ BENIGN_SURVIVORS = {
     # scaffold 151 (310 轮手工探针真收敛): String 分支与 else
     #   分支输出相同(= \"\"),flip 后走 else 结果不变;
     "auto-str: line 151 'String' -> 'Xtring'",
+    # 批 14 (311 轮定性): mmap 71/130/149 C FFI 符号;
+    #   rand 37 /dev/urandom 短读不可模拟;request 353 X- 开头
+    #   字符串首字母 X->X 无变化(BENIGN);
+    "auto-str: line 71 'mmap' -> 'Xmap'",
+    "auto-str: line 130 'munmap' -> 'Xunmap'",
+    "auto-str: line 149 'msync' -> 'Xsync'",
+    "auto-str: line 37 'random_bytes: short read from /dev/urandom' -> 'Xandom_bytes: short read from /dev/urandom'",
+    "auto-str: line 353 'X-Forwarded-For' -> 'X-Forwarded-For'",
+    # request 154/158 (311 轮手工探针真收敛): 构造早期三头抓取
+    #   与尾部 _grab_header(req, 同键)重复,flip 后兜底仍抓;
+    "auto-str: line 154 'Authorization' -> 'Xuthorization'",
+    "auto-str: line 158 'Content-Type' -> 'Xontent-Type'",
+
+
 
 
     # datetime 204 (309 轮定性): 防御性 raise——len>=19 检查先行,

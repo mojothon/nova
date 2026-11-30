@@ -1925,8 +1925,30 @@ reload import x5、scaffold getenv 键 x2。
 字典串内引号转义层级——漏逗号致语法错;③生成代码内容
 断言要与模板逐字对齐(感叹号也不能漏)。
 fast + full gates 过(232s)。str 面清零 **54 面**。
-## 基线(242 键 3521 发 + str 1224 发 = 3604 杀灭 + 750 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 522:310 轮 31 白名 + fsio/options/scaffold 见证杀)
+## 字符串常量变异第三十一批:批 14 六面(311 轮)
+**批 14 域探测六面**:core/middleware 0/0 全绿、
+core/scope 0/0 全绿、core/uuid 1/1 全绿、core/mmap 3 白名
+(C FFI)、core/rand 1 白名(/dev/urandom 短读不可模拟)、
+core/request 6 → 见证收口。
+**request 四见证**:①构造早期三头抓取(Authorization/
+Content-Type/Cookie)——带三头的内核 Request 直测抓取面
+(header() 断言三值);②content_type() 便捷访问器;③
+multipart 无 Content-Type raise startswith(multipart:
+ missing);④154/158 真收敛定性。
+**真收敛一例**:154/158 构造早期三头抓取与尾部 _grab_header
+(同键)重复——flip 后 189/192 行兜底仍抓。
+**白名 5 条**:mmap mmap/munmap/msync C FFI x3、rand
+short-read 不可模拟、XFF X-开头 flip 无变化(BENIGN)。
+**弯路三条**:①verdict 类内容检查要锚定调用形态;②
+HeaderMap 赋值须 hm^ transfer 但 Request 参数借用传递时
+NovaRequest(inner) 不带 ^(借用传参消 transfer 无效警告);
+③分析 SURV 前先 grep 同键的第二抓取点——重复代码路径是
+收敛主因。
+fast + full gates 过(342s,zero-warning 门三修:docstring
+大写 + hm^ transfer + inner 借用传参)。
+str 面清零 **57 面**。
+## 基线(242 键 3521 发 + str 1228 发 = 3605 杀灭 + 753 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 517:311 轮 5 白名 + request 4 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
