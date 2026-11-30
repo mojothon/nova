@@ -167,11 +167,37 @@ def test_not_found() raises:
     assert_status(resp, 404, "missing path → 404")
     # 路径不存在时不带 Allow；这条是「两种未命中又混回同一个答案」的早期信号
     assert_true(String(resp.headers.get("Allow")) == "", "404 keeps quiet about methods")
+    assert_true(
+        body_text(resp).find("Route not found") != -1,
+        "404 detail names the miss: " + body_text(resp),
+    )
 
     # V2-02：路径在、动词不在 ⇒ 405 + Allow（改之前这里是 404）
     var resp2 = client.post("/hello")
     assert_status(resp2, 405, "wrong method → 405")
     assert_true(String(resp2.headers.get("Allow")) == "GET", "Allow names the method that does work")
+    assert_true(
+        body_text(resp2).find("allowed: GET") != -1,
+        "405 detail names the allowed method: " + body_text(resp2),
+    )
+
+
+def mw_passthrough(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    return pipeline.next(req^)
+
+
+def test_miss_terminal_405_detail() raises:
+    """With an onion, the 405 miss flows through the terminal + problem fill."""
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(mw_passthrough))
+    app.get("/typed", h_hello)
+    var client = TestClient.from_app(app)
+    var resp = client.post("/typed")
+    assert_status(resp, 405, "wrong verb is a 405 through the terminal")
+    assert_true(
+        body_text(resp).find("allowed: GET") != -1,
+        "the terminal detail names the allowed method: " + body_text(resp),
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -434,7 +460,25 @@ def test_path_only_query_strip() raises:
     assert_true(_path_only("?x=1") == "", "a leading '?' strips to empty")
 
 
+def test_typed_empty_error_body_is_untouched() raises:
+    """An empty 4xx that already has a Content-Type is not rewritten."""
+    var app = Nova()
+
+    def h_empty(req: NovaRequest) raises -> Response:
+        var r = Response(status=429)
+        r.headers.set("Content-Type", "application/vnd.custom")
+        return r^
+
+    app.get("/throttled", h_empty)
+    var client = TestClient.from_app(app)
+    var resp = client.get("/throttled")
+    assert_status(resp, 429, "the typed empty error body is untouched")
+    assert_equal(body_text(resp), "", "no problem body is invented")
+
+
 def main() raises:
+    test_miss_terminal_405_detail()
+    test_typed_empty_error_body_is_untouched()
     var total = 0
     var passed = 0
 

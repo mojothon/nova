@@ -808,8 +808,26 @@ def _method_not_allowed(req: NovaRequest) raises -> Response:
     return resp^
 
 
+def case_miss_terminal_405_detail() raises:
+    """With the onion, a 405 miss flows through the terminal fill."""
+    var app = _app_with_problems()
+    var client = TestClient.from_app(app)
+    var resp = client.post("/allowed")
+    check(resp.status == 405, "wrong verb is a 405")
+    var body = body_text(resp)
+    check(
+        body.find("allowed: GET") != -1,
+        "the detail names the allowed method: " + body,
+    )
+    check(
+        String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
+        "the terminal fill stamps the problem content type",
+    )
+
+
 def main() raises:
     """Run every problem-details case."""
+    case_miss_terminal_405_detail()
     print("[nova.http] problem details (RFC 9457)")
     case_strip_instance_removes_the_member_cleanly()
     case_legacy_body_is_the_exact_reverse()

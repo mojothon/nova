@@ -74,6 +74,10 @@ def test_default_limit_rejects_oversize() raises:
     var huge_body = _body_of_size(10 * 1024 * 1024 + 1)  # 10 MiB + 1 B
     var resp = client.post("/echo", body=huge_body^)
     _assert_status(resp, 413, "10MiB+1 body exceeds default limit → 413")
+    _assert_true(
+        body_text(resp).find("Request body too large") != -1,
+        "the 413 body names the limit: " + body_text(resp),
+    )
     print("[PASS] default_limit_rejects_oversize")
 
 

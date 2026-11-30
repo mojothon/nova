@@ -440,6 +440,41 @@ BENIGN_SURVIVORS = {
     "auto-str: line 75 'PyDict_SetItem' -> 'XyDict_SetItem'",
     "auto-str: line 114 ' or simple == ' -> 'Xor simple == '",
     "auto-str: line 123 ' or simple == ' -> 'Xor simple == '",
+    # 批 16 (313 轮定性): gateway 37/48 docstring 内 python 示例、
+    #   103 PyBytes C FFI;graceful 120 pthread_join FFI、
+    #   227/232 signal 注册路径无测试面;auth 48 X- 开头 flip
+    #   无变化(BENIGN)、55 跨引号段;
+    "auto-str: line 37 'legacy' -> 'Xegacy'",
+    "auto-str: line 48 'legacy' -> 'Xegacy'",
+    "auto-str: line 103 'PyBytes_FromStringAndSize' -> 'XyBytes_FromStringAndSize'",
+    "auto-str: line 120 'pthread_join' -> 'Xthread_join'",
+    "auto-str: line 227 'signal' -> 'Xignal'",
+    "auto-str: line 232 'signal' -> 'Xignal'",
+    "auto-str: line 48 'X-API-Key' -> 'X-API-Key'",
+    "auto-str: line 55 ' and self.value != ' -> 'Xand self.value != '",
+    # app_handler 506 (313 轮探针): raw-route body limit 不可达——
+    #   普通 route 在 serve 入口 220 区先拦,detail 同文本;
+    #   564/567 terminal reason wire-only(TestClient 重建响应丢 reason);
+    "auto-str: line 506 'Request body too large' -> 'Xequest body too large'",
+    "auto-str: line 564 'Method Not Allowed' -> 'Xethod Not Allowed'",
+    "auto-str: line 567 'Not Found' -> 'Xot Found'",
+    # graphql/types 批 16 (313 轮): 384 docstring no-budget 注;999
+    #   subscribe() 的 mutation 分支无测试面;1192 context
+    #   custom_directives 覆盖路径无测试装配(context 恒空 dict);
+    "auto-str: line 384 'no budget' -> 'Xo budget'",
+    "auto-str: line 999 'mutation' -> 'Xutation'",
+    "auto-str: line 1192 'custom_directives' -> 'Xustom_directives'",
+    # 1172 (313 轮): subscribe() 的 variables 键——subscribe 内部
+    #   无测试装配,与 977/999 同族;
+    "auto-str: line 1172 'variables' -> 'Xariables'",
+    # 449 (313 轮定性): 防御性不可达——dict/list 分支容量检查
+    #   保持不变量 nodes+pending ≤ max,pop 时 nodes 永不超;
+    "auto-str: line 449 'GraphQL input node budget exceeded' -> 'XraphQL input node budget exceeded'",
+
+
+
+
+
 
 
 

@@ -391,7 +391,26 @@ def test_any_stays_out_of_introspection() raises:
 # ── Runner ───────────────────────────────────────────────────────────────
 
 
+def test_wsgi_bad_status_raises() raises:
+    """A WSGI status without a leading code is rejected by name."""
+    var src = _wsgi_source().replace("201 Created", "NOK")
+    var ns = _inject(src)
+    var gw = WSGIApp(_get(ns, "_test_wsgi_app"))
+    var req = _make_request("GET", "/hello")
+    var caught = False
+    try:
+        _ = gw.handle(req)
+    except err:
+        caught = True
+        _assert_true(
+            String(err).find("gateway: status carries no leading status code") != -1,
+            "the error names the malformed status: " + String(err),
+        )
+    _assert_true(caught, "a non-numeric WSGI status is rejected")
+
+
 def main() raises:
+    test_wsgi_bad_status_raises()
     test_wsgi_get()
     test_wsgi_post_body()
     test_asgi_get()

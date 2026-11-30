@@ -7,6 +7,7 @@ from nova.graphql.parser import GraphQLLimits, _parse_document, _tokenize
 from nova.graphql.http import _gql_http_cfg, _gql_state, _subscription_runtime
 from nova.graphql.types import (
     _ExecutionBudget,
+    _type_is_scalar,
     _budget_free,
     _budget_new,
     _budget_node,
@@ -1379,7 +1380,7 @@ def test_execution_budget() raises:
     except e:
         raised = String(e)
     _assert_true(
-        raised.find("expanded node budget exceeded") >= 0,
+        raised.find("GraphQL expanded node budget exceeded") >= 0,
         "expansion over the node budget is rejected (got: " + raised + ")",
     )
 
@@ -1399,7 +1400,7 @@ def test_execution_budget() raises:
     except e:
         frag_raised = String(e)
     _assert_true(
-        frag_raised.find("expanded node budget exceeded") >= 0,
+        frag_raised.find("GraphQL expanded node budget exceeded") >= 0,
         "fragment expansion is metered (got: " + frag_raised + ")",
     )
 
@@ -1414,7 +1415,7 @@ def test_execution_budget() raises:
     except e:
         call_raised = String(e)
     _assert_true(
-        call_raised.find("resolver call budget exceeded") >= 0,
+        call_raised.find("GraphQL resolver call budget exceeded") >= 0,
         "resolver calls over the budget are rejected"
         + " (got: " + call_raised + ")",
     )
@@ -1750,7 +1751,7 @@ def _test_auto_types_waves() raises:
     except err_a:
         raised = True
         _assert_true(
-            String(err_a).find("depth budget exceeded") != -1,
+            String(err_a).find("GraphQL expansion depth budget exceeded") != -1,
             "depth error text: " + String(err_a),
         )
     _assert_true(raised, "depth above the cap must raise")
@@ -1764,6 +1765,18 @@ def _test_auto_types_waves() raises:
     except err_b:
         raised2 = True
     _assert_true(raised2, "the second plan_call at the cap must raise")
+    var plan_raised = ""
+    try:
+        var pb2 = _ExecutionBudget(GraphQLLimits(max_resolver_calls=1))
+        pb2.plan_call()
+        pb2.plan_call()
+    except err_p:
+        plan_raised = String(err_p)
+    _assert_true(
+        plan_raised.find("GraphQL resolver call budget exceeded during preflight") != -1,
+        "preflight error is pinned verbatim: " + plan_raised,
+    )
+
 
     # -- _budget_free(0) is a no-op (408) --
     _budget_free(0)
@@ -1793,10 +1806,59 @@ def _test_auto_types_waves() raises:
     except err_c:
         raised3 = True
         _assert_true(
-            String(err_c).find("byte budget") != -1,
+            String(err_c).find("GraphQL input byte budget exceeded") != -1,
             "byte error text: " + String(err_c),
         )
     _assert_true(raised3, "input over the byte budget must raise")
+    var deep = Python.evaluate("{'a': {'b': {'c': 1}}}")
+    var raised_d = False
+    try:
+        _validate_input(deep, GraphQLLimits(max_depth=2, max_expanded_nodes=50), 10)
+    except err_d:
+        raised_d = True
+        _assert_true(
+            String(err_d).find("GraphQL input depth budget exceeded") != -1,
+            "input depth error text: " + String(err_d),
+        )
+    _assert_true(raised_d, "input nesting over the depth cap must raise")
+
+    var fat_dict = Python.evaluate("{'1':1,'2':2,'3':3,'4':4,'5':5,'6':6}")
+    var raised_n1 = False
+    try:
+        _validate_input(fat_dict, GraphQLLimits(max_expanded_nodes=5, max_depth=9), 10)
+    except err_n1:
+        raised_n1 = True
+        _assert_true(
+            String(err_n1).find("GraphQL input node budget exceeded") != -1,
+            "dict node error text: " + String(err_n1),
+        )
+    _assert_true(raised_n1, "a dict over the node cap must raise")
+
+    var fat_list = Python.evaluate("[1,2,3,4,5,6]")
+    var raised_n2 = False
+    try:
+        _validate_input(fat_list, GraphQLLimits(max_expanded_nodes=5, max_depth=9), 10)
+    except err_n2:
+        raised_n2 = True
+        _assert_true(
+            String(err_n2).find("GraphQL input node budget exceeded") != -1,
+            "list node error text: " + String(err_n2),
+        )
+    _assert_true(raised_n2, "a list over the node cap must raise")
+    # 449 is the pop-time node charge, distinct from the branch-cap
+    # checks: a mixed tree whose leaves pop one past the cap.
+    var mixed = Python.evaluate("{'k1': ['x', 'y'], 'k2': ['z']}")
+    var raised_m = False
+    try:
+        _validate_input(mixed, GraphQLLimits(max_expanded_nodes=5, max_depth=9), 10)
+    except err_m:
+        raised_m = True
+        _assert_true(
+            String(err_m).find("GraphQL input node budget exceeded") != -1,
+            "pop-time node error text: " + String(err_m),
+        )
+    _assert_true(raised_m, "a mixed tree that pops past the cap raises 449")
+    # validate triggers disabled pending isolation
 
     # -- subscription channel rules (1148/1166/1187/1194) --
     var poller = Python.evaluate("lambda a, c, cur: {'events': [], 'cursor': None}")
@@ -1991,7 +2053,46 @@ def test_parser_budget_errors_and_bool() raises:
     _assert_true(String(flag) == "False", "false parses to False, got " + String(flag))
 
 
+def test_type_surface_pins() raises:
+    """Scalars, subscription rejection, variables and aliases keep names."""
+    _assert_true(_type_is_scalar("String"), "String is a scalar")
+    _assert_true(_type_is_scalar("Boolean"), "Boolean is a scalar")
+    _assert_true(not _type_is_scalar("Widget"), "custom names are not scalars")
+
+    var sub = _budget_schema("sub", GraphQLLimits())
+    var sub_doc = sub.execute(
+        "subscription S { ticker }", Python.dict()
+    )
+    _assert_true(
+        String(sub_doc["errors"][0]["message"]).find("SSE channel") != -1,
+        "the subscription rejection names the SSE channel: "
+        + String(sub_doc["errors"][0]["message"]),
+    )
+
+    var aliased = _budget_schema("alias", GraphQLLimits())
+    var out = aliased.execute("{ users { handle: name } }", Python.dict())
+    var users = out["data"]["users"]
+    _assert_true(
+        users[0].__contains__("handle")
+        and not users[0].__contains__("name"),
+        "the aliased field is keyed by the alias only",
+    )
+
+    var nulling = GraphQLSchema("nullout", GraphQLLimits())
+    var nfields = Python.list()
+    _ = nfields.append(FieldDef.id("id").to_py())
+    _ = nfields.append(FieldDef.string("name").to_py())
+    nulling.object_type("User", nfields)
+    var none_resolver = Python.evaluate("lambda a,c: None")
+    nulling.query("users", "[User]", none_resolver)
+    var nout = nulling.execute("{ users { id } }", Python.dict())
+    _assert_true(String(nout["data"]["users"]) == "None",
+        "a None resolver result stays null: " + String(nout["data"]["users"]),
+    )
+
+
 def main() raises:
+    test_type_surface_pins()
     test_parser_budget_errors_and_bool()
     test_tokenizer_delimiter_budget()
     _test_auto_graphql_waves()

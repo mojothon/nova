@@ -1962,8 +1962,37 @@ token budget——max_tokens=2 + { a b c } 触发;④false 字面量
 helper(它用默认 limits,永远不超)——直接 try/except + 显式
 小 limits 构造触发面。
 fast + full gates 过(261s)。str 面清零 **62 面**。
-## 基线(242 键 3521 发 + str 1234 发 = 3606 杀灭 + 756 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 512:312 轮 5 白名 + parser 4 见证杀)
+## 字符串常量变异第三十三批:批 16 六面(313 轮)
+**批 16 域探测六面**:events/types 3/3 全绿、
+graphql-parser 已清(312 轮)、gateway 6、graceful 3 白名、
+graphql/types 26 → 见证收口、app_handler 5 → 见证收口、
+http/auth 2 白名。
+**见证九杀**:①gateway——wsgi 非数字 status 触发 raise
+(mock wsgi 201 Created→NOK 替换)——139 杀;②app_handler——
+404/405 reason+detail 断言(405 terminal 405 detail 含
+allowed: GET——600 杀)+ typed-empty 4xx 不可重写(597 杀)
++ 413 body 名限额(220 区 detail 杀——506 白名注 raw-route
+不可达);③graphql/types——_type_is_scalar 直调(280/281)、
+subscription execute 拒绝消息 SSE channel 钉(977)、别名键
+输出(1680)、None resolver → null(216)、validate/byte/
+node/depth/preflight 五消息钉+触发(362/364/369/374/469/
+451/455/462)。
+**真收敛/白名 21 条**:gateway docstring python 示例 x2 +
+FFI;graceful pthread_join FFI + signal 注册无面 x3;
+app_handler 506 raw-route 不可达 + 564/567 terminal reason
+wire-only(TestClient 重建响应丢 reason);auth X- 开头
+BENIGN + 跨引号段;graphql/types FFI x8 + docstring +
+subscribe() 三分支无测试装配(977 已杀/999/1172) + 1192
+context 覆盖无装配 + 449 防御性不可达(容量检查保持
+nodes+pending ≤ max 不变量)。
+**弯路两条**:①**探针残留未恢复——Xields 探针残留在
+types.mojo,基线 809 用例挂,二分五轮才定位**——探针后
+git status --short 核对是硬规矩;②404/405 reason 只在 wire
+状态行可见,TestClient 重建响应——断言要落在 body detail。
+fast + full gates 过(206s,problem_details docstring 位置
+门再应验)。str 面清零 **67 面**。
+## 基线(242 键 3521 发 + str 1264 发 = 3615 杀灭 + 768 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 494:313 轮 21 白名 + gateway/app_handler/auth/graphql-types 9 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
