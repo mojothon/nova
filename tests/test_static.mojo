@@ -333,6 +333,7 @@ def _test_status_reason_pins() raises:
     """The reason phrases travel verbatim on every error and
     conditional reply (auto-str pins)."""
     _setup_test_dir()
+    _write_pattern_file()
     var app = Nova()
     app.mount_static("/static", StaticFiles("/tmp/nova_static_test"))
     var client = TestClient.from_app(app)

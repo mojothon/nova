@@ -74,26 +74,29 @@ def _contains(haystack: String, needle: String) -> Bool:
 
 
 def test_validate() raises:
-    var raised = False
+    var raised = ""
     try:
         _ = TraceSampler("bogus")
-    except:
-        raised = True
-    assert_true(raised, "unknown kind should raise")
+    except err_k:
+        raised = String(err_k)
+    assert_true(raised.find("invalid sampler kind") != -1,
+        "the kind error names the invariant: " + raised)
 
-    raised = False
+    raised = ""
     try:
         _ = TraceSampler(SAMPLER_RATIO, -0.1)
-    except:
-        raised = True
-    assert_true(raised, "negative ratio should raise")
+    except err_l:
+        raised = String(err_l)
+    assert_true(raised.find("sampler ratio must be in [0.0, 1.0]") != -1,
+        "the ratio error names its range: " + raised)
 
-    raised = False
+    raised = ""
     try:
         _ = TraceSampler(SAMPLER_RATIO, 1.5)
-    except:
-        raised = True
-    assert_true(raised, "ratio > 1 should raise")
+    except err_h:
+        raised = String(err_h)
+    assert_true(raised.find("sampler ratio must be in [0.0, 1.0]") != -1,
+        "the >1 ratio error names its range: " + raised)
 
     # Non-ratio kinds accept any in-range ratio without using it.
     var s = TraceSampler(SAMPLER_ALWAYS, 0.5)
@@ -397,12 +400,13 @@ def test_trace_id_parsing_edges() raises:
     non-hex byte is an error, and a short id contributes what it has."""
     # A non-hex byte anywhere in the first 16 must raise — a silently
     # misparsed id would make inconsistent sampling across services.
-    var raised = False
+    var raised = ""
     try:
         _ = sampler_ratio_sample(0.5, "0123456789abcdzz0123456789abcdef")
-    except:
-        raised = True
-    assert_true(raised, "a non-hex byte raises")
+    except err_x:
+        raised = String(err_x)
+    assert_true(raised.find("trace id contains a non-hex character") != -1,
+        "the non-hex error names the violation: " + raised)
 
     # A short id contributes only its own digits: "0001" and
     # "0000000000000001" are the same 64-bit value.

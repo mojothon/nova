@@ -2031,8 +2031,36 @@ json 模块恒在)+ 428-434 LoggerConfig._level_rank 无测试面
 天然免疫分隔符变化,但 json.loads 对非法 escape 直接崩——
 u00 钉靠崩溃而非比较值。
 fast + full gates 过(264s)。str 面清零 **73 面**。
-## 基线(242 键 3521 发 + str 1280 发 = 3624 杀灭 + 769 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 484:315 轮 7 白名 + logger 4 见证杀;logger 绑定改 test_logger_fields)
+## 字符串常量变异第三十六批:批 19 六面(316 轮)
+**批 19 域探测六面**:http/client 0 发、cache/redis_cache
+2/2 全绿、http/static 52 → 见证全杀(46/46+6 良性)、
+observability/otlp 13 → 白名 8、observability/registry
+9 → 见证清零、observability/sampler 6 → 见证清零。
+**前置修复(真回归)**:test_static 基线崩——**_write_pattern_
+file 在用例之后才调用,此前全靠 /tmp/nova_static_test 残留
+撑着;清残留暴露顺序 bug**——把 fixture 调用移进 _test_status_
+reason_pins,干净环境两遍过。
+**见证 15 杀**:①static 46 全杀(fixture 修复后 52 发全绿;
+mime 表/Range/ETag/If-None-Match/416 reason 全钉);
+②sampler——invalid kind/ratio 范围/non-hex trace id 三
+错误消息钉(try/except err 改 String(err) 断言 find);
+③registry——# HELP 与 # TYPE 注释行钉(histogram 用例)
++ bucket +Inf 行;④otlp——helper 模块注册/版本/payload
+属性(改白名后 6/6)。
+**白名 10 条**:otlp docstring 示例、helper python 源码内
+decode codec(网络层)、helper 模块缓存键两处一致 flip 自洽、
+版本 fallback(VERSION 恒在)、NOVA_OTLP_TIMEOUT_S env 键无
+测试设置、registry +Inf 跨引号段、sampler docstring 'ratio'。
+**弯路三条**:①**fixture 残留依赖——测试应自足,清 /tmp 残留
+是验证顺序 bug 的手段**(本轮清 nova_static_test 暴露);
+②磁盘 480M 会杀死 mutate(mutant bin ~200M/发)——mojo
+编译缓存 .mojo_cache 20G 可安全清,但 deleted-open 可能
+延迟释放;③except: bare → except err_x 改 String(err_x) 断言
+时 raised 类型要同步改 String("")。
+fast + full gates 过(1145s,mojo 缓存重建后慢一轮)。
+str 面清零 **77 面**。
+## 基线(242 键 3521 发 + str 1312 发 = 3641 杀灭 + 778 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 472:316 轮 10 白名 + static/otlp/registry/sampler 15 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

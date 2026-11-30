@@ -482,6 +482,22 @@ BENIGN_SURVIVORS = {
     "auto-str: line 430 'info' -> 'Xnfo'",
     "auto-str: line 432 'warn' -> 'Xarn'",
     "auto-str: line 434 'error' -> 'Xrror'",
+    # otlp/registry/sampler 批 19 (316 轮): otlp 19 docstring 示例;
+    #   141 helper python 源码内 decode codec(网络层);219/223
+    #   helper 模块缓存键两处一致 flip 自洽;254/256 版本 fallback
+    #   VERSION 文件恒在;400 env 键无测试设置;registry 400 跨引号段;
+    #   sampler 38 docstring;
+    "auto-str: line 19 'http://localhost:4318/v1/traces' -> 'Xttp://localhost:4318/v1/traces'",
+    "auto-str: line 141 'utf-8' -> 'Xtf-8'",
+    "auto-str: line 219 '_nova_otlp_helper' -> 'Xnova_otlp_helper'",
+    "auto-str: line 223 '_nova_otlp_helper' -> 'Xnova_otlp_helper'",
+    "auto-str: line 254 '1.0.0' -> 'X.0.0'",
+    "auto-str: line 256 '1.0.0' -> 'X.0.0'",
+    #   otlp 402 (316 轮): NOVA_OTLP_TIMEOUT_S env 键无测试设置;
+    "auto-str: line 402 'NOVA_OTLP_TIMEOUT_S' -> 'XOVA_OTLP_TIMEOUT_S'",
+    "auto-str: line 400 ' + inf + ' -> 'X+ inf + '",
+    "auto-str: line 38 'ratio' -> 'Xatio'",
+
 
 
 

@@ -234,6 +234,13 @@ def case_histogram_boundaries_keep_their_text() raises:
         body.find('nova_test_buckets_bucket{le="+Inf"} 2') >= 0,
         "+Inf 永远计数",
     )
+    # the exposition header lines carry the HELP/TYPE comments verbatim
+    check(body.find("# HELP nova_test_buckets ") >= 0,
+        "the HELP comment names the metric",
+    )
+    check(body.find("# TYPE nova_test_buckets histogram") >= 0,
+        "the TYPE comment names the kind",
+    )
     check(
         abs(parse_decimal("1e-3") - 0.001) < 1e-9,
         "parse_decimal 读指数写法",
