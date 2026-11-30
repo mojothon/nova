@@ -78,6 +78,15 @@ def _last_field(key: String) raises -> String:
     )
 
 
+def _last_ts() raises -> String:
+    """The raw ``ts`` member of the last record, verbatim."""
+    return String(
+        Python.evaluate(
+            "lambda s: str(__import__('json').loads(s)['ts'])"
+        )(PythonObject(_last_line()))
+    )
+
+
 def _last_keys() raises -> String:
     """Sorted key list of the last record, as Python ``repr``s it."""
     return String(
@@ -106,6 +115,16 @@ def _scalars_render_natively() raises:
     check(_last_field("tr") == "true", "True renders as JSON true, not 1")
     check(_last_field("fa") == "false", "False renders as JSON false, not 0")
     check(_last_field("nil") == "null", "None renders as JSON null")
+    var ts = _last_ts()
+    check(ts.find("-") != -1 and ts.endswith("+00:00"),
+        "the ts member is the verbatim ISO stamp: " + ts,
+    )
+    check(ts.find("T") != -1, "the ts member carries the date-time T: " + ts)
+    # control chars take the u00XX path through the hex table
+    log_info("ctl", Python.evaluate("lambda: {'c': chr(1)}")())
+    check(_last_field("c") == '"\\u0001"',
+        "0x01 renders through the u00XX hex table",
+    )
 
 
 def _strings_keep_their_bytes() raises:

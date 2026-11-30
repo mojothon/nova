@@ -2008,8 +2008,31 @@ post miss)**——405 terminal fill 细节面成立。
 (title-only doc),detail 断言必须走透传洋葱;③python 多行
 插入换行丢失致 "429")    check( 同行——插入后跑 fmt 前先编译。
 fast + full gates 过(248s)。str 面清零 **69 面**。
+## 字符串常量变异第三十五批:批 18 六面(315 轮)
+**批 18 域探测六面**:http/negotiation 5/5 全绿、
+observability/metrics 0 发、observability/health 11/11
+全绿、validation/field 0 发、observability/logger
+36 → 见证收口(绑定改 test_logger_fields)、http/multipart
+待扫。
+**关键决策**:logger 原绑 test_logging_unit 只覆盖 level
+gate 与 _json_str——**_field_value_json/fields_of/_py_json_
+dumps 的完整 C API 分类面在 test_logger_fields**——改绑后
+6 发即杀。**教训:绑定面不等于测试面,先盘点哪个测试文件
+真正覆盖模块的哪半**。
+**logger 四杀**:①ts 钉(_last_ts() 验证 verbatim ISO stamp
++ T/+00:00)——299;②u00XX hex 表钉(chr(1) → u0001 re-dump
+比较)——81;③json import/dumps 属性/ensure_ascii(改绑后
+nested fallback 用例杀)——201/207/219;④null/true/false
+标量分类——250/252/254。
+**白名 7 条**:206/213/229 json 失败路径不可模拟(python
+json 模块恒在)+ 428-434 LoggerConfig._level_rank 无测试面
+(gate 在 utils.logging 层)。
+**弯路两条**:①同上绑定面教训;②_Last_field re-dump 比较
+天然免疫分隔符变化,但 json.loads 对非法 escape 直接崩——
+u00 钉靠崩溃而非比较值。
+fast + full gates 过(264s)。str 面清零 **73 面**。
 ## 基线(242 键 3521 发 + str 1280 发 = 3624 杀灭 + 769 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 491:314 轮 1 白名 + problem 8 见证杀)
+白名收编后活跃 str 发数 484:315 轮 7 白名 + logger 4 见证杀;logger 绑定改 test_logger_fields)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
