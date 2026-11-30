@@ -2103,8 +2103,39 @@ store 键唯一自洽、session 542 跨引号段。
 **次弯路**:Response.body 是字节列表——String(List) 打印
 数字,用现成 _bytes_to_str。
 fast + full gates 过(288s)。str 面清零 **96 面**。
-## 基线(242 键 3521 发 + str 1358 发 = 3680 杀灭 + 790 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 464:319 轮 4 白名 + mcp 三面 8 见证杀)
+## 字符串常量变异第四十批:批 26 六面(320 轮)
+**批 26 mcp 剩余六面全清**:mcp/oauth 62/62 全绿、
+mcp/sse 5 → https 拒绝钉、mcp/client 31 → 改绑
+test_mcp_client 后 24/24、mcp/dispatch 34 → 25/25、
+mcp/registration+server 白名 docstring x3。
+**改绑(方法续)**:client 原绑 test_mcp_client_sse 只测
+SSE 传输——**JSON 解析面(list_tools/call_tool/resources/
+prompts/sampling)在 test_mcp_client**——改绑后 23 杀。
+**见证 31 杀**:①sse——_split_base_url https 拒绝规则钉;
+②client——error 前缀 MCP JSON-RPC 钉(710);③dispatch——
+initialize caps tools/resources/prompts 三键钉(249/252/255)、
+arguments 流转钉(name Alice 而非 fallback World——308)、
+parse error 钉(173)、POST auth gate 用例一箭四雕
+(无 bearer 401+error 成员——55/66、bogus sid 404——62、
+无 sid tools/list 400+error 键——73、broken json 无 sid
+400+error 键——70)、rate limit 用例(store 键 rpm/last/
+tokens——114-122、time import——120)。
+**白名 6 条**:registration/server/client docstring x4、
+dispatch 跨引号段 87、response-frame sid 168(sse 层测过)、
+dispatch 225/296/407/438 raise 消息被 handler 泛化为
+Internal error 不透传、475 timeout 手写变异覆盖。
+**弯路五条**:①**分发式 test main 只 append 不加 elif**
+(上轮教训再现,本轮直接同补);②**raise 消息被 500 Internal
+error 泛化——先验证消息是否透传再写 find 钉**(unknown/
+missing params 三钉全退回);③**TestClient.post 的 body/
+headers 每次转移所有权——循环内第二次 post 用已转移值
+编译错,循环体用 fresh body**;④**oauth token 是一次性?
+不——是 required 状态被用例中途关闭导致 no_sid 200**;
+⑤**_oauth_store().clear() 清整个 cfg 导致 tokens 键丢失——
+只清 tokens 子 dict**。
+fast(1471ms) + full(228s) gates 过。str 面清零 **102 面**。
+## 基线(242 键 3521 发 + str 1468 发 = 3765 杀灭 + 815 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 451:320 轮 6 白名 + mcp 剩余四面 31 见证杀;client 改绑 test_mcp_client)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

@@ -26,6 +26,11 @@ from nova.http.responses import Response
 from nova.testing.client import TestClient, body_text, body_json
 
 from nova.mcp.dispatch import mcp_set_verbose_tool_errors
+from nova.mcp.dispatch import mcp_set_rate_limit, mcp_rate_limit_reset
+from nova.mcp.oauth import mcp_set_oauth_required, _oauth_store
+from nova.http.request import Request
+from nova.core.request import NovaRequest
+from flare.net import SocketAddr, IpAddr
 from nova.mcp.server import mcp_mount
 from nova.mcp.types import (
     JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
@@ -262,7 +267,7 @@ def test_server_register_tool() raises:
 
 def test_mcp_integration_initialize() raises:
     """Initialize request returns server info + capabilities."""
-    var caps = McpServerCapabilities(tools=True)
+    var caps = McpServerCapabilities(tools=True, resources=True, prompts=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
         McpTool(name="greet", description="Greet a user", handler_name="greet"),
@@ -289,6 +294,16 @@ def test_mcp_integration_initialize() raises:
     var parsed = body_json(resp)
     var result = parsed["result"]
     assert_true(result["protocolVersion"].string_value() == "2024-11-05", "protocol version match")
+    var caps_result = result["capabilities"]
+    assert_true(caps_result.is_object() and caps_result["tools"].is_object(),
+        "the initialize response advertises the tools capability",
+    )
+    assert_true(caps_result["resources"].is_object(),
+        "the initialize response advertises the resources capability",
+    )
+    assert_true(caps_result["prompts"].is_object(),
+        "the initialize response advertises the prompts capability",
+    )
 
 
 def test_mcp_integration_tools_list() raises:
@@ -335,7 +350,7 @@ def test_mcp_integration_tools_call() raises:
 
     var call_body = _str_to_bytes(
         '{"jsonrpc":"2.0","id":3,"method":"tools/call",'
-        '"params":{"name":"greet","arguments":{"name":"World"}}}'
+        '"params":{"name":"greet","arguments":{"name":"Alice"}}}'
     )
     var headers = HeaderMap()
     headers.set("Content-Type", "application/json")
@@ -349,7 +364,174 @@ def test_mcp_integration_tools_call() raises:
 
     var first_block = content[Int(0)]
     assert_true(first_block["type"].string_value() == "text", "content type should be text")
-    assert_true(first_block["text"].string_value() == "Hello, World!", "should greet World")
+    assert_true(first_block["text"].string_value() == "Hello, Alice!",
+        "the arguments JSON flows into the handler",)
+
+
+def test_mcp_integration_parse_error() raises:
+    """Invalid JSON returns the JSON-RPC parse error, 400."""
+    var caps = McpServerCapabilities()
+    var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
+    mcp_init_server(server^)
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+    var body = _str_to_bytes('{"jsonrpc":"2.0", broken')
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    headers.set("Content-Type", "application/json")
+    var resp = client.post("/mcp", body=body^, headers=headers^)
+    assert_true(resp.status == 400, "broken JSON must be 400, got " + String(resp.status))
+    var perr = body_text(resp)
+    assert_true(perr.find("Parse error") != -1,
+        "the parse-error reply names the failure: " + perr,
+    )
+
+
+def _mcp_get_req(var headers: HeaderMap) raises -> NovaRequest:
+    var req = Request(
+        method=String("GET"),
+        url=String("/mcp"),
+        body=List[UInt8](),
+        version=String("HTTP/1.1"),
+        peer=SocketAddr(IpAddr(String("127.0.0.1"), False), UInt16(0)),
+        expose_errors=True,
+    )
+    req.headers = headers^
+    return NovaRequest(req, Dict[String, String]())
+
+
+def test_mcp_integration_get_gates() raises:
+    """GET /mcp carries the same auth and session gates as POST."""
+    var oauth_cfg = _oauth_store()
+    _ = oauth_cfg["tokens"].clear()
+    mcp_set_oauth_required(True)
+    var no_auth = mcp_handler_get(_mcp_get_req(HeaderMap()))
+    assert_true(no_auth.status == 401, "unauthenticated GET must 401")
+    var unauth_body = body_text(no_auth)
+    assert_true(unauth_body.find('"error"') != -1,
+        "the unauthorized GET body carries the error member: " + unauth_body,
+    )
+    mcp_set_oauth_required(False)
+    var no_sid = mcp_handler_get(_mcp_get_req(HeaderMap()))
+    assert_true(no_sid.status == 400, "GET without MCP-Session-Id must 400")
+    var no_sid_body = body_text(no_sid)
+    assert_true(no_sid_body.find("Missing MCP-Session-Id") != -1,
+        "the missing-session reply names the header: " + no_sid_body,
+    )
+
+
+def test_mcp_integration_post_auth_gate() raises:
+    """POST /mcp honors the OAuth bearer gate and the issued session id."""
+    var oauth2 = _oauth_store()
+    _ = oauth2["tokens"].clear()
+    mcp_set_oauth_required(True)
+    var caps = McpServerCapabilities()
+    var server = McpServer(McpServerInfo("AuthTest", "0.1"), caps)
+    mcp_init_server(server^)
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var init_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize",'
+        '"params":{"protocolVersion":"2024-11-05","capabilities":{},'
+        '"clientInfo":{"name":"t","version":"1"}}}'
+    )
+
+    var denied = client.post("/mcp", body=init_body.copy(), headers=headers.copy())
+    assert_true(denied.status == 401, "a POST without a bearer must 401")
+    var denied_body = body_text(denied)
+    assert_true(denied_body.find('"error"') != -1,
+        "the 401 reply carries the error member: " + denied_body,
+    )
+
+    var oauth = _oauth_store()
+    var tokens = oauth["tokens"]
+    var entry = Python.dict()
+    entry["subject"] = PythonObject("alice")
+    entry["expires_at"] = PythonObject(9999999999.0)
+    tokens["alice-token"] = entry
+    var authed = HeaderMap()
+    authed.set("Content-Type", "application/json")
+    authed.set("Authorization", "Bearer alice-token")
+    var ok = client.post("/mcp", body=init_body^, headers=authed^)
+    assert_true(ok.status == 200, "the valid bearer passes the gate")
+    var sid = ok.headers.get("MCP-Session-Id")
+    assert_true(String(sid).startswith("mcp-session-"),
+        "the issued session id carries the mcp-session- prefix: " + String(sid),
+    )
+    # An unknown session id is rejected with the invalid-session reply.
+    var bogus = HeaderMap()
+    bogus.set("Content-Type", "application/json")
+    bogus.set("Authorization", "Bearer alice-token")
+    bogus.set("MCP-Session-Id", "never-issued")
+    var bad_sid = client.post(
+        "/mcp", body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}'), headers=bogus^
+    )
+    assert_true(bad_sid.status == 404, "an unknown session id must 404, got " + String(bad_sid.status))
+    var bad_body = body_text(bad_sid)
+    assert_true(bad_body.find('"error"') != -1,
+        "the invalid-session reply carries the error member: " + bad_body,
+    )
+
+    # Without a session id only initialize passes the gate.
+    var bob = Python.dict()
+    bob["subject"] = PythonObject("bob")
+    bob["expires_at"] = PythonObject(9999999999.0)
+    tokens["bob-token"] = bob
+    var no_sid_hdr = HeaderMap()
+    no_sid_hdr.set("Content-Type", "application/json")
+    no_sid_hdr.set("Authorization", "Bearer bob-token")
+    var no_sid_reply = client.post(
+        "/mcp", body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}'), headers=no_sid_hdr^
+    )
+    assert_true(no_sid_reply.status == 400, "a POST without a session id must 400")
+    var missing_body = body_text(no_sid_reply)
+    assert_true(missing_body.find('"error"') != -1,
+        "the missing-session reply carries the error member: " + missing_body,
+    )
+    assert_true(missing_body.find("Missing MCP-Session-Id") != -1,
+        "the missing-session reply names the header: " + missing_body,
+    )
+    # A body that fails JSON parsing answers the same missing-session reply.
+    var broken_hdr = HeaderMap()
+    broken_hdr.set("Content-Type", "application/json")
+    broken_hdr.set("Authorization", "Bearer bob-token")
+    var broken_reply = client.post(
+        "/mcp", body=_str_to_bytes('{"jsonrpc":"2.0", broken'), headers=broken_hdr^
+    )
+    assert_true(broken_reply.status == 400, "unparsable JSON without a session id must 400")
+    var broken_body = body_text(broken_reply)
+    assert_true(broken_body.find('"error"') != -1,
+        "the unparsable-JSON reply carries the error member: " + broken_body,
+    )
+    mcp_set_oauth_required(False)
+    _ = _oauth_store()["tokens"].clear()
+
+
+def test_mcp_integration_rate_limit() raises:
+    """A drained one-token bucket answers the second POST with 429."""
+    var caps = McpServerCapabilities()
+    var server = McpServer(McpServerInfo("RateTest", "0.1"), caps)
+    mcp_init_server(server^)
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+    var client = TestClient.from_app(app)
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+    var ping = _str_to_bytes('{"jsonrpc":"2.0","id":1,"method":"ping"}')
+    mcp_set_rate_limit(1)
+    var first = client.post("/mcp", body=ping.copy(), headers=headers.copy())
+    var second = client.post("/mcp", body=ping^, headers=headers^)
+    mcp_rate_limit_reset()
+    assert_true(first.status == 200, "the first request within the limit passes")
+    assert_true(second.status == 429, "the drained bucket must answer 429")
+    var rl_body = body_text(second)
+    assert_true(rl_body.find("rate limit exceeded") != -1,
+        "the 429 reply names the limit: " + rl_body,
+    )
 
 
 def test_mcp_integration_ping() raises:
@@ -388,6 +570,7 @@ def test_mcp_integration_unknown_method() raises:
 
     var resp = client.post("/mcp", body=body^, headers=headers^)
     assert_true(resp.status == 500, "unknown method should return error")
+
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1106,6 +1289,10 @@ def main() raises:
     tests.append("test_mcp_integration_tools_call")
     tests.append("test_mcp_integration_ping")
     tests.append("test_mcp_integration_unknown_method")
+    tests.append("test_mcp_integration_parse_error")
+    tests.append("test_mcp_integration_get_gates")
+    tests.append("test_mcp_integration_rate_limit")
+    tests.append("test_mcp_integration_post_auth_gate")
     tests.append("test_mcp_integration_resources_list")
     tests.append("test_mcp_integration_resources_read")
     tests.append("test_mcp_integration_prompts_list")
@@ -1160,6 +1347,14 @@ def main() raises:
                 test_mcp_integration_ping()
             elif name == "test_mcp_integration_unknown_method":
                 test_mcp_integration_unknown_method()
+            elif name == "test_mcp_integration_parse_error":
+                test_mcp_integration_parse_error()
+            elif name == "test_mcp_integration_get_gates":
+                test_mcp_integration_get_gates()
+            elif name == "test_mcp_integration_rate_limit":
+                test_mcp_integration_rate_limit()
+            elif name == "test_mcp_integration_post_auth_gate":
+                test_mcp_integration_post_auth_gate()
             elif name == "test_mcp_integration_resources_list":
                 test_mcp_integration_resources_list()
             elif name == "test_mcp_integration_resources_read":

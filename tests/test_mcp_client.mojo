@@ -422,6 +422,10 @@ def test_request_unknown_method() raises:
     except e:
         raised = True
         assert_true(
+            String(e).find("MCP JSON-RPC error") >= 0,
+            "the error prefix names the JSON-RPC layer: " + String(e),
+        )
+        assert_true(
             String(e).find("Method not found") >= 0,
             "error message: " + String(e),
         )
@@ -762,7 +766,21 @@ def test_parse_input_schema_defaults() raises:
     )
 
 
+def test_split_base_url_https_rejects() raises:
+    """HTTPS endpoints are refused with the cleartext rule."""
+    var raised = ""
+    try:
+        _ = _split_base_url("https://example.com/mcp")
+    except err_https:
+        raised = String(err_https)
+    assert_true(
+        raised.find("requires cleartext http:// URLs") != -1,
+        "the https refusal names the cleartext rule: " + raised,
+    )
+
+
 def main() raises:
+    test_split_base_url_https_rejects()
     test_parse_input_schema_defaults()
 
 
