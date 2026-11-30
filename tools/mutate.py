@@ -433,6 +433,14 @@ BENIGN_SURVIVORS = {
     #   与尾部 _grab_header(req, 同键)重复,flip 后兜底仍抓;
     "auto-str: line 154 'Authorization' -> 'Xuthorization'",
     "auto-str: line 158 'Content-Type' -> 'Xontent-Type'",
+    # 批 15 (312 轮定性): di 58/68/75 PyDict C FFI 符号;
+    #   parser 114/123 跨引号段 flip 致语法错;
+    "auto-str: line 58 'PyDict_Next' -> 'XyDict_Next'",
+    "auto-str: line 68 'PyDict_SetItem' -> 'XyDict_SetItem'",
+    "auto-str: line 75 'PyDict_SetItem' -> 'XyDict_SetItem'",
+    "auto-str: line 114 ' or simple == ' -> 'Xor simple == '",
+    "auto-str: line 123 ' or simple == ' -> 'Xor simple == '",
+
 
 
 

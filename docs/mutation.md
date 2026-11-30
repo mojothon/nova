@@ -1947,8 +1947,23 @@ NovaRequest(inner) 不带 ^(借用传参消 transfer 无效警告);
 fast + full gates 过(342s,zero-warning 门三修:docstring
 大写 + hm^ transfer + inner 借用传参)。
 str 面清零 **57 面**。
-## 基线(242 键 3521 发 + str 1228 发 = 3605 杀灭 + 753 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 517:311 轮 5 白名 + request 4 见证杀)
+## 字符串常量变异第三十二批:批 15 六面(312 轮)
+**批 15 域探测六面**:datastar 2/2 全绿、
+devtools/types 16/16 全绿、core/optional_deps 0/0 全绿、
+graphql/http 14/14 全绿、di/container 3 白名(C FFI)、
+graphql/parser 6 → 见证清零。
+**parser 四见证**:①validate 非正 limits raise(子串钉
+budget limits must be positive——GraphQLLimits(max_depth=0)
+触发);②byte budget——max_input_bytes=4 + { a } 触发;③
+token budget——max_tokens=2 + { a b c } 触发;④false 字面量
+解析(_parse_document flag: false → args[flag] == False)。
+**白名 5 条**:di PyDict C FFI x3、parser 跨引号段 x2。
+**弯路一条**:预算错误触发用例不能复用 _expect_tokenize_error
+helper(它用默认 limits,永远不超)——直接 try/except + 显式
+小 limits 构造触发面。
+fast + full gates 过(261s)。str 面清零 **62 面**。
+## 基线(242 键 3521 发 + str 1234 发 = 3606 杀灭 + 756 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 512:312 轮 5 白名 + parser 4 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

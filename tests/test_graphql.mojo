@@ -1946,7 +1946,53 @@ def _test_auto_http_glue_waves() raises:
         "the subscription runtime is built once",
     )
 
+def test_parser_budget_errors_and_bool() raises:
+    """Budget rejections name their limit; false parses to False."""
+    var zero = GraphQLLimits(max_depth=0)
+    var caught = False
+    try:
+        _ = _tokenize("{ a }", zero)
+    except err:
+        caught = True
+        _assert_true(
+            String(err).find("GraphQL budget limits must be positive") != -1,
+            "validate names the violated invariant: " + String(err),
+        )
+    _assert_true(caught, "a non-positive limit is rejected")
+
+    var tight_bytes = GraphQLLimits(max_input_bytes=4)
+    caught = False
+    try:
+        _ = _tokenize("{ a }", tight_bytes)
+    except err:
+        caught = True
+        _assert_true(
+            String(err).find("GraphQL input byte budget exceeded") != -1,
+            "the byte-budget error names its budget: " + String(err),
+        )
+    _assert_true(caught, "an oversized input is rejected")
+
+    var tight_tokens = GraphQLLimits(max_tokens=2)
+    caught = False
+    try:
+        _ = _tokenize("{ a b c }", tight_tokens)
+    except err:
+        caught = True
+        _assert_true(
+            String(err).find("GraphQL token budget exceeded") != -1,
+            "the token-budget error names its budget: " + String(err),
+        )
+    _assert_true(caught, "a token-heavy input is rejected")
+
+    var bf = _parse_document(
+        _tokenize("{ a(flag: false) }", GraphQLLimits())
+    )
+    var flag = bf["operations"][0]["selections"][0]["args"]["flag"]
+    _assert_true(String(flag) == "False", "false parses to False, got " + String(flag))
+
+
 def main() raises:
+    test_parser_budget_errors_and_bool()
     test_tokenizer_delimiter_budget()
     _test_auto_graphql_waves()
     _test_auto_types_waves()
