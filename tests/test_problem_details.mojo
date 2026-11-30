@@ -25,6 +25,7 @@ from json import loads
 from nova.app import Nova
 from nova.core.exception import http_exception
 from nova.core.request import NovaRequest
+from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http import Response, StaticFiles
 from nova.http.problem import (
     PROBLEM_CONTENT_TYPE,
@@ -94,6 +95,15 @@ def case_titles_come_from_the_status() raises:
     check(title_for_status(405) == "Method Not Allowed", "405")
     check(title_for_status(422) == "Unprocessable Content", "422")
     check(title_for_status(429) == "Too Many Requests", "429")
+    check(title_for_status(406) == "Not Acceptable", "406")
+    check(title_for_status(408) == "Request Timeout", "408")
+    check(title_for_status(409) == "Conflict", "409")
+    check(title_for_status(413) == "Content Too Large", "413")
+    check(title_for_status(415) == "Unsupported Media Type", "415")
+    check(title_for_status(501) == "Not Implemented", "501")
+    check(title_for_status(502) == "Bad Gateway", "502")
+    check(title_for_status(504) == "Gateway Timeout", "504")
+    check(title_for_status(599) == "Error", "the fallback names plain Error")
     check(title_for_status(500) == "Internal Server Error", "500")
     check(title_for_status(503) == "Service Unavailable", "503")
     check(title_for_status(599) == "Error", "an unknown status still gets a title")
@@ -808,9 +818,15 @@ def _method_not_allowed(req: NovaRequest) raises -> Response:
     return resp^
 
 
+def _passthrough(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
+    return pipeline.next(req^)
+
+
 def case_miss_terminal_405_detail() raises:
-    """With the onion, a 405 miss flows through the terminal fill."""
-    var app = _app_with_problems()
+    """With a plain onion, the 405 miss flows through the terminal fill."""
+    var app = Nova()
+    app.add_middleware(MiddlewareHandler(_passthrough))
+    app.get("/allowed", _method_not_allowed)
     var client = TestClient.from_app(app)
     var resp = client.post("/allowed")
     check(resp.status == 405, "wrong verb is a 405")

@@ -1991,8 +1991,25 @@ git status --short 核对是硬规矩;②404/405 reason 只在 wire
 状态行可见,TestClient 重建响应——断言要落在 body detail。
 fast + full gates 过(206s,problem_details docstring 位置
 门再应验)。str 面清零 **67 面**。
-## 基线(242 键 3521 发 + str 1264 发 = 3615 杀灭 + 768 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 494:313 轮 21 白名 + gateway/app_handler/auth/graphql-types 9 见证杀)
+## 字符串常量变异第三十四批:批 17 六面(314 轮)
+**批 17 域探测六面**:cache/types 14/14 全绿、
+cache/store 0 发、http/httpdate 1 白名(跨引号段)、
+http/problem 32 → 见证全杀、http/cookie + http/form
+纯转发模块(8/10 行 0-2 字面量)无绑定跳过。
+**前置修复**:test_problem_details 基线崩——case_miss_terminal_405_
+detail 走 ProblemDetailsMiddleware 被重写丢 detail(上轮遗留)
+——**改透传 MiddlewareHandler + 真路由(/allowed get →
+post miss)**——405 terminal fill 细节面成立。
+**problem 八杀**:title_for_status 直测补 406/408/409/413/
+415/501/502/504 + 599 fallback(Error)——reason 表全钉。
+**白名 1 条**:httpdate zone or 链跨引号段。
+**弯路三条**:①reason 表测试要补全所有分支状态码——
+局部断言让大半表逃逸;②problems middleware 会重写 body
+(title-only doc),detail 断言必须走透传洋葱;③python 多行
+插入换行丢失致 "429")    check( 同行——插入后跑 fmt 前先编译。
+fast + full gates 过(248s)。str 面清零 **69 面**。
+## 基线(242 键 3521 发 + str 1280 发 = 3624 杀灭 + 769 良性存活 + 50 崩溃类;
+白名收编后活跃 str 发数 491:314 轮 1 白名 + problem 8 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

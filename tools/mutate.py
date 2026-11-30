@@ -470,6 +470,9 @@ BENIGN_SURVIVORS = {
     # 449 (313 轮定性): 防御性不可达——dict/list 分支容量检查
     #   保持不变量 nodes+pending ≤ max,pop 时 nodes 永不超;
     "auto-str: line 449 'GraphQL input node budget exceeded' -> 'XraphQL input node budget exceeded'",
+    # httpdate 230 (314 轮): 跨引号段——zone 比较 or 链被扫描器切断;
+    "auto-str: line 230 ' or zone == ' -> 'Xor zone == '",
+
 
 
 
