@@ -179,6 +179,22 @@ struct A2AClient(Movable, Copyable):
             dumps(body),
         )
 
+    def set_push_notification(
+        mut self, task_id: String, url: String
+    ) raises -> String:
+        """Register a pushNotifications webhook for *task_id*.
+
+        The server POSTs a ``status-update`` document to *url* when the
+        task reaches a terminal state, so the caller can drop the
+        get_task/poll loop for long-running work.
+        """
+        var body = loads("{}")
+        body.set("url", Value(url))
+        return self._post(
+            _join_url(self.base_url, "tasks/" + task_id + "/pushNotificationConfig"),
+            dumps(body),
+        )
+
     def get_task(mut self, task_id: String) raises -> String:
         """Return a task's full JSON (status/history/artifacts)."""
         return self._get(_join_url(self.base_url, "tasks/" + task_id))

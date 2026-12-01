@@ -10,7 +10,7 @@ through the in-process TestClient:
 - GET  /a2a/tasks/{id}/stream  -> SSE event stream
 """
 
-from std.python import Python
+from std.python import Python, PythonObject
 
 from json import loads
 from json.value import Value
@@ -226,4 +226,87 @@ def main() raises:
         r_missing.status == 404, "unknown task 404s"
     )
 
-    print("test_a2a_http: PASS (card/create/get/message/stream/404)")
+    _test_a2a_push_notification(client, task_id)
+
+    print("test_a2a_http: PASS (card/create/get/message/stream/404/push)")
+
+
+def _spawn_push_sink() raises -> String:
+    """Spawn a2a_push_sink.py, return its base URL."""
+    var sub = Python.import_module("subprocess")
+    var args = Python.list()
+    args.append(PythonObject("python"))
+    args.append(PythonObject("tests/a2a_push_sink.py"))
+    args.append(PythonObject("0"))
+    var proc = sub.Popen(
+        args,
+        stdout=sub.PIPE,
+        stderr=sub.DEVNULL,
+        universal_newlines=PythonObject(True),
+    )
+    var line = proc.stdout.readline()
+    var port = String(line).strip()
+    var setter = Python.evaluate(
+        "lambda p: setattr(__import__('sys'), '_nova_test_push_proc', p)"
+    )
+    _ = setter(proc)
+    return "http://127.0.0.1:" + port
+
+
+def _test_a2a_push_notification(mut client: TestClient, tid: String) raises:
+    """pushNotificationConfig registers a webhook; message completion
+    fires a status-update POST to it (best-effort, failure-tolerant).
+    """
+    var sink = _spawn_push_sink()
+
+    # 7a. register a webhook for the real task
+    var r_reg = client.post(
+        "/a2a/tasks/" + tid + "/pushNotificationConfig",
+        body=_str_to_bytes('{"url": "' + sink + '/hook"}'),
+    )
+    assert_true(r_reg.status == 200, "push config registers: " + body_text(r_reg))
+
+    # 7b. unknown task -> 404; empty url -> 400
+    var r_bad = client.post(
+        "/a2a/tasks/no-such-task/pushNotificationConfig",
+        body=_str_to_bytes('{"url": "http://127.0.0.1:1/x"}'),
+    )
+    assert_true(r_bad.status == 404, "push config on unknown task 404s")
+    var r_empty = client.post(
+        "/a2a/tasks/" + tid + "/pushNotificationConfig",
+        body=_str_to_bytes('{"url": ""}'),
+    )
+    assert_true(r_empty.status == 400, "empty push url 400s")
+
+    # 7c. completing a message fires the webhook
+    var r_msg = client.post(
+        "/a2a/tasks/" + tid + "/message",
+        body=_str_to_bytes('{"message": "push me"}'),
+    )
+    assert_true(r_msg.status == 200, "message completes: " + body_text(r_msg))
+
+    # Poll the sink until the webhook lands (the fire is synchronous in
+    # the handler, but give the loop some slack anyway).
+    var found = False
+    var py_req = Python.evaluate(
+        "lambda u: __import__('urllib.request', fromlist=['urlopen'])"
+        ".urlopen(u, timeout=2)"
+    )
+    for _i in range(25):
+        var raw = py_req(sink + "/received")
+        var got = String(raw.read().decode())
+        if got.find("status-update") >= 0:
+            assert_true(got.find(tid) >= 0, "push carries the task id: " + got)
+            assert_true(got.find("completed") >= 0, "push is terminal: " + got)
+            assert_true(got.find("/hook") >= 0, "push hit the registered path")
+            found = True
+            break
+        var sleep = Python.evaluate("lambda s: __import__('time').sleep(s)")
+        _ = sleep(0.2)
+    assert_true(found, "webhook received a completed status-update")
+
+    # cleanup
+    var killer = Python.evaluate(
+        "lambda p: p.terminate()"
+    )
+    _ = killer(Python.import_module("sys")._nova_test_push_proc)

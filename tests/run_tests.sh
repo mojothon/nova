@@ -140,6 +140,27 @@ echo ""
 # 新鲜度判定:测试文件本身,或任一 src/**/*.mojo 比产物新 → 重建。tests/ 之间
 # 不互相 import(已核实),所以改一个测试不会牵连其它测试的产物。
 MOJO_BIN="$(command -v mojo 2>/dev/null || true)"   # pixi 任务里已是绝对路径
+_PIXI_ENV="$PROJECT_ROOT/.pixi/envs/default"
+if [ -d "$_PIXI_ENV/share/max" ]; then
+    # mojo resolves std.mojoc/flare.mojoc through MODULAR_HOME
+    # (share/max/modular.cfg package_root) — NOT through CONDA_PREFIX;
+    # unset/empty MODULAR_HOME kills every compile with "unable to
+    # locate module 'std'" (bisected 343 轮: CONDA_PREFIX + a *valid*
+    # MODULAR_HOME is the minimal working pair).  `pixi run` always sets
+    # it; every other invocation needs this guarantee, independent of
+    # how mojo itself was found (a stale PATH entry used to make the
+    # old MOJO_BIN-only guard skip it entirely).
+    if [ -z "${MODULAR_HOME:-}" ]; then
+        export MODULAR_HOME="$_PIXI_ENV/share/max"
+    fi
+    if [ -z "$MOJO_BIN" ]; then
+        MOJO_BIN="$_PIXI_ENV/bin/mojo"
+    fi
+    if [ "${CONDA_PREFIX:-}" != "$_PIXI_ENV" ]; then
+        export CONDA_PREFIX="$_PIXI_ENV"
+    fi
+fi
+unset _PIXI_ENV
 CACHE_DIR="${NOVA_TEST_CACHE:-$PROJECT_ROOT/.cache/nova-tests}"
 TEST_TIMEOUT="${NOVA_TEST_TIMEOUT:-900}"
 mkdir -p "$CACHE_DIR"
@@ -254,7 +275,17 @@ nova_prebuild() {
         echo "MOJO_BIN=\"$MOJO_BIN\""
         echo "CACHE_DIR=\"$CACHE_DIR\""
         echo "LD_LIBRARY_PATH=\"$LD_LIBRARY_PATH\""
-        echo "CONDA_PREFIX=\"$CONDA_PREFIX\""
+        # export: plain assignment inside the worker would not reach the
+        # mojo subprocess, and mojo resolves std.mojoc via CONDA_PREFIX —
+        # the silent flaky-"std"-failure root (343 轮).
+        echo "export PROJECT_ROOT=\"$PROJECT_ROOT\""
+        echo "export MOJO_BIN=\"$MOJO_BIN\""
+        echo "export CACHE_DIR=\"$CACHE_DIR\""
+        echo "export LD_LIBRARY_PATH=\"$LD_LIBRARY_PATH\""
+        echo "export CONDA_PREFIX=\"$CONDA_PREFIX\""
+        if [ -n "${MODULAR_HOME:-}" ]; then
+            echo "export MODULAR_HOME=\"$MODULAR_HOME\""
+        fi
         echo 'cd "$PROJECT_ROOT" || exit 1'
         declare -f nova_mojo nova_stamp nova_fresh nova_build
         echo 'nova_build "$1" "$2" $3'

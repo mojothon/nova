@@ -2330,6 +2330,26 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## A2A pushNotifications webhook + run_tests 环境修复(343 轮)
+**报告最后缺口 P1-6 pushNotifications 落地**:服务端
+POST {path}/tasks/{id}/pushNotificationConfig 注册端点(404/400
+校验)+ _a2a_fire_push 完成回调(best-effort:dead webhook 记
+stderr 不阻塞任务请求)+ A2AClient.set_push_notification +
+mock server 路由。
+**测试**:test_a2a_http 集成(真实 webhook 回调到 Python sink
+桩,轮询 /received 断言 status-update/taskId/路径)+
+test_a2a_client 9 用例。json.dumps 转义教训:嵌套 JSON 的引号
+在 dumps 后是 \\
+ ——断言须匹配无引号片段。
+**run_tests.sh 环境修复(339 轮 flaky 真相)**:二分定位——
+mojo 的 std.mojoc 解析走 MODULAR_HOME(share/max/modular.cfg
+package_root),非 CONDA_PREFIX;CONDA_PREFIX+有效 MODULAR_HOME
+为最小工作对,空串 export 比不设更糟。修三处:MODULAR_HOME
+保证与 MOJO_BIN 解耦(旧守卫被 PATH 残留 mojo 跳过)、预编译
+worker 显式 export(纯赋值不达 mojo 子进程——并行 flaky 真身)、
+空值不导出。test_orm 门 3 passed。
+fast(8)+ full(11)过。
+
 ## Python 客户端 SDK(P2-12 落地)(342 轮)
 **报告 P2-12 原文**:'经 Python interop 导出 NovaAgent 给
 Python 生态调用,或提供 TS/HTTP 客户端,扩大消费面'——

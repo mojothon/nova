@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mock_watchdog import start_parent_watchdog
 
 TASKS = {}
+PUSH_URLS = {}
 
 
 def _now():
@@ -147,8 +148,21 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
         if self.path.startswith("/a2a/tasks/"):
-            # /a2a/tasks/{id}/message
             rest = self.path[len("/a2a/tasks/"):]
+            if rest.endswith("/pushNotificationConfig"):
+                task_id = rest[: -len("/pushNotificationConfig")]
+                if task_id not in TASKS:
+                    self._send_json({"error": "task not found"}, 404)
+                    return
+                url = str(body.get("url", ""))
+                if not url:
+                    self._send_json({"error": "missing url"}, 400)
+                    return
+                PUSH_URLS[task_id] = url
+                self._send_json({"registered": True}, 200)
+                return
+            # /a2a/tasks/{id}/message
+
             if rest.endswith("/message"):
                 task_id = rest[: -len("/message")]
                 task = TASKS.get(task_id)

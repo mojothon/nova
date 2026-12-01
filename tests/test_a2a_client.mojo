@@ -233,12 +233,27 @@ def test_a2a_client_unit_edges() raises:
         "the POST error carries its envelope prefix: " + post_msg,
     )
 
+def test_a2a_push_notification(mut client: A2AClient) raises:
+    """Set_push_notification registers a webhook for a task."""
+    var tid = client.create_task("push me")
+    var reply = client.set_push_notification(
+        tid, "http://127.0.0.1:1/hook"
+    )
+    var val = loads(reply)
+    check(
+        val["registered"].bool_value(),
+        "mock server acknowledges the registration: " + reply,
+    )
+
+
 def main() raises:
     try:
         test_a2a_client()
         test_a2a_stream_task()
         test_a2a_client_unit_edges()
-        print("test_a2a_client: PASS (8 cases + stream)")
+        var push_client = A2AClient(_start_server(), timeout_ms=8_000)
+        test_a2a_push_notification(push_client)
+        print("test_a2a_client: PASS (8 cases + stream + push)")
     except e:
         _stop_server()
         print("test_a2a_client: FAIL — " + String(e))

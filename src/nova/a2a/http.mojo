@@ -49,6 +49,54 @@ def _a2a_dumps(obj: PythonObject) raises -> String:
     var py_json = Python.import_module("json")
     return String(py_json.dumps(obj))
 
+def _a2a_push_store() raises -> PythonObject:
+    """Task id -> webhook URL for A2A pushNotifications (session-scoped).
+
+    Registered through ``POST {path}/tasks/{id}/pushNotificationConfig``
+    and consulted when a task completes.  Deliberately in-memory: a
+    webhook registration is tied to the caller's session, not a durable
+    property of the task.
+    """
+    var store = _a2a_store()
+    if Int(py=Python.int(store.__contains__(PythonObject("push")))) == 0:
+        _ = store.__setitem__("push", value=Python.dict())
+    return store.__getitem__(PythonObject("push"))
+
+
+def _a2a_fire_push(task_id: String) raises:
+    """Best-effort pushNotifications webhook on task completion.
+
+    A2A pushNotifications: clients that registered a webhook for *task_id*
+    get a ``status-update`` POST when the task reaches a terminal state.
+    Delivery is fire-and-forget — a dead webhook must not fail the HTTP
+    request that completed the task, so transport errors are logged and
+    swallowed (the failure is the webhook's, not the caller's).
+    """
+    var push = _a2a_push_store()
+    var url_obj = push.get(PythonObject(task_id), PythonObject(""))
+    var url = String(url_obj)
+    if url == "":
+        return
+    from nova.http.client import ClientConfig, Method, request
+
+    var body = (
+        '{"kind": "status-update", "taskId": "' + task_id
+        + '", "status": "completed"}'
+    )
+    var cfg = ClientConfig(url)
+    try:
+        var resp = request(cfg, Method.POST, url, body)
+        if resp.status >= 400:
+            Python.import_module("sys").stderr.write(
+                "nova.a2a: push webhook " + url + " answered "
+                + String(resp.status) + "\n"
+            )
+    except e:
+        Python.import_module("sys").stderr.write(
+            "nova.a2a: push webhook " + url + " unreachable ("
+            + String(e) + ")\n"
+        )
+
 
 def _a2a_table() raises -> TaskTable:
     """The mounted agent's task store.
@@ -192,7 +240,33 @@ def _a2a_handler_message(req: NovaRequest) raises -> Response:
     task.record_message("user", text_msg)
     table.put(task^)
     _a2a_complete(table, tid, text_msg)
+    _a2a_fire_push(tid)
     return _json_response(table.get(tid).to_json(), 200)
+
+
+def _a2a_handler_push_config(req: NovaRequest) raises -> Response:
+    """POST {path}/tasks/{id}/pushNotificationConfig -> register a webhook.
+
+    Body ``{"url": "..."}``.  404 on an unknown task, 400 on a missing or
+    empty url — a webhook that points nowhere is a caller bug, not a
+    silent no-op.
+    """
+    var table = _a2a_table()
+    var tid = req.param("id")
+    if not table.has(tid):
+        return _json_response("{\"error\": \"task not found\"}", 404)
+    var url = ""
+    try:
+        var body = loads(req.body_text())
+        if body.is_object() and _a2a_has_key(body, "url"):
+            url = String(body["url"].string_value())
+    except e:
+        return _json_response("{\"error\": \"malformed request body\"}", 400)
+    if url == "":
+        return _json_response("{\"error\": \"missing url\"}", 400)
+    var push = _a2a_push_store()
+    _ = push.__setitem__(tid, value=PythonObject(url))
+    return _json_response("{\"registered\": true}", 200)
 
 
 def _a2a_handler_stream(req: NovaRequest) raises -> Response:
@@ -263,6 +337,7 @@ def a2a_mount(agent_py: PythonObject, mut app: Nova, path: String) raises:
     app.post(base + "/tasks", _a2a_handler_create)
     app.get(base + "/tasks/{id}", _a2a_handler_task)
     app.post(base + "/tasks/{id}/message", _a2a_handler_message)
+    app.post(base + "/tasks/{id}/pushNotificationConfig", _a2a_handler_push_config)
     app.get(base + "/tasks/{id}/stream", _a2a_handler_stream)
     # Standard discovery endpoint (protocol-fixed path, independent of
     # mount path).  Only one AgentCard can exist per origin, so the
