@@ -2246,8 +2246,18 @@ toolkit/hitl/pipeline/state_cell 等)直接钉住了全部
 错误文本,历史投资的一次性兑现。
 str 面清零总账 **150 面**(140 + 批 31 十面)。
 fast(1627ms) + full(257s) gates 过。
-## 基线(242 键 3521 发 + str 1620 发 = 3987 杀灭 + 905 良性存活 + 51 崩溃类;
-白名收编后活跃 str 发数 396:批 31 agent 十面 62 发零白名全杀)
+## 字符串常量变异第四十五批:批 32 十面(325 轮)
+**批 32 连续第二次一次全绿**:agent/http 14/14、
+agent/http_events 7/7、agent/metrics 3/3、agent/pipeline
+8/8、agent/types 2/2、cli/options 10/10、cli/runner 5/5、
+mcp/session 29/29、session/middleware 3/3 —— 81 发全杀
++ 17 良性;cli/commands 无字符串常量(0/0)。
+mcp/session 29 发为本批最大面,test_mcp_session 既有
+覆盖直接全钉。
+str 面清零总账 **160 面**(150 + 批 32 十面)。
+fast(1514ms) + full(240s) gates 过。
+## 基线(242 键 3521 发 + str 1701 发 = 4068 杀灭 + 922 良性存活 + 51 崩溃类;
+白名收编后活跃 str 发数 396:批 31/32 连续两批零白名全杀 143 发)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
