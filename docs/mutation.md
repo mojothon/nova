@@ -2330,6 +2330,14 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## ws/structured 条件翻转深化(353 轮)
+**ws/app --auto**:1 条(line 20 CLOSE 帧分支)已在白名
+(benign)——零 SURV 清。**llm/structured --auto 15 条首杀 14**:
+line 421 空 errors 空头段未测——补
+test_self_correct_empty_errors(空 List[ValidationError] 断言
+无 Validation errors 节、Schema 仍在)——**15/15 全清**。
+integrity 792=792;fast(8)+ full(11)过。
+
 ## health/otlp 条件翻转深化(352 轮)
 **health --auto 5/5 全杀**(既有面已够)。**otlp --auto 8 条
 首杀 5**:252 空 VERSION fallback 缺测试——补
