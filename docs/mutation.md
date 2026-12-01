@@ -2235,8 +2235,19 @@ Bool(py=x == Python.evaluate("None"));⑤brpoplpush 期待
 scalar,错误触发要用 ":5" 不是 "+OK";⑥borrowed 值
 transfer 无效挂 warning 门——去 ^。
 fast(1526ms) + full(215s) gates 过。str 面清零 **140 面**。
-## 基线(242 键 3521 发 + str 1558 发 = 3925 杀灭 + 878 良性存活 + 51 崩溃类;
-白名收编后活跃 str 发数 396:323 轮 21 白名 + redis_client 35 + mcp_types 14 见证杀;redis_client 改绑 test_redis_reply_parsing)
+## 字符串常量变异第四十四批:批 31 agent 十面(324 轮)
+**批 31 一次全绿,零见证零白名**:agent/store 11/11、
+agent/session 3/3、agent/tool 10/10、agent/multi 10/10、
+agent/toolkit 3/3、agent/vendor 7/7、agent/engine_tools
+8/8、agent/http_state 7/7 —— 62 发全杀 + 27 良性存活;
+agent/parallel 与 ws/heartbeat 无字符串常量(0/0)。
+agent 主力模块的既有测试覆盖(test_agent_store/session/
+toolkit/hitl/pipeline/state_cell 等)直接钉住了全部
+错误文本,历史投资的一次性兑现。
+str 面清零总账 **150 面**(140 + 批 31 十面)。
+fast(1627ms) + full(257s) gates 过。
+## 基线(242 键 3521 发 + str 1620 发 = 3987 杀灭 + 905 良性存活 + 51 崩溃类;
+白名收编后活跃 str 发数 396:批 31 agent 十面 62 发零白名全杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
