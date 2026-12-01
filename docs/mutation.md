@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 全覆盖确认 + metrics 深化(350 轮)
+**未注册面终审**:cookie/encoding/form/multipart/offload/testing
+/server 均 re-export facade、wire.mojo 两行 wrapper——0 mutants
+属正常,**src/nova 探测覆盖完成**。py_capi 重复注册事故
+(251 轮已有 #auto+白名,1964 行重复)——删除还原,教训:注册前
+先 grep 全名。**metrics --auto 深化**:3 条首杀 2——line 86
+空串短路 flip(`n == 0`→`!=`)致 /metrics 空 body,补
+case_handler_serves_rendered_body(TestClient 走 handler 层,
+/hi 预热计数——metrics 自身被 exclude_path 排除)——
+**3/3 全杀**。integrity 789=789。fast(8)+ full(11)过。
+
 ## 注册三模块 + types#auto 复测(349 轮)
 **未注册面盘点**(diff src 全清单 vs --list):panel 172 行、
 trace/span 93、ws/app 84——注册三模块。**探测**:panel 4 条全

@@ -656,6 +656,35 @@ def case_histogram_with_no_observations_renders_zero_inf() raises:
         "and the count is 0",
     )
 
+def case_handler_serves_rendered_body() raises:
+    """GET /metrics serves the rendered text as the response body.
+
+    Kills the empty-string short-circuit flip in _string_to_bytes: inverting
+    it makes a non-empty render return an empty byte list, so the endpoint
+    answers 200 with an empty body while metrics_render() still looks fine
+    in tests that bypass the handler.
+    """
+    var app = Nova()
+    app.enable_metrics("/metrics")
+    app.get("/hi", ok)
+    var client = TestClient.from_app(app)
+    metrics_reset()
+    # /metrics itself is excluded from self-collection, so warm the
+    # counter with a business-path request first.
+    _ = client.get("/hi")
+    var resp = client.get("/metrics")
+    var text = body_text(resp)
+    check(
+        resp.status == 200 and text.byte_length() > 0,
+        "/metrics serves a non-empty body: status="
+        + String(resp.status) + " bytes=" + String(text.byte_length()),
+    )
+    check(
+        text.find("nova_http_requests_total") >= 0,
+        "the body carries the request counter: " + text,
+    )
+
+
 def main() raises:
     print("--- Metrics over a Mojo registry ---")
     case_histogram_with_no_observations_renders_zero_inf()
@@ -668,5 +697,6 @@ def main() raises:
     case_le_equality_type_wins_reset_and_bare_hist()
     case_excluded_path_and_error_path_bookkeeping()
     case_agent_metrics_register_their_seven_names()
+    case_handler_serves_rendered_body()
     print("")
     print("All metrics registry tests passed!")
