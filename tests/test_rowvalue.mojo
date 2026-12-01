@@ -92,6 +92,40 @@ def test_bool_reads() raises:
     print("[OK] bool reads")
 
 
+def test_bool_literal_words() raises:
+    """Every accepted boolean literal word reads as true/false."""
+    var trues = List[String]()
+    trues.append("1")
+    trues.append("t")
+    trues.append("T")
+    trues.append("true")
+    trues.append("True")
+    trues.append("TRUE")
+    trues.append("yes")
+    trues.append("Yes")
+    trues.append("YES")
+    trues.append("on")
+    trues.append("On")
+    trues.append("ON")
+    for w in trues:
+        check(DbValue.text(w).as_bool(), "the literal " + w + " reads true")
+    var falses = List[String]()
+    falses.append("0")
+    falses.append("f")
+    falses.append("F")
+    falses.append("false")
+    falses.append("False")
+    falses.append("FALSE")
+    falses.append("no")
+    falses.append("No")
+    falses.append("NO")
+    falses.append("off")
+    falses.append("Off")
+    falses.append("OFF")
+    for w in falses:
+        check(not DbValue.text(w).as_bool(), "the literal " + w + " reads false")
+
+
 def test_row() raises:
     var row = Row()
     row.append("id", DbValue.integer(42))
@@ -114,11 +148,15 @@ def test_error_paths() raises:
     row.append("id", DbValue.integer(1))
 
     var raised = False
+    var oob_err = ""
     try:
         _ = row[9]
-    except:
+    except e:
         raised = True
+        oob_err = String(e)
     check(raised, "an out-of-range column raises")
+    check(oob_err.find("Row: column") != -1,
+        "the index rejection names its rule: " + oob_err)
 
     raised = False
     try:
@@ -136,35 +174,51 @@ def test_error_paths() raises:
     check(raised, "the column AT the length raises")
 
     raised = False
+    var cn_err = ""
     try:
         _ = row.column_name(1)
-    except:
+    except e:
         raised = True
+        cn_err = String(e)
     check(raised, "column_name AT the length raises")
+    check(cn_err.find("Row: column") != -1,
+        "the column-index rejection names its rule: " + cn_err)
 
     raised = False
+    var get_err = ""
     try:
         _ = row.get("nope")
-    except:
+    except e:
         raised = True
+        get_err = String(e)
     check(raised, "an unknown column name raises")
+    check(get_err.find("Row: no column named") != -1,
+        "the unknown-column rejection names its rule: " + get_err)
 
     raised = False
+    var int_err = ""
     try:
         _ = DbValue.text("abc").as_int()
-    except:
+    except e:
         raised = True
+        int_err = String(e)
     check(
         raised,
         "text that is not a number raises rather than reading as 0",
     )
+    check(int_err.find("DbValue: cannot read") != -1,
+        "the int rejection names its rule: " + int_err)
 
     raised = False
+    var float_err = ""
     try:
         _ = DbValue.text("abc").as_float()
-    except:
+    except e:
         raised = True
+        float_err = String(e)
     check(raised, "text that is not a number raises for as_float too")
+    check(float_err.find("DbValue: cannot read") != -1,
+        "the float rejection names its rule: " + float_err)
     print("[OK] error paths")
 
 

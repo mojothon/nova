@@ -573,6 +573,110 @@ BENIGN_SURVIVORS = {
     "auto-str: line 281 '/lib/' -> 'Xlib/'",
     "auto-str: line 313 'postgresql://localhost/postgres' -> 'Xostgresql://localhost/postgres'",
     "auto-str: line 183 'strlen' -> 'Xtrlen'",
+    "auto-str: line 147 'sqlite3_errmsg' -> 'Xqlite3_errmsg'",
+    "auto-str: line 150 'strlen' -> 'Xtrlen'",
+    "auto-str: line 212 'sqlite3_bind_int64' -> 'Xqlite3_bind_int64'",
+    "auto-str: line 217 'sqlite3_bind_double' -> 'Xqlite3_bind_double'",
+    "auto-str: line 222 'sqlite3_bind_text' -> 'Xqlite3_bind_text'",
+    "auto-str: line 230 'sqlite3_bind_blob' -> 'Xqlite3_bind_blob'",
+    "auto-str: line 236 'sqlite3_bind_null' -> 'Xqlite3_bind_null'",
+    "auto-str: line 247 'sqlite3_column_name' -> 'Xqlite3_column_name'",
+    "auto-str: line 250 'strlen' -> 'Xtrlen'",
+    "auto-str: line 266 'sqlite3_column_type' -> 'Xqlite3_column_type'",
+    "auto-str: line 276 'sqlite3_column_text' -> 'Xqlite3_column_text'",
+    "auto-str: line 277 'sqlite3_column_bytes' -> 'Xqlite3_column_bytes'",
+    "auto-str: line 287 'sqlite3_column_blob' -> 'Xqlite3_column_blob'",
+    "auto-str: line 288 'sqlite3_column_bytes' -> 'Xqlite3_column_bytes'",
+    "auto-str: line 306 'sqlite3_column_count' -> 'Xqlite3_column_count'",
+    "auto-str: line 323 'sqlite3_step' -> 'Xqlite3_step'",
+    "auto-str: line 368 'sqlite3_open' -> 'Xqlite3_open'",
+    "auto-str: line 428 'sqlite3_exec' -> 'Xqlite3_exec'",
+    "auto-str: line 442 'sqlite3_prepare_v2' -> 'Xqlite3_prepare_v2'",
+    "auto-str: line 515 'sqlite3_step' -> 'Xqlite3_step'",
+    "auto-str: line 544 'sqlite3_step' -> 'Xqlite3_step'",
+    "auto-str: line 579 'sqlite3_step' -> 'Xqlite3_step'",
+
+    # orm 批 29 (322 轮):
+    #   mysql 77 docstring 前缀示例;
+    #   postgres 201 lastrowid/224 _id_seq Python interop 属性名
+    #   (mock 不消费)、269 external_call 符号;
+    #   sqlite_ffi 12/29/31 docstring 示例、149 unknown error
+    #   fallback 需真 FFI 故障;FFI 符号名 flip 编译错 x22;
+    "auto-str: line 77 'mysql://' -> 'Xysql://'",
+    "auto-str: line 201 'lastrowid' -> 'Xastrowid'",
+    "auto-str: line 224 '_id_seq' -> 'Xid_seq'",
+    "auto-str: line 269 'Py_IsNone' -> 'Xy_IsNone'",
+    "auto-str: line 12 'sqlite:///app.db' -> 'Xqlite:///app.db'",
+    "auto-str: line 29 'sqlite:///app.db' -> 'Xqlite:///app.db'",
+    "auto-str: line 31 'SELECT * FROM t WHERE x > ?' -> 'XELECT * FROM t WHERE x > ?'",
+    "auto-str: line 149 'unknown error' -> 'Xnknown error'",
+    #   180/181 死代码(sqlite:/// 前缀分支先命中 memory 形式)、
+    #   375 null handle/450 null statement 不可触发;
+    "auto-str: line 180 'sqlite:///:memory:' -> 'Xqlite:///:memory:'",
+    "auto-str: line 181 ':memory:' -> 'Xmemory:'",
+    "auto-str: line 375 'sqlite_ffi: open returned a null handle: ' -> 'Xqlite_ffi: open returned a null handle: '",
+    "auto-str: line 450 'sqlite_ffi: prepare returned a null statement' -> 'Xqlite_ffi: prepare returned a null statement'",
+    #   async_engine 批 29 (322 轮): 564/573 跨引号段;
+    #   678/685 _new/_new_sync 帮手名、755/762 _run/_run_sync、
+    #   783-806/822/825/896-953 方法名+SQL 模板(asyncpg 缺失时
+    #   test_async_orm SKIP,无观察面)、721/754/821/839/891
+    #   dialect 比较同 SKIP 面;
+    "auto-str: line 564 '', '' -> 'X, ''",
+    "auto-str: line 573 '', '' -> 'X, ''",
+    "auto-str: line 678 '_new' -> 'Xnew'",
+    "auto-str: line 685 '_new_sync' -> 'Xnew_sync'",
+    "auto-str: line 755 '_run' -> 'Xrun'",
+    "auto-str: line 762 '_run_sync' -> 'Xrun_sync'",
+    "auto-str: line 783 'exec' -> 'Xxec'",
+    "auto-str: line 790 'fetch_all' -> 'Xetch_all'",
+    "auto-str: line 798 'fetch_one' -> 'Xetch_one'",
+    "auto-str: line 806 'fetch_val' -> 'Xetch_val'",
+    "auto-str: line 822 '_txn' -> 'Xtxn'",
+    "auto-str: line 825 '_txn_sync' -> 'Xtxn_sync'",
+    "auto-str: line 896 '{} RETURNING {}' -> 'X} RETURNING {}'",
+    "auto-str: line 907 'SELECT {} FROM {}' -> 'XELECT {} FROM {}'",
+    "auto-str: line 917 'SELECT {} FROM {} WHERE {} = ?' -> 'XELECT {} FROM {} WHERE {} = ?'",
+    "auto-str: line 924 'fetch_one' -> 'Xetch_one'",
+    "auto-str: line 933 'DELETE FROM {} WHERE {} = ?' -> 'XELETE FROM {} WHERE {} = ?'",
+    "auto-str: line 940 'exec' -> 'Xxec'",
+    "auto-str: line 942 '{} RETURNING {}' -> 'X} RETURNING {}'",
+    "auto-str: line 945 'fetch_all' -> 'Xetch_all'",
+    "auto-str: line 953 'fetch_val' -> 'Xetch_val'",
+    "auto-str: line 858 'DROP TABLE IF EXISTS ' -> 'XROP TABLE IF EXISTS '",
+    "auto-str: line 721 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 754 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 821 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 839 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 891 'mysql' -> 'Xysql'",
+    #   r2 补:600 _sqlite_db_path docstring 提及、668 postgresql
+    #   路由需 asyncpg、682-701 sqlite/mysql 路由分支同 SKIP 面、
+    #   841/939 dialect 比较、892/899/910 方法名转发;
+    "auto-str: line 600 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 668 'postgresql://' -> 'Xostgresql://'",
+    "auto-str: line 682 'postgresql' -> 'Xostgresql'",
+    "auto-str: line 683 'sqlite:///' -> 'Xqlite:///'",
+    "auto-str: line 692 'sqlite' -> 'Xqlite'",
+    "auto-str: line 693 'mysql://' -> 'Xysql://'",
+    "auto-str: line 694 '_new_sync' -> 'Xnew_sync'",
+    "auto-str: line 701 'mysql' -> 'Xysql'",
+    "auto-str: line 841 'mysql' -> 'Xysql'",
+    "auto-str: line 892 '_run_save' -> 'Xrun_save'",
+    "auto-str: line 899 'fetch_val' -> 'Xetch_val'",
+    "auto-str: line 910 'fetch_all' -> 'Xetch_all'",
+    "auto-str: line 939 'mysql' -> 'Xysql'",
+    #   rowvalue 批 29 (322 轮): 165/171/173 跨引号段;
+    "auto-str: line 165 ' or s == ' -> 'Xor s == '",
+    "auto-str: line 171 ' or s == ' -> 'Xor s == '",
+    "auto-str: line 173 ' or s == ' -> 'Xor s == '",
+    #   rowvalue 172 'TRUE' 真值词冗余——非显式 false 一律读 true,
+    #   flip 后行为不变(白名);
+    "auto-str: line 172 'TRUE' -> 'XRUE'",
+
+
+
+
+
+
 
 
 

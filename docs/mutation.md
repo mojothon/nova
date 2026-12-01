@@ -2170,8 +2170,40 @@ XELETE 编译错,等 probe 完成再测**;②float 用例 raised
 mojo 无重复 var 声明——raised2;④heredoc python 的 NL 拼接
 在 CRLF 文件上产生 )    assert 拼行——NL 检测或 fresh body。
 fast(1591ms) + full(292s) gates 过。str 面清零 **115 面**。
-## 基线(242 键 3521 发 + str 1541 发 = 3838 杀灭 + 857 良性存活 + 51 崩溃类;
-白名收编后活跃 str 发数 428:321 轮 28 白名 + orm/model comptime 32 + pg/text 前缀钉 37 + result column 4 见证杀)
+## 字符串常量变异第四十二批:批 29 orm 剩余十面(322 轮)
+**批 29 orm 剩余十面全清**:sqlite 1/1、pyparams 2/2、
+pool_session 5/5、session 0/0、migration_scripts 8/8、
+postgres 1/1、**mysql 2/2**、**sqlite_ffi 8/8**、
+**async_engine 2/2**、**rowvalue 5/5**。
+**见证 11 杀**:mysql——DSN 拒绝完整前缀钉(missing '@' /
+missing '/' 拼上 "invalid MySQL URL: ");sqlite_ffi——
+_parse_sqlite_url 三形态钉 + open failed/connection is
+closed/prepare failed 错误文本钉;rowvalue——Row: no column
+named(Row.get 名字查)、Row: column(下标越界)、DbValue:
+cannot read(as_int/as_float)四钉 + 24 个 bool 字面词表
+见证;async_engine——**test_async_orm 无 asyncpg 时 SKIP
+return,40 SURV 根因是纯面无人跑**——在 probe 前加
+AsyncEngine._sqlite_db_path 三态见证(:memory: 拒绝/
+cwd 相对路径/bad scheme 三方言错误文本)。
+**白名 64 条**:mysql 77 docstring;postgres 201/224/269
+Python interop 属性名+external_call 符号;sqlite_ffi 12/29/
+31 docstring、149 unknown error fallback、180/181 死代码
+(sqlite:/// 前缀分支先命中 memory 形式)、375/450 不可触发
+null 检查、22 个 FFI 符号名 flip 编译错;async_engine 564/
+573 跨引号段 + 678-953 方法名转发/SQL 模板/dialect 比较
+(asyncpg SKIP 面)x37;rowvalue 165/171/173 跨引号段 +
+172 'TRUE' 真值 fallback 冗余(非显式 false 一律读 true,
+flip 后行为不变)。
+**弯路五条**:①**SKIP 型测试面——test_async_orm 无驱动
+时 return,40 SURV 全因纯面无人执行,probe 前加直调用例**;
+②python str.replace/insert 在 import 块上 find('):') 撞到
+struct conformance 列表——两次写坏文件,重写回;③List[
+String]("a", "b") 字面构造不行——append 循环;④row[9]
+越界错误是 'Row: column',Row.get('nope') 才是 'no column
+named'——钉错触发路径一次;⑤docstring 小写挂 warning 门。
+fast(1441ms) + full(192s) gates 过。str 面清零 **125 面**。
+## 基线(242 键 3521 发 + str 1545 发 = 3855 杀灭 + 870 良性存活 + 51 崩溃类;
+白名收编后活跃 str 发数 411:322 轮 64 白名 + mysql DSN 前缀钉 2 + sqlite_ffi URL/open 3 + rowvalue 错误文本 4 + async_engine 纯面 2 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

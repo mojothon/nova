@@ -262,6 +262,34 @@ def test_transactions() raises:
         db.close()
 
 
+def test_url_parsing_and_open_errors() raises:
+    """SQLite URL forms map to filenames; broken opens name the rule."""
+    _assert_true(_parse_sqlite_url("sqlite:///app.db") == "app.db", "three-slash path")
+    _assert_true(_parse_sqlite_url("sqlite:///:memory:") == ":memory:", "memory form")
+    _assert_true(_parse_sqlite_url("sqlite://x.db") == "x.db", "two-slash path")
+
+    var err_open = ""
+    try:
+        var _ = SQLiteFFIDriver.connect("sqlite:///no_such_dir_xyz/app.db")
+    except e:
+        err_open = String(e)
+    _assert_true(
+        err_open.find("sqlite_ffi: open failed: ") != -1,
+        "a failed open names the rule: " + err_open,
+    )
+
+    var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
+    db.close()
+    var err_closed = ""
+    try:
+        _ = db.execute("SELECT 1", _empty_params())
+    except e:
+        err_closed = String(e)
+    _assert_true(
+        err_closed.find("sqlite_ffi: connection is closed") != -1,
+        "a closed connection says so: " + err_closed,
+    )
+
 def test_errors() raises:
     """Invalid SQL raises a descriptive Error."""
     var db = SQLiteFFIDriver.connect("sqlite:///:memory:")
@@ -279,6 +307,16 @@ def test_errors() raises:
         except:
             raised2 = True
         _assert_true(raised2, "garbage SQL raises")
+
+        var prep_err = ""
+        try:
+            _ = db.execute("NOT SQL AT ALL", _empty_params())
+        except e:
+            prep_err = String(e)
+        _assert_true(
+            prep_err.find("sqlite_ffi: prepare failed: ") != -1,
+            "the prepare rejection names its rule: " + prep_err,
+        )
     finally:
         db.close()
 
@@ -496,6 +534,7 @@ def test_boundary_edges() raises:
     _assert_true(row.column_name(1) == "name", "second column name")
 
 def main() raises:
+    test_url_parsing_and_open_errors()
     test_basic_crud()
     test_parameter_types()
     test_pyparams_conversions_direct()

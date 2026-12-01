@@ -410,7 +410,35 @@ def test_pure_helpers_dsn_quote_and_conn_error() raises:
     print("[OK] test_pure_helpers_dsn_quote_and_conn_error passed")
 
 
+def test_engine_pure_surface() raises:
+    """SQLite path mapping and scheme rejections, driver-free."""
+    assert_true(
+        AsyncEngine._sqlite_db_path("sqlite:///data/app.db") == "./data/app.db",
+        "the three-slash path maps to a cwd-relative file path",
+    )
+
+    var err_mem = ""
+    try:
+        var _ = AsyncEngine._sqlite_db_path("sqlite:///:memory:")
+    except e:
+        err_mem = String(e)
+    assert_true(
+        err_mem.find("sqlite:///:memory: is not supported") != -1,
+        "the in-memory rejection names the rule: " + err_mem,
+    )
+
+    var err_scheme = ""
+    try:
+        var _ = AsyncEngine.connect("bad://whatever")
+    except e:
+        err_scheme = String(e)
+    assert_true(
+        err_scheme.find("expected postgresql://, sqlite:/// or mysql://") != -1,
+        "the unsupported scheme names the three dialects: " + err_scheme,
+    )
+
 def main() raises:
+    test_engine_pure_surface()
     print("=== Nova AsyncEngine Tests (asyncpg) ===")
     test_pure_helpers_dsn_quote_and_conn_error()
 

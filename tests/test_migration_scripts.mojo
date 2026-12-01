@@ -476,7 +476,16 @@ def _test_auto_migration_waves() raises:
     )
     engine4.close()
 
+def test_down_filename() raises:
+    """The down migration file carries the .down.sql suffix."""
+    var script = MigrationScript("007_hello", "demo")
+    _assert_true(
+        script.down_filename().endswith(".down.sql"),
+        "down filename ends with .down.sql: " + script.down_filename(),
+    )
+
 def main() raises:
+    test_down_filename()
     print("=== Migration Script Tests ===")
     print()
     test_script_write_read()

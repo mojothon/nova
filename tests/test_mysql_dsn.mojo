@@ -15,7 +15,7 @@ offline; it is whitelisted in the mutation tool, not tested here.
 from std.python import PythonObject
 
 
-from nova.orm.mysql import _parse_mysql_url
+from nova.orm.mysql import MySQLDriver, _parse_mysql_url
 from nova.testing.check import check
 
 
@@ -83,7 +83,40 @@ def test_dsn_rejects() raises:
     print("[OK] test_dsn_rejects")
 
 
+def test_dsn_rejections() raises:
+    """A malformed DSN raises with the missing piece named."""
+    var err_prefix = ""
+    try:
+        var _ = MySQLDriver.connect("sqlite:///app.db")
+    except e:
+        err_prefix = String(e)
+    check(
+        err_prefix.find("mysql://") != -1,
+        "the scheme rejection names the expected prefix: " + err_prefix,
+    )
+
+    var err_at = ""
+    try:
+        var _ = _parse_mysql_url("host-only/db")
+    except e:
+        err_at = String(e)
+    check(
+        err_at.find("invalid MySQL URL: missing '@'") != -1,
+        "a missing user separator names the piece: " + err_at,
+    )
+
+    var err_slash = ""
+    try:
+        var _ = _parse_mysql_url("user@host-only")
+    except e:
+        err_slash = String(e)
+    check(
+        err_slash.find("invalid MySQL URL: missing '/'") != -1,
+        "a missing db separator names the piece: " + err_slash,
+    )
+
 def main() raises:
+    test_dsn_rejections()
     test_dsn_full_shape()
     test_dsn_defaults_and_omissions()
     test_dsn_empty_components()
