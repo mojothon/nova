@@ -2330,6 +2330,15 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## a2a/http 变异探测(344 轮)
+**MUTANTS 注册** a2a/http → tests/test_a2a_http.mojo(#auto 组
+自动生成)。**探测**:14 mutants,首杀 13/14;唯一 SURV:
+line 269 '{"registered": true}' 响应 body——注册断言只查 200
+未校验 body(非 benign,wire 契约)。**补断言**:
+test_a2a_http 注册响应 loads + registered:true 检查——
+复跑 **14/14 killed,清零**。integrity 778=778。
+fast(8)+ full(11)过。
+
 ## A2A pushNotifications webhook + run_tests 环境修复(343 轮)
 **报告最后缺口 P1-6 pushNotifications 落地**:服务端
 POST {path}/tasks/{id}/pushNotificationConfig 注册端点(404/400

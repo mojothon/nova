@@ -265,6 +265,13 @@ def _test_a2a_push_notification(mut client: TestClient, tid: String) raises:
         body=_str_to_bytes('{"url": "' + sink + '/hook"}'),
     )
     assert_true(r_reg.status == 200, "push config registers: " + body_text(r_reg))
+    var reg_body = loads(body_text(r_reg))
+    assert_true(
+        reg_body.is_object() and _has_key(reg_body, "registered")
+        and reg_body["registered"].bool_value(),
+        "registration acknowledges with {registered: true}: "
+        + body_text(r_reg),
+    )
 
     # 7b. unknown task -> 404; empty url -> 400
     var r_bad = client.post(

@@ -1809,6 +1809,10 @@ MUTANTS = {
          '    if False:',
          'non-hex flags bytes parse'),
     ]),
+    "src/nova/a2a/http.mojo": ("tests/test_a2a_http.mojo", [
+        # dispatch str mutants land here via --auto-str-all; seed
+        # entries were added after the 343 轮 push-endpoint probe.
+    ]),
     "src/nova/mcp/dispatch.mojo": ("tests/test_mcp.mojo", [
         ('            error_text = "tool \'" + tool_name + "\' timed out"',
          '            error_text = detail',
