@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ── Nova Framework Benchmark ─────────────────────────────────────────
 # 5‑phase stress test: warm‑up → GET baseline → single POST → batch
-# POST → GET all users.  Requires ``wrk`` and ``lua``.
+# POST → GET all users.  Requires ``wrk`` (bundled LuaJIT).
+# Target server: scripts/bench_app.mojo (self-contained users CRUD).
 #
 # Prerequisites::
 #
@@ -36,7 +37,11 @@ if ! curl -s -o /dev/null -w "%{http_code}" \
     -H "Authorization: Bearer nova-secret-token" \
     "${BASE_URL}/" | grep -q '200'; then
     echo "[ERROR] Nova server not reachable at ${BASE_URL}"
-    echo "  Start it first:  pixi run mojo run src/main.mojo"
+    echo "  Start the benchmark target first (scripts/bench_app.mojo):"
+    echo "    pixi run mojo build -I src scripts/bench_app.mojo -o /tmp/nova_bench \"
+    echo "      -Xlinker -L.pixi/envs/default/lib -Xlinker -lpython3.14 \"
+    echo "      -Xlinker -lsqlite3"
+    echo "    LD_LIBRARY_PATH=.pixi/envs/default/lib /tmp/nova_bench"
     exit 1
 fi
 
@@ -89,7 +94,7 @@ echo "[3/5] POST /api/v1/users (single INSERT per request)"
 TMP_SINGLE_SCRIPT=$(mktemp)
 cat > "${TMP_SINGLE_SCRIPT}" <<'LUAEOF'
 wrk.method = "POST"
-wrk.body   = '[{"name":"bench1","role":"viewer"}, {"name":"bench2","role":"viewer"}]'
+wrk.body   = '{"name":"bench1","email":"bench1@bench.local"}'
 wrk.headers["Content-Type"] = "application/json"
 wrk.headers["Authorization"] = "Bearer nova-secret-token"
 LUAEOF

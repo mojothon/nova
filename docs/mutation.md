@@ -2330,6 +2330,19 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 基准刷新:bench_app 自足目标 + 5-phase 复测(347 轮)
+**发现**:0.5.0 demo 迁 nova-demo(22960e0)后 benchmark.sh
+phase 3-5 对精简 main.mojo 404(全部 Non-2xx)——长期漂移。
+**修复**:scripts/bench_app.mojo 自足目标(users CRUD 直连
+libsqlite3 FFI,WAL 内存库,每请求建连计测,批量化语义保留);
+benchmark.sh phase3 lua body 误为数组改单对象、提示指向
+bench_app;mojo_smoke_gate 补 -lsqlite3。
+**复测(零 Non-2xx)**:GET / 101,768 QPS;single INSERT 4,870
+(每请求建连+建表);batch 3,171(50 行 executemany);JSON
+渲染 26,621;启动 first-answer 108ms/RSS 26.9MiB。
+**可比性警告**:新形态(每请求建连)与旧池化+ORM 数据不可比,
+benchmarks.md 已注明。fast(8)+ full(11)过。
+
 ## engine_loop 条件翻转探测 + 巡检补充(346 轮)
 **a2a/client 重探测**(含 343 轮新代码)19 条零 SURV;
 **agent/http** 15 条、**agent/http_events** 8 条零 SURV;

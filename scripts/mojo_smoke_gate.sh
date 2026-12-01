@@ -13,6 +13,7 @@ for f in scripts/*.mojo deploy/bench-repro/*.mojo \
   [ -e "$f" ] || continue
   if ! timeout 300 pixi run mojo build -I src "$f" -o /tmp/_smoke_bin \
       -Xlinker -L.pixi/envs/default/lib -Xlinker -lpython3.14 \
+      -Xlinker -lsqlite3 \
       >/dev/null 2>&1; then
     echo "[FAIL] $f"
     fail=1
