@@ -10,7 +10,9 @@
 | 绑定面 | **254 模块全绑定**(255 键),未绑定仅 __init__ 与空文件 |
 | 白名 | **778 条全健康**(416 auto-str + 362 auto/curated),--audit-whitelist 审计 + mutation-weekly CI 自动把关 |
 | 挂账 | **零遗留**(negotiation 4 候选/ws heartbeat/agent store 均已清) |
-| CI | fast 门(每提交)+ full 门(8 道)+ mutation-weekly(周一夜全量重跑 + 白名审计) |
+| CI | fast 门 7 道(每提交,含 orm-smoke + 辅助 mojo 编译冒烟)|
+|      | full 门 10 道;周一夜:白名审计(residue 检测)+ 全量测试|
+|      | 161 段 + curated 全量重跑;进程级 SIGTERM/SIGINT restore |
 
 **四层防线**:①curated 语义变异(每个钉住一处曾写错的语义);
 ②auto 条件翻转(32 键 all-ops);③auto-str 字符串变异
@@ -2326,6 +2328,13 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 终局图同步 + 维护抽查(337 轮)
+**终局图更新**:防线行同步 332-336 轮变化(fast 7 道/
+full 10 道/周一夜三连/信号防护)。
+**维护抽查**:http/static str 面全量重跑——46 杀 + 6 白名
+收编,**零裸 SURVIVED**,CI 兜底链(钉 + 白名 + 审计)健康。
+抽查确认 336 轮冒烟门后无新静默坏文件。
+
 ## gates 第七道:辅助 mojo 编译冒烟(336 轮)
 **盲区补全**:335 轮发现 scripts/ 不在任何覆盖里——新增
 scripts/mojo_smoke_gate.sh:scripts/*.mojo + deploy/
