@@ -2280,8 +2280,25 @@ transfer 挂 zero-warning 门(owned 返回值与 borrowed
 循环变量都无需 ^)。
 磁盘意外回落(99% → 49%,450G 释放)。full gates 过。
 str 面清零总账 **167 面**(160 + 七面 + nova_cli)。
-## 基线(243 键 3521 发 + str 1734 发 = 4102 杀灭 + 943 良性存活 + 52 崩溃类;
-白名收编后活跃 str 发数 396:批 33 cli/app/orm 七面 + nova_cli 补绑见证)
+## 字符串常量变异第四十七批:批 34 补绑十一面(327 轮)
+**批 34 收编**:http/http3、testing/check、http body/
+cancel/error/handler/headers/request/response/server/url
+十一面补绑(各自消费测试)。九面 0/0(纯 docstring,
+无活跃字符串常量);http3 2 发 = pthread_join(INVALID
+FFI 编译错)+ PyGILState_Ensure(FFI 无观察面)—— 两条
+FFI 白名收编,全键良性。
+**工具教训两条**:①tools/mutate.py 的写入与探测若在
+同一命令内先后执行,写入可能丢失(两次应验:11 绑定、
+2 白名)—— **写 mutate.py 与跑探测必须分开命令,写入后
+立即 grep 验证**;②白名条目必须逐字符匹配 desc 的
+flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
+按词边界,不是首字符)。
+**绑定面清点收官**:254 键,未绑定仅剩 8 个 __init__ 与
+空文件 version.mojo。str 面清零总账 **178 面**
+(167 + 十一面)。
+fast(1485ms) + full(213s) gates 过。
+## 基线(254 键 3521 发 + str 1736 发 = 4102 杀灭 + 945 良性存活 + 52 崩溃类;
+白名收编后活跃 str 发数 394:批 34 补绑十一面收编(http3 两条 FFI 白名))
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

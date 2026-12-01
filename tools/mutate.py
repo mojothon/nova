@@ -696,6 +696,11 @@ BENIGN_SURVIVORS = {
     "auto-str: line 575 'PyObject_SetAttrString' -> 'XyObject_SetAttrString'",
     "auto-str: line 587 'PyDict_Next' -> 'XyDict_Next'",
     "auto-str: line 782 'PyUnicode_AsUTF8AndSize' -> 'XyUnicode_AsUTF8AndSize'",
+    # http/http3 批 34 (327 轮): pthread_join/PyGILState_Ensure FFI
+    #   符号名 flip(前者编译错,后者无观察面);
+    "auto-str: line 86 'pthread_join' -> 'Xthread_join'",
+    "auto-str: line 149 'PyGILState_Ensure' -> 'XyGILState_Ensure'",
+
 
 
 
@@ -2910,6 +2915,17 @@ MUTANTS = {
     "src/nova/core/lifecycle.mojo": ("tests/test_lifecycle.mojo", []),
     "src/nova/cli/nova_cli.mojo": ("tests/test_cli_unit.mojo", []),
     "src/nova/orm/driver.mojo": ("tests/test_db_faults.mojo", []),
+    "src/nova/http/http3.mojo": ("tests/test_metrics_registry.mojo", []),
+    "src/nova/testing/check.mojo": ("tests/test_a2a_client.mojo", []),
+    "src/nova/http/body.mojo": ("tests/test_mcp.mojo", []),
+    "src/nova/http/cancel.mojo": ("tests/test_agent_hitl.mojo", []),
+    "src/nova/http/error.mojo": ("tests/test_agent_pipeline_http.mojo", []),
+    "src/nova/http/handler.mojo": ("tests/test_mcp.mojo", []),
+    "src/nova/http/headers.mojo": ("tests/test_agent_events.mojo", []),
+    "src/nova/http/request.mojo": ("tests/test_gateway_wsgi_asgi.mojo", []),
+    "src/nova/http/response.mojo": ("tests/test_gateway_wsgi_asgi.mojo", []),
+    "src/nova/http/server.mojo": ("tests/test_agent_parallel.mojo", []),
+    "src/nova/http/url.mojo": ("tests/test_tracing.mojo", []),
     "src/nova/agent/http_approval.mojo": ("tests/test_agent_hitl.mojo", [
         ('    if not _is_configured():\n        return nova_json(\'{"error":"agent not configured"}\', 503)\n    var approval_id = req.param("approval_id")\n    var entry = _approval_get(approval_id)\n    if not _approval_has(approval_id):\n        return nova_json(\'{"error":"unknown approval_id"}\', 404)\n    var status = entry.status\n    if status != "pending":\n        return nova_json(\'{"error":"approval already decided (\' + status + \')"}\', 409)\n\n    _approval_set_field(approval_id, "decided", "yes")\n    _approval_set_field(approval_id, "status", "rejected")\n    _emit_approval_event(\n        "approval.rejected",\n        approval_id,\n        tool_name=entry.field("tool_name"),\n        tool_args=entry.field("tool_args"),\n    )\n    var persist_conn = _persist_conn()\n    if not _is_none(persist_conn):\n        persist_update_approval(persist_conn, approval_id, "rejected", "yes")\n        var tsk = entry.field("task_id")\n        if tsk != "":',
          '    if not _is_configured():\n        return nova_json(\'{"error":"agent not configured"}\', 503)\n    var approval_id = req.param("approval_id")\n    var entry = _approval_get(approval_id)\n    if _approval_has(approval_id):\n        return nova_json(\'{"error":"unknown approval_id"}\', 404)\n    var status = entry.status\n    if status == "pending":\n        return nova_json(\'{"error":"approval already decided (\' + status + \')"}\', 409)\n\n    _approval_set_field(approval_id, "decided", "yes")\n    _approval_set_field(approval_id, "status", "rejected")\n    _emit_approval_event(\n        "approval.rejected",\n        approval_id,\n        tool_name=entry.field("tool_name"),\n        tool_args=entry.field("tool_args"),\n    )\n    var persist_conn = _persist_conn()\n    if not _is_none(persist_conn):\n        persist_update_approval(persist_conn, approval_id, "rejected", "yes")\n        var tsk = entry.field("task_id")\n        if tsk != "":',
