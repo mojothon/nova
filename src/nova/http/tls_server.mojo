@@ -53,13 +53,16 @@ from flare.tls._server_ffi import (
 from flare.runtime._libc_time import libc_nanosleep_ms
 from flare.runtime.date_cache import DateCache
 from flare.http._server.parse import _parse_http_request_bytes
-from flare.http._reactor.write_path import serialize_response_into, build_error_response
+from flare.http._reactor.write_path import (
+    serialize_response_into,
+    build_error_response,
+)
 from flare.http.cancel import Cancel
 from flare.http2 import Http2Connection, Http2Config
 
 from std.atomic import Atomic, Ordering
 from std.collections import List
-from std.ffi import c_int, c_size_t, c_uint, external_call, OwnedDLHandle
+from std.ffi import c_int, c_uint, external_call, OwnedDLHandle
 from std.memory import Pointer, stack_allocation
 from std.memory.alloc import unsafe_alloc
 
@@ -158,8 +161,13 @@ def _await_client_hello(fd: Int, timeout_ms: Int) -> Bool:
     (pfd.unsafe_offset(4)).unsafe_write(copy=UInt8(_POLLIN & 0xFF))
     (pfd.unsafe_offset(5)).unsafe_write(copy=UInt8((_POLLIN >> 8) & 0xFF))
 
+    # Signature note: flare/tcp/stream.mojo declares poll as
+    # (pointer, unsigned int, int) -> int in this same compilation unit,
+    # and external_call symbols are unified by name — a c_size_t second
+    # argument here used to collide with flare's 32-bit nfds and abort
+    # the whole build with "conflicting signature" (measured 351 轮).
     var n = external_call["poll", c_int](
-        pfd.unsafe_bitcast[NoneType](), c_size_t(1), c_int(timeout_ms)
+        pfd.unsafe_bitcast[NoneType](), c_uint(1), c_int(timeout_ms)
     )
     if Int(n) <= 0:
         return False  # timed out (0) or poll failed (-1)
@@ -253,20 +261,28 @@ def _arm_remaining(fd: Int, deadline_ms: Int64, enabled: Int) raises:
     _arm_fd_deadlines(fd, remaining)
 
 
-def _write_until(mut tls: TlsStream, data: Span[UInt8, _], deadline_ms: Int64, enabled: Int) raises:
+def _write_until(
+    mut tls: TlsStream, data: Span[UInt8, _], deadline_ms: Int64, enabled: Int
+) raises:
     var sent = 0
     while sent < len(data):
         _arm_remaining(tls.raw_fd(), deadline_ms, enabled)
-        var n = tls.write(Span[UInt8, _](
-            unsafe_ptr=data.unsafe_ptr().unsafe_offset(sent), length=len(data) - sent
-        ))
+        var n = tls.write(
+            Span[UInt8, _](
+                unsafe_ptr=data.unsafe_ptr().unsafe_offset(sent),
+                length=len(data) - sent,
+            )
+        )
         if n <= 0:
             raise Error("TLS write made no progress")
         sent += n
 
 
-def _handshake_until(mut acceptor: TlsAcceptor, fd: Int, deadline_ms: Int64, enabled: Int) raises -> Int:
-    """Drive SSL_accept against one absolute deadline without mutating config."""
+def _handshake_until(
+    mut acceptor: TlsAcceptor, fd: Int, deadline_ms: Int64, enabled: Int
+) raises -> Int:
+    """Drive SSL_accept against one absolute deadline without mutating config.
+    """
     var ssl_addr = server_ssl_new_accept(acceptor._ctx, fd)
     if ssl_addr == 0:
         raise Error("flare_ssl_new_accept failed")
@@ -419,7 +435,9 @@ def _serve_one[
         pass
     if proto == "h2":
         try:
-            _serve_h2_connection(handler, tls, peer, io_deadline_ms, io_timeout_ms)
+            _serve_h2_connection(
+                handler, tls, peer, io_deadline_ms, io_timeout_ms
+            )
         except e:
             # One diagnostic line, not silence. This arm used to be
             # ``except: pass``, and that hid a real interop bug for as long
@@ -432,7 +450,9 @@ def _serve_one[
             print("[nova] h2 connection error: " + String(e))
     else:
         try:
-            _serve_connection(handler, tls, date_cache, peer, io_deadline_ms, io_timeout_ms)
+            _serve_connection(
+                handler, tls, date_cache, peer, io_deadline_ms, io_timeout_ms
+            )
         except e:
             # Same reasoning as the h2 arm above: an interop bug hid
             # here as ``except: pass`` once already. The client sees a
@@ -446,12 +466,16 @@ def _tls_work[H: Handler](ctx_addr: Int) -> None:
     var ctx = _ptr_from_addr[_TlsConnCtx](ctx_addr)
     var stream = ctx[].stream.take()
     var fd = stream.raw_fd()
-    var handshake_deadline = Int64(ctx[].accepted_at_ms) + Int64(ctx[].handshake_timeout_ms)
+    var handshake_deadline = Int64(ctx[].accepted_at_ms) + Int64(
+        ctx[].handshake_timeout_ms
+    )
     # The wait for the first byte has its own, shorter budget — see
     # ``_hello_budget``: a peer that never speaks must not hold this
     # connection's thread (and its admission slot) for the whole
     # handshake window.
-    var hello_deadline = Int64(ctx[].accepted_at_ms) + Int64(ctx[].hello_budget_ms)
+    var hello_deadline = Int64(ctx[].accepted_at_ms) + Int64(
+        ctx[].hello_budget_ms
+    )
     var remaining = _remaining_ms(hello_deadline, ctx[].hello_budget_ms)
     if remaining < 0:
         return
@@ -481,7 +505,9 @@ def _tls_work[H: Handler](ctx_addr: Int) -> None:
 
     var tls: TlsStream
     try:
-        tls = TlsStream(stream^, acceptor[].ctx_addr(), ssl_addr, owns_ctx=False)
+        tls = TlsStream(
+            stream^, acceptor[].ctx_addr(), ssl_addr, owns_ctx=False
+        )
     except:
         return
     var io_deadline = Int64(monotonic_ms()) + Int64(ctx[].io_timeout_ms)
@@ -494,7 +520,14 @@ def _tls_work[H: Handler](ctx_addr: Int) -> None:
     var date_cache = DateCache()
     if not ctx[].take_gil:
         try:
-            _serve_one(handler[], tls, date_cache, ctx[].peer, io_deadline, ctx[].io_timeout_ms)
+            _serve_one(
+                handler[],
+                tls,
+                date_cache,
+                ctx[].peer,
+                io_deadline,
+                ctx[].io_timeout_ms,
+            )
         except e:
             print("[nova] connection error: " + String(e))
         return
@@ -502,7 +535,14 @@ def _tls_work[H: Handler](ctx_addr: Int) -> None:
         var lib = _open_libpython()
         var state = _gil_ensure(lib)
         try:
-            _serve_one(handler[], tls, date_cache, ctx[].peer, io_deadline, ctx[].io_timeout_ms)
+            _serve_one(
+                handler[],
+                tls,
+                date_cache,
+                ctx[].peer,
+                io_deadline,
+                ctx[].io_timeout_ms,
+            )
         except e:
             print("[nova] connection error: " + String(e))
         _gil_release(lib, state)
@@ -513,9 +553,7 @@ def _tls_work[H: Handler](ctx_addr: Int) -> None:
         )
 
 
-def _tls_trampoline[
-    work: def(Int) thin -> None
-](arg: _OpaquePtr) -> _OpaquePtr:
+def _tls_trampoline[work: def(Int) thin -> None](arg: _OpaquePtr) -> _OpaquePtr:
     """Run the heap context, release its admission slot, then destroy it."""
     var ctx_ptr = _ptr_from_addr[_TlsConnCtx](Int(arg))
     var in_flight_addr = ctx_ptr[].in_flight_addr
@@ -552,7 +590,9 @@ def _spawn_detached[
         c_int,
         Pointer[UInt8, MutUntrackedOrigin],
         c_int,
-    ](attr, c_int(1))  # PTHREAD_CREATE_DETACHED
+    ](
+        attr, c_int(1)
+    )  # PTHREAD_CREATE_DETACHED
     var rc = external_call[
         "pthread_create",
         c_int,
@@ -700,7 +740,9 @@ def serve_tls[
     in_flight[] = Int64(0)
     var in_flight_addr = Int(in_flight.unsafe_bitcast[UInt8]())
     if concurrent and max_in_flight <= 0:
-        raise Error("serve_tls: max_in_flight must be positive in concurrent mode")
+        raise Error(
+            "serve_tls: max_in_flight must be positive in concurrent mode"
+        )
     while True:
         var stream: TcpStream
         try:
@@ -745,21 +787,29 @@ def serve_tls[
         _arm_fd_deadlines(fd, handshake_timeout_ms)
         # Same overall deadline as the concurrent path: one budget from
         # accept, first byte and SSL_accept drive sharing it.
-        var serial_handshake_deadline = Int64(accepted_at_ms) + Int64(handshake_timeout_ms)
+        var serial_handshake_deadline = Int64(accepted_at_ms) + Int64(
+            handshake_timeout_ms
+        )
         # A TLS client speaks first. Make it prove that before committing
         # to a handshake: a silent peer is dropped here, with whatever is
         # left of the budget still unspent. The wait runs on its own
         # shorter budget (``_hello_budget``) — here it also decides how
         # long one silent peer can park the whole accept loop.
-        var serial_hello_deadline = Int64(accepted_at_ms) + Int64(hello_budget_ms)
-        var serial_remaining = _remaining_ms(serial_hello_deadline, hello_budget_ms)
+        var serial_hello_deadline = Int64(accepted_at_ms) + Int64(
+            hello_budget_ms
+        )
+        var serial_remaining = _remaining_ms(
+            serial_hello_deadline, hello_budget_ms
+        )
         if serial_remaining < 0:
             continue
         if not _await_client_hello(fd, serial_remaining):
             continue
         var ssl_addr: Int
         try:
-            ssl_addr = _handshake_until(acceptor, fd, serial_handshake_deadline, handshake_timeout_ms)
+            ssl_addr = _handshake_until(
+                acceptor, fd, serial_handshake_deadline, handshake_timeout_ms
+            )
         except:
             # Handshake failure (bad client, no TLS, deadline expired):
             # drop the connection. ``stream`` is closed on drop.
@@ -779,13 +829,22 @@ def serve_tls[
             pass
         if proto == "h2":
             try:
-                _serve_h2_connection(handler_ptr[], tls, peer, serial_io_deadline, io_timeout_ms)
+                _serve_h2_connection(
+                    handler_ptr[], tls, peer, serial_io_deadline, io_timeout_ms
+                )
             except:
                 # Protocol error / socket failure: close and move on.
                 pass
         else:
             try:
-                _serve_connection(handler_ptr[], tls, date_cache, peer, serial_io_deadline, io_timeout_ms)
+                _serve_connection(
+                    handler_ptr[],
+                    tls,
+                    date_cache,
+                    peer,
+                    serial_io_deadline,
+                    io_timeout_ms,
+                )
             except:
                 # Per-connection fatal error: close and move on.
                 pass
@@ -813,16 +872,19 @@ def _serve_connection[
             return
         var req: Request
         try:
-            req = _parse_http_request_bytes(
-                Span[UInt8, _](read_buf), peer=peer
-            )
+            req = _parse_http_request_bytes(Span[UInt8, _](read_buf), peer=peer)
         except:
             # Malformed request: 400 and close.
             try:
                 var bad = build_error_response(400, "Bad Request")
                 serialize_response_into(write_buf, date_cache, bad, False)
                 _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
-                _write_until(tls, Span[UInt8, _](write_buf), io_deadline_ms, io_timeout_ms)
+                _write_until(
+                    tls,
+                    Span[UInt8, _](write_buf),
+                    io_deadline_ms,
+                    io_timeout_ms,
+                )
             except:
                 pass
             return
@@ -831,7 +893,9 @@ def _serve_connection[
         serialize_response_into(write_buf, date_cache, resp, keep_alive)
         try:
             _arm_remaining(tls.raw_fd(), io_deadline_ms, io_timeout_ms)
-            _write_until(tls, Span[UInt8, _](write_buf), io_deadline_ms, io_timeout_ms)
+            _write_until(
+                tls, Span[UInt8, _](write_buf), io_deadline_ms, io_timeout_ms
+            )
         except:
             return
         if not keep_alive:
@@ -893,7 +957,9 @@ def _serve_h2_connection[
             if resp.body_stream:
                 # Streaming body (SSE / NDJSON / background producer):
                 # serve incrementally — begin → per-chunk DATA → end.
-                _serve_h2_stream_response(h2, tls, sid, resp^, tmp, io_deadline_ms, io_timeout_ms)
+                _serve_h2_stream_response(
+                    h2, tls, sid, resp^, tmp, io_deadline_ms, io_timeout_ms
+                )
             else:
                 h2.emit_response(sid, resp^)
         _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
@@ -951,7 +1017,8 @@ def _serve_h2_stream_response(
             var n = h2.queue_stream_data(
                 sid,
                 Span[UInt8, _](
-                    unsafe_ptr=chunk.unsafe_ptr().unsafe_offset(sent), length=total - sent
+                    unsafe_ptr=chunk.unsafe_ptr().unsafe_offset(sent),
+                    length=total - sent,
                 ),
             )
             _flush_h2(tls, h2, io_deadline_ms, io_timeout_ms)
@@ -986,7 +1053,12 @@ def _h2_pump(
     return True
 
 
-def _flush_h2(mut tls: TlsStream, mut h2: Http2Connection, io_deadline_ms: Int64 = 0, io_timeout_ms: Int = 0) raises:
+def _flush_h2(
+    mut tls: TlsStream,
+    mut h2: Http2Connection,
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
+) raises:
     """Write every queued outbound byte of the H2 driver to the wire."""
     var out = h2.drain()
     if len(out) > 0:
@@ -997,7 +1069,12 @@ def _flush_h2(mut tls: TlsStream, mut h2: Http2Connection, io_deadline_ms: Int64
 # ── Request accumulation ────────────────────────────────────────────────────
 
 
-def _read_full_request(mut tls: TlsStream, mut buf: List[UInt8], io_deadline_ms: Int64 = 0, io_timeout_ms: Int = 0) raises:
+def _read_full_request(
+    mut tls: TlsStream,
+    mut buf: List[UInt8],
+    io_deadline_ms: Int64 = 0,
+    io_timeout_ms: Int = 0,
+) raises:
     """Read until one complete HTTP/1.1 request (headers + body) is
     buffered. Raises on EOF before a full request or on size caps."""
     var tmp = List[UInt8](capacity=_READ_CHUNK)
@@ -1066,7 +1143,8 @@ def _scan_content_length(buf: List[UInt8], headers_end: Int) -> Int:
 
 
 def _header_eq_lower(buf: List[UInt8], start: Int, n: Int, pat: String) -> Bool:
-    """Case-insensitive byte compare of ``pat`` against ``buf[start:start+n]``."""
+    """Case-insensitive byte compare of ``pat`` against ``buf[start:start+n]``.
+    """
     if n < pat.byte_length():
         return False
     var pb = pat.as_bytes()

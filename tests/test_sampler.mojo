@@ -60,7 +60,11 @@ def assert_status(resp: Response, expected: Int, msg: String = "") raises:
     if resp.status != expected:
         var detail = msg if msg != "" else "status mismatch"
         raise Error(
-            detail + ": expected " + String(expected) + ", got " + String(resp.status)
+            detail
+            + ": expected "
+            + String(expected)
+            + ", got "
+            + String(resp.status)
         )
 
 
@@ -79,24 +83,30 @@ def test_validate() raises:
         _ = TraceSampler("bogus")
     except err_k:
         raised = String(err_k)
-    assert_true(raised.find("invalid sampler kind") != -1,
-        "the kind error names the invariant: " + raised)
+    assert_true(
+        raised.find("invalid sampler kind") != -1,
+        "the kind error names the invariant: " + raised,
+    )
 
     raised = ""
     try:
         _ = TraceSampler(SAMPLER_RATIO, -0.1)
     except err_l:
         raised = String(err_l)
-    assert_true(raised.find("sampler ratio must be in [0.0, 1.0]") != -1,
-        "the ratio error names its range: " + raised)
+    assert_true(
+        raised.find("sampler ratio must be in [0.0, 1.0]") != -1,
+        "the ratio error names its range: " + raised,
+    )
 
     raised = ""
     try:
         _ = TraceSampler(SAMPLER_RATIO, 1.5)
     except err_h:
         raised = String(err_h)
-    assert_true(raised.find("sampler ratio must be in [0.0, 1.0]") != -1,
-        "the >1 ratio error names its range: " + raised)
+    assert_true(
+        raised.find("sampler ratio must be in [0.0, 1.0]") != -1,
+        "the >1 ratio error names its range: " + raised,
+    )
 
     # Non-ratio kinds accept any in-range ratio without using it.
     var s = TraceSampler(SAMPLER_ALWAYS, 0.5)
@@ -152,22 +162,39 @@ def test_ratio_boundaries() raises:
     #   ratio 0.75 -> threshold 6917529027641081855
     #   ratio 0.25 -> threshold 2305843009213693951
     #   ratio 0.3  -> threshold 2767011611056432742
-    assert_true(sampler_ratio_sample(0.5, tid1), "tid1 shifted 0 <= 0.5 threshold")
-    assert_true(not sampler_ratio_sample(0.5, tid2), "tid2 shifted 2^62 > 0.5 threshold")
-    assert_true(sampler_ratio_sample(0.75, tid2), "tid2 shifted 2^62 <= 0.75 threshold")
-    assert_true(not sampler_ratio_sample(0.25, tid3), "tid3 shifted 2^61 > 0.25 threshold")
-    assert_true(sampler_ratio_sample(0.3, tid3), "tid3 shifted 2^61 <= 0.3 threshold")
+    assert_true(
+        sampler_ratio_sample(0.5, tid1), "tid1 shifted 0 <= 0.5 threshold"
+    )
+    assert_true(
+        not sampler_ratio_sample(0.5, tid2), "tid2 shifted 2^62 > 0.5 threshold"
+    )
+    assert_true(
+        sampler_ratio_sample(0.75, tid2), "tid2 shifted 2^62 <= 0.75 threshold"
+    )
+    assert_true(
+        not sampler_ratio_sample(0.25, tid3),
+        "tid3 shifted 2^61 > 0.25 threshold",
+    )
+    assert_true(
+        sampler_ratio_sample(0.3, tid3), "tid3 shifted 2^61 <= 0.3 threshold"
+    )
 
     # Determinism: equal trace ids always decide the same way.
     var a = sampler_ratio_sample(0.4, tid2)
     var b = sampler_ratio_sample(0.4, tid2)
     assert_true(a == b, "same trace id must decide consistently")
-    assert_true(a == sampler_decide(TraceSampler(SAMPLER_RATIO, 0.4), tid2, Optional[Bool]()),
-        "sampler_decide delegates to ratio sampling for roots")
+    assert_true(
+        a
+        == sampler_decide(
+            TraceSampler(SAMPLER_RATIO, 0.4), tid2, Optional[Bool]()
+        ),
+        "sampler_decide delegates to ratio sampling for roots",
+    )
 
     # Monotonicity: a dropped id at a lower ratio is sampled at a higher one.
     assert_true(
-        not sampler_ratio_sample(0.5, tid2) and sampler_ratio_sample(0.75, tid2),
+        not sampler_ratio_sample(0.5, tid2)
+        and sampler_ratio_sample(0.75, tid2),
         "decision should be monotonic in ratio",
     )
 
@@ -187,16 +214,22 @@ def test_parent_inheritance() raises:
     )
     # A dropped parent is not re-sampled even under "always".
     assert_true(
-        not sampler_decide(TraceSampler(SAMPLER_ALWAYS), tid, Optional[Bool](False)),
+        not sampler_decide(
+            TraceSampler(SAMPLER_ALWAYS), tid, Optional[Bool](False)
+        ),
         "dropped parent must stay dropped under always",
     )
     # Ratio follows the parent too.
     assert_true(
-        sampler_decide(TraceSampler(SAMPLER_RATIO, 0.1), tid, Optional[Bool](True)),
+        sampler_decide(
+            TraceSampler(SAMPLER_RATIO, 0.1), tid, Optional[Bool](True)
+        ),
         "sampled parent must stay sampled under ratio",
     )
     assert_true(
-        not sampler_decide(TraceSampler(SAMPLER_RATIO, 0.9), tid, Optional[Bool](False)),
+        not sampler_decide(
+            TraceSampler(SAMPLER_RATIO, 0.9), tid, Optional[Bool](False)
+        ),
         "dropped parent must stay dropped under ratio",
     )
 
@@ -285,7 +318,9 @@ def test_middleware_never() raises:
     var parsed = trace_parse_traceparent(tp)
     if not parsed:
         raise Error("dropped traceparent should parse")
-    assert_true(not parsed.value().sampled, "dropped traceparent should carry sampled=0")
+    assert_true(
+        not parsed.value().sampled, "dropped traceparent should carry sampled=0"
+    )
 
     # No span is recorded.
     var ndjson = trace_export_ndjson()
@@ -307,7 +342,9 @@ def test_middleware_ratio_zero() raises:
     var parsed = trace_parse_traceparent(tp)
     if not parsed:
         raise Error("ratio-0 traceparent should parse")
-    assert_true(not parsed.value().sampled, "ratio 0.0 should propagate sampled=0")
+    assert_true(
+        not parsed.value().sampled, "ratio 0.0 should propagate sampled=0"
+    )
     var ndjson = trace_export_ndjson()
     assert_true(ndjson == "", "ratio 0.0 should record no spans")
 
@@ -330,8 +367,10 @@ def test_middleware_parent_forced() raises:
     assert_status(resp, 200)
 
     var ndjson = trace_export_ndjson()
-    assert_true(_contains(ndjson, '"parentSpanId":"fedcba9876543210"'),
-        "sampled parent must be recorded even under never")
+    assert_true(
+        _contains(ndjson, '"parentSpanId":"fedcba9876543210"'),
+        "sampled parent must be recorded even under never",
+    )
     var tp = resp.headers.get("traceparent")
     var parsed = trace_parse_traceparent(tp)
     if not parsed:
@@ -357,15 +396,21 @@ def test_middleware_parent_dropped() raises:
     assert_status(resp, 200)
 
     var ndjson = trace_export_ndjson()
-    assert_true(ndjson == "", "dropped parent must not be re-sampled under always")
+    assert_true(
+        ndjson == "", "dropped parent must not be re-sampled under always"
+    )
     var tp = resp.headers.get("traceparent")
     var parsed = trace_parse_traceparent(tp)
     if not parsed:
         raise Error("dropped traceparent should parse")
-    assert_true(not parsed.value().sampled, "dropped parent propagates sampled=0")
+    assert_true(
+        not parsed.value().sampled, "dropped parent propagates sampled=0"
+    )
     # The trace id is preserved so downstream joins the same trace.
-    assert_true(_contains(tp, "0123456789abcdef0123456789abcdef"),
-        "dropped leg should continue the inbound trace id")
+    assert_true(
+        _contains(tp, "0123456789abcdef0123456789abcdef"),
+        "dropped leg should continue the inbound trace id",
+    )
 
 
 def test_middleware_always_default() raises:
@@ -381,8 +426,10 @@ def test_middleware_always_default() raises:
     assert_status(resp, 200)
 
     var ndjson = trace_export_ndjson()
-    assert_true(_contains(ndjson, '"name":"HTTP GET /ping"'),
-        "default sampler should record the root span")
+    assert_true(
+        _contains(ndjson, '"name":"HTTP GET /ping"'),
+        "default sampler should record the root span",
+    )
     var tp = resp.headers.get("traceparent")
     var parsed = trace_parse_traceparent(tp)
     if not parsed:
@@ -405,8 +452,10 @@ def test_trace_id_parsing_edges() raises:
         _ = sampler_ratio_sample(0.5, "0123456789abcdzz0123456789abcdef")
     except err_x:
         raised = String(err_x)
-    assert_true(raised.find("trace id contains a non-hex character") != -1,
-        "the non-hex error names the violation: " + raised)
+    assert_true(
+        raised.find("trace id contains a non-hex character") != -1,
+        "the non-hex error names the violation: " + raised,
+    )
 
     # A short id contributes only its own digits: "0001" and
     # "0000000000000001" are the same 64-bit value.
@@ -424,6 +473,42 @@ def test_trace_id_parsing_edges() raises:
     assert_true(
         not sampler_ratio_sample(0.25, "4000000000000000"),
         "the left-most byte is high-order",
+    )
+
+
+def test_hex_boundary_digits() raises:
+    """The hex digit-range boundaries decide, not error.
+
+    Every run-edge byte of the two digit arms ('9' closing the decimal
+    arm, 'a'/'f' opening and closing the lowercase arm) must decode to
+    its numeric value: a boundary flip that pushes one of them out of
+    its arm makes _hex_digit_value answer -1 and the sample raises
+    instead of returning a verdict.  Upper/lowercase must also agree —
+    'A' and 'a' are the same digit.
+    """
+    # '9' (the decimal arm's top) and 'f' (the lowercase arm's top) in
+    # the high byte: value 0x90... >> 1 = 0x48... > 2^62 -> False at
+    # ratio 0.5; 0xf0... >> 1 = 0x78... likewise False.
+    assert_true(
+        not sampler_ratio_sample(0.5, "9000000000000000"),
+        "'9' decodes: 0x9000000000000000 >> 1 exceeds the 0.5 threshold",
+    )
+    assert_true(
+        not sampler_ratio_sample(0.5, "f000000000000000"),
+        "'f' decodes: 0xf000000000000000 >> 1 exceeds the 0.5 threshold",
+    )
+    # 'a' in the high byte decodes too, and equals its uppercase form:
+    # 0xa0... >> 1 = 0x50... > 2^62 -> False, identically for 'A'.
+    var lower = sampler_ratio_sample(0.5, "a000000000000000")
+    var upper = sampler_ratio_sample(0.5, "A000000000000000")
+    assert_true(
+        not lower and lower == upper,
+        "'a' and 'A' decode to the same digit (both over threshold)",
+    )
+    # 'F' (uppercase arm's top) likewise decodes rather than erroring.
+    assert_true(
+        not sampler_ratio_sample(0.5, "F000000000000000"),
+        "'F' decodes: 0xF000000000000000 >> 1 exceeds the 0.5 threshold",
     )
 
 
@@ -454,6 +539,7 @@ def test_traceparent_flag_decoding() raises:
         raise Error("flags 00 should parse")
     assert_true(not p0.value().sampled, "flags 00 -> not sampled")
 
+
 def main() raises:
     var tests = List[String]()
     tests.append("test_validate")
@@ -463,6 +549,7 @@ def main() raises:
     tests.append("test_env_sampler")
     tests.append("test_traceparent_flag_decoding")
     tests.append("test_trace_id_parsing_edges")
+    tests.append("test_hex_boundary_digits")
     tests.append("test_middleware_never")
     tests.append("test_middleware_ratio_zero")
     tests.append("test_middleware_parent_forced")
@@ -488,6 +575,8 @@ def main() raises:
                 test_traceparent_flag_decoding()
             elif name == "test_trace_id_parsing_edges":
                 test_trace_id_parsing_edges()
+            elif name == "test_hex_boundary_digits":
+                test_hex_boundary_digits()
             elif name == "test_middleware_never":
                 test_middleware_never()
             elif name == "test_middleware_ratio_zero":

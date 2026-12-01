@@ -52,6 +52,11 @@ BENIGN_SURVIVORS = {
     "src/nova/devtools/panel.mojo#auto-str: line 143 'path' -> 'Xath'",
     "src/nova/devtools/panel.mojo#auto-str: line 150 'mono' -> 'Xono'",
     "src/nova/observability/trace/span.mojo#auto-str: line 65 'db.query' -> 'Xb.query'",
+    # sampler 111: the ratio <= 0.0 short-circuit flip (to <) only
+    # diverges at ratio == exactly 0.0, and there the hash path still
+    # answers False ((acc >> 1) < 0 is impossible on UInt64), so the
+    # flip is observation-equivalent (351 轮).
+    "src/nova/observability/sampler.mojo#auto: line 111 flip 'if ratio <= 0.0:'",
     "src/nova/ws/app.mojo#auto-str: line 55 'NovaWS' -> 'XovaWS'",
     "src/nova/ws/app.mojo#auto-str: line 77 'NovaWS' -> 'XovaWS'",
     # auto-str 试点白名 (278 轮定性) ——

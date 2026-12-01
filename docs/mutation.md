@@ -2330,6 +2330,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## sampler 深化 + poll 签名冲突修复(351 轮)
+**sampler --auto(概率采样面)**:18 条首杀 12——SURV 集中在
+_hex_digit_value 的双臂边界('9'/'a'/'f'/'A'/'F' 六向),现有
+测试只覆盖数字与非 hex 错误——补 test_hex_boundary_digits
+(四采样断言+a/A 同值)实杀 5;111 ratio<=0 flip 为 UInt64 恒假
+观察等价白名——**17/17+1 benign 清零**。
+**poll 签名冲突修复**:nova_a2a_app 编译挂(existing function
+with conflicting signature)——tls_server 的 poll 二参 c_size_t
+与 flare/tcp/stream 同单元声明(ui32)冲突,external_call 按名
+统一——对齐 c_uint 修复。
+integrity 790=790;fast(8)+ full(11)过。
+
 ## 全覆盖确认 + metrics 深化(350 轮)
 **未注册面终审**:cookie/encoding/form/multipart/offload/testing
 /server 均 re-export facade、wire.mojo 两行 wrapper——0 mutants
