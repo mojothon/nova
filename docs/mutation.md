@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 注册三模块 + types#auto 复测(349 轮)
+**未注册面盘点**(diff src 全清单 vs --list):panel 172 行、
+trace/span 93、ws/app 84——注册三模块。**探测**:panel 4 条全
+benign(内嵌 JS/CSS 字面量,M Mojo 行为外)、span 1 条 benign
+(docstring 示例)、ws 2 条 benign(Logger 组件名)——**全清**。
+**a2a/types#auto 复测 17/17 全杀**。**白名事故**:7 条 benign
+误插 MUTANTS 注册区(dict 键缺值 SyntaxError)——移入
+BENIGN_SURVIVORS;白名 782→789,integrity 789=789。
+fast(8)+ full(11)过。
+
 ## 多 worker 复测:SO_REUSEPORT 扩展性矩阵(348 轮)
 **bench_app 接线三模式**(--workers N/--worker/单进程,
 spawn_workers+master_monitor+reuse_port)。**矩阵**(GET / /

@@ -42,6 +42,18 @@ BUILD_CMD = [
 # behaviour.  They still run (so the report shows them) but they do
 # not fail the exit code.
 BENIGN_SURVIVORS = {
+    # 349 轮 benign notes: devtools/panel 116/140/143/150 are
+    # literals inside the panel's embedded JavaScript/CSS (client-
+    # side strings the Mojo tests cannot and should not pin);
+    # trace/span 65 lives in a docstring example; ws 55/77 are
+    # Logger component names with no behavioural surface.
+    "src/nova/devtools/panel.mojo#auto-str: line 116 '':'&quot;',' -> 'X:'&quot;','",
+    "src/nova/devtools/panel.mojo#auto-str: line 140 'path' -> 'Xath'",
+    "src/nova/devtools/panel.mojo#auto-str: line 143 'path' -> 'Xath'",
+    "src/nova/devtools/panel.mojo#auto-str: line 150 'mono' -> 'Xono'",
+    "src/nova/observability/trace/span.mojo#auto-str: line 65 'db.query' -> 'Xb.query'",
+    "src/nova/ws/app.mojo#auto-str: line 55 'NovaWS' -> 'XovaWS'",
+    "src/nova/ws/app.mojo#auto-str: line 77 'NovaWS' -> 'XovaWS'",
     # auto-str 试点白名 (278 轮定性) ——
     # openapi 932 'String'->'Xtring': _json_type_of 尾部 fallthrough
     #   恰为 {"type":"string"} —— flip 只改路径不改结果,观察收敛;
@@ -1949,6 +1961,9 @@ MUTANTS = {
          's.append(UInt32(0x3ac372e7))',
          'the very last S-box word is off by one'),
     ]),
+    "src/nova/devtools/panel.mojo": ("tests/test_devtools.mojo", []),
+    "src/nova/observability/trace/span.mojo": ("tests/test_trace_span.mojo", []),
+    "src/nova/ws/app.mojo": ("tests/test_ws.mojo", []),
     "src/nova/observability/otlp.mojo": ("tests/test_otlp.mojo", [
         ('if v.byte_length() == 0:',
          'if False:',
