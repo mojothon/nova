@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 巡检探测三模块 + stale 清理(345 轮)
+**纯探测轮(无 SURV 无断言改动)**:a2a/client 重探测 19 条
+(343 轮新代码 set_push_notification 在内)零 SURV;agent/http
+15 条零 SURV(差额 1 为白名既有 BENIGN);agent/http_events
+8 条零 SURV;http/server、error、cancel、headers 为 8-9 行
+re-export facade(0 mutants 属正常)。
+**audit 清理**:a2a/client line 234 ' or payload == ' 条目
+stale(343 轮加代码行号漂移,变异体已死)——删除,白名
+778→777,integrity 777=777,stale 0。
+fast(8)+ full(11)过。
+
 ## a2a/http 变异探测(344 轮)
 **MUTANTS 注册** a2a/http → tests/test_a2a_http.mojo(#auto 组
 自动生成)。**探测**:14 mutants,首杀 13/14;唯一 SURV:

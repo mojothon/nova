@@ -168,8 +168,6 @@ BENIGN_SURVIVORS = {
     "src/nova/testing/client.mojo#auto-str: line 242 'Cookie' -> 'Xookie'",
     # orm/query 44 (296 轮定性): 条件行跨引号段;
     "src/nova/orm/query.mojo#auto-str: line 44 '', '' -> 'X, ''",
-    # a2a/client 234: 条件行跨引号段;
-    "src/nova/a2a/client.mojo#auto-str: line 234 ' or payload == ' -> 'Xor payload == '",
 
     # routing/group 43 (297 轮定性): docstring 示例;
     "src/nova/routing/group.mojo#auto-str: line 43 '/api/users' -> 'Xapi/users'",
