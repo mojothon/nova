@@ -2330,6 +2330,24 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 白名键全量 pinned 化 + 合并事故检测(340 轮)
+**339 轮长期课落地**:白名 778 条全部迁为
+`src/<module>#<desc>` 模块前缀格式——跨模块同文本对
+从此在匹配层就隔离(pinned 键只查所属模块 live),
+339 轮两次合并事故的结构根源根除。
+**工具加固**:①audit 双格式兼容(pinned 精确/legacy 全局);
+②probe BENIGN 匹配兼容双格式;③新 --check-whitelist-
+integrity(ast 解析声明元素数 vs 运行时条目数,合并事故
+从静默变响亮——顺手揪出历史遗留 28 条 x2 重复声明并
+清理);④live 索引 desc→set(src) 精确化。
+**迁移过程三次踩坑自愈**:嵌套引号字面量(repr 修复)、
+两条键同行排列(按行聚合重写)、对账脚本误报(pinned
+格式变化非丢失)。778 条归属:776 live 唯一归属 + 2 手工
+(broker 127.0.0.1、rowvalue while,注释定性确认)。
+**三重验证**:integrity 778=778 / audit 778/778 healthy
+(pinned 路径) / probe BENIGN-SURVIVED 转换实测 9 条。
+fast(7 道) + full(10 道) gates 过。
+
 ## P0 收官:MCP resources/templates/list 实现(339 轮)
 **Agent 报告 P0-4 现状核查**(research_report_nova_agent_
 benchmark.md,2026-08):P0 四项中三项已实现(structured

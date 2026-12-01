@@ -45,557 +45,557 @@ BENIGN_SURVIVORS = {
     # auto-str 试点白名 (278 轮定性) ——
     # openapi 932 'String'->'Xtring': _json_type_of 尾部 fallthrough
     #   恰为 {"type":"string"} —— flip 只改路径不改结果,观察收敛;
-    "auto-str: line 932 'String' -> 'Xtring'",
+    "src/nova/openapi/gen.mojo#auto-str: line 932 'String' -> 'Xtring'",
     # llm/types docstring (286 轮定性) ——
     # 637/427: docstring 内文本/代码示例,flip 不影响行为;
-    "auto-str: line 637 'text_delta' -> 'Xext_delta'",
-    "auto-str: line 427 'stop' -> 'Xtop'",
+    "src/nova/llm/types.mojo#auto-str: line 637 'text_delta' -> 'Xext_delta'",
+    "src/nova/llm/types.mojo#auto-str: line 427 'stop' -> 'Xtop'",
     # 707 '[DONE]': from_openai_sse 的防御哨兵 —— flip 后 loads 失败
     #   走 except 同样返回 None,行为收敛;
-    "auto-str: line 707 '[DONE]' -> 'XDONE]'",
+    "src/nova/llm/types.mojo#auto-str: line 707 '[DONE]' -> 'XDONE]'",
     # static.mojo HEAD 防线冗余 (287 轮定性) ——
     # 341: want_body=False 已保证 HEAD body 空,341 是死防御;
     # 469/485: flip 后 want_body=True 读出 body,仍由 341 兜底
     #   drop —— want_body 是读盘性能优化,行为收敛;
-    "auto-str: line 341 'HEAD' -> 'XEAD'",
-    "auto-str: line 469 'HEAD' -> 'XEAD'",
-    "auto-str: line 485 'HEAD' -> 'XEAD'",
+    "src/nova/http/static.mojo#auto-str: line 341 'HEAD' -> 'XEAD'",
+    "src/nova/http/static.mojo#auto-str: line 469 'HEAD' -> 'XEAD'",
+    "src/nova/http/static.mojo#auto-str: line 485 'HEAD' -> 'XEAD'",
     # oauth 21: 模块 docstring 内代码示例文本 (288 轮定性);
     # oauth 170: required 配置键 flip 只影响切换时的一次重播,幂等收敛;
-    "auto-str: line 21 'verifier' -> 'Xerifier'",
-    "auto-str: line 170 'required' -> 'Xequired'",
+    "src/nova/mcp/oauth.mojo#auto-str: line 21 'verifier' -> 'Xerifier'",
+    "src/nova/mcp/oauth.mojo#auto-str: line 170 'required' -> 'Xequired'",
     # approval persist 分支域 (288 轮定性): 测试环境 persist_conn
     #   为 None,if not _is_none(persist_conn) 分支内不可达;
-    "auto-str: line 139 'message' -> 'Xessage'",
-    "auto-str: line 148 'task_id' -> 'Xask_id'",
-    "auto-str: line 159 'task_id' -> 'Xask_id'",
-    "auto-str: line 193 'task_id' -> 'Xask_id'",
+    "src/nova/agent/http_approval.mojo#auto-str: line 139 'message' -> 'Xessage'",
+    "src/nova/agent/http_approval.mojo#auto-str: line 148 'task_id' -> 'Xask_id'",
+    "src/nova/agent/http_approval.mojo#auto-str: line 159 'task_id' -> 'Xask_id'",
+    "src/nova/agent/http_approval.mojo#auto-str: line 193 'task_id' -> 'Xask_id'",
     # approval 163: 502 body 需 agent.run 抛异常场景,无失败 mock;
-    "auto-str: line 163 'error' -> 'Xrror'",
+    "src/nova/agent/http_approval.mojo#auto-str: line 163 'error' -> 'Xrror'",
     # migration 523 (290 轮定性): generate_create_table 的 col_type
     #   NOT NULL flip 后仍由 notnull 变量(另一行 " NOT NULL")兜底
     #   拼接 —— 双重 NOT NULL 防线冗余,行为收敛;
-    "auto-str: line 523 ' NOT NULL' -> 'XNOT NULL'",
+    "src/nova/orm/migration.mojo#auto-str: line 523 ' NOT NULL' -> 'XNOT NULL'",
 
     # INVALID-COMPILE 误匹配白名 (291 轮定性) ——
     # 两类: ①Py_* C API 名 flip 必然编译崩 (Python 桥模块共通);
     #   ②扫描器把条件行里跨引号的文本段当字面量, flip 破坏语法;
     #   两者均非代码行为变异, 多轮扫描稳定复现, 收编为 BENIGN;
     # approval 91: mcp_urls 校验条件跨引号段;
-    "auto-str: line 91 ' and purl != ' -> 'Xand purl != '",
+    "src/nova/agent/http_approval.mojo#auto-str: line 91 ' and purl != ' -> 'Xand purl != '",
     # oauth 53/58/66/71: Python C API 函数名 (变异即崩);
-    "auto-str: line 53 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 58 'PyObject_IsTrue' -> 'XyObject_IsTrue'",
-    "auto-str: line 66 'PySequence_Contains' -> 'XySequence_Contains'",
-    "auto-str: line 71 'PyFloat_AsDouble' -> 'XyFloat_AsDouble'",
+    "src/nova/mcp/oauth.mojo#auto-str: line 53 'Py_IsNone' -> 'Xy_IsNone'",
+    "src/nova/mcp/oauth.mojo#auto-str: line 58 'PyObject_IsTrue' -> 'XyObject_IsTrue'",
+    "src/nova/mcp/oauth.mojo#auto-str: line 66 'PySequence_Contains' -> 'XySequence_Contains'",
+    "src/nova/mcp/oauth.mojo#auto-str: line 71 'PyFloat_AsDouble' -> 'XyFloat_AsDouble'",
     # oauth 384: authorize redirect_uri 校验跨引号段;
-    "auto-str: line 384 ' or redirect_uri == ' -> 'Xor redirect_uri == '",
+    "src/nova/mcp/oauth.mojo#auto-str: line 384 ' or redirect_uri == ' -> 'Xor redirect_uri == '",
     # static 91/103: MIME 表 ext 条件跨引号段; 356: method 条件;
-    "auto-str: line 91 ' or ext == ' -> 'Xor ext == '",
-    "auto-str: line 103 ' or ext == ' -> 'Xor ext == '",
-    "auto-str: line 356 ' or method == ' -> 'Xor method == '",
+    "src/nova/http/static.mojo#auto-str: line 91 ' or ext == ' -> 'Xor ext == '",
+    "src/nova/http/static.mojo#auto-str: line 103 ' or ext == ' -> 'Xor ext == '",
+    "src/nova/http/static.mojo#auto-str: line 356 ' or method == ' -> 'Xor method == '",
     # migration 797: 空串对参数跨引号段;
-    "auto-str: line 797 '', '' -> 'X, ''",
+    "src/nova/orm/migration.mojo#auto-str: line 797 '', '' -> 'X, ''",
 
     # session/middleware 32/35/37/38 (293 轮定性): 模块 docstring 内
     #   的示例 login/me 处理器文本,flip 不影响行为;
-    "auto-str: line 32 'logged in' -> 'Xogged in'",
-    "auto-str: line 35 'user' -> 'Xser'",
-    "auto-str: line 37 'hello ' -> 'Xello '",
-    "auto-str: line 38 'hello guest' -> 'Xello guest'",
+    "src/nova/session/middleware.mojo#auto-str: line 32 'logged in' -> 'Xogged in'",
+    "src/nova/session/middleware.mojo#auto-str: line 35 'user' -> 'Xser'",
+    "src/nova/session/middleware.mojo#auto-str: line 37 'hello ' -> 'Xello '",
+    "src/nova/session/middleware.mojo#auto-str: line 38 'hello guest' -> 'Xello guest'",
     # validation/schema 14 (docstring 示例) / 218 (数字转 string 的
     #   剥引号死防御,raw_json 不产带引号输出) / 236 (string 臂是冗余
     #   pass,flip 后掉进 int/float 链尾且链无尾 else,行为收敛;
     #   约束区另一处 string 比较兜底) —— 293 轮手工探针实证 23/23 过;
-    "auto-str: line 14 'user' -> 'Xser'",
-    "auto-str: line 218 'string' -> 'Xtring'",
-    "auto-str: line 236 'string' -> 'Xtring'",
+    "src/nova/validation/schema.mojo#auto-str: line 14 'user' -> 'Xser'",
+    "src/nova/validation/schema.mojo#auto-str: line 218 'string' -> 'Xtring'",
+    "src/nova/validation/schema.mojo#auto-str: line 236 'string' -> 'Xtring'",
 
     # i18n 34 (294 轮定性): 模块 docstring 示例 _hello 的键名;
-    "auto-str: line 34 'greeting' -> 'Xreeting'",
+    "src/nova/i18n/middleware.mojo#auto-str: line 34 'greeting' -> 'Xreeting'",
     # compression 101: best_enc 初始值永不返回(best_q==0 时走独立
     #   兜底 return "identity",否则必被某臂覆盖) —— 死初始化收敛;
-    "auto-str: line 101 'identity' -> 'Xdentity'",
+    "src/nova/middlewares/compression.mojo#auto-str: line 101 'identity' -> 'Xdentity'",
     # compression 240: Content-Range 头与 243 行 status==206 双防线,
     #   flip 头检查由状态检查兜底收敛;
-    "auto-str: line 240 'Content-Range' -> 'Xontent-Range'",
+    "src/nova/middlewares/compression.mojo#auto-str: line 240 'Content-Range' -> 'Xontent-Range'",
     # compression 163 (294 轮定性): identity 臂 flip 后 identity 不注册
     #   → best_q==0 走尾部兜底 return "identity";gzip 覆盖路径不变;
-    "auto-str: line 163 'identity' -> 'Xdentity'",
+    "src/nova/middlewares/compression.mojo#auto-str: line 163 'identity' -> 'Xdentity'",
     # compression 228: identity 不跳过时掉进 br/gzip 两臂编码名守卫,
     #   两臂均不命中 → 不压缩,行为收敛;
-    "auto-str: line 228 'identity' -> 'Xdentity'",
+    "src/nova/middlewares/compression.mojo#auto-str: line 228 'identity' -> 'Xdentity'",
 
     # agent/http_events 308 (294 轮定性): _sse_lock 键 get/set 自洽,
     #   flip 后单线程测试无法观察锁退化(每次 miss 新建锁),结构不可测;
-    "auto-str: line 308 '_sse_lock' -> 'Xsse_lock'",
+    "src/nova/agent/http_events.mojo#auto-str: line 308 '_sse_lock' -> 'Xsse_lock'",
     # agent/http_state 180: persist_conn 缓存键 flip → miss → 重建
     #   连接,行为收敛(仅性能差异);
-    "auto-str: line 180 'persist_conn' -> 'Xersist_conn'",
+    "src/nova/agent/http_state.mojo#auto-str: line 180 'persist_conn' -> 'Xersist_conn'",
     # i18n 139: cookie_name 校验条件跨引号段(扫描器产物);
-    "auto-str: line 139 ' and cookie_name != ' -> 'Xand cookie_name != '",
+    "src/nova/i18n/middleware.mojo#auto-str: line 139 ' and cookie_name != ' -> 'Xand cookie_name != '",
 
     # jwt 25/26 (295 轮定性): 模块 docstring 示例的密钥;
-    "auto-str: line 25 'my-secret' -> 'Xy-secret'",
-    "auto-str: line 26 'Xy-secret' -> 'Xy-secret'",
+    "src/nova/security/jwt.mojo#auto-str: line 25 'my-secret' -> 'Xy-secret'",
+    "src/nova/security/jwt.mojo#auto-str: line 26 'Xy-secret' -> 'Xy-secret'",
     # jwt 122: header alg 声明未被 verify 消费(验签只用 token 内 b64
     #   段重算 HMAC,alg 值纯标注,无 alg 白名单检查)——收敛;
-    "auto-str: line 122 'HS256' -> 'XS256'",
+    "src/nova/security/jwt.mojo#auto-str: line 122 'HS256' -> 'XS256'",
     # agent/http 31: 模块 docstring 示例的 LLM url;
-    "auto-str: line 31 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
+    "src/nova/agent/http.mojo#auto-str: line 31 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
     # versioning 18/21/24/89: docstring 示例路径;40: 行尾注释;
-    "auto-str: line 18 '/api/v1' -> 'Xapi/v1'",
-    "auto-str: line 21 '/api' -> 'Xapi'",
-    "auto-str: line 24 '/api' -> 'Xapi'",
-    "auto-str: line 40 'path' -> 'Xath'",
-    "auto-str: line 89 '/api/v1' -> 'Xapi/v1'",
+    "src/nova/routing/versioning.mojo#auto-str: line 18 '/api/v1' -> 'Xapi/v1'",
+    "src/nova/routing/versioning.mojo#auto-str: line 21 '/api' -> 'Xapi'",
+    "src/nova/routing/versioning.mojo#auto-str: line 24 '/api' -> 'Xapi'",
+    "src/nova/routing/versioning.mojo#auto-str: line 40 'path' -> 'Xath'",
+    "src/nova/routing/versioning.mojo#auto-str: line 89 '/api/v1' -> 'Xapi/v1'",
     # versioning 193: resolve_prefix 两臂同 return self.prefix,死分支收敛;
-    "auto-str: line 193 'path' -> 'Xath'",
+    "src/nova/routing/versioning.mojo#auto-str: line 193 'path' -> 'Xath'",
     # jwt 246 (295 轮定性): 条件行跨引号段(与 approval 91 同类);
-    "auto-str: line 246 ' or payload_b64 == ' -> 'Xor payload_b64 == '",
+    "src/nova/security/jwt.mojo#auto-str: line 246 ' or payload_b64 == ' -> 'Xor payload_b64 == '",
 
     # orm/query 393 (296 轮定性): exists() docstring 示例;
-    "auto-str: line 393 'email' -> 'Xmail'",
+    "src/nova/orm/query.mojo#auto-str: line 393 'email' -> 'Xmail'",
     # a2a/client 23/24/25: 模块 docstring 示例;
-    "auto-str: line 23 'http://127.0.0.1:8123/a2a' -> 'Xttp://127.0.0.1:8123/a2a'",
-    "auto-str: line 24 'Summarize the docs' -> 'Xummarize the docs'",
-    "auto-str: line 25 'completed' -> 'Xompleted'",
+    "src/nova/a2a/client.mojo#auto-str: line 23 'http://127.0.0.1:8123/a2a' -> 'Xttp://127.0.0.1:8123/a2a'",
+    "src/nova/a2a/client.mojo#auto-str: line 24 'Summarize the docs' -> 'Xummarize the docs'",
+    "src/nova/a2a/client.mojo#auto-str: line 25 'completed' -> 'Xompleted'",
     # testing/client 12: docstring 示例路径;
-    "auto-str: line 12 '/hello' -> 'Xhello'",
+    "src/nova/testing/client.mojo#auto-str: line 12 '/hello' -> 'Xhello'",
     # testing/client 242: Cookie jar 注入键由 tests/test_cookie_jar.mojo
     #   完整覆盖(absorb/inject 往返),但绑定文件是 test_http_client_policy
     #   —— 结构性错配,不重复见证;
-    "auto-str: line 242 'Cookie' -> 'Xookie'",
+    "src/nova/testing/client.mojo#auto-str: line 242 'Cookie' -> 'Xookie'",
     # orm/query 44 (296 轮定性): 条件行跨引号段;
-    "auto-str: line 44 '', '' -> 'X, ''",
+    "src/nova/orm/query.mojo#auto-str: line 44 '', '' -> 'X, ''",
     # a2a/client 234: 条件行跨引号段;
-    "auto-str: line 234 ' or payload == ' -> 'Xor payload == '",
+    "src/nova/a2a/client.mojo#auto-str: line 234 ' or payload == ' -> 'Xor payload == '",
 
     # routing/group 43 (297 轮定性): docstring 示例;
-    "auto-str: line 43 '/api/users' -> 'Xapi/users'",
+    "src/nova/routing/group.mojo#auto-str: line 43 '/api/users' -> 'Xapi/users'",
     # cli/commands 128: Logger 名仅展示用,无断言面;
-    "auto-str: line 128 'NovaCLI' -> 'XovaCLI'",
+    "src/nova/cli/commands.mojo#auto-str: line 128 'NovaCLI' -> 'XovaCLI'",
     # tasks/broker (297 轮定性): 15/18 docstring 示例;176 'time'
     #   仅 reclaim/visibility 路径,绑定文件不测;877/879 history
     #   分派由 tests/test_redis_history.mojo 覆盖——错配;
-    "auto-str: line 15 '127.0.0.1' -> 'X27.0.0.1'",
-    "auto-str: line 18 'jobs' -> 'Xobs'",
-    "auto-str: line 176 'time' -> 'Xime'",
-    "auto-str: line 877 'started' -> 'Xtarted'",
-    "auto-str: line 879 'succeeded' -> 'Xucceeded'",
+    "src/nova/tasks/broker.mojo#auto-str: line 15 '127.0.0.1' -> 'X27.0.0.1'",
+    "src/nova/tasks/broker.mojo#auto-str: line 18 'jobs' -> 'Xobs'",
+    "src/nova/tasks/broker.mojo#auto-str: line 176 'time' -> 'Xime'",
+    "src/nova/tasks/broker.mojo#auto-str: line 877 'started' -> 'Xtarted'",
+    "src/nova/tasks/broker.mojo#auto-str: line 879 'succeeded' -> 'Xucceeded'",
     # agent/engine_tools (297 轮定性): 91 trace span 名无断言面;
-    "auto-str: line 91 'agent.tool' -> 'Xgent.tool'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 91 'agent.tool' -> 'Xgent.tool'",
     #   190/193/194/195 peer 状态轮询由 tests/test_agent_peers.mojo
     #   覆盖(绑定错配);333/353/355/486/505/524/525 approval 动作
     #   由 tests/test_agent_hitl.mojo 覆盖(错配);425/429/518
     #   parallel 批路径(hitl 并行审批)+ JSON-RPC 版本常量,无绑定
     #   观察者;561 失败 raise 由 toolkit bash-failure 路径兜(行为
     #   等价,前缀差异不改变 ok=False 审计);
-    "auto-str: line 190 'completed' -> 'Xompleted'",
-    "auto-str: line 193 'failed' -> 'Xailed'",
-    "auto-str: line 194 'cancelled' -> 'Xancelled'",
-    "auto-str: line 195 'rejected' -> 'Xejected'",
-    "auto-str: line 333 'wait' -> 'Xait'",
-    "auto-str: line 353 'error' -> 'Xrror'",
-    "auto-str: line 355 'approve' -> 'Xpprove'",
-    "auto-str: line 425 'base' -> 'Xase'",
-    "auto-str: line 429 'call_agent' -> 'Xall_agent'",
-    "auto-str: line 486 'wait' -> 'Xait'",
-    "auto-str: line 505 'approve' -> 'Xpprove'",
-    "auto-str: line 518 '2024-11-05' -> 'X024-11-05'",
-    "auto-str: line 524 'reject' -> 'Xeject'",
-    "auto-str: line 525 'error' -> 'Xrror'",
-    "auto-str: line 561 'tool call failed: ' -> 'Xool call failed: '",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 190 'completed' -> 'Xompleted'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 193 'failed' -> 'Xailed'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 194 'cancelled' -> 'Xancelled'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 195 'rejected' -> 'Xejected'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 333 'wait' -> 'Xait'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 353 'error' -> 'Xrror'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 355 'approve' -> 'Xpprove'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 425 'base' -> 'Xase'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 429 'call_agent' -> 'Xall_agent'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 486 'wait' -> 'Xait'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 505 'approve' -> 'Xpprove'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 518 '2024-11-05' -> 'X024-11-05'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 524 'reject' -> 'Xeject'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 525 'error' -> 'Xrror'",
+    "src/nova/agent/engine_tools.mojo#auto-str: line 561 'tool call failed: ' -> 'Xool call failed: '",
 
     # agent/multi (298 轮定性): sys 命名空间缓存键 get/set 自洽,
     #   单进程不可观察(同 events 308 _sse_lock);
-    "auto-str: line 94 '_nova_multi_plan_ns' -> 'Xnova_multi_plan_ns'",
+    "src/nova/agent/multi.mojo#auto-str: line 94 '_nova_multi_plan_ns' -> 'Xnova_multi_plan_ns'",
     # agent/http_pipeline (298 轮定性): 119 worker 名缓存键同上;
     #   254 db_path 键由 http_state._db_path 消费,管线只透传;
-    "auto-str: line 119 'pipeline_worker' -> 'Xipeline_worker'",
-    "auto-str: line 254 'db_path' -> 'Xb_path'",
+    "src/nova/agent/http_pipeline.mojo#auto-str: line 119 'pipeline_worker' -> 'Xipeline_worker'",
+    "src/nova/agent/http_pipeline.mojo#auto-str: line 254 'db_path' -> 'Xb_path'",
     # events/bus (298 轮定性): 322 handler_count 的 builtins import
     #   由 tests/test_event_bus.mojo 覆盖,绑定文件是 cross_process
     #   —— 错配;60/65/76/79 C FFI 符号名(INVALID 跨引号段);
-    "auto-str: line 322 'builtins' -> 'Xuiltins'",
-    "auto-str: line 60 'PyObject_Size' -> 'XyObject_Size'",
-    "auto-str: line 65 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 76 'PyTuple_New' -> 'XyTuple_New'",
-    "auto-str: line 79 'PyTuple_GetItem' -> 'XyTuple_GetItem'",
+    "src/nova/events/bus.mojo#auto-str: line 322 'builtins' -> 'Xuiltins'",
+    "src/nova/events/bus.mojo#auto-str: line 60 'PyObject_Size' -> 'XyObject_Size'",
+    "src/nova/events/bus.mojo#auto-str: line 65 'Py_IsNone' -> 'Xy_IsNone'",
+    "src/nova/events/bus.mojo#auto-str: line 76 'PyTuple_New' -> 'XyTuple_New'",
+    "src/nova/events/bus.mojo#auto-str: line 79 'PyTuple_GetItem' -> 'XyTuple_GetItem'",
     # orm/engine (298 轮定性): 45/46/47 docstring 示例;51 docstring;
     #   166 DROP TABLE 语义由 migration 面覆盖;91/105 跨引号段;
-    "auto-str: line 45 'sqlite:///app.db' -> 'Xqlite:///app.db'",
-    "auto-str: line 46 'sqlite:///app.db' -> 'Xqlite:///app.db'",
-    "auto-str: line 47 'postgresql://...' -> 'Xostgresql://...'",
-    "auto-str: line 51 'logs' -> 'Xogs'",
-    "auto-str: line 166 'DROP TABLE IF EXISTS ' -> 'XROP TABLE IF EXISTS '",
-    "auto-str: line 91 '', '' -> 'X, ''",
-    "auto-str: line 105 '', '' -> 'X, ''",
+    "src/nova/orm/engine.mojo#auto-str: line 45 'sqlite:///app.db' -> 'Xqlite:///app.db'",
+    "src/nova/orm/engine.mojo#auto-str: line 46 'sqlite:///app.db' -> 'Xqlite:///app.db'",
+    "src/nova/orm/engine.mojo#auto-str: line 47 'postgresql://...' -> 'Xostgresql://...'",
+    "src/nova/orm/engine.mojo#auto-str: line 51 'logs' -> 'Xogs'",
+    "src/nova/orm/engine.mojo#auto-str: line 166 'DROP TABLE IF EXISTS ' -> 'XROP TABLE IF EXISTS '",
+    "src/nova/orm/engine.mojo#auto-str: line 91 '', '' -> 'X, ''",
+    "src/nova/orm/engine.mojo#auto-str: line 105 '', '' -> 'X, ''",
     # tasks/history (298 轮定性): 25/26/29 docstring 示例;
     #   240 锁键 setnx 单进程不可观察;
-    "auto-str: line 25 '127.0.0.1' -> 'X27.0.0.1'",
-    "auto-str: line 26 '127.0.0.1' -> 'X27.0.0.1'",
-    "auto-str: line 29 'mailer' -> 'Xailer'",
-    "auto-str: line 240 'nova:tasks:history:lock:' -> 'Xova:tasks:history:lock:'",
+    "src/nova/tasks/history.mojo#auto-str: line 25 '127.0.0.1' -> 'X27.0.0.1'",
+    "src/nova/tasks/history.mojo#auto-str: line 26 '127.0.0.1' -> 'X27.0.0.1'",
+    "src/nova/tasks/history.mojo#auto-str: line 29 'mailer' -> 'Xailer'",
+    "src/nova/tasks/history.mojo#auto-str: line 240 'nova:tasks:history:lock:' -> 'Xova:tasks:history:lock:'",
     # testing/transport (298 轮定性): 20/22 docstring;136 跨引号段;
     #   423 Host 默认头无回显观察者;425 Cookie 注入(显式头优先
     #   分支,jar 用例覆盖注入链路);430 无体 POST 缺观察者;
     #   596 HTTP/1.1 解析默认值兜底;790/879 畸形 chunked 与
     #   transfer-encoding 条件无 mock 观察者;
-    "auto-str: line 20 '/hello' -> 'Xhello'",
-    "auto-str: line 22 'world' -> 'Xorld'",
-    "auto-str: line 136 ' + self.target + ' -> 'X+ self.target + '",
-    "auto-str: line 423 'Host' -> 'Xost'",
-    "auto-str: line 425 'Cookie' -> 'Xookie'",
-    "auto-str: line 430 'POST' -> 'XOST'",
-    "auto-str: line 596 'HTTP/1.1' -> 'XTTP/1.1'",
-    "auto-str: line 790 'chunked body: unterminated chunk size' -> 'Xhunked body: unterminated chunk size'",
-    "auto-str: line 879 'transfer-encoding:' -> 'Xransfer-encoding:'",
+    "src/nova/testing/transport.mojo#auto-str: line 20 '/hello' -> 'Xhello'",
+    "src/nova/testing/transport.mojo#auto-str: line 22 'world' -> 'Xorld'",
+    "src/nova/testing/transport.mojo#auto-str: line 136 ' + self.target + ' -> 'X+ self.target + '",
+    "src/nova/testing/transport.mojo#auto-str: line 423 'Host' -> 'Xost'",
+    "src/nova/testing/transport.mojo#auto-str: line 425 'Cookie' -> 'Xookie'",
+    "src/nova/testing/transport.mojo#auto-str: line 430 'POST' -> 'XOST'",
+    "src/nova/testing/transport.mojo#auto-str: line 596 'HTTP/1.1' -> 'XTTP/1.1'",
+    "src/nova/testing/transport.mojo#auto-str: line 790 'chunked body: unterminated chunk size' -> 'Xhunked body: unterminated chunk size'",
+    "src/nova/testing/transport.mojo#auto-str: line 879 'transfer-encoding:' -> 'Xransfer-encoding:'",
     # testing/transport 653 (298 轮手工探针定性): no_body flip 后
     #   HEAD 响应读体仍得 0 字节,断言面无差异——真收敛;
-    "auto-str: line 653 'HEAD' -> 'XEAD'",
+    "src/nova/testing/transport.mojo#auto-str: line 653 'HEAD' -> 'XEAD'",
     # agent/parallel (299 轮探测): 0 发;
     # agent/session 15 (299 轮定性): docstring 示例 db 路径;
-    "auto-str: line 15 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
+    "src/nova/agent/session.mojo#auto-str: line 15 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
     # agent/pipeline (300 轮定性): 26/36 docstring 示例;
-    "auto-str: line 26 '  Hello world  ' -> 'X Hello world  '",
-    "auto-str: line 36 'HELLO' -> 'XELLO'",
+    "src/nova/agent/pipeline.mojo#auto-str: line 26 '  Hello world  ' -> 'X Hello world  '",
+    "src/nova/agent/pipeline.mojo#auto-str: line 36 'HELLO' -> 'XELLO'",
     # orm/pool (301 轮定性): 50 注释;101/110 scheme 分派由驱动面
     #   覆盖;136 sqlite 前缀 flip 后 :memory: 仍可开(路径解析
     #   收敛);235/243/262/299/370 postgres 分支无测试面;365/378
     #   close 分支 except: pass 吞错——收敛;
-    "auto-str: line 50 'sqlite' -> 'Xqlite'",
-    "auto-str: line 101 'postgresql://' -> 'Xostgresql://'",
-    "auto-str: line 110 'mysql://' -> 'Xysql://'",
-    "auto-str: line 136 'sqlite:///' -> 'Xqlite:///'",
-    "auto-str: line 235 'builtins' -> 'Xuiltins'",
-    "auto-str: line 243 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 262 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 299 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 365 'sqlite' -> 'Xqlite'",
-    "auto-str: line 370 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 378 'queue' -> 'Xueue'",
+    "src/nova/orm/pool.mojo#auto-str: line 50 'sqlite' -> 'Xqlite'",
+    "src/nova/orm/pool.mojo#auto-str: line 101 'postgresql://' -> 'Xostgresql://'",
+    "src/nova/orm/pool.mojo#auto-str: line 110 'mysql://' -> 'Xysql://'",
+    "src/nova/orm/pool.mojo#auto-str: line 136 'sqlite:///' -> 'Xqlite:///'",
+    "src/nova/orm/pool.mojo#auto-str: line 235 'builtins' -> 'Xuiltins'",
+    "src/nova/orm/pool.mojo#auto-str: line 243 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/pool.mojo#auto-str: line 262 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/pool.mojo#auto-str: line 299 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/pool.mojo#auto-str: line 365 'sqlite' -> 'Xqlite'",
+    "src/nova/orm/pool.mojo#auto-str: line 370 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/pool.mojo#auto-str: line 378 'queue' -> 'Xueue'",
     # http/negotiation (303 轮定性): 165 跨引号段;
-    "auto-str: line 165 ' or pattern == ' -> 'Xor pattern == '",
+    "src/nova/http/negotiation.mojo#auto-str: line 165 ' or pattern == ' -> 'Xor pattern == '",
     # events/redis_bus (306 轮定性): 17 docstring;293 订阅确认
     #   kind 不可观察(需真 redis push 服务端行为);
-    "auto-str: line 17 '127.0.0.1' -> 'X27.0.0.1'",
-    "auto-str: line 293 'message' -> 'Xessage'",
+    "src/nova/events/redis_bus.mojo#auto-str: line 17 '127.0.0.1' -> 'X27.0.0.1'",
+    "src/nova/events/redis_bus.mojo#auto-str: line 293 'message' -> 'Xessage'",
     # redis_bus 182: SUBSCRIBE 失败路径不可达——死端口在 publisher
     #   连接阶段先 raise('cannot reach Redis'),构造走不到 SUBSCRIBE;
-    "auto-str: line 182 'RedisBus: SUBSCRIBE ' -> 'XedisBus: SUBSCRIBE '",
+    "src/nova/events/redis_bus.mojo#auto-str: line 182 'RedisBus: SUBSCRIBE ' -> 'XedisBus: SUBSCRIBE '",
 
     # security/hash: 28 docstring;295/296 bcrypt fallback 的
     #   Python encode 参数(fallback 路径无独立测试面);
-    "auto-str: line 28 's3cret!!' -> 'X3cret!!'",
-    "auto-str: line 295 'utf-8' -> 'Xtf-8'",
+    "src/nova/security/hash.mojo#auto-str: line 28 's3cret!!' -> 'X3cret!!'",
+    "src/nova/security/hash.mojo#auto-str: line 295 'utf-8' -> 'Xtf-8'",
     # security/hash 93/104: _from_hex raise 被 verify 吞错(除 284
     #   调用点 try/except → return False),消息不可观察;
-    "auto-str: line 93 'nova.security.hash: not a hex digit' -> 'Xova.security.hash: not a hex digit'",
-    "auto-str: line 104 'nova.security.hash: hex string has odd length' -> 'Xova.security.hash: hex string has odd length'",
+    "src/nova/security/hash.mojo#auto-str: line 93 'nova.security.hash: not a hex digit' -> 'Xova.security.hash: not a hex digit'",
+    "src/nova/security/hash.mojo#auto-str: line 104 'nova.security.hash: hex string has odd length' -> 'Xova.security.hash: hex string has odd length'",
 
-    "auto-str: line 296 'utf-8' -> 'Xtf-8'",
+    "src/nova/security/hash.mojo#auto-str: line 296 'utf-8' -> 'Xtf-8'",
     # agent/store 26 docstring;agent/agent 19/20/22 docstring;
     # orm/pool_session 413/423 跨引号段;ws/heartbeat 0 发;
-    "auto-str: line 26 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
-    "auto-str: line 19 'http://127.0.0.1:8000/mcp' -> 'Xttp://127.0.0.1:8000/mcp'",
-    "auto-str: line 20 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
-    "auto-str: line 22 'What is 1 + 2?' -> 'Xhat is 1 + 2?'",
-    "auto-str: line 413 '', '' -> 'X, ''",
-    "auto-str: line 423 '', '' -> 'X, ''",
+    "src/nova/agent/store.mojo#auto-str: line 26 '/tmp/nova-agent.db' -> 'Xtmp/nova-agent.db'",
+    "src/nova/agent/agent.mojo#auto-str: line 19 'http://127.0.0.1:8000/mcp' -> 'Xttp://127.0.0.1:8000/mcp'",
+    "src/nova/agent/agent.mojo#auto-str: line 20 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
+    "src/nova/agent/agent.mojo#auto-str: line 22 'What is 1 + 2?' -> 'Xhat is 1 + 2?'",
+    "src/nova/orm/pool_session.mojo#auto-str: line 413 '', '' -> 'X, ''",
+    "src/nova/orm/pool_session.mojo#auto-str: line 423 '', '' -> 'X, ''",
     # a2a/types (307 轮定性): 86 C FFI 符号名;661 python dict 键
     #   get/set 自洽;673/698 skill 执行失败路径无失败注入面;
-    "auto-str: line 86 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 661 'agent_skills' -> 'Xgent_skills'",
-    "auto-str: line 673 'Agent skill execution failed: ' -> 'Xgent skill execution failed: '",
-    "auto-str: line 698 'Skill execution failed: ' -> 'Xkill execution failed: '",
+    "src/nova/a2a/types.mojo#auto-str: line 86 'Py_IsNone' -> 'Xy_IsNone'",
+    "src/nova/a2a/types.mojo#auto-str: line 661 'agent_skills' -> 'Xgent_skills'",
+    "src/nova/a2a/types.mojo#auto-str: line 673 'Agent skill execution failed: ' -> 'Xgent skill execution failed: '",
+    "src/nova/a2a/types.mojo#auto-str: line 698 'Skill execution failed: ' -> 'Xkill execution failed: '",
     # agent/tool: 18/19/29/30 docstring;54 builtins id() 单例自洽
     #   (同 http_state);90/92/170 跨引号段;
-    "auto-str: line 18 'Agents' -> 'Xgents'",
-    "auto-str: line 19 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
-    "auto-str: line 29 'worker' -> 'Xorker'",
-    "auto-str: line 30 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
-    "auto-str: line 54 'builtins' -> 'Xuiltins'",
-    "auto-str: line 90 ' or s == ' -> 'Xor s == '",
-    "auto-str: line 92 ' or s == ' -> 'Xor s == '",
-    "auto-str: line 170 ' and purl != ' -> 'Xand purl != '",
+    "src/nova/agent/tool.mojo#auto-str: line 18 'Agents' -> 'Xgents'",
+    "src/nova/agent/tool.mojo#auto-str: line 19 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
+    "src/nova/agent/tool.mojo#auto-str: line 29 'worker' -> 'Xorker'",
+    "src/nova/agent/tool.mojo#auto-str: line 30 'http://127.0.0.1:9000/v1' -> 'Xttp://127.0.0.1:9000/v1'",
+    "src/nova/agent/tool.mojo#auto-str: line 54 'builtins' -> 'Xuiltins'",
+    "src/nova/agent/tool.mojo#auto-str: line 90 ' or s == ' -> 'Xor s == '",
+    "src/nova/agent/tool.mojo#auto-str: line 92 ' or s == ' -> 'Xor s == '",
+    "src/nova/agent/tool.mojo#auto-str: line 170 ' and purl != ' -> 'Xand purl != '",
     # cli/doctor: 343 'unknown' linux 上不可达;574 env 检查无面;
-    "auto-str: line 343 'unknown' -> 'Xnknown'",
-    "auto-str: line 574 'LIBRARY_PATH' -> 'XIBRARY_PATH'",
+    "src/nova/cli/doctor.mojo#auto-str: line 343 'unknown' -> 'Xnknown'",
+    "src/nova/cli/doctor.mojo#auto-str: line 574 'LIBRARY_PATH' -> 'XIBRARY_PATH'",
     # cli/doctor: 344/346 平台探测路径(linux 上 /proc/version 存在,
     #   macos 分支不可达);374 in_pixi 由运行环境决定(测试即 .pixi,
     #   flip 后仍走同一路径,断言面无差异);182 跨引号段;
-    "auto-str: line 344 '/proc/version' -> 'Xproc/version'",
-    "auto-str: line 346 '/System/Library' -> 'XSystem/Library'",
-    "auto-str: line 374 '.pixi' -> 'Xpixi'",
-    "auto-str: line 182 ' + body + ' -> 'X+ body + '",
+    "src/nova/cli/doctor.mojo#auto-str: line 344 '/proc/version' -> 'Xproc/version'",
+    "src/nova/cli/doctor.mojo#auto-str: line 346 '/System/Library' -> 'XSystem/Library'",
+    "src/nova/cli/doctor.mojo#auto-str: line 374 '.pixi' -> 'Xpixi'",
+    "src/nova/cli/doctor.mojo#auto-str: line 182 ' + body + ' -> 'X+ body + '",
     # state_cell 648/650: decide 需 _install_approval 装配(gated),
     #   装配路径由 engine_tools 322/471 调用(绑定错配),直测过重;
-    "auto-str: line 648 'approve' -> 'Xpprove'",
+    "src/nova/agent/state_cell.mojo#auto-str: line 648 'approve' -> 'Xpprove'",
     # a2a/types 682: regular-skill handler 缺失路径需 store 内省,
     #   mock 无失败注入面;
-    "auto-str: line 682 'Skill handler not found: ' -> 'Xkill handler not found: '",
+    "src/nova/a2a/types.mojo#auto-str: line 682 'Skill handler not found: ' -> 'Xkill handler not found: '",
     # state_cell: 122/567 跨引号段;539 是 message index miss 的
     #   fallback 扫描——测试消息都建了 index,fallback 不可达;
-    "auto-str: line 122 ' and entry.status == ' -> 'Xand entry.status == '",
-    "auto-str: line 567 ' and entry.status == ' -> 'Xand entry.status == '",
-    "auto-str: line 539 'pending' -> 'Xending'",
+    "src/nova/agent/state_cell.mojo#auto-str: line 122 ' and entry.status == ' -> 'Xand entry.status == '",
+    "src/nova/agent/state_cell.mojo#auto-str: line 567 ' and entry.status == ' -> 'Xand entry.status == '",
+    "src/nova/agent/state_cell.mojo#auto-str: line 539 'pending' -> 'Xending'",
     # agent/toolkit (308 轮定性): 349 sys 命名空间键自洽;460
     #   unknown-tool raise 由 toolkit 拒绝记账面覆盖(绑定错配);
-    "auto-str: line 349 '_nova_toolkit_ns' -> 'Xnova_toolkit_ns'",
-    "auto-str: line 460 'Unknown built-in tool '' -> 'Xnknown built-in tool ''",
+    "src/nova/agent/toolkit.mojo#auto-str: line 349 '_nova_toolkit_ns' -> 'Xnova_toolkit_ns'",
+    "src/nova/agent/toolkit.mojo#auto-str: line 460 'Unknown built-in tool '' -> 'Xnknown built-in tool ''",
     # app (308 轮): 655 docstring;771/773/782 openapi 自动挂载 +
     #   1193/1198 spec/html handler 由 test_openapi_auto/docs 覆盖
     #   (主键错配 test_body_limit);965/992/993 ssl 校验无测试面;
-    "auto-str: line 655 '/api' -> 'Xapi'",
-    "auto-str: line 771 '/openapi.json' -> 'Xopenapi.json'",
-    "auto-str: line 773 '/docs' -> 'Xdocs'",
-    "auto-str: line 782 '/openapi.json' -> 'Xopenapi.json'",
-    "auto-str: line 965 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
-    "auto-str: line 992 ' or ssl_keyfile != ' -> 'Xor ssl_keyfile != '",
-    "auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
-    "auto-str: line 1193 'spec' -> 'Xpec'",
-    "auto-str: line 1198 'html' -> 'Xtml'",
+    "src/nova/app.mojo#auto-str: line 655 '/api' -> 'Xapi'",
+    "src/nova/app.mojo#auto-str: line 771 '/openapi.json' -> 'Xopenapi.json'",
+    "src/nova/app.mojo#auto-str: line 773 '/docs' -> 'Xdocs'",
+    "src/nova/app.mojo#auto-str: line 782 '/openapi.json' -> 'Xopenapi.json'",
+    "src/nova/app.mojo#auto-str: line 965 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
+    "src/nova/app.mojo#auto-str: line 992 ' or ssl_keyfile != ' -> 'Xor ssl_keyfile != '",
+    "src/nova/app.mojo#auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
+    "src/nova/app.mojo#auto-str: line 1193 'spec' -> 'Xpec'",
+    "src/nova/app.mojo#auto-str: line 1198 'html' -> 'Xtml'",
     # cache/types (308 轮定性): 293/442 python sys 命名空间键
     #   自洽;446 python dict 键自洽;406/605 redis 后端无服务;
     #   511 跨引号段;
-    "auto-str: line 293 'builtins' -> 'Xuiltins'",
-    "auto-str: line 442 'builtins' -> 'Xuiltins'",
-    "auto-str: line 446 'body' -> 'Xody'",
-    "auto-str: line 406 'redis' -> 'Xedis'",
-    "auto-str: line 605 'redis' -> 'Xedis'",
-    "auto-str: line 511 ' else ' -> 'Xelse '",
+    "src/nova/cache/types.mojo#auto-str: line 293 'builtins' -> 'Xuiltins'",
+    "src/nova/cache/types.mojo#auto-str: line 442 'builtins' -> 'Xuiltins'",
+    "src/nova/cache/types.mojo#auto-str: line 446 'body' -> 'Xody'",
+    "src/nova/cache/types.mojo#auto-str: line 406 'redis' -> 'Xedis'",
+    "src/nova/cache/types.mojo#auto-str: line 605 'redis' -> 'Xedis'",
+    "src/nova/cache/types.mojo#auto-str: line 511 ' else ' -> 'Xelse '",
     # cache/types 515 (308 轮手工探针真收敛): 可缓存响应时
     #   handler 不设 Cache-Control,get 恒空,flip 后判定等价;
     #   handler 设了 private no-store 则响应不可缓存,515 不可达;
-    "auto-str: line 515 'Cache-Control' -> 'Xache-Control'",
+    "src/nova/cache/types.mojo#auto-str: line 515 'Cache-Control' -> 'Xache-Control'",
     # 批 12 (309 轮定性): C FFI 符号名(clock_gettime x6/
     #   localtime_r/PyObject_Size/Py_IsNone);cli/dev 249 time
     #   模块名自洽 + 259 builtins 键自洽 + 14/74 docstring;
     #   294 hot-reload raise 由 Ctrl+C 中断触发,测试面无;
     #   exception 154 跨引号段;datetime 140 localtime_r 失败
     #   C 调用不可模拟;
-    "auto-str: line 34 'clock_gettime' -> 'Xlock_gettime'",
-    "auto-str: line 57 'clock_gettime' -> 'Xlock_gettime'",
-    "auto-str: line 77 'clock_gettime' -> 'Xlock_gettime'",
-    "auto-str: line 79 'clock_gettime' -> 'Xlock_gettime'",
-    "auto-str: line 171 'clock_gettime' -> 'Xlock_gettime'",
-    "auto-str: line 187 'clock_gettime' -> 'Xlock_gettime'",
-    "auto-str: line 136 'localtime_r' -> 'Xocaltime_r'",
-    "auto-str: line 34 'PyObject_Size' -> 'XyObject_Size'",
-    "auto-str: line 39 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 249 'time' -> 'Xime'",
-    "auto-str: line 259 'builtins' -> 'Xuiltins'",
-    "auto-str: line 14 'nova' -> 'Xova'",
-    "auto-str: line 74 'nova' -> 'Xova'",
-    "auto-str: line 294 '[nova-dev] Hot-reload stopped.' -> 'Xnova-dev] Hot-reload stopped.'",
-    "auto-str: line 154 ' + label + ' -> 'X+ label + '",
-    "auto-str: line 140 'datetime: localtime_r failed' -> 'Xatetime: localtime_r failed'",
+    "src/nova/core/clock.mojo#auto-str: line 34 'clock_gettime' -> 'Xlock_gettime'",
+    "src/nova/core/clock.mojo#auto-str: line 57 'clock_gettime' -> 'Xlock_gettime'",
+    "src/nova/core/clock.mojo#auto-str: line 77 'clock_gettime' -> 'Xlock_gettime'",
+    "src/nova/core/datetime.mojo#auto-str: line 79 'clock_gettime' -> 'Xlock_gettime'",
+    "src/nova/core/datetime.mojo#auto-str: line 171 'clock_gettime' -> 'Xlock_gettime'",
+    "src/nova/core/datetime.mojo#auto-str: line 187 'clock_gettime' -> 'Xlock_gettime'",
+    "src/nova/core/datetime.mojo#auto-str: line 136 'localtime_r' -> 'Xocaltime_r'",
+    "src/nova/cli/dev.mojo#auto-str: line 34 'PyObject_Size' -> 'XyObject_Size'",
+    "src/nova/cli/dev.mojo#auto-str: line 39 'Py_IsNone' -> 'Xy_IsNone'",
+    "src/nova/cli/dev.mojo#auto-str: line 249 'time' -> 'Xime'",
+    "src/nova/cli/dev.mojo#auto-str: line 259 'builtins' -> 'Xuiltins'",
+    "src/nova/cli/dev.mojo#auto-str: line 14 'nova' -> 'Xova'",
+    "src/nova/cli/dev.mojo#auto-str: line 74 'nova' -> 'Xova'",
+    "src/nova/cli/dev.mojo#auto-str: line 294 '[nova-dev] Hot-reload stopped.' -> 'Xnova-dev] Hot-reload stopped.'",
+    "src/nova/core/exception.mojo#auto-str: line 154 ' + label + ' -> 'X+ label + '",
+    "src/nova/core/datetime.mojo#auto-str: line 140 'datetime: localtime_r failed' -> 'Xatetime: localtime_r failed'",
     # 批 13 (310 轮定性): C FFI fopen/ftell/malloc/realloc/fwrite x10;
     #   fsio out-of-memory 路径不可模拟 x4;runner 63 system(3)
     #   C 符号、73/74 docstring、102 once 用例只测退出码(build
     #   成败 rc 同为 1)、252/255 start() watch 循环无测试面;
     #   scaffold 34/36 mkdir(parents=True) 使单发目录翻转自愈;
     #   273/274 getenv 键 flip 等价(见 witness);
-    "auto-str: line 33 'fopen' -> 'Xopen'",
-    "auto-str: line 48 'ftell' -> 'Xtell'",
-    "auto-str: line 52 'malloc' -> 'Xalloc'",
-    "auto-str: line 82 'ftell' -> 'Xtell'",
-    "auto-str: line 86 'malloc' -> 'Xalloc'",
-    "auto-str: line 126 'malloc' -> 'Xalloc'",
-    "auto-str: line 135 'malloc' -> 'Xalloc'",
-    "auto-str: line 167 'realloc' -> 'Xealloc'",
-    "auto-str: line 211 'fwrite' -> 'Xwrite'",
-    "auto-str: line 236 'ftell' -> 'Xtell'",
-    "auto-str: line 55 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
-    "auto-str: line 89 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
-    "auto-str: line 129 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
-    "auto-str: line 139 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
-    "auto-str: line 63 'system' -> 'Xystem'",
-    "auto-str: line 73 'src/main.mojo' -> 'Xrc/main.mojo'",
-    "auto-str: line 74 'nova_server' -> 'Xova_server'",
-    "auto-str: line 102 'mojo build' -> 'Xojo build'",
-    "auto-str: line 252 'watchdog.observers' -> 'Xatchdog.observers'",
-    "auto-str: line 255 'nova_reload_handler' -> 'Xova_reload_handler'",
-    "auto-str: line 34 '/src' -> 'Xsrc'",
-    "auto-str: line 36 '/src/app' -> 'Xsrc/app'",
+    "src/nova/core/fsio.mojo#auto-str: line 33 'fopen' -> 'Xopen'",
+    "src/nova/core/fsio.mojo#auto-str: line 48 'ftell' -> 'Xtell'",
+    "src/nova/core/fsio.mojo#auto-str: line 52 'malloc' -> 'Xalloc'",
+    "src/nova/core/fsio.mojo#auto-str: line 82 'ftell' -> 'Xtell'",
+    "src/nova/core/fsio.mojo#auto-str: line 86 'malloc' -> 'Xalloc'",
+    "src/nova/core/fsio.mojo#auto-str: line 126 'malloc' -> 'Xalloc'",
+    "src/nova/core/fsio.mojo#auto-str: line 135 'malloc' -> 'Xalloc'",
+    "src/nova/core/fsio.mojo#auto-str: line 167 'realloc' -> 'Xealloc'",
+    "src/nova/core/fsio.mojo#auto-str: line 211 'fwrite' -> 'Xwrite'",
+    "src/nova/core/fsio.mojo#auto-str: line 236 'ftell' -> 'Xtell'",
+    "src/nova/core/fsio.mojo#auto-str: line 55 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "src/nova/core/fsio.mojo#auto-str: line 89 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "src/nova/core/fsio.mojo#auto-str: line 129 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "src/nova/core/fsio.mojo#auto-str: line 139 'fsio: out of memory reading '' -> 'Xsio: out of memory reading ''",
+    "src/nova/cli/runner.mojo#auto-str: line 63 'system' -> 'Xystem'",
+    "src/nova/cli/runner.mojo#auto-str: line 73 'src/main.mojo' -> 'Xrc/main.mojo'",
+    "src/nova/cli/runner.mojo#auto-str: line 74 'nova_server' -> 'Xova_server'",
+    "src/nova/cli/runner.mojo#auto-str: line 102 'mojo build' -> 'Xojo build'",
+    "src/nova/cli/runner.mojo#auto-str: line 252 'watchdog.observers' -> 'Xatchdog.observers'",
+    "src/nova/cli/runner.mojo#auto-str: line 255 'nova_reload_handler' -> 'Xova_reload_handler'",
+    "src/nova/cli/scaffold.mojo#auto-str: line 34 '/src' -> 'Xsrc'",
+    "src/nova/cli/scaffold.mojo#auto-str: line 36 '/src/app' -> 'Xsrc/app'",
     # scaffold 151 (310 轮手工探针真收敛): String 分支与 else
     #   分支输出相同(= \"\"),flip 后走 else 结果不变;
-    "auto-str: line 151 'String' -> 'Xtring'",
+    "src/nova/cli/scaffold.mojo#auto-str: line 151 'String' -> 'Xtring'",
     # 批 14 (311 轮定性): mmap 71/130/149 C FFI 符号;
     #   rand 37 /dev/urandom 短读不可模拟;request 353 X- 开头
     #   字符串首字母 X->X 无变化(BENIGN);
-    "auto-str: line 71 'mmap' -> 'Xmap'",
-    "auto-str: line 130 'munmap' -> 'Xunmap'",
-    "auto-str: line 149 'msync' -> 'Xsync'",
-    "auto-str: line 37 'random_bytes: short read from /dev/urandom' -> 'Xandom_bytes: short read from /dev/urandom'",
-    "auto-str: line 353 'X-Forwarded-For' -> 'X-Forwarded-For'",
+    "src/nova/core/mmap.mojo#auto-str: line 71 'mmap' -> 'Xmap'",
+    "src/nova/core/mmap.mojo#auto-str: line 130 'munmap' -> 'Xunmap'",
+    "src/nova/core/mmap.mojo#auto-str: line 149 'msync' -> 'Xsync'",
+    "src/nova/core/rand.mojo#auto-str: line 37 'random_bytes: short read from /dev/urandom' -> 'Xandom_bytes: short read from /dev/urandom'",
+    "src/nova/core/request.mojo#auto-str: line 353 'X-Forwarded-For' -> 'X-Forwarded-For'",
     # request 154/158 (311 轮手工探针真收敛): 构造早期三头抓取
     #   与尾部 _grab_header(req, 同键)重复,flip 后兜底仍抓;
-    "auto-str: line 154 'Authorization' -> 'Xuthorization'",
-    "auto-str: line 158 'Content-Type' -> 'Xontent-Type'",
+    "src/nova/core/request.mojo#auto-str: line 154 'Authorization' -> 'Xuthorization'",
+    "src/nova/core/request.mojo#auto-str: line 158 'Content-Type' -> 'Xontent-Type'",
     # 批 15 (312 轮定性): di 58/68/75 PyDict C FFI 符号;
     #   parser 114/123 跨引号段 flip 致语法错;
-    "auto-str: line 58 'PyDict_Next' -> 'XyDict_Next'",
-    "auto-str: line 68 'PyDict_SetItem' -> 'XyDict_SetItem'",
-    "auto-str: line 75 'PyDict_SetItem' -> 'XyDict_SetItem'",
-    "auto-str: line 114 ' or simple == ' -> 'Xor simple == '",
-    "auto-str: line 123 ' or simple == ' -> 'Xor simple == '",
+    "src/nova/di/container.mojo#auto-str: line 58 'PyDict_Next' -> 'XyDict_Next'",
+    "src/nova/di/container.mojo#auto-str: line 68 'PyDict_SetItem' -> 'XyDict_SetItem'",
+    "src/nova/di/container.mojo#auto-str: line 75 'PyDict_SetItem' -> 'XyDict_SetItem'",
+    "src/nova/graphql/parser.mojo#auto-str: line 114 ' or simple == ' -> 'Xor simple == '",
+    "src/nova/graphql/parser.mojo#auto-str: line 123 ' or simple == ' -> 'Xor simple == '",
     # 批 16 (313 轮定性): gateway 37/48 docstring 内 python 示例、
     #   103 PyBytes C FFI;graceful 120 pthread_join FFI、
     #   227/232 signal 注册路径无测试面;auth 48 X- 开头 flip
     #   无变化(BENIGN)、55 跨引号段;
-    "auto-str: line 37 'legacy' -> 'Xegacy'",
-    "auto-str: line 48 'legacy' -> 'Xegacy'",
-    "auto-str: line 103 'PyBytes_FromStringAndSize' -> 'XyBytes_FromStringAndSize'",
-    "auto-str: line 120 'pthread_join' -> 'Xthread_join'",
-    "auto-str: line 227 'signal' -> 'Xignal'",
-    "auto-str: line 232 'signal' -> 'Xignal'",
-    "auto-str: line 48 'X-API-Key' -> 'X-API-Key'",
-    "auto-str: line 55 ' and self.value != ' -> 'Xand self.value != '",
+    "src/nova/gateway.mojo#auto-str: line 37 'legacy' -> 'Xegacy'",
+    "src/nova/gateway.mojo#auto-str: line 48 'legacy' -> 'Xegacy'",
+    "src/nova/gateway.mojo#auto-str: line 103 'PyBytes_FromStringAndSize' -> 'XyBytes_FromStringAndSize'",
+    "src/nova/graceful.mojo#auto-str: line 120 'pthread_join' -> 'Xthread_join'",
+    "src/nova/graceful.mojo#auto-str: line 227 'signal' -> 'Xignal'",
+    "src/nova/graceful.mojo#auto-str: line 232 'signal' -> 'Xignal'",
+    "src/nova/http/auth.mojo#auto-str: line 48 'X-API-Key' -> 'X-API-Key'",
+    "src/nova/http/auth.mojo#auto-str: line 55 ' and self.value != ' -> 'Xand self.value != '",
     # app_handler 506 (313 轮探针): raw-route body limit 不可达——
     #   普通 route 在 serve 入口 220 区先拦,detail 同文本;
     #   564/567 terminal reason wire-only(TestClient 重建响应丢 reason);
-    "auto-str: line 506 'Request body too large' -> 'Xequest body too large'",
-    "auto-str: line 564 'Method Not Allowed' -> 'Xethod Not Allowed'",
-    "auto-str: line 567 'Not Found' -> 'Xot Found'",
+    "src/nova/http/app_handler.mojo#auto-str: line 506 'Request body too large' -> 'Xequest body too large'",
+    "src/nova/http/app_handler.mojo#auto-str: line 564 'Method Not Allowed' -> 'Xethod Not Allowed'",
+    "src/nova/http/app_handler.mojo#auto-str: line 567 'Not Found' -> 'Xot Found'",
     # graphql/types 批 16 (313 轮): 384 docstring no-budget 注;999
     #   subscribe() 的 mutation 分支无测试面;1192 context
     #   custom_directives 覆盖路径无测试装配(context 恒空 dict);
-    "auto-str: line 384 'no budget' -> 'Xo budget'",
-    "auto-str: line 999 'mutation' -> 'Xutation'",
-    "auto-str: line 1192 'custom_directives' -> 'Xustom_directives'",
+    "src/nova/graphql/types.mojo#auto-str: line 384 'no budget' -> 'Xo budget'",
+    "src/nova/graphql/types.mojo#auto-str: line 999 'mutation' -> 'Xutation'",
+    "src/nova/graphql/types.mojo#auto-str: line 1192 'custom_directives' -> 'Xustom_directives'",
     # 1172 (313 轮): subscribe() 的 variables 键——subscribe 内部
     #   无测试装配,与 977/999 同族;
-    "auto-str: line 1172 'variables' -> 'Xariables'",
+    "src/nova/graphql/types.mojo#auto-str: line 1172 'variables' -> 'Xariables'",
     # 449 (313 轮定性): 防御性不可达——dict/list 分支容量检查
     #   保持不变量 nodes+pending ≤ max,pop 时 nodes 永不超;
-    "auto-str: line 449 'GraphQL input node budget exceeded' -> 'XraphQL input node budget exceeded'",
+    "src/nova/graphql/types.mojo#auto-str: line 449 'GraphQL input node budget exceeded' -> 'XraphQL input node budget exceeded'",
     # httpdate 230 (314 轮): 跨引号段——zone 比较 or 链被扫描器切断;
-    "auto-str: line 230 ' or zone == ' -> 'Xor zone == '",
+    "src/nova/http/httpdate.mojo#auto-str: line 230 ' or zone == ' -> 'Xor zone == '",
     # logger 批 18 (314 轮): 206/213/229 json 失败路径不可模拟
     #   (python json 模块恒在);428-434 LoggerConfig._level_rank
     #   无测试面(gate 在 utils.logging 层);
-    "auto-str: line 206 'logger: cannot import json for a nested log field' -> 'Xogger: cannot import json for a nested log field'",
-    "auto-str: line 213 'logger: json.dumps is unavailable' -> 'Xogger: json.dumps is unavailable'",
-    "auto-str: line 229 'logger: json.dumps failed on a nested log field' -> 'Xogger: json.dumps failed on a nested log field'",
-    "auto-str: line 428 'debug' -> 'Xebug'",
-    "auto-str: line 430 'info' -> 'Xnfo'",
-    "auto-str: line 432 'warn' -> 'Xarn'",
-    "auto-str: line 434 'error' -> 'Xrror'",
+    "src/nova/observability/logger.mojo#auto-str: line 206 'logger: cannot import json for a nested log field' -> 'Xogger: cannot import json for a nested log field'",
+    "src/nova/observability/logger.mojo#auto-str: line 213 'logger: json.dumps is unavailable' -> 'Xogger: json.dumps is unavailable'",
+    "src/nova/observability/logger.mojo#auto-str: line 229 'logger: json.dumps failed on a nested log field' -> 'Xogger: json.dumps failed on a nested log field'",
+    "src/nova/observability/logger.mojo#auto-str: line 428 'debug' -> 'Xebug'",
+    "src/nova/observability/logger.mojo#auto-str: line 430 'info' -> 'Xnfo'",
+    "src/nova/observability/logger.mojo#auto-str: line 432 'warn' -> 'Xarn'",
+    "src/nova/observability/logger.mojo#auto-str: line 434 'error' -> 'Xrror'",
     # otlp/registry/sampler 批 19 (316 轮): otlp 19 docstring 示例;
     #   141 helper python 源码内 decode codec(网络层);219/223
     #   helper 模块缓存键两处一致 flip 自洽;254/256 版本 fallback
     #   VERSION 文件恒在;400 env 键无测试设置;registry 400 跨引号段;
     #   sampler 38 docstring;
-    "auto-str: line 19 'http://localhost:4318/v1/traces' -> 'Xttp://localhost:4318/v1/traces'",
-    "auto-str: line 141 'utf-8' -> 'Xtf-8'",
-    "auto-str: line 219 '_nova_otlp_helper' -> 'Xnova_otlp_helper'",
-    "auto-str: line 223 '_nova_otlp_helper' -> 'Xnova_otlp_helper'",
-    "auto-str: line 254 '1.0.0' -> 'X.0.0'",
-    "auto-str: line 256 '1.0.0' -> 'X.0.0'",
+    "src/nova/observability/otlp.mojo#auto-str: line 19 'http://localhost:4318/v1/traces' -> 'Xttp://localhost:4318/v1/traces'",
+    "src/nova/observability/otlp.mojo#auto-str: line 141 'utf-8' -> 'Xtf-8'",
+    "src/nova/observability/otlp.mojo#auto-str: line 219 '_nova_otlp_helper' -> 'Xnova_otlp_helper'",
+    "src/nova/observability/otlp.mojo#auto-str: line 223 '_nova_otlp_helper' -> 'Xnova_otlp_helper'",
+    "src/nova/observability/otlp.mojo#auto-str: line 254 '1.0.0' -> 'X.0.0'",
+    "src/nova/observability/otlp.mojo#auto-str: line 256 '1.0.0' -> 'X.0.0'",
     #   otlp 402 (316 轮): NOVA_OTLP_TIMEOUT_S env 键无测试设置;
-    "auto-str: line 402 'NOVA_OTLP_TIMEOUT_S' -> 'XOVA_OTLP_TIMEOUT_S'",
-    "auto-str: line 400 ' + inf + ' -> 'X+ inf + '",
-    "auto-str: line 38 'ratio' -> 'Xatio'",
+    "src/nova/observability/otlp.mojo#auto-str: line 402 'NOVA_OTLP_TIMEOUT_S' -> 'XOVA_OTLP_TIMEOUT_S'",
+    "src/nova/observability/registry.mojo#auto-str: line 400 ' + inf + ' -> 'X+ inf + '",
+    "src/nova/observability/sampler.mojo#auto-str: line 38 'ratio' -> 'Xatio'",
     # mcp/resources 17 (318 轮): docstring McpServerInfo 示例;
     # mcp/session 402 (319 轮): closed 子跳过检查无独立观察面
     #   (oauth revoke 用例只看 _is_closed);
-    "auto-str: line 17 'Data' -> 'Xata'",
-    "auto-str: line 402 'closed' -> 'Xlosed'",
+    "src/nova/mcp/resources.mojo#auto-str: line 17 'Data' -> 'Xata'",
+    "src/nova/mcp/session.mojo#auto-str: line 402 'closed' -> 'Xlosed'",
     #   38 sessions store 键唯一且自洽(flip 后读写同键);
     #   75  见证杀(mcp-session- 前缀钉);
-    "auto-str: line 38 'sessions' -> 'Xessions'",
+    "src/nova/mcp/session.mojo#auto-str: line 38 'sessions' -> 'Xessions'",
 
     #   542 跨引号段(319 轮);
-    "auto-str: line 542 'sampling_results' -> 'Xampling_results'",
+    "src/nova/mcp/session.mojo#auto-str: line 542 'sampling_results' -> 'Xampling_results'",
     # registration/server 批 26 (320 轮): docstring McpServerInfo 示例;
-    "auto-str: line 39 'My Server' -> 'Xy Server'",
-    "auto-str: line 33 'MyTools' -> 'XyTools'",
-    "auto-str: line 77 'MyTools' -> 'XyTools'",
+    "src/nova/mcp/registration.mojo#auto-str: line 39 'My Server' -> 'Xy Server'",
+    "src/nova/mcp/server.mojo#auto-str: line 33 'MyTools' -> 'XyTools'",
+    "src/nova/mcp/server.mojo#auto-str: line 77 'MyTools' -> 'XyTools'",
     # mcp/client 批 26 (320 轮): 17/20 docstring McpClient 示例;
     #   601 get_prompt params 的 name mock 不消费;649 SSE wire
     #   'GET ' 前缀无直调面(流在 test_mcp_client_sse);715 notify
     #   body 的 jsonrpc 键 mock 不校验;149/537 跨引号段;
-    "auto-str: line 17 'http://127.0.0.1:8000/mcp' -> 'Xttp://127.0.0.1:8000/mcp'",
-    "auto-str: line 20 'greet' -> 'Xreet'",
-    "auto-str: line 601 'name' -> 'Xame'",
-    "auto-str: line 649 'GET ' -> 'XET '",
-    "auto-str: line 715 'jsonrpc' -> 'Xsonrpc'",
-    "auto-str: line 149 ' else ' -> 'Xelse '",
-    "auto-str: line 537 '' + uri + '' -> 'X + uri + ''",
+    "src/nova/mcp/client.mojo#auto-str: line 17 'http://127.0.0.1:8000/mcp' -> 'Xttp://127.0.0.1:8000/mcp'",
+    "src/nova/mcp/client.mojo#auto-str: line 20 'greet' -> 'Xreet'",
+    "src/nova/mcp/client.mojo#auto-str: line 601 'name' -> 'Xame'",
+    "src/nova/mcp/client.mojo#auto-str: line 649 'GET ' -> 'XET '",
+    "src/nova/mcp/client.mojo#auto-str: line 715 'jsonrpc' -> 'Xsonrpc'",
+    "src/nova/mcp/client.mojo#auto-str: line 149 ' else ' -> 'Xelse '",
+    "src/nova/mcp/client.mojo#auto-str: line 537 '' + uri + '' -> 'X + uri + ''",
     # mcp/dispatch 批 26 (320 轮): 87 跨引号段;225/296/407/438
     #   raise 消息被 handler 泛化为 Internal error 不透传;475
     #   timeout 已被手写变异覆盖;262/269 logging/sampling caps
     #   无用例声明;
-    "auto-str: line 89 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 229 'Unknown method: ' -> 'Xnknown method: '",
-    "auto-str: line 300 'Missing params for tools/call' -> 'Xissing params for tools/call'",
-    "auto-str: line 419 'Missing params for resources/read' -> 'Xissing params for resources/read'",
-    "auto-str: line 450 'Missing params for prompts/get' -> 'Xissing params for prompts/get'",
-    "auto-str: line 487 'tool timed out after ' -> 'Xool timed out after '",
-    "auto-str: line 266 'True' -> 'Xrue'",
-    "auto-str: line 273 'True' -> 'Xrue'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 89 'Py_IsNone' -> 'Xy_IsNone'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 229 'Unknown method: ' -> 'Xnknown method: '",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 300 'Missing params for tools/call' -> 'Xissing params for tools/call'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 419 'Missing params for resources/read' -> 'Xissing params for resources/read'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 450 'Missing params for prompts/get' -> 'Xissing params for prompts/get'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 487 'tool timed out after ' -> 'Xool timed out after '",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 266 'True' -> 'Xrue'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 273 'True' -> 'Xrue'",
     #   168 response-frame sid 头在 test_mcp_sse 层覆盖;
-    "auto-str: line 170 'MCP-Session-Id' -> 'XCP-Session-Id'",
+    "src/nova/mcp/dispatch.mojo#auto-str: line 170 'MCP-Session-Id' -> 'XCP-Session-Id'",
     # orm/relationships 批 27 (321 轮): 40/42 struct 注释;
     #   153 跨引号段;
-    "auto-str: line 40 'has_many' -> 'Xas_many'",
-    "auto-str: line 42 'many' -> 'Xany'",
-    "auto-str: line 153 '', '' -> 'X, ''",
+    "src/nova/orm/relationships.mojo#auto-str: line 40 'has_many' -> 'Xas_many'",
+    "src/nova/orm/relationships.mojo#auto-str: line 42 'many' -> 'Xany'",
+    "src/nova/orm/relationships.mojo#auto-str: line 153 '', '' -> 'X, ''",
     # orm/pg/connection/params/result 批 28 (321 轮):
     #   connection 17/22/56/613/624/793 docstring 示例;
     #   748/1212/1311/1584 unreachable 防御路径(_raise_result 恒 raise);
     #   762 DEALLOCATE 需真连接;1446 deinit ROLLBACK 不可测;
     #   params 11 docstring;result 15/166/834 docstring 示例;
-    "auto-str: line 17 'postgresql://localhost/app?connect_timeout=5' -> 'Xostgresql://localhost/app?connect_timeout=5'",
-    "auto-str: line 22 'SELECT id, name FROM t WHERE id = $1' -> 'XELECT id, name FROM t WHERE id = $1'",
-    "auto-str: line 56 'COPY t TO STDOUT' -> 'XOPY t TO STDOUT'",
-    "auto-str: line 613 'SELECT 1' -> 'XELECT 1'",
-    "auto-str: line 624 'insert_row' -> 'Xnsert_row'",
-    "auto-str: line 748 'unreachable' -> 'Xnreachable'",
-    "auto-str: line 762 'DEALLOCATE ' -> 'XEALLOCATE '",
-    "auto-str: line 793 'postgresql://user@localhost/app?connect_timeout=5' -> 'Xostgresql://user@localhost/app?connect_timeout=5'",
-    "auto-str: line 1212 'unreachable' -> 'Xnreachable'",
-    "auto-str: line 1311 'unreachable' -> 'Xnreachable'",
-    "auto-str: line 1446 'ROLLBACK' -> 'XOLLBACK'",
-    "auto-str: line 1584 'unreachable' -> 'Xnreachable'",
-    "auto-str: line 11 'gold' -> 'Xold'",
-    "auto-str: line 15 'SELECT id, name FROM t ORDER BY id DESC LIMIT 1' -> 'XELECT id, name FROM t ORDER BY id DESC LIMIT 1'",
-    "auto-str: line 166 'SELECT id, name, note FROM t' -> 'XELECT id, name, note FROM t'",
-    "auto-str: line 834 'SELECT id, name FROM t WHERE id > $1' -> 'XELECT id, name FROM t WHERE id > $1'",
-    "auto-str: line 142 ' if n == 1 else ' -> 'Xif n == 1 else '",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 17 'postgresql://localhost/app?connect_timeout=5' -> 'Xostgresql://localhost/app?connect_timeout=5'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 22 'SELECT id, name FROM t WHERE id = $1' -> 'XELECT id, name FROM t WHERE id = $1'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 56 'COPY t TO STDOUT' -> 'XOPY t TO STDOUT'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 613 'SELECT 1' -> 'XELECT 1'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 624 'insert_row' -> 'Xnsert_row'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 748 'unreachable' -> 'Xnreachable'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 762 'DEALLOCATE ' -> 'XEALLOCATE '",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 793 'postgresql://user@localhost/app?connect_timeout=5' -> 'Xostgresql://user@localhost/app?connect_timeout=5'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 1212 'unreachable' -> 'Xnreachable'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 1311 'unreachable' -> 'Xnreachable'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 1446 'ROLLBACK' -> 'XOLLBACK'",
+    "src/nova/orm/pg/connection.mojo#auto-str: line 1584 'unreachable' -> 'Xnreachable'",
+    "src/nova/orm/pg/params.mojo#auto-str: line 11 'gold' -> 'Xold'",
+    "src/nova/orm/pg/result.mojo#auto-str: line 15 'SELECT id, name FROM t ORDER BY id DESC LIMIT 1' -> 'XELECT id, name FROM t ORDER BY id DESC LIMIT 1'",
+    "src/nova/orm/pg/result.mojo#auto-str: line 166 'SELECT id, name, note FROM t' -> 'XELECT id, name, note FROM t'",
+    "src/nova/orm/pg/result.mojo#auto-str: line 834 'SELECT id, name FROM t WHERE id > $1' -> 'XELECT id, name FROM t WHERE id > $1'",
+    "src/nova/orm/pg/result.mojo#auto-str: line 142 ' if n == 1 else ' -> 'Xif n == 1 else '",
     # orm/pg/_ffi 批 28 (321 轮): 183 跨引号段;242 FFI symbol
     #   消息;258 libpq.5.dylib/279 CONDA_PREFIX/281 /lib/
     #   动态库探测环境面;313 docstring URL;
-    "auto-str: line 242 'postgres: FFI symbol not found: ' -> 'Xostgres: FFI symbol not found: '",
-    "auto-str: line 258 'libpq.5.dylib' -> 'Xibpq.5.dylib'",
-    "auto-str: line 279 'CONDA_PREFIX' -> 'XONDA_PREFIX'",
-    "auto-str: line 281 '/lib/' -> 'Xlib/'",
-    "auto-str: line 313 'postgresql://localhost/postgres' -> 'Xostgresql://localhost/postgres'",
-    "auto-str: line 183 'strlen' -> 'Xtrlen'",
-    "auto-str: line 147 'sqlite3_errmsg' -> 'Xqlite3_errmsg'",
-    "auto-str: line 150 'strlen' -> 'Xtrlen'",
-    "auto-str: line 212 'sqlite3_bind_int64' -> 'Xqlite3_bind_int64'",
-    "auto-str: line 217 'sqlite3_bind_double' -> 'Xqlite3_bind_double'",
-    "auto-str: line 222 'sqlite3_bind_text' -> 'Xqlite3_bind_text'",
-    "auto-str: line 230 'sqlite3_bind_blob' -> 'Xqlite3_bind_blob'",
-    "auto-str: line 236 'sqlite3_bind_null' -> 'Xqlite3_bind_null'",
-    "auto-str: line 247 'sqlite3_column_name' -> 'Xqlite3_column_name'",
-    "auto-str: line 250 'strlen' -> 'Xtrlen'",
-    "auto-str: line 266 'sqlite3_column_type' -> 'Xqlite3_column_type'",
-    "auto-str: line 276 'sqlite3_column_text' -> 'Xqlite3_column_text'",
-    "auto-str: line 277 'sqlite3_column_bytes' -> 'Xqlite3_column_bytes'",
-    "auto-str: line 287 'sqlite3_column_blob' -> 'Xqlite3_column_blob'",
-    "auto-str: line 288 'sqlite3_column_bytes' -> 'Xqlite3_column_bytes'",
-    "auto-str: line 306 'sqlite3_column_count' -> 'Xqlite3_column_count'",
-    "auto-str: line 323 'sqlite3_step' -> 'Xqlite3_step'",
-    "auto-str: line 368 'sqlite3_open' -> 'Xqlite3_open'",
-    "auto-str: line 428 'sqlite3_exec' -> 'Xqlite3_exec'",
-    "auto-str: line 442 'sqlite3_prepare_v2' -> 'Xqlite3_prepare_v2'",
-    "auto-str: line 515 'sqlite3_step' -> 'Xqlite3_step'",
-    "auto-str: line 544 'sqlite3_step' -> 'Xqlite3_step'",
-    "auto-str: line 579 'sqlite3_step' -> 'Xqlite3_step'",
+    "src/nova/orm/pg/_ffi.mojo#auto-str: line 242 'postgres: FFI symbol not found: ' -> 'Xostgres: FFI symbol not found: '",
+    "src/nova/orm/pg/_ffi.mojo#auto-str: line 258 'libpq.5.dylib' -> 'Xibpq.5.dylib'",
+    "src/nova/orm/pg/_ffi.mojo#auto-str: line 279 'CONDA_PREFIX' -> 'XONDA_PREFIX'",
+    "src/nova/orm/pg/_ffi.mojo#auto-str: line 281 '/lib/' -> 'Xlib/'",
+    "src/nova/orm/pg/_ffi.mojo#auto-str: line 313 'postgresql://localhost/postgres' -> 'Xostgresql://localhost/postgres'",
+    "src/nova/orm/pg/_ffi.mojo#auto-str: line 183 'strlen' -> 'Xtrlen'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 147 'sqlite3_errmsg' -> 'Xqlite3_errmsg'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 150 'strlen' -> 'Xtrlen'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 212 'sqlite3_bind_int64' -> 'Xqlite3_bind_int64'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 217 'sqlite3_bind_double' -> 'Xqlite3_bind_double'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 222 'sqlite3_bind_text' -> 'Xqlite3_bind_text'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 230 'sqlite3_bind_blob' -> 'Xqlite3_bind_blob'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 236 'sqlite3_bind_null' -> 'Xqlite3_bind_null'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 247 'sqlite3_column_name' -> 'Xqlite3_column_name'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 250 'strlen' -> 'Xtrlen'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 266 'sqlite3_column_type' -> 'Xqlite3_column_type'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 276 'sqlite3_column_text' -> 'Xqlite3_column_text'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 277 'sqlite3_column_bytes' -> 'Xqlite3_column_bytes'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 287 'sqlite3_column_blob' -> 'Xqlite3_column_blob'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 288 'sqlite3_column_bytes' -> 'Xqlite3_column_bytes'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 306 'sqlite3_column_count' -> 'Xqlite3_column_count'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 323 'sqlite3_step' -> 'Xqlite3_step'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 368 'sqlite3_open' -> 'Xqlite3_open'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 428 'sqlite3_exec' -> 'Xqlite3_exec'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 442 'sqlite3_prepare_v2' -> 'Xqlite3_prepare_v2'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 515 'sqlite3_step' -> 'Xqlite3_step'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 544 'sqlite3_step' -> 'Xqlite3_step'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 579 'sqlite3_step' -> 'Xqlite3_step'",
 
     # orm 批 29 (322 轮):
     #   mysql 77 docstring 前缀示例;
@@ -603,104 +603,104 @@ BENIGN_SURVIVORS = {
     #   (mock 不消费)、269 external_call 符号;
     #   sqlite_ffi 12/29/31 docstring 示例、149 unknown error
     #   fallback 需真 FFI 故障;FFI 符号名 flip 编译错 x22;
-    "auto-str: line 77 'mysql://' -> 'Xysql://'",
-    "auto-str: line 201 'lastrowid' -> 'Xastrowid'",
-    "auto-str: line 224 '_id_seq' -> 'Xid_seq'",
-    "auto-str: line 269 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 12 'sqlite:///app.db' -> 'Xqlite:///app.db'",
-    "auto-str: line 29 'sqlite:///app.db' -> 'Xqlite:///app.db'",
-    "auto-str: line 31 'SELECT * FROM t WHERE x > ?' -> 'XELECT * FROM t WHERE x > ?'",
-    "auto-str: line 149 'unknown error' -> 'Xnknown error'",
+    "src/nova/orm/mysql.mojo#auto-str: line 77 'mysql://' -> 'Xysql://'",
+    "src/nova/orm/postgres.mojo#auto-str: line 201 'lastrowid' -> 'Xastrowid'",
+    "src/nova/orm/postgres.mojo#auto-str: line 224 '_id_seq' -> 'Xid_seq'",
+    "src/nova/orm/postgres.mojo#auto-str: line 269 'Py_IsNone' -> 'Xy_IsNone'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 12 'sqlite:///app.db' -> 'Xqlite:///app.db'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 29 'sqlite:///app.db' -> 'Xqlite:///app.db'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 31 'SELECT * FROM t WHERE x > ?' -> 'XELECT * FROM t WHERE x > ?'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 149 'unknown error' -> 'Xnknown error'",
     #   180/181 死代码(sqlite:/// 前缀分支先命中 memory 形式)、
     #   375 null handle/450 null statement 不可触发;
-    "auto-str: line 180 'sqlite:///:memory:' -> 'Xqlite:///:memory:'",
-    "auto-str: line 181 ':memory:' -> 'Xmemory:'",
-    "auto-str: line 375 'sqlite_ffi: open returned a null handle: ' -> 'Xqlite_ffi: open returned a null handle: '",
-    "auto-str: line 450 'sqlite_ffi: prepare returned a null statement' -> 'Xqlite_ffi: prepare returned a null statement'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 180 'sqlite:///:memory:' -> 'Xqlite:///:memory:'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 181 ':memory:' -> 'Xmemory:'",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 375 'sqlite_ffi: open returned a null handle: ' -> 'Xqlite_ffi: open returned a null handle: '",
+    "src/nova/orm/sqlite_ffi.mojo#auto-str: line 450 'sqlite_ffi: prepare returned a null statement' -> 'Xqlite_ffi: prepare returned a null statement'",
     #   async_engine 批 29 (322 轮): 564/573 跨引号段;
     #   678/685 _new/_new_sync 帮手名、755/762 _run/_run_sync、
     #   783-806/822/825/896-953 方法名+SQL 模板(asyncpg 缺失时
     #   test_async_orm SKIP,无观察面)、721/754/821/839/891
     #   dialect 比较同 SKIP 面;
-    "auto-str: line 564 '', '' -> 'X, ''",
-    "auto-str: line 573 '', '' -> 'X, ''",
-    "auto-str: line 678 '_new' -> 'Xnew'",
-    "auto-str: line 685 '_new_sync' -> 'Xnew_sync'",
-    "auto-str: line 755 '_run' -> 'Xrun'",
-    "auto-str: line 762 '_run_sync' -> 'Xrun_sync'",
-    "auto-str: line 783 'exec' -> 'Xxec'",
-    "auto-str: line 790 'fetch_all' -> 'Xetch_all'",
-    "auto-str: line 798 'fetch_one' -> 'Xetch_one'",
-    "auto-str: line 806 'fetch_val' -> 'Xetch_val'",
-    "auto-str: line 822 '_txn' -> 'Xtxn'",
-    "auto-str: line 825 '_txn_sync' -> 'Xtxn_sync'",
-    "auto-str: line 896 '{} RETURNING {}' -> 'X} RETURNING {}'",
-    "auto-str: line 907 'SELECT {} FROM {}' -> 'XELECT {} FROM {}'",
-    "auto-str: line 917 'SELECT {} FROM {} WHERE {} = ?' -> 'XELECT {} FROM {} WHERE {} = ?'",
-    "auto-str: line 924 'fetch_one' -> 'Xetch_one'",
-    "auto-str: line 933 'DELETE FROM {} WHERE {} = ?' -> 'XELETE FROM {} WHERE {} = ?'",
-    "auto-str: line 940 'exec' -> 'Xxec'",
-    "auto-str: line 942 '{} RETURNING {}' -> 'X} RETURNING {}'",
-    "auto-str: line 945 'fetch_all' -> 'Xetch_all'",
-    "auto-str: line 953 'fetch_val' -> 'Xetch_val'",
-    "auto-str: line 858 'DROP TABLE IF EXISTS ' -> 'XROP TABLE IF EXISTS '",
-    "auto-str: line 721 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 754 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 821 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 839 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 891 'mysql' -> 'Xysql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 564 '', '' -> 'X, ''",
+    "src/nova/orm/async_engine.mojo#auto-str: line 573 '', '' -> 'X, ''",
+    "src/nova/orm/async_engine.mojo#auto-str: line 678 '_new' -> 'Xnew'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 685 '_new_sync' -> 'Xnew_sync'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 755 '_run' -> 'Xrun'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 762 '_run_sync' -> 'Xrun_sync'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 783 'exec' -> 'Xxec'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 790 'fetch_all' -> 'Xetch_all'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 798 'fetch_one' -> 'Xetch_one'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 806 'fetch_val' -> 'Xetch_val'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 822 '_txn' -> 'Xtxn'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 825 '_txn_sync' -> 'Xtxn_sync'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 896 '{} RETURNING {}' -> 'X} RETURNING {}'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 907 'SELECT {} FROM {}' -> 'XELECT {} FROM {}'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 917 'SELECT {} FROM {} WHERE {} = ?' -> 'XELECT {} FROM {} WHERE {} = ?'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 924 'fetch_one' -> 'Xetch_one'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 933 'DELETE FROM {} WHERE {} = ?' -> 'XELETE FROM {} WHERE {} = ?'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 940 'exec' -> 'Xxec'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 942 '{} RETURNING {}' -> 'X} RETURNING {}'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 945 'fetch_all' -> 'Xetch_all'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 953 'fetch_val' -> 'Xetch_val'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 858 'DROP TABLE IF EXISTS ' -> 'XROP TABLE IF EXISTS '",
+    "src/nova/orm/async_engine.mojo#auto-str: line 721 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 754 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 821 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 839 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 891 'mysql' -> 'Xysql'",
     #   r2 补:600 _sqlite_db_path docstring 提及、668 postgresql
     #   路由需 asyncpg、682-701 sqlite/mysql 路由分支同 SKIP 面、
     #   841/939 dialect 比较、892/899/910 方法名转发;
-    "auto-str: line 600 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 668 'postgresql://' -> 'Xostgresql://'",
-    "auto-str: line 682 'postgresql' -> 'Xostgresql'",
-    "auto-str: line 683 'sqlite:///' -> 'Xqlite:///'",
-    "auto-str: line 692 'sqlite' -> 'Xqlite'",
-    "auto-str: line 693 'mysql://' -> 'Xysql://'",
-    "auto-str: line 694 '_new_sync' -> 'Xnew_sync'",
-    "auto-str: line 701 'mysql' -> 'Xysql'",
-    "auto-str: line 841 'mysql' -> 'Xysql'",
-    "auto-str: line 892 '_run_save' -> 'Xrun_save'",
-    "auto-str: line 899 'fetch_val' -> 'Xetch_val'",
-    "auto-str: line 910 'fetch_all' -> 'Xetch_all'",
-    "auto-str: line 939 'mysql' -> 'Xysql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 600 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 668 'postgresql://' -> 'Xostgresql://'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 682 'postgresql' -> 'Xostgresql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 683 'sqlite:///' -> 'Xqlite:///'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 692 'sqlite' -> 'Xqlite'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 693 'mysql://' -> 'Xysql://'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 694 '_new_sync' -> 'Xnew_sync'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 701 'mysql' -> 'Xysql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 841 'mysql' -> 'Xysql'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 892 '_run_save' -> 'Xrun_save'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 899 'fetch_val' -> 'Xetch_val'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 910 'fetch_all' -> 'Xetch_all'",
+    "src/nova/orm/async_engine.mojo#auto-str: line 939 'mysql' -> 'Xysql'",
     #   rowvalue 批 29 (322 轮): 165/171/173 跨引号段;
-    "auto-str: line 165 ' or s == ' -> 'Xor s == '",
-    "auto-str: line 171 ' or s == ' -> 'Xor s == '",
-    "auto-str: line 173 ' or s == ' -> 'Xor s == '",
+    "src/nova/orm/rowvalue.mojo#auto-str: line 165 ' or s == ' -> 'Xor s == '",
+    "src/nova/orm/rowvalue.mojo#auto-str: line 171 ' or s == ' -> 'Xor s == '",
+    "src/nova/orm/rowvalue.mojo#auto-str: line 173 ' or s == ' -> 'Xor s == '",
     #   rowvalue 172 'TRUE' 真值词冗余——非显式 false 一律读 true,
     #   flip 后行为不变(白名);
-    "auto-str: line 172 'TRUE' -> 'XRUE'",
+    "src/nova/orm/rowvalue.mojo#auto-str: line 172 'TRUE' -> 'XRUE'",
     # tasks/redis_client 批 30 (323 轮): 8 个 FFI 符号名 flip 编译错
     #   (socket/connect/send/recv/close/select/inet_pton/htons);
     #   375 EOF 读不可触发(前置 unavailable 拦截);494 desc 行号
     #   错位(与 480 同文本,真身 480 已被 _cmd 层钉杀,手动 flip
     #   验证);822/832 协议命令名 mock 不校验 wire;851 poll failed
     #   无构造面;
-    "auto-str: line 77 'socket' -> 'Xocket'",
-    "auto-str: line 81 'connect' -> 'Xonnect'",
-    "auto-str: line 87 'send' -> 'Xend'",
-    "auto-str: line 107 'recv' -> 'Xecv'",
-    "auto-str: line 111 'close' -> 'Xlose'",
-    "auto-str: line 154 'select' -> 'Xelect'",
-    "auto-str: line 170 'inet_pton' -> 'Xnet_pton'",
-    "auto-str: line 174 'htons' -> 'Xtons'",
-    "auto-str: line 375 'redis: connection closed while reading' -> 'Xedis: connection closed while reading'",
-    "auto-str: line 494 'redis server error: ' -> 'Xedis server error: '",
-    "auto-str: line 822 'subscribe' -> 'Xubscribe'",
-    "auto-str: line 832 'unsubscribe' -> 'Xnsubscribe'",
-    "auto-str: line 851 'redis: connection poll failed' -> 'Xedis: connection poll failed'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 77 'socket' -> 'Xocket'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 81 'connect' -> 'Xonnect'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 87 'send' -> 'Xend'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 107 'recv' -> 'Xecv'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 111 'close' -> 'Xlose'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 154 'select' -> 'Xelect'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 170 'inet_pton' -> 'Xnet_pton'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 174 'htons' -> 'Xtons'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 375 'redis: connection closed while reading' -> 'Xedis: connection closed while reading'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 494 'redis server error: ' -> 'Xedis server error: '",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 822 'subscribe' -> 'Xubscribe'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 832 'unsubscribe' -> 'Xnsubscribe'",
+    "src/nova/tasks/redis_client.mojo#auto-str: line 851 'redis: connection poll failed' -> 'Xedis: connection poll failed'",
     # mcp/types 批 30 (323 轮): 567/575/587/782 Python C-API 符号名
     #   (HasAttrString/SetAttrString/PyDict_Next/AsUTF8AndSize flip 编译错);
-    "auto-str: line 600 'PyObject_HasAttrString' -> 'XyObject_HasAttrString'",
-    "auto-str: line 608 'PyObject_SetAttrString' -> 'XyObject_SetAttrString'",
-    "auto-str: line 620 'PyDict_Next' -> 'XyDict_Next'",
-    "auto-str: line 824 'PyUnicode_AsUTF8AndSize' -> 'XyUnicode_AsUTF8AndSize'",
+    "src/nova/mcp/types.mojo#auto-str: line 600 'PyObject_HasAttrString' -> 'XyObject_HasAttrString'",
+    "src/nova/mcp/types.mojo#auto-str: line 608 'PyObject_SetAttrString' -> 'XyObject_SetAttrString'",
+    "src/nova/mcp/types.mojo#auto-str: line 620 'PyDict_Next' -> 'XyDict_Next'",
+    "src/nova/mcp/types.mojo#auto-str: line 824 'PyUnicode_AsUTF8AndSize' -> 'XyUnicode_AsUTF8AndSize'",
     # http/http3 批 34 (327 轮): pthread_join/PyGILState_Ensure FFI
     #   符号名 flip(前者编译错,后者无观察面);
-    "auto-str: line 86 'pthread_join' -> 'Xthread_join'",
-    "auto-str: line 149 'PyGILState_Ensure' -> 'XyGILState_Ensure'",
+    "src/nova/http/http3.mojo#auto-str: line 86 'pthread_join' -> 'Xthread_join'",
+    "src/nova/http/http3.mojo#auto-str: line 149 'PyGILState_Ensure' -> 'XyGILState_Ensure'",
 
 
 
@@ -731,16 +731,16 @@ BENIGN_SURVIVORS = {
 
     # datetime 204 (309 轮定性): 防御性 raise——len>=19 检查先行,
     #   所有 _digits 调用 b<=n 恒成立,路径不可达;243/259 跨引号段;
-    "auto-str: line 204 'datetime: truncated timestamp '' -> 'Xatetime: truncated timestamp ''",
-    "auto-str: line 243 ' and c <= ' -> 'Xand c <= '",
-    "auto-str: line 259 ' and suffix != ' -> 'Xand suffix != '",
+    "src/nova/core/datetime.mojo#auto-str: line 204 'datetime: truncated timestamp '' -> 'Xatetime: truncated timestamp ''",
+    "src/nova/core/datetime.mojo#auto-str: line 243 ' and c <= ' -> 'Xand c <= '",
+    "src/nova/core/datetime.mojo#auto-str: line 259 ' and suffix != ' -> 'Xand suffix != '",
 
 
 
 
 
 
-    "auto-str: line 650 'approve' -> 'Xpprove'",
+    "src/nova/agent/state_cell.mojo#auto-str: line 650 'approve' -> 'Xpprove'",
 
 
 
@@ -757,7 +757,7 @@ BENIGN_SURVIVORS = {
     # agent/engine_loop 265: finish_reason 比较由 test_agent_toolkit 的
     #   tool 模式 LLM 覆盖完整循环,绑定文件 test_engine_loop 只用 direct
     #   模式 mock —— 结构性错配,不重复见证;
-    "auto-str: line 265 'tool_calls' -> 'Xool_calls'",
+    "src/nova/agent/engine_loop.mojo#auto-str: line 265 'tool_calls' -> 'Xool_calls'",
 
 
 
@@ -772,8 +772,8 @@ BENIGN_SURVIVORS = {
     # migration 527 #cmp2(!= 翻 ==): 第二项被第一项蕴含(len>0 ⇒
     #   非空)且 pragma 类型与 comptime 默认同源重合(测试域内表由
     #   模型生成)—— flip 恒 False 落回默认,观察重合白名;
-    "auto: line 532 flip 'if major == 3 and minor >= 10 and minor <= 14:' #cmp2@>=",
-    'auto: line 527 flip \'if len(has_type) > 0 and String(has_type) != "":\' #cmp2@!=',
+    "src/nova/cli/doctor.mojo#auto: line 532 flip 'if major == 3 and minor >= 10 and minor <= 14:' #cmp2@>=",
+    'src/nova/orm/migration.mojo#auto: line 527 flip \'if len(has_type) > 0 and String(has_type) != "":\' #cmp2@!=',
     # pg 组 all-ops 扩展 flips (276 轮定性): 8 条 ——
     # _ffi 1111 #cmp2(addr==0): libpq 契约 n>0 ⇒ addr 非 0
     #   (PQgetCopyData 返回行地址),互斥域外;
@@ -783,47 +783,47 @@ BENIGN_SURVIVORS = {
     # result 936/978/1005/1007/1068 #cmp2(恰界翻 >): Result 类守卫,
     #   构造依赖 libpq PQresult 指针 —— 纯逻辑套件不可达,live 套件
     #   覆盖(恰界见证在 test_pg_live 域)。
-    "auto: line 1111 flip 'if n > 0 and addr != 0:' #cmp2@!=",
-    "auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:' #cmp2@==",
-    "auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:' #cmp2@==",
-    "auto: line 936 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
-    "auto: line 978 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
-    "auto: line 1005 flip 'if row < 0 or row >= self._nrows:' #cmp2@>=",
-    "auto: line 1007 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
-    "auto: line 1068 flip 'if row < 0 or row >= self._nrows:' #cmp2@>=",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 1111 flip 'if n > 0 and addr != 0:' #cmp2@!=",
+    "src/nova/orm/pg/connection.mojo#auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:' #cmp2@==",
+    "src/nova/orm/pg/connection.mojo#auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:' #cmp2@==",
+    "src/nova/orm/pg/result.mojo#auto: line 936 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
+    "src/nova/orm/pg/result.mojo#auto: line 978 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
+    "src/nova/orm/pg/result.mojo#auto: line 1005 flip 'if row < 0 or row >= self._nrows:' #cmp2@>=",
+    "src/nova/orm/pg/result.mojo#auto: line 1007 flip 'if col < 0 or col >= self._ncols:' #cmp2@>=",
+    "src/nova/orm/pg/result.mojo#auto: line 1068 flip 'if row < 0 or row >= self._nrows:' #cmp2@>=",
     # negotiation 剩余 2 条 (275 轮定性) ——
     # 177 #cmp2@!= 翻 ==: p_type=="*" 仅 "*/*" 可达,而它在函数
     #   开头 pattern=="*/*" or "*" 短路 return 1 —— 不可达白名;
     # 578 #cmp2@>= 翻 >: start==size 时 end 初值 size-1,第一臂
     #   start>end 恒真先行拒 416 —— 第二臂被第一臂蕴含(or 链
     #   镜像:第一臂假时 start<=size-1 ⇒ 第二臂假) —— 蕴含不可达。
-    'auto: line 177 flip \'if p_type != w_type and p_type != "*":\' #cmp2@!=',
-    "auto: line 578 flip 'if start > end or start >= size:' #cmp2@>=",
+    'src/nova/http/negotiation.mojo#auto: line 177 flip \'if p_type != w_type and p_type != "*":\' #cmp2@!=',
+    "src/nova/http/negotiation.mojo#auto: line 578 flip 'if start > end or start >= size:' #cmp2@>=",
     # negotiation all-ops 扩展 flips (274 轮定性): 1 条,4 条待办 ——
     # 157 #cmp3@> 翻 >=: 同 rank 同 q 时 best 更新为相同值 —— 幂等
     #   更新观察收敛(白名);157 #cmp1(rank tie 顺序)/177("*/*" 用
     #   例缺)/236(available 同 q tie 顺序)/578(start==size 恰界)
     #   为可杀候选,见证待 275 轮补。
-    "auto: line 157 flip 'if rank > best_rank or (rank == best_rank and items[i].q > best):' #cmp3@>",
+    "src/nova/http/negotiation.mojo#auto: line 157 flip 'if rank > best_rank or (rank == best_rank and items[i].q > best):' #cmp3@>",
     # openapi/gen all-ops 扩展 flips (274 轮定性): 2 条 ——
     # 815 (n>0 翻 >=): 空路径进臂 unsafe_read 垃圾非 '/',start=0
     #   与 orig 不进臂收敛(空串读收敛族,static 152 同模式);
     # 835 (c>65 翻 >=): tag 折叠跳过首字符(range(1,..)),'A' 在
     #   非首位置可达但见证据缺 —— 274 轮由内容见证转杀的是
     #   257/700(_ref_targets/_extract_path_params 精确内容);
-    'auto: line 815 flip \'if n > 0 and Int(p.unsafe_offset(0)[]) == ord("/"):\'',
-    "auto: line 835 flip 'if c >= 65 and c <= 90:'",
+    'src/nova/openapi/gen.mojo#auto: line 815 flip \'if n > 0 and Int(p.unsafe_offset(0)[]) == ord("/"):\'',
+    "src/nova/openapi/gen.mojo#auto: line 835 flip 'if c >= 65 and c <= 90:'",
     # 123 #cmp3(> 翻 >=): "{}" 参数化(param_name="")后与字面段
     #   匹配行为收敛(手动 flip 实证 273 轮:/a/x 仍 404) —— trie 按
     #   segment 键组织,空名参数不改观察 —— 真等价白名(实证过);
-    'auto: line 123 flip \'if segment.find("{") == 0 and segment.rfind("}") == segment.byte_length() - 1 and segment.byte_length() > 2:\' #cmp3@>',    # router all-ops 扩展 flips (273 轮定性): 3 条 ——
+    'src/nova/routing/router.mojo#auto: line 123 flip \'if segment.find("{") == 0 and segment.rfind("}") == segment.byte_length() - 1 and segment.byte_length() > 2:\' #cmp3@>',
     # 612/631/684 #cmp2(len 翻 <=/>): trie walk 的防御性守卫,调用方
     #   只传真实节点 idx(<len)—— ==len 域不可达(与同行 legacy 防御
     #   守卫同源);123 #cmp3(> 翻 >=)与 state_cell 205/647 由 273 轮
     #   新见证转杀(空 {} 段 / 数字 9 / decide 极性)。
-    "auto: line 612 flip 'if node_idx < 0 or node_idx >= len(nodes):' #cmp2@>=",
-    "auto: line 631 flip 'if curr_idx < 0 or curr_idx >= len(nodes):' #cmp2@>=",
-    "auto: line 684 flip 'if child_idx >= 0 and child_idx < len(nodes):' #cmp2@<",
+    "src/nova/routing/router.mojo#auto: line 612 flip 'if node_idx < 0 or node_idx >= len(nodes):' #cmp2@>=",
+    "src/nova/routing/router.mojo#auto: line 631 flip 'if curr_idx < 0 or curr_idx >= len(nodes):' #cmp2@>=",
+    "src/nova/routing/router.mojo#auto: line 684 flip 'if child_idx >= 0 and child_idx < len(nodes):' #cmp2@<",
     # redis_client all-ops 扩展 flips (272 轮定性): 4 条 ——
     # 143 #cmp2@>= 翻 >: fd==_FD_SET_BITS(1024) 域外 —— 真实 fd
     #   远低于 select 上限(域受限);
@@ -832,17 +832,17 @@ BENIGN_SURVIVORS = {
     #   152/156/447 同模式);
     # 862/866 #cmp2@> 翻 <=: items==3 收窄,但该臂是同步应答吃掉
     #   的推送死代码(258 轮定性)—— 与 legacy 同源不可达。
-    "auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:' #cmp2@>=",
-    "auto: line 448 flip 'if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:'",
-    'auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\' #cmp2@>=',
-    'auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\' #cmp2@>=',
+    "src/nova/tasks/redis_client.mojo#auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:' #cmp2@>=",
+    "src/nova/tasks/redis_client.mojo#auto: line 448 flip 'if s.byte_length() > 0 and s.unsafe_ptr().unsafe_load() == _K_MINUS:'",
+    'src/nova/tasks/redis_client.mojo#auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\' #cmp2@>=',
+    'src/nova/tasks/redis_client.mojo#auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\' #cmp2@>=',
     # transport all-ops 扩展 flips (272 轮定性): 1 条 ——
     # 879 #cmp2@>= 翻 >: chunked 出现于位置 0 需头区以 chunked 开头,
     #   但该臂前置要求 transfer-encoding: 在段内 —— 段首是请求行,
     #   find('chunked') 恒 > 0 —— 域受限(与 261 轮规律③同族)。
     # 430 #cmp2/#cmp3、693 #cmp2、959 #cmp2/#cmp3 由 272 轮新见证
     #   转杀(PUT/PATCH 无 body CL:0 / 等长 needle / timeout 0)。
-    'auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\' #cmp2@>=',
+    'src/nova/testing/transport.mojo#auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\' #cmp2@>=',
     # static all-ops 扩展 flips (271 轮定性): 5 条 ——
     # 152/156/447 #cmp1@> 翻 >=: 空串进臂后 unsafe_offset(-1/0) 读
     #   非字符不崩且非 '/',不裁剪与 orig 不进臂收敛同值(空串兜底
@@ -851,18 +851,18 @@ BENIGN_SURVIVORS = {
     # 341 #cmp2@> 翻 >=: 空 body HEAD 进臂 set CL=0,但响应框架本
     #   就给空响应自带 CL —— 下游规范化减震,观察收敛;
     # 174(dot<=0)/182(c>65)由 271 轮新见证转杀(.hidden / x.A)。
-    'auto: line 152 flip \'if b.byte_length() > 0 and b.unsafe_ptr().unsafe_offset(b.byte_length() - 1)[] == UInt8(ord("/")):\'',
-    'auto: line 156 flip \'if r.byte_length() > 0 and r.unsafe_ptr().unsafe_offset(0)[] == UInt8(ord("/")):\'',
-    "auto: line 300 flip 'if keep_to >= 0 and keep_to < hi:' #cmp2@<",
-    'auto: line 341 flip \'if method == "HEAD" and len(resp.body) > 0:\' #cmp2@>',
-    'auto: line 447 flip \'if rel.byte_length() > 0 and rel.unsafe_ptr()[unsafe_offset=0] == UInt8(ord("/")):\'',
+    'src/nova/http/static.mojo#auto: line 152 flip \'if b.byte_length() > 0 and b.unsafe_ptr().unsafe_offset(b.byte_length() - 1)[] == UInt8(ord("/")):\'',
+    'src/nova/http/static.mojo#auto: line 156 flip \'if r.byte_length() > 0 and r.unsafe_ptr().unsafe_offset(0)[] == UInt8(ord("/")):\'',
+    "src/nova/http/static.mojo#auto: line 300 flip 'if keep_to >= 0 and keep_to < hi:' #cmp2@<",
+    'src/nova/http/static.mojo#auto: line 341 flip \'if method == "HEAD" and len(resp.body) > 0:\' #cmp2@>',
+    'src/nova/http/static.mojo#auto: line 447 flip \'if rel.byte_length() > 0 and rel.unsafe_ptr()[unsafe_offset=0] == UInt8(ord("/")):\'',
     # parser all-ops 扩展 flips (271 轮定性): 2 条 ——
     # 12/223 #cmp2@>=: i>=n 翻 i>n 的放宽,调用方 while i<n 保证
     #   i==n 不传入 —— 与同行 legacy 白名同源(域不可达);
     # 89 #cmp2@<=(max_tokens<=0 翻 <0)已由 271 轮新见证转杀
     #   (max_tokens=0 must raise)。
-    "auto: line 12 flip 'if i < 0 or i >= s.byte_length():' #cmp2@>=",
-    "auto: line 223 flip 'if i < 0 or i >= len(tokens):' #cmp2@>=",
+    "src/nova/graphql/parser.mojo#auto: line 12 flip 'if i < 0 or i >= s.byte_length():' #cmp2@>=",
+    "src/nova/graphql/parser.mojo#auto: line 223 flip 'if i < 0 or i >= len(tokens):' #cmp2@>=",
     # all-ops 扩展 flips (270 轮定性): 7 条 ——
     # i18n 76 #cmp2@>: q 整数位无 '9'(q<=1 域,整数位 ∈ {0,1},
     #   '9' 只出现在小数位 —— 域受限);
@@ -873,26 +873,26 @@ BENIGN_SURVIVORS = {
     # pg/text 591 #cmp2@>: days==Int32.MAX 域外(真实日期域)。
     # 教训:排查 76 时先误翻整数位循环(遇不到 '9'),再发现
     # q 整数位 ∈ {0,1} 的域事实 —— flip 行为不变不等于证据缺失。
-    "auto: line 76 flip 'if b < 48 or b > 57:' #cmp2@>",
-    "auto: line 83 flip 'if i < n and p[unsafe_offset=i] == 46:  # '.''",
-    "auto: line 85 flip 'while i < n and scale > 0:' #cmp2@>",
-    "auto: line 235 flip 'if p[unsafe_offset=i] == 125 and i + 1 < n and p[unsafe_offset=i + 1] == 125:' #cmp2@<",
-    "auto: line 246 flip 'if c == 125 and j + 1 < n and p[unsafe_offset=j + 1] == 125:' #cmp2@<",
-    "auto: line 254 flip 'if i + 1 < n and p[unsafe_offset=i + 1] == 123:'",
-    "auto: line 591 flip 'if days < Int64(Int32.MIN) or days > Int64(Int32.MAX):' #cmp2@>",
+    "src/nova/i18n/core.mojo#auto: line 76 flip 'if b < 48 or b > 57:' #cmp2@>",
+    "src/nova/i18n/core.mojo#auto: line 83 flip 'if i < n and p[unsafe_offset=i] == 46:  # '.''",
+    "src/nova/i18n/core.mojo#auto: line 85 flip 'while i < n and scale > 0:' #cmp2@>",
+    "src/nova/i18n/core.mojo#auto: line 235 flip 'if p[unsafe_offset=i] == 125 and i + 1 < n and p[unsafe_offset=i + 1] == 125:' #cmp2@<",
+    "src/nova/i18n/core.mojo#auto: line 246 flip 'if c == 125 and j + 1 < n and p[unsafe_offset=j + 1] == 125:' #cmp2@<",
+    "src/nova/i18n/core.mojo#auto: line 254 flip 'if i + 1 < n and p[unsafe_offset=i + 1] == 123:'",
+    "src/nova/orm/pg/text.mojo#auto: line 591 flip 'if days < Int64(Int32.MIN) or days > Int64(Int32.MAX):' #cmp2@>",
     # httpdate all-ops 扩展 flips (269 轮定性): 7 条 ——
     # 178-182/223-227 #cmp2@<=: c<=122 翻 c<122,区分字符 'z'
     # 不存在于月/星期名 —— 字母表边界与真实域不交(261 轮规律,
     # 与同行 legacy 条目同源);
     # 277 #cmp3@<: year<1 翻 <=1 的区分点是 year==1,真实日期域
     # 不含公元元年(域外边界)。
-    "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<=",
-    "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:' #cmp2@<=",
-    "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:' #cmp2@<=",
-    "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<=",
-    "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:' #cmp2@<=",
-    "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:' #cmp2@<=",
-    "auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:' #cmp3@<",
+    "src/nova/http/httpdate.mojo#auto: line 178 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<=",
+    "src/nova/http/httpdate.mojo#auto: line 180 flip 'if c1 >= 65 and c1 <= 90:' #cmp2@<=",
+    "src/nova/http/httpdate.mojo#auto: line 182 flip 'if c2 >= 65 and c2 <= 90:' #cmp2@<=",
+    "src/nova/http/httpdate.mojo#auto: line 223 flip 'if c0 >= 97 and c0 <= 122:' #cmp2@<=",
+    "src/nova/http/httpdate.mojo#auto: line 225 flip 'if c1 >= 97 and c1 <= 122:' #cmp2@<=",
+    "src/nova/http/httpdate.mojo#auto: line 227 flip 'if c2 >= 97 and c2 <= 122:' #cmp2@<=",
+    "src/nova/http/httpdate.mojo#auto: line 277 flip 'if day < 1 or month < 0 or year < 1 or clock < 0:' #cmp3@<",
     # negotiation auto flips (263 轮定性): 14 条良性白名 ——
     # 90/92: qpos==0 需 params 以 'q=' 开头,但进入该分支要求
     # piece 以 ';' 开头,两者互斥 —— 边界不可达;
@@ -907,20 +907,20 @@ BENIGN_SURVIVORS = {
     # 578: start>=size ⇒ start>end,or 第二臂被第一臂覆盖;
     # 602: 全空格串 lo==hi 时 p[lo] 读 NUL 哨兵,非空格自然停;
     # 604: 同理域外(全空格串不出现于真实头值)。
-    "auto: line 90 flip 'if qpos < 0:'",
-    "auto: line 92 flip 'if qpos >= 0:'",
-    "auto: line 121 flip 'if digits.byte_length() > 3:'",
-    "auto: line 130 flip 'if value > Q_MAX:'",
-    "auto: line 168 flip 'if slash < 0:'",
-    "auto: line 173 flip 'if w_slash < 0:'",
-    "auto: line 223 flip 'if q > best_q:'",
-    'auto: line 425 flip \'if want.startswith(\'"\') and want.byte_length() >= 2:\'',
-    'auto: line 545 flip \'if spec.find(",") >= 0:\'',
-    "auto: line 565 flip 'if start < 0:'",
-    "auto: line 575 flip 'if end > size - 1:'",
-    "auto: line 578 flip 'if start > end or start >= size:'",
-    "auto: line 602 flip 'while lo < hi and _is_space(Int(p[unsafe_offset=lo])):'",
-    "auto: line 604 flip 'while hi > lo and _is_space(Int(p[unsafe_offset=hi - 1])):'",
+    "src/nova/http/negotiation.mojo#auto: line 90 flip 'if qpos < 0:'",
+    "src/nova/http/negotiation.mojo#auto: line 92 flip 'if qpos >= 0:'",
+    "src/nova/http/negotiation.mojo#auto: line 121 flip 'if digits.byte_length() > 3:'",
+    "src/nova/http/negotiation.mojo#auto: line 130 flip 'if value > Q_MAX:'",
+    "src/nova/http/negotiation.mojo#auto: line 168 flip 'if slash < 0:'",
+    "src/nova/http/negotiation.mojo#auto: line 173 flip 'if w_slash < 0:'",
+    "src/nova/http/negotiation.mojo#auto: line 223 flip 'if q > best_q:'",
+    'src/nova/http/negotiation.mojo#auto: line 425 flip \'if want.startswith(\'"\') and want.byte_length() >= 2:\'',
+    'src/nova/http/negotiation.mojo#auto: line 545 flip \'if spec.find(",") >= 0:\'',
+    "src/nova/http/negotiation.mojo#auto: line 565 flip 'if start < 0:'",
+    "src/nova/http/negotiation.mojo#auto: line 575 flip 'if end > size - 1:'",
+    "src/nova/http/negotiation.mojo#auto: line 578 flip 'if start > end or start >= size:'",
+    "src/nova/http/negotiation.mojo#auto: line 602 flip 'while lo < hi and _is_space(Int(p[unsafe_offset=lo])):'",
+    "src/nova/http/negotiation.mojo#auto: line 604 flip 'while hi > lo and _is_space(Int(p[unsafe_offset=hi - 1])):'",
     # static auto flips (262 轮定性): 3 条良性白名 ——
     # 258: start==0 时 flip 多执行 seek(0,0) —— seek 到文件头
     # 幂等(已从头),观察等价(幂等操作类);
@@ -928,9 +928,9 @@ BENIGN_SURVIVORS = {
     # return,left==0 不可达(前置早退使边界不可达);
     # 460: index=='' 时 flip 仍解析,idx_path join 出目录自身,
     # 手动实证 serve 目录 -> 404 与 orig 相同(观察等价)。
-    "auto: line 258 flip 'if start > 0:'",
-    "auto: line 267 flip 'if left > 0:'",
-    "auto: line 460 flip 'if self.index.byte_length() > 0:'",
+    "src/nova/http/static.mojo#auto: line 258 flip 'if start > 0:'",
+    "src/nova/http/static.mojo#auto: line 267 flip 'if left > 0:'",
+    "src/nova/http/static.mojo#auto: line 460 flip 'if self.index.byte_length() > 0:'",
     # httpdate auto flips (261 轮定性): 7 条良性白名 ——
     # 178/180/182/223/225/227: <=122 翻 <122 的区分字符是 'z'
     # (<=90 的是 'Z'),而月名/星期名首字母无 z/Z(Jan..Dec,
@@ -938,13 +938,13 @@ BENIGN_SURVIVORS = {
     # 白名源;
     # 252: 与 249 'if start >= 0' 构成 if/elif 互补对,start==0
     # 已被 249 臂处理,elif 臂的 <=0 翻转不可达。
-    "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:'",
-    "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:'",
-    "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:'",
-    "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:'",
-    "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:'",
-    "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:'",
-    "auto: line 252 flip 'elif start < 0:'",
+    "src/nova/http/httpdate.mojo#auto: line 178 flip 'if c0 >= 97 and c0 <= 122:'",
+    "src/nova/http/httpdate.mojo#auto: line 180 flip 'if c1 >= 65 and c1 <= 90:'",
+    "src/nova/http/httpdate.mojo#auto: line 182 flip 'if c2 >= 65 and c2 <= 90:'",
+    "src/nova/http/httpdate.mojo#auto: line 223 flip 'if c0 >= 97 and c0 <= 122:'",
+    "src/nova/http/httpdate.mojo#auto: line 225 flip 'if c1 >= 97 and c1 <= 122:'",
+    "src/nova/http/httpdate.mojo#auto: line 227 flip 'if c2 >= 97 and c2 <= 122:'",
+    "src/nova/http/httpdate.mojo#auto: line 252 flip 'elif start < 0:'",
     # fsio auto flips (260 轮定性): 3 条良性白名 ——
     # 51/85: size==0(空文件)flip 后仍进分支,malloc(0) 在 glibc
     # 返回唯一指针(非 NULL),fread 0 请求返回 0,out 保持空 ——
@@ -953,18 +953,18 @@ BENIGN_SURVIVORS = {
     # EOF 时 n=0<chunk 兜底 —— **双重退出条件的第二个是翻转
     # 减震**(与 router 506 canonical 兜底同模式),DEBUG 打印
     # 实证 n=0 后循环正常退出。
-    "auto: line 51 flip 'if size > 0:'",
-    "auto: line 85 flip 'if size > 0:'",
-    "auto: line 150 flip 'if n <= 0:'",
+    "src/nova/core/fsio.mojo#auto: line 51 flip 'if size > 0:'",
+    "src/nova/core/fsio.mojo#auto: line 85 flip 'if size > 0:'",
+    "src/nova/core/fsio.mojo#auto: line 150 flip 'if n <= 0:'",
     # datetime auto flips (259 轮定性): 3 条良性白名 ——
     # 105/161: 序列化的 us 来自真时钟(clock_gettime),us==0 是
     # 1e-6 概率事件,不可确定性注入,flip 后多打的 .000000 无法
     # 可靠观察(同 doctor version 恒非空模式);
     # 253: frac_len==3 时 orig/flip 都取 3 位 —— 边界值两分支同
     # 值,等价。
-    "auto: line 105 flip 'if us > 0:'",
-    "auto: line 161 flip 'if us > 0:'",
-    "auto: line 253 flip 'if frac_len < 3:'",
+    "src/nova/core/datetime.mojo#auto: line 105 flip 'if us > 0:'",
+    "src/nova/core/datetime.mojo#auto: line 161 flip 'if us > 0:'",
+    "src/nova/core/datetime.mojo#auto: line 253 flip 'if frac_len < 3:'",
     # redis_client auto flips (258 轮定性): 16 条良性/不可达白名 ——
     # 143/161/329/347/357/365/391/440: fd/poll/read_exact 守卫,合法
     # 连接路径 fd 恒有效,坏值臂需 fake socket;
@@ -972,57 +972,57 @@ BENIGN_SURVIVORS = {
     # (fake server)才可达,真实 redis 不产超限值;
     # 862/866: read_subscription 的 subscribe/unsubscribe ack 分支
     # 不可达 —— ack 由 _cmd 同步应答吃掉,推送交错仅 RESP3 场景。
-    "auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:'",
-    "auto: line 161 flip 'if rc <= 0:'",
-    "auto: line 329 flip 'if Int(fd) < 0:'",
-    "auto: line 347 flip 'if Int(self._fd) >= 0:'",
-    "auto: line 357 flip 'if Int(self._fd) >= 0:'",
-    "auto: line 365 flip 'if Int(self._fd) < 0 or not _socket_usable(self._fd):'",
-    "auto: line 391 flip 'if Int(r) <= 0:'",
-    "auto: line 417 flip 'if len(buf) >= _MAX_LINE_BYTES:'",
-    "auto: line 440 flip 'if Int(n) <= 0:'",
-    "auto: line 461 flip 'if v < -922337203685477580 or ('",
-    "auto: line 507 flip 'if n < -1:'",
-    "auto: line 509 flip 'if n > _MAX_BULK_BYTES:'",
-    "auto: line 527 flip 'if n < -1:'",
-    "auto: line 529 flip 'if n > _MAX_ARRAY_ITEMS:'",
-    'auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\'',
-    'auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\'',
-    "auto: line 376 flip 'if self.server_pid > 0:'",
-    "auto: line 427 flip 'if len(body) > 0:'",
-    'auto: line 430 flip \'elif method == "POST" or method == "PUT" or method == "PATCH":\'',
-    "auto: line 616 flip 'if colon <= 0:'",
-    "auto: line 656 flip 'while len(out) < max_bytes:'",
-    "auto: line 658 flip 'if n <= 0:'",
-    "auto: line 711 flip 'while i + 1 < len(raw):'",
-    "auto: line 721 flip 'if start < len(raw):'",
-    "auto: line 789 flip 'if line_end < 0:'",
-    "auto: line 796 flip 'if pos + size > len(data):'",
-    "auto: line 874 flip 'if header_end < 0:'",
-    'auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\'',
-    "auto: line 895 flip 'if colon <= 0:'",
-    "auto: line 959 flip 'if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:'",
-    "auto: line 988 flip 'if _now_ms() >= deadline:'",
-    "auto: line 253 flip 'if max_concurrent > 0:'",
-    "auto: line 506 flip 'if String(found[j]) == m:'",
-    "auto: line 612 flip 'if node_idx < 0 or node_idx >= len(nodes):'",
-    "auto: line 631 flip 'if curr_idx < 0 or curr_idx >= len(nodes):'",
-    "auto: line 684 flip 'if child_idx >= 0 and child_idx < len(nodes):'",
+    "src/nova/tasks/redis_client.mojo#auto: line 143 flip 'if fd < 0 or Int(fd) >= _FD_SET_BITS:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 161 flip 'if rc <= 0:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 329 flip 'if Int(fd) < 0:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 347 flip 'if Int(self._fd) >= 0:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 357 flip 'if Int(self._fd) >= 0:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 365 flip 'if Int(self._fd) < 0 or not _socket_usable(self._fd):'",
+    "src/nova/tasks/redis_client.mojo#auto: line 391 flip 'if Int(r) <= 0:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 417 flip 'if len(buf) >= _MAX_LINE_BYTES:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 440 flip 'if Int(n) <= 0:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 461 flip 'if v < -922337203685477580 or ('",
+    "src/nova/tasks/redis_client.mojo#auto: line 507 flip 'if n < -1:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 509 flip 'if n > _MAX_BULK_BYTES:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 527 flip 'if n < -1:'",
+    "src/nova/tasks/redis_client.mojo#auto: line 529 flip 'if n > _MAX_ARRAY_ITEMS:'",
+    'src/nova/tasks/redis_client.mojo#auto: line 862 flip \'if kind == "subscribe" and len(r.items) >= 3:\'',
+    'src/nova/tasks/redis_client.mojo#auto: line 866 flip \'if kind == "unsubscribe" and len(r.items) >= 3:\'',
+    "src/nova/testing/transport.mojo#auto: line 376 flip 'if self.server_pid > 0:'",
+    "src/nova/testing/transport.mojo#auto: line 427 flip 'if len(body) > 0:'",
+    'src/nova/testing/transport.mojo#auto: line 430 flip \'elif method == "POST" or method == "PUT" or method == "PATCH":\'',
+    "src/nova/testing/transport.mojo#auto: line 616 flip 'if colon <= 0:'",
+    "src/nova/testing/transport.mojo#auto: line 656 flip 'while len(out) < max_bytes:'",
+    "src/nova/testing/transport.mojo#auto: line 658 flip 'if n <= 0:'",
+    "src/nova/testing/transport.mojo#auto: line 711 flip 'while i + 1 < len(raw):'",
+    "src/nova/testing/transport.mojo#auto: line 721 flip 'if start < len(raw):'",
+    "src/nova/testing/transport.mojo#auto: line 789 flip 'if line_end < 0:'",
+    "src/nova/testing/transport.mojo#auto: line 796 flip 'if pos + size > len(data):'",
+    "src/nova/testing/transport.mojo#auto: line 874 flip 'if header_end < 0:'",
+    'src/nova/testing/transport.mojo#auto: line 879 flip \'if transfer.find("transfer-encoding:") >= 0 and transfer.find("chunked") >= 0:\'',
+    "src/nova/testing/transport.mojo#auto: line 895 flip 'if colon <= 0:'",
+    "src/nova/testing/transport.mojo#auto: line 959 flip 'if idle_timeout_ms < 0 and write_timeout_ms < 0 and read_body_timeout_ms < 0:'",
+    "src/nova/testing/transport.mojo#auto: line 988 flip 'if _now_ms() >= deadline:'",
+    "src/nova/routing/router.mojo#auto: line 253 flip 'if max_concurrent > 0:'",
+    "src/nova/routing/router.mojo#auto: line 506 flip 'if String(found[j]) == m:'",
+    "src/nova/routing/router.mojo#auto: line 612 flip 'if node_idx < 0 or node_idx >= len(nodes):'",
+    "src/nova/routing/router.mojo#auto: line 631 flip 'if curr_idx < 0 or curr_idx >= len(nodes):'",
+    "src/nova/routing/router.mojo#auto: line 684 flip 'if child_idx >= 0 and child_idx < len(nodes):'",
     # _js's tail append at run_start == n appends an empty byte slice —
     # no observable difference to skipping the append entirely.
-    "tail append boundary degenerates",
+    'src/nova/openapi/gen.mojo#tail append boundary degenerates',
     # orm/query auto flips (185-186 轮定性): the trailing join slot is
     # never indexed (output depends on joins[0..n-2] only), a bare
     # count appends an unobservable trailing space, and join_idx ==
     # n_joins is unreachable within range(n_filters).
-    "auto: line 207 flip 'if len(self._filter_joins) > 0:'",
-    "auto: line 322 flip 'if len(group_sql) > 0:'",
-    "auto: line 593 flip 'if join_idx < n_joins:'",
+    "src/nova/orm/query.mojo#auto: line 207 flip 'if len(self._filter_joins) > 0:'",
+    "src/nova/orm/query.mojo#auto: line 322 flip 'if len(group_sql) > 0:'",
+    "src/nova/orm/query.mojo#auto: line 593 flip 'if join_idx < n_joins:'",
     # validation/schema auto flip (189 轮定性): the quote-strip guards
     # non-string raw_json, which never wraps in surrounding quotes —
     # a 2-byte quoted raw ("") is unreachable because is_string()
     # catches strings first. Defensive branch, equivalent flip.
-    'auto: line 218 flip \'if fc.type_name == "string" and raw.byte_length() >= 2:\'',
+    'src/nova/validation/schema.mojo#auto: line 218 flip \'if fc.type_name == "string" and raw.byte_length() >= 2:\'',
 
     # http/problem auto flips (195 轮定性): the pointer-scan boundary
     # class. Mojo String is NUL-terminated (verified: p[n] == 0), so
@@ -1035,34 +1035,30 @@ BENIGN_SURVIVORS = {
     # string scans exit via the closing-quote break on well-formed
     # JSON; the difference lives only on malformed input where the
     # result is a crash, not an assertable value.
-    "auto: line 283 flip 'if plain.byte_length() > 0:'",
-    "auto: line 341 flip 'if hi < n and Int(p[unsafe_offset=hi]) == 44:  # ',' after'",
-    "auto: line 343 flip 'elif lo > 0 and Int(p[unsafe_offset=lo - 1]) == 44:  # ',' before'",
-    "auto: line 358 flip 'while i < n and _is_json_space(Int(p[unsafe_offset=i])):'",
-    "auto: line 360 flip 'if i >= n or Int(p[unsafe_offset=i]) != 58:  # ':''",
-    "auto: line 363 flip 'while i < n and _is_json_space(Int(p[unsafe_offset=i])):'",
-    "auto: line 365 flip 'if i >= n:'",
-    "auto: line 371 flip 'while i < n:'",
-    "auto: line 384 flip 'while i < n:'",
-    "auto: line 396 flip 'while i < n:'",
-    "auto: line 415 flip 'if s.byte_length() < prefix.byte_length():'",
-    "auto: line 426 flip 'while lo < hi and _is_json_space(Int(p[unsafe_offset=lo])):'",
-    "auto: line 428 flip 'while hi > lo and _is_json_space(Int(p[unsafe_offset=hi - 1])):'",
+    "src/nova/http/problem.mojo#auto: line 283 flip 'if plain.byte_length() > 0:'",
+    "src/nova/http/problem.mojo#auto: line 341 flip 'if hi < n and Int(p[unsafe_offset=hi]) == 44:  # ',' after'",
+    "src/nova/http/problem.mojo#auto: line 343 flip 'elif lo > 0 and Int(p[unsafe_offset=lo - 1]) == 44:  # ',' before'",
+    "src/nova/http/problem.mojo#auto: line 358 flip 'while i < n and _is_json_space(Int(p[unsafe_offset=i])):'",
+    "src/nova/http/problem.mojo#auto: line 360 flip 'if i >= n or Int(p[unsafe_offset=i]) != 58:  # ':''",
+    "src/nova/http/problem.mojo#auto: line 363 flip 'while i < n and _is_json_space(Int(p[unsafe_offset=i])):'",
+    "src/nova/http/problem.mojo#auto: line 365 flip 'if i >= n:'",
+    "src/nova/http/problem.mojo#auto: line 371 flip 'while i < n:'",
+    "src/nova/http/problem.mojo#auto: line 384 flip 'while i < n:'",
+    "src/nova/http/problem.mojo#auto: line 396 flip 'while i < n:'",
+    "src/nova/http/problem.mojo#auto: line 415 flip 'if s.byte_length() < prefix.byte_length():'",
+    "src/nova/http/problem.mojo#auto: line 426 flip 'while lo < hi and _is_json_space(Int(p[unsafe_offset=lo])):'",
+    "src/nova/http/problem.mojo#auto: line 428 flip 'while hi > lo and _is_json_space(Int(p[unsafe_offset=hi - 1])):'",
 
     # http/negotiation auto flip (239 轮定性): _trim 的 hi 侧 —
     # hi >= lo 在 hi==lo==0(全空白串)时做 offset(-1) 越界读;
     # 含非空白字符的输入两个循环逐字节相同,结果无差。
-    "auto: line 604 flip 'while hi > lo and _is_space(Int(p[unsafe_offset=hi - 1])):'",
 
     # http/static auto flips (240 轮定性):
     # line 258: seek(0,0) 在 start==0 时定位到当前位置 —— open 后文件指针就在 0,一次 no-op seek 无观察差
-    "auto: line 258 flip 'if start > 0:'",
     # line 267: left<0(读到 EOF)时 left -= n 只会更负,while left != 0 语义不变,负值永不为 0
-    "auto: line 267 flip 'if left > 0:'",
     # line 303: while i<=hi 的 i==hi 一拍读 chunk[n] 越界 —— 任何保留字节的输入立即崩溃(内存安全网),不存在静默错误输出,断言面无法表达
-    "auto: line 303 flip 'while i < hi:'",
+    "src/nova/http/static.mojo#auto: line 303 flip 'while i < hi:'",
     # line 460: index='' 时 join(dir,'') 即目录本身;目录无法按文件打开,失败路径同样落 404(实测:全套测试在翻转下通过),无观察差异
-    "auto: line 460 flip 'if self.index.byte_length() > 0:'",
 
     # orm/migration auto flip (241 轮定性): comptime for 展开里的
 
@@ -1075,19 +1071,19 @@ BENIGN_SURVIVORS = {
     # 测试只能到坏连接与空 cell,其余守卫需 live 服务器(test_pg_live
     # 覆盖,无服务器时优雅跳过):
     # line 153: 前向裁剪循环 flip 后 start<=end 多读一拍 b[end] 越界 —— 任何以空白结尾的输入立即崩溃(内存安全网),断言面无法表达, killed-equivalent
-    "auto: line 153 flip 'while start < end and ('",
+    "src/nova/orm/pg/connection.mojo#auto: line 153 flip 'while start < end and ('",
     # line 160: 尾向裁剪循环 flip 后 end>=start 多读一拍 b[-1] 越界 —— 同 153,崩溃兜底, killed-equivalent
 
     # _ffi 崩溃重映射(244 轮):
     # line 177: strlen(NULL) 段错误 —— 翻转后空地址直接进入 raw strlen,内存安全网兜住,断言面无法表达,killed-equivalent
-    "auto: line 177 flip 'if addr == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 177 flip 'if addr == 0:'",
     # line 1295: nulls 错位时翻转跳过校验继续构造错长数组,实测在缓冲区构造中段错误 —— 内存安全网兜住,killed-equivalent
-    "auto: line 1295 flip 'if len(nulls) != 0 and len(nulls) != n:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 1295 flip 'if len(nulls) != 0 and len(nulls) != n:'",
     # orm/pg/_ffi auto flips (244 轮定性): 零句柄契约面 —— 见证钉死
 
     # result 崩溃重映射(246 轮):
     # line 259: one-past-end 索引直读 _values[4] 越界,实测非法指令崩溃 —— 内存安全网兜住,断言面无法表达,killed-equivalent
-    "auto: line 259 flip 'if col < 0 or col >= len(self._values):'",
+    "src/nova/orm/pg/result.mojo#auto: line 259 flip 'if col < 0 or col >= len(self._values):'",
 
 
 
@@ -1095,17 +1091,17 @@ BENIGN_SURVIVORS = {
 
 
     # ws_server auto flips (252 轮定性): 全部候选是 demo handler 分支(echo/chat/counter 路由与循环) —— ws_server.mojo 是独立的示例入口(docstring: 'Standalone WebSocket server entry point'),grep 全仓无任何代码引用 dispatch_ws/_echo_loop 等(引用均为 nova.ws 库的 run_ws_server),test_ws 测库函数不测 demo;demo 行为无离线测试面,留待 e2e —— 整键白名:
-    "auto: line 38 flip 'if frame.opcode == WsOpcode.CLOSE:'",
-    "auto: line 40 flip 'if frame.opcode != WsOpcode.TEXT:'",
-    'auto: line 47 flip \'if cmd == "echo":\'',
-    'auto: line 49 flip \'elif cmd == "chat":\'',
-    'auto: line 51 flip \'elif cmd == "counter":\'',
-    "auto: line 67 flip 'if frame.opcode == WsOpcode.CLOSE:'",
-    "auto: line 69 flip 'if frame.opcode == WsOpcode.TEXT:'",
-    "auto: line 78 flip 'if frame.opcode == WsOpcode.CLOSE:'",
-    "auto: line 81 flip 'if frame.opcode == WsOpcode.TEXT:'",
-    "auto: line 92 flip 'if frame.opcode == WsOpcode.CLOSE:'",
-    "auto: line 94 flip 'if frame.opcode == WsOpcode.TEXT:'",
+    "src/ws_server.mojo#auto: line 38 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "src/ws_server.mojo#auto: line 40 flip 'if frame.opcode != WsOpcode.TEXT:'",
+    'src/ws_server.mojo#auto: line 47 flip \'if cmd == "echo":\'',
+    'src/ws_server.mojo#auto: line 49 flip \'elif cmd == "chat":\'',
+    'src/ws_server.mojo#auto: line 51 flip \'elif cmd == "counter":\'',
+    "src/ws_server.mojo#auto: line 67 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "src/ws_server.mojo#auto: line 69 flip 'if frame.opcode == WsOpcode.TEXT:'",
+    "src/ws_server.mojo#auto: line 78 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "src/ws_server.mojo#auto: line 81 flip 'if frame.opcode == WsOpcode.TEXT:'",
+    "src/ws_server.mojo#auto: line 92 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "src/ws_server.mojo#auto: line 94 flip 'if frame.opcode == WsOpcode.TEXT:'",
     # doctor auto flips (255 轮定性): 7 条良性/等价白名 ——
     # 514/616: version/mojo_bin 恒非空(嵌入运行时必可达),flip '>='
     # 恒真走同一 PASS 臂,空值臂不可构造;
@@ -1116,94 +1112,94 @@ BENIGN_SURVIVORS = {
     # 322: sep<0 break 仅在目标位于 PATH 末段时触发,现见证目标
     # (pixi)在首段即命中,末段场景留待 PATH 注入 harness;
     # 271 CRASHED: while < → <= 越界读,killed-equivalent。
-    "auto: line 313 flip 'while start <= path_env.byte_length():'",
-    "auto: line 316 flip 'if sep >= 0:'",
-    "auto: line 318 flip 'if end > start:'",
-    "auto: line 322 flip 'if sep < 0:'",
-    "auto: line 514 flip 'if version.byte_length() > 0:'",
-    "auto: line 616 flip 'if mojo_bin.byte_length() > 0:'",
-    "auto: line 772 flip 'if offload_threads < 1:'",
+    "src/nova/cli/doctor.mojo#auto: line 313 flip 'while start <= path_env.byte_length():'",
+    "src/nova/cli/doctor.mojo#auto: line 316 flip 'if sep >= 0:'",
+    "src/nova/cli/doctor.mojo#auto: line 318 flip 'if end > start:'",
+    "src/nova/cli/doctor.mojo#auto: line 322 flip 'if sep < 0:'",
+    "src/nova/cli/doctor.mojo#auto: line 514 flip 'if version.byte_length() > 0:'",
+    "src/nova/cli/doctor.mojo#auto: line 616 flip 'if mojo_bin.byte_length() > 0:'",
+    "src/nova/cli/doctor.mojo#auto: line 772 flip 'if offload_threads < 1:'",
 
     # py_capi auto flips (251 轮定性): line 47 flip '<= 0' 让空 dict(size==0)走错误臂提前 False,但空 dict 的 PyDict_Contains 也必然 False,且无错误时 PyErr_Clear 是 no-op —— 观察等价(收敛同值);直接契约(含键 True/缺键 False/非 dict False/无 stale error)已由 test_py_dict_contains_edges 钉死:
-    'auto: line 47 flip \'if external_call["PyDict_Size", Int64](d) < 0:\'',
+    'src/nova/py_capi.mojo#auto: line 47 flip \'if external_call["PyDict_Size", Int64](d) < 0:\'',
     # a2a/client auto flips (250 轮定性): line 50 flip 放行 n == 0 后
     # resize(0)+memcpy(0) 无害,仍返回空列表 —— 观察等价:
-    "auto: line 50 flip 'if n == 0:'",
+    "src/nova/a2a/client.mojo#auto: line 50 flip 'if n == 0:'",
 
     # ws/app auto flips (250 轮定性): line 20 是模块 docstring 里的
     # echo 示例代码,非可执行路径 —— 突变无观察面(文件正文无分支):
-    "auto: line 20 flip 'if frame.opcode == WsOpcode.CLOSE:'",
+    "src/nova/ws/app.mojo#auto: line 20 flip 'if frame.opcode == WsOpcode.CLOSE:'",
     # src/nova/security/sha256.mojo 崩溃重映射(249 轮):
     # line 161: padding 循环 flip 死循环/越界段错误 —— 内存安全网兜住,killed-equivalent
-    "auto: line 161 flip 'while len(padded) % 64 != 56:'",
+    "src/nova/security/sha256.mojo#auto: line 161 flip 'while len(padded) % 64 != 56:'",
 
     # src/nova/security/sha512.mojo 崩溃重映射(249 轮):
     # line 194: padding 循环 flip 越界段错误,killed-equivalent
-    "auto: line 194 flip 'while len(padded) % 128 != 112:'",
+    "src/nova/security/sha512.mojo#auto: line 194 flip 'while len(padded) % 128 != 112:'",
 
     # src/nova/security/md5.mojo 崩溃重映射(249 轮):
     # line 139: 轮函数分支 flip 越界段错误,killed-equivalent
-    "auto: line 139 flip 'if i < 16:'",
+    "src/nova/security/md5.mojo#auto: line 139 flip 'if i < 16:'",
     # line 176: padding 循环 flip 越界段错误,killed-equivalent
-    "auto: line 176 flip 'while len(padded) % 64 != 56:'",
+    "src/nova/security/md5.mojo#auto: line 176 flip 'while len(padded) % 64 != 56:'",
 
     # src/nova/i18n/core.mojo 崩溃重映射(249 轮):
     # line 40: 全空格串 end-1 负偏移读,实证段错误 —— killed-equivalent
-    "auto: line 40 flip 'while end > start and _is_space(p[unsafe_offset=end - 1]):'",
+    "src/nova/i18n/core.mojo#auto: line 40 flip 'while end > start and _is_space(p[unsafe_offset=end - 1]):'",
     # line 134: 排序循环 flip 越界段错误,killed-equivalent
-    "auto: line 134 flip 'while j < len(tags):'",
+    "src/nova/i18n/core.mojo#auto: line 134 flip 'while j < len(tags):'",
 
     # src/nova/i18n/middleware.mojo 崩溃重映射(249 轮):
     # line 200: 合法 mount 时 locales[len] 越界读崩溃,killed-equivalent
-    "auto: line 200 flip 'while valid and i < len(locales):'",
+    "src/nova/i18n/middleware.mojo#auto: line 200 flip 'while valid and i < len(locales):'",
     # i18n/core auto flips (249 轮定性): 67/87/126/183/189 已由
     # _test_auto_boundary_edges 钉死;40 全空格实证段错误(killed-
         # equivalent);134 排序循环越界崩溃;其余 NUL 收敛:
     # line 38: flip 放行 start == n 后读 NUL 非空格即 break —— NUL 终止符等价
-    "auto: line 38 flip 'while start < end and _is_space(p[unsafe_offset=start]):'",
+    "src/nova/i18n/core.mojo#auto: line 38 flip 'while start < end and _is_space(p[unsafe_offset=start]):'",
     # line 74: 数字段到串尾 i == n 读 NUL 非数字即 break —— NUL 终止符等价
-    "auto: line 74 flip 'while i < n:'",
+    "src/nova/i18n/core.mojo#auto: line 74 flip 'while i < n:'",
     # line 85: 同 74,NUL 终止符等价
-    "auto: line 85 flip 'while i < n and scale > 0:'",
+    "src/nova/i18n/core.mojo#auto: line 85 flip 'while i < n and scale > 0:'",
     # line 186: dash == 0 的 tag 走 flip 后降级查找空串,supported 不含空串时收敛同值 —— 单点不可构造
-    "auto: line 186 flip 'if dash > 0:'",
+    "src/nova/i18n/core.mojo#auto: line 186 flip 'if dash > 0:'",
     # line 210: 无 '}' 消息 i == n 读 NUL 后 return -1 同 orig —— NUL 终止符等价
-    "auto: line 210 flip 'while i < n:'",
+    "src/nova/i18n/core.mojo#auto: line 210 flip 'while i < n:'",
     # line 262: close == i+1 的 '{}' 空名查 params[''] 得 None → substituted False 原样输出,与 orig 收敛同值 —— 单点不可构造(params 不含空键)
-    "auto: line 262 flip 'if close > i + 1:'",
+    "src/nova/i18n/core.mojo#auto: line 262 flip 'if close > i + 1:'",
     # orm/sqlite_ffi auto flips (248 轮定性): 148/151/248/251 已
     # 由 test_boundary_edges 钉死(错误消息保真 + 列名保真);180 是
     # 死码(第一分支已覆盖),99 析构面等价:
     # 精确映射),仅剩:
     # line 99: __deinit__ 析构面:db == 0 时 flip 走 finalize_cache(空缓存 no-op)+ close_v2(NULL) no-op;db != 0 时 flip 提前 return 仅少一次 close —— 析构顺序不可观察,观察等价
-    "auto: line 99 flip 'if self.db == 0:'",
+    "src/nova/orm/sqlite_ffi.mojo#auto: line 99 flip 'if self.db == 0:'",
     # orm/pg/text 第二批重映射与白名单(247 轮): 见证把数字串到串尾
     # 的 11 条边界转成崩溃(越界读,killed-equivalent);days == Int32.MIN
     # 在非 BC 年份下不可达:
     # line 481: 数字串到串尾时 while 越界读 data[n] 段错误 —— 内存安全网兜住,killed-equivalent
-    "auto: line 481 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 481 flip 'while i < n and _is_digit(data[i]):'",
     # line 483: flip 放行 i == n 后 data[i] 越界读崩溃 —— 同上,killed-equivalent
-    'auto: line 483 flip \'if i == year_start or i >= n or data[i] != UInt8(ord("-")):\'',
+    'src/nova/orm/pg/text.mojo#auto: line 483 flip \'if i == year_start or i >= n or data[i] != UInt8(ord("-")):\'',
     # line 489: 同 481,killed-equivalent
-    "auto: line 489 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 489 flip 'while i < n and _is_digit(data[i]):'",
     # line 491: 同 483,killed-equivalent
-    'auto: line 491 flip \'if i == month_start or i >= n or data[i] != UInt8(ord("-")):\'',
+    'src/nova/orm/pg/text.mojo#auto: line 491 flip \'if i == month_start or i >= n or data[i] != UInt8(ord("-")):\'',
     # line 520: 同 481,killed-equivalent
-    "auto: line 520 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 520 flip 'while i < n and _is_digit(data[i]):'",
     # line 522: 同 483,killed-equivalent
-    'auto: line 522 flip \'if i == hh_start or i >= n or data[i] != UInt8(ord(":")):\'',
+    'src/nova/orm/pg/text.mojo#auto: line 522 flip \'if i == hh_start or i >= n or data[i] != UInt8(ord(":")):\'',
     # line 528: 同 481,killed-equivalent
-    "auto: line 528 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 528 flip 'while i < n and _is_digit(data[i]):'",
     # line 530: 同 483,killed-equivalent
-    'auto: line 530 flip \'if i == mm_start or i >= n or data[i] != UInt8(ord(":")):\'',
+    'src/nova/orm/pg/text.mojo#auto: line 530 flip \'if i == mm_start or i >= n or data[i] != UInt8(ord(":")):\'',
     # line 621: 无时间部的 timestamp:flip 放行 pos == n 后 data[n] 越界读崩溃,killed-equivalent
-    'auto: line 621 flip \'if pos >= n or s.as_bytes()[pos] != UInt8(ord(" ")):\'',
+    'src/nova/orm/pg/text.mojo#auto: line 621 flip \'if pos >= n or s.as_bytes()[pos] != UInt8(ord(" ")):\'',
     # line 652: 同 621,killed-equivalent
-    'auto: line 652 flip \'if pos >= n or data[pos] != UInt8(ord(" ")):\'',
+    'src/nova/orm/pg/text.mojo#auto: line 652 flip \'if pos >= n or data[pos] != UInt8(ord(" ")):\'',
     # line 658: 无偏移的 timestamptz:flip 放行后 data[pos] 越界读崩溃,killed-equivalent
-    "auto: line 658 flip 'if pos >= n:'",
+    "src/nova/orm/pg/text.mojo#auto: line 658 flip 'if pos >= n:'",
     # line 591: days == Int32.MIN 精确单点在非 BC 年份下不可达(最小 days ≈ -719528),flip 单点不可构造,观察等价
-    "auto: line 591 flip 'if days < Int64(Int32.MIN) or days > Int64(Int32.MAX):'",
+    "src/nova/orm/pg/text.mojo#auto: line 591 flip 'if days < Int64(Int32.MIN) or days > Int64(Int32.MAX):'",
 
     # graphql/http auto flips (247 轮定性): sys 模块契约(28/63/82)与 handler 粘合面
     # (158/190/206)已由 253 轮改绑 test_graphql_http.mojo 后全杀,白名撤销。
@@ -1211,202 +1207,202 @@ BENIGN_SURVIVORS = {
     # 全部段错误(9 条);bool 解码 flip 行不编译(2 条);三 条
     # 分支内单点不可达或消息收敛等价:
     # line 196: flip 提前抛与 orig 后续范围检查对一切有符号输入抛同一 'out of range' 消息(acc 达 DIV10 时后续必超 max_pos),观察等价
-    "auto: line 196 flip 'if acc > _U64_MAX_DIV10 or ('",
+    "src/nova/orm/pg/text.mojo#auto: line 196 flip 'if acc > _U64_MAX_DIV10 or ('",
     # line 273: isinf 分支内 v 只能是 ±∞,v == 0 不可达,< 与 <= 在分支内同值,观察等价
-    "auto: line 273 flip 'if v < 0:'",
+    "src/nova/orm/pg/text.mojo#auto: line 273 flip 'if v < 0:'",
     # line 283: 同 273,观察等价
-    "auto: line 283 flip 'if v < 0:'",
+    "src/nova/orm/pg/text.mojo#auto: line 283 flip 'if v < 0:'",
     # line 146: flip 后同一表达式重复比较不编译 —— INVALID-COMPILE,killed-equivalent
-    'auto: line 146 flip \'if s == "t" or s == "true":\'',
+    'src/nova/orm/pg/text.mojo#auto: line 146 flip \'if s == "t" or s == "true":\'',
     # line 148: 同 146,INVALID-COMPILE,killed-equivalent
-    'auto: line 148 flip \'if s == "f" or s == "false":\'',
+    'src/nova/orm/pg/text.mojo#auto: line 148 flip \'if s == "f" or s == "false":\'',
     # line 191: while < → <= 越界读 data[n] 段错误 —— 内存安全网兜住,断言面无法表达,killed-equivalent
-    "auto: line 191 flip 'while i < n:'",
+    "src/nova/orm/pg/text.mojo#auto: line 191 flip 'while i < n:'",
     # line 320: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 320 flip 'while i < n:'",
+    "src/nova/orm/pg/text.mojo#auto: line 320 flip 'while i < n:'",
     # line 336: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 336 flip 'while i < n:'",
+    "src/nova/orm/pg/text.mojo#auto: line 336 flip 'while i < n:'",
     # line 497: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 497 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 497 flip 'while i < n and _is_digit(data[i]):'",
     # line 536: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 536 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 536 flip 'while i < n and _is_digit(data[i]):'",
     # line 546: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 546 flip 'while i < n and _is_digit(data[i]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 546 flip 'while i < n and _is_digit(data[i]):'",
     # line 670: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 670 flip 'while pos < n and _is_digit(data[pos]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 670 flip 'while pos < n and _is_digit(data[pos]):'",
     # line 681: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 681 flip 'while pos < n and _is_digit(data[pos]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 681 flip 'while pos < n and _is_digit(data[pos]):'",
     # line 690: 同 191,越界读崩溃,killed-equivalent
-    "auto: line 690 flip 'while pos < n and _is_digit(data[pos]):'",
+    "src/nova/orm/pg/text.mojo#auto: line 690 flip 'while pos < n and _is_digit(data[pos]):'",
     # orm/pg/result auto flips (246 轮定性): Result 级守卫面 ——
     # 纯面构造不出真实 PGresult(未包装 PQmakeEmptyPGresult),
     # Row 级边界已由 case_pure_boundary_edges 钉死:
     # line 936: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 936 flip 'if col < 0 or col >= self._ncols:'",
+    "src/nova/orm/pg/result.mojo#auto: line 936 flip 'if col < 0 or col >= self._ncols:'",
     # line 958: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 958 flip 'if i < 0:'",
+    "src/nova/orm/pg/result.mojo#auto: line 958 flip 'if i < 0:'",
     # line 978: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 978 flip 'if col < 0 or col >= self._ncols:'",
+    "src/nova/orm/pg/result.mojo#auto: line 978 flip 'if col < 0 or col >= self._ncols:'",
     # line 997: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 997 flip 'if s.byte_length() == 0:'",
+    "src/nova/orm/pg/result.mojo#auto: line 997 flip 'if s.byte_length() == 0:'",
     # line 1005: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 1005 flip 'if row < 0 or row >= self._nrows:'",
+    "src/nova/orm/pg/result.mojo#auto: line 1005 flip 'if row < 0 or row >= self._nrows:'",
     # line 1007: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 1007 flip 'if col < 0 or col >= self._ncols:'",
+    "src/nova/orm/pg/result.mojo#auto: line 1007 flip 'if col < 0 or col >= self._ncols:'",
     # line 1068: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 1068 flip 'if row < 0 or row >= self._nrows:'",
+    "src/nova/orm/pg/result.mojo#auto: line 1068 flip 'if row < 0 or row >= self._nrows:'",
     # line 1142: Result 级守卫需真实 PGresult(纯面构造不出,_ffi 未包装 PQmakeEmptyPGresult)—— test_pg_live 覆盖
-    "auto: line 1142 flip 'if self._index >= self._len:'",
+    "src/nova/orm/pg/result.mojo#auto: line 1142 flip 'if self._index >= self._len:'",
     # orm/pg/sqlstate auto flips (246 轮定性):
     # line 76: a == z 时 Span[b][a:z] 为空切片,与提前 return 空串收敛同值 —— 观察等价
-    "auto: line 76 flip 'if a >= z:'",
+    "src/nova/orm/pg/sqlstate.mojo#auto: line 76 flip 'if a >= z:'",
     # line 113: end = find(后缀, code_start) 只能返回 >= code_start(>=10)或 -1,end == 0 不可达 —— 分支死码,观察等价
-    "auto: line 113 flip 'if end < 0:'",    # 0 句柄安全返回后,翻转落入 libpq 自身的 NULL 防御(实测不崩),
+    "src/nova/orm/pg/sqlstate.mojo#auto: line 113 flip 'if end < 0:'",
     # 与守卫收敛同值;数据路径与泄漏类不可观察:
     # line 314: docstring 示例代码内的翻转 —— 不参与编译,观察等价
-    "auto: line 314 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 314 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
     # line 400: 动态库加载器的 except 路径:主/备路径相同时提前报错 —— libpq 正常加载时不可达,纯防御
-    "auto: line 400 flip 'if primary == fallback:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 400 flip 'if primary == fallback:'",
     # line 581: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 581 flip 'if conn != 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 581 flip 'if conn != 0:'",
     # line 596: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 596 flip 'if conn != 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 596 flip 'if conn != 0:'",
     # line 610: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 610 flip 'if conn == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 610 flip 'if conn == 0:'",
     # line 638: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 638 flip 'if conn == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 638 flip 'if conn == 0:'",
     # line 654: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 654 flip 'if conn == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 654 flip 'if conn == 0:'",
     # line 688: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 688 flip 'if conn == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 688 flip 'if conn == 0:'",
     # line 706: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 706 flip 'if conn == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 706 flip 'if conn == 0:'",
     # line 801: PQclear(NULL) 被 libpq 防御为 no-op,翻转后同样无操作,观察等价
-    "auto: line 801 flip 'if res != 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 801 flip 'if res != 0:'",
     # line 814: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 814 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 814 flip 'if res == 0:'",
     # line 842: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 842 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 842 flip 'if res == 0:'",
     # line 860: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 860 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 860 flip 'if res == 0:'",
     # line 876: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 876 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 876 flip 'if res == 0:'",
     # line 890: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 890 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 890 flip 'if res == 0:'",
     # line 905: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 905 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 905 flip 'if res == 0:'",
     # line 921: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 921 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 921 flip 'if res == 0:'",
     # line 940: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 940 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 940 flip 'if res == 0:'",
     # line 958: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 958 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 958 flip 'if res == 0:'",
     # line 974: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 974 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 974 flip 'if res == 0:'",
     # line 989: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 989 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 989 flip 'if res == 0:'",
     # line 1004: libpq 自身对 NULL 句柄有防御(实测翻转后 fn(0) 不崩且返回与守卫一致的安全值),守卫与翻转收敛同值,观察等价
-    "auto: line 1004 flip 'if res == 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 1004 flip 'if res == 0:'",
     # line 1111: PQgetCopyData 包装的数据拷贝路径需真实 COPY 数据流(n>0 且 addr!=0 同时成立)—— 只有服务器在 COPY TO STDOUT 中才出现,live 面覆盖
-    "auto: line 1111 flip 'if n > 0 and addr != 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 1111 flip 'if n > 0 and addr != 0:'",
     # line 1116: 翻转仅跳过 freemem(addr) —— 一次泄漏,进程内不可观察
-    "auto: line 1116 flip 'if addr != 0:'",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 1116 flip 'if addr != 0:'",
     # line 1133: 翻转仅永不调用 freemem —— 一次泄漏,进程内不可观察
-    "auto: line 1133 flip 'if ptr != 0:'",    "auto: line 160 flip 'while end > start and ('",
+    "src/nova/orm/pg/_ffi.mojo#auto: line 1133 flip 'if ptr != 0:'",        "src/nova/orm/pg/connection.mojo#auto: line 160 flip 'while end > start and ('",
     # line 167: start>=end 翻转为 > 后落入切片路径 —— b[start:end] 为空切片,同样返回空串,观察等价
-    "auto: line 167 flip 'if start >= end:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 167 flip 'if start >= end:'",
     # line 294: NULL/空 diag 的 res 在 orig 与 flip 下产出同一 08006 错误(NULL 提前返回与 sqlstate 缺失回填收敛到同值);分歧需服务器真实 diag 字段 —— live 面(test_pg_live)覆盖
-    "auto: line 294 flip 'if res == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 294 flip 'if res == 0:'",
     # line 309: severity 回退链需 PG_DIAG_SEVERITY_NONLOCALIZED 字段 —— 只有服务器会发送,live 面覆盖
-    "auto: line 309 flip 'if severity.byte_length() == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 309 flip 'if severity.byte_length() == 0:'",
     # line 316: message 回退到 PQresultErrorMessage 需真实 result 错误文本 —— live 面覆盖
-    "auto: line 316 flip 'if message.byte_length() == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 316 flip 'if message.byte_length() == 0:'",
     # line 318: sqlstate 缺失回填 CONNECTION_FAILURE 的分支需真实 diag 缺失 —— live 面覆盖
-    "auto: line 318 flip 'if sqlstate.byte_length() == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 318 flip 'if sqlstate.byte_length() == 0:'",
     # line 321: 同 318 分支内的 message 回填 —— live 面覆盖
-    "auto: line 321 flip 'if message.byte_length() == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 321 flip 'if message.byte_length() == 0:'",
     # line 323: 同 318 分支内的 severity FATAL 回填 —— live 面覆盖
-    "auto: line 323 flip 'if severity.byte_length() == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 323 flip 'if severity.byte_length() == 0:'",
     # line 388: _ConnCell 析构 PQfinish 守卫需真实非 0 conn —— pure 面构造不出,live 面覆盖
-    "auto: line 388 flip 'if self.conn != 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 388 flip 'if self.conn != 0:'",
     # line 517: drain_results 的 res==0 终止守卫需服务器返回结果流 —— live 面覆盖
-    "auto: line 517 flip 'if res == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 517 flip 'if res == 0:'",
     # line 519: drain_results 首结果记录守卫需真实结果 —— live 面覆盖
-    "auto: line 519 flip 'if first == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 519 flip 'if first == 0:'",
     # line 524: drain_results 后续清除分支需多结果流 —— live 面覆盖
-    "auto: line 524 flip 'if first == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 524 flip 'if first == 0:'",
     # line 552: _affected_rows 的 COMMAND_OK 分支需真实结果状态 —— live 面覆盖
-    "auto: line 552 flip 'if res == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 552 flip 'if res == 0:'",
     # line 580: COPY_IN 方向守卫需进行中的 COPY —— live 面覆盖
-    "auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 580 flip 'if status == PGRES_COPY_IN or status == PGRES_COPY_BOTH:'",
     # line 582: COPY_OUT 方向守卫需进行中的 COPY —— live 面覆盖
-    "auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 582 flip 'if status == PGRES_COPY_OUT or status == PGRES_COPY_BOTH:'",
     # line 586: PQgetCopyData 终止守卫需 COPY 数据流 —— live 面覆盖
-    "auto: line 586 flip 'if pq.PQgetCopyData(conn, sink) < 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 586 flip 'if pq.PQgetCopyData(conn, sink) < 0:'",
     # line 766: DEALLOCATE 状态检查需服务器应答 —— live 面覆盖
-    "auto: line 766 flip 'if status != PGRES_COMMAND_OK:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 766 flip 'if status != PGRES_COMMAND_OK:'",
     # line 830: PQerrorMessage 空串回退不可达 —— libpq 在连接失败时必设消息
-    "auto: line 830 flip 'if message.byte_length() == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 830 flip 'if message.byte_length() == 0:'",
     # line 881: Connection.close 的 PQfinish 守卫需真实 conn —— live 面覆盖
-    "auto: line 881 flip 'if conn != 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 881 flip 'if conn != 0:'",
     # line 897: is_open 的 0 守卫需 Connection 实例(构造失败即抛,拿不到实例)—— live 面覆盖
-    "auto: line 897 flip 'if conn == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 897 flip 'if conn == 0:'",
     # line 937: is_alive 的 0 守卫同上 —— live 面覆盖
-    "auto: line 937 flip 'if conn == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 937 flip 'if conn == 0:'",
     # line 953: is_alive 的 PQstatus 检查需活连接后再断 —— live 面覆盖
-    "auto: line 953 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 953 flip 'if pq.PQstatus(conn) != CONNECTION_OK:'",
     # line 971: execute 的 _open_conn 结果守卫需 Connection 实例 —— live 面覆盖
-    "auto: line 971 flip 'if conn == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 971 flip 'if conn == 0:'",
     # line 997: exec 路径守卫同上 —— live 面覆盖
-    "auto: line 997 flip 'if conn == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 997 flip 'if conn == 0:'",
     # line 1055: 事务路径守卫同上 —— live 面覆盖
-    "auto: line 1055 flip 'if conn == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 1055 flip 'if conn == 0:'",
     # line 1131: PQexec/exec_params 分流需活连接 —— live 面覆盖
-    "auto: line 1131 flip 'if len(params) == 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 1131 flip 'if len(params) == 0:'",
     # line 1242: DEALLOCATE 后的状态检查需服务器应答 —— live 面覆盖
-    "auto: line 1242 flip 'if pq.PQresultStatus(res) != PGRES_COMMAND_OK:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 1242 flip 'if pq.PQresultStatus(res) != PGRES_COMMAND_OK:'",
     # line 1339: PQtransactionStatus 的 UNKNOWN 守卫需活连接 —— live 面覆盖
-    "auto: line 1339 flip 'if status == PQTRANS_UNKNOWN:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 1339 flip 'if status == PQTRANS_UNKNOWN:'",
     # line 1341: 嵌套 BEGIN 守卫需 PQTRANS_INTRANS 状态 —— 只有服务器进入事务后才出现,live 面覆盖
-    "auto: line 1341 flip 'if status != PQTRANS_IDLE:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 1341 flip 'if status != PQTRANS_IDLE:'",
     # line 1443: Transaction 析构的 ROLLBACK 守卫需真实事务 —— live 面覆盖
-    "auto: line 1443 flip 'if not self._done and self._cell[].conn != 0:'",
+    "src/nova/orm/pg/connection.mojo#auto: line 1443 flip 'if not self._done and self._cell[].conn != 0:'",
     # line 1601: Transaction 版 exec 分流需活连接 —— live 面覆盖
-    "auto: line 1601 flip 'if len(params) == 0:'",    # 242 轮复扫补遗:
+    "src/nova/orm/pg/connection.mojo#auto: line 1601 flip 'if len(params) == 0:'",
     # graphql/types auto flips (245 轮定性):
     # 245 轮复扫补遗:
     # line 408: _budget_free(0) 的 flip 进入 unsafe_free(NULL) —— Mojo 运行时对 NULL 释放是 no-op(实证翻转存活),观察等价
-    "auto: line 408 flip 'if addr == 0:'",
+    "src/nova/graphql/types.mojo#auto: line 408 flip 'if addr == 0:'",
     # line 444: while len(depths) >= 0 恒真 —— 空栈后 List.pop 抛错/段错误(实测 CRASHED),内存安全网兜住,断言面无法表达,killed-equivalent
-    "auto: line 444 flip 'while len(depths) > 0:'",    # line 1523: byte_length() >= 0 恒真且 startswith("[") 为假时短路 —— 条件与 orig 在所有输入上同值,观察等价
-    'auto: line 1523 flip \'while t.startswith("[") and t.byte_length() > 0:\'',
+    "src/nova/graphql/types.mojo#auto: line 444 flip 'while len(depths) > 0:'",
+    'src/nova/graphql/types.mojo#auto: line 1523 flip \'while t.startswith("[") and t.byte_length() > 0:\'',
     # line 1526: byte_length() >= 0 恒真且 endswith("!") 为假时短路 —— 条件与 orig 在所有输入上同值,观察等价
-    'auto: line 1526 flip \'while t.endswith("!") and t.byte_length() > 0:\'',
+    'src/nova/graphql/types.mojo#auto: line 1526 flip \'while t.endswith("!") and t.byte_length() > 0:\'',
     # line 1670: flip 对空 sub 进入 _filter_value,而其 len(selection)==0 早退返回 data.copy() —— 值不变,观察等价
-    "auto: line 1670 flip 'if len(sub) > 0:'",
+    "src/nova/graphql/types.mojo#auto: line 1670 flip 'if len(sub) > 0:'",
     # line 1830: len(fields) >= 0 恒真且 None 短路;len==0 时进入 0 次循环 —— 输出与 orig 相同,观察等价
-    "auto: line 1830 flip 'if fields is not None and len(fields) > 0:'",    # line 140: 未终止字符串在 flip 下 j<=n 多读一拍 → String 越界切片直接段错误(实测 CRASHED,非可捕获 Error)—— 内存安全网兜住,断言面无法表达,killed-equivalent
-    "auto: line 140 flip 'while j < n:'",
+    "src/nova/graphql/types.mojo#auto: line 1830 flip 'if fields is not None and len(fields) > 0:'",
+    "src/nova/graphql/parser.mojo#auto: line 140 flip 'while j < n:'",
     # line 156: \/ 转义:flip 掉 elif nx == 47 后落入 else 分支逐字追加 query[j+1:j+2] —— 原始字符同样是 '/',观察等价
-    "auto: line 156 flip 'elif nx == 47:'",
+    "src/nova/graphql/parser.mojo#auto: line 156 flip 'elif nx == 47:'",
     # line 223: _token_value 的越界守卫只在防御分支可达 —— 所有调用点都在 kind 确认之后(在范围内);i==len 分支无触发路径,实证翻转下 parse 行为不变,观察等价
-    "auto: line 223 flip 'if i < 0 or i >= len(tokens):'",    # line 12: _char_at 越界哨兵:唯一越界调用点是字符串转义的 nx 读(i==n),orig 返 -1 后立刻走 else 分支做 query[j+1:j+2] 越界切片抛错 —— flip 只是把同一异常提前一拍,观察等价
-    "auto: line 12 flip 'if i < 0 or i >= s.byte_length():'",
+    "src/nova/graphql/parser.mojo#auto: line 223 flip 'if i < 0 or i >= len(tokens):'",
+    "src/nova/graphql/parser.mojo#auto: line 12 flip 'if i < 0 or i >= s.byte_length():'",
     # line 104: 主循环 i<=n 多跑一拍 i==n:_char_at 返 -1,非空白/标点/引号/标识符/数字 → 走'未知字符跳过' → 与 orig 直接退出等价
-    "auto: line 104 flip 'while i < n:'",
+    "src/nova/graphql/parser.mojo#auto: line 104 flip 'while i < n:'",
     # line 124: closing_delimiters 收口检查翻转后实测段错误崩溃(r1 detail 为 backtrace)—— 无存活输出可断言,内存安全网兜住,killed-equivalent
     # line 175: ident 循环 j<=n 多评一拍 _is_ident_char(_char_at(query,n)) == _is_ident_char(-1) == False → 同位退出,结果相同
-    "auto: line 175 flip 'while j < n and _is_ident_char(_char_at(query, j)):'",
+    "src/nova/graphql/parser.mojo#auto: line 175 flip 'while j < n and _is_ident_char(_char_at(query, j)):'",
     # line 190: 数字循环 j<=n 多评一拍:cj == -1 非数字非.eE → break 同位,结果相同
-    "auto: line 190 flip 'while j < n:'",
+    "src/nova/graphql/parser.mojo#auto: line 190 flip 'while j < n:'",
     # line 342: @ 指令循环翻转在任何含后续 token 的文档上无限步进(实测挂死)—— 无合法输出可断言,进程组击杀/崩溃兜底,killed-equivalent
-    'auto: line 342 flip \'while _token_kind(tokens, _pos_get(pos)) == "@":\'',
+    'src/nova/graphql/parser.mojo#auto: line 342 flip \'while _token_kind(tokens, _pos_get(pos)) == "@":\'',
     # line 384: trailing 指令合并:len(trailing)>=0 时对空列表 __add__([]) —— 空拼接 no-op,列表内容不变
-    "auto: line 384 flip 'if len(trailing) > 0:'",
+    "src/nova/graphql/parser.mojo#auto: line 384 flip 'if len(trailing) > 0:'",
     # line 431: 同 384:inline fragment 的 trailing 空列表拼接 no-op
-    "auto: line 431 flip 'if len(trailing) > 0:'",    # fname == id_col 翻转产生编译错误 —— 变异不可编译,无运行时
+    "src/nova/graphql/parser.mojo#auto: line 431 flip 'if len(trailing) > 0:'",
     # 语义可断言,killed-equivalent(INVALID-COMPILE 类)。
-    "auto: line 519 flip 'if fname == id_col:'",    "auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
+    "src/nova/orm/migration.mojo#auto: line 519 flip 'if fname == id_col:'",        "src/nova/http/problem.mojo#auto: line 446 flip 'while end > 0 and (Int(s.unsafe_ptr()[unsafe_offset=end]) & 0xC0) == 0x80:'",
 
     # mcp/types auto flips (199 轮定性): line 601 (n <= 0 -> n < 0):
     # a zero-length span builds the empty String — same result.
@@ -1414,8 +1410,8 @@ BENIGN_SURVIVORS = {
     # DISTINCT equal-length keys cannot both be prefixes of one
     # URI (they would have to be identical), so later-vs-first
     # never decides anything; pigeonhole argument.
-    "auto: line 634 flip 'if ptr == 0 or n <= 0:'",
-    "auto: line 834 flip 'if k.byte_length() >= best.byte_length():'",
+    "src/nova/mcp/types.mojo#auto: line 634 flip 'if ptr == 0 or n <= 0:'",
+    "src/nova/mcp/types.mojo#auto: line 834 flip 'if k.byte_length() >= best.byte_length():'",
     # http/negotiation auto flips (218 轮定性,#etag 绑定联合口径;
     # #cond/#reval 的 q/协商/条件存活经 #etag 绑定见证联合杀灭):
     # 86/92 append a piece whose value contains ';' or 'q=' — such
@@ -1435,20 +1431,7 @@ BENIGN_SURVIVORS = {
     # clamp assigns the same value (identity). 578's start == size
     # case is caught by the start > end clause regardless. 602 is
     # the NUL family on all-space trims (p[n] garbage tolerated).
-    "auto: line 86 flip 'if semi >= 0:'",
-    "auto: line 90 flip 'if qpos < 0:'",
-    "auto: line 92 flip 'if qpos >= 0:'",
-    "auto: line 121 flip 'if digits.byte_length() > 3:'",
-    "auto: line 130 flip 'if value > Q_MAX:'",
-    "auto: line 168 flip 'if slash < 0:'",
-    "auto: line 173 flip 'if w_slash < 0:'",
-    "auto: line 223 flip 'if q > best_q:'",
-    "auto: line 425 flip 'if want.startswith('\"') and want.byte_length() >= 2:'",
-    "auto: line 545 flip 'if spec.find(\",\") >= 0:'",
-    "auto: line 565 flip 'if start < 0:'",
-    "auto: line 575 flip 'if end > size - 1:'",
-    "auto: line 578 flip 'if start > end or start >= size:'",
-    "auto: line 602 flip 'while lo < hi and _is_space(Int(p[unsafe_offset=lo])):'",
+    "src/nova/http/negotiation.mojo#auto: line 86 flip 'if semi >= 0:'",
     # core/json_escape#scan auto flips (217 轮定性): 59/87 flip the
     # SIMD wide-step bound (<= to <) — the stepped bytes then fall
     # through to the per-byte tail loop, which yields the identical
@@ -1457,32 +1440,32 @@ BENIGN_SURVIVORS = {
     # and n means CLEAN by the caller contract (first == n -> fast
     # path) — equivalent regardless of what p[n] holds. 140/162
     # flush an EMPTY plain run — appending s[i:i] is a no-op.
-    "auto: line 59 flip 'while i + _SCAN_WIDTH <= n:'",
-    "auto: line 66 flip 'while i < n:'",
-    "auto: line 87 flip 'while i + _SCAN_WIDTH <= n:'",
-    "auto: line 94 flip 'while i < n:'",
-    "auto: line 140 flip 'if run_start < i:'",
-    "auto: line 162 flip 'if run_start < n:'",
+    "src/nova/core/json_escape.mojo#auto: line 59 flip 'while i + _SCAN_WIDTH <= n:'",
+    "src/nova/core/json_escape.mojo#auto: line 66 flip 'while i < n:'",
+    "src/nova/core/json_escape.mojo#auto: line 87 flip 'while i + _SCAN_WIDTH <= n:'",
+    "src/nova/core/json_escape.mojo#auto: line 94 flip 'while i < n:'",
+    "src/nova/core/json_escape.mojo#auto: line 140 flip 'if run_start < i:'",
+    "src/nova/core/json_escape.mojo#auto: line 162 flip 'if run_start < n:'",
     # trace/native#tracestate auto flips (216 轮定性): 626 flips
     # avail < n to <= — an exact-capacity request triggers a refill
     # that serves fresh bytes, so the observable result is the same
     # (effect-idempotent). 719 flips idx >= 0 to > 0 — index 0
     # falls to the _find_unchecked scan, which answers identically
     # (fallback oracle).
-    "auto: line 626 flip 'if avail < n:'",
-    "auto: line 719 flip 'if is_current and ctx[].idx >= 0 and ctx[].idx < n:'",
+    "src/nova/observability/trace/native.mojo#auto: line 626 flip 'if avail < n:'",
+    "src/nova/observability/trace/native.mojo#auto: line 719 flip 'if is_current and ctx[].idx >= 0 and ctx[].idx < n:'",
     # registry#global auto flips (216 轮定性): 52 is the empty-string
     # sign short-circuit (b[0] OOB tolerated, all paths reach 0.0).
     # 66/75/80 read one byte past the run — NUL family (207 轮).
     # 86 is SELF-COMPENSATING: the exp<0 loop divides exactly once
     # more, so the >= flip's extra multiply cancels out. 398 is a
     # pigeonhole: counts is constructed as len(bounds) + 1 >= 1.
-    "auto: line 52 flip 'if n > 0 and (b[0] == 43 or b[0] == 45):'",
-    "auto: line 66 flip 'while i < n and b[i] >= 48 and b[i] <= 57:'",
-    "auto: line 75 flip 'if i < n and (b[i] == 43 or b[i] == 45):'",
-    "auto: line 80 flip 'while i < n and b[i] >= 48 and b[i] <= 57:'",
-    "auto: line 86 flip 'while exp > 0:'",
-    "auto: line 398 flip 'if n_counts > 0:'",
+    "src/nova/observability/registry.mojo#auto: line 52 flip 'if n > 0 and (b[0] == 43 or b[0] == 45):'",
+    "src/nova/observability/registry.mojo#auto: line 66 flip 'while i < n and b[i] >= 48 and b[i] <= 57:'",
+    "src/nova/observability/registry.mojo#auto: line 75 flip 'if i < n and (b[i] == 43 or b[i] == 45):'",
+    "src/nova/observability/registry.mojo#auto: line 80 flip 'while i < n and b[i] >= 48 and b[i] <= 57:'",
+    "src/nova/observability/registry.mojo#auto: line 86 flip 'while exp > 0:'",
+    "src/nova/observability/registry.mojo#auto: line 398 flip 'if n_counts > 0:'",
     # agent/state_cell#global auto flips (215 轮定性): 200 flips the
     # empty-string short-circuit — the b[0] read is latent UB but
     # every path still reaches digits == 0 -> default (same value).
@@ -1490,19 +1473,19 @@ BENIGN_SURVIVORS = {
     # the loop exits where the original did (NUL-terminator family,
     # 207 轮). 311/335 run the shrink rebuilds at excess == 0 /
     # drop == 0 — both rebuilds are identity copies.
-    "auto: line 200 flip 'if len(b) > 0 and (b[0] == 45 or b[0] == 43):'",
-    "auto: line 205 flip 'while i < len(b) and b[i] >= 48 and b[i] <= 57:'",
-    "auto: line 311 flip 'if len(self.approval_order) <= cap:'",
-    "auto: line 335 flip 'if drop > 0:'",
+    "src/nova/agent/state_cell.mojo#auto: line 200 flip 'if len(b) > 0 and (b[0] == 45 or b[0] == 43):'",
+    "src/nova/agent/state_cell.mojo#auto: line 205 flip 'while i < len(b) and b[i] >= 48 and b[i] <= 57:'",
+    "src/nova/agent/state_cell.mojo#auto: line 311 flip 'if len(self.approval_order) <= cap:'",
+    "src/nova/agent/state_cell.mojo#auto: line 335 flip 'if drop > 0:'",
     # tasks/history auto flips (214 轮定性): 296 adds ONE extra 10ms
     # retry when waits hits 0 (the loop body only sleeps and
     # decrements — a timing-boundary no-op, the acquire-break path
     # is unchanged). 335 is a max-merge: equal attempts assign the
     # same value. 343 recomputes duration at dur == 0, which yields
     # the same 0 (identical timestamps).
-    "auto: line 296 flip 'while waits > 0:'",
-    "auto: line 335 flip 'if msg.attempts > old.value().attempts:'",
-    "auto: line 343 flip 'if dur < 0:'",
+    "src/nova/tasks/history.mojo#auto: line 296 flip 'while waits > 0:'",
+    "src/nova/tasks/history.mojo#auto: line 335 flip 'if msg.attempts > old.value().attempts:'",
+    "src/nova/tasks/history.mojo#auto: line 343 flip 'if dur < 0:'",
     # app.mojo auto flips (213 轮定性,三绑定 #lifecycle/#openapi/
     # #bodylimit): line 787 assigns an empty tag the struct already
     # defaults to — the emitter re-guards emptiness (gen.mojo 567),
@@ -1511,21 +1494,21 @@ BENIGN_SURVIVORS = {
     # the loop over zero handlers is a no-op. 998/1017 guard the
     # graceful-shutdown paths of Nova.run(), which block in a serve
     # loop — unreachable offline (environment dependency).
-    "auto: line 787 flip 'if tag.byte_length() > 0:'",
-    "auto: line 869 flip 'if len(startup) > 0:'",
-    "auto: line 998 flip 'if graceful_shutdown_ms > 0:'",
-    "auto: line 1017 flip 'elif graceful_shutdown_ms > 0:'",
-    "auto: line 1046 flip 'if len(shutdown) > 0:'",
+    "src/nova/app.mojo#auto: line 787 flip 'if tag.byte_length() > 0:'",
+    "src/nova/app.mojo#auto: line 869 flip 'if len(startup) > 0:'",
+    "src/nova/app.mojo#auto: line 998 flip 'if graceful_shutdown_ms > 0:'",
+    "src/nova/app.mojo#auto: line 1017 flip 'elif graceful_shutdown_ms > 0:'",
+    "src/nova/app.mojo#auto: line 1046 flip 'if len(shutdown) > 0:'",
     # middlewares/logger auto flip (212 轮定性): line 98 (status >= 500)
     # flipped to > 500 lands the exact-500 response in the next band
     # (>= 400), which emits identical text — the 5xx band exists only
     # so it can diverge later (band-equivalence).
-    "auto: line 98 flip 'if status >= 500:'",
+    "src/nova/middlewares/logger.mojo#auto: line 98 flip 'if status >= 500:'",
     # routing/raw auto flip (212 轮定性): line 145 (sp < 0) guards a
     # space split inside keys built by _raw_key as 'METHOD path' —
     # a non-empty method puts sp at 3+, so sp == 0 is unconstructible
     # (pigeonhole on constructed keys).
-    "auto: line 145 flip 'if sp < 0:'",
+    "src/nova/routing/raw.mojo#auto: line 145 flip 'if sp < 0:'",
     # http/app_handler auto flips (211 轮定性,四绑定 main/#bodylimit/
     # #legacy/#purelane): four survivors are defensive guards whose
     # flipped arm is a no-op — an empty before_hooks/static_mounts
@@ -1535,45 +1518,38 @@ BENIGN_SURVIVORS = {
     # into an OOB read on the tail-recursive hook walk — crash
     # class, semantically killed. The other flips are killed via
     # the binding-specific witnesses (see ledger).
-    "auto: line 211 flip 'if len(self.before_hooks) > 0:'",
-    "auto: line 236 flip 'if len(self.static_mounts) > 0:'",
-    "auto: line 296 flip 'if len(allowed) > 0:'",
-    "auto: line 465 flip 'if len(self.router.pure) > 0:'",
+    "src/nova/http/app_handler.mojo#auto: line 211 flip 'if len(self.before_hooks) > 0:'",
+    "src/nova/http/app_handler.mojo#auto: line 236 flip 'if len(self.static_mounts) > 0:'",
+    "src/nova/http/app_handler.mojo#auto: line 296 flip 'if len(allowed) > 0:'",
+    "src/nova/http/app_handler.mojo#auto: line 465 flip 'if len(self.router.pure) > 0:'",
     # orm/mysql auto flips (208 轮定性): line 186 (last_row_id > 0)
     # guards a cursor.lastrowid read that only executes against a
     # real MySQL server — unreachable in the offline DSN unit
     # (test_db_smoke skips without NOVA_TEST_MYSQL_URL).
-    "auto: line 186 flip 'if self._last_row_id > 0:'",
+    "src/nova/orm/mysql.mojo#auto: line 186 flip 'if self._last_row_id > 0:'",
     # orm/rowvalue auto flips (207 轮定性): every survivor reads one
     # byte past the end of a NUL-terminated string — the 0 byte is
     # rejected by every subsequent check exactly where the original
     # loop exits (NUL-terminator equivalence). Lines 217/245 flipped
     # the == len bound into an OOB read — crash class, semantically
     # killed by the at-length raise witnesses.
-    "auto: line 217 flip 'if i < 0 or i >= len(self.values):'",
-    "auto: line 245 flip 'if i < 0 or i >= len(self.columns):'",
-    "auto: line 266 flip 'if n > 0:'",
-    "auto: line 275 flip 'while i < n:'",
-    "auto: line 295 flip 'if n > 0:'",
-    "auto: line 304 flip 'while i < n:'",
-    "auto: line 314 flip 'if i < n and p.unsafe_load(i) == _B_DOT:'",
-    "auto: line 317 flip 'while i < n:'",
-    "auto: line 332 flip 'if i < n:'",
-    "auto: line 337 flip 'if i < n:'",
-    "auto: line 343 flip 'while i < n:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 217 flip 'if i < 0 or i >= len(self.values):'",
+    "src/nova/orm/rowvalue.mojo#auto: line 245 flip 'if i < 0 or i >= len(self.columns):'",
+    "src/nova/orm/rowvalue.mojo#auto: line 266 flip 'if n > 0:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 275 flip 'while i < n:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 295 flip 'if n > 0:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 304 flip 'while i < n:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 314 flip 'if i < n and p.unsafe_load(i) == _B_DOT:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 317 flip 'while i < n:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 332 flip 'if i < n:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 337 flip 'if i < n:'",
+    "src/nova/orm/rowvalue.mojo#auto: line 343 flip 'while i < n:'",
     # http/httpdate auto flips (206 轮定性): the case-normalization
     # guards flip at the <= boundary (z/Z, 122/90) — no month name
     # or zone token (GMT/UTC: g,m,t,u,c) contains those letters in
     # the relevant slot, so a shifted rung never changes a match
     # (alphabet pigeonhole). line 252 corrupts only parts[0] — the
     # weekday slot the parser never reads.
-    "auto: line 178 flip 'if c0 >= 97 and c0 <= 122:'",
-    "auto: line 180 flip 'if c1 >= 65 and c1 <= 90:'",
-    "auto: line 182 flip 'if c2 >= 65 and c2 <= 90:'",
-    "auto: line 223 flip 'if c0 >= 97 and c0 <= 122:'",
-    "auto: line 225 flip 'if c1 >= 97 and c1 <= 122:'",
-    "auto: line 227 flip 'if c2 >= 97 and c2 <= 122:'",
-    "auto: line 252 flip 'elif start < 0:'",
     # core/datetime auto flips (205 轮定性): lines 105/161 guard the
     # '.ffffff' emission behind us > 0 — the branch differs only
     # when the realtime clock lands exactly on zero microseconds
@@ -1581,39 +1557,36 @@ BENIGN_SURVIVORS = {
     # deterministic test. line 253 is the ternary
     # 'frac_len if frac_len < 3 else 3' — at frac_len == 3 both
     # arms yield 3, so < vs <= changes nothing.
-    "auto: line 105 flip 'if us > 0:'",
-    "auto: line 161 flip 'if us > 0:'",
-    "auto: line 253 flip 'if frac_len < 3:'",
     # orm/migration auto flips (202 轮定性): line 527 flips the
     # redundant half of 'len(has_type) > 0 and String(has_type)
     # != ""' — the != "" term alone subsumes the length check,
     # so flipping > to >= (always true) changes nothing.
-    "auto: line 527 flip 'if len(has_type) > 0 and String(has_type) != \"\":'",
+    'src/nova/orm/migration.mojo#auto: line 527 flip \'if len(has_type) > 0 and String(has_type) != "":\'',
     # worker auto flips (220 轮定性): 103/117 are argv-entrypoint
     # guards — parse_workers_arg/_binary_path read /proc/self/cmdline
     # and a unit test cannot shape the test binary's argv, so both
     # flips are unreachable from the suite. 155 is an identity clamp
     # (n == 1 → n = 1). 230 sits in the master monitor loop that
     # spawns real servers — no unit test drives it.
-    "auto: line 103 flip 'if argv[i] == \"--workers\" and i + 1 < len(argv):'",
-    "auto: line 117 flip 'if len(argv) > 0:'",
-    "auto: line 155 flip 'if n < 1:'",
-    "auto: line 230 flip 'if num_workers > 0:'",
+    'src/nova/worker.mojo#auto: line 103 flip \'if argv[i] == "--workers" and i + 1 < len(argv):\'',
+    "src/nova/worker.mojo#auto: line 117 flip 'if len(argv) > 0:'",
+    "src/nova/worker.mojo#auto: line 155 flip 'if n < 1:'",
+    "src/nova/worker.mojo#auto: line 230 flip 'if num_workers > 0:'",
     # mcp/session auto flips (220 轮定性): 96/128/139 are
     # time-boundary guards against _now(), which is not injectable
     # from a test — the flips differ only at exact float equality
     # (expires_at == now, age == TTL), a window the suite cannot
     # hit deterministically.
-    "auto: line 96 flip 'if _now() >= exp:'",
-    "auto: line 128 flip 'if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64('",
-    "auto: line 139 flip 'if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64('",
+    "src/nova/mcp/session.mojo#auto: line 96 flip 'if _now() >= exp:'",
+    "src/nova/mcp/session.mojo#auto: line 128 flip 'if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64('",
+    "src/nova/mcp/session.mojo#auto: line 139 flip 'if now - Float64(py=entry.__getitem__(PythonObject(1))) > Float64('",
     # cli/runner auto flips (220 轮定性): 180/183 only add latency
     # (the probe loop still exits with the same boolean, 10 s later);
     # 212's clamp is absorbed by the guard that follows (rc == 0
     # falls through to return 1 either way).
-    "auto: line 180 flip 'while waited < READY_TIMEOUT_MS:'",
-    "auto: line 183 flip 'if self._first_exit_code(processes) >= 0:'",
-    "auto: line 212 flip 'if rc < 0:'",
+    "src/nova/cli/runner.mojo#auto: line 180 flip 'while waited < READY_TIMEOUT_MS:'",
+    "src/nova/cli/runner.mojo#auto: line 183 flip 'if self._first_exit_code(processes) >= 0:'",
+    "src/nova/cli/runner.mojo#auto: line 212 flip 'if rc < 0:'",
     # coverage-backfill auto flips (222 轮定性): migration_scripts
     # 158 is vacuous — ``.up.sql`` suffix guarantees >= 7 bytes, so
     # ``>= 3`` vs ``> 3`` never diverges; 168 is the classic max
@@ -1624,10 +1597,10 @@ BENIGN_SURVIVORS = {
     # postgres 192: the flip diverges only when psycopg2's
     # ``lastrowid`` is non-None, which never happens on PG
     # (sequences/RETURNING) — the fallback always yields 0 too.
-    "auto: line 158 flip 'if name.byte_length() >= 3:'",
-    "auto: line 168 flip 'if num > max_num:'",
-    "auto: line 140 flip 'while len(lines) > 0 and lines[len(lines) - 1] == \"\":'",
-    "auto: line 192 flip 'if self._last_row_id > 0:'",
+    "src/nova/orm/migration_scripts.mojo#auto: line 158 flip 'if name.byte_length() >= 3:'",
+    "src/nova/orm/migration_scripts.mojo#auto: line 168 flip 'if num > max_num:'",
+    'src/nova/testing/client.mojo#auto: line 140 flip \'while len(lines) > 0 and lines[len(lines) - 1] == "":\'',
+    "src/nova/orm/postgres.mojo#auto: line 192 flip 'if self._last_row_id > 0:'",
     # agent/http_events auto flip (224 轮定性): __deinit__'s refcount
     # gate diverges only at rc == 2 exactly — the window where the
     # subscriber dict is referenced by NOTHING but the source being
@@ -1636,57 +1609,56 @@ BENIGN_SURVIVORS = {
     # flip is unreachable; the rc == 2 state is produced only by the
     # framework's serve() teardown after it drops the fan-out
     # reference.
-    "auto: line 110 flip 'if rc > 2:'",
+    "src/nova/agent/http_events.mojo#auto: line 110 flip 'if rc > 2:'",
     # http_state curated flip (227 轮定性): the persist-conn caching
     # guard is unreachable in the hitl flow — _persist_conn
     # early-returns on db == "" before the guard, and the dedupe and
     # approval tests never configure db_path.
-    "persist conn caching inverted",
+    'src/nova/agent/http_state.mojo#persist conn caching inverted',
     # graceful auto eq-flips (232 轮定性): pthread_create/join rc and
     # signal()==-1 guards are defensive FFI error paths — the test
     # flow never spawns/joins threads or hits signal failure, so the
     # flipped raise-on-success is unreachable.
-    "auto: line 111 flip 'if Int(rc) != 0:'",
-    "auto: line 123 flip 'if Int(rc) != 0:'",
-    "auto: line 230 flip 'if Int(r1) == -1:'",
-    "auto: line 235 flip 'if Int(r2) == -1:'",
+    "src/nova/graceful.mojo#auto: line 111 flip 'if Int(rc) != 0:'",
+    "src/nova/graceful.mojo#auto: line 123 flip 'if Int(rc) != 0:'",
+    "src/nova/graceful.mojo#auto: line 230 flip 'if Int(r1) == -1:'",
+    "src/nova/graceful.mojo#auto: line 235 flip 'if Int(r2) == -1:'",
     # openapi/gen auto eq-flips (235 轮定性): path_tag's end<=start
     # guard — end never drops below start, and end==start falls
     # through to the raw-empty guard which returns the same "", so
     # the < flip is behaviorally equivalent.
-    "auto: line 820 flip 'if end <= start:'",
+    "src/nova/openapi/gen.mojo#auto: line 820 flip 'if end <= start:'",
     # 236 轮定性:_ref_targets 前缀扫描的边界分支 —— 前缀恰在文本
     # 末尾(i+pn==n)与空名(end==start_name)两种情况下原版也不产生
     # ref,翻转等价;escape 尾发射 run_start==n 时追加空串等价;
     # seen_refs 收集守卫翻转后对空 schema 调 _ref_targets 得空表,
     # 行为不变。
-    "auto: line 248 flip 'while i + pn <= n:'",
-    "auto: line 259 flip 'if end > start_name:'",
-    "auto: line 312 flip 'if run_start < n:'",
-    "auto: line 403 flip 'if routes[i].response_schema.byte_length() > 0:'",
-    "auto: line 405 flip 'if routes[i].request_schema_override.byte_length() > 0:'",
+    "src/nova/openapi/gen.mojo#auto: line 248 flip 'while i + pn <= n:'",
+    "src/nova/openapi/gen.mojo#auto: line 259 flip 'if end > start_name:'",
+    "src/nova/openapi/gen.mojo#auto: line 312 flip 'if run_start < n:'",
+    "src/nova/openapi/gen.mojo#auto: line 403 flip 'if routes[i].response_schema.byte_length() > 0:'",
+    "src/nova/openapi/gen.mojo#auto: line 405 flip 'if routes[i].request_schema_override.byte_length() > 0:'",
     # 236 轮定性(续):_extract_path_params 的 while i < n 循环界 ——
     # i==n 时读一过尾字节(终止符),防护性循环界等价;auto_route_descs
     # 的 tag 赋值守卫翻转后把 "" 覆盖到本来就为 "" 的默认值上,行为不变。
-    "auto: line 696 flip 'while i < n:'",
-    "auto: line 764 flip 'if tag.byte_length() > 0:'",
+    "src/nova/openapi/gen.mojo#auto: line 696 flip 'while i < n:'",
+    "src/nova/openapi/gen.mojo#auto: line 764 flip 'if tag.byte_length() > 0:'",
     # 237 轮定性:类型名映射的下标守卫 —— 点号不可能出现在反射类型名首位(等价);
     # _char_index 的 start<0 归零是防护性守卫(调用方传 li+5 >= 5,负值不可达);
     # 912 Optional 前缀翻转对非 Optional 类型切片越界 —— 崩溃类,不入册。
-    'auto: line 951 flip \'if _sub_index(t, ".") >= 0:\'',
-    "auto: line 985 flip 'if start < 0:'",
+    'src/nova/openapi/gen.mojo#auto: line 951 flip \'if _sub_index(t, ".") >= 0:\'',
+    "src/nova/openapi/gen.mojo#auto: line 985 flip 'if start < 0:'",
     # sqlite_ffi auto eq-flips (231 轮定性): five NULL/zero guards on
     # errmsg/column_name are defensive (SQLite never returns NULL for
     # valid queries; strlen(0) UB is unreachable in practice), and the
     # :memory: URL guard is DEAD — startswith("sqlite:///") already
     # subsumes the exact URL, so both flips answer identically. The
     # __deinit__ db==0 guard flips to sqlite3_close_v2(0), a no-op.
-    "auto: line 99 flip 'if self.db == 0:'",
-    "auto: line 148 flip 'if ptr == 0:'",
-    "auto: line 151 flip 'if n == 0:'",
-    "auto: line 180 flip 'if url == \"sqlite:///:memory:\":'",
-    "auto: line 248 flip 'if ptr == 0:'",
-    "auto: line 251 flip 'if n == 0:'",
+    "src/nova/orm/sqlite_ffi.mojo#auto: line 148 flip 'if ptr == 0:'",
+    "src/nova/orm/sqlite_ffi.mojo#auto: line 151 flip 'if n == 0:'",
+    'src/nova/orm/sqlite_ffi.mojo#auto: line 180 flip \'if url == "sqlite:///:memory:":\'',
+    "src/nova/orm/sqlite_ffi.mojo#auto: line 248 flip 'if ptr == 0:'",
+    "src/nova/orm/sqlite_ffi.mojo#auto: line 251 flip 'if n == 0:'",
 
 }
 
@@ -8134,11 +8106,60 @@ def _write_preserving_newlines(path, out: str, crlf: bool) -> None:
         f.write(out)
 
 
+import ast
 import re as _audit_re
 _DESC_PAIR = _audit_re.compile(
     r"auto-str: line \d+ '(.+)' -> '(.+)'")
 _DESC_AUTO = _audit_re.compile(
     r"auto: line (\d+) flip '(.+?)'( #cmp2@\S+)?$")
+
+_PINNED_RE = _audit_re.compile(r"^(src/[A-Za-z0-9_/.]+\.mojo)#(.+)$")
+
+def _split_pinned(entry):
+    """Split a module-pinned whitelist entry into (src, bare_desc).
+
+    Pinned entries ("src/nova/foo.mojo#auto-str: line 4 'x' -> 'y'")
+    match only the named module, so two modules that share the same
+    text pair can never collapse into each other (339 轮合并事故).
+    Legacy entries (no module prefix) match globally as before.
+    """
+    m = _PINNED_RE.match(entry)
+    if not m:
+        return None
+    return m.group(1), m.group(2)
+
+def check_whitelist_integrity():
+    """Detect whitelist merge accidents without mutating anything.
+
+    Parses mutate.py's own source with ast and compares the number
+    of BENIGN_SURVIVORS dict *literal elements* with the parsed
+    dict's runtime size.  A cross-module replace that collapses two
+    identical text-pair keys (339 轮事故形态) silently shrinks the
+    dict — duplicate literals make the declared element count
+    exceed the runtime size, turning that silent loss into a loud
+    failure.
+    """
+    self_src = (ROOT / "tools/mutate.py").read_text()
+    tree = ast.parse(self_src)
+    declared = None
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "BENIGN_SURVIVORS"
+                and isinstance(node.value, (ast.Set, ast.Dict, ast.List))):
+            declared = len(node.value.elts if isinstance(node.value, (ast.Set, ast.List)) else node.value.keys)
+    n_dict = len(BENIGN_SURVIVORS)
+    print(f"  declared literals: {declared}")
+    print(f"  runtime entries:   {n_dict}")
+    if declared is None:
+        print("FAIL: BENIGN_SURVIVORS dict declaration not found")
+        return False
+    ok = declared == n_dict
+    if not ok:
+        print("FAIL: declared literals != runtime entries "
+              f"({declared - n_dict} duplicate-key merges detected)")
+    return ok
+
 
 def audit_whitelist():
     """Cross-check BENIGN_SURVIVORS against the live mutant set.
@@ -8152,19 +8173,19 @@ def audit_whitelist():
     whose mutant is still produced (so a whitelist edit is a
     coverage decision, not a bookkeeping fix).
     """
-    live = {}             # desc -> src_rel
+    live = {}             # desc -> set of src_rel
     pairs = {}            # (orig, mut) -> list of (src_rel, line)
     for mod, (test_rel, curated_rules) in MUTANTS.items():
         src_path = mod.split("#")[0]
         for _pat, _rep, desc in curated_rules:
-            live.setdefault(desc, mod)
+            live.setdefault(desc, set()).add(src_path)
         try:
             rules, _ = _string_mutants(src_path, test_rel, mode="all")
             auto_rules, _ = auto_mutants(src_path, test_rel)
         except Exception:
             continue
         for _i, _rep, desc in rules + auto_rules:
-            live.setdefault(desc, src_path)
+            live.setdefault(desc, set()).add(src_path)
             m = _DESC_PAIR.match(desc)
             if m:
                 pairs.setdefault((m.group(1), m.group(2)), []).\
@@ -8175,6 +8196,14 @@ def audit_whitelist():
         if entry in seen:
             dup.append(entry)
         seen.add(entry)
+        pinned = _split_pinned(entry)
+        if pinned is not None:
+            pinned_src, bare = pinned
+            if bare in live and pinned_src in live[bare]:
+                healthy.append(entry)
+            else:
+                stale.append(entry)
+            continue
         if entry in live:
             healthy.append(entry)
             continue
@@ -8250,6 +8279,8 @@ def main():
                     help="with --module: string mutants on assignment/comparison lines too")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--audit-whitelist", action="store_true")
+    ap.add_argument("--check-whitelist-integrity", action="store_true",
+                    help="detect whitelist merge accidents (literal rows vs dict size)")
     args = ap.parse_args()
 
     if args.list:
@@ -8259,6 +8290,9 @@ def main():
 
     if args.audit_whitelist:
         ok = audit_whitelist()
+        sys.exit(0 if ok else 1)
+    if args.check_whitelist_integrity:
+        ok = check_whitelist_integrity()
         sys.exit(0 if ok else 1)
 
         return
@@ -8378,7 +8412,7 @@ def main():
             sys.exit("FATAL: source not restored byte-identical")
 
     for r in results:
-        if r["status"] in ("SURVIVED", "CRASHED", "INVALID-COMPILE") and r["desc"] in BENIGN_SURVIVORS:
+        if r["status"] in ("SURVIVED", "CRASHED", "INVALID-COMPILE") and (r["desc"] in BENIGN_SURVIVORS or f"{mod}#{r['desc']}" in BENIGN_SURVIVORS):
             r["status"] = "BENIGN-SURVIVED"
     strict = [r for r in results if r["status"] not in ("BENIGN-SURVIVED",)]
     killed = sum(1 for r in strict if r["status"] == "KILLED")
