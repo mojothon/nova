@@ -2326,6 +2326,28 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 维护模式首战:变异残留回归揪出 + 三重防线固化(332 轮)
+**回归发现**:维护验证抽查 query 主键 auto 面 →
+**BASELINE-FAIL**(sqlite OFFSET 语法错)→ 定位
+**src/nova/orm/query.mojo _build_update 的 `>= 0` 变异残留**
+(SELECT/DELETE 均 `> 0`,UPDATE 被某次探测中断的残留 flip
+污染,随 37d5db7 进入仓库)。**gates 9 道门无功能测试门,
+回归漏网多轮**——test_orm 官方任务确认红,还原 `> 0` 后绿。
+**三族残留扫描**:auto-str 翻转态/auto flip 翻转态/curated
+规则态,247 绑定全清(唯一残留即已修复项)。扫描器两版
+误报教训:desc 只含原行文本,翻转行必须用引擎 rep 或自行
+应用全部算子翻转。
+**三重防线固化**:①--audit-whitelist 新增 residue 段
+("source IS a mutant" 检测,退出码挂钩);②gates 新增
+orm-smoke 门(run_tests.sh --only test_orm.mojo,fast 从
+5 道升 6 道)——**功能测试首次进 gates**;③CI 审计步已挂
+(329 轮)。
+**教训**:探测中断(timeout kill)可致 backup/restore 的
+finally 不执行,变异残留在源码里——审计/残留扫描是唯一
+自动防线;fast gates 无测试门是长期盲区,orm-smoke 是
+第一个补上的测试门。
+fast(3981ms,6 道) + full(218s,9 道) gates 过。
+
 ## all-ops 覆盖收官:core/fsio#auto(330 轮)
 32 个 #auto 绑定键对账:31 个已在台账 all-ops 章节,
 唯一遗漏 core/fsio#auto 本轮补扫。

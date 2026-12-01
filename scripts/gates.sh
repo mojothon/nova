@@ -63,6 +63,7 @@ add "ffi-signature" "external_call 签名" "python3 scripts/check_external_call_
 add "hotpath" "热路径 evaluate" "bash scripts/hotpath_evaluate_gate.sh"
 add "deprecation" "弃用账本" "bash scripts/deprecation_ledger_gate.sh"
 add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
+add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 
 # ── full：多出来的两道都要过编译器 ─────────────────────────────────────
 if [ "$MODE" = "full" ]; then

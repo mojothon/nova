@@ -8188,6 +8188,37 @@ def audit_whitelist():
             (drifted if hit else stale).append(entry)
         else:
             stale.append(entry)
+    residue = []
+    for mod, (test_rel, rules) in MUTANTS.items():
+        src_path = mod.split("#")[0]
+        try:
+            lines = (ROOT / src_path).read_text().split("\n")
+            autos, _ = auto_mutants(src_path, test_rel)
+        except Exception:
+            continue
+        for _i, rep, desc in autos:
+            dm2 = _audit_re.match(r"auto: line (\d+) flip '", desc)
+            if not dm2:
+                continue
+            n2 = int(dm2.group(1))
+            cur = lines[n2 - 1].strip() if len(lines) >= n2 else ""
+            if cur == rep.strip():
+                residue.append(f"{src_path} line {n2}: {cur[:60]}")
+        for pat, rep2, name in rules:
+            if isinstance(pat, int):
+                continue
+            try:
+                text = (ROOT / src_path).read_text()
+            except Exception:
+                continue
+            if text.count(pat) == 0 and text.count(rep2) >= 1:
+                residue.append(f"{src_path}: {name[:60]}")
+    print(f"  residue (source IS a mutant): {len(residue)}")
+    for e in residue:
+        print(f"    {e}")
+    if residue:
+        print("FAIL: a source file is currently in a mutated state")
+
     print(f"whitelist entries: {len(BENIGN_SURVIVORS)}")
     print(f"  healthy (exact desc match): {len(healthy)}")
     print(f"  drifted (same pair, new line): {len(drifted)}")
@@ -8199,7 +8230,7 @@ def audit_whitelist():
     print(f"  duplicates: {len(dup)}")
     for e in dup:
         print(f"    {e}")
-    return not (stale or dup)
+    return not (stale or dup or residue)
 
 def main():
     ap = argparse.ArgumentParser()
