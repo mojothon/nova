@@ -2202,8 +2202,41 @@ String]("a", "b") 字面构造不行——append 循环;④row[9]
 越界错误是 'Row: column',Row.get('nope') 才是 'no column
 named'——钉错触发路径一次;⑤docstring 小写挂 warning 门。
 fast(1441ms) + full(192s) gates 过。str 面清零 **125 面**。
-## 基线(242 键 3521 发 + str 1545 发 = 3855 杀灭 + 870 良性存活 + 51 崩溃类;
-白名收编后活跃 str 发数 411:322 轮 64 白名 + mysql DSN 前缀钉 2 + sqlite_ffi URL/open 3 + rowvalue 错误文本 4 + async_engine 纯面 2 见证杀)
+## 字符串常量变异第四十三批:批 30 十五面(323 轮)
+**批 30 全清**:orm/query 八子键(bare/groupby/limoff/ops/
+orderby/proj/updexec/wherejoins)全绿、tasks/types 2/2、
+tasks/broker 17/17、tasks/scheduler 6/6、tasks/history 4/4、
+**tasks/redis_client 37/37**、**mcp/types 18/18**。
+**改绑(第三次)**:redis_client 原绑 test_redis_broker——
+**RESP 协议解析面在 test_redis_reply_parsing**——改绑。
+**redis_client 35 杀(三轮)**:①_feed_raising 断言从
+!= "" 升级为完整前缀钉(invalid integer/array length、
+unknown tag、malformed CRLF=行终止、missing CRLF=bulk 体、
+overflow、$-2);②命令回复类型错误 mock(_queued_pair
+socketpair 预置回复 x12:eval_int/eval_optional_text/hset/
+lpush/lrem/client_id/publish/exists/llen/lrange/keys/
+subscriber_count)+ hdel/brpop/brpoplpush;③pub/sub 形态
+(scalar push/empty push/unknown kind/三确认 kind 字段钉
+kind/channel/body/count);④server error _cmd 层钉(494
+desc 行号错位,与 480 同文本,手动 flip 验证真身)。
+**mcp_types 14 杀**:JsonRpcErrorResponse 三工厂 to_json
+消息钉、_bool_str True/False 往返、handler/agent_tool
+注册表按名分发往返( python lambda 经 evaluate 绕 Mojo
+closure 不转 PythonObject)。
+**白名 21 条**:FFI 符号名 flip 编译错 x8+C-API x4、
+375 EOF 不可触发(unavailable 前置拦截)、822/832 协议
+命令名 mock 不校验 wire、851 poll failed 无构造面、
+494 行号错位。
+**弯路六条**:①**mutate.py 同文本两处时 desc 行号可能
+错位——手动 flip 验证真身再决定白名**;②fn 已移除回 def;
+③RedisClient 不 ImplicitlyCopyable——helper 返回 pair
+用例内直接构造;④PythonObject is_none 不存在——
+Bool(py=x == Python.evaluate("None"));⑤brpoplpush 期待
+scalar,错误触发要用 ":5" 不是 "+OK";⑥borrowed 值
+transfer 无效挂 warning 门——去 ^。
+fast(1526ms) + full(215s) gates 过。str 面清零 **140 面**。
+## 基线(242 键 3521 发 + str 1558 发 = 3925 杀灭 + 878 良性存活 + 51 崩溃类;
+白名收编后活跃 str 发数 396:323 轮 21 白名 + redis_client 35 + mcp_types 14 见证杀;redis_client 改绑 test_redis_reply_parsing)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

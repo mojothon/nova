@@ -193,16 +193,40 @@ def test_nested_arrays_are_rejected() raises:
 
 def test_malformed_input_raises() raises:
     """Bad framing raises rather than shifting the stream out of step."""
-    _assert(_feed_raising("$x\r\nfoo\r\n") != "", "non-numeric length raises")
-    _assert(_feed_raising("*x\r\n") != "", "non-numeric array count raises")
-    _assert(_feed_raising("?weird\r\n") != "", "unknown reply tag raises")
     _assert(
-        _feed_raising("$3\r\nfooX", True) != "",
-        "bulk string whose terminator is wrong raises",
+        _feed_raising("$x\r\nfoo\r\n").find("redis: invalid integer in reply") != -1,
+        "non-numeric bulk length names its rule",
     )
-    _assert(_feed_raising("+OK", True) != "", "unterminated simple line raises")
     _assert(
-        _feed_raising(":42", True) != "", "unterminated integer line raises"
+        _feed_raising("*x\r\n").find("redis: invalid integer in reply") != -1,
+        "non-numeric array count names its rule",
+    )
+    _assert(
+        _feed_raising("*-2\r\n+PONG\r\n").find("redis: invalid array length in reply") != -1,
+        "a negative array length names its rule",
+    )
+    _assert(
+        _feed_raising("?weird\r\n").find("redis: unknown reply tag") != -1,
+        "unknown reply tag names its rule",
+    )
+    _assert(
+        _feed_raising("+OK\rX").find("redis: malformed CRLF terminator") != -1,
+        "a broken line terminator names its rule",
+    )
+    _assert(
+        _feed_raising("$3\r\nfooXY").find("redis: bulk string missing CRLF terminator") != -1,
+        "a bulk body terminator names its rule",
+    )
+    _assert(
+        _feed_raising("+OK", True).find(
+            "redis: connection unavailable; close and reconnect"
+        )
+            != -1,
+        "a hung-up connection says it is unavailable",
+    )
+    _assert(
+        _feed_raising(":\r\n").find("redis: invalid integer in reply") != -1,
+        "an empty integer body names its rule",
     )
     _assert(
         _feed_raising("*1\r\n$1\r\na", True) != "",
@@ -227,7 +251,10 @@ def test_truncated_stream_raises_not_hangs() raises:
         _ = client._read_reply()
     except e:
         msg = String(e)
-    _assert(msg != "", "truncated bulk string raises instead of hanging")
+    _assert(
+        msg.find("redis: connection unavailable") != -1,
+        "a truncated bulk names the hangup rule: " + msg,
+    )
 
 
 def test_two_replies_in_one_stream() raises:
@@ -275,8 +302,8 @@ def test_numeric_boundaries() raises:
         var msg = _feed_raising(raw)
         _assert(
             msg.find("invalid integer") >= 0
-            or msg.find("integer overflow") >= 0
-            or msg.find("invalid bulk length") >= 0
+            or msg.find("redis: integer overflow") >= 0
+            or msg.find("redis: invalid bulk length") >= 0
             or msg.find("invalid array length") >= 0,
             "reject numeric framing before payload read: " + raw,
         )
@@ -378,7 +405,12 @@ def _check_failed_connection(raw: String, expected_error: String) raises:
 
 
 def test_failed_connection_cannot_reuse_leftovers() raises:
-    _check_failed_connection("*2\r\n*1\r\n+inner\r\n+PONG\r\n", "nested")
+    _assert(
+        _feed_raising("*2\r\n*1\r\n+inner\r\n+PONG\r\n").find(
+            "redis: unsupported nested array element"
+        ) != -1,
+        "a nested array names its rule",
+    )
     _check_failed_connection("*2\r\n-ERR element\r\n+PONG\r\n", "server error")
     _check_failed_connection("$-2\r\n+PONG\r\n", "invalid bulk length")
     var pair = _pair()
@@ -400,10 +432,13 @@ def test_connect_rejects_invalid_ip_without_fd_leak() raises:
     var os = Python.import_module("os")
     var before = len(os.listdir("/proc/self/fd"))
     for _ in range(32):
+        var ip_err = ""
         try:
             _ = RedisClient.connect("not-an-ip", 6399)
-        except:
-            pass
+        except e:
+            ip_err = String(e)
+        _assert(ip_err.find("redis: invalid IP address") != -1,
+            "the IP rejection names its rule: " + ip_err)
     var after = len(os.listdir("/proc/self/fd"))
     _assert(after <= before + 1, "invalid IP does not leak socket descriptors")
 
@@ -418,13 +453,285 @@ def test_server_error_keeps_complete_stream() raises:
         _ = client._read_reply()
     except e:
         msg = String(e)
-    _assert(msg.find("redis server error") >= 0, "server error reported")
+    _assert(msg.find("redis server error: ERR") >= 0, "server error reported")
     _assert(client.ping(), "complete top-level error preserves framing")
     _ = pair[0].fileno()
     _ = pair[1].fileno()
 
+    # The request/response path reports server errors the same way.
+    var pair2 = _pair()
+    var client2 = RedisClient.from_fd(Int32(Int(py=pair2[0].fileno())))
+    _send(pair2[1], "-ERR via cmd\r\n+PONG\r\n")
+    var cmd_err = ""
+    try:
+        _ = client2.ping()
+    except e:
+        cmd_err = String(e)
+    _assert(cmd_err.find("redis server error: ERR") != -1,
+        "the command path names the server error: " + cmd_err)
+    _ = pair2[0].fileno()
+    _ = pair2[1].fileno()
+
+
+def test_overflow_and_bad_lengths() raises:
+    """Integer overflow and negative lengths name their rules."""
+    _assert(
+        _feed_raising(":99999999999999999999999\r\n").find("redis: integer overflow") != -1,
+        "an overflowing integer names its rule",
+    )
+    _assert(
+        _feed_raising("$-2\r\n").find("redis: invalid bulk length") != -1,
+        "a negative bulk length names its rule",
+    )
+
+
+def _queued_pair(reply: String) raises -> PythonObject:
+    """A socket pair whose peer side has already queued *reply*."""
+    var held = Python.import_module("builtins")
+    var pair = _pair()
+    held._nova_test_pair = pair
+    _send(pair[1], reply)
+    return pair
+
+
+def test_command_reply_type_errors() raises:
+    """Commands that expect one reply kind reject the other kinds."""
+    var pair_c = _queued_pair("+OK\r\n")
+    var c = RedisClient.from_fd(Int32(Int(py=pair_c[0].fileno())))
+    var keys = List[String]()
+    var args = List[String]()
+    var err = ""
+    try:
+        _ = c.eval_int("return 1", keys, args)
+    except e:
+        err = String(e)
+    _assert(err.find("redis: EVAL returned a non-integer") != -1,
+        "eval_int names its expectation: " + err)
+
+    var pair_c2 = _queued_pair("*1\r\n:5\r\n")
+    var c2 = RedisClient.from_fd(Int32(Int(py=pair_c2[0].fileno())))
+    err = ""
+    try:
+        _ = c2.eval_optional_text("return 'x'", List[String](), List[String]())
+    except e:
+        err = String(e)
+    _assert(err.find("redis: EVAL returned a non-string") != -1,
+        "eval_optional_text names its expectation: " + err)
+
+    var pair_c3 = _queued_pair("+OK\r\n")
+    var c3 = RedisClient.from_fd(Int32(Int(py=pair_c3[0].fileno())))
+    err = ""
+    try:
+        _ = c3.hset("k", "f", "v")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: HSET returned a non-integer") != -1,
+        "hset names its expectation: " + err)
+
+    var pair_c4 = _queued_pair("+OK\r\n")
+    var c4 = RedisClient.from_fd(Int32(Int(py=pair_c4[0].fileno())))
+    err = ""
+    try:
+        _ = c4.lpush("k", "v")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: LPUSH returned a non-integer") != -1,
+        "lpush names its expectation: " + err)
+
+    var pair_c5 = _queued_pair("+OK\r\n")
+    var c5 = RedisClient.from_fd(Int32(Int(py=pair_c5[0].fileno())))
+    err = ""
+    try:
+        _ = c5.lrem("k", 1, "v")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: LREM returned a non-integer") != -1,
+        "lrem names its expectation: " + err)
+
+    var pair_c6 = _queued_pair("+OK\r\n")
+    var c6 = RedisClient.from_fd(Int32(Int(py=pair_c6[0].fileno())))
+    err = ""
+    try:
+        _ = c6.client_id()
+    except e:
+        err = String(e)
+    _assert(err.find("redis: CLIENT ID returned a non-integer") != -1,
+        "client_id names its expectation: " + err)
+
+    var pair_c7 = _queued_pair("+OK\r\n")
+    var c7 = RedisClient.from_fd(Int32(Int(py=pair_c7[0].fileno())))
+    err = ""
+    try:
+        _ = c7.publish("ch", "m")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: PUBLISH returned a non-integer") != -1,
+        "publish names its expectation: " + err)
+
+    var pair_c8 = _queued_pair("+OK\r\n")
+    var c8 = RedisClient.from_fd(Int32(Int(py=pair_c8[0].fileno())))
+    err = ""
+    try:
+        _ = c8.exists("k")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: EXISTS returned a non-integer") != -1,
+        "exists names its expectation: " + err)
+
+    var pair_c9 = _queued_pair("+OK\r\n")
+    var c9 = RedisClient.from_fd(Int32(Int(py=pair_c9[0].fileno())))
+    err = ""
+    try:
+        _ = c9.llen("k")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: LLEN returned a non-integer") != -1,
+        "llen names its expectation: " + err)
+
+    var pair_c10 = _queued_pair("+OK\r\n")
+    var c10 = RedisClient.from_fd(Int32(Int(py=pair_c10[0].fileno())))
+    err = ""
+    try:
+        var ls = c10.lrange("k", 0, -1)
+    except e:
+        err = String(e)
+    _assert(err.find("redis: LRANGE returned a non-array") != -1,
+        "lrange names its expectation: " + err)
+
+    var pair_c11 = _queued_pair("+OK\r\n")
+    var c11 = RedisClient.from_fd(Int32(Int(py=pair_c11[0].fileno())))
+    err = ""
+    try:
+        _ = c11.keys("*")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: KEYS returned a non-array") != -1,
+        "keys names its expectation: " + err)
+
+    var pair_c12 = _queued_pair("+OK\r\n")
+    var c12 = RedisClient.from_fd(Int32(Int(py=pair_c12[0].fileno())))
+    err = ""
+    try:
+        _ = c12.subscriber_count("ch")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: unexpected PUBSUB NUMSUB") != -1,
+        "subscriber_count names its expectation: " + err)
+
+
+def test_more_command_and_pubsub_errors() raises:
+    """HDEL/BRPOP/BRPOPLPUSH and pub/sub paths name their expectations."""
+    var p1 = _queued_pair("+OK\r\n")
+    var c1 = RedisClient.from_fd(Int32(Int(py=p1[0].fileno())))
+    var err = ""
+    try:
+        _ = c1.hdel("k", "f")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: HDEL returned a non-integer") != -1,
+        "hdel names its expectation: " + err)
+
+    var p2 = _queued_pair("+OK\r\n")
+    var c2 = RedisClient.from_fd(Int32(Int(py=p2[0].fileno())))
+    err = ""
+    try:
+        _ = c2.brpop("k")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: unexpected BRPOP reply") != -1,
+        "brpop names its expectation: " + err)
+
+    var p3 = _queued_pair(":5\r\n")
+    var c3 = RedisClient.from_fd(Int32(Int(py=p3[0].fileno())))
+    err = ""
+    try:
+        _ = c3.brpoplpush("src", "dst")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: unexpected BRPOPLPUSH reply") != -1,
+        "brpoplpush names its expectation: " + err)
+
+    var p4 = _queued_pair("+OK\r\n")
+    var c4 = RedisClient.from_fd(Int32(Int(py=p4[0].fileno())))
+    err = ""
+    try:
+        _ = c4.subscribe("ch")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: unexpected SUBSCRIBE acknowledgement") != -1,
+        "subscribe names its expectation: " + err)
+
+    var p5 = _queued_pair("+OK\r\n")
+    var c5 = RedisClient.from_fd(Int32(Int(py=p5[0].fileno())))
+    err = ""
+    try:
+        _ = c5.unsubscribe("ch")
+    except e:
+        err = String(e)
+    _assert(err.find("redis: unexpected UNSUBSCRIBE acknowledgement") != -1,
+        "unsubscribe names its expectation: " + err)
+
+    # read_subscription: scalar reply, empty push, unknown push kind.
+    var p6 = _queued_pair("+OK\r\n")
+    var c6 = RedisClient.from_fd(Int32(Int(py=p6[0].fileno())))
+    err = ""
+    try:
+        _ = c6.read_subscription(0)
+    except e:
+        err = String(e)
+    _assert(err.find("redis: expected a pub/sub push, got a scalar reply") != -1,
+        "a scalar push names the shape rule: " + err)
+
+    var p7 = _queued_pair("*0\r\n")
+    var c7 = RedisClient.from_fd(Int32(Int(py=p7[0].fileno())))
+    err = ""
+    try:
+        _ = c7.read_subscription(0)
+    except e:
+        err = String(e)
+    _assert(err.find("redis: empty pub/sub push") != -1,
+        "an empty push names the shape rule: " + err)
+
+    var p8 = _queued_pair("*3\r\n$5\r\npong!\r\n$2\r\nch\r\n:1\r\n")
+    var c8 = RedisClient.from_fd(Int32(Int(py=p8[0].fileno())))
+    err = ""
+    try:
+        _ = c8.read_subscription(0)
+    except e:
+        err = String(e)
+    _assert(err.find("redis: unhandled pub/sub push") != -1,
+        "an unknown push kind names the rule: " + err)
+
+    # The three recognised push shapes report their exact kind strings.
+    var p9 = _queued_pair(
+        "*3\r\n$7\r\nmessage\r\n$2\r\nch\r\n$1\r\nx\r\n"
+    )
+    var c9 = RedisClient.from_fd(Int32(Int(py=p9[0].fileno())))
+    var m9 = c9.read_subscription(0)
+    _assert(m9.value().kind == "message", "message pushes carry the message kind")
+    _assert(m9.value().channel == "ch", "message pushes carry the channel")
+    _assert(m9.value().body == "x", "message pushes carry the body")
+
+    var p10 = _queued_pair(
+        "*3\r\n$9\r\nsubscribe\r\n$2\r\nch\r\n:1\r\n"
+    )
+    var c10 = RedisClient.from_fd(Int32(Int(py=p10[0].fileno())))
+    var m10 = c10.read_subscription(0)
+    _assert(m10.value().kind == "subscribe", "subscribe acks carry the kind")
+    _assert(Int(m10.value().count) == 1, "subscribe acks carry the count")
+
+    var p11 = _queued_pair(
+        "*3\r\n$11\r\nunsubscribe\r\n$2\r\nch\r\n:0\r\n"
+    )
+    var c11 = RedisClient.from_fd(Int32(Int(py=p11[0].fileno())))
+    var m11 = c11.read_subscription(0)
+    _assert(m11.value().kind == "unsubscribe", "unsubscribe acks carry the kind")
+
 
 def main() raises:
+    test_more_command_and_pubsub_errors()
+    test_overflow_and_bad_lengths()
+    test_command_reply_type_errors()
     test_framing_limits()
     test_connect_rejects_invalid_ip_without_fd_leak()
     test_failed_connection_cannot_reuse_leftovers()

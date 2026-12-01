@@ -43,6 +43,7 @@ from nova.mcp.types import (
     mcp_set_tools, mcp_get_tools_json,
     mcp_set_server_info, mcp_get_server_info,
     mcp_set_handler, mcp_get_handler, mcp_call_handler,
+    mcp_set_agent_tool, mcp_get_agent_tool,
 )
 
 from nova.mcp.server import (
@@ -154,6 +155,16 @@ def test_error_response_to_json() raises:
 
     var parsed = loads(json_str)
     assert_true(parsed.is_object(), "error should be a JSON object")
+    assert_true(
+        json_str.find("Method not found") != -1,
+        "the method-not-found reply carries its message: " + json_str,
+    )
+    var p_err = JsonRpcErrorResponse.invalid_params(98).to_json()
+    assert_true(p_err.find("Invalid params") != -1,
+        "the invalid-params reply carries its message: " + p_err)
+    var i_err = JsonRpcErrorResponse.internal_error(97).to_json()
+    assert_true(i_err.find("Internal error") != -1,
+        "the internal-error reply carries its message: " + i_err)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1268,6 +1279,36 @@ def test_py_dict_contains_edges() raises:
     # the probe left no stale error behind: a plain dict op still works
     assert_true(Int(py=d.__getitem__(PythonObject("k"))) == 1,
                 "no stale error flag after the non-dict probe")
+def test_mcp_types_store_helpers() raises:
+    """The registry store helpers round-trip through the global dict."""
+    mcp_set_server_info("StoreTest", "1.0", True, False, False)
+    var info = mcp_get_server_info()
+    assert_true(String(info["name"]) == "StoreTest",
+        "the server info round-trips")
+    assert_true(String(info["has_tools"]) == "True",
+        "a true flag reads back as True: " + String(info["has_tools"]))
+    assert_true(String(info["has_resources"]) == "False",
+        "a false flag reads back as False: " + String(info["has_resources"]))
+    # The handler and agent-tool registries round-trip by name.
+    var echo_fn = Python.evaluate("lambda args: args")
+    mcp_set_handler("echo", echo_fn)
+    var out = mcp_call_handler("echo", PythonObject("payload"))
+    assert_true(String(out) == "payload",
+        "the handler registry dispatches by name: " + String(out))
+
+    var conf = Python.dict()
+    conf["marker"] = PythonObject("snapshot-value")
+    mcp_set_agent_tool("agentTool", conf)
+    var got = mcp_get_agent_tool("agentTool")
+    assert_true(String(got["marker"]) == "snapshot-value",
+        "the agent-tool registry returns the snapshot")
+    var missing = mcp_get_agent_tool("no-such-tool")
+    assert_true(
+        Bool(py=missing == Python.evaluate("None")),
+        "a missing agent tool reads as None",
+    )
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -1279,6 +1320,7 @@ def main() raises:
     tests.append("test_parse_missing_method")
     tests.append("test_response_to_json")
     tests.append("test_error_response_to_json")
+    tests.append("test_mcp_types_store_helpers")
     tests.append("test_tool_input_schema_to_value")
     tests.append("test_empty_collections_are_omitted")
     tests.append("test_tool_to_value")
@@ -1327,6 +1369,8 @@ def main() raises:
                 test_response_to_json()
             elif name == "test_error_response_to_json":
                 test_error_response_to_json()
+            elif name == "test_mcp_types_store_helpers":
+                test_mcp_types_store_helpers()
             elif name == "test_tool_input_schema_to_value":
                 test_tool_input_schema_to_value()
             elif name == "test_empty_collections_are_omitted":

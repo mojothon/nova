@@ -671,6 +671,33 @@ BENIGN_SURVIVORS = {
     #   rowvalue 172 'TRUE' 真值词冗余——非显式 false 一律读 true,
     #   flip 后行为不变(白名);
     "auto-str: line 172 'TRUE' -> 'XRUE'",
+    # tasks/redis_client 批 30 (323 轮): 8 个 FFI 符号名 flip 编译错
+    #   (socket/connect/send/recv/close/select/inet_pton/htons);
+    #   375 EOF 读不可触发(前置 unavailable 拦截);494 desc 行号
+    #   错位(与 480 同文本,真身 480 已被 _cmd 层钉杀,手动 flip
+    #   验证);822/832 协议命令名 mock 不校验 wire;851 poll failed
+    #   无构造面;
+    "auto-str: line 77 'socket' -> 'Xocket'",
+    "auto-str: line 81 'connect' -> 'Xonnect'",
+    "auto-str: line 87 'send' -> 'Xend'",
+    "auto-str: line 107 'recv' -> 'Xecv'",
+    "auto-str: line 111 'close' -> 'Xlose'",
+    "auto-str: line 154 'select' -> 'Xelect'",
+    "auto-str: line 170 'inet_pton' -> 'Xnet_pton'",
+    "auto-str: line 174 'htons' -> 'Xtons'",
+    "auto-str: line 375 'redis: connection closed while reading' -> 'Xedis: connection closed while reading'",
+    "auto-str: line 494 'redis server error: ' -> 'Xedis server error: '",
+    "auto-str: line 822 'subscribe' -> 'Xubscribe'",
+    "auto-str: line 832 'unsubscribe' -> 'Xnsubscribe'",
+    "auto-str: line 851 'redis: connection poll failed' -> 'Xedis: connection poll failed'",
+    # mcp/types 批 30 (323 轮): 567/575/587/782 Python C-API 符号名
+    #   (HasAttrString/SetAttrString/PyDict_Next/AsUTF8AndSize flip 编译错);
+    "auto-str: line 567 'PyObject_HasAttrString' -> 'XyObject_HasAttrString'",
+    "auto-str: line 575 'PyObject_SetAttrString' -> 'XyObject_SetAttrString'",
+    "auto-str: line 587 'PyDict_Next' -> 'XyDict_Next'",
+    "auto-str: line 782 'PyUnicode_AsUTF8AndSize' -> 'XyUnicode_AsUTF8AndSize'",
+
+
 
 
 
@@ -2637,7 +2664,7 @@ MUTANTS = {
          'if _py_addr(h) == handler_addr:',
          'off() removes the survivor instead of the named handler'),
     ]),
-    "src/nova/tasks/redis_client.mojo": ("tests/test_redis_broker.mojo", [
+    "src/nova/tasks/redis_client.mojo": ("tests/test_redis_reply_parsing.mojo", [
         ('if ttl_sec >= 0:\n            args.append("EX")',
          'if False:\n            args.append("EX")',
          'the TTL argument never reaches the wire'),
