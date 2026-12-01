@@ -64,6 +64,7 @@ add "hotpath" "热路径 evaluate" "bash scripts/hotpath_evaluate_gate.sh"
 add "deprecation" "弃用账本" "bash scripts/deprecation_ledger_gate.sh"
 add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
+add "mojo-smoke" "辅助 mojo 编译冒烟" "bash scripts/mojo_smoke_gate.sh" "${MOJO_SMOKE_TIMEOUT:-1800}"
 
 # ── full：多出来的两道都要过编译器 ─────────────────────────────────────
 if [ "$MODE" = "full" ]; then

@@ -2326,6 +2326,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## gates 第七道:辅助 mojo 编译冒烟(336 轮)
+**盲区补全**:335 轮发现 scripts/ 不在任何覆盖里——新增
+scripts/mojo_smoke_gate.sh:scripts/*.mojo + deploy/
+bench-repro/*.mojo + packaging/downstream-verify/*.mojo
+逐一 mojo build 冒烟(-I src + python 链接 flags,不运行)。
+gates fast 6→7 道(49014ms,含 7 文件编译)。
+**门槛调通过程两课**:①根目录过期 nova.mojoc(1.0.0)会让
+-I . 撞编译错——辅助脚本用 -I src(与测试一致);②import
+nova 的脚本需 -lpython3.14 链接,与 test 二进制同 flags。
+fast(7 道) + full(10 道) gates 过。
+
 ## TODO 清零确认 + 慢车道基准修复复核(335 轮)
 **TODO 盘点**:src 零真实 TODO(323 轮盘点的 5 处均为
 \uXXXX 字面量误报)。
