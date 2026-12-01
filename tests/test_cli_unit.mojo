@@ -24,6 +24,7 @@ from nova.cli.commands import (
 )
 from nova.cli.options import parse_serve_options
 from nova.cli.scaffold import create_project, make_model
+from nova.cli.nova_cli import _dispatch
 from nova.testing.check import check
 from nova.version import __version__
 
@@ -50,6 +51,14 @@ def _help_args(flag: String) raises -> List[String]:
     args.append(flag)
     return args^
 
+
+def _cli_args(*parts: String) raises -> List[String]:
+    """Build an argv-style vector: executable name first."""
+    var args = List[String]()
+    args.append("nova")
+    for part in parts:
+        args.append(part)
+    return args^
 
 def _dict_bool(verdict: PythonObject, key: String) raises -> Bool:
     """Read one boolean out of the scaffold verdict dict."""
@@ -271,7 +280,76 @@ def test_doctor_flag_parses() raises:
     check(not none.doctor, "default run is not a doctor run")
 
 
+def test_cli_dispatch_branches() raises:
+    """Every dispatcher branch, driven without process argv.
+
+    ``run_cli`` reads the real argument vector, so its four command
+    branches and the unknown-command fallthrough never ran under
+    test; ``_dispatch`` accepts an injected vector, which pins the
+    ``run``/``serve`` alias pair, the ``create`` arity guard, both
+    help spellings, and the exit codes.
+    """
+    var no_args = _dispatch(List[String]())
+    check(no_args == 0, "no arguments prints help and exits 0")
+
+    # Both spellings dispatch into option parsing; --help takes the
+    # fast path (exit 0 without building anything), while a flipped
+    # command word would fall through to the unknown branch (exit 1).
+    var serve = _dispatch(_cli_args("serve", "--help"))
+    check(serve == 0, "serve dispatches into option parsing")
+    var run = _dispatch(_cli_args("run", "--help"))
+    check(run == 0, "run is an alias of serve")
+
+    var create_bare = _dispatch(_cli_args("create"))
+    check(create_bare == 1, "create without a name exits 1")
+
+    var help_long = _dispatch(_cli_args("--help"))
+    check(help_long == 0, "--help exits 0")
+    var help_short = _dispatch(_cli_args("-h"))
+    check(help_short == 0, "-h exits 0")
+
+    var unknown = _dispatch(_cli_args("frobnicate"))
+    check(unknown == 1, "an unknown command exits 1")
+
+    # The generator branches must dispatch to their real generators:
+    # run inside a scratch cwd, then verify the tree they materialised.
+    # A flipped command word would fall through to the unknown branch
+    # (exit 1) and build nothing.
+    var tempfile = Python.import_module("tempfile")
+    var os = Python.import_module("os")
+    var tmpdir = Python.evaluate(
+        "lambda t: t.mkdtemp(prefix='nova_dispatch_')"
+    )(tempfile)
+    var cwd = Python.evaluate("lambda o: o.getcwd()")(os)
+    var chdir = Python.evaluate("lambda o, d: o.chdir(d)")
+    try:
+        chdir(os, tmpdir)
+        var made = _dispatch(_cli_args("make:model", "Widget", "name:String"))
+        check(made == 0, "make:model dispatches into the generator")
+        var read = Python.evaluate("lambda f: open(f).read()")
+        var code = String(read(Python.evaluate(
+            "lambda d: d + '/src/app/widget_model.mojo'"
+        )(tmpdir)))
+        check(code.find("struct Widget") >= 0,
+            "the dispatched make:model materialises the model")
+
+        var created = _dispatch(_cli_args("create", "DispatchProj"))
+        check(created == 0, "create dispatches into the scaffold")
+        var listing = Python.evaluate(
+            "lambda d, o: o.listdir(d)"
+        )(tmpdir, os)
+        var saw_proj = False
+        for entry in listing:
+            if String(entry) == "DispatchProj":
+                saw_proj = True
+        check(saw_proj, "the dispatched create materialises the project")
+    except e:
+        chdir(os, cwd)
+        raise e
+    chdir(os, cwd)
+
 def main() raises:
+    test_cli_dispatch_branches()
     test_doctor_flag_parses()
     test_serve_option_parsing()
     test_make_model_materialises_snake_file()

@@ -14,7 +14,7 @@ from nova.cli.scaffold import create_project, make_model
 
 
 def run_cli() raises -> Int:
-    """Dispatch CLI arguments to the appropriate subcommand.
+    """Launch the CLI dispatcher on the process arguments.
 
     Mojo 1.0b2 prohibits ``def main()`` inside packages and also forbids
     mutable top-level control flow.  This function is the importable
@@ -26,8 +26,18 @@ def run_cli() raises -> Int:
         command failed (a failed build, a failed startup, or a
         ``--doctor`` report with a blocking check).
     """
-    var args = argv()
+    var argv_list = List[String]()
+    for a in argv():
+        argv_list.append(String(a))
+    return _dispatch(argv_list)
 
+
+def _dispatch(args: List[String]) raises -> Int:
+    """Dispatch already-collected CLI arguments to the subcommand.
+
+    Split out from :meth:`run_cli` so tests can drive every branch
+    without owning the process argument vector.
+    """
     # args[0] is the executable name itself; real arguments start at args[1].
     if len(args) < 2:
         print_help()

@@ -2256,8 +2256,32 @@ mcp/session 29 发为本批最大面,test_mcp_session 既有
 覆盖直接全钉。
 str 面清零总账 **160 面**(150 + 批 32 十面)。
 fast(1514ms) + full(240s) gates 过。
-## 基线(242 键 3521 发 + str 1701 发 = 4068 杀灭 + 922 良性存活 + 51 崩溃类;
-白名收编后活跃 str 发数 396:批 31/32 连续两批零白名全杀 143 发)
+## 字符串常量变异第四十六批:批 33 + NO-BINDING 补绑(326 轮)
+**批 33 全绿**:cli/dev 2/2、cli/scaffold 13/13、
+orm/pool_session 5/5、app 0/0(9 良性)、cli/interpreter
+0/0、orm/session 0/0 —— 33 发全灭 + 21 良性。
+**NO-BINDING 补绑三个**:core/lifecycle → test_lifecycle、
+cli/nova_cli → test_cli_unit、orm/driver → test_db_faults;
+补绑时插入位置撞进 dev 条目 override 列表中间(SyntaxError,
+移到条目边界后修复)。lifecycle/driver 无 str 发(0/0)。
+**nova_cli 3 杀 + 1 崩溃类**:run_cli 依赖进程 argv 无法
+注入 —— 最小重构抽 _dispatch(args: List[String]),run_cli
+桥接 Span→List;见证 test_cli_dispatch_branches 七分支
+(no-args/serve/run 别名/create 用法守卫/make:model 真实
+建树/create 真实建树/--help 双拼/unknown)。serve witness
+首版用未知 flag 触发了真实构建(BASELINE-FAIL,'std' 定位
+错),改 --help 快速路径观察;generator witness 用 tmpdir
++ chdir 真实物化验证。line 45 or 分隔段 flip 产生语法错
+入崩溃类。
+**弯路两条**:①write_to_file 全文件覆盖事故第一次发生
+(test_cli_unit 被截成插入片段)—— git checkout 恢复,
+改用 replace_in_file;②argv()^/argv_list^ 两次冗余
+transfer 挂 zero-warning 门(owned 返回值与 borrowed
+循环变量都无需 ^)。
+磁盘意外回落(99% → 49%,450G 释放)。full gates 过。
+str 面清零总账 **167 面**(160 + 七面 + nova_cli)。
+## 基线(243 键 3521 发 + str 1734 发 = 4102 杀灭 + 943 良性存活 + 52 崩溃类;
+白名收编后活跃 str 发数 396:批 33 cli/app/orm 七面 + nova_cli 补绑见证)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

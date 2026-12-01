@@ -2893,6 +2893,7 @@ MUTANTS = {
          'spec descs filter inverted — /docs leaks into spec'),
     ]),
     "src/nova/cli/dev.mojo": ("tests/test_hot_reload.mojo", [
+
         ('                if name.find(self._exclude_patterns[j]) != -1:',
          '                if name.find(self._exclude_patterns[j]) == -1:',
          'exclude pattern match inverted'),
@@ -2906,6 +2907,9 @@ MUTANTS = {
          '                        if mtime_changed and size_changed:',
          'change detector or->and'),
     ]),
+    "src/nova/core/lifecycle.mojo": ("tests/test_lifecycle.mojo", []),
+    "src/nova/cli/nova_cli.mojo": ("tests/test_cli_unit.mojo", []),
+    "src/nova/orm/driver.mojo": ("tests/test_db_faults.mojo", []),
     "src/nova/agent/http_approval.mojo": ("tests/test_agent_hitl.mojo", [
         ('    if not _is_configured():\n        return nova_json(\'{"error":"agent not configured"}\', 503)\n    var approval_id = req.param("approval_id")\n    var entry = _approval_get(approval_id)\n    if not _approval_has(approval_id):\n        return nova_json(\'{"error":"unknown approval_id"}\', 404)\n    var status = entry.status\n    if status != "pending":\n        return nova_json(\'{"error":"approval already decided (\' + status + \')"}\', 409)\n\n    _approval_set_field(approval_id, "decided", "yes")\n    _approval_set_field(approval_id, "status", "rejected")\n    _emit_approval_event(\n        "approval.rejected",\n        approval_id,\n        tool_name=entry.field("tool_name"),\n        tool_args=entry.field("tool_args"),\n    )\n    var persist_conn = _persist_conn()\n    if not _is_none(persist_conn):\n        persist_update_approval(persist_conn, approval_id, "rejected", "yes")\n        var tsk = entry.field("task_id")\n        if tsk != "":',
          '    if not _is_configured():\n        return nova_json(\'{"error":"agent not configured"}\', 503)\n    var approval_id = req.param("approval_id")\n    var entry = _approval_get(approval_id)\n    if _approval_has(approval_id):\n        return nova_json(\'{"error":"unknown approval_id"}\', 404)\n    var status = entry.status\n    if status == "pending":\n        return nova_json(\'{"error":"approval already decided (\' + status + \')"}\', 409)\n\n    _approval_set_field(approval_id, "decided", "yes")\n    _approval_set_field(approval_id, "status", "rejected")\n    _emit_approval_event(\n        "approval.rejected",\n        approval_id,\n        tool_name=entry.field("tool_name"),\n        tool_args=entry.field("tool_args"),\n    )\n    var persist_conn = _persist_conn()\n    if not _is_none(persist_conn):\n        persist_update_approval(persist_conn, approval_id, "rejected", "yes")\n        var tsk = entry.field("task_id")\n        if tsk != "":',
