@@ -2297,6 +2297,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 白名审计挂进 CI + 挂账盘点(329 轮)
+**CI 接线**:mutation-weekly job 在 curated suite 前加
+"Audit whitelist" 步(python3 tools/mutate.py
+--audit-whitelist,秒级,退出码即门)——白名漂移/陈旧
+从此由每周 CI 自动把关,不再依赖人工周期复查。
+**挂账盘点**:negotiation 4 条可杀候选(157#cmp1/177/
+236/578)275 轮已收官(2 转杀 + 2 白名)——台账 1384 行
+是旧章节文字,1390 行收官记录为准;ws/heartbeat 与
+agent/store 在批 31 已清(0 发/11 杀)。**300+ 轮的全部
+挂账均已清零,无遗留**。
+full gates 过。
+
 ## 白名审计子命令 --audit-whitelist 固化(328 轮)
 **工具落地**:mutate.py 新增 --audit-whitelist——不编译纯
 源码扫描,对 254 个绑定模块同时跑 auto-str(mode=all)与

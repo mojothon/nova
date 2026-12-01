@@ -762,6 +762,8 @@ jobs:
           cache: true
       - name: Pixi install (locked env)
         run: pixi install
+      - name: Audit whitelist (fast, exit code is the gate)
+        run: python3 tools/mutate.py --audit-whitelist
       - name: Run curated mutation suite (all modules)
         run: |
           set -o pipefail
