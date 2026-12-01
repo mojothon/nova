@@ -20,6 +20,7 @@ from nova.mcp.types import (
     JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
     _new_object, _new_array,
     mcp_get_tools_json, mcp_get_resources_json, mcp_get_prompts_json,
+    mcp_get_resource_templates_json,
     mcp_get_timeout_ms, mcp_get_lookup, mcp_lookup_resolve,
     mcp_get_agent_tool, mcp_get_server_info, mcp_get_handler,
     _mcp_store,
@@ -27,6 +28,7 @@ from nova.mcp.types import (
     MCP_INITIALIZE, MCP_INITIALIZED,
     MCP_TOOLS_LIST, MCP_TOOLS_CALL,
     MCP_RESOURCES_LIST, MCP_RESOURCES_READ,
+    MCP_RESOURCES_TEMPLATES_LIST,
     MCP_PROMPTS_LIST, MCP_PROMPTS_GET,
     MCP_PING,
 )
@@ -215,6 +217,8 @@ def _dispatch_method(method: String, rpc_req: JsonRpcRequest) raises -> Value:
         return _handle_resources_list()
     if method == MCP_RESOURCES_READ:
         return _handle_resources_read(rpc_req)
+    if method == MCP_RESOURCES_TEMPLATES_LIST:
+        return _handle_resource_templates_list()
     if method == MCP_PROMPTS_LIST:
         return _handle_prompts_list()
     if method == MCP_PROMPTS_GET:
@@ -394,6 +398,14 @@ def _handle_resources_list() raises -> Value:
     var resources_json = mcp_get_resources_json()
     var result = _new_object()
     result.set("resources", loads(resources_json))
+    return result^
+
+
+def _handle_resource_templates_list() raises -> Value:
+    """Handle resources/templates/list — registered URI templates."""
+    var templates_json = mcp_get_resource_templates_json()
+    var result = _new_object()
+    result.set("templates", loads(templates_json))
     return result^
 
 

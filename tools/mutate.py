@@ -510,7 +510,7 @@ BENIGN_SURVIVORS = {
     #   542 跨引号段(319 轮);
     "auto-str: line 542 'sampling_results' -> 'Xampling_results'",
     # registration/server 批 26 (320 轮): docstring McpServerInfo 示例;
-    "auto-str: line 38 'My Server' -> 'Xy Server'",
+    "auto-str: line 39 'My Server' -> 'Xy Server'",
     "auto-str: line 33 'MyTools' -> 'XyTools'",
     "auto-str: line 77 'MyTools' -> 'XyTools'",
     # mcp/client 批 26 (320 轮): 17/20 docstring McpClient 示例;
@@ -528,16 +528,16 @@ BENIGN_SURVIVORS = {
     #   raise 消息被 handler 泛化为 Internal error 不透传;475
     #   timeout 已被手写变异覆盖;262/269 logging/sampling caps
     #   无用例声明;
-    "auto-str: line 87 'Py_IsNone' -> 'Xy_IsNone'",
-    "auto-str: line 225 'Unknown method: ' -> 'Xnknown method: '",
-    "auto-str: line 296 'Missing params for tools/call' -> 'Xissing params for tools/call'",
-    "auto-str: line 407 'Missing params for resources/read' -> 'Xissing params for resources/read'",
-    "auto-str: line 438 'Missing params for prompts/get' -> 'Xissing params for prompts/get'",
-    "auto-str: line 475 'tool timed out after ' -> 'Xool timed out after '",
-    "auto-str: line 262 'True' -> 'Xrue'",
-    "auto-str: line 269 'True' -> 'Xrue'",
+    "auto-str: line 89 'Py_IsNone' -> 'Xy_IsNone'",
+    "auto-str: line 229 'Unknown method: ' -> 'Xnknown method: '",
+    "auto-str: line 300 'Missing params for tools/call' -> 'Xissing params for tools/call'",
+    "auto-str: line 419 'Missing params for resources/read' -> 'Xissing params for resources/read'",
+    "auto-str: line 450 'Missing params for prompts/get' -> 'Xissing params for prompts/get'",
+    "auto-str: line 487 'tool timed out after ' -> 'Xool timed out after '",
+    "auto-str: line 266 'True' -> 'Xrue'",
+    "auto-str: line 273 'True' -> 'Xrue'",
     #   168 response-frame sid 头在 test_mcp_sse 层覆盖;
-    "auto-str: line 168 'MCP-Session-Id' -> 'XCP-Session-Id'",
+    "auto-str: line 170 'MCP-Session-Id' -> 'XCP-Session-Id'",
     # orm/relationships 批 27 (321 轮): 40/42 struct 注释;
     #   153 跨引号段;
     "auto-str: line 40 'has_many' -> 'Xas_many'",
@@ -693,10 +693,10 @@ BENIGN_SURVIVORS = {
     "auto-str: line 851 'redis: connection poll failed' -> 'Xedis: connection poll failed'",
     # mcp/types 批 30 (323 轮): 567/575/587/782 Python C-API 符号名
     #   (HasAttrString/SetAttrString/PyDict_Next/AsUTF8AndSize flip 编译错);
-    "auto-str: line 567 'PyObject_HasAttrString' -> 'XyObject_HasAttrString'",
-    "auto-str: line 575 'PyObject_SetAttrString' -> 'XyObject_SetAttrString'",
-    "auto-str: line 587 'PyDict_Next' -> 'XyDict_Next'",
-    "auto-str: line 782 'PyUnicode_AsUTF8AndSize' -> 'XyUnicode_AsUTF8AndSize'",
+    "auto-str: line 600 'PyObject_HasAttrString' -> 'XyObject_HasAttrString'",
+    "auto-str: line 608 'PyObject_SetAttrString' -> 'XyObject_SetAttrString'",
+    "auto-str: line 620 'PyDict_Next' -> 'XyDict_Next'",
+    "auto-str: line 824 'PyUnicode_AsUTF8AndSize' -> 'XyUnicode_AsUTF8AndSize'",
     # http/http3 批 34 (327 轮): pthread_join/PyGILState_Ensure FFI
     #   符号名 flip(前者编译错,后者无观察面);
     "auto-str: line 86 'pthread_join' -> 'Xthread_join'",
@@ -1414,8 +1414,8 @@ BENIGN_SURVIVORS = {
     # DISTINCT equal-length keys cannot both be prefixes of one
     # URI (they would have to be identical), so later-vs-first
     # never decides anything; pigeonhole argument.
-    "auto: line 601 flip 'if ptr == 0 or n <= 0:'",
-    "auto: line 792 flip 'if k.byte_length() >= best.byte_length():'",
+    "auto: line 634 flip 'if ptr == 0 or n <= 0:'",
+    "auto: line 834 flip 'if k.byte_length() >= best.byte_length():'",
     # http/negotiation auto flips (218 轮定性,#etag 绑定联合口径;
     # #cond/#reval 的 q/协商/条件存活经 #etag 绑定见证联合杀灭):
     # 86/92 append a piece whose value contains ';' or 'q=' — such

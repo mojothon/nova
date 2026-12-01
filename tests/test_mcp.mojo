@@ -36,7 +36,7 @@ from nova.mcp.types import (
     JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
     McpServerInfo, McpServerCapabilities,
     McpTool, ToolInputProperty, ToolInputSchema,
-    McpResource, McpPrompt,
+    McpResource, McpResourceTemplate, McpPrompt,
     _new_object, _new_array,
     build_text_content, build_tool_result,
     try_get_string, try_get_int, try_get_value,
@@ -44,6 +44,7 @@ from nova.mcp.types import (
     mcp_set_server_info, mcp_get_server_info,
     mcp_set_handler, mcp_get_handler, mcp_call_handler,
     mcp_set_agent_tool, mcp_get_agent_tool,
+    mcp_set_resource_templates_json, mcp_get_resource_templates_json,
 )
 
 from nova.mcp.server import (
@@ -652,6 +653,63 @@ def test_mcp_integration_resources_read() raises:
     assert_true(contents.is_array(), "contents should be an array")
     assert_true(contents[Int(0)]["text"].string_value() == "hello resource", "resource text should match")
 
+
+def _template_server() raises -> McpServer:
+    var caps = McpServerCapabilities(resources=True)
+    var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
+    server.register_resource_template(
+        McpResourceTemplate(
+            uri_template="file:///{path}", name="Project files",
+            description="Read files under the project root",
+            mime_type="text/plain"),
+    )
+    return server^
+
+
+def test_mcp_integration_resource_templates_list() raises:
+    """Resources/templates/list returns registered URI templates."""
+    mcp_init_server(_template_server())
+
+    var app = Nova()
+    app.post("/mcp", mcp_handler)
+
+    var client = TestClient.from_app(app)
+
+    var body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":9,"method":"resources/templates/list"}'
+    )
+    var headers = HeaderMap()
+    headers.set("Content-Type", "application/json")
+
+    var resp = client.post("/mcp", body=body^, headers=headers^)
+    assert_true(resp.status == 200, "templates/list should return 200 OK")
+
+    var parsed = body_json(resp)
+    var templates = parsed["result"]["templates"]
+    assert_true(templates.is_array(), "templates should be an array")
+
+    assert_true(
+        templates[Int(0)]["uriTemplate"].string_value() == "file:///{path}",
+        "uriTemplate should match",
+    )
+    assert_true(
+        templates[Int(0)]["name"].string_value() == "Project files",
+        "template name should match",
+    )
+
+
+def test_mcp_resource_template_store_roundtrip() raises:
+    """Template JSON survives the store roundtrip like resources do."""
+    mcp_set_resource_templates_json(
+        '[{"uriTemplate":"sqlite:///{table}","name":"Tables"}]'
+    )
+    var got = mcp_get_resource_templates_json()
+    assert_true(
+        got.find("uriTemplate") != -1 and got.find("sqlite:///{table}") != -1,
+        "template store roundtrip",
+    )
+    # restore empty so later integration tests see a clean store
+    mcp_set_resource_templates_json("[]")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 8: prompts/list + prompts/get
@@ -1403,6 +1461,10 @@ def main() raises:
                 test_mcp_integration_resources_list()
             elif name == "test_mcp_integration_resources_read":
                 test_mcp_integration_resources_read()
+            elif name == "test_mcp_integration_resource_templates_list":
+                test_mcp_integration_resource_templates_list()
+            elif name == "test_mcp_resource_template_store_roundtrip":
+                test_mcp_resource_template_store_roundtrip()
             elif name == "test_mcp_integration_prompts_list":
                 test_mcp_integration_prompts_list()
             elif name == "test_mcp_integration_prompts_get":

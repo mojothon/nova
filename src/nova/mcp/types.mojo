@@ -444,6 +444,39 @@ struct McpResource(Movable, Copyable):
         return v^
 
 
+struct McpResourceTemplate(Movable, Copyable):
+    """Registered MCP URI template (RFC 6570 level-1 style).
+
+    Surfaces through ``resources/templates/list`` so clients can
+    discover parameterised resources without probing URIs.
+    """
+    var uri_template: String
+    var name: String
+    var description: String
+    var mime_type: String
+
+    def __init__(
+        out self,
+        uri_template: String = "",
+        name: String = "",
+        description: String = "",
+        mime_type: String = "text/plain",
+    ):
+        self.uri_template = uri_template
+        self.name = name
+        self.description = description
+        self.mime_type = mime_type
+
+    def to_value(self) raises -> Value:
+        var v = _new_object()
+        v.set("uriTemplate", Value(self.uri_template))
+        v.set("name", Value(self.name))
+        if self.description != "":
+            v.set("description", Value(self.description))
+        if self.mime_type != "":
+            v.set("mimeType", Value(self.mime_type))
+        return v^
+
 struct McpPrompt(Movable, Copyable):
     """Registered MCP prompt template."""
     var name: String
@@ -717,6 +750,15 @@ def mcp_get_prompts_json() raises -> String:
     var store = _mcp_store()
     return String(store.get(PythonObject("prompts"), PythonObject("[]")))
 
+
+def mcp_set_resource_templates_json(templates_json: String) raises:
+    var store = _mcp_store()
+    store[PythonObject("resource_templates")] = PythonObject(templates_json)
+
+
+def mcp_get_resource_templates_json() raises -> String:
+    var store = _mcp_store()
+    return String(store.get(PythonObject("resource_templates"), PythonObject("[]")))
 
 def mcp_set_timeout_ms(ms: Int) raises:
     var store = _mcp_store()

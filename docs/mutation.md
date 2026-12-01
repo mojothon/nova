@@ -2330,6 +2330,27 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## P0 收官:MCP resources/templates/list 实现(339 轮)
+**Agent 报告 P0-4 现状核查**(research_report_nova_agent_
+benchmark.md,2026-08):P0 四项中三项已实现(structured
+output/并行工具/agent 真流)——唯一剩余 templates/list
+本轮补齐。
+**实现**(TDD 先红后绿):①types.mojo McpResourceTemplate
+struct(uriTemplate 序列化)+ 双存取器;②registration
+register_resource_template + mcp_init_server 序列化;
+③dispatch MCP_RESOURCES_TEMPLATES_LIST 分支 + handler;
+④__init__ 导出;⑤test_mcp 两用例(集成 + store 往返)。
+mcp 38/38 全绿;dispatch str 重扫 25/25 零裸 SURV。
+**白名行号重定位两次事故**:①字符串 replace 把跨模块同
+文本键合并(778→699,checkout 恢复);②无模块归属判定
+致错配再合并(778→760)。**最终安全法**:git diff 行偏移
+映射旧→新行号 + 单键 count==1 替换 + 手工精修 4 条
+(registration +1 行/dispatch +4 行)——778/778 全健康。
+**长期课**:白名键无模块标识,同文本对跨模块撞车——后续
+白名键应带模块前缀。
+**零警告门收编**:测试里 owned 返回值冗余 ^ 一处,去除。
+fast(7 道) + full(10 道) gates 过。
+
 ## 终局图口径修正(338 轮)
 **一致性问题**:终局图与基线行把 curated 发数与两面合计
 杀灭用等号连写(3541 发 = 4118 杀 + ...)——3541 是

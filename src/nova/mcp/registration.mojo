@@ -13,8 +13,9 @@ from json.prelude import dumps
 
 from nova.mcp.types import (
     McpServerInfo, McpServerCapabilities,
-    McpTool, McpResource, McpPrompt,
+    McpTool, McpResource, McpResourceTemplate, McpPrompt,
     _new_array,
+    mcp_set_resource_templates_json,
     mcp_set_tools, mcp_set_resources, mcp_set_prompts,
     mcp_set_timeout_ms, mcp_set_lookup,
     mcp_set_server_info, mcp_set_handler,
@@ -49,6 +50,7 @@ struct McpServer(Movable):
     var tools: List[McpTool]
     var resources: List[McpResource]
     var prompts: List[McpPrompt]
+    var resource_templates: List[McpResourceTemplate]
     var tool_timeout_ms: Int
 
     def __init__(
@@ -62,6 +64,7 @@ struct McpServer(Movable):
         self.tools = List[McpTool]()
         self.resources = List[McpResource]()
         self.prompts = List[McpPrompt]()
+        self.resource_templates = List[McpResourceTemplate]()
         self.tool_timeout_ms = tool_timeout_ms
 
     def register_tool(mut self, tool: McpTool, handler: PythonObject) raises:
@@ -87,6 +90,18 @@ struct McpServer(Movable):
         var key = resource.handler_name if resource.handler_name != "" else resource.uri
         mcp_set_handler(key, handler)
         self.resources.append(resource.copy())
+
+    def register_resource_template(
+        mut self, template: McpResourceTemplate
+    ) raises:
+        """Register a URI template for ``resources/templates/list``.
+
+        Templates are pure discovery data — no handler is bound;
+        ``resources/read`` resolution stays with the concrete
+        resources registered for the matching scheme.
+        """
+        self.capabilities.has_resources = True
+        self.resource_templates.append(template.copy())
 
     def register_prompt(mut self, prompt: McpPrompt, handler: PythonObject) raises:
         """Register a prompt with a Python callable handler.
@@ -130,6 +145,11 @@ def mcp_init_server(var server: McpServer) raises:
     for i in range(len(server.prompts)):
         prompts_arr.append(server.prompts[i].to_value())
     mcp_set_prompts(dumps(prompts_arr))
+
+    var templates_arr = _new_array()
+    for i in range(len(server.resource_templates)):
+        templates_arr.append(server.resource_templates[i].to_value())
+    mcp_set_resource_templates_json(dumps(templates_arr))
 
     # uri/name → handler-name lookup so resources/read and prompts/get
     # can resolve the handler from the request payload.
