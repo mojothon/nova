@@ -52,6 +52,7 @@ class _State:
     tool_args = '{"a": 1, "b": 2}'
     require_key = ""
     require_tools = False
+    no_usage = False
 
 
 STREAM_TEXT = "Hello from streaming mock!"
@@ -254,6 +255,41 @@ class Handler(BaseHTTPRequestHandler):
                         },
                     ],
                 }
+        elif _State.mode == "parallel_unknown":
+            # Mixed batch: one parallelizable MCP tool + one unknown
+            # name.  The batch must come back empty (sequential
+            # fallback), add executes there, then the unknown tool
+            # surfaces its error.
+            if has_tool_result:
+                finish = "stop"
+                message = {
+                    "role": "assistant",
+                    "content": "Mixed batch done.",
+                }
+            else:
+                finish = "tool_calls"
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_mix_1",
+                            "type": "function",
+                            "function": {
+                                "name": "add",
+                                "arguments": '{"a": 1, "b": 2}',
+                            },
+                        },
+                        {
+                            "id": "call_mix_2",
+                            "type": "function",
+                            "function": {
+                                "name": "ghost_tool",
+                                "arguments": "{}",
+                            },
+                        },
+                    ],
+                }
         elif has_tool_result:
             # The model saw the tool result and now answers.
             finish = "stop"
@@ -284,8 +320,15 @@ class Handler(BaseHTTPRequestHandler):
             "object": "chat.completion",
             "model": body.get("model", "mock-gpt"),
             "choices": [{"index": 0, "message": message, "finish_reason": finish}],
-            "usage": {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18},
         }
+        # --no-usage omits the usage block entirely: the provider then
+        # reports tokens as -1, driving the engine loop's estimate
+        # fallback (the only path that exercises prompt/completion
+        # token estimation).
+        if not _State.no_usage:
+            payload["usage"] = {
+                "prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18,
+            }
         data = json.dumps(payload).encode("utf-8")
 
         self.send_response(200)
@@ -401,6 +444,7 @@ def main():
     ):
         _State.tool_name = sys.argv[3]
         _State.tool_args = '{"a": 1, "b": 2}'
+    _State.no_usage = "--no-usage" in sys.argv
     if "--require-key" in sys.argv:
         idx = sys.argv.index("--require-key")
         if idx + 1 < len(sys.argv):

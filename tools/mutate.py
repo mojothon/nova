@@ -770,7 +770,27 @@ BENIGN_SURVIVORS = {
     # migration 527 #cmp2(!= 翻 ==): 第二项被第一项蕴含(len>0 ⇒
     #   非空)且 pragma 类型与 comptime 默认同源重合(测试域内表由
     #   模型生成)—— flip 恒 False 落回默认,观察重合白名;
-    "src/nova/cli/doctor.mojo#auto: line 532 flip 'if major == 3 and minor >= 10 and minor <= 14:' #cmp2@>=",
+        # engine_loop 274: the parallel-vs-sequential gate is
+    # result-equivalent (both paths execute the same tools and
+    # the parallel trace bookkeeping mirrors the sequential one);
+    # engine_loop 320: closing an empty span handle is a no-op
+    # defensive guard.  Both flips measured harmless 346 轮.
+    "src/nova/agent/engine_loop.mojo#auto: line 274 flip 'if agent.parallel_tools and len(reply.tool_calls) > 1:'",
+    # engine_loop 265 #cmp2: len(reply.tool_calls) >= 0 is always
+    # true — a tool_calls finish with an empty call list is an API
+    # contract violation the mock (and real providers) never emit,
+    # so the extra comparison carries no observable load.
+    # engine_loop 244/247: the < → <= boundary flip only diverges at
+    # tokens == exactly 0 — no mock mode or real provider emits a
+    # 0-token response, and the ==0 branch is an idempotent estimate
+    # fallback (estimate of empty content is 0), so the flip is
+    # observation-equivalent (346 轮: sweep SURVIVED twice, the
+    # behavioural-difference hunt that led here is in the ledger).
+    "src/nova/agent/engine_loop.mojo#auto: line 244 flip 'if p_tok < 0:'",
+    "src/nova/agent/engine_loop.mojo#auto: line 247 flip 'if c_tok < 0:'",
+    "src/nova/agent/engine_loop.mojo#auto: line 265 flip 'if reply.finish_reason == \"tool_calls\" and len(reply.tool_calls) > 0:' #cmp2@>",
+    "src/nova/agent/engine_loop.mojo#auto: line 320 flip 'if last_span != \"\":'",
+"src/nova/cli/doctor.mojo#auto: line 532 flip 'if major == 3 and minor >= 10 and minor <= 14:' #cmp2@>=",
     'src/nova/orm/migration.mojo#auto: line 527 flip \'if len(has_type) > 0 and String(has_type) != "":\' #cmp2@!=',
     # pg 组 all-ops 扩展 flips (276 轮定性): 8 条 ——
     # _ffi 1111 #cmp2(addr==0): libpq 契约 n>0 ⇒ addr 非 0

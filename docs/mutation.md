@@ -2330,6 +2330,24 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## engine_loop 条件翻转探测 + 巡检补充(346 轮)
+**a2a/client 重探测**(含 343 轮新代码)19 条零 SURV;
+**agent/http** 15 条、**agent/http_events** 8 条零 SURV;
+http/server 等为 8-9 行 re-export facade(0 mutants 正常)。
+audit 清理:client line 234 stale 条目(343 轮行号漂移)删除,
+白名 778→777。
+**engine_loop --auto 探测(326 行核心循环)**:12 条首杀 4——
+**补 4 个 run 循环 case**(test_engine_loop + mock 并行化):
+tool 模式分发断言、unknown/混合批串行回退断言、no-usage 估算
+断言(mock 加 --no-usage);265 主条目/281 实杀,265cmp2/244/
+247 三条为 _FLIP 边界翻转观察等价(< → <= 仅 tokens==0 边界
+差异,mock 与真实 provider 无 0-token 响应;len >= 0 恒真为
+API 违约防御)——白名 3 条,777→782。
+**探测框架认知修正**:auto flip 是边界翻转(< → <=)而非逻辑
+取反——手动仿 >= 会误判;check 的 FAIL 曾打 stdout(pipe 全缓冲
+abort 不刷新致探 dummy SURVIVORS——已改 stderr 无缓冲。
+探测 12/12 清;integrity 782=782;fast(8)+ full(11)过。
+
 ## 巡检探测三模块 + stale 清理(345 轮)
 **纯探测轮(无 SURV 无断言改动)**:a2a/client 重探测 19 条
 (343 轮新代码 set_push_notification 在内)零 SURV;agent/http

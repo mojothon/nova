@@ -9,6 +9,7 @@ test runners catch genuine regressions.
 """
 
 from std.os import abort
+from std.python import Python
 
 
 def check(cond: Bool, msg: String = "check failed") raises:
@@ -23,8 +24,13 @@ def check(cond: Bool, msg: String = "check failed") raises:
         msg: Human-readable failure message (printed before aborting).
     """
     if not cond:
-        print()
-        print("*** NOVA TEST FAIL: " + msg)
-        print("    (aborting — exit 132; fix before trusting this suite)")
-        print()
+        # Write the failure to stderr, not stdout: stdout is a full
+        # buffer on pipe runners, and abort() below does not flush it —
+        # mutation probes (tools/mutate.py) key off "FAIL" in the
+        # captured output, and a buffered-away FAIL turned real kills
+        # into phantom SURVIVED rows (measured 346 轮).  stderr is
+        # unbuffered, so the message survives the abort.
+        var err = Python.import_module("sys").stderr
+        _ = err.write("\n*** NOVA TEST FAIL: " + msg + "\n")
+        _ = err.write("    (aborting — exit 132; fix before trusting this suite)\n\n")
         abort()
