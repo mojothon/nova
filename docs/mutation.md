@@ -2297,6 +2297,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## all-ops 覆盖收官:core/fsio#auto(330 轮)
+32 个 #auto 绑定键对账:31 个已在台账 all-ops 章节,
+唯一遗漏 core/fsio#auto 本轮补扫。
+**fsio#auto 20 发 = 16 杀 + 3 良性 + 4 崩溃类**,零裸 SURV:
+4 CRASHED 全部是 `if f == 0:` 文件句柄零值守卫翻转——
+空句柄进入 open/close/seek 路径直接崩溃,与 md5 padding、
+router 越界族同型,**killed-equivalent 入账**。
+**all-ops(auto 条件翻转)覆盖正式收官**:32/32 键全扫。
+基线并入 fsio#auto:255 键 3541 发 = 4118 杀 + 948 良性
++ 56 崩溃。
+fast(1731ms) + full(324s) gates 过。
+
 ## 白名审计挂进 CI + 挂账盘点(329 轮)
 **CI 接线**:mutation-weekly job 在 curated suite 前加
 "Audit whitelist" 步(python3 tools/mutate.py
@@ -2330,8 +2342,8 @@ auto 两族生成器 + curated 规则 desc,与 BENIGN_SURVIVORS
 362 auto/curated),curated 规则三元组第三元就是运行时
 desc,叙述名即白名键。
 fast(1755ms) + full(279s) gates 过。
-## 基线(254 键 3521 发 + str 1736 发 = 4102 杀灭 + 945 良性存活 + 52 崩溃类;
-白名 778 条经 --audit-whitelist 全量审计:778/778 健康)
+## 基线(255 键 3541 发 = 4118 杀灭 + 948 良性存活 + 56 崩溃类;
+白名 778 条全健康;--audit-whitelist 已挂 mutation-weekly CI)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)
