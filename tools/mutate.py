@@ -57,6 +57,13 @@ BENIGN_SURVIVORS = {
     # answers False ((acc >> 1) < 0 is impossible on UInt64), so the
     # flip is observation-equivalent (351 轮).
     "src/nova/observability/sampler.mojo#auto: line 111 flip 'if ratio <= 0.0:'",
+    # otlp 192/348 #cmp2: the success-window upper bound flip is the
+    # < -> <= boundary expansion (< 300 becomes <= 299) — status 299
+    # is still inside the window, so the flip is observation-
+    # equivalent; the 299 drain test added 352 轮 pins the real
+    # boundary semantics anyway.
+    "src/nova/observability/otlp.mojo#auto: line 192 flip 'if 200 <= status < 300:' #cmp2@<",
+    "src/nova/observability/otlp.mojo#auto: line 348 flip 'if status >= 200 and status < 300:' #cmp2@<",
     "src/nova/ws/app.mojo#auto-str: line 55 'NovaWS' -> 'XovaWS'",
     "src/nova/ws/app.mojo#auto-str: line 77 'NovaWS' -> 'XovaWS'",
     # auto-str 试点白名 (278 轮定性) ——

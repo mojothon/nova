@@ -2330,6 +2330,15 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## health/otlp 条件翻转深化(352 轮)
+**health --auto 5/5 全杀**(既有面已够)。**otlp --auto 8 条
+首杀 5**:252 空 VERSION fallback 缺测试——补
+test_sdk_version_empty_file(tmpdir+空白 VERSION,断言 1.0.0)
+实杀;192/348 #cmp2 为 <→<= 边界扩张(299 仍在窗口)观察等价
+白名——**顺带补 test_export_mock_299**(mock 加 status 参数)
+钉死 299 drain 语义——**8/8 清**。integrity 792=792。
+fast(8)+ full(11)过。
+
 ## sampler 深化 + poll 签名冲突修复(351 轮)
 **sampler --auto(概率采样面)**:18 条首杀 12——SURV 集中在
 _hex_digit_value 的双臂边界('9'/'a'/'f'/'A'/'F' 六向),现有

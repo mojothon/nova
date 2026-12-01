@@ -59,6 +59,9 @@ import threading
 import time
 
 _REQUESTS = []
+# [status]: configurable so tests can pin the 2xx success window's upper
+# boundary (299 must drain the store exactly like 200 does).
+_STATUS = [200]
 # [first request, every request after it]: a collector that has to work
 # through two overlapping exports may answer them in any order, and the
 # interesting one is "the export that started earlier finishes later".
@@ -79,7 +82,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             }
         )
         time.sleep(_DELAYS[0] if len(_REQUESTS) == 1 else _DELAYS[1])
-        self.send_response(200)
+        self.send_response(_STATUS[0])
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b'{"partialSuccess":{}}')
@@ -88,7 +91,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def start_mock(first_delay=0.0, rest_delay=0.0):
+def start_mock(first_delay=0.0, rest_delay=0.0, status=200):
     # ThreadingHTTPServer, not HTTPServer: two overlapping exports must
     # be able to sit in the collector at the same time — with a serial
     # server the second export only starts once the first has been
@@ -96,6 +99,7 @@ def start_mock(first_delay=0.0, rest_delay=0.0):
     # to rule out.
     _DELAYS[0] = first_delay
     _DELAYS[1] = rest_delay
+    _STATUS[0] = status
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -137,12 +141,17 @@ def _py_len(obj: PythonObject) raises -> Int:
 
 
 def _is_none(obj: PythonObject) raises -> Bool:
-    return Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(obj))) == 1
+    return (
+        Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(obj)))
+        == 1
+    )
 
 
 def _pending_ids(pending: PythonObject) raises -> PythonObject:
     """The drain markers in *pending*, whether it holds one id or a list."""
-    return Python.evaluate("lambda o: o if isinstance(o, list) else [o]")(pending)
+    return Python.evaluate("lambda o: o if isinstance(o, list) else [o]")(
+        pending
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -169,19 +178,32 @@ def test_payload_structure() raises:
     var resource = _py_get(_py_idx(rs, 0), "resource")
     var res_attrs = _py_get(resource, "attributes")
     var res_json = String(
-        Python.evaluate("lambda a: __import__('json').dumps(a, separators=(',', ':'))")(
-            res_attrs
-        )
+        Python.evaluate(
+            "lambda a: __import__('json').dumps(a, separators=(',', ':'))"
+        )(res_attrs)
     )
-    assert_true(_contains(res_json, '"key":"service.name"'), "service.name attr present")
-    assert_true(_contains(res_json, '"stringValue":"payments"'),
-        "service.name = payments")
-    assert_true(_contains(res_json, '"key":"telemetry.sdk.language"'), "sdk language attr")
-    assert_true(_contains(res_json, '"key":"telemetry.sdk.version"'), "sdk version attr")
-    assert_true(_contains(res_json, '"stringValue":"' + _sdk_version() + '"'),
-        "sdk version reads VERSION file")
+    assert_true(
+        _contains(res_json, '"key":"service.name"'), "service.name attr present"
+    )
+    assert_true(
+        _contains(res_json, '"stringValue":"payments"'),
+        "service.name = payments",
+    )
+    assert_true(
+        _contains(res_json, '"key":"telemetry.sdk.language"'),
+        "sdk language attr",
+    )
+    assert_true(
+        _contains(res_json, '"key":"telemetry.sdk.version"'), "sdk version attr"
+    )
+    assert_true(
+        _contains(res_json, '"stringValue":"' + _sdk_version() + '"'),
+        "sdk version reads VERSION file",
+    )
 
-    var spans = _py_get(_py_idx(_py_get(_py_idx(rs, 0), "scopeSpans"), 0), "spans")
+    var spans = _py_get(
+        _py_idx(_py_get(_py_idx(rs, 0), "scopeSpans"), 0), "spans"
+    )
     assert_true(_py_len(spans) == 2, "two spans recorded")
 
     # Span 0 = root: base64 ids decodable to hex, string nanos, kind=2, ok.
@@ -208,13 +230,15 @@ def test_payload_structure() raises:
     assert_true(kind == 2, "span kind = 2 (SERVER)")
     var status = Int(py=Python.int(_py_get(_py_get(s0, "status"), "code")))
     assert_true(status == 1, "ok span status.code = 1")
-    assert_true(_contains(payload, '"name":"root"'), "root span name in payload")
+    assert_true(
+        _contains(payload, '"name":"root"'), "root span name in payload"
+    )
 
     # Attributes: child's attrs are empty (root has k=v in this store).
     var attr_json = String(
-        Python.evaluate("lambda a: __import__('json').dumps(a, separators=(',', ':'))")(
-            _py_get(s0, "attributes")
-        )
+        Python.evaluate(
+            "lambda a: __import__('json').dumps(a, separators=(',', ':'))"
+        )(_py_get(s0, "attributes"))
     )
     assert_true(_contains(attr_json, '"key":"k"'), "root attrs include k")
 
@@ -227,7 +251,9 @@ def test_payload_error_status() raises:
     var parsed = Python.evaluate("lambda b: __import__('json').loads(b)")(
         PythonObject(exp.build_payload())
     )
-    var spans = _py_idx(_py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0)
+    var spans = _py_idx(
+        _py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0
+    )
     var s0 = _py_idx(_py_get(spans, "spans"), 0)
     var code = Int(py=Python.int(_py_get(_py_get(s0, "status"), "code")))
     assert_true(code == 2, "error span status.code = 2")
@@ -239,7 +265,9 @@ def test_payload_empty() raises:
     var parsed = Python.evaluate("lambda b: __import__('json').loads(b)")(
         PythonObject(exp.build_payload())
     )
-    var spans = _py_idx(_py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0)
+    var spans = _py_idx(
+        _py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0
+    )
     var lst = _py_get(spans, "spans")
     assert_true(_py_len(lst) == 0, "empty store -> empty spans array")
 
@@ -253,10 +281,14 @@ def test_payload_parent_omitted() raises:
     var parsed = Python.evaluate("lambda b: __import__('json').loads(b)")(
         PythonObject(payload)
     )
-    var spans = _py_idx(_py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0)
+    var spans = _py_idx(
+        _py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0
+    )
     var s0 = _py_idx(_py_get(spans, "spans"), 0)
     var has_parent = Python.evaluate("lambda s: int('parentSpanId' in s)")(s0)
-    assert_true(Int(py=Python.int(has_parent)) == 0, "root span omits parentSpanId")
+    assert_true(
+        Int(py=Python.int(has_parent)) == 0, "root span omits parentSpanId"
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -312,7 +344,9 @@ def test_env_config_layer() raises:
     try:
         var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
         _ = set_env(PythonObject("NOVA_OTLP_ENDPOINT"), PythonObject(endpoint))
-        _ = set_env(PythonObject("NOVA_OTLP_SERVICE_NAME"), PythonObject("env-svc"))
+        _ = set_env(
+            PythonObject("NOVA_OTLP_SERVICE_NAME"), PythonObject("env-svc")
+        )
         _ = set_env(PythonObject("NOVA_OTLP_TIMEOUT_S"), PythonObject("3"))
         var sid = trace_span_start("env-span")
         trace_span_end(sid)
@@ -349,7 +383,9 @@ def test_export_mock_200() raises:
         var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
         var exp = OtlpExporter(endpoint=endpoint, service_name="nova")
         var result = exp.export()
-        assert_true(_contains(result, "200:"), "export reports HTTP 200, got: " + result)
+        assert_true(
+            _contains(result, "200:"), "export reports HTTP 200, got: " + result
+        )
 
         # Store cleared after a successful export.
         var remaining = trace_export_ndjson()
@@ -361,13 +397,18 @@ def test_export_mock_200() raises:
         var path = String(_py_get(req0, "path"))
         assert_true(path == "/v1/traces", "posted to /v1/traces, got: " + path)
         var ct = String(_py_get(req0, "content_type"))
-        assert_true(ct == "application/json", "Content-Type is application/json")
+        assert_true(
+            ct == "application/json", "Content-Type is application/json"
+        )
 
         var body = String(_py_get(req0, "body"))
         var parsed = Python.evaluate("lambda b: __import__('json').loads(b)")(
             PythonObject(body)
         )
-        var spans = _py_idx(_py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"), 0)
+        var spans = _py_idx(
+            _py_get(_py_idx(_py_get(parsed, "resourceSpans"), 0), "scopeSpans"),
+            0,
+        )
         var lst = _py_get(spans, "spans")
         assert_true(_py_len(lst) == 1, "mock collector got 1 span")
         var s0 = _py_idx(lst, 0)
@@ -377,19 +418,89 @@ def test_export_mock_200() raises:
         _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
 
 
+def test_export_mock_299() raises:
+    """HTTP 299 is still 2xx: the export drains the store.
+
+    The success window is `200 <= status < 300`; a boundary flip on its
+    upper end (`< 300` -> `< 299`) answers 299 as a failure — the export
+    then reports the status but leaves the spans in the store, so the
+    next export re-sends them.  A collector answering 299 must behave
+    exactly like one answering 200.
+    """
+    trace_reset()
+    var sid = trace_span_start("http-handler")
+    trace_span_end(sid)
+
+    var ns = _mock_ns()
+    var started = Python.evaluate("lambda n: n['start_mock'](status=299)")(ns)
+    var port = Int(py=Python.int(_py_idx(started, 0)))
+    var srv = _py_idx(started, 1)
+
+    try:
+        var endpoint = "http://127.0.0.1:" + String(port) + "/v1/traces"
+        var exp = OtlpExporter(endpoint=endpoint, service_name="nova")
+        var result = exp.export()
+        assert_true(
+            _contains(result, "299:"),
+            "export reports the 299 status verbatim, got: " + result,
+        )
+        var remaining = trace_export_ndjson()
+        assert_true(
+            remaining == "",
+            "a 299 collector is still 2xx: the store drains, got: " + remaining,
+        )
+    finally:
+        _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
+
+
+def test_sdk_version_empty_file() raises:
+    """An empty VERSION file falls back to the "1.0.0" constant.
+
+    The `byte_length() > 0` guard rejects a whitespace-only VERSION —
+    flipping it to `>= 0` (always true) would ship an empty
+    telemetry.sdk.version attribute instead of the fallback.
+    """
+    var os_mod = Python.import_module("os")
+    var tempfile = Python.import_module("tempfile")
+    var orig = os_mod.getcwd()
+    var tmp = tempfile.mkdtemp()
+    try:
+        _ = os_mod.chdir(tmp)
+        _ = Python.evaluate("lambda d: open(d + '/VERSION', 'w').write('\\n')")(
+            tmp
+        )
+        assert_equal(
+            _sdk_version(),
+            "1.0.0",
+            "an empty VERSION file falls back to 1.0.0",
+        )
+    finally:
+        _ = os_mod.chdir(orig)
+        _ = Python.evaluate("lambda d, f: __import__('shutil').rmtree(d)")(
+            tmp, PythonObject(None)
+        )
+
+
 def test_export_conn_failure_keeps_store() raises:
     trace_reset()
     var sid = trace_span_start("retryable")
     trace_span_end(sid)
 
     # 127.0.0.1:1 is not listening -> connection refused (status 0).
-    var exp = OtlpExporter(endpoint="http://127.0.0.1:1/v1/traces", timeout_s=1.0)
+    var exp = OtlpExporter(
+        endpoint="http://127.0.0.1:1/v1/traces", timeout_s=1.0
+    )
     var result = exp.export()
-    assert_true(_contains(result, "0:"), "connection failure reports status 0, got: " + result)
+    assert_true(
+        _contains(result, "0:"),
+        "connection failure reports status 0, got: " + result,
+    )
 
     var ndjson = trace_export_ndjson()
-    assert_true(_contains(ndjson, '"name":"retryable"'),
-        "spans kept after failed export (retryable)")
+    assert_true(
+        _contains(ndjson, '"name":"retryable"'),
+        "spans kept after failed export (retryable)",
+    )
 
 
 def test_export_async() raises:
@@ -410,11 +521,15 @@ def test_export_async() raises:
         var tm = Python.import_module("time")
         tm.sleep(1.0)
 
-        assert_true(_py_len(requests) == 1, "background thread delivered the POST")
+        assert_true(
+            _py_len(requests) == 1, "background thread delivered the POST"
+        )
         var req0 = _py_idx(requests, 0)
         var body = String(_py_get(req0, "body"))
-        assert_true(_contains(body, '"name":"background"'),
-            "background payload contains the span")
+        assert_true(
+            _contains(body, '"name":"background"'),
+            "background payload contains the span",
+        )
         var remaining = trace_export_ndjson()
         assert_true(remaining == "", "store cleared by background export")
     finally:
@@ -450,7 +565,8 @@ def test_export_async_empty_no_send() raises:
         tm.sleep(1.0)
         assert_true(
             _py_len(requests) == 0,
-            "empty store -> no background POST, got " + String(_py_len(requests)),
+            "empty store -> no background POST, got "
+            + String(_py_len(requests)),
         )
     finally:
         _ = Python.evaluate("lambda n, s: n['stop_mock'](s)")(ns, srv)
@@ -538,14 +654,20 @@ def test_export_drains_up_to_what_it_shipped() raises:
         assert_true(_contains(result, "200:"), "export succeeded: " + result)
 
         var pending = Python.evaluate(
-            "lambda: __import__('sys').__dict__.get('_nova_trace_pending_drain')"
+            "lambda:"
+            " __import__('sys').__dict__.get('_nova_trace_pending_drain')"
         )()
         assert_true(
             not _is_none(pending),
-            "a successful export leaves a drain point, it does not clear the store",
+            (
+                "a successful export leaves a drain point, it does not clear"
+                " the store"
+            ),
         )
         var ids = _pending_ids(pending)
-        assert_true(_py_len(ids) >= 1, "the drain point is a marker, not nothing")
+        assert_true(
+            _py_len(ids) >= 1, "the drain point is a marker, not nothing"
+        )
         var found = False
         for i in range(_py_len(ids)):
             if String(_py_idx(ids, i)) == last_id:
@@ -577,7 +699,8 @@ def main() raises:
     tests.append("test_export_async_empty_no_send")
     tests.append("test_async_exports_do_not_move_the_drain_backwards")
     tests.append("test_export_drains_up_to_what_it_shipped")
-
+    tests.append("test_export_mock_299")
+    tests.append("test_sdk_version_empty_file")
     var passed = 0
     var total = len(tests)
     for i in range(total):
@@ -595,6 +718,10 @@ def main() raises:
                 test_export_mock_200()
             elif name == "test_env_config_layer":
                 test_env_config_layer()
+            elif name == "test_export_mock_299":
+                test_export_mock_299()
+            elif name == "test_sdk_version_empty_file":
+                test_sdk_version_empty_file()
             elif name == "test_export_conn_failure_keeps_store":
                 test_export_conn_failure_keeps_store()
             elif name == "test_export_async":
