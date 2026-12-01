@@ -23,6 +23,7 @@ compile counts as INVALID-COMPILE (still not a test gap).
 import argparse
 import json
 import os
+import signal
 import resource
 import subprocess
 import sys
@@ -8299,6 +8300,16 @@ def main():
     # rule — this only makes an accidental overlap survivable.
     backup = Path(f"/tmp/nova_mutate_backup_{src.name}_{os.getpid()}")
     shutil.copy2(src, backup)
+
+    # A probe killed by a timeout/ctrl-C dies past its finally block
+    # if the kill lands between mutations — round 332 found an
+    # UPDATE OFFSET flip living in the repo for days because of
+    # exactly that. Restore on TERM/INT so only SIGKILL escapes.
+    def _restore_on_signal(signum, _frame):
+        shutil.copy2(backup, src)
+        sys.exit(f"probe interrupted (signal {signum}); source restored")
+    _prev_term = signal.signal(signal.SIGTERM, _restore_on_signal)
+    _prev_int = signal.signal(signal.SIGINT, _restore_on_signal)
 
     # Baseline check: if the untouched suite already fails (a broken
     # environment, not a mutant), every KILLED verdict below would be

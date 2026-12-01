@@ -2326,6 +2326,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 维护验证第二步:全量测试 161/161 + 信号防护(333 轮)
+**全量测试核查**:pixi run test **161 过 0 败 2 跳过**——
+OFFSET 回归是唯一静默残留,其余子系统无恙。orm-smoke 门
+(332 轮)只护 test_orm,全量由 CI 每日兜底。
+**信号防护固化**:mutate.py 探测注册 SIGTERM/SIGINT
+处理器——中断时 restore backup 再退出(332 轮回归的根因
+就是 timeout kill 跳过 finally;SIGKILL 无法防但 nohup
+超时用 TERM)。http3 冒烟验证输出正常。
+fast(3836ms,6 道) + full(201s,9 道) gates 过。
+
 ## 维护模式首战:变异残留回归揪出 + 三重防线固化(332 轮)
 **回归发现**:维护验证抽查 query 主键 auto 面 →
 **BASELINE-FAIL**(sqlite OFFSET 语法错)→ 定位
