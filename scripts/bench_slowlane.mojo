@@ -43,9 +43,9 @@ comptime PORT: Int = 8099
 def _offload_enabled() raises -> Bool:
     """``True`` when ``--offload`` was passed or ``BENCH_OFFLOAD=1``."""
     var argv = _read_arg_list()
-    var check = Python.evaluate("lambda a: '--offload' in a")
-    if Int(py=Python.int(check(argv))) == 1:
-        return True
+    for a in argv:
+        if a == "--offload":
+            return True
     var env = Python.evaluate(
         "lambda: __import__('os').environ.get('BENCH_OFFLOAD', '0')"
     )

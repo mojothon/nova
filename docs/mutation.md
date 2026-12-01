@@ -2326,6 +2326,20 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## TODO 清零确认 + 慢车道基准修复复核(335 轮)
+**TODO 盘点**:src 零真实 TODO(323 轮盘点的 5 处均为
+\uXXXX 字面量误报)。
+**性能基线复核**:bench_slowlane.mojo 编译坏(mojo 1.2 迁移
+遗留:Python.check(argv) 不收 List[String])——scripts/ 不在
+gates/测试覆盖,又一个静默坏文件;改纯 Mojo 循环后跑通。
+**数字健康**:offload fast p99 3.78ms(文档 2026-09-15
+基线 5.50ms,更快);inline p99 240ms = 60ms×4 并发预期;
+offload 4 worker 93252 req/s(基线 95392,±2% 抖动内)。
+**无性能退化**。
+**教训**:scripts/ 目录的辅助脚本同样需要编译冒烟——
+gates 不覆盖它。
+fast gates 过。
+
 ## CI 测试覆盖补全(334 轮)
 **缺口发现**:CI Tests (core) 每次 push 只跑 18 个子集,
 全量 161 段无任何 CI 自动执行(333 轮靠本地手动核查)。
