@@ -2297,8 +2297,29 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 白名审计子命令 --audit-whitelist 固化(328 轮)
+**工具落地**:mutate.py 新增 --audit-whitelist——不编译纯
+源码扫描,对 254 个绑定模块同时跑 auto-str(mode=all)与
+auto 两族生成器 + curated 规则 desc,与 BENIGN_SURVIVORS
+778 键交叉对账;分类 HEALTHY(desc 精确匹配)/DRIFTED
+(同文本对不同行,源码漂移)/STALE(文本对消失)+重复检测;
+有陈旧或重复时退出码非零,可挂 CI。
+**首跑结果:778 条 = 777 健康 + 1 漂移 + 0 陈旧 + 0 重复**。
+唯一漂移:auto: line 595 'if join_idx < n_joins:'(orm/query
+源码编辑后行号 595→593)——修正后 778/778 全健康。该条目
+若不修,下次跑 query#auto 会裸 SURV 回归——**审计抓住了**
+**一次真实的回归隐患**。
+**开发弯路三条**:①live 集首版用 set 不支持 setdefault;
+②curated desc 收集时误删 src_path 赋值,except Exception
+吞 NameError 致 auto/auto-str live 全空(healthy 775→283
+的假警报);③审计 v1 只扫 auto-str 族漏 auto 族(362 条
+误判 stale)。教训:**吞异常的 try 必须收窄**。
+白名结构澄清:BENIGN_SURVIVORS 共 778 键(416 auto-str +
+362 auto/curated),curated 规则三元组第三元就是运行时
+desc,叙述名即白名键。
+fast(1755ms) + full(279s) gates 过。
 ## 基线(254 键 3521 发 + str 1736 发 = 4102 杀灭 + 945 良性存活 + 52 崩溃类;
-白名收编后活跃 str 发数 394:批 34 补绑十一面收编(http3 两条 FFI 白名))
+白名 778 条经 --audit-whitelist 全量审计:778/778 健康)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

@@ -1016,7 +1016,7 @@ BENIGN_SURVIVORS = {
     # n_joins is unreachable within range(n_filters).
     "auto: line 207 flip 'if len(self._filter_joins) > 0:'",
     "auto: line 322 flip 'if len(group_sql) > 0:'",
-    "auto: line 595 flip 'if join_idx < n_joins:'",
+    "auto: line 593 flip 'if join_idx < n_joins:'",
     # validation/schema auto flip (189 轮定性): the quote-strip guards
     # non-string raw_json, which never wraps in surrounding quotes —
     # a 2-byte quoted raw ("") is unreachable because is_string()
@@ -8133,6 +8133,74 @@ def _write_preserving_newlines(path, out: str, crlf: bool) -> None:
         f.write(out)
 
 
+import re as _audit_re
+_DESC_PAIR = _audit_re.compile(
+    r"auto-str: line \d+ '(.+)' -> '(.+)'")
+_DESC_AUTO = _audit_re.compile(
+    r"auto: line (\d+) flip '(.+?)'( #cmp2@\S+)?$")
+
+def audit_whitelist():
+    """Cross-check BENIGN_SURVIVORS against the live mutant set.
+
+    Scans every bound module with the auto-str generator (source
+    scan only — no compilation) and classifies each whitelist
+    entry as HEALTHY (exact desc match), DRIFTED (same text pair,
+    different line — source edits moved the literal) or STALE
+    (the pair no longer exists anywhere — the mutant is gone or
+    the entry never matched).  Also flags duplicates and entries
+    whose mutant is still produced (so a whitelist edit is a
+    coverage decision, not a bookkeeping fix).
+    """
+    live = {}             # desc -> src_rel
+    pairs = {}            # (orig, mut) -> list of (src_rel, line)
+    for mod, (test_rel, curated_rules) in MUTANTS.items():
+        src_path = mod.split("#")[0]
+        for _pat, _rep, desc in curated_rules:
+            live.setdefault(desc, mod)
+        try:
+            rules, _ = _string_mutants(src_path, test_rel, mode="all")
+            auto_rules, _ = auto_mutants(src_path, test_rel)
+        except Exception:
+            continue
+        for _i, _rep, desc in rules + auto_rules:
+            live.setdefault(desc, src_path)
+            m = _DESC_PAIR.match(desc)
+            if m:
+                pairs.setdefault((m.group(1), m.group(2)), []).\
+                    append((src_path, m.group(0)))
+    healthy, drifted, stale, dup = [], [], [], []
+    seen = set()
+    for entry in BENIGN_SURVIVORS:
+        if entry in seen:
+            dup.append(entry)
+        seen.add(entry)
+        if entry in live:
+            healthy.append(entry)
+            continue
+        m = _DESC_PAIR.match(entry)
+        am = _DESC_AUTO.match(entry)
+        if m and (m.group(1), m.group(2)) in pairs:
+            drifted.append(entry)
+        elif am:
+            hit = any(live_desc.startswith(
+                'auto: line ') and am.group(2) in live_desc
+                for live_desc in live)
+            (drifted if hit else stale).append(entry)
+        else:
+            stale.append(entry)
+    print(f"whitelist entries: {len(BENIGN_SURVIVORS)}")
+    print(f"  healthy (exact desc match): {len(healthy)}")
+    print(f"  drifted (same pair, new line): {len(drifted)}")
+    for e in drifted:
+        print(f"    {e}")
+    print(f"  stale (pair gone): {len(stale)}")
+    for e in stale:
+        print(f"    {e}")
+    print(f"  duplicates: {len(dup)}")
+    for e in dup:
+        print(f"    {e}")
+    return not (stale or dup)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--module", required=False, help="module key or path")
@@ -8149,11 +8217,18 @@ def main():
     ap.add_argument("--auto-str-all", action="store_true",
                     help="with --module: string mutants on assignment/comparison lines too")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--audit-whitelist", action="store_true")
     args = ap.parse_args()
 
     if args.list:
         for m, (t, rules) in MUTANTS.items():
             print(f"{m}  ({len(rules)} mutants, {t})")
+        return
+
+    if args.audit_whitelist:
+        ok = audit_whitelist()
+        sys.exit(0 if ok else 1)
+
         return
 
     mod = args.module

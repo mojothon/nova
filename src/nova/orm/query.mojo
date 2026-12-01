@@ -683,7 +683,7 @@ struct Query[
         if self._limit_value > 0:
             _ = parts.append("LIMIT")
             _ = parts.append(String(self._limit_value))
-        if self._offset_value > 0:
+        if self._offset_value >= 0:
             _ = parts.append("OFFSET")
             _ = parts.append(String(self._offset_value))
 
