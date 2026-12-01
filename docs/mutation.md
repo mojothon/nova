@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## Agent 报告升级路径核查收官(341 轮)
+**research_report_nova_agent_benchmark.md(2026-08)13 项
+升级路径逐项源码核查**:11 项已落地(P0 4/4 含 339 轮
+templates/list、P1 埋点/streaming/Agent-as-tool/认证限流、
+P2-9 toolkit、P2-10 权限模型、P2-11 会话压缩、P2-13
+定位)——报告差距表述全部过时,已在其'结论'节前补
+2026-12-01 进度对账表(逐项文件证据)。
+**剩余真实缺口两项**:P2-12 Python SDK 导出(NovaAgent)
+与 A2A pushNotifications webhook。
+fast gates 过。
+
 ## 白名键全量 pinned 化 + 合并事故检测(340 轮)
 **339 轮长期课落地**:白名 778 条全部迁为
 `src/<module>#<desc>` 模块前缀格式——跨模块同文本对
