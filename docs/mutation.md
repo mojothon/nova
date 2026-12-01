@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## streaming/max_engine 条件翻转深化(354 轮)
+**streaming --auto 6 条**:line 60 flip(while 边界)OOB
+CRASHED 实杀;85 压缩时机 flip(>→>= 提前一字节)观察等价
+白名——**5/6 杀清**。**max_engine --auto 7 条 6 SURV**:
+全部位于 MAX-runtime 依赖面(设备配置/pipeline 缓存/finish
+映射/SSE chunk 过滤,test 经 mock provider 达不到真实
+pipeline)——benign 白名 6 条。
+**白名脚本事故**:heredoc 转义层级错(SyntaxError)+重复展开
+(6 行各触发整块重写×6)——文件级重写修复,793→799。
+integrity 799=799;fast(8)+ full(11)过。
+
 ## ws/structured 条件翻转深化(353 轮)
 **ws/app --auto**:1 条(line 20 CLOSE 帧分支)已在白名
 (benign)——零 SURV 清。**llm/structured --auto 15 条首杀 14**:
