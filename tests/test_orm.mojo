@@ -19,6 +19,7 @@ from nova.testing.check import check
 from nova.orm.engine import Engine as EngineT
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.query import _quote_ident
+from nova.orm.model import comptime_sqlite_type, _comptime_pg_type
 
 
 # ── Test model ─────────────────────────────────────────────────────
@@ -514,7 +515,38 @@ def test_update_exec_face() raises:
     engine.close()
 
 
+def test_comptime_type_maps() raises:
+    """Field types map to the documented SQLite and PG column types."""
+    check(comptime_sqlite_type[Bool]() == "BOOLEAN", "sqlite Bool -> BOOLEAN")
+    check(comptime_sqlite_type[Int]() == "INTEGER", "sqlite Int -> INTEGER")
+    check(comptime_sqlite_type[UInt8]() == "INTEGER", "sqlite UInt8 -> INTEGER")
+    check(comptime_sqlite_type[Int64]() == "INTEGER", "sqlite Int64 -> INTEGER")
+    check(comptime_sqlite_type[Float64]() == "REAL", "sqlite Float64 -> REAL")
+    check(comptime_sqlite_type[String]() == "TEXT", "sqlite String -> TEXT")
+    check(_comptime_pg_type[Bool]() == "BOOLEAN", "pg Bool -> BOOLEAN")
+    check(_comptime_pg_type[Int]() == "BIGINT", "pg Int -> BIGINT")
+    check(_comptime_pg_type[Int32]() == "BIGINT", "pg Int32 -> BIGINT")
+    check(_comptime_pg_type[UInt64]() == "BIGINT", "pg UInt64 -> BIGINT")
+    check(_comptime_pg_type[Float32]() == "REAL", "pg Float32 -> REAL")
+    check(_comptime_pg_type[Float64]() == "DOUBLE PRECISION", "pg Float64 -> DOUBLE PRECISION")
+    check(comptime_sqlite_type[Int8]() == "INTEGER", "sqlite Int8 -> INTEGER")
+    check(comptime_sqlite_type[Int16]() == "INTEGER", "sqlite Int16 -> INTEGER")
+    check(comptime_sqlite_type[Int32]() == "INTEGER", "sqlite Int32 -> INTEGER")
+    check(comptime_sqlite_type[UInt16]() == "INTEGER", "sqlite UInt16 -> INTEGER")
+    check(comptime_sqlite_type[UInt32]() == "INTEGER", "sqlite UInt32 -> INTEGER")
+    check(comptime_sqlite_type[UInt64]() == "INTEGER", "sqlite UInt64 -> INTEGER")
+    check(comptime_sqlite_type[Float32]() == "REAL", "sqlite Float32 -> REAL")
+    check(_comptime_pg_type[Int8]() == "BIGINT", "pg Int8 -> BIGINT")
+    check(_comptime_pg_type[Int16]() == "BIGINT", "pg Int16 -> BIGINT")
+    check(_comptime_pg_type[Int64]() == "BIGINT", "pg Int64 -> BIGINT")
+    check(_comptime_pg_type[UInt8]() == "BIGINT", "pg UInt8 -> BIGINT")
+    check(_comptime_pg_type[UInt16]() == "BIGINT", "pg UInt16 -> BIGINT")
+    check(_comptime_pg_type[UInt32]() == "BIGINT", "pg UInt32 -> BIGINT")
+    check(_comptime_pg_type[String]() == "TEXT", "pg String -> TEXT")
+
+
 def main() raises:
+    test_comptime_type_maps()
     test_mixed_join_face()
     test_update_exec_face()
     test_select_and_having_face()

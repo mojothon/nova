@@ -537,6 +537,45 @@ BENIGN_SURVIVORS = {
     "auto-str: line 269 'True' -> 'Xrue'",
     #   168 response-frame sid 头在 test_mcp_sse 层覆盖;
     "auto-str: line 168 'MCP-Session-Id' -> 'XCP-Session-Id'",
+    # orm/relationships 批 27 (321 轮): 40/42 struct 注释;
+    #   153 跨引号段;
+    "auto-str: line 40 'has_many' -> 'Xas_many'",
+    "auto-str: line 42 'many' -> 'Xany'",
+    "auto-str: line 153 '', '' -> 'X, ''",
+    # orm/pg/connection/params/result 批 28 (321 轮):
+    #   connection 17/22/56/613/624/793 docstring 示例;
+    #   748/1212/1311/1584 unreachable 防御路径(_raise_result 恒 raise);
+    #   762 DEALLOCATE 需真连接;1446 deinit ROLLBACK 不可测;
+    #   params 11 docstring;result 15/166/834 docstring 示例;
+    "auto-str: line 17 'postgresql://localhost/app?connect_timeout=5' -> 'Xostgresql://localhost/app?connect_timeout=5'",
+    "auto-str: line 22 'SELECT id, name FROM t WHERE id = $1' -> 'XELECT id, name FROM t WHERE id = $1'",
+    "auto-str: line 56 'COPY t TO STDOUT' -> 'XOPY t TO STDOUT'",
+    "auto-str: line 613 'SELECT 1' -> 'XELECT 1'",
+    "auto-str: line 624 'insert_row' -> 'Xnsert_row'",
+    "auto-str: line 748 'unreachable' -> 'Xnreachable'",
+    "auto-str: line 762 'DEALLOCATE ' -> 'XEALLOCATE '",
+    "auto-str: line 793 'postgresql://user@localhost/app?connect_timeout=5' -> 'Xostgresql://user@localhost/app?connect_timeout=5'",
+    "auto-str: line 1212 'unreachable' -> 'Xnreachable'",
+    "auto-str: line 1311 'unreachable' -> 'Xnreachable'",
+    "auto-str: line 1446 'ROLLBACK' -> 'XOLLBACK'",
+    "auto-str: line 1584 'unreachable' -> 'Xnreachable'",
+    "auto-str: line 11 'gold' -> 'Xold'",
+    "auto-str: line 15 'SELECT id, name FROM t ORDER BY id DESC LIMIT 1' -> 'XELECT id, name FROM t ORDER BY id DESC LIMIT 1'",
+    "auto-str: line 166 'SELECT id, name, note FROM t' -> 'XELECT id, name, note FROM t'",
+    "auto-str: line 834 'SELECT id, name FROM t WHERE id > $1' -> 'XELECT id, name FROM t WHERE id > $1'",
+    "auto-str: line 142 ' if n == 1 else ' -> 'Xif n == 1 else '",
+    # orm/pg/_ffi 批 28 (321 轮): 183 跨引号段;242 FFI symbol
+    #   消息;258 libpq.5.dylib/279 CONDA_PREFIX/281 /lib/
+    #   动态库探测环境面;313 docstring URL;
+    "auto-str: line 242 'postgres: FFI symbol not found: ' -> 'Xostgres: FFI symbol not found: '",
+    "auto-str: line 258 'libpq.5.dylib' -> 'Xibpq.5.dylib'",
+    "auto-str: line 279 'CONDA_PREFIX' -> 'XONDA_PREFIX'",
+    "auto-str: line 281 '/lib/' -> 'Xlib/'",
+    "auto-str: line 313 'postgresql://localhost/postgres' -> 'Xostgresql://localhost/postgres'",
+    "auto-str: line 183 'strlen' -> 'Xtrlen'",
+
+
+
 
 
 

@@ -2134,8 +2134,44 @@ headers 每次转移所有权——循环内第二次 post 用已转移值
 ⑤**_oauth_store().clear() 清整个 cfg 导致 tokens 键丢失——
 只清 tokens 子 dict**。
 fast(1471ms) + full(228s) gates 过。str 面清零 **102 面**。
-## 基线(242 键 3521 发 + str 1468 发 = 3765 杀灭 + 815 良性存活 + 50 崩溃类;
-白名收编后活跃 str 发数 451:320 轮 6 白名 + mcp 剩余四面 31 见证杀;client 改绑 test_mcp_client)
+## 字符串常量变异第四十一批:批 27/28 orm 十三面(321 轮)
+**批 27 orm 主面六面全清**:orm/query 2/2(良性 x2)、
+orm/migration 35/35(良性 x2)、orm/engine 4/4(良性 x7)、
+orm/pool 12/12(良性 x11)、orm/relationships 白名 x3
+(struct 注释 x2 + 跨引号段)、**orm/model 32 → comptime
+类型映射见证 32/32 全杀**。
+**model comptime 见证(方法)**:comptime_sqlite_type[F]()
+与 _comptime_pg_type[F]() 直调——**所有整数宽度 Int8~
+UInt64、Float32/64、Bool、String 全宽度钉**——首轮只钉
+Int/UInt8/Int64/Float64 留 13 SURV(小宽度未覆盖),
+补全后全杀。
+**批 28 pg 七面全清**:pg/sqlstate 2/2、pg/config 0/0 空、
+**pg/text 39 → 37/37**、pg/connection 白名 12、pg/params
+白名 1、pg/result 4 钉 + 白名 3、pg/_ffi 白名 6 + CRASHED 1。
+**text 前缀钉(方法)**:错误文本 flip 前缀 'postgres.text: '
+后 find("invalid int2 text") 仍匹配——**钉必须含完整前缀**
+find("postgres.text: invalid int2 text");触发条件三次
+迭代(timestamp 坏输入先碰 date 错误 → date 合法 time 坏
+先碰 time 错误 → **date 合法 + 尾随非空格才走 invalid
+timestamp**)。OID 名映射 19 OID 全钉(含补 import 的
+bpchar/varchar);bytea 坏 hex/date 尾随垃圾/date 越界
+epoch/time 尾随垃圾四钉。
+**result column 钉**:row.text(9) 越界错误文本加
+find("column") 轴名钉(260/937/979/1008)。
+**白名 28 条**:relationships 注释 x3;connection
+docstring x6 + unreachable 防御 x4 + DEALLOCATE 真连接面
++ deinit ROLLBACK;params docstring;result docstring x3 +
+跨引号段;text 跨引号段 x2;_ffi 183 跨引号段 + FFI symbol
+消息 + libpq.5.dylib/CONDA_PREFIX//lib/ 动态库探测 +
+docstring URL。
+**弯路四条**:①**探针运行期间跑基线——src 被 flip 致
+XELETE 编译错,等 probe 完成再测**;②float 用例 raised
+赋值后未用——warning 门禁挂,改 check(False) 反断言;③
+mojo 无重复 var 声明——raised2;④heredoc python 的 NL 拼接
+在 CRLF 文件上产生 )    assert 拼行——NL 检测或 fresh body。
+fast(1591ms) + full(292s) gates 过。str 面清零 **115 面**。
+## 基线(242 键 3521 发 + str 1541 发 = 3838 杀灭 + 857 良性存活 + 51 崩溃类;
+白名收编后活跃 str 发数 428:321 轮 28 白名 + orm/model comptime 32 + pg/text 前缀钉 37 + result column 4 见证杀)
 (219 轮对账:localnow 实发 17 条按 strict-total 14 记账,996→999 修正;220 轮三键入册 +15 发 +5 杀 +10 良性)
   (app.mojo 三键为同一 6 变异集 × 3 绑定:18 次执行按发计,变异按
   唯一集计 —— 联合杀灭口径)

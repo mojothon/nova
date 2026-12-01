@@ -74,7 +74,9 @@ from nova.orm.pg.text import (
     OID_INT4,
     OID_INT8,
     OID_JSON,
+    OID_BPCHAR,
     OID_JSONB,
+    OID_VARCHAR,
     OID_NUMERIC,
     OID_TEXT,
     OID_TIME,
@@ -254,12 +256,16 @@ def case_bool_roundtrip() raises:
     check(not decode_bool("f"), "f decodes false")
     check(decode_bool("true"), "COPY CSV true accepted")
     check(not decode_bool("false"), "COPY CSV false accepted")
-    var raised = False
+    var raised2 = False
+    var bool_err = ""
     try:
         var _ = decode_bool("yes")
-    except:
-        raised = True
-    check(raised, "invalid bool text must raise")
+    except e:
+        raised2 = True
+        bool_err = String(e)
+    check(raised2, "invalid bool text must raise")
+    check(bool_err.find("postgres.text: invalid bool text") >= 0,
+        "the bool rejection names the rule: " + bool_err)
 
 
 def case_integer_roundtrip_and_bounds() raises:
@@ -604,6 +610,7 @@ def case_row_rejects_bad_lookups() raises:
         oob = String(e)
     check(oob.find("out of range") >= 0, "out of range says so: " + oob)
     check(oob.find("9") >= 0, "out of range names the index: " + oob)
+    check(oob.find("column") >= 0, "the column accessor names its axis: " + oob)
 
     var unknown = ""
     try:
@@ -792,14 +799,12 @@ def case_small_codec_family() raises:
 
     check(decode_float32("1.5") == Float32(1.5), "float32 parses")
     check(isnan(decode_float32("NaN")), "float32 nan parses")
-    var raised = False
     try:
         _ = decode_float32("not-a-number")
+        check(False, "invalid float4 text must raise")
     except e:
-        raised = True
-        check(String(e).find("not-a-number") >= 0,
-            "the error names the offending text: " + String(e))
-    check(raised, "invalid float4 text raises")
+        check(String(e).find("postgres.text: invalid float4 text") >= 0,
+            "the float4 rejection names its type: " + String(e))
 
     check(is_infinite("infinity") and is_infinite("-infinity"),
         "the two unbounded timestamp literals")
@@ -1361,7 +1366,121 @@ def case_text_boundary_edges() raises:
         raised = True
     check(raised, "timestamptz without an offset must raise")
 
+def case_oid_name_table() raises:
+    """Every well-known OID reports its PostgreSQL type name."""
+    check(oid_name(OID_BOOL) == "bool", "OID_BOOL name")
+    check(oid_name(OID_BYTEA) == "bytea", "OID_BYTEA name")
+    check(oid_name(OID_INT8) == "int8", "OID_INT8 name")
+    check(oid_name(OID_INT2) == "int2", "OID_INT2 name")
+    check(oid_name(OID_INT4) == "int4", "OID_INT4 name")
+    check(oid_name(OID_TEXT) == "text", "OID_TEXT name")
+    check(oid_name(OID_JSON) == "json", "OID_JSON name")
+    check(oid_name(OID_FLOAT4) == "float4", "OID_FLOAT4 name")
+    check(oid_name(OID_FLOAT8) == "float8", "OID_FLOAT8 name")
+    check(oid_name(OID_DATE) == "date", "OID_DATE name")
+    check(oid_name(OID_TIME) == "time", "OID_TIME name")
+    check(oid_name(OID_TIMESTAMP) == "timestamp", "OID_TIMESTAMP name")
+    check(oid_name(OID_TIMESTAMPTZ) == "timestamptz", "OID_TIMESTAMPTZ name")
+    check(oid_name(OID_NUMERIC) == "numeric", "OID_NUMERIC name")
+    check(oid_name(OID_UUID) == "uuid", "OID_UUID name")
+    check(oid_name(OID_JSONB) == "jsonb", "OID_JSONB name")
+    check(oid_name(OID_BPCHAR) == "bpchar", "OID_BPCHAR name")
+    check(oid_name(OID_VARCHAR) == "varchar", "OID_VARCHAR name")
+
+
+def case_decode_error_texts() raises:
+    """Every decode rejection names its PostgreSQL type in the message."""
+    var err_i2 = ""
+    try:
+        var _ = decode_int16("abc")
+    except e:
+        err_i2 = String(e)
+    check(err_i2.find("postgres.text: invalid int2 text") >= 0,
+        "the int2 rejection names its type: " + err_i2)
+
+    var err_i4 = ""
+    try:
+        var _ = decode_int32("abc")
+    except e:
+        err_i4 = String(e)
+    check(err_i4.find("postgres.text: invalid int4 text") >= 0,
+        "the int4 rejection names its type: " + err_i4)
+
+    var err_i8 = ""
+    try:
+        var _ = decode_int64("abc")
+    except e:
+        err_i8 = String(e)
+    check(err_i8.find("postgres.text: invalid int8 text") >= 0,
+        "the int8 rejection names its type: " + err_i8)
+
+    var err_f8 = ""
+    try:
+        var _ = decode_float64("not-a-number")
+    except e:
+        err_f8 = String(e)
+    check(err_f8.find("postgres.text: invalid float8 text") >= 0,
+        "the float8 rejection names its type: " + err_f8)
+
+    var err_date = ""
+    try:
+        var _ = decode_date("2024-13-77")
+    except e:
+        err_date = String(e)
+    check(err_date.find("postgres.text: invalid date text") >= 0,
+        "the date rejection names its type: " + err_date)
+
+    var err_time = ""
+    try:
+        var _ = decode_time("25:99:99")
+    except e:
+        err_time = String(e)
+    check(err_time.find("postgres.text: invalid time text") >= 0,
+        "the time rejection names its type: " + err_time)
+
+    var err_ts = ""
+    try:
+        var _ = decode_timestamp("2024-01-02Xbroken")
+    except e:
+        err_ts = String(e)
+    check(err_ts.find("postgres.text: invalid timestamp text") >= 0,
+        "the timestamp rejection names its type: " + err_ts)
+    var err_bx = ""
+    try:
+        var _ = decode_bytea("\\xZZ")
+    except e:
+        err_bx = String(e)
+    check(err_bx.find("postgres.text: invalid bytea hex text") >= 0,
+        "the bytea rejection names its rule: " + err_bx)
+
+    var err_dt2 = ""
+    try:
+        var _ = decode_date("2024-01-02XYZ")
+    except e:
+        err_dt2 = String(e)
+    check(err_dt2.find("postgres.text: invalid date text") >= 0,
+        "trailing garbage after a date names the rule: " + err_dt2)
+
+    var err_dr = ""
+    try:
+        var _ = decode_date("999999999999-01-01")
+    except e:
+        err_dr = String(e)
+    check(err_dr.find("postgres.text: date out of range") >= 0,
+        "an out-of-range epoch date names its rule: " + err_dr)
+
+    var err_t2 = ""
+    try:
+        var _ = decode_time("10:30:00XYZ")
+    except e:
+        err_t2 = String(e)
+    check(err_t2.find("postgres.text: invalid time text") >= 0,
+        "trailing garbage after a time names the rule: " + err_t2)
+
+
 def main() raises:
+    case_oid_name_table()
+    case_decode_error_texts()
     print()
     print("=== nova.orm.pg pure-logic regression net ===")
     print()
