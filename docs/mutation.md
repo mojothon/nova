@@ -2330,6 +2330,23 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## Python 客户端 SDK(P2-12 落地)(342 轮)
+**报告 P2-12 原文**:'经 Python interop 导出 NovaAgent 给
+Python 生态调用,或提供 TS/HTTP 客户端,扩大消费面'——
+Mojo→CPython 扩展产物在 mojo 1.2 无成熟通路(分发形态是
+mojoc),选 HTTP 客户端形态:sdk/python/nova_agent 包
+(stdlib-only,NovaAgentClient)。
+**覆盖面**:run/202 ApprovalRequired 异常/approve/reject/
+status/tasks + run_stream SSE 逐帧 + run_text(final 权威
+优先,delta 回退)——错误通道 502 AgentError/503
+AgentUnavailable/400 ValueError。
+**TDD**:stub(http.server)8 用例先红后绿;真服务 wire
+冒烟(mojo build 产物,发现 mojo run 不透传 -Xlinker 需
+build 形态):404 错误路径解析正确(demo 服务无 agent 路由
+属预期,503 路径由 stub 覆盖)。
+**gates 接线**:fast 第 8 道 python-sdk(599 ms);
+fast(8 道)+ full(11 道)过。
+
 ## Agent 报告升级路径核查收官(341 轮)
 **research_report_nova_agent_benchmark.md(2026-08)13 项
 升级路径逐项源码核查**:11 项已落地(P0 4/4 含 339 轮
