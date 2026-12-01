@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 多 worker 复测:SO_REUSEPORT 扩展性矩阵(348 轮)
+**bench_app 接线三模式**(--workers N/--worker/单进程,
+spawn_workers+master_monitor+reuse_port)。**矩阵**(GET / /
+POST /batch/GET users):单进程 c64 101,768、c400 82,199;
+4-worker c400 62,415/4,957/3,332——**写入正扩展**(独立内存库
+零锁竞争),**只读负扩展**(同机 wrk 8 线程+5 进程挤 8 核;
+Mojo 异步单进程已吃满核;c64 为连接甜点)。与旧 117,614/
+3.77x 不可比(形态差异),benchmarks.md 如实记录不追平。
+smoke 门过、fast(8)+ full(11)过。
+
 ## 基准刷新:bench_app 自足目标 + 5-phase 复测(347 轮)
 **发现**:0.5.0 demo 迁 nova-demo(22960e0)后 benchmark.sh
 phase 3-5 对精简 main.mojo 404(全部 Non-2xx)——长期漂移。

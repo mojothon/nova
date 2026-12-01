@@ -37,6 +37,15 @@ from nova.http import Response
 from nova.http.responses import json, text
 from nova.orm.sqlite_ffi import SQLiteFFIDriver
 from nova.orm.rowvalue import DbValue
+from nova.worker import (
+    is_worker_mode,
+    parse_workers_arg,
+    worker_count,
+    cpu_count,
+    spawn_workers,
+    master_monitor,
+)
+from std.os import getenv
 
 
 def hello(req: NovaRequest) raises -> Response:
@@ -149,5 +158,32 @@ def _build_app() raises -> Nova:
 
 
 def main() raises:
+    var host = getenv("NOVA_HOST", "127.0.0.1")
+    var port = 8080
+    if getenv("NOVA_PORT", "") != "":
+        port = Int(getenv("NOVA_PORT", "8080"))
+
+    # ── Worker mode (spawned by the master) ────────────────────
+    if is_worker_mode():
+        var wapp = _build_app()
+        wapp.run(host=host, port=port, reuse_port=True)
+        return
+
+    # ── Master mode: --workers N ───────────────────────────────
+    var workers_arg = parse_workers_arg()
+    if workers_arg > 0:
+        var num = worker_count(workers_arg)
+        print(
+            "[Master] Starting with",
+            num,
+            "workers (CPU cores:",
+            cpu_count(),
+            ")",
+        )
+        var workers = spawn_workers(num)
+        master_monitor(workers)
+        return
+
+    # ── Single-process mode ────────────────────────────────────
     var app = _build_app()
-    app.run(port=8080)
+    app.run(host=host, port=port, reuse_port=True)
