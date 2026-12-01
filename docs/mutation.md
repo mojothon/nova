@@ -2326,6 +2326,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## CI 测试覆盖补全(334 轮)
+**缺口发现**:CI Tests (core) 每次 push 只跑 18 个子集,
+全量 161 段无任何 CI 自动执行(333 轮靠本地手动核查)。
+**修复**:mutation-weekly(周一夜,已有 2.5h 预算)加
+"Full test suite (161 segments)" 步——周一夜三连:
+**白名审计 + 全量测试 + curated 变异**,长尾静默回归
+从此每周自动把关。
+**防线终局图更新**:push 时 fast gates 6 道(含 orm-smoke);
+周一夜审计 + 全量测试 + curated 全量;每日 downstream
+smoke;进程级 TERM/INT restore。
+fast gates 过。
+
 ## 维护验证第二步:全量测试 161/161 + 信号防护(333 轮)
 **全量测试核查**:pixi run test **161 过 0 败 2 跳过**——
 OFFSET 回归是唯一静默残留,其余子系统无恙。orm-smoke 门

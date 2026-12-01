@@ -764,6 +764,11 @@ jobs:
         run: pixi install
       - name: Audit whitelist (fast, exit code is the gate)
         run: python3 tools/mutate.py --audit-whitelist
+      # Tests (core) 只跑 18 个子集,push 时全量太重;周一夜与
+      # 2.5h 的 curated 变异同批兜底(332 轮 OFFSET 回归证明
+      # 子集之外的长尾需要全量核查)。
+      - name: Full test suite (161 segments)
+        run: pixi run test
       - name: Run curated mutation suite (all modules)
         run: |
           set -o pipefail
