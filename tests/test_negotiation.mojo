@@ -106,7 +106,6 @@ def test_multiple_types_json_first() raises:
     print("[PASS] multiple_types_json_first")
 
 
-
 def test_html_with_spaces() raises:
     """Whitespace in Accept header is stripped."""
     var fmt = negotiate("  text/html ,  application/json  ")
@@ -126,7 +125,9 @@ def test_negotiate_response_json() raises:
         text_data="hello",
     )
     var ct = String(resp.headers.get("Content-Type"))
-    _assert_true(ct.startswith("application/json"), "Content-Type is json: " + ct)
+    _assert_true(
+        ct.startswith("application/json"), "Content-Type is json: " + ct
+    )
     print("[PASS] negotiate_response_json")
 
 
@@ -152,7 +153,9 @@ def test_negotiate_response_text() raises:
         text_data="hello",
     )
     var ct = String(resp.headers.get("Content-Type"))
-    _assert_true(ct.startswith("text/plain"), "Content-Type is text/plain: " + ct)
+    _assert_true(
+        ct.startswith("text/plain"), "Content-Type is text/plain: " + ct
+    )
     print("[PASS] negotiate_response_text")
 
 
@@ -182,7 +185,7 @@ def test_conditional_etag_and_date_axes() raises:
     """
     # ── validators ──
     var etag_hello = content_etag(_bytes_of("hello world"))
-    _assert_eq(etag_hello, "\"779a65e7023cd2e7\"", "FNV-1a/64 of 'hello world'")
+    _assert_eq(etag_hello, '"779a65e7023cd2e7"', "FNV-1a/64 of 'hello world'")
     _assert_true(
         content_etag(_bytes_of("hello world")) == etag_hello,
         "the same bytes hash to the same validator",
@@ -197,9 +200,7 @@ def test_conditional_etag_and_date_axes() raises:
     var acc = ContentHash()
     acc.update(_bytes_of("hello"))
     acc.update(_bytes_of(" world"))
-    _assert_eq(
-        acc.etag(), etag_hello, "chunked folding == one-shot hash"
-    )
+    _assert_eq(acc.etag(), etag_hello, "chunked folding == one-shot hash")
 
     _assert_eq(weak_size_etag(1024), 'W/"400"', "size-only weak validator")
     _assert_eq(
@@ -217,27 +218,23 @@ def test_conditional_etag_and_date_axes() raises:
     var star = parse_etag_list("*")
     _assert_true(len(star) == 1 and star[0] == "*", "* stays itself")
     _assert_true(len(parse_etag_list("")) == 0, "an empty header parses empty")
-    var sparse = parse_etag_list(" , \"x\" , ")
+    var sparse = parse_etag_list(' , "x" , ')
     _assert_true(
         len(sparse) == 1 and sparse[0] == "x", "blank pieces are skipped"
     )
 
     # ── matching ──
-    _assert_true(etag_matches("*", "\"x\""), "* matches any representation")
+    _assert_true(etag_matches("*", '"x"'), "* matches any representation")
     _assert_true(
-        etag_matches('W/"x"', "\"x\""),
+        etag_matches('W/"x"', '"x"'),
         "the comparison is weak: client W/ vs server strong",
     )
-    _assert_true(etag_matches("\"x\"", "\"x\""), "exact validators match")
+    _assert_true(etag_matches('"x"', '"x"'), "exact validators match")
+    _assert_true(not etag_matches('"y"', '"x"'), "a different validator fails")
     _assert_true(
-        not etag_matches("\"y\"", "\"x\""), "a different validator fails"
+        not etag_matches('"x"', ""), "an empty server validator never matches"
     )
-    _assert_true(
-        not etag_matches("\"x\"", ""), "an empty server validator never matches"
-    )
-    _assert_true(
-        not etag_matches("", "\"x\""), "an empty header never matches"
-    )
+    _assert_true(not etag_matches("", '"x"'), "an empty header never matches")
 
     # ── the date axis ──
     _assert_true(
@@ -260,25 +257,27 @@ def test_conditional_etag_and_date_axes() raises:
     # ── the precedence rule ──
     _assert_true(
         not not_modified(
-            "\"x\"", "\"y\"", last_modified=1000,
+            '"x"',
+            '"y"',
+            last_modified=1000,
             if_modified_since="Thu, 01 Jan 1970 00:16:40 GMT",
         ),
         "a non-matching ETag must NOT be rescued by a fresh date",
     )
     _assert_true(
-        not_modified("\"x\"", "\"x\"", last_modified=9999, if_modified_since="x"),
+        not_modified('"x"', '"x"', last_modified=9999, if_modified_since="x"),
         "a matching ETag wins even when the date axis is unusable",
     )
     _assert_true(
         not_modified(
-            "\"x\"", "", last_modified=1000,
+            '"x"',
+            "",
+            last_modified=1000,
             if_modified_since="Thu, 01 Jan 1970 00:16:40 GMT",
         ),
         "without If-None-Match the date axis decides",
     )
     print("[OK] test_conditional_etag_and_date_axes")
-
-
 
 
 def _test_auto_negotiation_waves() raises:
@@ -301,6 +300,14 @@ def _test_auto_negotiation_waves() raises:
     _assert_true(
         media_quality("text/html;q=5", "text/html") == 1000,
         "integer q clamps to Q_MAX",
+    )
+    # An UPPERCASE media type must match case-insensitively: _lower
+    # runs over every byte, so 'A' (the first capital, ASCII 65) has
+    # to fold too — a >= flip that starts the arm at 66 would leave
+    # it unfolded and the lookup would answer 0 (not acceptable).
+    _assert_true(
+        media_quality("application/json", "APPLICATION/JSON") > 0,
+        "an uppercase media type matches case-insensitively",
     )
     _assert_true(
         media_quality("text/html;q=0.5", "text/html") == 500,
@@ -421,11 +428,11 @@ def _test_auto_negotiation_waves() raises:
 
     # -- parse_etag_list --
     _assert_true(
-        len(parse_etag_list("\"\", \"x\"")) == 1,
+        len(parse_etag_list('"", "x"')) == 1,
         "empty quoted validator dropped",
     )
     _assert_true(
-        parse_etag_list(",\"x\"")[0] == "x",
+        parse_etag_list(',"x"')[0] == "x",
         "empty pieces dropped",
     )
 
@@ -465,7 +472,6 @@ def _test_auto_negotiation_waves() raises:
     )
 
 
-
 def test_malformed_pieces_pin_the_reject_arms() raises:
     """`Malformed` entries land in the reject arms, not somewhere
     near them."""
@@ -490,10 +496,12 @@ def test_malformed_pieces_pin_the_reject_arms() raises:
         "an oversized suffix clamps to the whole file",
     )
 
+
 # Tie-order and boundary pins for the all-ops comparison flips:
 # rank tie keeps the higher q regardless of order, a star-slash-star
 # pattern still ranks as a wildcard, an encoding tie keeps the first
 # listed candidate, and a range starting exactly at EOF is 416.
+
 
 def test_tie_order_and_boundary_pins() raises:
     _assert_true(
@@ -516,6 +524,8 @@ def test_tie_order_and_boundary_pins() raises:
         r.present and not r.satisfiable,
         "a range starting exactly at EOF is 416",
     )
+
+
 def main() raises:
     test_conditional_etag_and_date_axes()
     test_malformed_pieces_pin_the_reject_arms()

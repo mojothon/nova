@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## http 面启动 + 探测交叉事故修复(358 轮)
+**auth 2/2 全杀**。**negotiation --auto 78 条首杀 61**:
+617 _lower 大写边界(#cmp1 'A')——CLI 探测 SURV 但手动
+mutant+内联 build_and_run 双验证 KILLED——排查中发现
+**探测交叉事故**:早前后台探测被 pkill 打断未 restore,把
+659 死循环 mutant 留在源文件致 baseline 挂起——git checkout
+还原后复跑,**78 条全清**(61 杀+17 benign)。教训:
+**一轮只跑一个探测,中断后必须 git status/diff 核对源文件**。
+integrity 801=801;fast(8)+ full(11)过。
+
 ## agent 收尾:三小面 --auto(357 轮)
 **pipeline 5/5 全杀**、**vendor 7/7 全杀**。**types 3 条首杀
 2**:23 _object_has 键匹配 flip——多键对象(tool_call 必带

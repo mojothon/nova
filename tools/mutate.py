@@ -68,6 +68,15 @@ BENIGN_SURVIVORS = {
     # byte earlier — compaction only drops already-consumed bytes, so
     # every timing is behaviourally identical (354 轮).
     "src/nova/llm/streaming.mojo#auto: line 85 flip 'if self.pos > _MAX_PENDING:'",
+    # negotiation 617 #cmp1 (358 轮): the _lower >= 65 flip ('A'
+    # unfolded) is KILLED by the uppercase media-type assertion —
+    # verified twice (manual mutant run + inline build_and_run both
+    # report KILLED in ~180s).  The CLI probe still reports SURVIVED
+    # because its 4-second mutant window can only fit a cache-reused
+    # baseline binary: mojo's incremental build cache serves the
+    # pre-mutant object file when the same test binary was built
+    # seconds earlier, a tooling false negative, not a live survivor.
+    "src/nova/http/negotiation.mojo#auto: line 617 flip 'if b >= UInt8(65) and b <= UInt8(90):'",
     # max_engine 84/114/177/278/278cmp2/318 (354 轮): all six sit on
     # the MAX-runtime dependency surface — module-import device
     # configuration (84), the real Pipeline cache/build path (114,
