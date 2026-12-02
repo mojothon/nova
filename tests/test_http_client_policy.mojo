@@ -141,6 +141,41 @@ def case_timeout_splits_the_budgets() raises:
         t.per_attempt_ms(60_000) == 6_000,
         "and never more than one transport deadline",
     )
+    # remaining_ms == 0 means "nothing left" — but a fresh call has no
+    # remaining concept at all, so 0 must NOT shrink the transport
+    # deadline (a >= flip on the > 0 guard would clamp it to 0).
+    check(
+        t.per_attempt_ms(0) == 6_000,
+        "a zero remaining budget leaves the transport deadline alone",
+    )
+
+
+def case_backoff_zero_and_uncapped_edges() raises:
+    """Factor=0 waits nothing; max_backoff_ms=0 means NO cap."""
+    # backoff_factor=0 cannot arrive through the constructor (it keeps
+    # the default there), so drive the field directly to reach the
+    # cap <= 0 early-out before the jitter modulo.
+    var zero = RetryPolicy(max_retries=2)
+    zero.backoff_factor = 0.0
+    check(
+        zero.backoff_ms(2) == 0,
+        "a zero factor schedules zero waits (no crash on % 0)",
+    )
+
+    # max_backoff_ms == 0 is the "no cap" sentinel: the guard must be a
+    # strict > 0, so a >= flip that fires on 0 would clip every schedule
+    # to zero for callers that only wanted no ceiling.
+    var uncapped = RetryPolicy(max_retries=9, backoff_factor=0.5)
+    uncapped.max_backoff_ms = 0
+    uncapped.jitter = False
+    check(
+        uncapped.backoff_cap_ms(4) == 4_000,
+        "max_backoff_ms=0 leaves the doubling schedule unclipped",
+    )
+    check(
+        uncapped.sleep_ms(4, "") == 4_000,
+        "sleep_ms honours the same no-cap sentinel",
+    )
 
 
 def case_timeout_derives_the_total() raises:
@@ -161,8 +196,10 @@ def case_timeout_derives_the_total() raises:
     var neg = Timeout(connect_ms=-5, read_ms=-1)
     check(
         neg.transport_ms() == 0,
-        "negative budgets normalise to 0 (no limit) instead of waiting"
-        " forever on a negative deadline",
+        (
+            "negative budgets normalise to 0 (no limit) instead of waiting"
+            " forever on a negative deadline"
+        ),
     )
 
 
@@ -272,7 +309,8 @@ def case_retry_after_is_read_or_ignored() raises:
         "the HTTP-date form is ignored, not misread as a huge wait",
     )
     check(
-        RetryPolicy.retry_after_ms("") == 0 and RetryPolicy.retry_after_ms("soon") == 0,
+        RetryPolicy.retry_after_ms("") == 0
+        and RetryPolicy.retry_after_ms("soon") == 0,
         "junk yields 0 so the caller falls back to its own backoff",
     )
     var p = _no_jitter(2)
@@ -312,8 +350,10 @@ def case_auth_lands_in_the_config() raises:
     keyed.apply_auth(ApiKeyAuth("x-api-key", "sk-ant"))
     check(
         keyed.headers.get("x-api-key") == "sk-ant",
-        "ApiKeyAuth puts the credential where the API wants it —"
-        " the x-api-key case BearerAuth cannot express",
+        (
+            "ApiKeyAuth puts the credential where the API wants it —"
+            " the x-api-key case BearerAuth cannot express"
+        ),
     )
     check(
         keyed.headers.get("Authorization") == "",
@@ -385,13 +425,17 @@ def case_total_budget_stops_the_loop() raises:
         raised = True
     check(
         raised,
-        "a retry that would blow the budget gives up loudly instead of"
-        " stalling the caller",
+        (
+            "a retry that would blow the budget gives up loudly instead of"
+            " stalling the caller"
+        ),
     )
     check(
         _hits(base) == 1,
-        "and the second attempt was never sent — the 0.2 s wait alone"
-        " already exceeded the 60 ms budget",
+        (
+            "and the second attempt was never sent — the 0.2 s wait alone"
+            " already exceeded the 60 ms budget"
+        ),
     )
 
 
@@ -463,11 +507,11 @@ def case_pooled_transport_runs_the_same_policy() raises:
     check(resp.status == 200, "the pooled path sees the eventual success")
     check(
         _hits(base) == 3,
-        "and retried twice — the loop is shared with request(), not"
-        " bypassed by the transport",
+        (
+            "and retried twice — the loop is shared with request(), not"
+            " bypassed by the transport"
+        ),
     )
-
-
 
 
 def case_request_json_sets_the_json_header_pair() raises:
@@ -494,11 +538,11 @@ def case_request_json_sets_the_json_header_pair() raises:
     check(resp.status == 503, "no retries by default: 503")
 
     # A JSON call that reaches a 200 route.
-    var ok = request_json(
-        ClientConfig(base), Method.GET, base + "/count"
-    )
+    var ok = request_json(ClientConfig(base), Method.GET, base + "/count")
     check(ok.status == 200, "GET /count over request_json: 200")
     print("[PASS] request_json sets the header pair and round-trips")
+
+
 def case_client_helpers_gate_resend_and_build_the_request() raises:
     """The pure helpers the policy maths leans on, pinned directly.
 
@@ -512,7 +556,9 @@ def case_client_helpers_gate_resend_and_build_the_request() raises:
     into the shared config.
     """
     check(_is_idempotent_method("get"), "a lower-cased get is still idempotent")
-    check(_is_idempotent_method("  PUT "), "whitespace-padded PUT is idempotent")
+    check(
+        _is_idempotent_method("  PUT "), "whitespace-padded PUT is idempotent"
+    )
     check(
         not _is_idempotent_method("POST"),
         "POST is never default-idempotent — it may already have taken effect",
@@ -526,14 +572,7 @@ def case_client_helpers_gate_resend_and_build_the_request() raises:
     var dl = _default_forcelist()
     var transient = 0
     for v in dl:
-        if (
-            v == 408
-            or v == 429
-            or v == 500
-            or v == 502
-            or v == 503
-            or v == 504
-        ):
+        if v == 408 or v == 429 or v == 500 or v == 502 or v == 503 or v == 504:
             transient += 1
     check(
         len(dl) == 6 and transient == 6,
@@ -543,12 +582,17 @@ def case_client_helpers_gate_resend_and_build_the_request() raises:
 
     var cfg = ClientConfig.of("https://api.example")
     cfg.set_header("X-Flag", "1")
-    var req = _build_request(cfg, Method.GET, "https://api.example/path", "payload")
+    var req = _build_request(
+        cfg, Method.GET, "https://api.example/path", "payload"
+    )
     check(
         req.headers.get("X-Flag") == "1",
         "config headers ride on the request",
     )
-    check(len(req.body) == 7 and req.body[0] == UInt8(ord("p")), "the body became bytes")
+    check(
+        len(req.body) == 7 and req.body[0] == UInt8(ord("p")),
+        "the body became bytes",
+    )
 
     req.headers.set("X-Extra", "v")
     check(
@@ -558,8 +602,6 @@ def case_client_helpers_gate_resend_and_build_the_request() raises:
 
     var bare = _build_request(cfg, Method.GET, "https://api.example/x", "")
     check(len(bare.body) == 0, "an empty body stays empty")
-
-
 
 
 def case_body_lines_trims_trailing_newline() raises:
@@ -574,8 +616,12 @@ def case_body_lines_trims_trailing_newline() raises:
     body.append(10)
     var resp = Response(status=200, body=body^)
     var lines = body_lines(resp)
-    check(len(lines) == 1, "the trailing newline is trimmed, got " + String(len(lines)))
+    check(
+        len(lines) == 1,
+        "the trailing newline is trimmed, got " + String(len(lines)),
+    )
     check(lines[0] == "a", "the line content survives the trim")
+
 
 def _m200(req: NovaRequest) raises -> Response:
     return Response(status=200, body=List[UInt8]())
@@ -621,6 +667,7 @@ def main() raises:
 
     case_timeout_splits_the_budgets()
     case_timeout_derives_the_total()
+    case_backoff_zero_and_uncapped_edges()
     case_backoff_doubles_and_caps()
     case_jitter_stays_within_the_cap()
     case_only_transient_statuses_retry()

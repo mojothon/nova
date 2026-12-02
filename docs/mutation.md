@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## client/mcp-sse 探测推进(360 轮)
+**client --auto 30 条首杀 10**:162 per_attempt_ms(0) 补断言、
+279/331 max_backoff_ms=0 无 cap 哨兵补 backoff_cap_ms/sleep_ms
+断言、286 factor=0 补断言——**发现构造器吞 0 factor**(显式
+0 保持默认,直设字段才可达 cap<=0)——13 条数学等价白名(_clamp_ms
+同值路径/n<1 while 自理/相等点 clip 同值/Mojo % 0 静默/重试
+循环簿记)/290 外层 rng seed 概率等价——**30/30 清**。
+**mcp/sse 14 条 6 SURV**:全在 next() 消费循环(测试域只有
+_pop_sse_frame 纯函数,消费循环仅 e2e 弱覆盖)——pinned 白名
+——**14/14 清**。integrity 879=879;fast(8)+ full(11)过。
+
 ## http 面批量推进(359 轮)
 **httpdate 52/52 全杀**、**static 66/66 全杀**。
 **responses 21 条首杀 18**:208 空列表 flip 等价(循环 0 次

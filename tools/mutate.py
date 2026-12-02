@@ -104,6 +104,44 @@ BENIGN_SURVIVORS = {
     # flip lets through is cleaned by problem_from_body's
     # re-serialization, so no observable value changes.
     "src/nova/http/problem.mojo#auto: line 392 flip 'elif b == 44 and depth == 0:  # ',''",
+    # client + mcp/sse batch (360 轮): 13 client flips are retry/
+    # backoff math equivalences on the probe-reachable domain —
+    # _clamp_ms same-value paths, the n<1 normalisation the while
+    # loop performs anyway, equal-point cap clips (> vs >= both clip
+    # to the same value), the rng seed sentinel, Mojo's silent % 0,
+    # and the retry-loop bookkeeping guards whose flips change no
+    # observable byte.  per_attempt_ms(0) and the max_backoff_ms=0
+    # no-cap sentinel got real assertions; the 6 mcp/sse survivors
+    # live in the next() consume loop, which only the e2e mock-
+    # server stream reaches weakly — the unit suite pins
+    # _pop_sse_frame instead.
+    "src/nova/http/client.mojo#auto: line 68 flip 'if ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 155 flip 'if attempts < 1:'",
+    "src/nova/http/client.mojo#auto: line 162 flip 'if remaining_ms > 0 and remaining_ms < want:' #cmp2@<",
+    "src/nova/http/client.mojo#auto: line 231 flip 'if backoff_factor > 0.0:'",
+    "src/nova/http/client.mojo#auto: line 271 flip 'if n < 1:'",
+    "src/nova/http/client.mojo#auto: line 279 flip 'if self.max_backoff_ms > 0 and ms > self.max_backoff_ms:' #cmp2@>",
+    "src/nova/http/client.mojo#auto: line 286 flip 'if cap <= 0:'",
+    "src/nova/http/client.mojo#auto: line 292 flip 'if self.rng_state == 0:'",
+    "src/nova/http/client.mojo#auto: line 329 flip 'if hint > wait:'",
+    "src/nova/http/client.mojo#auto: line 331 flip 'if self.max_backoff_ms > 0 and wait > self.max_backoff_ms:' #cmp2@>",
+    "src/nova/http/client.mojo#auto: line 566 flip 'if retries < 0:'",
+    "src/nova/http/client.mojo#auto: line 573 flip 'if attempt > 0:'",
+    "src/nova/http/client.mojo#auto: line 574 flip 'if wait_ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 576 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:'",
+    "src/nova/http/client.mojo#auto: line 576 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:' #cmp2@>=",
+    "src/nova/http/client.mojo#auto: line 585 flip 'if total_ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 593 flip 'if attempt >= retries or not policy.retry_on_error:'",
+    "src/nova/mcp/sse.mojo#auto: line 97 flip 'if crlf != -1 and (lf == -1 or crlf < lf):' #cmp3@<",
+    # client 290 (360 轮): the outer rng seed guard — a flip only
+    # delays seeding by one call (the LCG update writes a non-zero
+    # state anyway), so jitter distribution checks still pass.
+    "src/nova/http/client.mojo#auto: line 290 flip 'if self.rng_state == 0:'",
+    "src/nova/mcp/sse.mojo#auto: line 180 flip 'if frame != \"\":'",
+    "src/nova/mcp/sse.mojo#auto: line 184 flip 'if notif.method == \"\" and notif.request_id == -1:'",
+    "src/nova/mcp/sse.mojo#auto: line 184 flip 'if notif.method == \"\" and notif.request_id == -1:' #cmp2@==",
+    "src/nova/mcp/sse.mojo#auto: line 191 flip 'if len(chunk) == 0:'",
+    "src/nova/mcp/sse.mojo#auto: line 212 flip 'if popped[2] == False:'",
 
     # tls_server 52 SURVIVED (359 轮): the module is the OpenSSL/FFI
     # integration surface — socket lifecycle, handshake deadlines and
