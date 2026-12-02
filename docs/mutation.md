@@ -2330,6 +2330,15 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## core 解耦评估(373 轮)
+审计第 4 项设计先行,报告落 **docs/plans/core-decoupling-
+assessment-373.md**:core↔http 双向环由 app_handler 一文件
+撑起(压 core 五模块);Request/Response 等是 flare 转发 shim
+零 core 依赖;挪包全部零循环。**分刀计划**:①app_handler→
+nova/assembly(3 调用方,斩环主轴)②exception→http(3 调用
+方)③middleware→http(评估)④request 保留(41 文件上下文,
+接受现状)。fast 过。
+
 ## 收敛收尾+白名 audit(372 轮)
 **全域 --audit-whitelist 完美**:981 条全部 healthy、
 0 drifted/stale/duplicate/residue——白名与源码完全同步。
