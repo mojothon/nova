@@ -30,7 +30,9 @@ def _assert(cond: Bool, msg: String) raises:
 
 
 def _redis_port() raises -> Int:
-    var getenv = Python.evaluate("lambda k, d: __import__('os').environ.get(k, d)")
+    var getenv = Python.evaluate(
+        "lambda k, d: __import__('os').environ.get(k, d)"
+    )
     return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
 
 
@@ -46,6 +48,7 @@ def _payload_obj() raises -> PythonObject:
 
 
 # ── handlers ──────────────────────────────────────────────────────────────
+
 
 def _ok_handler(msg: TaskMessage) raises -> Bool:
     return True
@@ -160,9 +163,7 @@ def test_broker_dlq_peek_flush_and_limit_edges(host: String, port: Int) raises:
     _assert(broker.dlq_size(queue) == 2, "both dead-lettered")
 
     var one = broker.peek_dlq(queue, 1)
-    _assert(
-        len(one) == 1, "peek_dlq(queue, 1) returns exactly 1 envelope"
-    )
+    _assert(len(one) == 1, "peek_dlq(queue, 1) returns exactly 1 envelope")
     _assert(
         len(broker.peek_dlq(queue, 5)) == 2, "peek_dlq never returns past 5"
     )
@@ -218,8 +219,6 @@ def test_broker_dlq_peek_flush_and_limit_edges(host: String, port: Int) raises:
     safe.close()
 
 
-
-
 def test_pubsub_and_command_kinds(host: String, port: Int) raises:
     """The pub/sub lifecycle and every command's reply-kind guard.
 
@@ -238,13 +237,17 @@ def test_pubsub_and_command_kinds(host: String, port: Int) raises:
     _assert(sub.subscribe("ch1") == 1, "SUBSCRIBE ch1 -> 1 channel")
 
     # -- publish reaches exactly one subscriber (806) --
-    _assert(cmd.publish("ch1", "hello") == 1,
-            "PUBLISH ch1 hello -> 1 subscriber")
+    _assert(
+        cmd.publish("ch1", "hello") == 1, "PUBLISH ch1 hello -> 1 subscriber"
+    )
 
     # -- the message push carries channel and payload (860) --
     var m = sub.read_subscription(2000)
     _assert(
-        m is not None and m.value().kind == "message" and m.value().channel == "ch1" and m.value().body == "hello",
+        m is not None
+        and m.value().kind == "message"
+        and m.value().channel == "ch1"
+        and m.value().body == "hello",
         "read_subscription -> message on ch1 'hello'",
     )
 
@@ -253,8 +256,7 @@ def test_pubsub_and_command_kinds(host: String, port: Int) raises:
     _assert(quiet is None, "read_subscription timeout -> None")
 
     # -- subscriber_count observes the subscription (885) --
-    _assert(cmd.subscriber_count("ch1") == 1,
-            "PUBSUB NUMSUB ch1 -> 1")
+    _assert(cmd.subscriber_count("ch1") == 1, "PUBSUB NUMSUB ch1 -> 1")
 
     # -- the unsubscribe acknowledgement (832/866) --
     _assert(sub.unsubscribe("ch1") == 0, "UNSUBSCRIBE ch1 -> 0 left")
@@ -279,8 +281,11 @@ def test_pubsub_and_command_kinds(host: String, port: Int) raises:
     _assert(cmd.llen("l1") == 1, "LLEN l1 -> 1")
     _assert(cmd.set("exp1", "x", ttl_sec=100), "SET with EX -> True")
     var no_args = List[String]()
-    _assert(cmd.eval_int("return redis.call('TTL', KEYS[1])", ["exp1"], no_args) > 0,
-            "the EX branch really set a positive TTL")
+    _assert(
+        cmd.eval_int("return redis.call('TTL', KEYS[1])", ["exp1"], no_args)
+        > 0,
+        "the EX branch really set a positive TTL",
+    )
     _assert(cmd.delete("exp1"), "DEL exp1 -> True")
 
     # -- ttl_sec == 0 is refused by the server (630): the EX branch
@@ -299,18 +304,23 @@ def test_pubsub_and_command_kinds(host: String, port: Int) raises:
         popped is not None and popped.value() == "one",
         "BRPOPLPUSH carries the payload across",
     )
-    _assert(cmd.lrange("dst", 0, -1).__len__() == 1,
-            "the payload sits on the destination list")
+    _assert(
+        cmd.lrange("dst", 0, -1).__len__() == 1,
+        "the payload sits on the destination list",
+    )
     var quiet_pop = cmd.brpoplpush("src", "dst", 1)
     _assert(quiet_pop is None, "BRPOPLPUSH on an empty list -> None")
 
-
-    _assert(cmd.keys("test:missing-prefix-*").__len__() == 0,
-            "KEYS of an empty prefix -> empty array")
+    _assert(
+        cmd.keys("test:missing-prefix-*").__len__() == 0,
+        "KEYS of an empty prefix -> empty array",
+    )
     _assert(cmd.client_id() > 0, "CLIENT ID is positive")
 
     sub.close()
     cmd.close()
+
+
 def test_key_construction_and_reserve_guard(host: String, port: Int) raises:
     """The reliable-queue key names and the reserve guard are verbatim."""
     var broker = TaskBroker.connect(host, port)
@@ -364,7 +374,9 @@ def main() raises:
     var got = client.get("k1")
     _assert(
         got is not None and got.value() == "v1",
-        "GET k1 -> 'v1' (got '" + (got.value() if got is not None else "<none>") + "')",
+        "GET k1 -> 'v1' (got '"
+        + (got.value() if got is not None else "<none>")
+        + "')",
     )
     _assert(client.delete("k1"), "DEL k1 -> True")
     client.close()
@@ -406,7 +418,8 @@ def main() raises:
     var b = broker.consume(queue, timeout_sec=2)
     _assert(a is not None and b is not None, "two messages consumed")
     _assert(
-        a.value().payload.find('"n": 1') >= 0 and b.value().payload.find('"n": 2') >= 0,
+        a.value().payload.find('"n": 1') >= 0
+        and b.value().payload.find('"n": 2') >= 0,
         "FIFO: first-in first-out order preserved",
     )
 
@@ -416,12 +429,16 @@ def main() raises:
     _ = broker.enqueue(queue, {"n": 3}, max_attempts=2)
     var processed = worker.process_once(queue, _ok_handler, timeout_sec=2)
     _assert(processed, "QueueWorker.process_once consumed a message")
-    _assert(broker.pending(queue) == 0, "queue drained after success (no retry)")
+    _assert(
+        broker.pending(queue) == 0, "queue drained after success (no retry)"
+    )
 
     # 6. Failure → retry with bumped attempts → DLQ at max_attempts
     var err1 = broker.enqueue(queue, {"n": 4}, max_attempts=3)
     _ = worker.process_once(queue, _fail_handler, timeout_sec=2)
-    _assert(broker.pending(queue) == 1, "failed message re-queued (attempt 2/3)")
+    _assert(
+        broker.pending(queue) == 1, "failed message re-queued (attempt 2/3)"
+    )
     var m2 = broker.consume(queue, timeout_sec=2)
     _assert(m2 is not None, "retried message consumed")
     _assert(m2.value().attempts == 2, "attempts bumped to 2 on retry")
@@ -437,7 +454,8 @@ def main() raises:
     var dlq_peek = broker.peek_dlq(queue, 5)
     _assert(len(dlq_peek) == 1, "DLQ peek returns 1 envelope")
     _assert(
-        dlq_peek[0].find(err1) >= 0, "DLQ envelope preserves the original task id"
+        dlq_peek[0].find(err1) >= 0,
+        "DLQ envelope preserves the original task id",
     )
 
     # 7. BRPOP timeout on empty queue

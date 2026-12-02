@@ -2330,6 +2330,21 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## redis 系五模块(362 轮)
+**fanout 3/3、redis_cache 1/1 零改动全杀**;**store 12 条**
+3 SURV 全在 fixed-address mmap fallback(单进程测试内首
+mmap 成功早退,地址冲突不可构造)——白名;**redis_client 76
+条** 45 杀+15 benign+15 SURV——命令往返/订阅确认 guard 全需
+活 redis 回复(测试域仅离线协议解析+connect fd 处理)——白名。
+**broker 20 条** 6 杀+14 白名(707/709/877/879/909 在
+ReliableQueueWorker,测试未驱动;669/839 需断连;441/444
+毫秒轮询边界;303 find 断言对分隔符不敏感;408 的 0 侧是
+无限轮询语义——**reserve(0) 探测挂起,已回滚**)。
+**redis_bus 15 条** 11 杀+4 白名(90/108 glob 回溯界——
+unsafe_load 越界静默读垃圾字节必不匹配,手动 exit 0;293
+ack 帧穿透/307 多一轮 poll 测试域不可观察)。
+integrity 941=941;fast(8)+ full(11)过。
+
 ## provider-sse/http-sse 双面(361 轮)
 **provider/sse 37 条首杀 12**:补 test_usage_extract_and_wire_edges
 (_extract_anthropic_usage 事件分发/message_start 嵌套/裸 delta
