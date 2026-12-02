@@ -4,5 +4,17 @@
   "date": "2026-12-03 03:16",
   "killed": 16,
   "total": 20
+ },
+ "src/nova/http/static.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 03:43",
+  "killed": 59,
+  "total": 59
+ },
+ "src/nova/http/static.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 03:38",
+  "killed": 3,
+  "total": 3
  }
 }

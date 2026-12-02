@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## mutate.py 拆分(370 轮)
+**8860 → 658 行(92.6% 数据外移)**:BENIGN_SURVIVORS(981 条)
+→ tools/mutation/whitelist.py;MUTANTS(251 注册模块)
+→ registry.py——ast 定界机械移动,元素数逐一对账。
+**同步修两处依赖**:integrity 的 ast 解析目标改 whitelist.py;
+enroll.py 路径分离(REGISTRY=registry.py 写入锚,MUTATOR=
+mutate.py 逻辑加载——期间踩 MUTATE 常量一改到底导致加载
+不到 auto_mutants)。**端到端验证**:integrity 981=981、
+--list 状态列、static curated 3/3、static --auto 66(59K+7B
+0SURV)、enroll dry-run 23 条、状态持久化 3 条。fast+full 过。
+
 ## 架构审计(369 轮)
 勘察报告落 **docs/plans/architecture-audit-369.md**:core
 三文件反向依赖(http 类型/middlewares)+app_handler 放错包;

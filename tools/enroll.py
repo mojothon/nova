@@ -1,4 +1,4 @@
-"""Enroll a module's auto mutants into tools/mutate.py.
+"""Enroll a module's auto mutants into tools/mutation/registry.py.
 
 The refresh rounds (254-259) turned every hand-written 4-entry skeleton
 key into a full ``#auto`` key.  This script is the formula that made the
@@ -33,14 +33,15 @@ import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MUTATE = os.path.join(ROOT, "tools", "mutate.py")
+REGISTRY = os.path.join(ROOT, "tools", "mutation", "registry.py")
 # Any existing "#auto" key line works as the insertion anchor; the new
 # block is spliced right before it.
 ANCHOR_HINT = '#auto": ('
 
 
 def _load_mutator():
-    spec = importlib.util.spec_from_file_location("m", MUTATE)
+    spec = importlib.util.spec_from_file_location(
+        "m", os.path.join(ROOT, "tools", "mutate.py"))
     m = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(m)
@@ -55,7 +56,7 @@ def _find_anchor(s: str) -> str:
         stripped = line.strip()
         if stripped.startswith('"src/') and ANCHOR_HINT in line:
             return line
-    raise SystemExit("no '#auto' key found in tools/mutate.py to anchor on")
+    raise SystemExit("no '#auto' key found in tools/mutation/registry.py to anchor on")
 
 
 def _disk_ok(path: str) -> bool:
@@ -98,7 +99,7 @@ def enroll(src: str, test: str, dry_run: bool = False, force: bool = False) -> i
         print(f"dry-run: {len(entries)} entries, nothing written")
         return len(entries)
 
-    s = io.open(MUTATE, newline="").read()
+    s = io.open(REGISTRY, newline="").read()
     if "\r\n" in s:
         NL = "\r\n"
     key = f'    "{src}#auto": ("{test}", ['
@@ -122,8 +123,8 @@ def enroll(src: str, test: str, dry_run: bool = False, force: bool = False) -> i
         for o, mu, d in entries
     )
     block = key + NL + inner + NL + "    ])," + NL
-    s = io.open(MUTATE, newline="").read()
-    if not _disk_ok(MUTATE):
+    s = io.open(REGISTRY, newline="").read()
+    if not _disk_ok(REGISTRY):
         raise SystemExit("low disk space (<512MB) — refusing to write (see round 255)")
     if force and key in s:
         # replace the existing key block: find its start and the matching
@@ -138,10 +139,10 @@ def enroll(src: str, test: str, dry_run: bool = False, force: bool = False) -> i
     ast.parse(s2)
     assert s2.count(key) == 1
 
-    tmp = MUTATE + ".enroll_tmp"
+    tmp = REGISTRY + ".enroll_tmp"
     with io.open(tmp, "w", newline="") as f:
         f.write(s2)
-    os.replace(tmp, MUTATE)
+    os.replace(tmp, REGISTRY)
     print(f"enrolled {src} -> {len(entries)} entries (bound to {test})")
     return len(entries)
 
