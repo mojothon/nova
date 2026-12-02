@@ -63,12 +63,16 @@ def _set_sys(key: String, value: PythonObject) raises:
 
 def _get_sys(key: String) raises -> PythonObject:
     var sys = Python.import_module("sys")
-    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(sys, PythonObject(key))
+    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(
+        sys, PythonObject(key)
+    )
 
 
 def _has_sys(key: String) raises -> Bool:
     var sys = Python.import_module("sys")
-    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(sys, PythonObject(key))
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(
+        sys, PythonObject(key)
+    )
     return Int(py=has) == 1
 
 
@@ -157,7 +161,9 @@ def _remove_if_exists(path: String) raises:
 
 
 def _build_agent(llm_url: String) raises -> Agent:
-    var agent = Agent(llm_url=llm_url, model="mock-gpt", max_turns=8, timeout_ms=8_000)
+    var agent = Agent(
+        llm_url=llm_url, model="mock-gpt", max_turns=8, timeout_ms=8_000
+    )
     var mcp = McpClient("http://127.0.0.1:" + String(_mcp_port()) + "/mcp")
     agent.add_mcp(mcp)
     return agent^
@@ -187,10 +193,14 @@ def test_agent_persist_approval_recovery() raises:
     agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
 
     # 1. Run pauses → 202 carrying both approval_id and task_id.
-    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    var r1 = client.post(
+        "/agent", body=_str_to_bytes('{"message":"add 1 and 2"}')
+    )
     assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
     var t1 = body_text(r1)
-    assert_true(t1.find('"task_id":"task-') >= 0, "202 carries a task_id: " + t1)
+    assert_true(
+        t1.find('"task_id":"task-') >= 0, "202 carries a task_id: " + t1
+    )
     var aid1 = _json_field(t1, "approval_id")
 
     # 2. Simulate a restart: fresh stores + re-init against the same db.
@@ -202,28 +212,38 @@ def test_agent_persist_approval_recovery() raises:
 
     # 3. The approval is recovered from SQLite → poll shows pending.
     var rs = client2.get("/agent/" + aid1)
-    assert_true(rs.status == 200, "recovered status → 200, got " + String(rs.status))
+    assert_true(
+        rs.status == 200, "recovered status → 200, got " + String(rs.status)
+    )
     var ts = body_text(rs)
     assert_true(
-        ts.find('"status":"pending"') >= 0, "recovered approval is pending: " + ts
+        ts.find('"status":"pending"') >= 0,
+        "recovered approval is pending: " + ts,
     )
 
     # 4. Approving the recovered approval replays and completes.
     var ra = client2.post("/agent/" + aid1 + "/approve")
-    assert_true(ra.status == 200, "recovered approve → 200, got " + String(ra.status))
+    assert_true(
+        ra.status == 200, "recovered approve → 200, got " + String(ra.status)
+    )
     var ta = body_text(ra)
     assert_true(ta.find('"status":"completed"') >= 0, "completed: " + ta)
     assert_true(
-        ta.find('"content":"The sum of 1 and 2 is 3."') >= 0, "answer echoed: " + ta
+        ta.find('"content":"The sum of 1 and 2 is 3."') >= 0,
+        "answer echoed: " + ta,
     )
 
     # 5. Status now completed; double decision → 409.
     var rs2 = client2.get("/agent/" + aid1)
     assert_true(
-        body_text(rs2).find('"status":"completed"') >= 0, "completed after approve"
+        body_text(rs2).find('"status":"completed"') >= 0,
+        "completed after approve",
     )
     var rd = client2.post("/agent/" + aid1 + "/approve")
-    assert_true(rd.status == 409, "re-approve after recovery → 409, got " + String(rd.status))
+    assert_true(
+        rd.status == 409,
+        "re-approve after recovery → 409, got " + String(rd.status),
+    )
 
 
 def test_agent_persist_task_records() raises:
@@ -241,11 +261,16 @@ def test_agent_persist_task_records() raises:
     # 1. Without db_path → /agent/tasks answers 503.
     agent_init(_build_agent(llm_tool), require_approval=True)
     var rt = client.get("/agent/tasks")
-    assert_true(rt.status == 503, "tasks w/o persistence → 503, got " + String(rt.status))
+    assert_true(
+        rt.status == 503,
+        "tasks w/o persistence → 503, got " + String(rt.status),
+    )
 
     # 2. Configure persistence; run → 202; task recorded awaiting_approval.
     agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
-    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    var r1 = client.post(
+        "/agent", body=_str_to_bytes('{"message":"add 1 and 2"}')
+    )
     assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
     var t1 = body_text(r1)
     var task_id = _json_field(t1, "task_id")
@@ -277,7 +302,9 @@ def test_agent_persist_task_records() raises:
 
     # 6. Unknown task → 404.
     var r404 = client.get("/agent/tasks/task-nonexistent")
-    assert_true(r404.status == 404, "unknown task → 404, got " + String(r404.status))
+    assert_true(
+        r404.status == 404, "unknown task → 404, got " + String(r404.status)
+    )
 
 
 def test_agent_persist_sse_replay() raises:
@@ -294,7 +321,9 @@ def test_agent_persist_sse_replay() raises:
     agent_init(_build_agent(llm_tool), require_approval=True, db_path=db)
 
     # Publish a paused event (persisted to SQLite).
-    var r1 = client.post("/agent", body=_str_to_bytes('{"message":"add 1 and 2"}'))
+    var r1 = client.post(
+        "/agent", body=_str_to_bytes('{"message":"add 1 and 2"}')
+    )
     assert_true(r1.status == 202, "run pauses → 202, got " + String(r1.status))
     var aid1 = _json_field(body_text(r1), "approval_id")
 
@@ -338,6 +367,13 @@ def test_persist_load_events_window() raises:
         Int(py=everything.__len__()) == 15,
         "no window must return the whole table",
     )
+    # The unbounded read walks rows in publish order: the ASC query must
+    # NOT be re-reversed, so the first row is the oldest frame.
+    assert_true(
+        String(everything.__getitem__(0)) == "frame-0",
+        "no-window load preserves publish order, got head: "
+        + String(everything.__getitem__(0)),
+    )
     var window = persist_load_events(conn, 10)
     assert_true(Int(py=window.__len__()) == 10, "window did not cap the load")
     assert_true(
@@ -367,11 +403,16 @@ def test_pipeline_persist_roundtrip() raises:
     var conn = store.conn
 
     # save → terminal update → load
-    persist_save_pipeline_run(conn, "run-1", "deploy", "in-1", "2026-01-01T00:00:00")
-    persist_update_pipeline_run(conn, "run-1", "completed", "out-1", "", "2026-01-01T00:01:00")
+    persist_save_pipeline_run(
+        conn, "run-1", "deploy", "in-1", "2026-01-01T00:00:00"
+    )
+    persist_update_pipeline_run(
+        conn, "run-1", "completed", "out-1", "", "2026-01-01T00:01:00"
+    )
     var rec = persist_load_pipeline_run(conn, "run-1")
     assert_true(
-        String(rec["status"]) == "completed" and String(rec["output"]) == "out-1",
+        String(rec["status"]) == "completed"
+        and String(rec["output"]) == "out-1",
         "terminal update not persisted: " + String(rec),
     )
 
@@ -383,7 +424,9 @@ def test_pipeline_persist_roundtrip() raises:
     )
 
     # list: newest first, honour the limit
-    persist_save_pipeline_run(conn, "run-2", "deploy", "in-2", "2026-01-02T00:00:00")
+    persist_save_pipeline_run(
+        conn, "run-2", "deploy", "in-2", "2026-01-02T00:00:00"
+    )
     var runs = persist_list_pipeline_runs(conn, "deploy", 1)
     assert_true(
         Int(py=Python.int(runs.__len__())) == 1
@@ -394,28 +437,42 @@ def test_pipeline_persist_roundtrip() raises:
     # approval linkage: seed a task and a pending approval, link,
     # then confirm both the link and the pending listing.
     _ = conn.execute(
-        "INSERT INTO agent_tasks (task_id, message, status, approval_id, content, error, created_at, updated_at)"
-        " VALUES ('task-9', 'hi', 'running', '', '', '', '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+        (
+            "INSERT INTO agent_tasks (task_id, message, status, approval_id,"
+            " content, error, created_at, updated_at) VALUES ('task-9', 'hi',"
+            " 'running', '', '', '', '2026-01-01T00:00:00',"
+            " '2026-01-01T00:00:00')"
+        ),
         Python.list(),
     )
     _ = conn.execute(
-        "INSERT INTO agent_approvals (approval_id, message, tool_name, tool_args, tool_call_id, task_id, status, decided, created_at)"
-        " VALUES ('ap-1', 'run x', 'bash', '{}', 'call-1', 'task-9', 'pending', '', '2026-01-01T00:00:00')",
+        (
+            "INSERT INTO agent_approvals (approval_id, message, tool_name,"
+            " tool_args, tool_call_id, task_id, status, decided, created_at)"
+            " VALUES ('ap-1', 'run x', 'bash', '{}', 'call-1', 'task-9',"
+            " 'pending', '', '2026-01-01T00:00:00')"
+        ),
         Python.list(),
     )
     persist_link_task_approval(conn, "task-9", "ap-1")
     var linked = conn.execute(
-        "SELECT approval_id, updated_at FROM agent_tasks WHERE task_id = 'task-9'",
+        (
+            "SELECT approval_id, updated_at FROM agent_tasks WHERE task_id ="
+            " 'task-9'"
+        ),
         Python.list(),
     ).fetchone()
     assert_true(
-        String(linked[0]) == "ap-1" and String(linked[1]) != "2026-01-01T00:00:00",
+        String(linked[0]) == "ap-1"
+        and String(linked[1]) != "2026-01-01T00:00:00",
         "link should set approval_id and bump updated_at",
     )
     var pending = persist_load_pending(conn)
-    var pending_ids = Python.evaluate("lambda l: [r[\"approval_id\"] for r in l]")(pending)
+    var pending_ids = Python.evaluate(
+        'lambda l: [r["approval_id"] for r in l]'
+    )(pending)
     assert_true(
-        Int(py=Python.evaluate("lambda l: \"ap-1\" in l")(pending_ids)) == 1,
+        Int(py=Python.evaluate('lambda l: "ap-1" in l')(pending_ids)) == 1,
         "pending approval missing from persist_load_pending",
     )
     _ = conn.close()
@@ -423,6 +480,8 @@ def test_pipeline_persist_roundtrip() raises:
         _ = rm(db)
     except:
         pass
+
+
 def test_persist_list_order_and_limit() raises:
     """The persist_list_tasks / persist_list_sessions pair: newest first, limit held.
 
@@ -457,7 +516,9 @@ def test_persist_list_order_and_limit() raises:
 
     # 2. sessions: ordering by updated_at, limit held, upsert bumps it.
     var t0 = String(
-        Python.evaluate("lambda: __import__('datetime').datetime.now().isoformat()")()
+        Python.evaluate(
+            "lambda: __import__('datetime').datetime.now().isoformat()"
+        )()
     )
     persist_save_session(conn, "s-old", "old", "[]", 100, t0)
     persist_save_session(conn, "s-new", "new", "[]", 100, t0)

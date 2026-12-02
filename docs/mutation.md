@@ -2330,6 +2330,19 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## agent 四模块条件翻转深化(356 轮)
+**store --auto 6 条首杀 5**:432 无 limit 路径顺序缺断言
+(ASC 全量被循环反转)——补 frame-0 头断言实杀——6/6 清。
+**state_cell --auto 41 条全杀**、**toolkit 6 条全杀**。
+**tool --auto 11 条首杀 6**:92 四子比较(\"false\"/\"False\"/
+\"\"/junk+default=True)补 test_get_bool_string_edges 杀 4;
+268 dict-vs-scalar 分发——mock LLM 加 echo 模式(回显最后
+user content)+ test_as_tool_dict_args_message_path(精确
+相等断言)实杀——11/11 清。**session 3 条首杀 2**:166 恰好
+80 字节(guard 严格 >)——补 E*80+"; " 无省略号断言——3/3 清。
+**echo 模式**:杀 dict repr 转发的唯一观察面。
+integrity 800=800;fast(8)+ full(11)过。
+
 ## extra 条件翻转深化(355 轮)
 **extra --auto 12 条首杀 5**:七 SURV——141 key 原样返回、
 133 max_retries=0 走默认 policy 非 standard 覆盖、479 汇总

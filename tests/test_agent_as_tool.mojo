@@ -23,24 +23,35 @@ from nova.http.responses import Response
 from nova.testing.client import TestClient, body_text, body_json
 
 from nova.mcp.types import (
-    McpServerInfo, McpServerCapabilities, McpTool,
+    McpServerInfo,
+    McpServerCapabilities,
+    McpTool,
 )
 from nova.mcp.server import (
-    McpServer, mcp_init_server, mcp_handler,
-    mcp_set_rate_limit, mcp_rate_limit_reset,
+    McpServer,
+    mcp_init_server,
+    mcp_handler,
+    mcp_set_rate_limit,
+    mcp_rate_limit_reset,
 )
 from nova.mcp.oauth import (
-    mount_oauth, pkce_pair, pkce_challenge,
-    mcp_set_oauth_required, mcp_oauth_required, mcp_oauth_check_auth,
+    mount_oauth,
+    pkce_pair,
+    pkce_challenge,
+    mcp_set_oauth_required,
+    mcp_oauth_required,
+    mcp_oauth_check_auth,
     mcp_set_oauth_authorizer,
 )
 
 from nova.agent.agent import Agent
 from nova.agent.tool import (
     _agent_conf,
+    _get_bool,
     _build_agent,
     register_agent_tool,
     register_as_a2a_skill,
+    run_agent_tool,
 )
 from nova.a2a.client import A2AClient
 from nova.a2a.types import A2AAgent
@@ -160,7 +171,9 @@ def test_agent_as_mcp_tool() raises:
     var client = TestClient.from_app(app)
 
     # tools/list includes the agent tool
-    var list_body = _str_to_bytes('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
+    var list_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    )
     var resp = client.post("/mcp", body=list_body^, headers=_json_headers())
     _assert_true(resp.status == 200, "tools/list 200")
     var raw = body_text(resp)
@@ -199,9 +212,7 @@ def test_agent_as_a2a_skill() raises:
         a2a, agent, "research", "Research", "Run a research agent"
     )
     _assert_true(len(a2a.card.skills) == 1, "1 skill registered")
-    _assert_true(
-        String(a2a.card.skills[0]["id"]) == "research", "skill id"
-    )
+    _assert_true(String(a2a.card.skills[0]["id"]) == "research", "skill id")
 
     var tid = a2a.create_task()
     var params = Python.dict()
@@ -243,7 +254,9 @@ def test_mcp_oauth_pkce() raises:
     var reg_body = _str_to_bytes(
         '{"client_name":"test-client","redirect_uris":["urn:ietf:wg:oauth:2.0:oob"]}'
     )
-    var resp = client.post("/oauth/register", body=reg_body^, headers=_json_headers())
+    var resp = client.post(
+        "/oauth/register", body=reg_body^, headers=_json_headers()
+    )
     _assert_true(resp.status == 201, "register 201")
     var parsed = body_json(resp)
     var client_id = String(parsed["client_id"].string_value())
@@ -254,13 +267,18 @@ def test_mcp_oauth_pkce() raises:
     var verifier = String(pair["verifier"])
     var challenge = String(pair["challenge"])
     _assert_true(verifier.byte_length() == 43, "verifier is 43 chars")
-    _assert_true(challenge == pkce_challenge(verifier), "S256 challenge matches")
+    _assert_true(
+        challenge == pkce_challenge(verifier), "S256 challenge matches"
+    )
 
     var redirect_uri = "urn:ietf:wg:oauth:2.0:oob"
     var auth_path = (
-        "/oauth/authorize?response_type=code&client_id=" + client_id
-        + "&redirect_uri=" + redirect_uri
-        + "&code_challenge=" + challenge
+        "/oauth/authorize?response_type=code&client_id="
+        + client_id
+        + "&redirect_uri="
+        + redirect_uri
+        + "&code_challenge="
+        + challenge
         + "&code_challenge_method=S256&state=xyz"
     )
     var resp_auth = client.get(auth_path)
@@ -268,14 +286,20 @@ def test_mcp_oauth_pkce() raises:
     var parsed_auth = body_json(resp_auth)
     var code = String(parsed_auth["code"].string_value())
     _assert_true(code != "", "authorization code issued")
-    _assert_true(String(parsed_auth["state"].string_value()) == "xyz", "state echoed")
+    _assert_true(
+        String(parsed_auth["state"].string_value()) == "xyz", "state echoed"
+    )
 
     # 3. token exchange (form POST) — PKCE S256 must verify
     var form = (
-        "grant_type=authorization_code&code=" + code
-        + "&client_id=" + client_id
-        + "&code_verifier=" + verifier
-        + "&redirect_uri=" + redirect_uri
+        "grant_type=authorization_code&code="
+        + code
+        + "&client_id="
+        + client_id
+        + "&code_verifier="
+        + verifier
+        + "&redirect_uri="
+        + redirect_uri
     )
     var form_headers = HeaderMap()
     form_headers.set("Content-Type", "application/x-www-form-urlencoded")
@@ -289,7 +313,9 @@ def test_mcp_oauth_pkce() raises:
     _assert_true(
         parsed_tok["token_type"].string_value() == "Bearer", "Bearer token type"
     )
-    _assert_true(mcp_oauth_check_auth("Bearer " + access_token), "token validates")
+    _assert_true(
+        mcp_oauth_check_auth("Bearer " + access_token), "token validates"
+    )
 
     # 4. gate: no bearer → 401; valid bearer → 200
     mcp_set_oauth_required(True)
@@ -422,9 +448,7 @@ def test_agent_conf_snapshot_rebuild() raises:
     _assert_true(reb.backup_api_key == "sk-bak", "backup_api_key survives")
     _assert_true(reb.llm_vendor == "openai", "llm_vendor survives")
     _assert_true(reb.parallel_tools, "parallel_tools survives as True")
-    _assert_true(
-        len(reb.clients) == 2, "both MCP clients survive"
-    )
+    _assert_true(len(reb.clients) == 2, "both MCP clients survive")
     _assert_true(
         reb.clients[0].base_url == "http://mcp-a"
         and reb.clients[1].base_url == "http://mcp-b",
@@ -469,7 +493,9 @@ def test_agent_conf_rebuild_defaults_and_coercion() raises:
 
     var reb = _build_agent(conf)
     _assert_true(reb.max_turns == 7, "a string max_turns coerces")
-    _assert_true(reb.timeout_ms == 30_000, "absent timeout_ms falls back to 30000")
+    _assert_true(
+        reb.timeout_ms == 30_000, "absent timeout_ms falls back to 30000"
+    )
 
     _assert_true(not reb.parallel_tools, "'0' means parallelism off")
     _assert_true(len(reb.clients) == 0, "no MCP clients without mcp_urls")
@@ -482,18 +508,91 @@ def test_agent_conf_rebuild_defaults_and_coercion() raises:
     bare["llm_url"] = "http://llm:9000/v1"
     var reb3 = _build_agent(bare)
     _assert_true(reb3.max_turns == 8, "absent max_turns falls back to 8")
-    _assert_true(reb3.timeout_ms == 30_000, "absent timeout_ms falls back to 30000")
+    _assert_true(
+        reb3.timeout_ms == 30_000, "absent timeout_ms falls back to 30000"
+    )
 
     var broken = Python.dict()
     broken["llm_url"] = "http://llm:9000/v1"
     broken["peers"] = Python.list()
     _ = broken["peers"].append(
-        Python.evaluate("lambda: {'name': 'x', 'url': '', 'description': 'd'}")()
+        Python.evaluate(
+            "lambda: {'name': 'x', 'url': '', 'description': 'd'}"
+        )()
     )
     var reb2 = _build_agent(broken)
     _assert_true(
         len(reb2.peers) == 0,
         "a peer without a url is dropped, not half-registered",
+    )
+
+
+def test_get_bool_string_edges() raises:
+    """Every falsy string arm answers False; junk defers to default.
+
+    The four-way equality chain ("0"/"false"/"False"/"") reads a
+    string bool by content.  Flipping any single arm makes that arm's
+    string fall through to the default — only observable when the
+    caller's default is True: "false", "False", "" and junk all
+    must return True then (junk is NOT a bool, so default wins),
+    while "0" still reads False.
+    """
+    var d = Python.dict()
+
+    d["k"] = "false"
+    _assert_true(
+        not _get_bool(d, "k", True),
+        "the lowercase 'false' arm answers False regardless of default",
+    )
+    d["k"] = "False"
+    _assert_true(
+        not _get_bool(d, "k", True),
+        "the capitalised 'False' arm answers False regardless of default",
+    )
+    d["k"] = ""
+    _assert_true(
+        not _get_bool(d, "k", True),
+        "the empty-string arm answers False regardless of default",
+    )
+    d["k"] = "garbage"
+    _assert_true(
+        _get_bool(d, "k", True),
+        "junk is not a bool: the caller's default wins",
+    )
+    d["k"] = "0"
+    _assert_true(
+        not _get_bool(d, "k", True),
+        "'0' still means False (the documented snapshot encoding)",
+    )
+    d["k"] = "1"
+    _assert_true(_get_bool(d, "k"), "'1' means True")
+
+
+def test_as_tool_dict_args_message_path() raises:
+    """A dict arguments payload forwards its "message" field verbatim.
+
+    The dict-vs-scalar dispatch feeds ``agent.run`` either the dict's
+    ``message`` value or ``str(args)``.  Flipping the isinstance
+    guard turns a dict call into a Python dict repr as the prompt —
+    observable only through an echo LLM that returns the prompt
+    verbatim and an exact-equality check on that reply.
+    """
+    var llm_url = _start_llm("echo")
+    var agent = Agent(llm_url=llm_url, model="mock-gpt")
+    var conf = _agent_conf(agent)
+
+    var args = Python.dict()
+    args["message"] = "hello-marker"
+    var reply = run_agent_tool(conf, args)
+    _assert_true(
+        reply == "hello-marker",
+        "the dict's message field is forwarded verbatim, got: " + reply,
+    )
+
+    var reply2 = run_agent_tool(conf, "scalar-marker")
+    _assert_true(
+        reply2 == "scalar-marker",
+        "a plain-string arguments is used as-is, got: " + reply2,
     )
 
 
@@ -504,5 +603,7 @@ def main() raises:
     test_agent_as_a2a_skill()
     test_mcp_oauth_pkce()
     test_mcp_rate_limit()
+    test_get_bool_string_edges()
+    test_as_tool_dict_args_message_path()
     _stop_mock_servers()
     print("ALL PASS")

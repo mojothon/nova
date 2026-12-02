@@ -162,6 +162,18 @@ class Handler(BaseHTTPRequestHandler):
         elif _State.mode == "direct":
             finish = "stop"
             message = {"role": "assistant", "content": "Hello, Nova agent!"}
+        elif _State.mode == "echo":
+            # Reply with the LAST user message VERBATIM: lets callers pin
+            # the exact text an agent-as-tool forwarded (a dict-args flip
+            # would forward a dict repr instead of the message field).
+            finish = "stop"
+            user_texts = [
+                m.get("content", "") for m in messages if m.get("role") == "user"
+            ]
+            message = {
+                "role": "assistant",
+                "content": user_texts[-1] if user_texts else "",
+            }
         elif _State.mode == "unknown":
             finish = "tool_calls"
             message = {
