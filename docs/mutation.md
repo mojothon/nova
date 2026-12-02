@@ -2330,6 +2330,22 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## provider-sse/http-sse 双面(361 轮)
+**provider/sse 37 条首杀 12**:补 test_usage_extract_and_wire_edges
+(_extract_anthropic_usage 事件分发/message_start 嵌套/裸 delta
+跳过、_usage_wire 全空哨兵三 cmp、_anthropic_delta_text 空)
+实杀 10;24 SURV 甄别——16 白名(usage 累计循环在 want_usage
+后无 e2e 调用方/Anthropic source 循环仅活流可达/JSON 空白
+容忍/trailing flush 未触发/空 merge 无害);577 手动 mutant
+验证。**探测三次被打断残留 mutant 源**——psse4/7 在污染源上
+误判,git checkout 还原后干净复跑。
+**http/sse 16 条双轮探测**:注册单文件限制——auth+heartbeat
+面(193/196/205/407/417)在 auth_heartbeat 轮杀,replay 面
+(540/573/576/598×2/603)在 --test replay 轮杀;补
+test_sync_sse_stream_custom_content_type 实杀 279;425×2/
+485/488 白名——**16/16 清**。
+integrity 905=905;fast(8)+ full(11)过。
+
 ## client/mcp-sse 探测推进(360 轮)
 **client --auto 30 条首杀 10**:162 per_attempt_ms(0) 补断言、
 279/331 max_backoff_ms=0 无 cap 哨兵补 backoff_cap_ms/sleep_ms

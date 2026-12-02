@@ -38,6 +38,7 @@ from nova.http.sse import (
     heartbeat_sse_response,
     SseChannel,
     SseEvent,
+    sync_sse_stream,
 )
 from nova.app import Nova
 from nova.agent import Agent, agent_init, register_agent
@@ -55,7 +56,9 @@ def assert_true(condition: Bool, msg: String = "") raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _make_req(url: String, var headers: HeaderMap = HeaderMap()) raises -> NovaRequest:
+def _make_req(
+    url: String, var headers: HeaderMap = HeaderMap()
+) raises -> NovaRequest:
     """Build a ``NovaRequest`` for a GET (path + query + headers)."""
     var req = Request(
         method=String("GET"),
@@ -103,21 +106,31 @@ def test_bearer_ok_header() raises:
     var h = HeaderMap()
     h.set("Authorization", "Bearer secret123")
     var req = _make_req("/events", h^)
-    assert_true(sse_bearer_ok(req, "secret123"), "correct header token should pass")
-    assert_true(not sse_bearer_ok(req, "wrong"), "wrong header token should fail")
+    assert_true(
+        sse_bearer_ok(req, "secret123"), "correct header token should pass"
+    )
+    assert_true(
+        not sse_bearer_ok(req, "wrong"), "wrong header token should fail"
+    )
 
 
 def test_bearer_ok_query() raises:
     """?token=<token> query param satisfies the guard (EventSource)."""
     var req = _make_req("/events?token=secret123")
-    assert_true(sse_bearer_ok(req, "secret123"), "correct query token should pass")
-    assert_true(not sse_bearer_ok(req, "wrong"), "wrong query token should fail")
+    assert_true(
+        sse_bearer_ok(req, "secret123"), "correct query token should pass"
+    )
+    assert_true(
+        not sse_bearer_ok(req, "wrong"), "wrong query token should fail"
+    )
 
 
 def test_bearer_ok_no_auth() raises:
     """Configured token but no credentials anywhere → fail."""
     var req = _make_req("/events")
-    assert_true(not sse_bearer_ok(req, "secret123"), "missing token should fail")
+    assert_true(
+        not sse_bearer_ok(req, "secret123"), "missing token should fail"
+    )
 
 
 def test_bearer_ok_unconfigured() raises:
@@ -212,7 +225,9 @@ def test_heartbeat_named_event_interval() raises:
     if not f2:
         raise Error("stream must stay alive between heartbeats")
     var t2 = _bytes_to_str(f2.value().copy())
-    assert_true(t2.find("event: ping") < 0, "no heartbeat event before interval")
+    assert_true(
+        t2.find("event: ping") < 0, "no heartbeat event before interval"
+    )
     assert_true(t2.find(": keep-alive") >= 0, "comment keep-alive in between")
 
     # After the interval elapses → named heartbeat again.
@@ -258,7 +273,9 @@ def test_heartbeat_events_flow() raises:
     if not e2:
         raise Error("second event should be yielded")
     var t2 = _bytes_to_str(e2.value().copy())
-    assert_true(t2.find("progress") >= 0 and t2.find("42") >= 0, "event progress")
+    assert_true(
+        t2.find("progress") >= 0 and t2.find("42") >= 0, "event progress"
+    )
     # Queue drained → interval elapsed (events reset the clock; last beat
     # was set on the first event pull) → heartbeat event follows.
     var e3 = src.next(cancel)
@@ -312,6 +329,24 @@ def test_heartbeat_response_headers() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_sync_sse_stream_custom_content_type() raises:
+    """A non-default content_type overrides the SSE default; the
+    default stays untouched (the != guard only fires for custom
+    values — flipping it to == would also stamp the SSE default,
+    which is already there, and would DROP a custom type).
+    """
+
+    def _produce(mut ch: SseChannel) raises:
+        ch.push(SseEvent.message("hi"))
+
+    var custom = sync_sse_stream(_produce, "application/x-ndjson")
+    assert_true(
+        custom.headers.get("Content-Type") == "application/x-ndjson",
+        "a custom content type is stamped verbatim, got "
+        + custom.headers.get("Content-Type"),
+    )
+
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -362,6 +397,7 @@ def main() raises:
                 test_heartbeat_named_event_interval()
             if name == "test_heartbeat_comment_mode":
                 test_heartbeat_comment_mode()
+                test_sync_sse_stream_custom_content_type()
             if name == "test_heartbeat_events_flow":
                 test_heartbeat_events_flow()
             if name == "test_heartbeat_eos_after_close":

@@ -25,7 +25,13 @@ from nova.llm import (
     StreamChunk,
     OpenAIProvider,
 )
-from nova.llm.provider import _parse_anthropic_sse, _parse_openai_sse
+from nova.llm.provider import (
+    _anthropic_delta_text,
+    _extract_anthropic_usage,
+    _parse_anthropic_sse,
+    _parse_openai_sse,
+    _usage_wire,
+)
 from nova.llm.types import _object_has
 
 
@@ -49,12 +55,16 @@ def _set_sys(key: String, value: PythonObject) raises:
 
 def _get_sys(key: String) raises -> PythonObject:
     var sys = Python.import_module("sys")
-    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(sys, PythonObject(key))
+    return Python.evaluate("lambda s, k: s.__getattribute__(k)")(
+        sys, PythonObject(key)
+    )
 
 
 def _has_sys(key: String) raises -> Bool:
     var sys = Python.import_module("sys")
-    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(sys, PythonObject(key))
+    var has = Python.evaluate("lambda s, k: int(hasattr(s, k))")(
+        sys, PythonObject(key)
+    )
     return Int(py=has) == 1
 
 
@@ -87,7 +97,9 @@ def _start_mock_server() raises:
     var line = proc.stdout.readline()
     var port_text: String = String(String(line).strip())
     var is_digit = Int(
-        py=Python.evaluate("lambda s: int(s.isdigit())")(PythonObject(port_text))
+        py=Python.evaluate("lambda s: int(s.isdigit())")(
+            PythonObject(port_text)
+        )
     )
     if is_digit != 1:
         raise Error("mock server handshake failed: '" + port_text + "'")
@@ -136,7 +148,11 @@ def test_payload_mapping() raises:
     msgs.append(Message.assistant("你好"))
     msgs.append(Message(role="tool", content="42", tool_call_id="call_1"))
     var req = ChatRequest(
-        model="", messages=msgs, temperature=0.5, max_tokens=256, stream=False,
+        model="",
+        messages=msgs,
+        temperature=0.5,
+        max_tokens=256,
+        stream=False,
     )
     var body = OpenAIProvider.build_payload(req, "gpt-4o", False)
     var val = loads(body)
@@ -145,7 +161,9 @@ def test_payload_mapping() raises:
     assert_true(not val["stream"].bool_value(), "stream false")
 
     var messages = val["messages"]
-    assert_true(messages.array_count() == 4, "all 4 messages kept (system included)")
+    assert_true(
+        messages.array_count() == 4, "all 4 messages kept (system included)"
+    )
     var m0 = messages[0]
     assert_true(m0["role"].string_value() == "system", "system role stays")
     assert_true(
@@ -231,7 +249,8 @@ def test_payload_tools() raises:
     var fn_obj = tools[0]["function"]
     assert_true(fn_obj["name"].string_value() == "add", "tool name")
     assert_true(
-        fn_obj["parameters"]["required"].array_count() == 2, "tool parameters kept"
+        fn_obj["parameters"]["required"].array_count() == 2,
+        "tool parameters kept",
     )
 
     var blank = ChatRequest(model="m", messages=msgs, stream=False)
@@ -399,11 +418,65 @@ def test_parse_openai_sse_accumulates_tool_calls() raises:
     assert_true(last.finish_reason == "tool_calls", "final finish reason")
     assert_true(last.tool_calls_json.find('"name":"add"') >= 0, "name merged")
     assert_true(
-        last.tool_calls_json.find('"arguments":"{\\"a\\": 1, \\"b\\": 2}"') >= 0,
+        last.tool_calls_json.find('"arguments":"{\\"a\\": 1, \\"b\\": 2}"')
+        >= 0,
         "arguments concatenated",
     )
     # Content chunks stay empty — a pure tool-call stream has no text.
     assert_true(chunks[0].content == "", "no text on tool frames")
+
+
+def test_usage_extract_and_wire_edges() raises:
+    """Anthropic usage extraction and the terminal usage wire frame.
+
+    _extract_anthropic_usage answers present=False for every event
+    except message_start (embedded message model + input_tokens) and
+    a message_delta that actually carries usage; the wire guard
+    returns None only when model, prompt and completion are ALL
+    empty — flipping any single arm would swallow a real trailer.
+    """
+    var none1 = _extract_anthropic_usage(
+        "content_block_delta",
+        '{"delta":{"type":"text_delta","text":"x"}}',
+    )
+    assert_true(not none1.present, "content frames carry no usage")
+
+    var start = _extract_anthropic_usage(
+        "message_start",
+        '{"message":{"model":"claude-x","usage":{"input_tokens":11}}}',
+    )
+    assert_true(start.present, "message_start always counts")
+    assert_true(start.model == "claude-x", "the embedded model")
+    assert_true(start.prompt == 11, "input_tokens from the message")
+    assert_true(start.completion == 0, "no output tokens yet")
+
+    var bare_delta = _extract_anthropic_usage(
+        "message_delta",
+        '{"delta":{"stop_reason":"end_turn"}}',
+    )
+    assert_true(
+        not bare_delta.present,
+        "a delta without usage is skipped, not counted as zero",
+    )
+
+    var with_usage = _extract_anthropic_usage(
+        "message_delta",
+        '{"usage":{"output_tokens":7}}',
+    )
+    assert_true(with_usage.present, "a delta with usage counts")
+    assert_true(with_usage.completion == 7, "output_tokens")
+
+    # the wire guard: all-empty yields None; any single member alone
+    # still emits a frame
+    assert_true(_usage_wire("", 0, 0) is None, "all-empty: no trailer")
+    var w1 = _usage_wire("m", 0, 0)
+    assert_true(w1 is not None, "a model alone emits the frame")
+    var w2 = _usage_wire("", 10, 0)
+    assert_true(w2 is not None, "prompt alone emits the frame")
+    var w3 = _usage_wire("", 0, 5)
+    assert_true(w3 is not None, "completion alone emits the frame")
+
+    assert_true(_anthropic_delta_text("") == "", "an empty payload")
 
 
 def test_parse_anthropic_sse_frames() raises:
@@ -418,23 +491,24 @@ def test_parse_anthropic_sse_frames() raises:
     """
     var sse = (
         "event: message_start\n\n"
-        "event: ping\r\ndata: {\"type\":\"ping\"}\r\n\r\n"
+        'event: ping\r\ndata: {"type":"ping"}\r\n\r\n'
         "event: content_block_delta\n"
-        "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n"
+        'data: {"delta":{"type":"text_delta","text":"Hel"}}\n\n'
         "event: content_block_delta\r\n"
-        "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\r\n\r\n"
+        'data: {"delta":{"type":"text_delta","text":"lo"}}\r\n\r\n'
         "event: content_block_delta\n"
-        "data: {\"delta\":{\"type\":\"text_delta\",\n"
-        "data: \"text\":\"multi\"}}\n\n"
+        'data: {"delta":{"type":"text_delta",\n'
+        'data: "text":"multi"}}\n\n'
         "event: message_delta\n"
-        "data: {\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"
+        'data: {"delta":{"stop_reason":"end_turn"}}\n\n'
         "event: content_block_delta\n"
-        "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"!\"}}"
+        'data: {"delta":{"type":"text_delta","text":"!"}}'
     )
     var chunks = _parse_anthropic_sse(sse)
     assert_true(
         len(chunks) == 5,
-        "three deltas + finish + trailing flush = 5, got " + String(len(chunks)),
+        "three deltas + finish + trailing flush = 5, got "
+        + String(len(chunks)),
     )
     assert_true(chunks[0].content == "Hel", "first delta, LF frames")
     assert_true(chunks[1].content == "lo", "second delta, CRLF frames cleaned")
@@ -491,9 +565,7 @@ def test_chat_to_sse() raises:
     var provider = _new_provider()
     var msgs = List[Message]()
     msgs.append(Message.user("Hi"))
-    var ch = provider.chat_to_sse(
-        ChatRequest(model="gpt-4o", messages=msgs)
-    )
+    var ch = provider.chat_to_sse(ChatRequest(model="gpt-4o", messages=msgs))
     assert_true(ch.is_closed(), "channel closed")
     assert_true(ch.pending() > 0, "buffered events")
 
@@ -513,9 +585,7 @@ def test_bad_api_key() raises:
     msgs.append(Message.user("Hi"))
     var failed = False
     try:
-        _ = provider.chat(
-            ChatRequest(model="m", messages=msgs, stream=False)
-        )
+        _ = provider.chat(ChatRequest(model="m", messages=msgs, stream=False))
     except:
         failed = True
     assert_true(failed, "bad api key raises Error")
@@ -550,7 +620,8 @@ def test_chat_to_sse_stream_glue() raises:
     )
     assert_true(
         String(resp.headers.get("X-Accel-Buffering")) == "no",
-        "nginx buffering disabled: " + String(resp.headers.get("X-Accel-Buffering")),
+        "nginx buffering disabled: "
+        + String(resp.headers.get("X-Accel-Buffering")),
     )
 
     var out = String()
@@ -566,8 +637,8 @@ def test_chat_to_sse_stream_glue() raises:
     # the source re-frames each delta separately (the mock splits
     # STREAM_TEXT mid-text), so both halves arrive as their own event
     assert_true(
-        out.find('"content":"Hello from st') >= 0 and
-        out.find('"content":"reaming mock!"') >= 0,
+        out.find('"content":"Hello from st') >= 0
+        and out.find('"content":"reaming mock!"') >= 0,
         "both streamed deltas cross the glue: " + out,
     )
     # the re-framing contract (docstring): every chat.completion.chunk
@@ -578,6 +649,7 @@ def test_chat_to_sse_stream_glue() raises:
         "contentless frames are skipped: " + out,
     )
     print("[OK] test_chat_to_sse_stream_glue")
+
 
 def main() raises:
     var total = 0
@@ -602,6 +674,7 @@ def main() raises:
     tests.append("test_sse_tool_calls_delta")
     tests.append("test_parse_openai_sse_accumulates_tool_calls")
     tests.append("test_parse_anthropic_sse_frames")
+    tests.append("test_usage_extract_and_wire_edges")
 
     # End-to-end tests need the mock server.
     _start_mock_server()
@@ -650,6 +723,8 @@ def main() raises:
                 test_parse_openai_sse_accumulates_tool_calls()
             if name == "test_parse_anthropic_sse_frames":
                 test_parse_anthropic_sse_frames()
+            if name == "test_usage_extract_and_wire_edges":
+                test_usage_extract_and_wire_edges()
             if name == "test_chat_non_stream":
                 test_chat_non_stream()
             if name == "test_chat_stream":
