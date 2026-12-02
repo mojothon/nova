@@ -2330,6 +2330,14 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## agent 收尾:三小面 --auto(357 轮)
+**pipeline 5/5 全杀**、**vendor 7/7 全杀**。**types 3 条首杀
+2**:23 _object_has 键匹配 flip——多键对象(tool_call 必带
+id/type)下 flip 恒真,但无 function 键的调用会 KeyError——
+补 bare-call 降级断言(空 name/args 不崩)实杀——**3/3 清**。
+**agent 目录 --auto 探测全部完成**(8 模块 66+15=81 条全杀
+或白名)。integrity 800=800;fast(8)+ full(11)过。
+
 ## agent 四模块条件翻转深化(356 轮)
 **store --auto 6 条首杀 5**:432 无 limit 路径顺序缺断言
 (ASC 全量被循环反转)——补 frame-0 头断言实杀——6/6 清。

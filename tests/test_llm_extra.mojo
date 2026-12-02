@@ -179,6 +179,21 @@ def test_agent_reply_converters() raises:
         tc.tool_calls[0].arguments.find("a.txt") >= 0,
         "the arguments string is carried verbatim",
     )
+    # A tool_call WITHOUT a "function" key degrades to empty name/args
+    # instead of raising — the _object_has guard must actually match
+    # (a key-equality flip makes every multi-key object claim it has
+    # "function" and the direct tc["function"] read raises).
+    var bare_call = _LlmReply.from_stream_chunks(
+        List[StreamChunk](),
+        '[{"id": "call_2", "type": "function"}]',
+    )
+    assert_true(len(bare_call.tool_calls) == 1, "the bare call still parses")
+    assert_true(
+        bare_call.tool_calls[0].name == ""
+        and bare_call.tool_calls[0].arguments == "",
+        "a call without a function object carries empty name/args",
+    )
+
     print("[OK] test_agent_reply_converters")
 
 
