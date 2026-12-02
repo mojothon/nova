@@ -29,6 +29,7 @@ from nova.orm import (
 
 # ── Test model ─────────────────────────────────────────────────────
 
+
 struct User(NovaModel):
     var id: Int
     var name: String
@@ -95,6 +96,7 @@ struct Post(NovaModel):
 
 # ── Assertion helpers ──────────────────────────────────────────────
 
+
 def assert_true(condition: Bool, msg: String = "") raises:
     if not condition:
         var detail = msg if msg != "" else "assertion failed"
@@ -110,18 +112,22 @@ def _py_idx(obj: PythonObject, i: Int) raises -> PythonObject:
 
 
 def _py_is_none(obj: PythonObject) raises -> Bool:
-    return Int(py=Python.int(
-        Python.evaluate("lambda o: int(o is None)")(obj)
-    )) == 1
+    return (
+        Int(py=Python.int(Python.evaluate("lambda o: int(o is None)")(obj)))
+        == 1
+    )
 
 
 # ── Connectivity probing ────────────────────────────────────────────
+
 
 def _candidate_dsns() raises -> PythonObject:
     """Return an ordered Python list of candidate DSN strings."""
     var dsn = Python.list()
     var env = Python.import_module("os").environ
-    var env_url = Python.evaluate("lambda e: e.get('NOVA_TEST_PG_URL', '')")(env)
+    var env_url = Python.evaluate("lambda e: e.get('NOVA_TEST_PG_URL', '')")(
+        env
+    )
     if not _py_is_none(env_url):
         var s = String(env_url)
         if s != "":
@@ -168,6 +174,7 @@ def _try_find() raises -> Optional[AsyncEngine]:
 
 # ── Tests ───────────────────────────────────────────────────────────
 
+
 def test_create_and_save(mut engine: AsyncEngine) raises:
     engine.async_drop_table[User]()
     engine.async_create_table[User]()
@@ -182,7 +189,9 @@ def test_create_and_save(mut engine: AsyncEngine) raises:
     var row = engine.async_find_by_id[User](uid)
     assert_true(not _py_is_none(row), "find_by_id returns a row")
     assert_true(String(_py_idx(row, 1)) == "Alice", "name round-trips")
-    assert_true(String(_py_idx(row, 2)) == "alice@example.com", "email round-trips")
+    assert_true(
+        String(_py_idx(row, 2)) == "alice@example.com", "email round-trips"
+    )
 
     var n = engine.async_count[User]()
     assert_true(n == 1, "count == 1 after one save, got " + String(n))
@@ -214,7 +223,9 @@ def test_multi_save_and_delete(mut engine: AsyncEngine) raises:
     var first = engine.async_find_by_id[User](1)
     _ = first  # sanity: row exists (checked via count)
     var deleted = engine.async_delete_by_id[User](1)
-    assert_true(deleted == 1, "delete returns 1 affected, got " + String(deleted))
+    assert_true(
+        deleted == 1, "delete returns 1 affected, got " + String(deleted)
+    )
     var missing = engine.async_find_by_id[User](1)
     assert_true(_py_is_none(missing), "deleted row is gone")
     var n2 = engine.async_count[User]()
@@ -233,7 +244,9 @@ def test_create_all(mut engine: AsyncEngine) raises:
     assert_true(pid >= 1, "post saved with id " + String(pid))
     var rows = engine.async_find_all[Post]()
     assert_true(_py_len(rows) == 1, "one post row")
-    assert_true(String(_py_idx(_py_idx(rows, 0), 1)) == "Hello Nova", "post title")
+    assert_true(
+        String(_py_idx(_py_idx(rows, 0), 1)) == "Hello Nova", "post title"
+    )
 
     engine.async_drop_table[User]()
     engine.async_drop_table[Post]()
@@ -248,12 +261,18 @@ def test_raw_sql(mut engine: AsyncEngine) raises:
         "INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)",
         _mk_params(["Zoe", "zoe@example.com", "viewer"]),
     )
-    assert_true(String(st).find("INSERT") >= 0, "exec returns INSERT status, got " + String(st))
+    assert_true(
+        String(st).find("INSERT") >= 0,
+        "exec returns INSERT status, got " + String(st),
+    )
 
     var val = engine.async_fetch_val("SELECT COUNT(*) FROM async_users")
     assert_true(Int(py=Python.int(val)) == 1, "fetch_val returns count")
 
-    var one = engine.async_fetch_one("SELECT name FROM async_users WHERE email = ?", _mk_params(["zoe@example.com"]))
+    var one = engine.async_fetch_one(
+        "SELECT name FROM async_users WHERE email = ?",
+        _mk_params(["zoe@example.com"]),
+    )
     assert_true(not _py_is_none(one), "fetch_one returns a row")
     assert_true(String(_py_idx(one, 0)) == "Zoe", "param binding works")
     engine.async_drop_table[User]()
@@ -266,26 +285,36 @@ def test_transaction_rollback(mut engine: AsyncEngine) raises:
     # Successful multi-statement transaction.
     var stmts = Python.list()
     var s1 = Python.list()
-    _ = s1.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = s1.append(
+        "INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)"
+    )
     _ = s1.append(_mk_params(["T1", "t1@example.com", "user"]))
     _ = stmts.append(s1)
     var s2 = Python.list()
-    _ = s2.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = s2.append(
+        "INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)"
+    )
     _ = s2.append(_mk_params(["T2", "t2@example.com", "user"]))
     _ = stmts.append(s2)
     var results = engine.async_transaction(stmts)
-    assert_true(_py_len(results) == 2, "transaction returns per-statement statuses")
+    assert_true(
+        _py_len(results) == 2, "transaction returns per-statement statuses"
+    )
     var n = engine.async_count[User]()
     assert_true(n == 2, "both inserts committed, got " + String(n))
 
     # Failing statement rolls back the whole transaction.
     var bad = Python.list()
     var b1 = Python.list()
-    _ = b1.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = b1.append(
+        "INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)"
+    )
     _ = b1.append(_mk_params(["T3", "t3@example.com", "user"]))
     _ = bad.append(b1)
     var b2 = Python.list()
-    _ = b2.append("INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)")
+    _ = b2.append(
+        "INSERT INTO async_users (name, email, role) VALUES (?, ?, ?)"
+    )
     _ = b2.append(_mk_params(["T4", "t4@example.com", "user"]))
     _ = bad.append(b2)
     var b3 = Python.list()
@@ -299,7 +328,9 @@ def test_transaction_rollback(mut engine: AsyncEngine) raises:
         raised = True
     assert_true(raised, "transaction with failing statement raises")
     var n2 = engine.async_count[User]()
-    assert_true(n2 == 2, "failed transaction rolled back (still 2), got " + String(n2))
+    assert_true(
+        n2 == 2, "failed transaction rolled back (still 2), got " + String(n2)
+    )
     engine.async_drop_table[User]()
 
 
@@ -309,6 +340,7 @@ def _mk_params(values: PythonObject) raises -> PythonObject:
 
 
 # ── main ────────────────────────────────────────────────────────────
+
 
 def test_pure_helpers_dsn_quote_and_conn_error() raises:
     """The pure helpers, unit-pinned, driver-free.
@@ -335,7 +367,9 @@ def test_pure_helpers_dsn_quote_and_conn_error() raises:
     assert_true(String(d["database"]) == "db1", "database parsed")
 
     var d2 = mp("mysql://u@host/db")
-    assert_true(Int(py=Python.int(d2["port"])) == 3306, "the port defaults to 3306")
+    assert_true(
+        Int(py=Python.int(d2["port"])) == 3306, "the port defaults to 3306"
+    )
     assert_true(String(d2["password"]) == "", "no password reads as empty")
 
     var d3 = mp("user:pa:ss@h/db")
@@ -362,20 +396,24 @@ def test_pure_helpers_dsn_quote_and_conn_error() raises:
     assert_true(raised, "a URL without a database must raise")
 
     # 2. Identifier quoting: the double quote is doubled, not dropped.
-    assert_true(_quote_ident("plain") == "\"plain\"", "a plain name wraps in quotes")
     assert_true(
-        _quote_ident("we\"ird") == "\"we\"\"ird\"",
+        _quote_ident("plain") == '"plain"', "a plain name wraps in quotes"
+    )
+    assert_true(
+        _quote_ident('we"ird') == '"we""ird"',
         "an embedded quote doubles",
     )
 
     # the async module has its own plural quoter — pinned like the
     # singular one
     var names = Python.list()
-    names.append("a\"b")
+    names.append('a"b')
     names.append("plain")
     var quoted = _quote_idents(names)
-    assert_true(String(quoted[0]) == '"a""b"' and String(quoted[1]) == '"plain"',
-                "the async plural quoter escapes and keeps call order")
+    assert_true(
+        String(quoted[0]) == '"a""b"' and String(quoted[1]) == '"plain"',
+        "the async plural quoter escapes and keeps call order",
+    )
 
     # 3. Connection-error triage: retryable vs. healthy-connection SQL errors.
     var mkerrno = Python.evaluate(
@@ -397,13 +435,15 @@ def test_pure_helpers_dsn_quote_and_conn_error() raises:
         Bool(py=ice(mkerrno("OperationalError", -1))),
         "errno -1 (DBAPI unknown) is a connection error",
     )
-    var reset = Python.evaluate("lambda: __import__('builtins').ConnectionResetError()")
+    var reset = Python.evaluate(
+        "lambda: __import__('builtins').ConnectionResetError()"
+    )
     assert_true(
         Bool(py=ice(reset())),
         "ConnectionResetError is a connection error by class name",
     )
     assert_true(
-        not Bool(py=ice(Python.evaluate("lambda: ValueError(\"x\")")())),
+        not Bool(py=ice(Python.evaluate('lambda: ValueError("x")')())),
         "an ordinary ValueError is NOT a connection error",
     )
 
@@ -436,6 +476,7 @@ def test_engine_pure_surface() raises:
         err_scheme.find("expected postgresql://, sqlite:/// or mysql://") != -1,
         "the unsupported scheme names the three dialects: " + err_scheme,
     )
+
 
 def main() raises:
     test_engine_pure_surface()

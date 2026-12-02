@@ -2330,6 +2330,21 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 白名复核轮(366 轮)
+**复核发现抄录错误白名(假白名掩盖真存活)**:362 轮
+redis_client 822/832 的 #cmp2 键误写 @!=(实为 @<)——
+复核重跑暴露 2 条真 SURV;修正键后 76/76 清。**教训**:
+integrity 只查计数不查键内容——抄录 desc 必须从 JSON 逐字
+复制(此前曾从截断的 stdout 抄写)。
+**async_engine --auto 面首跑(364 轮只跑 curated)——27
+SURV 全在异步路径**:asyncpg+活 PG 的 SKIP 门槛在所有可达
+环境都触发(PG 在 5433 无可用凭据:peer 无角色/postgres
+需密码/sudo 需密码;候选 DSN 只探 5432+unix socket)——
+266 at==0 侧空 userinfo 合法(手动 exit 0)——27 白名。
+**tls_server/connection 复核通过**(52/34 白名条目全部
+仍良性,无瘦身项)。补 async_engine 白名注释块。
+integrity 980=980;fast+full 过。
+
 ## 全清单扫荡(365 轮)
 **约 220 条 curated 零改动全杀**:oauth 4、graphql parser/
 http 各 4、ws bus/heartbeat/room 各 4、http client 4、
