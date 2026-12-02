@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## orm/trace/observability 大扫荡(364 轮)
+**102 条零改动全杀**:orm query 全系 38(proj 4/updexec 3/
+wherejoins 3/groupby 3/orderby 5/limoff 6/ops 6/bare 4/
+query 4)、trace context 11(charset 5/parent 2/context 4/
+native 4/tracestate 4/export 2——context 子面合计 19)、
+otlp 8(auto 6 杀+2 benign;curated 4 杀)、a2a/types 4、
+static 3、fsio 4、pipeline 4、migration 4、mcp dispatch/
+types/sse 各 4、session 4、tasks/types 4、streaming 4、
+blowfish/bcrypt_pbkdf/tables 各 4。
+本轮无白名无新测试——fast gates 过。
+
 ## 小模块批量(363 轮)
 **fsio 23/23、pipeline 5/5、tasks/types 4/4、streaming 6/6、
 blowfish_tables 0 条零改动全清**;**dispatch 31 条首杀**:
