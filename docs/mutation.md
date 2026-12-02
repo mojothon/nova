@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 架构审计(369 轮)
+勘察报告落 **docs/plans/architecture-audit-369.md**:core
+三文件反向依赖(http 类型/middlewares)+app_handler 放错包;
+三个千行热点(graphql/types 1921/tls_server 1180/migration
+868);mutate.py 92.7% 是数据字面量(白名 1989+注册表 6232,
+逻辑仅 ~640)可拆五模块;run_tests.sh 53 段样板可收敛 60%;
+死代码极少(仅 versioning 一个休眠 helper)。优先级:
+mutate.py 拆分 > run_tests.sh 收敛 > 热点拆分 > 依赖解耦。
+fast 过。
+
 ## --list 状态可视化(368 轮)
 **mutate.py 新增探测状态持久化**:每次探测把
 {total/killed/crashed/date} 写入 .mutation_status.json;
