@@ -2330,6 +2330,19 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## extra 条件翻转深化(355 轮)
+**extra --auto 12 条首杀 5**:七 SURV——141 key 原样返回、
+133 max_retries=0 走默认 policy 非 standard 覆盖、479 汇总
+无前导分隔、573 content 优先、580 tool_calls 回落——补三 case
+(test_compat_provider_key_and_policy/
+test_extract_structured_paths/test_cost_ledger_summary_join)
+实杀 5;583 空数组 Value[0] 非对象被 is_object 挡住等价白名;
+639 重试边界——移建 _RetryProbeProvider+Person+schema 到
+test_llm_extra(探测只跑注册测试文件),补
+test_structured_retry_boundary(attempts==2)实杀——**12/12 清**。
+**教训**:杀点必须放进被探测模块注册的测试文件。
+integrity 800=800;fast(8)+ full(11)过。
+
 ## streaming/max_engine 条件翻转深化(354 轮)
 **streaming --auto 6 条**:line 60 flip(while 边界)OOB
 CRASHED 实杀;85 压缩时机 flip(>→>= 提前一字节)观察等价

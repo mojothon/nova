@@ -82,6 +82,11 @@ BENIGN_SURVIVORS = {
     "src/nova/llm/max_engine.mojo#auto: line 278 flip 'if status == \"MAXIMUM_LENGTH\" or status == \"MAX_TOKENS\":'",
     "src/nova/llm/max_engine.mojo#auto: line 278 flip 'if status == \"MAXIMUM_LENGTH\" or status == \"MAX_TOKENS\":' #cmp2@==",
     "src/nova/llm/max_engine.mojo#auto: line 318 flip 'if chunks[i].content != \"\":'",
+    # extra 583: the empty tool-calls-array flip (array_count() > 0 ->
+    # >= 0) walks tcv[0] on an empty array, but Value indexing yields
+    # a non-object null that first.is_object() rejects, so the fall-
+    # through to content is unchanged (355 轮).
+    "src/nova/llm/extra.mojo#auto: line 583 flip 'if tcv.is_array() and tcv.array_count() > 0:'",
     "src/nova/ws/app.mojo#auto-str: line 55 'NovaWS' -> 'XovaWS'",
     "src/nova/ws/app.mojo#auto-str: line 77 'NovaWS' -> 'XovaWS'",
     # auto-str 试点白名 (278 轮定性) ——

@@ -13,14 +13,19 @@ Run: pixi run mojo run -I src tests/test_llm_extra.mojo
 """
 
 from std.collections import List, Optional
-from std.python import Python
+from std.testing import assert_equal
+from std.python import Python, PythonObject
 from nova.agent.types import _LlmReply
 
+from json.prelude import Value
+from json.reflection import JsonDeserializable
+from nova.llm.structured import JsonSchema
 from nova.llm.types import Message, ChatRequest, ChatResponse, StreamChunk
 from nova.llm.max_engine import _messages_to_prompt
 from nova.llm.extra import (
     ChatProvider,
     Fallbackable,
+    _extract_structured_json,
     OpenAICompatProvider,
     deepseek_provider,
     qwen_provider,
@@ -33,6 +38,7 @@ from nova.llm.extra import (
     default_pricing,
     CostLedger,
     FallbackProvider,
+    chat_structured,
 )
 
 
@@ -46,7 +52,9 @@ def assert_close(actual: Float64, expected: Float64, msg: String = "") raises:
     """Float64 comparison with a tiny epsilon (cost math is binary-inexact)."""
     if abs(actual - expected) > 1e-12:
         var detail = msg if msg != "" else "float not close"
-        raise Error(detail + ": got " + String(actual) + " expected " + String(expected))
+        raise Error(
+            detail + ": got " + String(actual) + " expected " + String(expected)
+        )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -54,7 +62,7 @@ def assert_close(actual: Float64, expected: Float64, msg: String = "") raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-struct _FailingProvider(Fallbackable, Copyable, ImplicitlyCopyable):
+struct _FailingProvider(Copyable, Fallbackable, ImplicitlyCopyable):
     """Always raises — simulates an unreachable/errored upstream."""
 
     def __init__(out self):
@@ -67,14 +75,16 @@ struct _FailingProvider(Fallbackable, Copyable, ImplicitlyCopyable):
         raise Error("primary down")
 
 
-struct _OkProvider(Fallbackable, Copyable, ImplicitlyCopyable):
+struct _OkProvider(Copyable, Fallbackable, ImplicitlyCopyable):
     """Always returns a fixed response — simulates a healthy upstream."""
 
     def __init__(out self):
         pass
 
     def chat(self, request: ChatRequest) raises -> ChatResponse:
-        return ChatResponse(content="ok-from-backup", model="ok-model", finish_reason="stop")
+        return ChatResponse(
+            content="ok-from-backup", model="ok-model", finish_reason="stop"
+        )
 
     def chat_stream(self, request: ChatRequest) raises -> List[StreamChunk]:
         var chunks = List[StreamChunk]()
@@ -99,19 +109,28 @@ def test_agent_reply_converters() raises:
     """
     # a real usage report is carried through unchanged
     var full = _LlmReply.from_chat_response(
-        ChatResponse(content="hi", model="m", finish_reason="stop",
-                     prompt_tokens=10, completion_tokens=5)
+        ChatResponse(
+            content="hi",
+            model="m",
+            finish_reason="stop",
+            prompt_tokens=10,
+            completion_tokens=5,
+        )
     )
-    assert_true(full.prompt_tokens == 10 and full.completion_tokens == 5,
-          "reported usage is carried through")
+    assert_true(
+        full.prompt_tokens == 10 and full.completion_tokens == 5,
+        "reported usage is carried through",
+    )
 
     # a response without usage maps 0 -> -1 in BOTH fields: the run
     # loop's offline estimate only triggers on -1
     var bare = _LlmReply.from_chat_response(
         ChatResponse(content="hi", model="m", finish_reason="stop")
     )
-    assert_true(bare.prompt_tokens == -1 and bare.completion_tokens == -1,
-          "missing usage becomes the -1 estimate flag")
+    assert_true(
+        bare.prompt_tokens == -1 and bare.completion_tokens == -1,
+        "missing usage becomes the -1 estimate flag",
+    )
 
     # the stream assembler concatenates deltas and keeps the LAST
     # non-empty finish reason
@@ -121,16 +140,22 @@ def test_agent_reply_converters() raises:
     chunks.append(StreamChunk(content="", finish_reason="stop"))
     var streamed = _LlmReply.from_stream_chunks(chunks)
     assert_true(streamed.content == "Hello", "the deltas concatenate")
-    assert_true(streamed.finish_reason == "stop", "the last non-empty finish wins")
-    assert_true(streamed.prompt_tokens == -1 and streamed.completion_tokens == -1,
-          "streams never report usage (always the estimate flag)")
+    assert_true(
+        streamed.finish_reason == "stop", "the last non-empty finish wins"
+    )
+    assert_true(
+        streamed.prompt_tokens == -1 and streamed.completion_tokens == -1,
+        "streams never report usage (always the estimate flag)",
+    )
 
     # a trailing empty finish must NOT clobber the real one
     var chunks2 = List[StreamChunk]()
     chunks2.append(StreamChunk(content="x", finish_reason="stop"))
     chunks2.append(StreamChunk(content="", finish_reason=""))
     var streamed2 = _LlmReply.from_stream_chunks(chunks2)
-    assert_true(streamed2.finish_reason == "stop", "an empty trailing finish is ignored")
+    assert_true(
+        streamed2.finish_reason == "stop", "an empty trailing finish is ignored"
+    )
 
     # empty tool_calls json yields an empty list; a real payload
     # parses with the arguments string carried VERBATIM
@@ -140,14 +165,22 @@ def test_agent_reply_converters() raises:
     )
     var tc = _LlmReply.from_stream_chunks(
         List[StreamChunk](),
-        '[{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\\"path\\": \\"a.txt\\"}"}}]',
+        (
+            '[{"id": "call_1", "type": "function", "function": {"name":'
+            ' "read_file", "arguments": "{\\"path\\": \\"a.txt\\"}"}}]'
+        ),
     )
     assert_true(len(tc.tool_calls) == 1, "the payload parses into one call")
-    assert_true(tc.tool_calls[0].name == "read_file", "the function name is read")
+    assert_true(
+        tc.tool_calls[0].name == "read_file", "the function name is read"
+    )
     assert_true(tc.tool_calls[0].id == "call_1", "the call id is read")
-    assert_true(tc.tool_calls[0].arguments.find("a.txt") >= 0,
-          "the arguments string is carried verbatim")
+    assert_true(
+        tc.tool_calls[0].arguments.find("a.txt") >= 0,
+        "the arguments string is carried verbatim",
+    )
     print("[OK] test_agent_reply_converters")
+
 
 def test_compat_provider_defaults() raises:
     """OpenAICompatProvider defaults."""
@@ -192,7 +225,10 @@ def test_deepseek_factory() raises:
 
 def test_qwen_factory() raises:
     var p = qwen_provider()
-    assert_true(p.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen base_url")
+    assert_true(
+        p.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "qwen base_url",
+    )
     assert_true(p.default_model == "qwen-plus", "qwen model")
     assert_true(p.env_var == "DASHSCOPE_API_KEY", "qwen env var")
 
@@ -229,7 +265,9 @@ def test_payload_basic() raises:
     msgs.append(Message.user("Hi"))
     var req = ChatRequest(model="deepseek-chat", messages=msgs, stream=False)
     var body = OpenAICompatProvider.build_payload(req, "fallback-model", False)
-    assert_true(body.find('"model":"deepseek-chat"') >= 0, "model present: " + body)
+    assert_true(
+        body.find('"model":"deepseek-chat"') >= 0, "model present: " + body
+    )
     assert_true(body.find('"role":"system"') >= 0, "system role present")
     assert_true(body.find('"role":"user"') >= 0, "user role present")
     assert_true(body.find('"stream":false') >= 0, "stream false")
@@ -244,13 +282,22 @@ def test_payload_default_model() raises:
 
 
 def test_payload_tool_message() raises:
-    """Tool message maps with tool_call_id; assistant tool_calls pass through."""
+    """Tool message maps with tool_call_id; assistant tool_calls pass through.
+    """
     var msgs = List[Message]()
     msgs.append(Message(role="tool", content="result", tool_call_id="call_1"))
-    msgs.append(Message(role="assistant", content="", tool_calls='[{"id":"call_1","type":"function"}]'))
+    msgs.append(
+        Message(
+            role="assistant",
+            content="",
+            tool_calls='[{"id":"call_1","type":"function"}]',
+        )
+    )
     var req = ChatRequest(model="gpt-4o", messages=msgs)
     var body = OpenAICompatProvider.build_payload(req, "gpt-4o", False)
-    assert_true(body.find('"tool_call_id":"call_1"') >= 0, "tool_call_id present")
+    assert_true(
+        body.find('"tool_call_id":"call_1"') >= 0, "tool_call_id present"
+    )
     assert_true(body.find('"tool_calls":[{') >= 0, "tool_calls passthrough")
 
 
@@ -264,7 +311,9 @@ def test_payload_tools_schema() raises:
         tools='[{"type":"function","function":{"name":"add"}}]',
     )
     var body = OpenAICompatProvider.build_payload(req, "gpt-4o", False)
-    assert_true(body.find('"tools":[{"type":"function"') >= 0, "tools schema: " + body)
+    assert_true(
+        body.find('"tools":[{"type":"function"') >= 0, "tools schema: " + body
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -292,7 +341,8 @@ def test_max_engine_prompt_flatten_and_helper_ns() raises:
         _messages_to_prompt(msgs)
         == "user: hi\nsystem: be brief\nassistant: hello\n",
         "the prompt keeps role prefixes and exact separators, got '"
-        + _messages_to_prompt(msgs) + "'",
+        + _messages_to_prompt(msgs)
+        + "'",
     )
 
     var empty = List[Message]()
@@ -301,8 +351,6 @@ def test_max_engine_prompt_flatten_and_helper_ns() raises:
         _messages_to_prompt(empty) == "user: only content\n",
         "an empty role defaults to user",
     )
-
-
 
     print("[OK] test_max_engine_prompt_flatten_and_helper_ns passed")
 
@@ -366,9 +414,7 @@ def test_estimate_request_tokens_tool_payloads() raises:
 
     # 2. assistant tool_calls payload counted at its content estimate.
     var msgs2 = List[Message]()
-    msgs2.append(
-        Message(role="assistant", content="", tool_calls='["a","b"]')
-    )
+    msgs2.append(Message(role="assistant", content="", tool_calls='["a","b"]'))
     var req2 = ChatRequest(model="x", messages=msgs2)
     # content "" → 0, framing +4, '["a","b"]' (9 ascii) → 3
     assert_true(estimate_request_tokens(req2) == 7, "tool_calls msg → 7")
@@ -381,7 +427,9 @@ def test_estimate_request_tokens_tool_payloads() raises:
 def test_cost_ledger_single() raises:
     """GPT-4o: 10 prompt (2.5/1M) + 5 completion (10/1M) → $0.000075."""
     var ledger = CostLedger()
-    var resp = ChatResponse(content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5)
+    var resp = ChatResponse(
+        content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5
+    )
     var cost = ledger.record(resp, default_pricing())
     # (10 * 2.5 + 5 * 10) / 1e6 = 75e-6
     assert_true(cost == 0.000075, "single call cost")
@@ -394,22 +442,36 @@ def test_cost_ledger_single() raises:
 def test_cost_ledger_accumulates() raises:
     """Two calls accumulate cost and tokens."""
     var ledger = CostLedger()
-    var r1 = ChatResponse(content="a", model="gpt-4o", prompt_tokens=10, completion_tokens=5)
-    var r2 = ChatResponse(content="b", model="deepseek-chat", prompt_tokens=100, completion_tokens=50)
+    var r1 = ChatResponse(
+        content="a", model="gpt-4o", prompt_tokens=10, completion_tokens=5
+    )
+    var r2 = ChatResponse(
+        content="b",
+        model="deepseek-chat",
+        prompt_tokens=100,
+        completion_tokens=50,
+    )
     _ = ledger.record(r1, default_pricing())
     _ = ledger.record(r2, default_pricing())
     # deepseek-chat: (100 * 0.27 + 50 * 1.10) / 1e6 = (27 + 55) / 1e6 = 82e-6
     var expected = 0.000075 + 0.000082
     assert_close(ledger.total_cost(), expected, "accumulated cost")
     assert_true(ledger.total_prompt_tokens() == 110, "accumulated prompt")
-    assert_true(ledger.total_completion_tokens() == 55, "accumulated completion")
+    assert_true(
+        ledger.total_completion_tokens() == 55, "accumulated completion"
+    )
     assert_true(ledger.call_count() == 2, "two calls")
 
 
 def test_cost_ledger_unknown_model() raises:
     """Unknown model costs $0 and does not crash."""
     var ledger = CostLedger()
-    var resp = ChatResponse(content="x", model="brand-new-model", prompt_tokens=10, completion_tokens=5)
+    var resp = ChatResponse(
+        content="x",
+        model="brand-new-model",
+        prompt_tokens=10,
+        completion_tokens=5,
+    )
     var cost = ledger.record(resp, default_pricing())
     assert_true(cost == 0.0, "unknown model → $0")
 
@@ -417,12 +479,191 @@ def test_cost_ledger_unknown_model() raises:
 def test_cost_ledger_summary() raises:
     """Summary mentions model, per-call cost and call count."""
     var ledger = CostLedger()
-    var resp = ChatResponse(content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5)
+    var resp = ChatResponse(
+        content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5
+    )
     _ = ledger.record(resp, default_pricing())
     var s = ledger.summary()
     assert_true(s.find("gpt-4o") >= 0, "summary names model")
     assert_true(s.find("0.000075") >= 0, "summary shows cost")
     assert_true(s.find("1 calls") >= 0, "summary shows call count")
+
+
+def test_compat_provider_key_and_policy() raises:
+    """A configured key is used verbatim; max_retries=0 means no retries.
+
+    Two guards on the compat-provider knobs: _resolve_key must return a
+    non-blank api_key as-is (flipping the guard makes every request fall
+    back to the env var and silently send an empty key), and a
+    max_retries=0 config must yield the no-retry default policy — not
+    standard() with the field overwritten (which would also switch on
+    retry_non_idempotent and the rest of the preset).
+    """
+    var p = OpenAICompatProvider(api_key="sk-configured")
+    assert_true(
+        p._resolve_key() == "sk-configured",
+        "a configured key is returned verbatim",
+    )
+
+    var pol = OpenAICompatProvider(api_key="k", max_retries=0).policy()
+    assert_true(pol.max_retries == 0, "max_retries=0 stays 0")
+    assert_true(
+        not pol.retry_non_idempotent,
+        "the zero-retry policy keeps the default non-idempotent guard",
+    )
+
+
+def test_extract_structured_paths() raises:
+    """_extract_structured_json tries content first, then tool calls.
+
+    The three-path contract: a valid JSON content wins even when tool
+    calls are also present (the flip on the content guard would skip
+    straight to the tool-call arm); a non-JSON content falls through to
+    the first tool call's function.arguments; and an empty tool-call
+    array falls all the way back to content without tripping the
+    tcv[0] index.
+    """
+    var tc_payload = (
+        '[{"id": "c1", "type": "function", '
+        '"function": {"name": "emit", "arguments": "{\\"n\\": 1}"}}]'
+    )
+    # valid JSON content + tool calls -> the content wins
+    var r1 = _extract_structured_json(
+        ChatResponse(content='{"ok": true}', model="m", tool_calls=tc_payload)
+    )
+    assert_true(r1 == '{"ok": true}', "valid JSON content wins over tool calls")
+
+    # non-JSON content + tool calls -> the first call's arguments
+    var r2 = _extract_structured_json(
+        ChatResponse(content="not json", model="m", tool_calls=tc_payload)
+    )
+    assert_true(
+        r2.find("n") >= 0 and r2.find(": 1") >= 0,
+        "non-JSON content falls through to the tool-call arguments, got: " + r2,
+    )
+
+    # non-JSON content + empty tool-call array -> content, no crash
+    var r3 = _extract_structured_json(
+        ChatResponse(content="plain", model="m", tool_calls="[]")
+    )
+    assert_true(r3 == "plain", "an empty tool-call array falls back to content")
+
+
+def test_cost_ledger_summary_join() raises:
+    """Two entries join with "; " — no leading separator.
+
+    The i > 0 guard puts the "; " only between entries; flipping it to
+    >= 0 prepends a "; " before the first model name.
+    """
+    var ledger = CostLedger()
+    _ = ledger.record(
+        ChatResponse(
+            content="x", model="gpt-4o", prompt_tokens=10, completion_tokens=5
+        ),
+        default_pricing(),
+    )
+    _ = ledger.record(
+        ChatResponse(
+            content="y",
+            model="deepseek-chat",
+            prompt_tokens=20,
+            completion_tokens=8,
+        ),
+        default_pricing(),
+    )
+    var s = ledger.summary()
+    assert_true(
+        not s.startswith("; "),
+        "the summary does not start with a separator: " + s,
+    )
+    assert_true(
+        s.find("gpt-4o") >= 0 and s.find("deepseek-chat") >= 0,
+        "both entries are present",
+    )
+
+
+struct Person(JsonDeserializable, Movable):
+    """Typed target for the structured retry-boundary probe."""
+
+    var name: String
+    var age: Int
+
+    def __init__(out self, name: String, age: Int):
+        self.name = name
+        self.age = age
+
+    @staticmethod
+    def from_json_value(json: Value) raises -> Self:
+        return Self(
+            name=json["name"].string_value(),
+            age=Int(json["age"].int_value()),
+        )
+
+
+def person_schema() raises -> JsonSchema:
+    """Person: {name: str, age: int}."""
+    return (
+        JsonSchema.object("Person")
+        .prop("name", JsonSchema.string().min_length(1))
+        .prop("age", JsonSchema.integer().minimum(0.0))
+    )
+
+
+def make_request() raises -> ChatRequest:
+    var msgs = List[Message]()
+    msgs.append(Message.user("Extract the person."))
+    return ChatRequest(model="test-model", messages=msgs)
+
+
+struct _RetryProbeProvider(ChatProvider, Movable):
+    """Scripted provider: one invalid-schema response, then a valid one.
+
+    The responses queue lives in a Python list so ``chat`` can consume
+    it without mutating Mojo state (same trick as the structured tests).
+    """
+
+    var responses: PythonObject
+    var _py_len: PythonObject
+
+    def __init__(out self, contents: List[String]) raises:
+        var py_list = Python.list()
+        for i in range(len(contents)):
+            _ = py_list.append(PythonObject(contents[i]))
+        self.responses = py_list
+        self._py_len = Python.evaluate("lambda l: len(l)")
+
+    def chat(self, request: ChatRequest) raises -> ChatResponse:
+        var n = Int(py=self._py_len(self.responses))
+        if n == 0:
+            return ChatResponse(content="{}", model="test-model")
+        var content = String(self.responses.pop(PythonObject(0)))
+        return ChatResponse(
+            content=content, model="test-model", finish_reason="stop"
+        )
+
+    def chat_stream(self, request: ChatRequest) raises -> List[StreamChunk]:
+        var resp = self.chat(request)
+        var out = List[StreamChunk]()
+        out.append(StreamChunk(content=resp.content, finish_reason="stop"))
+        return out^
+
+
+def test_structured_retry_boundary() raises:
+    """Max_retries=1 buys exactly one extra attempt.
+
+    A failing first response and a schema-valid second must succeed at
+    attempts == 2; shrinking the loop bound (attempts <= max_retries to
+    <) would stop after the initial call and raise instead.
+    """
+    var contents = List[String]()
+    contents.append('{"name":1}')
+    contents.append('{"name":"D","age":9}')
+    var provider = _RetryProbeProvider(contents)
+    var result = chat_structured[Person, _RetryProbeProvider](
+        provider, make_request(), person_schema(), max_retries=1
+    )
+    assert_equal(result.attempts, 2)
+    assert_equal(result.value.name, "D")
 
 
 def test_default_pricing_known() raises:
@@ -446,7 +687,9 @@ def test_default_pricing_known() raises:
 
 def test_fallback_primary_down() raises:
     """Primary raises → backup answers."""
-    var fb = FallbackProvider[_FailingProvider, _OkProvider](_FailingProvider(), _OkProvider())
+    var fb = FallbackProvider[_FailingProvider, _OkProvider](
+        _FailingProvider(), _OkProvider()
+    )
     var resp = fb.chat(ChatRequest())
     assert_true(resp.content == "ok-from-backup", "fallback content")
     assert_true(resp.model == "ok-model", "fallback model")
@@ -454,14 +697,18 @@ def test_fallback_primary_down() raises:
 
 def test_fallback_primary_ok() raises:
     """Primary succeeds → no fallback (content identical, no error)."""
-    var fb = FallbackProvider[_OkProvider, _FailingProvider](_OkProvider(), _FailingProvider())
+    var fb = FallbackProvider[_OkProvider, _FailingProvider](
+        _OkProvider(), _FailingProvider()
+    )
     var resp = fb.chat(ChatRequest())
     assert_true(resp.content == "ok-from-backup", "primary content used")
 
 
 def test_fallback_primary_down_stream() raises:
     """Streams fall back to the backup provider too."""
-    var fb = FallbackProvider[_FailingProvider, _OkProvider](_FailingProvider(), _OkProvider())
+    var fb = FallbackProvider[_FailingProvider, _OkProvider](
+        _FailingProvider(), _OkProvider()
+    )
     var chunks = fb.chat_stream(ChatRequest())
     assert_true(len(chunks) == 2, "two stream chunks from backup")
     assert_true(chunks[0].content == "hello", "first delta")
@@ -470,7 +717,9 @@ def test_fallback_primary_down_stream() raises:
 
 def test_fallback_primary_ok_stream() raises:
     """Stream from a healthy primary passes through untouched."""
-    var fb = FallbackProvider[_OkProvider, _FailingProvider](_OkProvider(), _FailingProvider())
+    var fb = FallbackProvider[_OkProvider, _FailingProvider](
+        _OkProvider(), _FailingProvider()
+    )
     var chunks = fb.chat_stream(ChatRequest())
     assert_true(len(chunks) == 2, "stream from primary")
     assert_true(chunks[0].content == "hello", "delta from primary")
@@ -509,6 +758,10 @@ def main() raises:
     tests.append("test_cost_ledger_accumulates")
     tests.append("test_cost_ledger_unknown_model")
     tests.append("test_cost_ledger_summary")
+    tests.append("test_compat_provider_key_and_policy")
+    tests.append("test_extract_structured_paths")
+    tests.append("test_cost_ledger_summary_join")
+    tests.append("test_structured_retry_boundary")
     tests.append("test_default_pricing_known")
     tests.append("test_fallback_primary_down")
     tests.append("test_fallback_primary_ok")
@@ -565,6 +818,14 @@ def main() raises:
                 test_cost_ledger_unknown_model()
             if name == "test_cost_ledger_summary":
                 test_cost_ledger_summary()
+            if name == "test_compat_provider_key_and_policy":
+                test_compat_provider_key_and_policy()
+            if name == "test_extract_structured_paths":
+                test_extract_structured_paths()
+            if name == "test_cost_ledger_summary_join":
+                test_cost_ledger_summary_join()
+            if name == "test_structured_retry_boundary":
+                test_structured_retry_boundary()
             if name == "test_default_pricing_known":
                 test_default_pricing_known()
             if name == "test_fallback_primary_down":
