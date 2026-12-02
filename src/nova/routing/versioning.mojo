@@ -283,7 +283,7 @@ def _version_check_fn(var req: NovaRequest, pipeline: Pipeline) raises -> Respon
     # else in the framework. It was the last wire-only dict left in src/,
     # which is why it changes at all (see docs/plans/roadmap-v2.md, V2-14).
     # What differs on the wire is separator whitespace and nothing else; the
-    # helper is not exported from nova.routing and has no caller yet, so
+    # helper is unit-pinned via test_api_versioning (which imports it), so
     # this is internal rather than breaking.
     var envelope = loads("{}")
     envelope.set(

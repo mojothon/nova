@@ -2330,6 +2330,14 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 维护巡检(377 轮)
+**审计发现 5 证实为误报**:versioning 两个 helper
+(parse_version_header/extract_query_version)早已由
+routing/__init__ 导出且有完整单测(test_api_versioning
+131+);仅 286 行注释过时("未导出无调用者")——修正为
+实际状态。勘察时被注释误导,教训:注释声明要与 __init__
+导出清单交叉核对。状态文件 3 面全 CLEAN。fast 过。
+
 ## 第 3 刀:middleware→middlewares/pipeline(376 轮)
 core/middleware.mojo → **src/nova/middlewares/pipeline.mojo**
 (评估原写 nova/http,实际选 middlewares 包域——它依赖
