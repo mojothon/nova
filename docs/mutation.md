@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 收敛收尾+白名 audit(372 轮)
+**全域 --audit-whitelist 完美**:981 条全部 healthy、
+0 drifted/stale/duplicate/residue——白名与源码完全同步。
+371 轮遗留:pg_pure 不一致块(pass 长/fail 短)收敛为
+run_case(统一长描述)+ rm 保留;ws/pg_live 两个 SKIP 判定
+块(嵌套 grep SKIP)收敛为 run_case_skip helper(4 参:
+tfile/skipdesc/passdesc/tlog)。3155 → 2756 行。
+**graphql/types 拆分搁置**:Mojo 无扩展方法,三方法只能
+薄委托,收益不抵风险。pg_pure/ws 段验证过;fast 过。
+
 ## run_tests.sh 收敛(371 轮)
 审计计划第 2 项:3155 → 2763 行(-12.4%)——82 个标准
 7 行样板块中 81 个(描述一致)机械替换为 run_case 三行

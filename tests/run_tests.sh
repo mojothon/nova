@@ -91,6 +91,24 @@ run_case() {
     fi
 }
 
+# Same as run_case, but a test printing "SKIP:" exits green as a skip
+# (server-gated integrations: WS/pg_live).
+run_case_skip() {
+    local tfile="$1" skipdesc="$2" passdesc="$3" tlog="$4"
+    if nova_run "$SCRIPT_DIR/$tfile" 2>&1 | tee "$tlog"; then
+        if grep -q "SKIP:" "$tlog"; then
+            log_skip "$skipdesc"
+        else
+            log_pass "$passdesc"
+        fi
+    else
+        log_fail "$passdesc"
+        cat "$tlog"
+    fi
+    rm -f "$tlog"
+}
+
+
 
 NOVA_HEALTH_URL="http://127.0.0.1:8080/health"
 
@@ -428,39 +446,14 @@ echo "--- 2. Mojo ORM Tests ---"
 
 run_case "test_orm.mojo" "ORM integration" "/tmp/nova_orm_test.log"
 
-if nova_run "$SCRIPT_DIR/test_pg_pure.mojo" 2>&1 | tee /tmp/nova_pg_pure.log; then
-    log_pass "PG driver pure logic (conninfo escape / text codecs / Params)"
-else
-    log_fail "PG driver pure logic"
-    cat /tmp/nova_pg_pure.log
-fi
-rm -f /tmp/nova_pg_pure.log
+run_case "test_pg_pure.mojo" "PG driver pure logic (conninfo escape / text codecs / Params)" "/tmp/nova_pg_pure.log"
+rm -f "/tmp/nova_pg_pure.log"
 
 # Live libpq integration: skips when no PostgreSQL answers at
 # NOVA_TEST_PG_CONNINFO (default: the peer-auth unix socket).
-if nova_run "$SCRIPT_DIR/test_ws.mojo" 2>&1 | tee /tmp/nova_ws.log; then
-    if grep -q "SKIP:" /tmp/nova_ws.log; then
-        log_skip "WS subsystem (no reachable Redis)"
-    else
-        log_pass "WS subsystem (heartbeat policy / room / bus over Redis)"
-    fi
-else
-    log_fail "WS subsystem"
-    cat /tmp/nova_ws.log
-fi
-rm -f /tmp/nova_ws.log
+run_case_skip "test_ws.mojo" "WS subsystem (no reachable Redis)" "WS subsystem (heartbeat policy / room / bus over Redis)" "/tmp/nova_ws.log"
 
-if nova_run "$SCRIPT_DIR/test_pg_live.mojo" 2>&1 | tee /tmp/nova_pg_live.log; then
-    if grep -q "SKIP:" /tmp/nova_pg_live.log; then
-        log_skip "PG driver live libpq (no reachable PostgreSQL)"
-    else
-        log_pass "PG driver live libpq (connect/params/tx/SQLSTATE/timeout)"
-    fi
-else
-    log_fail "PG driver live libpq"
-    cat /tmp/nova_pg_live.log
-fi
-rm -f /tmp/nova_pg_live.log
+run_case_skip "test_pg_live.mojo" "PG driver live libpq (no reachable PostgreSQL)" "PG driver live libpq (connect/params/tx/SQLSTATE/timeout)" "/tmp/nova_pg_live.log"
 
 # ---------------------------------------------------------------------------
 # 3. Mojo ORM Relationships & Migrations Tests
