@@ -2330,6 +2330,13 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 白名复核续(367 轮)
+**四大白名头复核全过**:sqlite_ffi(1/36)、pg/_ffi(28/35)、
+mcp/types(2/13)、http/client(17/30)——全部良性,无瘦身项。
+cache/store(3 benign)同过。**events/bus 1 条新白名**:
+__deinit__ best-effort 停线程(clear 未 set 幂等、running
+侧析构域不可测)。integrity 981=981;fast 过。
+
 ## 白名复核轮(366 轮)
 **复核发现抄录错误白名(假白名掩盖真存活)**:362 轮
 redis_client 822/832 的 #cmp2 键误写 @!=(实为 @<)——
