@@ -1375,7 +1375,7 @@ from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 
-from nova.core.middleware import Pipeline
+from nova.middlewares.pipeline import Pipeline
 
 from nova.http import Response
 
@@ -1463,7 +1463,7 @@ def logger_middleware(var req: NovaRequest, pipeline: Pipeline) raises -> Respon
 
 from nova.app import Nova
 
-from nova.core.middleware import MiddlewareHandler
+from nova.middlewares.pipeline import MiddlewareHandler
 
 from nova.core.request import NovaRequest
 
@@ -1648,7 +1648,7 @@ from std.collections import List
 
 from nova.app import Nova
 
-from nova.core.middleware import MiddlewareHandler
+from nova.middlewares.pipeline import MiddlewareHandler
 
 from nova.core.request import NovaRequest
 

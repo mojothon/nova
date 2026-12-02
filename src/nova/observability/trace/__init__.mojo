@@ -62,7 +62,7 @@ from std.collections import Dict, Optional
 from nova.http import Response
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import TraceConfig, middleware_config_trace
 from nova.observability.sampler import TraceSampler, sampler_decide
 

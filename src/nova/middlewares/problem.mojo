@@ -38,7 +38,7 @@ What it does, per response:
 
 from std.collections import List
 
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.problem import (

@@ -21,7 +21,7 @@ from nova.http import Response
 from std.collections import List
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.responses import json
 from nova.middlewares.configs import CorsConfig, middleware_config_cors
 
@@ -29,7 +29,7 @@ from nova.middlewares.configs import CorsConfig, middleware_config_cors
 # ── CorsConfig ───────────────────────────────────────────────────────────────
 
 # ``CorsConfig`` lives in ``nova.middlewares.configs`` so that
-# ``nova.core.middleware`` can reference every middleware's config type
+# ``nova.middlewares.pipeline`` can reference every middleware's config type
 # without importing the middleware itself. Re-exported here so
 # ``from nova.middlewares.cors import CorsConfig`` keeps working.
 

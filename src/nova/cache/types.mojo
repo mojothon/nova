@@ -31,7 +31,7 @@ from nova.cache.store import (
     shared_cache_store,
 )
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.responses import json
 from nova.cache.redis_cache import RedisResponseCache
 from nova.tasks.redis_client import RedisClient

@@ -25,7 +25,7 @@ from nova.core.datetime import now_local_isoformat_naive
 from nova.http import Response
 from nova.orm.engine import Engine
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.responses import json as _json_response
 from nova.app import Nova
 from nova.devtools.panel import _dt_panel_handler

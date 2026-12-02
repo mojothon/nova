@@ -41,7 +41,7 @@ from std.collections import List
 
 from nova.app import Nova
 from nova.cache.types import CacheConfig, CacheMiddleware
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Request, Response, text
 from nova.middlewares import RequestIDMiddleware

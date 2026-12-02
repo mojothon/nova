@@ -18,7 +18,7 @@ from nova.http import Response
 
 from nova.core.request import NovaRequest
 from nova.core.json_escape import json_escape
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.problem import problem
 from std.collections import List
 from std.sys import stderr

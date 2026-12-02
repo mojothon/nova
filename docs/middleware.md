@@ -104,7 +104,7 @@ app.add_middleware(RequestIDMiddleware("X-Correlation-ID")) # 自定义 header
 ## 自定义中间件
 
 ```mojo
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 
 def auth_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
     var token = req.header("Authorization")

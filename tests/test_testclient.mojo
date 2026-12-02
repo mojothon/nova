@@ -22,7 +22,7 @@ from nova.core.request import NovaRequest
 from nova.http.exception import ExceptionHandler
 from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook
 from nova.routing.router import Router
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.responses import json, text, html
 from nova.testing.client import TestClient, body_text, body_json, body_lines
 from nova.routing.router import Router

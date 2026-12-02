@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 第 3 刀:middleware→middlewares/pipeline(376 轮)
+core/middleware.mojo → **src/nova/middlewares/pipeline.mojo**
+(评估原写 nova/http,实际选 middlewares 包域——它依赖
+configs 同包 + http.static,调用方 34 文件大半在 middlewares
+包内)。34 import 批量改 + 5 文件 docstring + registry 1 键 +
+棘轮基线行;audit 981 healthy。**新踩坑:docs/examples 教程
+代码也是 API 消费方**——todo/bookmarks 两教程 17 个 .mojo +
+3 个 md 同步改;docs/plans 历史档案豁免保留。受影响段
+(middleware/testclient)全过;fast+full 过。
+
 ## 第 2 刀:exception→http(375 轮)
 core/exception.mojo → **src/nova/http/exception.mojo**:
 6 import(__init__/app/assembly/三测试)+docs/exception-

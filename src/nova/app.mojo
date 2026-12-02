@@ -18,7 +18,7 @@ from std.memory import ArcPointer
 from nova.routing.router import Router, ANY_METHOD
 from nova.routing.group import RouterGroup
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.exception import (
     ExceptionHandler, HTTPErrorInfo, _parse_http_error,
     _default_error_response,

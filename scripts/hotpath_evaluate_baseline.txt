@@ -45,7 +45,7 @@ src/nova/core/fsio.mojo 0
 src/nova/core/__init__.mojo 0
 src/nova/core/json_escape.mojo 0
 src/nova/core/lifecycle.mojo 0
-src/nova/core/middleware.mojo 0
+src/nova/middlewares/pipeline.mojo 0
 src/nova/core/mmap.mojo 0
 src/nova/core/optional_deps.mojo 0
 src/nova/core/rand.mojo 0

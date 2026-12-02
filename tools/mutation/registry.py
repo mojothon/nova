@@ -1108,7 +1108,7 @@ MUTANTS = {
     "src/nova/assembly/app_handler.mojo#bodylimit": ("tests/test_body_limit.mojo", []),
     "src/nova/assembly/app_handler.mojo#legacy": ("tests/test_problem_details.mojo", []),
     "src/nova/assembly/app_handler.mojo#purelane": ("tests/test_python_free_lane.mojo", []),
-    "src/nova/core/middleware.mojo": ("tests/test_middleware.mojo", []),
+    "src/nova/middlewares/pipeline.mojo": ("tests/test_middleware.mojo", []),
     "src/nova/routing/raw.mojo": ("tests/test_routing_raw.mojo", []),
     "src/nova/gateway.mojo": ("tests/test_gateway_wsgi_asgi.mojo", []),
     "src/nova/middlewares/logger.mojo": ("tests/test_logger_fields.mojo", []),

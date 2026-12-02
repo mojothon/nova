@@ -18,7 +18,7 @@ from std.collections import List
 
 from nova.core.rand import random_hex
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.problem import problem
 from nova.middlewares.configs import CsrfConfig, middleware_config_csrf
 

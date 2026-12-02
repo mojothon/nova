@@ -113,7 +113,7 @@ test = "mojo run src/test_bookmarks.mojo"
 """
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.responses import text
@@ -506,7 +506,7 @@ URL 前缀 `/static` 映射到磁盘目录 `static/`。因为模板里写的是
 """
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.responses import text
@@ -875,7 +875,7 @@ CSRF、书签、多语言分别在后续章节登场。
 """
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.responses import text

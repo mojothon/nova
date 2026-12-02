@@ -15,7 +15,7 @@ into Python at all.
 
 The configuration values themselves were always Mojo structs. This module
 collects those structs in one place so the carrier can reference them without
-importing the middleware that owns them: ``nova.core.middleware`` depends on
+importing the middleware that owns them: ``nova.middlewares.pipeline`` depends on
 this file, not the reverse. Nothing here imports Nova — keep it that way, or
 the import graph gains a cycle.
 """

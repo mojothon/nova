@@ -26,7 +26,7 @@ apps in one process, two thresholds, each answer its own.
 from std.collections import List
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler
+from nova.middlewares.pipeline import MiddlewareHandler
 from nova.core.request import NovaRequest
 from nova.http import HeaderMap, Response
 from nova.middlewares import CompressionMiddleware

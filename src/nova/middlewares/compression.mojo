@@ -23,7 +23,7 @@ from nova.http.encoding import compress_gzip, compress_brotli
 from std.collections import List
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import (
     CompressionConfig,
     middleware_config_compression,

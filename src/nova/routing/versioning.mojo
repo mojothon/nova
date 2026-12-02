@@ -29,7 +29,7 @@ from std.collections import List, Dict
 from std.python import Python, PythonObject
 from json.prelude import Value, dumps, loads
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 
 
 # ── Strategy enum ───────────────────────────────────────────────────────

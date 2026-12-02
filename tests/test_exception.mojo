@@ -314,7 +314,7 @@ def test_handler_with_no_exception_unchanged() raises:
 
 def test_middleware_error_caught() raises:
     """Errors raised in middleware are caught and dispatched (500)."""
-    from nova.core.middleware import MiddlewareHandler, Pipeline
+    from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 
     def err_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
         raise Error("middleware failure")
@@ -331,7 +331,7 @@ def test_middleware_error_caught() raises:
 
 def test_middleware_error_custom_handler() raises:
     """Middleware errors dispatch to registered handler (not just default)."""
-    from nova.core.middleware import MiddlewareHandler, Pipeline
+    from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 
     def err_mw(var req: NovaRequest, pipeline: Pipeline) raises -> Response:
         raise Error("mw failure")

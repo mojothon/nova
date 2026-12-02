@@ -10,7 +10,7 @@ from json import loads
 from nova.http import Response, HeaderMap
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.app import Nova
 from nova.http.responses import text
 from nova.testing.client import TestClient, body_text

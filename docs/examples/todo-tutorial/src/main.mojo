@@ -14,7 +14,7 @@ from std.collections import List
 
 from nova.app import Nova
 
-from nova.core.middleware import MiddlewareHandler
+from nova.middlewares.pipeline import MiddlewareHandler
 
 from nova.core.request import NovaRequest
 

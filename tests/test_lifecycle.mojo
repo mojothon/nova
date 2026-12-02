@@ -11,7 +11,7 @@ from nova.core.lifecycle import (
     StartHandler, ShutdownHandler,
     BeforeRequestHook, AfterRequestHook,
 )
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.responses import text, json
 from nova.testing.client import TestClient, body_text
 

@@ -19,7 +19,7 @@ from nova.http import Response
 from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import RequestIDConfig, middleware_config_request_id
 
 

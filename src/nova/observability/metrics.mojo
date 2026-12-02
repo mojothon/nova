@@ -44,7 +44,7 @@ from std.time import perf_counter_ns
 from nova.http import Response
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.middlewares.configs import MetricsConfig, middleware_config_metrics
 from nova.observability.registry import (
     MetricsRegistry,

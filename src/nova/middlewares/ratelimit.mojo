@@ -27,7 +27,7 @@ from std.memory.alloc import unsafe_alloc
 from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.problem import PROBLEM_CONTENT_TYPE, problem
 from nova.middlewares.configs import RateLimitConfig, middleware_config_rate_limit
 

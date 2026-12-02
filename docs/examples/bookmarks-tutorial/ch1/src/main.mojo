@@ -7,7 +7,7 @@ nova 项目怎么搭起来、怎么跑?
 """
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.responses import text

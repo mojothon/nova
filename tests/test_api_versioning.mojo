@@ -6,7 +6,7 @@ from std.collections import List, Dict
 from json.prelude import Value, loads
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.testing.client import TestClient, body_text
 from nova.routing.versioning import (
     Strategy, VersionedGroup, VersionedRouteRecord,

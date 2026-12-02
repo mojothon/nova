@@ -16,7 +16,7 @@ from std.time import perf_counter_ns
 
 from nova.core.request import NovaRequest
 
-from nova.core.middleware import Pipeline
+from nova.middlewares.pipeline import Pipeline
 
 from nova.http import Response
 

@@ -63,7 +63,7 @@ from std.python import Python, PythonObject
 from flare.tcp import TcpStream
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import HeaderMap, Response
 from nova.http.static import StaticFiles

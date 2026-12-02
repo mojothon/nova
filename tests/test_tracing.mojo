@@ -16,7 +16,7 @@ from nova.http import Response, HeaderMap
 
 from nova.app import Nova
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler
+from nova.middlewares.pipeline import MiddlewareHandler
 from nova.http.responses import text
 from nova.testing.client import TestClient, body_text
 from nova.observability import (

@@ -16,7 +16,7 @@ from nova.http import Response
 from std.collections import List
 
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.responses import json
 from nova.middlewares.configs import (
     SecurityHeadersConfig,
@@ -25,7 +25,7 @@ from nova.middlewares.configs import (
 
 
 # ``SecurityHeadersConfig`` lives in ``nova.middlewares.configs`` so that
-# ``nova.core.middleware`` can reference it without importing this module.
+# ``nova.middlewares.pipeline`` can reference it without importing this module.
 # Imported above, which re-exports it for callers who look for it here.
 
 

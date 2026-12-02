@@ -10,7 +10,7 @@
 
 from std.python import Python, PythonObject
 
-from nova.core.middleware import Pipeline
+from nova.middlewares.pipeline import Pipeline
 from nova.core.rand import constant_time_compare, random_hex
 from nova.core.request import NovaRequest
 from nova.http import Response

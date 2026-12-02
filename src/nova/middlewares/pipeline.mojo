@@ -1,4 +1,4 @@
-"""Nova Layer 3.5: Middleware Pipeline (Onion Model)."""
+"""Middleware pipeline (onion model) — lives beside the middleware suite."""
 
 from nova.http import Response
 from nova.http.static import StaticFiles

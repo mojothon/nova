@@ -17,7 +17,7 @@ from nova.routing.router import Router
 from nova.routing.raw import RawRouteHandler
 from nova.core.backpressure import ConcurrencyGate
 from nova.core.request import NovaRequest
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.exception import (
     ExceptionHandler, _parse_http_error, _default_error_response,
 )
@@ -59,7 +59,7 @@ def _any_python_middleware(middlewares: List[MiddlewareHandler]) -> Bool:
     call it while ``out self`` is still being filled in.
 
     Since 4.2 middleware may vouch for itself
-    (:attr:`~nova.core.middleware.MiddlewareHandler.python_free`); Nova's
+    (:attr:`~nova.middlewares.pipeline.MiddlewareHandler.python_free`); Nova's
     own eight do, having no Python contact anywhere in their call graph.
     Silence is not a promise — anything unmarked still counts here, so a
     third-party middleware behaves exactly as it did before.
@@ -145,7 +145,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
     middleware that declined to promise purity, before/after hooks,
     static mounts and exception handlers.  Hooks and mounts cannot be
     inspected at all; middleware can vouch for itself since 4.2
-    (:attr:`~nova.core.middleware.MiddlewareHandler.python_free`), so
+    (:attr:`~nova.middlewares.pipeline.MiddlewareHandler.python_free`), so
     only the *unpromised* ones count.  None of them is per-route, so any
     one of them rules out a per-route promise — see :meth:`python_free`."""
     var _serves_python: Bool
@@ -407,7 +407,7 @@ struct NovaAppHandler(OffloadHandler, Movable):
           handlers (DI, session data, i18n catalogs and Jinja2 templates
           all arrive as middleware of that kind). Middleware itself
           leaves this list once it promises purity — see
-          :attr:`~nova.core.middleware.MiddlewareHandler.python_free` —
+          :attr:`~nova.middlewares.pipeline.MiddlewareHandler.python_free` —
           so since 4.2 only the middleware that stays silent counts.
         - An ordinary route that made no promise.  Its handler is an
           arbitrary closure — Nova cannot look inside it, so a route

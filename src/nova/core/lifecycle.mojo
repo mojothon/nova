@@ -74,7 +74,7 @@ struct BeforeRequestHook(Movable, Copyable):
     compatibility between ``raises`` and ``raises thin`` signatures).
 
     For full ``NovaRequest`` access (body, headers, state), register a
-    :class:`~nova.core.middleware.MiddlewareHandler` instead.
+    :class:`~nova.middlewares.pipeline.MiddlewareHandler` instead.
     """
 
     var f: def(String, String) raises thin -> Bool

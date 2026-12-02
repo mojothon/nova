@@ -42,7 +42,7 @@ from std.collections import List
 from std.python import Python, PythonObject
 
 from nova.app import Nova
-from nova.core.middleware import MiddlewareHandler, Pipeline
+from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.i18n.core import resolve_locale, translate as _core_translate
