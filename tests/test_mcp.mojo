@@ -25,6 +25,7 @@ from nova.app import Nova
 from nova.http.responses import Response
 from nova.testing.client import TestClient, body_text, body_json
 
+from nova.llm.types import _object_has
 from nova.mcp.dispatch import mcp_set_verbose_tool_errors
 from nova.mcp.dispatch import mcp_set_rate_limit, mcp_rate_limit_reset
 from nova.mcp.oauth import mcp_set_oauth_required, _oauth_store
@@ -33,18 +34,35 @@ from nova.core.request import NovaRequest
 from flare.net import SocketAddr, IpAddr
 from nova.mcp.server import mcp_mount
 from nova.mcp.types import (
-    JsonRpcRequest, JsonRpcResponse, JsonRpcErrorResponse,
-    McpServerInfo, McpServerCapabilities,
-    McpTool, ToolInputProperty, ToolInputSchema,
-    McpResource, McpResourceTemplate, McpPrompt,
-    _new_object, _new_array,
-    build_text_content, build_tool_result,
-    try_get_string, try_get_int, try_get_value,
-    mcp_set_tools, mcp_get_tools_json,
-    mcp_set_server_info, mcp_get_server_info,
-    mcp_set_handler, mcp_get_handler, mcp_call_handler,
-    mcp_set_agent_tool, mcp_get_agent_tool,
-    mcp_set_resource_templates_json, mcp_get_resource_templates_json,
+    JsonRpcRequest,
+    JsonRpcResponse,
+    JsonRpcErrorResponse,
+    McpServerInfo,
+    McpServerCapabilities,
+    McpTool,
+    ToolInputProperty,
+    ToolInputSchema,
+    McpResource,
+    McpResourceTemplate,
+    McpPrompt,
+    _new_object,
+    _new_array,
+    build_text_content,
+    build_tool_result,
+    try_get_string,
+    try_get_int,
+    try_get_value,
+    mcp_set_tools,
+    mcp_get_tools_json,
+    mcp_set_server_info,
+    mcp_get_server_info,
+    mcp_set_handler,
+    mcp_get_handler,
+    mcp_call_handler,
+    mcp_set_agent_tool,
+    mcp_get_agent_tool,
+    mcp_set_resource_templates_json,
+    mcp_get_resource_templates_json,
 )
 
 from nova.mcp.server import (
@@ -63,7 +81,9 @@ from nova.mcp.resources import (
 
 from nova.mcp.types import (
     _mcp_store,
-    mcp_set_lookup, mcp_get_lookup, mcp_lookup_resolve,
+    mcp_set_lookup,
+    mcp_get_lookup,
+    mcp_lookup_resolve,
 )
 from nova.py_capi import py_dict_contains
 
@@ -114,7 +134,10 @@ def test_parse_notification() raises:
     var maybe_req = JsonRpcRequest.parse(json_str)
     if maybe_req:
         var req = maybe_req.take()
-        assert_true(req.method == "notifications/initialized", "should parse notification")
+        assert_true(
+            req.method == "notifications/initialized",
+            "should parse notification",
+        )
         assert_true(not req.has_id, "notification should have no id")
 
 
@@ -146,7 +169,9 @@ def test_response_to_json() raises:
 
     var parsed = loads(json_str)
     assert_true(parsed.is_object(), "response should be a JSON object")
-    assert_true(parsed["jsonrpc"].string_value() == "2.0", "should have jsonrpc 2.0")
+    assert_true(
+        parsed["jsonrpc"].string_value() == "2.0", "should have jsonrpc 2.0"
+    )
 
 
 def test_error_response_to_json() raises:
@@ -161,11 +186,15 @@ def test_error_response_to_json() raises:
         "the method-not-found reply carries its message: " + json_str,
     )
     var p_err = JsonRpcErrorResponse.invalid_params(98).to_json()
-    assert_true(p_err.find("Invalid params") != -1,
-        "the invalid-params reply carries its message: " + p_err)
+    assert_true(
+        p_err.find("Invalid params") != -1,
+        "the invalid-params reply carries its message: " + p_err,
+    )
     var i_err = JsonRpcErrorResponse.internal_error(97).to_json()
-    assert_true(i_err.find("Internal error") != -1,
-        "the internal-error reply carries its message: " + i_err)
+    assert_true(
+        i_err.find("Internal error") != -1,
+        "the internal-error reply carries its message: " + i_err,
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -176,30 +205,114 @@ def test_error_response_to_json() raises:
 def test_tool_input_schema_to_value() raises:
     """ToolInputSchema generates valid JSON Schema."""
     var schema = ToolInputSchema()
-    schema.add_property(ToolInputProperty(
-        name="name", type_name="string",
-        description="User name", required=True,
-    ))
-    schema.add_property(ToolInputProperty(
-        name="age", type_name="integer",
-        description="User age", required=False,
-    ))
+    schema.add_property(
+        ToolInputProperty(
+            name="name",
+            type_name="string",
+            description="User name",
+            required=True,
+        )
+    )
+    schema.add_property(
+        ToolInputProperty(
+            name="age",
+            type_name="integer",
+            description="User age",
+            required=False,
+        )
+    )
 
     var val = schema.to_value()
     assert_true(val.is_object(), "schema should be an object")
-    assert_true(val["type"].string_value() == "object", "root type should be object")
+    assert_true(
+        val["type"].string_value() == "object", "root type should be object"
+    )
 
     var props = val["properties"]
     assert_true(props.is_object(), "properties should be an object")
 
 
+def test_optional_field_omission_and_inclusion() raises:
+    """Optional description / mimeType serialize only when non-empty.
+
+    Each to_value() keeps the bare != "" guard: a present field
+    lands in the payload, an empty one is omitted entirely —
+    flipping the guard to == would drop real descriptions and
+    stamp empty ones.
+    """
+    var schema = ToolInputSchema()
+    schema.add_property(
+        ToolInputProperty(
+            name="q",
+            type_name="string",
+            description="The query",
+            required=True,
+        )
+    )
+    var props = schema.to_value()["properties"]
+    assert_true(
+        props["q"]["description"].string_value() == "The query",
+        "a property description is serialized",
+    )
+
+    var res = McpResource(
+        uri="file:///x",
+        name="x",
+        description="Doc x",
+        mime_type="text/plain",
+    )
+    var rv = res.to_value()
+    assert_true(
+        rv["description"].string_value() == "Doc x", "resource description"
+    )
+    assert_true(
+        rv["mimeType"].string_value() == "text/plain", "resource mimeType"
+    )
+
+    var bare = McpResource(uri="file:///y", name="y", mime_type="")
+    var bv = bare.to_value()
+    assert_true(
+        _object_has(bv, "description") == False,
+        "empty description is omitted",
+    )
+    assert_true(
+        _object_has(bv, "mimeType") == False,
+        "explicitly empty mimeType is omitted (the default is text/plain)",
+    )
+
+    var tpl = McpResourceTemplate(
+        uri_template="file:///{p}",
+        name="t",
+        description="Tpl d",
+        mime_type="application/json",
+    )
+    var tv = tpl.to_value()
+    assert_true(
+        tv["description"].string_value() == "Tpl d",
+        "template description",
+    )
+    assert_true(
+        tv["mimeType"].string_value() == "application/json",
+        "template mimeType",
+    )
+    var pr = McpPrompt(name="p", description="Prompt d")
+    assert_true(
+        pr.to_value()["description"].string_value() == "Prompt d",
+        "prompt description",
+    )
+
+
 def test_tool_to_value() raises:
     """McpTool.to_value() generates valid MCP tool definition."""
     var schema = ToolInputSchema()
-    schema.add_property(ToolInputProperty(
-        name="query", type_name="string",
-        description="Search query", required=True,
-    ))
+    schema.add_property(
+        ToolInputProperty(
+            name="query",
+            type_name="string",
+            description="Search query",
+            required=True,
+        )
+    )
 
     var tool = McpTool(
         name="search",
@@ -210,7 +323,10 @@ def test_tool_to_value() raises:
 
     var val = tool.to_value()
     assert_true(val["name"].string_value() == "search", "name should match")
-    assert_true(val["description"].string_value() == "Search documents", "description should match")
+    assert_true(
+        val["description"].string_value() == "Search documents",
+        "description should match",
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -236,6 +352,7 @@ def test_empty_collections_are_omitted() raises:
         "a prompt without arguments omits the key: " + dumps(pv),
     )
 
+
 # Test 4: McpServer registration
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -246,25 +363,38 @@ def test_server_register_tool() raises:
     var server = McpServer(McpServerInfo("Test", "1.0"), caps)
 
     var schema = ToolInputSchema()
-    var tool = McpTool(name="test", description="A test tool",
-                       input_schema=schema, handler_name="test")
-    var handler = Python.evaluate("lambda args: [{'type': 'text', 'text': 'hello'}]")
+    var tool = McpTool(
+        name="test",
+        description="A test tool",
+        input_schema=schema,
+        handler_name="test",
+    )
+    var handler = Python.evaluate(
+        "lambda args: [{'type': 'text', 'text': 'hello'}]"
+    )
     server.register_tool(tool, handler)
 
-    assert_true(server.capabilities.has_tools, "tools capability should be true")
+    assert_true(
+        server.capabilities.has_tools, "tools capability should be true"
+    )
     assert_true(len(server.tools) == 1, "should have 1 tool")
 
     # Distinct name vs handler_name: the registry MUST key the
     # handler by handler_name. A ``!= \"\"``→``== \"\"`` flip in
     # register_tool stores it under ``name`` instead — dispatch
     # would then look up the wrong key.
-    var tool2 = McpTool(name="t1", description="d",
-                        input_schema=schema, handler_name="impl_1")
-    var handler2 = Python.evaluate("lambda args: [{'type': 'text', 'text': 'impl'}]")
+    var tool2 = McpTool(
+        name="t1", description="d", input_schema=schema, handler_name="impl_1"
+    )
+    var handler2 = Python.evaluate(
+        "lambda args: [{'type': 'text', 'text': 'impl'}]"
+    )
     server.register_tool(tool2, handler2)
     var got = mcp_get_handler("impl_1")
     var out = Python.evaluate("lambda h: h({})")(got)
-    var text = String(py=out.__getitem__(PythonObject(0)).__getitem__(PythonObject("text")))
+    var text = String(
+        py=out.__getitem__(PythonObject(0)).__getitem__(PythonObject("text"))
+    )
     assert_true(text == "impl", "handler stored under handler_name")
     assert_true(
         server.tools[len(server.tools) - 1].name == "t1",
@@ -283,7 +413,10 @@ def test_mcp_integration_initialize() raises:
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
         McpTool(name="greet", description="Greet a user", handler_name="greet"),
-        Python.evaluate("lambda args: [{'type': 'text', 'text': 'Hello, ' + args.get('name', 'World') + '!'}]"),
+        Python.evaluate(
+            "lambda args: [{'type': 'text', 'text': 'Hello, ' +"
+            " args.get('name', 'World') + '!'}]"
+        ),
     )
     mcp_init_server(server^)
 
@@ -305,16 +438,33 @@ def test_mcp_integration_initialize() raises:
 
     var parsed = body_json(resp)
     var result = parsed["result"]
-    assert_true(result["protocolVersion"].string_value() == "2024-11-05", "protocol version match")
+    assert_true(
+        result["protocolVersion"].string_value() == "2024-11-05",
+        "protocol version match",
+    )
     var caps_result = result["capabilities"]
-    assert_true(caps_result.is_object() and caps_result["tools"].is_object(),
+    assert_true(
+        caps_result.is_object() and caps_result["tools"].is_object(),
         "the initialize response advertises the tools capability",
     )
-    assert_true(caps_result["resources"].is_object(),
+    assert_true(
+        caps_result["resources"].is_object(),
         "the initialize response advertises the resources capability",
     )
-    assert_true(caps_result["prompts"].is_object(),
+    assert_true(
+        caps_result["prompts"].is_object(),
         "the initialize response advertises the prompts capability",
+    )
+    # the client sent capabilities:{} — it declares no logging and no
+    # sampling, so the response must not advertise them either.  An
+    # == -> != flip on the has_* guards would stamp both uninvited.
+    assert_true(
+        _object_has(caps_result, "logging") == False,
+        "no client logging capability -> none advertised",
+    )
+    assert_true(
+        _object_has(caps_result, "sampling") == False,
+        "no client sampling capability -> none advertised",
     )
 
 
@@ -333,7 +483,9 @@ def test_mcp_integration_tools_list() raises:
 
     var client = TestClient.from_app(app)
 
-    var list_body = _str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
+    var list_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+    )
     var headers = HeaderMap()
     headers.set("Content-Type", "application/json")
 
@@ -351,7 +503,10 @@ def test_mcp_integration_tools_call() raises:
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
         McpTool(name="greet", description="Greet a user", handler_name="greet"),
-        Python.evaluate("lambda args: [{'type': 'text', 'text': 'Hello, ' + args.get('name', 'World') + '!'}]"),
+        Python.evaluate(
+            "lambda args: [{'type': 'text', 'text': 'Hello, ' +"
+            " args.get('name', 'World') + '!'}]"
+        ),
     )
     mcp_init_server(server^)
 
@@ -375,9 +530,14 @@ def test_mcp_integration_tools_call() raises:
     assert_true(content.is_array(), "content should be an array")
 
     var first_block = content[Int(0)]
-    assert_true(first_block["type"].string_value() == "text", "content type should be text")
-    assert_true(first_block["text"].string_value() == "Hello, Alice!",
-        "the arguments JSON flows into the handler",)
+    assert_true(
+        first_block["type"].string_value() == "text",
+        "content type should be text",
+    )
+    assert_true(
+        first_block["text"].string_value() == "Hello, Alice!",
+        "the arguments JSON flows into the handler",
+    )
 
 
 def test_mcp_integration_parse_error() raises:
@@ -393,9 +553,13 @@ def test_mcp_integration_parse_error() raises:
     headers.set("Content-Type", "application/json")
     headers.set("Content-Type", "application/json")
     var resp = client.post("/mcp", body=body^, headers=headers^)
-    assert_true(resp.status == 400, "broken JSON must be 400, got " + String(resp.status))
+    assert_true(
+        resp.status == 400,
+        "broken JSON must be 400, got " + String(resp.status),
+    )
     var perr = body_text(resp)
-    assert_true(perr.find("Parse error") != -1,
+    assert_true(
+        perr.find("Parse error") != -1,
         "the parse-error reply names the failure: " + perr,
     )
 
@@ -421,14 +585,16 @@ def test_mcp_integration_get_gates() raises:
     var no_auth = mcp_handler_get(_mcp_get_req(HeaderMap()))
     assert_true(no_auth.status == 401, "unauthenticated GET must 401")
     var unauth_body = body_text(no_auth)
-    assert_true(unauth_body.find('"error"') != -1,
+    assert_true(
+        unauth_body.find('"error"') != -1,
         "the unauthorized GET body carries the error member: " + unauth_body,
     )
     mcp_set_oauth_required(False)
     var no_sid = mcp_handler_get(_mcp_get_req(HeaderMap()))
     assert_true(no_sid.status == 400, "GET without MCP-Session-Id must 400")
     var no_sid_body = body_text(no_sid)
-    assert_true(no_sid_body.find("Missing MCP-Session-Id") != -1,
+    assert_true(
+        no_sid_body.find("Missing MCP-Session-Id") != -1,
         "the missing-session reply names the header: " + no_sid_body,
     )
 
@@ -452,10 +618,13 @@ def test_mcp_integration_post_auth_gate() raises:
         '"clientInfo":{"name":"t","version":"1"}}}'
     )
 
-    var denied = client.post("/mcp", body=init_body.copy(), headers=headers.copy())
+    var denied = client.post(
+        "/mcp", body=init_body.copy(), headers=headers.copy()
+    )
     assert_true(denied.status == 401, "a POST without a bearer must 401")
     var denied_body = body_text(denied)
-    assert_true(denied_body.find('"error"') != -1,
+    assert_true(
+        denied_body.find('"error"') != -1,
         "the 401 reply carries the error member: " + denied_body,
     )
 
@@ -471,7 +640,8 @@ def test_mcp_integration_post_auth_gate() raises:
     var ok = client.post("/mcp", body=init_body^, headers=authed^)
     assert_true(ok.status == 200, "the valid bearer passes the gate")
     var sid = ok.headers.get("MCP-Session-Id")
-    assert_true(String(sid).startswith("mcp-session-"),
+    assert_true(
+        String(sid).startswith("mcp-session-"),
         "the issued session id carries the mcp-session- prefix: " + String(sid),
     )
     # An unknown session id is rejected with the invalid-session reply.
@@ -480,11 +650,17 @@ def test_mcp_integration_post_auth_gate() raises:
     bogus.set("Authorization", "Bearer alice-token")
     bogus.set("MCP-Session-Id", "never-issued")
     var bad_sid = client.post(
-        "/mcp", body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}'), headers=bogus^
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}'),
+        headers=bogus^,
     )
-    assert_true(bad_sid.status == 404, "an unknown session id must 404, got " + String(bad_sid.status))
+    assert_true(
+        bad_sid.status == 404,
+        "an unknown session id must 404, got " + String(bad_sid.status),
+    )
     var bad_body = body_text(bad_sid)
-    assert_true(bad_body.find('"error"') != -1,
+    assert_true(
+        bad_body.find('"error"') != -1,
         "the invalid-session reply carries the error member: " + bad_body,
     )
 
@@ -497,14 +673,20 @@ def test_mcp_integration_post_auth_gate() raises:
     no_sid_hdr.set("Content-Type", "application/json")
     no_sid_hdr.set("Authorization", "Bearer bob-token")
     var no_sid_reply = client.post(
-        "/mcp", body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}'), headers=no_sid_hdr^
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"tools/list"}'),
+        headers=no_sid_hdr^,
     )
-    assert_true(no_sid_reply.status == 400, "a POST without a session id must 400")
+    assert_true(
+        no_sid_reply.status == 400, "a POST without a session id must 400"
+    )
     var missing_body = body_text(no_sid_reply)
-    assert_true(missing_body.find('"error"') != -1,
+    assert_true(
+        missing_body.find('"error"') != -1,
         "the missing-session reply carries the error member: " + missing_body,
     )
-    assert_true(missing_body.find("Missing MCP-Session-Id") != -1,
+    assert_true(
+        missing_body.find("Missing MCP-Session-Id") != -1,
         "the missing-session reply names the header: " + missing_body,
     )
     # A body that fails JSON parsing answers the same missing-session reply.
@@ -512,11 +694,17 @@ def test_mcp_integration_post_auth_gate() raises:
     broken_hdr.set("Content-Type", "application/json")
     broken_hdr.set("Authorization", "Bearer bob-token")
     var broken_reply = client.post(
-        "/mcp", body=_str_to_bytes('{"jsonrpc":"2.0", broken'), headers=broken_hdr^
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0", broken'),
+        headers=broken_hdr^,
     )
-    assert_true(broken_reply.status == 400, "unparsable JSON without a session id must 400")
+    assert_true(
+        broken_reply.status == 400,
+        "unparsable JSON without a session id must 400",
+    )
     var broken_body = body_text(broken_reply)
-    assert_true(broken_body.find('"error"') != -1,
+    assert_true(
+        broken_body.find('"error"') != -1,
         "the unparsable-JSON reply carries the error member: " + broken_body,
     )
     mcp_set_oauth_required(False)
@@ -538,11 +726,30 @@ def test_mcp_integration_rate_limit() raises:
     var first = client.post("/mcp", body=ping.copy(), headers=headers.copy())
     var second = client.post("/mcp", body=ping^, headers=headers^)
     mcp_rate_limit_reset()
-    assert_true(first.status == 200, "the first request within the limit passes")
+    assert_true(
+        first.status == 200, "the first request within the limit passes"
+    )
     assert_true(second.status == 429, "the drained bucket must answer 429")
     var rl_body = body_text(second)
-    assert_true(rl_body.find("rate limit exceeded") != -1,
+    assert_true(
+        rl_body.find("rate limit exceeded") != -1,
         "the 429 reply names the limit: " + rl_body,
+    )
+    # rpm=0 is the "no limit" sentinel: the <= guard must admit it
+    # unconditionally — a < flip would push 0 through the bucket
+    # math (cap 0, tokens clamp to 0, every request 429).
+    var h2 = HeaderMap()
+    h2.set("Content-Type", "application/json")
+    mcp_set_rate_limit(0)
+    var unlimited = client.post(
+        "/mcp",
+        body=_str_to_bytes('{"jsonrpc":"2.0","id":2,"method":"ping"}'),
+        headers=h2^,
+    )
+    mcp_rate_limit_reset()
+    assert_true(
+        unlimited.status == 200,
+        "rpm=0 admits requests without limit, got " + String(unlimited.status),
     )
 
 
@@ -584,7 +791,6 @@ def test_mcp_integration_unknown_method() raises:
     assert_true(resp.status == 500, "unknown method should return error")
 
 
-
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 7: resources/list + resources/read
 # ══════════════════════════════════════════════════════════════════════════════
@@ -594,9 +800,13 @@ def _resource_server(handler: PythonObject) raises -> McpServer:
     var caps = McpServerCapabilities(resources=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_resource(
-        McpResource(uri="file:///readme", name="README",
-                    description="The readme", mime_type="text/plain",
-                    handler_name="readme"),
+        McpResource(
+            uri="file:///readme",
+            name="README",
+            description="The readme",
+            mime_type="text/plain",
+            handler_name="readme",
+        ),
         handler,
     )
     return server^
@@ -605,7 +815,10 @@ def _resource_server(handler: PythonObject) raises -> McpServer:
 def test_mcp_integration_resources_list() raises:
     """Resources/list returns registered resources."""
     var server = _resource_server(
-        Python.evaluate("lambda params: [{'uri': 'file:///readme', 'mimeType': 'text/plain', 'text': 'hello resource'}]")
+        Python.evaluate(
+            "lambda params: [{'uri': 'file:///readme', 'mimeType':"
+            " 'text/plain', 'text': 'hello resource'}]"
+        )
     )
     mcp_init_server(server^)
 
@@ -614,7 +827,9 @@ def test_mcp_integration_resources_list() raises:
 
     var client = TestClient.from_app(app)
 
-    var body = _str_to_bytes('{"jsonrpc":"2.0","id":7,"method":"resources/list"}')
+    var body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":7,"method":"resources/list"}'
+    )
     var headers = HeaderMap()
     headers.set("Content-Type", "application/json")
 
@@ -624,13 +839,19 @@ def test_mcp_integration_resources_list() raises:
     var parsed = body_json(resp)
     var resources = parsed["result"]["resources"]
     assert_true(resources.is_array(), "resources should be an array")
-    assert_true(resources[Int(0)]["uri"].string_value() == "file:///readme", "uri should match")
+    assert_true(
+        resources[Int(0)]["uri"].string_value() == "file:///readme",
+        "uri should match",
+    )
 
 
 def test_mcp_integration_resources_read() raises:
     """Resources/read dispatches to the handler for the requested uri."""
     var server = _resource_server(
-        Python.evaluate("lambda params: [{'uri': 'file:///readme', 'mimeType': 'text/plain', 'text': 'hello resource'}]")
+        Python.evaluate(
+            "lambda params: [{'uri': 'file:///readme', 'mimeType':"
+            " 'text/plain', 'text': 'hello resource'}]"
+        )
     )
     mcp_init_server(server^)
 
@@ -651,7 +872,10 @@ def test_mcp_integration_resources_read() raises:
     var parsed = body_json(resp)
     var contents = parsed["result"]["contents"]
     assert_true(contents.is_array(), "contents should be an array")
-    assert_true(contents[Int(0)]["text"].string_value() == "hello resource", "resource text should match")
+    assert_true(
+        contents[Int(0)]["text"].string_value() == "hello resource",
+        "resource text should match",
+    )
 
 
 def _template_server() raises -> McpServer:
@@ -659,9 +883,11 @@ def _template_server() raises -> McpServer:
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_resource_template(
         McpResourceTemplate(
-            uri_template="file:///{path}", name="Project files",
+            uri_template="file:///{path}",
+            name="Project files",
             description="Read files under the project root",
-            mime_type="text/plain"),
+            mime_type="text/plain",
+        ),
     )
     return server^
 
@@ -711,6 +937,7 @@ def test_mcp_resource_template_store_roundtrip() raises:
     # restore empty so later integration tests see a clean store
     mcp_set_resource_templates_json("[]")
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 8: prompts/list + prompts/get
 # ══════════════════════════════════════════════════════════════════════════════
@@ -720,7 +947,11 @@ def _prompt_server(handler: PythonObject) raises -> McpServer:
     var caps = McpServerCapabilities(prompts=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_prompt(
-        McpPrompt(name="greet", description="Greeting prompt", handler_name="greet_prompt"),
+        McpPrompt(
+            name="greet",
+            description="Greeting prompt",
+            handler_name="greet_prompt",
+        ),
         handler,
     )
     return server^
@@ -729,7 +960,10 @@ def _prompt_server(handler: PythonObject) raises -> McpServer:
 def test_mcp_integration_prompts_list() raises:
     """Prompts/list returns registered prompts."""
     var server = _prompt_server(
-        Python.evaluate("lambda params: [{'role': 'user', 'content': {'type': 'text', 'text': 'Hello ' + params.get('name', 'there')}}]")
+        Python.evaluate(
+            "lambda params: [{'role': 'user', 'content': {'type': 'text',"
+            " 'text': 'Hello ' + params.get('name', 'there')}}]"
+        )
     )
     mcp_init_server(server^)
 
@@ -748,14 +982,19 @@ def test_mcp_integration_prompts_list() raises:
     var parsed = body_json(resp)
     var prompts = parsed["result"]["prompts"]
     assert_true(prompts.is_array(), "prompts should be an array")
-    assert_true(prompts[Int(0)]["name"].string_value() == "greet", "prompt name should match")
+    assert_true(
+        prompts[Int(0)]["name"].string_value() == "greet",
+        "prompt name should match",
+    )
 
 
 def test_mcp_integration_prompts_get() raises:
     """Prompts/get dispatches to the handler and returns messages."""
     var server = _prompt_server(
         Python.evaluate(
-            "lambda params: [{'role': 'user', 'content': {'type': 'text', 'text': 'Hello ' + params.get('arguments', {}).get('name', 'there')}}]"
+            "lambda params: [{'role': 'user', 'content': {'type': 'text',"
+            " 'text': 'Hello ' + params.get('arguments', {}).get('name',"
+            " 'there')}}]"
         )
     )
     mcp_init_server(server^)
@@ -777,7 +1016,9 @@ def test_mcp_integration_prompts_get() raises:
     var parsed = body_json(resp)
     var messages = parsed["result"]["messages"]
     assert_true(messages.is_array(), "messages should be an array")
-    assert_true(messages[Int(0)]["role"].string_value() == "user", "role should be user")
+    assert_true(
+        messages[Int(0)]["role"].string_value() == "user", "role should be user"
+    )
     assert_true(
         messages[Int(0)]["content"]["text"].string_value() == "Hello Nova",
         "prompt text should interpolate arguments",
@@ -857,7 +1098,8 @@ def test_mcp_tool_timeout() raises:
     server.register_tool(
         McpTool(name="slow", description="Sleeps", handler_name="slow"),
         Python.evaluate(
-            "lambda args: (__import__('time').sleep(1), [{'type': 'text', 'text': 'slow'}])[1]"
+            "lambda args: (__import__('time').sleep(1), [{'type': 'text',"
+            " 'text': 'slow'}])[1]"
         ),
     )
     mcp_init_server(server^)
@@ -878,9 +1120,13 @@ def test_mcp_tool_timeout() raises:
 
     var parsed = body_json(resp)
     var result = parsed["result"]
-    assert_true(result["isError"].bool_value(), "isError should be true on timeout")
+    assert_true(
+        result["isError"].bool_value(), "isError should be true on timeout"
+    )
     var text = result["content"][Int(0)]["text"].string_value()
-    assert_true(text.find("timed out") >= 0, "timeout text should mention timed out")
+    assert_true(
+        text.find("timed out") >= 0, "timeout text should mention timed out"
+    )
 
 
 def test_mcp_timeout_message_is_sanitized() raises:
@@ -895,9 +1141,14 @@ def test_mcp_timeout_message_is_sanitized() raises:
     var caps = McpServerCapabilities(tools=True)
     var server = McpServer(McpServerInfo("TestServer", "0.1"), caps)
     server.register_tool(
-        McpTool(name="leaky", description="Raises a timed-out error", handler_name="leaky"),
+        McpTool(
+            name="leaky",
+            description="Raises a timed-out error",
+            handler_name="leaky",
+        ),
         Python.evaluate(
-            "lambda args: (_ for _ in ()).throw(RuntimeError('timed out: secret=10.0.0.1'))"
+            "lambda args: (_ for _ in ()).throw(RuntimeError('timed out:"
+            " secret=10.0.0.1'))"
         ),
     )
     mcp_init_server(server^)
@@ -928,6 +1179,7 @@ def test_mcp_timeout_message_is_sanitized() raises:
         "the raw detail leaked through the timeout arm: " + text,
     )
     mcp_set_verbose_tool_errors(False)
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 6: Utility helpers
@@ -1029,7 +1281,9 @@ def _rm_file(path: String) raises:
     )(py_os, PythonObject(path))
 
 
-def _call_py_handler(handler: PythonObject, params: PythonObject) raises -> PythonObject:
+def _call_py_handler(
+    handler: PythonObject, params: PythonObject
+) raises -> PythonObject:
     """Invoke a Python MCP handler with a params dict."""
     return Python.evaluate("lambda h, a: h(a)")(handler, params)
 
@@ -1097,7 +1351,9 @@ def test_builtin_sqlite_handler() raises:
     _set_uri(params, "sqlite://?table=user_meta")
     var out2 = _call_py_handler(handler, params)
     var text2 = String(Python.evaluate("lambda r: r[0]['text']")(out2))
-    assert_true(text2.find("beta") >= 0, "underscore table name should pass the gate")
+    assert_true(
+        text2.find("beta") >= 0, "underscore table name should pass the gate"
+    )
 
     _rm_file(db)
     print("[OK] test_builtin_sqlite_handler passed")
@@ -1107,18 +1363,18 @@ def test_builtin_http_handler() raises:
     """HTTP provider fetches a local URL body."""
     var root = "/tmp/nova_mcp_http_res"
     var py_os = Python.import_module("os")
-    _ = Python.evaluate(
-        "lambda o, p: (o.makedirs(p, exist_ok=True), None)"
-    )(py_os, PythonObject(root))
+    _ = Python.evaluate("lambda o, p: (o.makedirs(p, exist_ok=True), None)")(
+        py_os, PythonObject(root)
+    )
     _write_file(root + "/hello.txt", "hello from http server")
 
     var py_http = Python.import_module("http.server")
     var py_th = Python.import_module("threading")
     var py_ft = Python.import_module("functools")
     var hcls = Python.evaluate("lambda m: m.SimpleHTTPRequestHandler")(py_http)
-    var bound = Python.evaluate(
-        "lambda f, h, d: f.partial(h, directory=d)"
-    )(py_ft, hcls, PythonObject(root))
+    var bound = Python.evaluate("lambda f, h, d: f.partial(h, directory=d)")(
+        py_ft, hcls, PythonObject(root)
+    )
     var srv = Python.evaluate(
         "lambda m, h: m.ThreadingHTTPServer(('127.0.0.1', 0), h)"
     )(py_http, bound)
@@ -1138,7 +1394,9 @@ def test_builtin_http_handler() raises:
     _ = Python.evaluate("lambda s: s.shutdown()")(srv)
     _ = Python.evaluate("lambda s: s.server_close()")(srv)
     var py_shutil = Python.import_module("shutil")
-    _ = Python.evaluate("lambda s, p: s.rmtree(p, ignore_errors=True)")(py_shutil, PythonObject(root))
+    _ = Python.evaluate("lambda s, p: s.rmtree(p, ignore_errors=True)")(
+        py_shutil, PythonObject(root)
+    )
     print("[OK] test_builtin_http_handler passed")
 
 
@@ -1169,13 +1427,17 @@ def test_mcp_integration_builtin_resources() raises:
     # resources/list — file://, sqlite://, http://, https://
     var headers = HeaderMap()
     headers.set("Content-Type", "application/json")
-    var list_body = _str_to_bytes('{"jsonrpc":"2.0","id":30,"method":"resources/list"}')
+    var list_body = _str_to_bytes(
+        '{"jsonrpc":"2.0","id":30,"method":"resources/list"}'
+    )
     var resp = client.post("/mcp", body=list_body^, headers=headers^)
     assert_true(resp.status == 200, "list should return 200")
     var parsed = body_json(resp)
     var resources = parsed["result"]["resources"]
     assert_true(resources.is_array(), "resources should be an array")
-    assert_true(resources.array_count() == 4, "should register 4 builtin resources")
+    assert_true(
+        resources.array_count() == 4, "should register 4 builtin resources"
+    )
 
     # resources/read — file:// template resolves by prefix
     var headers2 = HeaderMap()
@@ -1188,7 +1450,9 @@ def test_mcp_integration_builtin_resources() raises:
     assert_true(resp2.status == 200, "file read should return 200")
     var parsed2 = body_json(resp2)
     var ftext = parsed2["result"]["contents"][Int(0)]["text"].string_value()
-    assert_true(ftext == "integration file content", "file content should match")
+    assert_true(
+        ftext == "integration file content", "file content should match"
+    )
 
     # resources/read — sqlite:// template resolves by prefix
     var headers3 = HeaderMap()
@@ -1201,7 +1465,9 @@ def test_mcp_integration_builtin_resources() raises:
     assert_true(resp3.status == 200, "sqlite read should return 200")
     var parsed3 = body_json(resp3)
     var stext = parsed3["result"]["contents"][Int(0)]["text"].string_value()
-    assert_true(stext.find("gadget") >= 0, "sqlite content should contain gadget")
+    assert_true(
+        stext.find("gadget") >= 0, "sqlite content should contain gadget"
+    )
 
     _rm_file(f)
     _rm_file(db)
@@ -1228,18 +1494,30 @@ def test_mcp_lookup_resolve_prefix() raises:
     mapping[PythonObject("文档://")] = PythonObject("h_utf8")
     mcp_set_lookup(mapping)
 
-    assert_true(mcp_lookup_resolve("nova://doc") == "h_exact",
-                "exact key should win over a shorter prefix")
-    assert_true(mcp_lookup_resolve("nova://doc/deep/x") == "h_long",
-                "longest matching prefix should win")
-    assert_true(mcp_lookup_resolve("nova://other") == "h_short",
-                "a scheme-only prefix should still resolve")
-    assert_true(mcp_lookup_resolve("文档://x") == "h_utf8",
-                "non-ASCII prefixes should match byte-exactly")
-    assert_true(mcp_lookup_resolve("other://doc") == "",
-                "no matching prefix should return \"\"")
-    assert_true(mcp_get_lookup("nova://missing") == "",
-                "a missing exact key should return \"\"")
+    assert_true(
+        mcp_lookup_resolve("nova://doc") == "h_exact",
+        "exact key should win over a shorter prefix",
+    )
+    assert_true(
+        mcp_lookup_resolve("nova://doc/deep/x") == "h_long",
+        "longest matching prefix should win",
+    )
+    assert_true(
+        mcp_lookup_resolve("nova://other") == "h_short",
+        "a scheme-only prefix should still resolve",
+    )
+    assert_true(
+        mcp_lookup_resolve("文档://x") == "h_utf8",
+        "non-ASCII prefixes should match byte-exactly",
+    )
+    assert_true(
+        mcp_lookup_resolve("other://doc") == "",
+        'no matching prefix should return ""',
+    )
+    assert_true(
+        mcp_get_lookup("nova://missing") == "",
+        'a missing exact key should return ""',
+    )
 
     store[PythonObject("lookup")] = prev
     print("[OK] test_mcp_lookup_resolve_prefix passed")
@@ -1248,7 +1526,6 @@ def test_mcp_lookup_resolve_prefix() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 # Runner
 # ══════════════════════════════════════════════════════════════════════════════
-
 
 
 def test_mount_custom_path_both_transports() raises:
@@ -1263,7 +1540,9 @@ def test_mount_custom_path_both_transports() raises:
     var caps = McpServerCapabilities(tools=True)
     var server = McpServer(McpServerInfo("MountedServer", "1.0"), caps)
     server.register_tool(
-        McpTool(name="mounted_tool", description="Mounted", handler_name="mounted"),
+        McpTool(
+            name="mounted_tool", description="Mounted", handler_name="mounted"
+        ),
         Python.evaluate("lambda args: [{'type': 'text', 'text': 'ok'}]"),
     )
     var app = Nova()
@@ -1315,9 +1594,12 @@ def test_mount_custom_path_both_transports() raises:
         '"params":{"protocolVersion":"2024-11-05","capabilities":{},'
         '"clientInfo":{"name":"test","version":"1.0"}}}'
     )
-    var r_legacy = client.post("/mcp", body=legacy_body^, headers=headers.copy())
-    assert_true(r_legacy.status == 404, "the legacy /mcp must stay unregistered")
-
+    var r_legacy = client.post(
+        "/mcp", body=legacy_body^, headers=headers.copy()
+    )
+    assert_true(
+        r_legacy.status == 404, "the legacy /mcp must stay unregistered"
+    )
 
 
 def test_py_dict_contains_edges() raises:
@@ -1328,38 +1610,56 @@ def test_py_dict_contains_edges() raises:
     """
     var d = Python.dict()
     _ = d.__setitem__("k", value=PythonObject(1))
-    assert_true(py_dict_contains(d, "k") == True,
-                "a dict with the key answers True")
-    assert_true(py_dict_contains(d, "missing") == False,
-                "a dict without the key answers False")
-    assert_true(py_dict_contains(PythonObject("plain string"), "k") == False,
-                "a non-dict answers False")
+    assert_true(
+        py_dict_contains(d, "k") == True, "a dict with the key answers True"
+    )
+    assert_true(
+        py_dict_contains(d, "missing") == False,
+        "a dict without the key answers False",
+    )
+    assert_true(
+        py_dict_contains(PythonObject("plain string"), "k") == False,
+        "a non-dict answers False",
+    )
     # the probe left no stale error behind: a plain dict op still works
-    assert_true(Int(py=d.__getitem__(PythonObject("k"))) == 1,
-                "no stale error flag after the non-dict probe")
+    assert_true(
+        Int(py=d.__getitem__(PythonObject("k"))) == 1,
+        "no stale error flag after the non-dict probe",
+    )
+
+
 def test_mcp_types_store_helpers() raises:
     """The registry store helpers round-trip through the global dict."""
     mcp_set_server_info("StoreTest", "1.0", True, False, False)
     var info = mcp_get_server_info()
-    assert_true(String(info["name"]) == "StoreTest",
-        "the server info round-trips")
-    assert_true(String(info["has_tools"]) == "True",
-        "a true flag reads back as True: " + String(info["has_tools"]))
-    assert_true(String(info["has_resources"]) == "False",
-        "a false flag reads back as False: " + String(info["has_resources"]))
+    assert_true(
+        String(info["name"]) == "StoreTest", "the server info round-trips"
+    )
+    assert_true(
+        String(info["has_tools"]) == "True",
+        "a true flag reads back as True: " + String(info["has_tools"]),
+    )
+    assert_true(
+        String(info["has_resources"]) == "False",
+        "a false flag reads back as False: " + String(info["has_resources"]),
+    )
     # The handler and agent-tool registries round-trip by name.
     var echo_fn = Python.evaluate("lambda args: args")
     mcp_set_handler("echo", echo_fn)
     var out = mcp_call_handler("echo", PythonObject("payload"))
-    assert_true(String(out) == "payload",
-        "the handler registry dispatches by name: " + String(out))
+    assert_true(
+        String(out) == "payload",
+        "the handler registry dispatches by name: " + String(out),
+    )
 
     var conf = Python.dict()
     conf["marker"] = PythonObject("snapshot-value")
     mcp_set_agent_tool("agentTool", conf)
     var got = mcp_get_agent_tool("agentTool")
-    assert_true(String(got["marker"]) == "snapshot-value",
-        "the agent-tool registry returns the snapshot")
+    assert_true(
+        String(got["marker"]) == "snapshot-value",
+        "the agent-tool registry returns the snapshot",
+    )
     var missing = mcp_get_agent_tool("no-such-tool")
     assert_true(
         Bool(py=missing == Python.evaluate("None")),
@@ -1382,6 +1682,7 @@ def main() raises:
     tests.append("test_tool_input_schema_to_value")
     tests.append("test_empty_collections_are_omitted")
     tests.append("test_tool_to_value")
+    tests.append("test_optional_field_omission_and_inclusion")
     tests.append("test_server_register_tool")
     tests.append("test_mcp_integration_initialize")
     tests.append("test_mount_custom_path_both_transports")
@@ -1435,6 +1736,8 @@ def main() raises:
                 test_empty_collections_are_omitted()
             elif name == "test_tool_to_value":
                 test_tool_to_value()
+            elif name == "test_optional_field_omission_and_inclusion":
+                test_optional_field_omission_and_inclusion()
             elif name == "test_server_register_tool":
                 test_server_register_tool()
             elif name == "test_mcp_integration_initialize":

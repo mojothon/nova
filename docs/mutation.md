@@ -2330,6 +2330,22 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 小模块批量(363 轮)
+**fsio 23/23、pipeline 5/5、tasks/types 4/4、streaming 6/6、
+blowfish_tables 0 条零改动全清**;**dispatch 31 条首杀**:
+rpm=0 不限速哨兵、client caps 负向回显(_object_has 断言)
+两处真缺口实杀;129/234 白名(相等点 clamp/无 else pass)。
+**mcp/types 13 条**:resource/template/prompt/property 的
+可选 description/mime_type 序列化 6 处真缺口——补
+test_optional_field_omission_and_inclusion 实杀 5(教训:
+mime_type 默认 text/plain,空省略要显式传 "");634
+n==0 span 等价白名。**session 18 条** 3 白名(cookie 形态
+guard 下游 32 字节 MAC 兜底手动 exit 0;恰等前缀键 API
+域不可达)。**blowfish 2 条** 1 白名(16 轮 _encipher 不在
+EksBlowfish 测试域);**bcrypt_pbkdf 10 条** 5 白名
+(MAX 4096/1MiB 盐边界 + 尾块 spread 不触发,联合+单独
+手动 exit 0)。integrity 953=953;fast+full 过。
+
 ## redis 系五模块(362 轮)
 **fanout 3/3、redis_cache 1/1 零改动全杀**;**store 12 条**
 3 SURV 全在 fixed-address mmap fallback(单进程测试内首
