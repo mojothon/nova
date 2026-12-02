@@ -2330,6 +2330,30 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 全清单扫荡(365 轮)
+**约 220 条 curated 零改动全杀**:oauth 4、graphql parser/
+http 各 4、ws bus/heartbeat/room 各 4、http client 4、
+core exception/request/scope 各 4、middlewares configs/
+compression/ratelimit/cors/recovery/legacy_errors/headers、
+pg 五子面 20(connection/_ffi/params/result/sqlstate 各 4)、
+health/i18n/hash/responses 4/problem 7、url_for/csrf/jwt/
+versioning/router 各 4、registry/metrics/container 各 4、
+agent vendor/parallel/engine_tools/toolkit 7/multi 5/
+http_state 5/http_approval 7/store/state_cell/tool 各 4、
+events bus/types 4(scheduler 4)、redis_cache/sse_fanout/
+sse_journal 各 4、broker 4、orm sqlite_ffi 33(32 杀+
+1 benign)/engine 3/relationships 1/sqlite 3/async_engine 6、
+mcp registration 5/server/resources 6、cli dev/scaffold/
+options/commands/interpreter/doctor 各 4、llm streaming/
+openai 3/anthropic 3/structured/extra/max_engine 各 4、
+devtools types 4、testing cookies 4、serialization body 4、
+observability sampler 4、security md5/sha512/sha256 各 4。
+**仅 2 条 INVALID-COMPILE**(events/types 的 pat 出作用域、
+toolkit 同类)——编译失败即死。**doctor 教训**:baseline 需要
+mojo on PATH(run_tests.sh 自 export,探测裸 PATH 会
+baseline-fail,前置 PATH 解决)。
+integrity 953=953;fast gates 过。
+
 ## orm/trace/observability 大扫荡(364 轮)
 **102 条零改动全杀**:orm query 全系 38(proj 4/updexec 3/
 wherejoins 3/groupby 3/orderby 5/limoff 6/ops 6/bare 4/
