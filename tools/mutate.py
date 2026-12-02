@@ -625,7 +625,15 @@ def main():
             sys.exit("FATAL: source not restored byte-identical")
 
     for r in results:
-        if r["status"] in ("SURVIVED", "CRASHED", "INVALID-COMPILE") and (r["desc"] in BENIGN_SURVIVORS or f"{mod}#{r['desc']}" in BENIGN_SURVIVORS):
+        # A "#tag" binds one source file to several test files; the tag is not
+        # part of the whitelist key (whitelist entries are keyed by the bare
+        # module path), so strip it before lookup — tagged scans otherwise
+        # never match any whitelist entry (378 轮发现).
+        bare_mod = mod.split("#")[0]
+        if r["status"] in ("SURVIVED", "CRASHED", "INVALID-COMPILE") and (
+                r["desc"] in BENIGN_SURVIVORS
+                or f"{mod}#{r['desc']}" in BENIGN_SURVIVORS
+                or f"{bare_mod}#{r['desc']}" in BENIGN_SURVIVORS):
             r["status"] = "BENIGN-SURVIVED"
     strict = [r for r in results if r["status"] not in ("BENIGN-SURVIVED",)]
     killed = sum(1 for r in strict if r["status"] == "KILLED")

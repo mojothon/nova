@@ -1851,6 +1851,18 @@ BENIGN_SURVIVORS = {
     "src/nova/assembly/app_handler.mojo#auto: line 236 flip 'if len(self.static_mounts) > 0:'",
     "src/nova/assembly/app_handler.mojo#auto: line 296 flip 'if len(allowed) > 0:'",
     "src/nova/assembly/app_handler.mojo#auto: line 465 flip 'if len(self.router.pure) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 218 flip 'if len(req.body) > limit:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 505 flip 'if len(req.body) > limit:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 50 flip 'if q >= 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 241 flip 'if not sm.middleware or len(self.middlewares) == 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 340 flip 'if len(mw_clone) == 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 345 flip 'if miss_allow != \"\":'",
+    "src/nova/assembly/app_handler.mojo#auto: line 361 flip 'if miss_allow != \"\":'",
+    "src/nova/assembly/app_handler.mojo#auto: line 393 flip 'if len(self.router.walk_routes()) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 593 flip 'if resp.status < 400:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 595 flip 'if len(resp.body) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 597 flip 'if String(resp.headers.get(\"Content-Type\")).byte_length() > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 602 flip 'if allow.byte_length() > 0:'",
     # orm/mysql auto flips (208 轮定性): line 186 (last_row_id > 0)
     # guards a cursor.lastrowid read that only executes against a
     # real MySQL server — unreachable in the offline DSN unit

@@ -2330,6 +2330,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## #tag 白名匹配 bug + app_handler 双面清零(378 轮)
+**工具 bug(重大)**:#tag 面(#bodylimit)的 benign 匹配失效
+——mod 含 tag 时键拼成 `mojo#tag#auto` 双井号永不命中,
+带 tag 面 --auto 从未正确匹配过白名;修 matcher(剥离 tag
+后再拼)。**assembly/__init__.mojo 补齐**(374 轮遗漏)。
+**app_handler 两面 --auto 首跑**:test_testclient 面 17=
+6K+10B、#bodylimit 面 17=2K+14B,双 0 SURV。手动逐条
+验证:14 条等价 exit 0(踩坑:batch 脚本 env 替换式丢
+PATH/HOME 全假 crash——subprocess 验证必须继承完整环境;
+flip 方向须与 _FLIP 同向,>=→> 非 <=);218/505 被
+test_body_limit 杀(交叉面口径白名)。integrity 993=993。
+
 ## 维护巡检(377 轮)
 **审计发现 5 证实为误报**:versioning 两个 helper
 (parse_version_header/extract_query_version)早已由

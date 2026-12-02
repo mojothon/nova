@@ -1,4 +1,16 @@
 {
+ "src/nova/assembly/app_handler.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 07:08",
+  "killed": 6,
+  "total": 7
+ },
+ "src/nova/assembly/app_handler.mojo#bodylimit#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 07:07",
+  "killed": 2,
+  "total": 3
+ },
  "src/nova/core/fsio.mojo#auto": {
   "crashed": 4,
   "date": "2026-12-03 03:16",
