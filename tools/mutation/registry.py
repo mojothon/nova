@@ -610,7 +610,7 @@ MUTANTS = {
          'if avail < Int64(0):\n            return False',
          'an empty bucket still spends a token'),
     ]),
-    "src/nova/core/exception.mojo": ("tests/test_exception.mojo", [
+    "src/nova/http/exception.mojo": ("tests/test_exception.mojo", [
         ('if n == 0:\n        raise Error("empty digit string")',
          'if n == 0:\n        return 0',
          'an empty digit string parses as zero'),

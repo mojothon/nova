@@ -40,7 +40,7 @@ src/nova/concurrent.mojo 0
 src/nova/core/backpressure.mojo 0
 src/nova/core/clock.mojo 0
 src/nova/core/datetime.mojo 0
-src/nova/core/exception.mojo 0
+src/nova/http/exception.mojo 0
 src/nova/core/fsio.mojo 0
 src/nova/core/__init__.mojo 0
 src/nova/core/json_escape.mojo 0

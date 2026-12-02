@@ -18,7 +18,7 @@ from nova.routing.raw import RawRouteHandler
 from nova.core.backpressure import ConcurrencyGate
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
-from nova.core.exception import (
+from nova.http.exception import (
     ExceptionHandler, _parse_http_error, _default_error_response,
 )
 from nova.http.problem import PROBLEM_CONTENT_TYPE, legacy_body, problem

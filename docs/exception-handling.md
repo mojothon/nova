@@ -7,7 +7,7 @@ Nova 提供统一的异常处理体系，支持 HTTP 异常抛出、自定义异
 在 handler 或中间件中通过 `http_exception()` 抛出带状态码的异常：
 
 ```mojo
-from nova.core.exception import http_exception
+from nova.http.exception import http_exception
 
 def get_user(req: NovaRequest) raises -> Response:
     var uid = req.param("id")

@@ -698,7 +698,7 @@ BENIGN_SURVIVORS = {
     "src/nova/cli/dev.mojo#auto-str: line 14 'nova' -> 'Xova'",
     "src/nova/cli/dev.mojo#auto-str: line 74 'nova' -> 'Xova'",
     "src/nova/cli/dev.mojo#auto-str: line 294 '[nova-dev] Hot-reload stopped.' -> 'Xnova-dev] Hot-reload stopped.'",
-    "src/nova/core/exception.mojo#auto-str: line 154 ' + label + ' -> 'X+ label + '",
+    "src/nova/http/exception.mojo#auto-str: line 154 ' + label + ' -> 'X+ label + '",
     "src/nova/core/datetime.mojo#auto-str: line 140 'datetime: localtime_r failed' -> 'Xatetime: localtime_r failed'",
     # 批 13 (310 轮定性): C FFI fopen/ftell/malloc/realloc/fwrite x10;
     #   fsio out-of-memory 路径不可模拟 x4;runner 63 system(3)

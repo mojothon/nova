@@ -1,4 +1,4 @@
-"""Nova Layer 4: Global exception handling.
+"""Global exception handling (lives beside the HTTP surface it formats).
 
 Provides ``http_exception()`` for raising typed HTTP errors from
 handlers, and ``ExceptionHandler`` for registering custom error

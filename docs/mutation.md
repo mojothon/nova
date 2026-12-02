@@ -2330,8 +2330,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 第 2 刀:exception→http(375 轮)
+core/exception.mojo → **src/nova/http/exception.mojo**:
+6 import(__init__/app/assembly/三测试)+docs/exception-
+handling.md+registry 1 键+whitelist 1 键同步,audit 981
+healthy;棘轮基线行同步(吸取 374 轮教训,一次到位)。
+受影响三段(exception/problem_details/testclient)全过;
+fast+full 过。**踩坑**:full 的 doc 门禁扫到 374 轮台账里
+记录的迁移旧路径——按门禁哲学"修引用不豁免",台账行改写
+为不带 src/ 前缀的相对描述。
+
 ## 第 1 刀:app_handler→assembly(374 轮)
-src/nova/http/app_handler.mojo → **src/nova/assembly/**:
+`http/app_handler.mojo`（当时位于 src/nova/http/）→ **src/nova/assembly/**:
 5 import(graceful/app/http3/两测试)+4 docstring 引用同步;
 flare 直连归一为 nova.http 窗口;registry 4 键 + whitelist
 7 键改路径,**audit 全绿 981 healthy**。**踩坑**:hotpath

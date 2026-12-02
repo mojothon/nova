@@ -1,4 +1,4 @@
-"""Unit tests for global exception handling (nova.core.exception).
+"""Unit tests for global exception handling (nova.http.exception).
 
 Validates:
 - ``http_exception(status, detail)`` raises correctly
@@ -18,7 +18,7 @@ from nova.http import Response
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.testing.client import TestClient, body_text, body_json, body_lines
-from nova.core.exception import (
+from nova.http.exception import (
     http_exception, ExceptionHandler, HTTPErrorInfo,
     _parse_http_error, _default_error_response, _parse_int, _status_label,
 )

@@ -23,7 +23,7 @@ from std.collections import List
 from json import loads
 
 from nova.app import Nova
-from nova.core.exception import http_exception
+from nova.http.exception import http_exception
 from nova.core.request import NovaRequest
 from nova.core.middleware import MiddlewareHandler, Pipeline
 from nova.http import Response, StaticFiles
