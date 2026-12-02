@@ -95,7 +95,7 @@ app.add_middleware(problems.install())   # 在 CSRF 内侧，看不到它的 403
    校验的 422、`_dispatch_error` 的 4xx/5xx）；
 2. 把形状标志传给 handler——管 404 那条。原因：路由不匹配由管道的 terminal 回答，而 terminal 是
    `raises thin`，连一次字符串拼接都干不了，body 只能在最外层中间件返回**之后**由
-   dispatcher 补上（`nova.http.app_handler._ensure_problem_body`）。既然补在最外层之上，
+   dispatcher 补上（`nova.assembly.app_handler._ensure_problem_body`）。既然补在最外层之上，
    链内的中间件就碰不到它——这才需要那个标志。
 
 诚实边界：**1.x 从来没有一个形状**，所以也不存在「旧行为」可以整体还原——recovery 给的是

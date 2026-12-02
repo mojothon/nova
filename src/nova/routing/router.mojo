@@ -207,7 +207,7 @@ struct Router(Movable, Handler):
                 on the way to it — never reaches CPython. Nova cannot
                 prove that about an arbitrary closure, so it has to be
                 declared; see
-                :meth:`~nova.http.app_handler.NovaAppHandler.python_free`.
+                :meth:`~nova.assembly.app_handler.NovaAppHandler.python_free`.
         """
         if name.byte_length() > 0:
             if self.named.find(name):
@@ -260,7 +260,7 @@ struct Router(Movable, Handler):
 
         Zero means every ordinary route in this app declared itself
         pure — which is what lets
-        :meth:`~nova.http.app_handler.NovaAppHandler.serves_python`
+        :meth:`~nova.assembly.app_handler.NovaAppHandler.serves_python`
         answer ``False`` for an app that is not made of raw routes.
         """
         return len(self.handlers) - len(self.pure)

@@ -296,7 +296,7 @@ BENIGN_SURVIVORS = {
     # every constructible value).  The socket and parser surfaces are
     # exercised end-to-end by the shell-level openssl s_server suite
     # (run_tests.sh), which mutation probes do not run; the embedded
-    # parser duplicates app_handler's parser, whose guards the
+    # parser duplicates assembly/app_handler's parser, whose guards the
     # testclient/negotiation suites already kill.  No probe-reachable
     # test can carry these.
     "src/nova/http/tls_server.mojo#auto: line 115 flip 'if timeout_ms <= 0:'",
@@ -762,12 +762,12 @@ BENIGN_SURVIVORS = {
     "src/nova/graceful.mojo#auto-str: line 232 'signal' -> 'Xignal'",
     "src/nova/http/auth.mojo#auto-str: line 48 'X-API-Key' -> 'X-API-Key'",
     "src/nova/http/auth.mojo#auto-str: line 55 ' and self.value != ' -> 'Xand self.value != '",
-    # app_handler 506 (313 轮探针): raw-route body limit 不可达——
+    # assembly/app_handler 506 (313 轮探针): raw-route body limit 不可达——
     #   普通 route 在 serve 入口 220 区先拦,detail 同文本;
     #   564/567 terminal reason wire-only(TestClient 重建响应丢 reason);
-    "src/nova/http/app_handler.mojo#auto-str: line 506 'Request body too large' -> 'Xequest body too large'",
-    "src/nova/http/app_handler.mojo#auto-str: line 564 'Method Not Allowed' -> 'Xethod Not Allowed'",
-    "src/nova/http/app_handler.mojo#auto-str: line 567 'Not Found' -> 'Xot Found'",
+    "src/nova/assembly/app_handler.mojo#auto-str: line 506 'Request body too large' -> 'Xequest body too large'",
+    "src/nova/assembly/app_handler.mojo#auto-str: line 564 'Method Not Allowed' -> 'Xethod Not Allowed'",
+    "src/nova/assembly/app_handler.mojo#auto-str: line 567 'Not Found' -> 'Xot Found'",
     # graphql/types 批 16 (313 轮): 384 docstring no-budget 注;999
     #   subscribe() 的 mutation 分支无测试面;1192 context
     #   custom_directives 覆盖路径无测试装配(context 恒空 dict);
@@ -1838,7 +1838,7 @@ BENIGN_SURVIVORS = {
     # a non-empty method puts sp at 3+, so sp == 0 is unconstructible
     # (pigeonhole on constructed keys).
     "src/nova/routing/raw.mojo#auto: line 145 flip 'if sp < 0:'",
-    # http/app_handler auto flips (211 轮定性,四绑定 main/#bodylimit/
+    # assembly/app_handler auto flips (211 轮定性,四绑定 main/#bodylimit/
     # #legacy/#purelane): four survivors are defensive guards whose
     # flipped arm is a no-op — an empty before_hooks/static_mounts
     # loop body, allow_header([]) == "" (same as the default), and
@@ -1847,10 +1847,10 @@ BENIGN_SURVIVORS = {
     # into an OOB read on the tail-recursive hook walk — crash
     # class, semantically killed. The other flips are killed via
     # the binding-specific witnesses (see ledger).
-    "src/nova/http/app_handler.mojo#auto: line 211 flip 'if len(self.before_hooks) > 0:'",
-    "src/nova/http/app_handler.mojo#auto: line 236 flip 'if len(self.static_mounts) > 0:'",
-    "src/nova/http/app_handler.mojo#auto: line 296 flip 'if len(allowed) > 0:'",
-    "src/nova/http/app_handler.mojo#auto: line 465 flip 'if len(self.router.pure) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 211 flip 'if len(self.before_hooks) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 236 flip 'if len(self.static_mounts) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 296 flip 'if len(allowed) > 0:'",
+    "src/nova/assembly/app_handler.mojo#auto: line 465 flip 'if len(self.router.pure) > 0:'",
     # orm/mysql auto flips (208 轮定性): line 186 (last_row_id > 0)
     # guards a cursor.lastrowid read that only executes against a
     # real MySQL server — unreachable in the offline DSN unit

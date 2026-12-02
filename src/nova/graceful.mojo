@@ -60,7 +60,7 @@ from flare.tcp import TcpListener
 from nova.core.mmap import map_anonymous, map_failed, ptr_at, raw_munmap
 from nova.http import HttpServer, ServerConfig
 
-from nova.http.app_handler import SharedNovaHandler
+from nova.assembly.app_handler import SharedNovaHandler
 
 comptime _OpaquePtr = Pointer[UInt8, MutUntrackedOrigin]
 

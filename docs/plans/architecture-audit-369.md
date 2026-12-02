@@ -10,7 +10,7 @@
 | `src/nova/core/middleware.mojo:3-9` | core→http→middlewares | 两层穿透 |
 | `src/nova/core/request.mojo:10-12` | core→http | Request 绑定 http 层类型(FormData/CookieJar) |
 | `src/nova/core/exception.mojo:20-21,151` | core→http(problem/responses/text) | 异常层反向依赖响应构造 |
-| `src/nova/http/app_handler.mojo:16-17` | http→routing | app_handler 实为"应用装配层",放错包 |
+| `src/nova/http/app_handler.mojo:16-17`(373 轮已迁 assembly;此处为当时状态) | http→routing | app_handler 实为"应用装配层",放错包 |
 
 其余方向抽查干净(无 core→orm/agent/llm、http→orm)。
 **计划**:app_handler 移到 routing(或新顶层 `assembly`);core 三文件

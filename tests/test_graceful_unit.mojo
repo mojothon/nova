@@ -14,7 +14,7 @@ from std.memory import ArcPointer
 from std.python import Python
 
 from nova.app import Nova
-from nova.http.app_handler import NovaAppHandler, SharedNovaHandler
+from nova.assembly.app_handler import NovaAppHandler, SharedNovaHandler
 from nova.graceful import serve_graceful
 from nova.testing.check import check
 

@@ -44,7 +44,7 @@ from flare.quic import QuicListener, QuicServerConfig
 from flare.tls.rustls_quic import RustlsQuicConfig
 
 from nova.core.clock import monotonic_ms
-from nova.http.app_handler import NovaAppHandler
+from nova.assembly.app_handler import NovaAppHandler
 
 comptime _OpaquePtr = Pointer[UInt8, MutUntrackedOrigin]
 

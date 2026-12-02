@@ -48,7 +48,7 @@ struct MiddlewareHandler(Movable, Copyable):
     not a promise. Nova's own middleware marks itself ``True`` (none of
     it touches Python); third-party middleware opts in when its author
     can vouch for it. Consulted by
-    :meth:`~nova.http.app_handler.NovaAppHandler.python_free`, where a
+    :meth:`~nova.assembly.app_handler.NovaAppHandler.python_free`, where a
     wrong ``True`` costs a segfault on the HTTP/3 reactor rather than an
     exception anyone can catch.
     """

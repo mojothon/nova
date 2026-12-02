@@ -69,7 +69,7 @@ src/nova/graphql/__init__.mojo 0
 src/nova/graphql/parser.mojo 0
 src/nova/graphql/types.mojo 0
 src/nova/grpc/__init__.mojo 0
-src/nova/http/app_handler.mojo 0
+src/nova/assembly/app_handler.mojo 0
 src/nova/http/auth.mojo 0
 src/nova/http/body.mojo 0
 src/nova/http/cancel.mojo 0

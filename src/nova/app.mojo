@@ -29,7 +29,7 @@ from nova.core.lifecycle import (
 )
 from nova.di.container import DIContainer
 from nova.http.static import StaticFiles
-from nova.http.app_handler import (
+from nova.assembly.app_handler import (
     StaticMount, NovaAppHandler, SharedNovaHandler,
 )
 from nova.http.http3 import H3Server
@@ -143,7 +143,7 @@ struct Nova(Movable):
         pipeline's terminal, which is ``raises thin`` and therefore
         cannot render anything at all, so the dispatcher fills the body
         in *after* the outermost middleware has already returned (see
-        ``_ensure_problem_body`` in :mod:`nova.http.app_handler`).
+        ``_ensure_problem_body`` in :mod:`nova.assembly.app_handler`).
 
         Honest limit: 1.x never had *one* shape, so there is no single
         "old behaviour" to restore.  Validation comes back as

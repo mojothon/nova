@@ -17,7 +17,7 @@ from nova.http import Response, HeaderMap, Request
 from flare.net import SocketAddr, IpAddr
 
 from nova.app import Nova, NovaAppHandler, StaticMount
-from nova.http.app_handler import _path_only
+from nova.assembly.app_handler import _path_only
 from nova.core.request import NovaRequest
 from nova.core.exception import ExceptionHandler
 from nova.core.lifecycle import BeforeRequestHook, AfterRequestHook

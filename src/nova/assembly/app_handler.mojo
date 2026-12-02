@@ -7,7 +7,7 @@ module so the HTTP/3 server (:mod:`nova.http.http3`) and the developer
 facade (:mod:`nova.app`) can share it without a circular import.
 """
 
-from flare.http import Request, Response, Handler
+from nova.http import Request, Response, Handler
 from nova.http import OffloadHandler, allow_header
 
 from std.collections import Optional, List, Dict

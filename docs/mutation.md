@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 第 1 刀:app_handler→assembly(374 轮)
+src/nova/http/app_handler.mojo → **src/nova/assembly/**:
+5 import(graceful/app/http3/两测试)+4 docstring 引用同步;
+flare 直连归一为 nova.http 窗口;registry 4 键 + whitelist
+7 键改路径,**audit 全绿 981 healthy**。**踩坑**:hotpath
+evaluate 棘轮基线按路径登记——基线行同步后 fast 过;
+docs 引用(openapi/exception-handling)漏改导致 full 的
+doc 门禁 MISSING——补改后 **full 全过**。受影响段
+(testclient/graceful/body_limit/problem_details)全过。
+
 ## core 解耦评估(373 轮)
 审计第 4 项设计先行,报告落 **docs/plans/core-decoupling-
 assessment-373.md**:core↔http 双向环由 app_handler 一文件
