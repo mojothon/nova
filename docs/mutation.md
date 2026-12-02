@@ -2330,6 +2330,15 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## run_tests.sh 收敛(371 轮)
+审计计划第 2 项:3155 → 2763 行(-12.4%)——82 个标准
+7 行样板块中 81 个(描述一致)机械替换为 run_case 三行
+调用(1 个 pass/fail 描述不一致的块保留原样待人工核查);
+helper 插在 log_skip 后。**--only 按段标题过滤不是文件名**;
+6 个替换段验证全过(rel_mig/di/static/validation 等);Ollama
+段(115)本机活着会真跑推理,裸跑全量极慢——gates 不含
+run_tests.sh,验证用 --only 分段。fast 过。
+
 ## mutate.py 拆分(370 轮)
 **8860 → 658 行(92.6% 数据外移)**:BENIGN_SURVIVORS(981 条)
 → tools/mutation/whitelist.py;MUTANTS(251 注册模块)

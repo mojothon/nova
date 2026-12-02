@@ -79,6 +79,19 @@ log_pass()  { echo -e "${GREEN}[PASS]${NC} $1"; PASS=$((PASS + 1)); }
 log_fail()  { echo -e "${RED}[FAIL]${NC} $1"; FAIL=$((FAIL + 1)); }
 log_skip()  { echo -e "${YELLOW}[SKIP]${NC} $1"; SKIP=$((SKIP + 1)); }
 
+# Standard single-test segment: run, tee the log, and report pass/fail.
+# $1 = test file (relative to SCRIPT_DIR), $2 = description, $3 = log path.
+run_case() {
+    local tfile="$1" desc="$2" tlog="$3"
+    if nova_run "$SCRIPT_DIR/$tfile" 2>&1 | tee "$tlog"; then
+        log_pass "$desc"
+    else
+        log_fail "$desc"
+        cat "$tlog"
+    fi
+}
+
+
 NOVA_HEALTH_URL="http://127.0.0.1:8080/health"
 
 # Fail fast if port 8080 is already occupied — a stale server from a
@@ -405,12 +418,7 @@ nova_prebuild
 # ---------------------------------------------------------------------------
 echo "--- 1. Mojo Serialization Tests ---"
 
-if nova_run "$SCRIPT_DIR/test_serialization.mojo" 2>&1 | tee /tmp/nova_ser_test.log; then
-    log_pass "serialization (compile-time)"
-else
-    log_fail "serialization (compile-time)"
-    cat /tmp/nova_ser_test.log
-fi
+run_case "test_serialization.mojo" "serialization (compile-time)" "/tmp/nova_ser_test.log"
 
 # ---------------------------------------------------------------------------
 # 2. Mojo ORM Tests
@@ -418,12 +426,7 @@ fi
 echo ""
 echo "--- 2. Mojo ORM Tests ---"
 
-if nova_run "$SCRIPT_DIR/test_orm.mojo" 2>&1 | tee /tmp/nova_orm_test.log; then
-    log_pass "ORM integration"
-else
-    log_fail "ORM integration"
-    cat /tmp/nova_orm_test.log
-fi
+run_case "test_orm.mojo" "ORM integration" "/tmp/nova_orm_test.log"
 
 if nova_run "$SCRIPT_DIR/test_pg_pure.mojo" 2>&1 | tee /tmp/nova_pg_pure.log; then
     log_pass "PG driver pure logic (conninfo escape / text codecs / Params)"
@@ -465,12 +468,7 @@ rm -f /tmp/nova_pg_live.log
 echo ""
 echo "--- 3. ORM Relationships & Migrations ---"
 
-if nova_run "$SCRIPT_DIR/test_rel_mig.mojo" 2>&1 | tee /tmp/nova_rel_mig_test.log; then
-    log_pass "ORM relationships & migrations"
-else
-    log_fail "ORM relationships & migrations"
-    cat /tmp/nova_rel_mig_test.log
-fi
+run_case "test_rel_mig.mojo" "ORM relationships & migrations" "/tmp/nova_rel_mig_test.log"
 
 # ---------------------------------------------------------------------------
 # 4. Mojo DI Container Tests
@@ -478,12 +476,7 @@ fi
 echo ""
 echo "--- 4. DI Container ---"
 
-if nova_run "$SCRIPT_DIR/test_di.mojo" 2>&1 | tee /tmp/nova_di_test.log; then
-    log_pass "DI container"
-else
-    log_fail "DI container"
-    cat /tmp/nova_di_test.log
-fi
+run_case "test_di.mojo" "DI container" "/tmp/nova_di_test.log"
 
 # ---------------------------------------------------------------------------
 # 5. Mojo Router Tests
@@ -491,12 +484,7 @@ fi
 echo ""
 echo "--- 5. Router ---"
 
-if nova_run "$SCRIPT_DIR/test_router.mojo" 2>&1 | tee /tmp/nova_router_test.log; then
-    log_pass "router"
-else
-    log_fail "router"
-    cat /tmp/nova_router_test.log
-fi
+run_case "test_router.mojo" "router" "/tmp/nova_router_test.log"
 
 # ---------------------------------------------------------------------------
 # 6. Mojo Middleware Tests
@@ -504,12 +492,7 @@ fi
 echo ""
 echo "--- 6. Middleware ---"
 
-if nova_run "$SCRIPT_DIR/test_middleware.mojo" 2>&1 | tee /tmp/nova_mw_test.log; then
-    log_pass "middleware"
-else
-    log_fail "middleware"
-    cat /tmp/nova_mw_test.log
-fi
+run_case "test_middleware.mojo" "middleware" "/tmp/nova_mw_test.log"
 
 # ---------------------------------------------------------------------------
 # 7. Mojo JWT Tests
@@ -517,12 +500,7 @@ fi
 echo ""
 echo "--- 7. JWT ---"
 
-if nova_run "$SCRIPT_DIR/test_jwt.mojo" 2>&1 | tee /tmp/nova_jwt_test.log; then
-    log_pass "JWT"
-else
-    log_fail "JWT"
-    cat /tmp/nova_jwt_test.log
-fi
+run_case "test_jwt.mojo" "JWT" "/tmp/nova_jwt_test.log"
 
 # ---------------------------------------------------------------------------
 # 8. Mojo OpenAPI Tests
@@ -530,12 +508,7 @@ fi
 echo ""
 echo "--- 8. OpenAPI ---"
 
-if nova_run "$SCRIPT_DIR/test_openapi.mojo" 2>&1 | tee /tmp/nova_openapi_test.log; then
-    log_pass "OpenAPI"
-else
-    log_fail "OpenAPI"
-    cat /tmp/nova_openapi_test.log
-fi
+run_case "test_openapi.mojo" "OpenAPI" "/tmp/nova_openapi_test.log"
 
 # ---------------------------------------------------------------------------
 # 8b. Nova explicitly hosted /docs + /openapi.json (opt-in since V2-04)
@@ -543,12 +516,7 @@ fi
 echo ""
 echo "--- 8b. OpenAPI Docs Mount ---"
 
-if nova_run "$SCRIPT_DIR/test_openapi_docs.mojo" 2>&1 | tee /tmp/nova_openapi_docs_test.log; then
-    log_pass "OpenAPI docs mount"
-else
-    log_fail "OpenAPI docs mount"
-    cat /tmp/nova_openapi_docs_test.log
-fi
+run_case "test_openapi_docs.mojo" "OpenAPI docs mount" "/tmp/nova_openapi_docs_test.log"
 
 # ---------------------------------------------------------------------------
 # 9. Mojo SSE Tests
@@ -556,12 +524,7 @@ fi
 echo ""
 echo "--- 9. SSE ---"
 
-if nova_run "$SCRIPT_DIR/test_sse.mojo" 2>&1 | tee /tmp/nova_sse_test.log; then
-    log_pass "SSE"
-else
-    log_fail "SSE"
-    cat /tmp/nova_sse_test.log
-fi
+run_case "test_sse.mojo" "SSE" "/tmp/nova_sse_test.log"
 
 # ---------------------------------------------------------------------------
 # 10. TestClient Tests
@@ -569,12 +532,7 @@ fi
 echo ""
 echo "--- 10. TestClient ---"
 
-if nova_run "$SCRIPT_DIR/test_testclient.mojo" 2>&1 | tee /tmp/nova_testclient_test.log; then
-    log_pass "TestClient"
-else
-    log_fail "TestClient"
-    cat /tmp/nova_testclient_test.log
-fi
+run_case "test_testclient.mojo" "TestClient" "/tmp/nova_testclient_test.log"
 
 # ---------------------------------------------------------------------------
 # 11. JSON Response Auto-Serialization
@@ -582,12 +540,7 @@ fi
 echo ""
 echo "--- 11. JSON Response ---"
 
-if nova_run "$SCRIPT_DIR/test_json_response.mojo" 2>&1 | tee /tmp/nova_json_resp_test.log; then
-    log_pass "JSON Response"
-else
-    log_fail "JSON Response"
-    cat /tmp/nova_json_resp_test.log
-fi
+run_case "test_json_response.mojo" "JSON Response" "/tmp/nova_json_resp_test.log"
 
 # ---------------------------------------------------------------------------
 # 12. Global Exception Handling
@@ -595,12 +548,7 @@ fi
 echo ""
 echo "--- 12. Exception Handler ---"
 
-if nova_run "$SCRIPT_DIR/test_exception.mojo" 2>&1 | tee /tmp/nova_exception_test.log; then
-    log_pass "Exception Handler"
-else
-    log_fail "Exception Handler"
-    cat /tmp/nova_exception_test.log
-fi
+run_case "test_exception.mojo" "Exception Handler" "/tmp/nova_exception_test.log"
 
 # ---------------------------------------------------------------------------
 # 13. Lifecycle Hooks
@@ -608,12 +556,7 @@ fi
 echo ""
 echo "--- 13. Lifecycle Hooks ---"
 
-if nova_run "$SCRIPT_DIR/test_lifecycle.mojo" 2>&1 | tee /tmp/nova_lifecycle_test.log; then
-    log_pass "Lifecycle Hooks"
-else
-    log_fail "Lifecycle Hooks"
-    cat /tmp/nova_lifecycle_test.log
-fi
+run_case "test_lifecycle.mojo" "Lifecycle Hooks" "/tmp/nova_lifecycle_test.log"
 
 # ---------------------------------------------------------------------------
 # 14. Middleware Library (内置中间件库)
@@ -621,12 +564,7 @@ fi
 echo ""
 echo "--- 14. Middleware Library ---"
 
-if nova_run "$SCRIPT_DIR/test_middlewares.mojo" 2>&1 | tee /tmp/nova_mw_lib_test.log; then
-    log_pass "middleware library"
-else
-    log_fail "middleware library"
-    cat /tmp/nova_mw_lib_test.log
-fi
+run_case "test_middlewares.mojo" "middleware library" "/tmp/nova_mw_lib_test.log"
 
 # ---------------------------------------------------------------------------
 # 15. Connection Pool Tests
@@ -634,12 +572,7 @@ fi
 echo ""
 echo "--- 15. Connection Pool ---"
 
-if nova_run "$SCRIPT_DIR/test_pool.mojo" 2>&1 | tee /tmp/nova_pool_test.log; then
-    log_pass "connection pool"
-else
-    log_fail "connection pool"
-    cat /tmp/nova_pool_test.log
-fi
+run_case "test_pool.mojo" "connection pool" "/tmp/nova_pool_test.log"
 
 # ---------------------------------------------------------------------------
 # 16. Body Size Limit Tests
@@ -647,12 +580,7 @@ fi
 echo ""
 echo "--- 16. Body Size Limit ---"
 
-if nova_run "$SCRIPT_DIR/test_body_limit.mojo" 2>&1 | tee /tmp/nova_body_limit_test.log; then
-    log_pass "body size limit"
-else
-    log_fail "body size limit"
-    cat /tmp/nova_body_limit_test.log
-fi
+run_case "test_body_limit.mojo" "body size limit" "/tmp/nova_body_limit_test.log"
 
 # ---------------------------------------------------------------------------
 # 16a. Trusted Proxy Tests
@@ -688,12 +616,7 @@ fi
 echo ""
 echo "--- 17. Content Negotiation ---"
 
-if nova_run "$SCRIPT_DIR/test_negotiation.mojo" 2>&1 | tee /tmp/nova_negotiation_test.log; then
-    log_pass "content negotiation"
-else
-    log_fail "content negotiation"
-    cat /tmp/nova_negotiation_test.log
-fi
+run_case "test_negotiation.mojo" "content negotiation" "/tmp/nova_negotiation_test.log"
 
 # ---------------------------------------------------------------------------
 # 18. Static File Serving Tests
@@ -701,12 +624,7 @@ fi
 echo ""
 echo "--- 18. Static Files ---"
 
-if nova_run "$SCRIPT_DIR/test_static.mojo" 2>&1 | tee /tmp/nova_static_test.log; then
-    log_pass "static files"
-else
-    log_fail "static files"
-    cat /tmp/nova_static_test.log
-fi
+run_case "test_static.mojo" "static files" "/tmp/nova_static_test.log"
 
 # ---------------------------------------------------------------------------
 # 19. Template Engine Tests
@@ -714,12 +632,7 @@ fi
 echo ""
 echo "--- 19. Template Engine ---"
 
-if nova_run "$SCRIPT_DIR/test_template.mojo" 2>&1 | tee /tmp/nova_template_test.log; then
-    log_pass "template engine"
-else
-    log_fail "template engine"
-    cat /tmp/nova_template_test.log
-fi
+run_case "test_template.mojo" "template engine" "/tmp/nova_template_test.log"
 
 # ---------------------------------------------------------------------------
 # 20. OpenAPI Auto-Derivation Tests
@@ -727,12 +640,7 @@ fi
 echo ""
 echo "--- 20. OpenAPI Auto ---"
 
-if nova_run "$SCRIPT_DIR/test_openapi_auto.mojo" 2>&1 | tee /tmp/nova_openapi_auto_test.log; then
-    log_pass "OpenAPI auto-derivation"
-else
-    log_fail "OpenAPI auto-derivation"
-    cat /tmp/nova_openapi_auto_test.log
-fi
+run_case "test_openapi_auto.mojo" "OpenAPI auto-derivation" "/tmp/nova_openapi_auto_test.log"
 
 # ---------------------------------------------------------------------------
 # 21. WebSocket Room Tests
@@ -740,12 +648,7 @@ fi
 echo ""
 echo "--- 21. WebSocket Rooms ---"
 
-if nova_run "$SCRIPT_DIR/test_wsroom.mojo" 2>&1 | tee /tmp/nova_wsroom_test.log; then
-    log_pass "WebSocket rooms"
-else
-    log_fail "WebSocket rooms"
-    cat /tmp/nova_wsroom_test.log
-fi
+run_case "test_wsroom.mojo" "WebSocket rooms" "/tmp/nova_wsroom_test.log"
 
 # ---------------------------------------------------------------------------
 # 22. MCP Server (Phase 1: AI Agent 原生)
@@ -753,12 +656,7 @@ fi
 echo ""
 echo "--- 22. MCP Server ---"
 
-if nova_run "$SCRIPT_DIR/test_mcp.mojo" 2>&1 | tee /tmp/nova_mcp_test.log; then
-    log_pass "MCP server"
-else
-    log_fail "MCP server"
-    cat /tmp/nova_mcp_test.log
-fi
+run_case "test_mcp.mojo" "MCP server" "/tmp/nova_mcp_test.log"
 
 # ---------------------------------------------------------------------------
 # 22b. MCP server→client SSE 长连接 (P0 #4)
@@ -766,12 +664,7 @@ fi
 echo ""
 echo "--- 22b. MCP SSE 长连接 ---"
 
-if nova_run "$SCRIPT_DIR/test_mcp_sse.mojo" 2>&1 | tee /tmp/nova_mcp_sse_test.log; then
-    log_pass "MCP SSE 长连接"
-else
-    log_fail "MCP SSE 长连接"
-    cat /tmp/nova_mcp_sse_test.log
-fi
+run_case "test_mcp_sse.mojo" "MCP SSE 长连接" "/tmp/nova_mcp_sse_test.log"
 
 # ---------------------------------------------------------------------------
 # 22c. MCP OAuth 2.1 PKCE 端点 (注册 / 授权 / 换 token + 负例)
@@ -780,12 +673,7 @@ fi
 echo ""
 echo "--- 22c. MCP OAuth PKCE ---"
 
-if nova_run "$SCRIPT_DIR/test_mcp_oauth.mojo" 2>&1 | tee /tmp/nova_mcp_oauth_test.log; then
-    log_pass "MCP OAuth PKCE"
-else
-    log_fail "MCP OAuth PKCE"
-    cat /tmp/nova_mcp_oauth_test.log
-fi
+run_case "test_mcp_oauth.mojo" "MCP OAuth PKCE" "/tmp/nova_mcp_oauth_test.log"
 
 # ---------------------------------------------------------------------------
 # 23. LLM Provider (Phase 1: AI Agent 原生)
@@ -793,12 +681,7 @@ fi
 echo ""
 echo "--- 23. LLM Provider ---"
 
-if nova_run "$SCRIPT_DIR/test_llm_provider.mojo" 2>&1 | tee /tmp/nova_llm_test.log; then
-    log_pass "LLM provider"
-else
-    log_fail "LLM provider"
-    cat /tmp/nova_llm_test.log
-fi
+run_case "test_llm_provider.mojo" "LLM provider" "/tmp/nova_llm_test.log"
 
 # ---------------------------------------------------------------------------
 # 24. SSE Streaming (Phase 1: AI Agent 原生)
@@ -806,12 +689,7 @@ fi
 echo ""
 echo "--- 24. SSE Streaming ---"
 
-if nova_run "$SCRIPT_DIR/test_sse_streaming.mojo" 2>&1 | tee /tmp/nova_sse_streaming_test.log; then
-    log_pass "SSE streaming"
-else
-    log_fail "SSE streaming"
-    cat /tmp/nova_sse_streaming_test.log
-fi
+run_case "test_sse_streaming.mojo" "SSE streaming" "/tmp/nova_sse_streaming_test.log"
 
 # ---------------------------------------------------------------------------
 # 25. SSE Auth & Heartbeat (升华方向一: SSE 事件总线生产化 — 鉴权/心跳)
@@ -819,12 +697,7 @@ fi
 echo ""
 echo "--- 25. SSE Auth & Heartbeat ---"
 
-if nova_run "$SCRIPT_DIR/test_sse_auth_heartbeat.mojo" 2>&1 | tee /tmp/nova_sse_auth_heartbeat_test.log; then
-    log_pass "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)"
-else
-    log_fail "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)"
-    cat /tmp/nova_sse_auth_heartbeat_test.log
-fi
+run_case "test_sse_auth_heartbeat.mojo" "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)" "/tmp/nova_sse_auth_heartbeat_test.log"
 
 # ---------------------------------------------------------------------------
 # 26. Anthropic LLM Provider (升华方向三: LLM Provider 家族 — 原生 HTTP,无 Python SDK)
@@ -832,12 +705,7 @@ fi
 echo ""
 echo "--- 26. Anthropic LLM Provider ---"
 
-if nova_run "$SCRIPT_DIR/test_llm_anthropic.mojo" 2>&1 | tee /tmp/nova_llm_anthropic_test.log; then
-    log_pass "anthropic-llm (native HTTP provider + mock e2e)"
-else
-    log_fail "anthropic-llm (native HTTP provider + mock e2e)"
-    cat /tmp/nova_llm_anthropic_test.log
-fi
+run_case "test_llm_anthropic.mojo" "anthropic-llm (native HTTP provider + mock e2e)" "/tmp/nova_llm_anthropic_test.log"
 
 # ---------------------------------------------------------------------------
 # 27. OpenAI LLM Provider 原生 HTTP(升华方向三: 消除 openai SDK 依赖,CI 不再 skip)
@@ -845,12 +713,7 @@ fi
 echo ""
 echo "--- 27. OpenAI LLM Provider (native HTTP) ---"
 
-if nova_run "$SCRIPT_DIR/test_llm_openai_e2e.mojo" 2>&1 | tee /tmp/nova_llm_openai_e2e_test.log; then
-    log_pass "openai-llm-e2e (native HTTP provider + mock e2e)"
-else
-    log_fail "openai-llm-e2e (native HTTP provider + mock e2e)"
-    cat /tmp/nova_llm_openai_e2e_test.log
-fi
+run_case "test_llm_openai_e2e.mojo" "openai-llm-e2e (native HTTP provider + mock e2e)" "/tmp/nova_llm_openai_e2e_test.log"
 
 # ---------------------------------------------------------------------------
 # 28. Streaming Response 增强 (升华方向 A3: 真后台 producer + NDJSON + 通用 StreamingResponse)
@@ -858,12 +721,7 @@ fi
 echo ""
 echo "--- 28. Streaming Response (background + NDJSON) ---"
 
-if nova_run "$SCRIPT_DIR/test_streaming.mojo" 2>&1 | tee /tmp/nova_streaming_test.log; then
-    log_pass "streaming (background producer + NDJSON + builder)"
-else
-    log_fail "streaming (background producer + NDJSON + builder)"
-    cat /tmp/nova_streaming_test.log
-fi
+run_case "test_streaming.mojo" "streaming (background producer + NDJSON + builder)" "/tmp/nova_streaming_test.log"
 
 # ---------------------------------------------------------------------------
 # 29. OpenTelemetry 风格分布式追踪 (W3C traceparent + span 树 + TraceMiddleware)
@@ -871,12 +729,7 @@ fi
 echo ""
 echo "--- 29. Distributed Tracing (W3C traceparent + spans) ---"
 
-if nova_run "$SCRIPT_DIR/test_tracing.mojo" 2>&1 | tee /tmp/nova_tracing_test.log; then
-    log_pass "tracing (W3C traceparent + span tree + middleware)"
-else
-    log_fail "tracing (W3C traceparent + span tree + middleware)"
-    cat /tmp/nova_tracing_test.log
-fi
+run_case "test_tracing.mojo" "tracing (W3C traceparent + span tree + middleware)" "/tmp/nova_tracing_test.log"
 
 # ---------------------------------------------------------------------------
 # 30. 文件日志大小轮转 (生产运维增强: RotatingFileHandler sink)
@@ -884,12 +737,7 @@ fi
 echo ""
 echo "--- 30. File Log Rotation (size-rotating NDJSON sink) ---"
 
-if nova_run "$SCRIPT_DIR/test_logfile.mojo" 2>&1 | tee /tmp/nova_logfile_test.log; then
-    log_pass "file logging (RotatingFileHandler + backup cap + close/reconfigure)"
-else
-    log_fail "file logging (RotatingFileHandler + backup cap + close/reconfigure)"
-    cat /tmp/nova_logfile_test.log
-fi
+run_case "test_logfile.mojo" "file logging (RotatingFileHandler + backup cap + close/reconfigure)" "/tmp/nova_logfile_test.log"
 
 # ---------------------------------------------------------------------------
 # 31. W3C tracestate (供应商状态透传: 解析/校验/构建/upsert/中间件)
@@ -897,12 +745,7 @@ fi
 echo ""
 echo "--- 31. W3C tracestate (vendor state propagation) ---"
 
-if nova_run "$SCRIPT_DIR/test_tracestate.mojo" 2>&1 | tee /tmp/nova_tracestate_test.log; then
-    log_pass "tracestate (parse/validate/build + upsert/remove + middleware pass-through)"
-else
-    log_fail "tracestate (parse/validate/build + upsert/remove + middleware pass-through)"
-    cat /tmp/nova_tracestate_test.log
-fi
+run_case "test_tracestate.mojo" "tracestate (parse/validate/build + upsert/remove + middleware pass-through)" "/tmp/nova_tracestate_test.log"
 
 # ---------------------------------------------------------------------------
 # 32. Request-body Validation (Field builder + Schema.validate + 422 errors)
@@ -910,12 +753,7 @@ fi
 echo ""
 echo "--- 32. Request-body Validation (nova.validation) ---"
 
-if nova_run "$SCRIPT_DIR/test_validation.mojo" 2>&1 | tee /tmp/nova_validation_test.log; then
-    log_pass "request-body validation (Field/Schema/422 error responses)"
-else
-    log_fail "request-body validation (Field/Schema/422 error responses)"
-    cat /tmp/nova_validation_test.log
-fi
+run_case "test_validation.mojo" "request-body validation (Field/Schema/422 error responses)" "/tmp/nova_validation_test.log"
 
 # ---------------------------------------------------------------------------
 # 33. Package facade (src/nova/__init__.mojo re-exports + import propagation)
@@ -923,12 +761,7 @@ fi
 echo ""
 echo "--- 33. Package facade (from nova import ... top-level re-exports) ---"
 
-if nova_run "$SCRIPT_DIR/test_package_facade.mojo" 2>&1 | tee /tmp/nova_facade_test.log; then
-    log_pass "package facade (top-level re-exports + Field alias + Nova/TestClient)"
-else
-    log_fail "package facade (top-level re-exports + Field alias + Nova/TestClient)"
-    cat /tmp/nova_facade_test.log
-fi
+run_case "test_package_facade.mojo" "package facade (top-level re-exports + Field alias + Nova/TestClient)" "/tmp/nova_facade_test.log"
 
 # ---------------------------------------------------------------------------
 # 34. Background Tasks (Phase 2: 生产增强)
@@ -936,12 +769,7 @@ fi
 echo ""
 echo "--- 34. Background Tasks ---"
 
-if nova_run "$SCRIPT_DIR/test_background_tasks.mojo" 2>&1 | tee /tmp/nova_bg_tasks_test.log; then
-    log_pass "background tasks"
-else
-    log_fail "background tasks"
-    cat /tmp/nova_bg_tasks_test.log
-fi
+run_case "test_background_tasks.mojo" "background tasks" "/tmp/nova_bg_tasks_test.log"
 
 # ---------------------------------------------------------------------------
 # 35. Event Bus (Phase 2: 生产增强)
@@ -949,12 +777,7 @@ fi
 echo ""
 echo "--- 35. Event Bus ---"
 
-if nova_run "$SCRIPT_DIR/test_event_bus.mojo" 2>&1 | tee /tmp/nova_event_bus_test.log; then
-    log_pass "event bus"
-else
-    log_fail "event bus"
-    cat /tmp/nova_event_bus_test.log
-fi
+run_case "test_event_bus.mojo" "event bus" "/tmp/nova_event_bus_test.log"
 
 # ---------------------------------------------------------------------------
 # 36. Security (Phase 2: 生产增强)
@@ -962,12 +785,7 @@ fi
 echo ""
 echo "--- 36. Security ---"
 
-if nova_run "$SCRIPT_DIR/test_security.mojo" 2>&1 | tee /tmp/nova_security_test.log; then
-    log_pass "security (CSRF + headers)"
-else
-    log_fail "security (CSRF + headers)"
-    cat /tmp/nova_security_test.log
-fi
+run_case "test_security.mojo" "security (CSRF + headers)" "/tmp/nova_security_test.log"
 
 # ---------------------------------------------------------------------------
 # 37. Response Cache (Phase 2: 生产增强)
@@ -975,12 +793,7 @@ fi
 echo ""
 echo "--- 37. Response Cache ---"
 
-if nova_run "$SCRIPT_DIR/test_response_cache.mojo" 2>&1 | tee /tmp/nova_cache_test.log; then
-    log_pass "response cache"
-else
-    log_fail "response cache"
-    cat /tmp/nova_cache_test.log
-fi
+run_case "test_response_cache.mojo" "response cache" "/tmp/nova_cache_test.log"
 
 # ---------------------------------------------------------------------------
 # 38. API Versioning (Phase 2: 生产增强)
@@ -988,12 +801,7 @@ fi
 echo ""
 echo "--- 38. API Versioning ---"
 
-if nova_run "$SCRIPT_DIR/test_api_versioning.mojo" 2>&1 | tee /tmp/nova_api_ver_test.log; then
-    log_pass "API versioning"
-else
-    log_fail "API versioning"
-    cat /tmp/nova_api_ver_test.log
-fi
+run_case "test_api_versioning.mojo" "API versioning" "/tmp/nova_api_ver_test.log"
 
 # ---------------------------------------------------------------------------
 # 39. Hot Reload (Phase 2: 生产增强)
@@ -1001,12 +809,7 @@ fi
 echo ""
 echo "--- 39. Hot Reload ---"
 
-if nova_run "$SCRIPT_DIR/test_hot_reload.mojo" 2>&1 | tee /tmp/nova_hot_reload_test.log; then
-    log_pass "hot reload"
-else
-    log_fail "hot reload"
-    cat /tmp/nova_hot_reload_test.log
-fi
+run_case "test_hot_reload.mojo" "hot reload" "/tmp/nova_hot_reload_test.log"
 
 # ---------------------------------------------------------------------------
 # 40. Migration V2 (Phase 3: 开发者体验)
@@ -1014,12 +817,7 @@ fi
 echo ""
 echo "--- 40. Migration V2 ---"
 
-if nova_run "$SCRIPT_DIR/test_migration_v2.mojo" 2>&1 | tee /tmp/nova_mig_v2_test.log; then
-    log_pass "migration v2"
-else
-    log_fail "migration v2"
-    cat /tmp/nova_mig_v2_test.log
-fi
+run_case "test_migration_v2.mojo" "migration v2" "/tmp/nova_mig_v2_test.log"
 
 # ---------------------------------------------------------------------------
 # 41. DevTools (Phase 3: 开发者体验)
@@ -1027,12 +825,7 @@ fi
 echo ""
 echo "--- 41. DevTools ---"
 
-if nova_run "$SCRIPT_DIR/test_devtools.mojo" 2>&1 | tee /tmp/nova_devtools_test.log; then
-    log_pass "devtools"
-else
-    log_fail "devtools"
-    cat /tmp/nova_devtools_test.log
-fi
+run_case "test_devtools.mojo" "devtools" "/tmp/nova_devtools_test.log"
 
 # ---------------------------------------------------------------------------
 # 42. GraphQL (Phase 3: 开发者体验)
@@ -1040,12 +833,7 @@ fi
 echo ""
 echo "--- 42. GraphQL ---"
 
-if nova_run "$SCRIPT_DIR/test_graphql.mojo" 2>&1 | tee /tmp/nova_graphql_test.log; then
-    log_pass "graphql"
-else
-    log_fail "graphql"
-    cat /tmp/nova_graphql_test.log
-fi
+run_case "test_graphql.mojo" "graphql" "/tmp/nova_graphql_test.log"
 
 # ---------------------------------------------------------------------------
 # 43. A2A Protocol (Phase 3: 开发者体验)
@@ -1053,12 +841,7 @@ fi
 echo ""
 echo "--- 43. A2A Protocol ---"
 
-if nova_run "$SCRIPT_DIR/test_a2a.mojo" 2>&1 | tee /tmp/nova_a2a_test.log; then
-    log_pass "A2A protocol"
-else
-    log_fail "A2A protocol"
-    cat /tmp/nova_a2a_test.log
-fi
+run_case "test_a2a.mojo" "A2A protocol" "/tmp/nova_a2a_test.log"
 
 # ---------------------------------------------------------------------------
 # 44. Observability (升华方向四: Metrics / Health / 结构化日志)
@@ -1066,12 +849,7 @@ fi
 echo ""
 echo "--- 44. Observability ---"
 
-if nova_run "$SCRIPT_DIR/test_observability.mojo" 2>&1 | tee /tmp/nova_observability_test.log; then
-    log_pass "observability (metrics + health + structured logs)"
-else
-    log_fail "observability (metrics + health + structured logs)"
-    cat /tmp/nova_observability_test.log
-fi
+run_case "test_observability.mojo" "observability (metrics + health + structured logs)" "/tmp/nova_observability_test.log"
 
 # ---------------------------------------------------------------------------
 # 45. MCP Client (升华方向一: Agent 协议栈 — 消费外部 MCP Server)
@@ -1107,110 +885,40 @@ fi
 echo ""
 echo "--- 46. Agent Orchestration Engine ---"
 
-if nova_run "$SCRIPT_DIR/test_agent.mojo" 2>&1 | tee /tmp/nova_agent_test.log; then
-    log_pass "agent (LLM tool-calling loop over MCP tools)"
-else
-    log_fail "agent (LLM tool-calling loop over MCP tools)"
-    cat /tmp/nova_agent_test.log
-fi
+run_case "test_agent.mojo" "agent (LLM tool-calling loop over MCP tools)" "/tmp/nova_agent_test.log"
 
-if nova_run "$SCRIPT_DIR/test_agent_approval.mojo" 2>&1 | tee /tmp/nova_agent_approval_test.log; then
-    log_pass "agent-approval (HITL gate / approve-reject-status over TestClient)"
-else
-    log_fail "agent-approval (HITL gate / approve-reject-status over TestClient)"
-    cat /tmp/nova_agent_approval_test.log
-fi
+run_case "test_agent_approval.mojo" "agent-approval (HITL gate / approve-reject-status over TestClient)" "/tmp/nova_agent_approval_test.log"
 rm -f /tmp/nova_agent_approval_test.log
 
-if nova_run "$SCRIPT_DIR/test_agent_events.mojo" 2>&1 | tee /tmp/nova_agent_events_test.log; then
-    log_pass "agent-events (SSE frame / history / fan-out / slow-consumer / token gate)"
-else
-    log_fail "agent-events (SSE frame / history / fan-out / slow-consumer / token gate)"
-    cat /tmp/nova_agent_events_test.log
-fi
+run_case "test_agent_events.mojo" "agent-events (SSE frame / history / fan-out / slow-consumer / token gate)" "/tmp/nova_agent_events_test.log"
 rm -f /tmp/nova_agent_events_test.log
 
-if nova_run "$SCRIPT_DIR/test_engine_loop.mojo" 2>&1 | tee /tmp/nova_engine_loop_test.log; then
-    log_pass "engine-loop (token estimate / failover / vendor preset fill)"
-else
-    log_fail "engine-loop (token estimate / failover / vendor preset fill)"
-    cat /tmp/nova_engine_loop_test.log
-fi
+run_case "test_engine_loop.mojo" "engine-loop (token estimate / failover / vendor preset fill)" "/tmp/nova_engine_loop_test.log"
 rm -f /tmp/nova_engine_loop_test.log
 
-if nova_run "$SCRIPT_DIR/test_core_datetime.mojo" 2>&1 | tee /tmp/nova_datetime_test.log; then
-    log_pass "core-datetime (ISO-8601 anchors / calendar validation / diff / roundtrip)"
-else
-    log_fail "core-datetime (ISO-8601 anchors / calendar validation / diff / roundtrip)"
-    cat /tmp/nova_datetime_test.log
-fi
+run_case "test_core_datetime.mojo" "core-datetime (ISO-8601 anchors / calendar validation / diff / roundtrip)" "/tmp/nova_datetime_test.log"
 rm -f /tmp/nova_datetime_test.log
 
-if nova_run "$SCRIPT_DIR/test_routing_raw.mojo" 2>&1 | tee /tmp/nova_routing_raw_test.log; then
-    log_pass "routing-raw (key/lookup/methods_for + admission gate)"
-else
-    log_fail "routing-raw (key/lookup/methods_for + admission gate)"
-    cat /tmp/nova_routing_raw_test.log
-fi
+run_case "test_routing_raw.mojo" "routing-raw (key/lookup/methods_for + admission gate)" "/tmp/nova_routing_raw_test.log"
 rm -f /tmp/nova_routing_raw_test.log
 
-if nova_run "$SCRIPT_DIR/test_session_store.mojo" 2>&1 | tee /tmp/nova_session_store_test.log; then
-    log_pass "session-store (payload roundtrip / TTL expiry / sweep / addr parser)"
-else
-    log_fail "session-store (payload roundtrip / TTL expiry / sweep / addr parser)"
-    cat /tmp/nova_session_store_test.log
-fi
+run_case "test_session_store.mojo" "session-store (payload roundtrip / TTL expiry / sweep / addr parser)" "/tmp/nova_session_store_test.log"
 rm -f /tmp/nova_session_store_test.log
 
-if nova_run "$SCRIPT_DIR/test_http_auth.mojo" 2>&1 | tee /tmp/nova_http_auth_test.log; then
-    log_pass "http-auth (ApiKeyAuth no-op semantics / apply replaces / Bearer+Basic)"
-else
-    log_fail "http-auth (ApiKeyAuth no-op semantics / apply replaces / Bearer+Basic)"
-    cat /tmp/nova_http_auth_test.log
-fi
+run_case "test_http_auth.mojo" "http-auth (ApiKeyAuth no-op semantics / apply replaces / Bearer+Basic)" "/tmp/nova_http_auth_test.log"
 rm -f /tmp/nova_http_auth_test.log
 
-if nova_run "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
-    log_pass "agent-http (POST /agent endpoint over TestClient)"
-else
-    log_fail "agent-http (POST /agent endpoint over TestClient)"
-    cat /tmp/nova_agent_http_test.log
-fi
+run_case "test_agent_http.mojo" "agent-http (POST /agent endpoint over TestClient)" "/tmp/nova_agent_http_test.log"
 
-if nova_run "$SCRIPT_DIR/test_agent_as_tool.mojo" 2>&1 | tee /tmp/nova_agent_as_tool_test.log; then
-    log_pass "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)"
-else
-    log_fail "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)"
-    cat /tmp/nova_agent_as_tool_test.log
-fi
+run_case "test_agent_as_tool.mojo" "agent-as-tool (Agent-as-MCP-tool + Agent-as-A2A-skill + MCP OAuth PKCE + rate limit)" "/tmp/nova_agent_as_tool_test.log"
 
-if nova_run "$SCRIPT_DIR/test_agent_hitl.mojo" 2>&1 | tee /tmp/nova_agent_hitl_test.log; then
-    log_pass "agent-hitl (approval lifecycle over POST /agent)"
-else
-    log_fail "agent-hitl (approval lifecycle over POST /agent)"
-    cat /tmp/nova_agent_hitl_test.log
-fi
+run_case "test_agent_hitl.mojo" "agent-hitl (approval lifecycle over POST /agent)" "/tmp/nova_agent_hitl_test.log"
 
-if nova_run "$SCRIPT_DIR/test_agent_persist.mojo" 2>&1 | tee /tmp/nova_agent_persist_test.log; then
-    log_pass "agent-persist (SQLite durability: approvals/tasks/SSE history)"
-else
-    log_fail "agent-persist (SQLite durability: approvals/tasks/SSE history)"
-    cat /tmp/nova_agent_persist_test.log
-fi
+run_case "test_agent_persist.mojo" "agent-persist (SQLite durability: approvals/tasks/SSE history)" "/tmp/nova_agent_persist_test.log"
 
-if nova_run "$SCRIPT_DIR/test_agent_state_cell.mojo" 2>&1 | tee /tmp/nova_agent_state_cell_test.log; then
-    log_pass "agent-state-cell (approval-table bound, SSE history cap, scan semantics)"
-else
-    log_fail "agent-state-cell (approval-table bound, SSE history cap, scan semantics)"
-    cat /tmp/nova_agent_state_cell_test.log
-fi
+run_case "test_agent_state_cell.mojo" "agent-state-cell (approval-table bound, SSE history cap, scan semantics)" "/tmp/nova_agent_state_cell_test.log"
 
-if nova_run "$SCRIPT_DIR/test_agent_parallel.mojo" 2>&1 | tee /tmp/nova_agent_parallel_test.log; then
-    log_pass "agent-parallel (parallel MCP fan-out: Bearer auth, https branch, order)"
-else
-    log_fail "agent-parallel (parallel MCP fan-out: Bearer auth, https branch, order)"
-    cat /tmp/nova_agent_parallel_test.log
-fi
+run_case "test_agent_parallel.mojo" "agent-parallel (parallel MCP fan-out: Bearer auth, https branch, order)" "/tmp/nova_agent_parallel_test.log"
 
 # ---------------------------------------------------------------------------
 # 47. Minimal Entry Contract (requires running server)
@@ -1285,12 +993,7 @@ fi
 echo ""
 echo "--- 48. A2A Client ---"
 
-if nova_run "$SCRIPT_DIR/test_a2a_client.mojo" 2>&1 | tee /tmp/nova_a2a_client_test.log; then
-    log_pass "A2A client (card + tasks + messages + artifacts)"
-else
-    log_fail "A2A client (card + tasks + messages + artifacts)"
-    cat /tmp/nova_a2a_client_test.log
-fi
+run_case "test_a2a_client.mojo" "A2A client (card + tasks + messages + artifacts)" "/tmp/nova_a2a_client_test.log"
 
 # ---------------------------------------------------------------------------
 # 49. Agent Peer Routing (升华方向一: 多 Agent 协作 — 子任务路由给 peer)
@@ -1298,12 +1001,7 @@ fi
 echo ""
 echo "--- 49. Agent Peer Routing ---"
 
-if nova_run "$SCRIPT_DIR/test_agent_peers.mojo" 2>&1 | tee /tmp/nova_agent_peers_test.log; then
-    log_pass "agent-peers (call_agent tool routes subtasks to peer agents)"
-else
-    log_fail "agent-peers (call_agent tool routes subtasks to peer agents)"
-    cat /tmp/nova_agent_peers_test.log
-fi
+run_case "test_agent_peers.mojo" "agent-peers (call_agent tool routes subtasks to peer agents)" "/tmp/nova_agent_peers_test.log"
 
 # ---------------------------------------------------------------------------
 # 50. Agent Pipeline Orchestration (升华方向一: 声明式多步骤工作流)
@@ -1311,12 +1009,7 @@ fi
 echo ""
 echo "--- 50. Agent Pipeline Orchestration ---"
 
-if nova_run "$SCRIPT_DIR/test_agent_pipeline.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_test.log; then
-    log_pass "agent-pipeline (sequential + parallel groups + output recording)"
-else
-    log_fail "agent-pipeline (sequential + parallel groups + output recording)"
-    cat /tmp/nova_agent_pipeline_test.log
-fi
+run_case "test_agent_pipeline.mojo" "agent-pipeline (sequential + parallel groups + output recording)" "/tmp/nova_agent_pipeline_test.log"
 
 # ---------------------------------------------------------------------------
 # 51. Agent Pipeline HTTP (升华方向一: /agent/pipeline 后台运行 + 持久化)
@@ -1324,12 +1017,7 @@ fi
 echo ""
 echo "--- 51. Agent Pipeline HTTP ---"
 
-if nova_run "$SCRIPT_DIR/test_agent_pipeline_http.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_http_test.log; then
-    log_pass "agent-pipeline-http (register_pipeline + background runs + persistence)"
-else
-    log_fail "agent-pipeline-http (register_pipeline + background runs + persistence)"
-    cat /tmp/nova_agent_pipeline_http_test.log
-fi
+run_case "test_agent_pipeline_http.mojo" "agent-pipeline-http (register_pipeline + background runs + persistence)" "/tmp/nova_agent_pipeline_http_test.log"
 
 # ---------------------------------------------------------------------------
 # 52. Multi-Agent Orchestration (升华方向一: 任务分解 → 并行执行 → 聚合)
@@ -1337,12 +1025,7 @@ fi
 echo ""
 echo "--- 52. Multi-Agent Orchestration ---"
 
-if nova_run "$SCRIPT_DIR/test_agent_multi.mojo" 2>&1 | tee /tmp/nova_agent_multi_test.log; then
-    log_pass "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)"
-else
-    log_fail "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)"
-    cat /tmp/nova_agent_multi_test.log
-fi
+run_case "test_agent_multi.mojo" "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)" "/tmp/nova_agent_multi_test.log"
 
 # ---------------------------------------------------------------------------
 # 53. HTTPS/TLS (PLAN.md #14 — Nova.run(ssl_certfile=..., ssl_keyfile=...))
@@ -1505,12 +1188,7 @@ fi
 echo ""
 echo "--- 54. LLM Extra Providers (multi-vendor + cost + fallback) ---"
 
-if nova_run "$SCRIPT_DIR/test_llm_extra.mojo" 2>&1 | tee /tmp/nova_llm_extra_test.log; then
-    log_pass "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)"
-else
-    log_fail "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)"
-    cat /tmp/nova_llm_extra_test.log
-fi
+run_case "test_llm_extra.mojo" "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)" "/tmp/nova_llm_extra_test.log"
 
 # ---------------------------------------------------------------------------
 # 55. Benchmark Regression
@@ -1571,12 +1249,7 @@ fi
 echo ""
 echo "--- 56. OTLP Export (zero-SDK OTLP/HTTP exporter) ---"
 
-if nova_run "$SCRIPT_DIR/test_otlp.mojo" 2>&1 | tee /tmp/nova_otlp_test.log; then
-    log_pass "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)"
-else
-    log_fail "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)"
-    cat /tmp/nova_otlp_test.log
-fi
+run_case "test_otlp.mojo" "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)" "/tmp/nova_otlp_test.log"
 
 # ---------------------------------------------------------------------------
 # 57. AsyncEngine (asyncpg) — skips when no asyncpg / no reachable PG
@@ -1601,12 +1274,7 @@ fi
 echo ""
 echo "--- 58. Concurrent (blocking-offload pool) ---"
 
-if nova_run "$SCRIPT_DIR/test_concurrent.mojo" 2>&1 | tee /tmp/nova_concurrent_test.log; then
-    log_pass "concurrent (run_blocking pool + cancellation)"
-else
-    log_fail "concurrent (run_blocking pool + cancellation)"
-    cat /tmp/nova_concurrent_test.log
-fi
+run_case "test_concurrent.mojo" "concurrent (run_blocking pool + cancellation)" "/tmp/nova_concurrent_test.log"
 
 # ---------------------------------------------------------------------------
 # 59. Cross-process event bus (P0-2: UDP-multicast fan-out)
@@ -1614,12 +1282,7 @@ fi
 echo ""
 echo "--- 59. Cross-Process Event Bus ---"
 
-if nova_run "$SCRIPT_DIR/test_event_bus_cross_process.mojo" 2>&1 | tee /tmp/nova_xbus_test.log; then
-    log_pass "cross-process event bus (UDP multicast fan-out)"
-else
-    log_fail "cross-process event bus (UDP multicast fan-out)"
-    cat /tmp/nova_xbus_test.log
-fi
+run_case "test_event_bus_cross_process.mojo" "cross-process event bus (UDP multicast fan-out)" "/tmp/nova_xbus_test.log"
 
 # ---------------------------------------------------------------------------
 # 60. Cron/interval scheduler (P0-3)
@@ -1627,12 +1290,7 @@ fi
 echo ""
 echo "--- 60. Task Scheduler (cron + interval) ---"
 
-if nova_run "$SCRIPT_DIR/test_task_scheduler.mojo" 2>&1 | tee /tmp/nova_sched_test.log; then
-    log_pass "task scheduler (cron/interval jobs)"
-else
-    log_fail "task scheduler (cron/interval jobs)"
-    cat /tmp/nova_sched_test.log
-fi
+run_case "test_task_scheduler.mojo" "task scheduler (cron/interval jobs)" "/tmp/nova_sched_test.log"
 
 # ---------------------------------------------------------------------------
 # 61. SSE Last-Event-ID resumption (P1-1)
@@ -1640,12 +1298,7 @@ fi
 echo ""
 echo "--- 61. SSE Replay (Last-Event-ID) ---"
 
-if nova_run "$SCRIPT_DIR/test_sse_replay.mojo" 2>&1 | tee /tmp/nova_sse_replay_test.log; then
-    log_pass "sse-replay (Last-Event-ID resumption + bounded buffer)"
-else
-    log_fail "sse-replay (Last-Event-ID resumption + bounded buffer)"
-    cat /tmp/nova_sse_replay_test.log
-fi
+run_case "test_sse_replay.mojo" "sse-replay (Last-Event-ID resumption + bounded buffer)" "/tmp/nova_sse_replay_test.log"
 
 # ---------------------------------------------------------------------------
 # 62. WSGI/ASGI gateway (P1-2)
@@ -1653,12 +1306,7 @@ fi
 echo ""
 echo "--- 62. WSGI/ASGI Gateway ---"
 
-if nova_run "$SCRIPT_DIR/test_gateway_wsgi_asgi.mojo" 2>&1 | tee /tmp/nova_gateway_test.log; then
-    log_pass "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)"
-else
-    log_fail "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)"
-    cat /tmp/nova_gateway_test.log
-fi
+run_case "test_gateway_wsgi_asgi.mojo" "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 bridges)" "/tmp/nova_gateway_test.log"
 
 # ---------------------------------------------------------------------------
 # 63. SQLite FFI driver (P1-3) — JIT cannot resolve libsqlite3, must build
@@ -2984,12 +2632,7 @@ fi
 echo ""
 echo "--- 119. Agent toolkit (builtin tools, path/glob/grep confinement) ---"
 
-if nova_run "$SCRIPT_DIR/test_agent_toolkit.mojo" 2>&1 | tee /tmp/nova_agent_toolkit_test.log; then
-    log_pass "agent-toolkit (builtin specs + io, path/glob/symlink confinement, policy)"
-else
-    log_fail "agent-toolkit (builtin specs + io, path/glob/symlink confinement, policy)"
-    cat /tmp/nova_agent_toolkit_test.log
-fi
+run_case "test_agent_toolkit.mojo" "agent-toolkit (builtin specs + io, path/glob/symlink confinement, policy)" "/tmp/nova_agent_toolkit_test.log"
 
 # ---------------------------------------------------------------------------
 # 120. Agent session (build, compaction folds, persistence)
@@ -2998,12 +2641,7 @@ fi
 echo ""
 echo "--- 120. Agent session (build, compaction folds, persistence) ---"
 
-if nova_run "$SCRIPT_DIR/test_agent_session.mojo" 2>&1 | tee /tmp/nova_agent_session_test.log; then
-    log_pass "agent-session (build, compaction folds, persistence)"
-else
-    log_fail "agent-session (build, compaction folds, persistence)"
-    cat /tmp/nova_agent_session_test.log
-fi
+run_case "test_agent_session.mojo" "agent-session (build, compaction folds, persistence)" "/tmp/nova_agent_session_test.log"
 
 # ---------------------------------------------------------------------------
 # 121. MCP client over SSE
@@ -3022,12 +2660,7 @@ fi
 echo ""
 echo "--- 121. MCP client over SSE ---"
 
-if nova_run "$SCRIPT_DIR/test_mcp_client_sse.mojo" 2>&1 | tee /tmp/nova_mcp_client_sse_test.log; then
-    log_pass "mcp-client-sse (4 cases: transport, streaming, error paths)"
-else
-    log_fail "mcp-client-sse (4 cases: transport, streaming, error paths)"
-    cat /tmp/nova_mcp_client_sse_test.log
-fi
+run_case "test_mcp_client_sse.mojo" "mcp-client-sse (4 cases: transport, streaming, error paths)" "/tmp/nova_mcp_client_sse_test.log"
 
 # ---------------------------------------------------------------------------
 # 122. Cookie jar
@@ -3036,12 +2669,7 @@ fi
 echo ""
 echo "--- 122. Cookie jar ---"
 
-if nova_run "$SCRIPT_DIR/test_cookie_jar.mojo" 2>&1 | tee /tmp/nova_cookie_jar_test.log; then
-    log_pass "cookie-jar (set_cookie seeds the jar before the first request)"
-else
-    log_fail "cookie-jar (set_cookie seeds the jar before the first request)"
-    cat /tmp/nova_cookie_jar_test.log
-fi
+run_case "test_cookie_jar.mojo" "cookie-jar (set_cookie seeds the jar before the first request)" "/tmp/nova_cookie_jar_test.log"
 
 # ---------------------------------------------------------------------------
 # 123. Typed ORM columns
@@ -3050,12 +2678,7 @@ fi
 echo ""
 echo "--- 123. Typed ORM columns ---"
 
-if nova_run "$SCRIPT_DIR/test_typed_columns.mojo" 2>&1 | tee /tmp/nova_typed_columns_test.log; then
-    log_pass "typed-columns (typed ORM columns, raw cell path unchanged)"
-else
-    log_fail "typed-columns (typed ORM columns, raw cell path unchanged)"
-    cat /tmp/nova_typed_columns_test.log
-fi
+run_case "test_typed_columns.mojo" "typed-columns (typed ORM columns, raw cell path unchanged)" "/tmp/nova_typed_columns_test.log"
 
 # ---------------------------------------------------------------------------
 # 124. A2A over HTTP
@@ -3064,12 +2687,7 @@ fi
 echo ""
 echo "--- 124. A2A over HTTP ---"
 
-if nova_run "$SCRIPT_DIR/test_a2a_http.mojo" 2>&1 | tee /tmp/nova_a2a_http_test.log; then
-    log_pass "a2a-http (card / create / get / message / stream / 404)"
-else
-    log_fail "a2a-http (card / create / get / message / stream / 404)"
-    cat /tmp/nova_a2a_http_test.log
-fi
+run_case "test_a2a_http.mojo" "a2a-http (card / create / get / message / stream / 404)" "/tmp/nova_a2a_http_test.log"
 
 # ---------------------------------------------------------------------------
 # 125. LLM structured output
@@ -3078,12 +2696,7 @@ fi
 echo ""
 echo "--- 125. LLM structured output ---"
 
-if nova_run "$SCRIPT_DIR/test_llm_structured.mojo" 2>&1 | tee /tmp/nova_llm_structured_test.log; then
-    log_pass "llm-structured (15 cases, no network: schema + parse paths)"
-else
-    log_fail "llm-structured (15 cases, no network: schema + parse paths)"
-    cat /tmp/nova_llm_structured_test.log
-fi
+run_case "test_llm_structured.mojo" "llm-structured (15 cases, no network: schema + parse paths)" "/tmp/nova_llm_structured_test.log"
 
 # ---------------------------------------------------------------------------
 # 126. Postgres driver helpers
@@ -3098,12 +2711,7 @@ fi
 echo ""
 echo "--- 126. Postgres driver helpers (no server needed) ---"
 
-if nova_run "$SCRIPT_DIR/test_postgres.mojo" 2>&1 | tee /tmp/nova_postgres_test.log; then
-    log_pass "postgres-helpers (hasattr_cursor: has / has-not)"
-else
-    log_fail "postgres-helpers (hasattr_cursor: has / has-not)"
-    cat /tmp/nova_postgres_test.log
-fi
+run_case "test_postgres.mojo" "postgres-helpers (hasattr_cursor: has / has-not)" "/tmp/nova_postgres_test.log"
 
 # ---------------------------------------------------------------------------
 # 127. Live vendor LLM factories (DeepSeek / Qwen / Gemini / Mistral)
