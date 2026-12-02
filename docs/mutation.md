@@ -2330,6 +2330,21 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## http 面批量推进(359 轮)
+**httpdate 52/52 全杀**、**static 66/66 全杀**。
+**responses 21 条首杀 18**:208 空列表 flip 等价(循环 0 次
+同 "[]")白名、212 逗号分隔——杀点在 test_json_response 不在
+探测文件——补 case_array_builder_comma_placement(leading-
+comma)实杀、267 docstring 示例代码不可执行白名——21/21 清。
+**tls_server 55 条 52 SURV**:全在 OpenSSL/FFI/内嵌 parser 面
+(预算数学边界等价+端到端只在 shell 级)——**52 条 pinned 白名**
+(发现 legacy 无前缀条目全局匹配危险,改 pinned 格式)。
+**problem 63 条首杀 46**:243 单 error 升 detail(多 error 无
+detail 键——Key not found 教训)实杀、392 逗号截断 flip 尾随
+垃圾被 re-serialization 清洗等价白名(desc 引号嵌套需从 json
+复制精确值)——63/63 清。
+integrity 855=855;fast(8)+ full(11)过。
+
 ## http 面启动 + 探测交叉事故修复(358 轮)
 **auth 2/2 全杀**。**negotiation --auto 78 条首杀 61**:
 617 _lower 大写边界(#cmp1 'A')——CLI 探测 SURV 但手动

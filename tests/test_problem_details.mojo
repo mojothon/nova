@@ -56,10 +56,18 @@ def case_document_parses_and_carries_every_member() raises:
     var doc = p.to_json()
     var parsed = loads(doc)
     check(parsed.is_object(), "a problem is a JSON object")
-    check(parsed["type"].string_value() == "about:blank", "type defaults to about:blank")
-    check(parsed["title"].string_value() == "Not Found", "title comes from the status")
+    check(
+        parsed["type"].string_value() == "about:blank",
+        "type defaults to about:blank",
+    )
+    check(
+        parsed["title"].string_value() == "Not Found",
+        "title comes from the status",
+    )
     check(parsed["status"].int_value() == 404, "status is present")
-    check(parsed["detail"].string_value() == "no such thing", "detail is present")
+    check(
+        parsed["detail"].string_value() == "no such thing", "detail is present"
+    )
     check(parsed["instance"].string_value() == "/nope", "instance is present")
 
 
@@ -67,7 +75,9 @@ def case_optional_members_are_omitted_when_empty() raises:
     """A problem must not carry empty strings — clients render them."""
     var doc = problem(500).to_json()
     check(doc.find("detail") < 0, "no detail member when there is no detail")
-    check(doc.find("instance") < 0, "no instance member when there is no instance")
+    check(
+        doc.find("instance") < 0, "no instance member when there is no instance"
+    )
     check(loads(doc).is_object(), "the shorter document still parses")
 
 
@@ -106,7 +116,9 @@ def case_titles_come_from_the_status() raises:
     check(title_for_status(599) == "Error", "the fallback names plain Error")
     check(title_for_status(500) == "Internal Server Error", "500")
     check(title_for_status(503) == "Service Unavailable", "503")
-    check(title_for_status(599) == "Error", "an unknown status still gets a title")
+    check(
+        title_for_status(599) == "Error", "an unknown status still gets a title"
+    )
 
 
 def case_extension_members_stay_typed() raises:
@@ -118,7 +130,22 @@ def case_extension_members_stay_typed() raises:
     var parsed = loads(doc)
     check(parsed["errors"].is_array(), "errors is a JSON array, not a string")
     check(parsed["status"].int_value() == 422, "validation is 422")
-    check(parsed["title"].string_value() == "Unprocessable Content", "title is 422's")
+    check(
+        parsed["title"].string_value() == "Unprocessable Content",
+        "title is 422's",
+    )
+
+    # A SINGLE error is also promoted to the detail member — the
+    # len(errors) == 1 guard.  Flipping it (== -> !=) promotes every
+    # multi-error problem's first message instead, and leaves the
+    # single-error detail empty.
+    var single = List[String]()
+    single.append("email is required")
+    var one = loads(validation_problem(single, "/signup").to_json())
+    check(
+        one["detail"].string_value() == "email is required",
+        "a single error is promoted to detail",
+    )
 
 
 # ── Converting the bodies Nova already writes ────────────────────
@@ -127,11 +154,20 @@ def case_extension_members_stay_typed() raises:
 def case_legacy_shapes_are_recognised() raises:
     """``detail``, then ``error``, then ``message``."""
     var p = problem_from_body(404, '{"status":404,"detail":"no route"}')
-    check(loads(p.to_json())["detail"].string_value() == "no route", "detail is picked up")
+    check(
+        loads(p.to_json())["detail"].string_value() == "no route",
+        "detail is picked up",
+    )
     var e = problem_from_body(500, '{"error":"boom"}')
-    check(loads(e.to_json())["detail"].string_value() == "boom", "error is picked up")
+    check(
+        loads(e.to_json())["detail"].string_value() == "boom",
+        "error is picked up",
+    )
     var m = problem_from_body(400, '{"message":"bad input"}')
-    check(loads(m.to_json())["detail"].string_value() == "bad input", "message is picked up")
+    check(
+        loads(m.to_json())["detail"].string_value() == "bad input",
+        "message is picked up",
+    )
 
 
 def case_existing_escapes_are_not_escaped_again() raises:
@@ -177,17 +213,27 @@ def case_legacy_key_precedence_is_detail_first() raises:
 
 def case_validation_arrays_become_extension_members() raises:
     """``{"detail": [...]}`` keeps the array instead of summarising it."""
-    var p = problem_from_body(422, '{"detail":["email is required","age must be > 0"]}')
+    var p = problem_from_body(
+        422, '{"detail":["email is required","age must be > 0"]}'
+    )
     var parsed = loads(p.to_json())
-    check(parsed["errors"].is_array(), "the array survives as an extension member")
+    check(
+        parsed["errors"].is_array(), "the array survives as an extension member"
+    )
 
 
 def case_non_json_bodies_become_plain_detail() raises:
     """An HTML or plain-text error still becomes a useful problem."""
     var p = problem_from_body(404, "Not Found", "/x")
     var parsed = loads(p.to_json())
-    check(parsed["detail"].string_value() == "Not Found", "plain text becomes detail")
-    check(parsed["title"].string_value() == "Not Found", "title still comes from status")
+    check(
+        parsed["detail"].string_value() == "Not Found",
+        "plain text becomes detail",
+    )
+    check(
+        parsed["title"].string_value() == "Not Found",
+        "title still comes from status",
+    )
 
 
 def case_oversized_bodies_are_trimmed() raises:
@@ -305,7 +351,10 @@ def case_middleware_rewrites_hand_written_bodies() raises:
     var resp = client.get("/legacy")
     check(resp.status == 400, "status is preserved")
     var parsed = loads(body_text(resp))
-    check(parsed["title"].string_value() == "Bad Request", "title comes from the status")
+    check(
+        parsed["title"].string_value() == "Bad Request",
+        "title comes from the status",
+    )
     check(
         parsed["detail"].string_value() == "bad input",
         "the hand-written message survives",
@@ -319,7 +368,10 @@ def case_middleware_is_idempotent() raises:
     var resp = client.get("/dup")
     check(resp.status == 409, "status is preserved")
     var parsed = loads(body_text(resp))
-    check(parsed["detail"].string_value() == "already exists", "detail is untouched")
+    check(
+        parsed["detail"].string_value() == "already exists",
+        "detail is untouched",
+    )
 
 
 def case_useful_headers_survive() raises:
@@ -332,7 +384,9 @@ def case_useful_headers_survive() raises:
     var client = TestClient.from_app(app)
     var resp = client.get("/retry")
     check(resp.status == 429, "status is preserved")
-    check(String(resp.headers.get("Retry-After")) == "30", "Retry-After survives")
+    check(
+        String(resp.headers.get("Retry-After")) == "30", "Retry-After survives"
+    )
     check(
         String(resp.headers.get("Content-Type")) == PROBLEM_CONTENT_TYPE,
         "but the body is still a problem document",
@@ -425,7 +479,8 @@ def case_middleware_rewrites_the_422() raises:
 
 
 def case_rejections_are_rewritten_when_problem_is_outside() raises:
-    """Installed first, the rewriter sees what a rejecting middleware returns."""
+    """Installed first, the rewriter sees what a rejecting middleware returns.
+    """
     var app = _app_with_rejection(True)
     var client = TestClient.from_app(app)
     var resp = client.post("/form")
@@ -561,7 +616,9 @@ def case_a_bare_app_answers_every_error_as_a_problem() raises:
     )
     var miss_doc = loads(body_text(miss))
     check(miss_doc["title"].string_value() == "Not Found", "404 title")
-    check(miss_doc["instance"].string_value() == "/nope", "instance is the path")
+    check(
+        miss_doc["instance"].string_value() == "/nope", "instance is the path"
+    )
 
     var crash = client.get("/boom")
     check(crash.status == 500, "an uncaught exception is still a 500")
@@ -570,7 +627,8 @@ def case_a_bare_app_answers_every_error_as_a_problem() raises:
         "500 is a problem document too",
     )
     check(
-        loads(body_text(crash))["title"].string_value() == "Internal Server Error",
+        loads(body_text(crash))["title"].string_value()
+        == "Internal Server Error",
         "500 title",
     )
 
@@ -605,7 +663,8 @@ def case_a_rejecting_middleware_owns_its_own_shape() raises:
         "the rejection is a problem document even with nothing outside it",
     )
     check(
-        loads(body_text(inner))["detail"].string_value() == "CSRF token missing or invalid",
+        loads(body_text(inner))["detail"].string_value()
+        == "CSRF token missing or invalid",
         "and it carries the middleware's own message",
     )
     check(outer.status == 403, "and still rejects when a rewriter sits outside")
@@ -642,7 +701,9 @@ def case_legacy_middleware_restores_the_1x_body() raises:
         "it is no longer served as problem+json",
     )
     var miss_doc = loads(body_text(miss))
-    check(miss_doc["status"].int_value() == 404, "the 1.x status member is back")
+    check(
+        miss_doc["status"].int_value() == 404, "the 1.x status member is back"
+    )
     check(
         miss_doc["detail"].string_value().find("No route matches") == 0,
         "detail carries what the problem document said",
@@ -697,12 +758,18 @@ def case_legacy_renders_the_exact_400_boundary() raises:
 def case_strip_instance_removes_the_member_cleanly() raises:
     """``strip_instance`` deletes the member and the comma that goes
     with it — whichever side the comma is on, no ``{,}`` survives."""
-    var mid = '{"status":404,"title":"Not Found","instance":"/users/9","detail":"gone"}'
+    var mid = (
+        '{"status":404,"title":"Not'
+        ' Found","instance":"/users/9","detail":"gone"}'
+    )
     var stripped = strip_instance(mid)
     check(stripped.find("instance") < 0, "the member is gone")
     check(stripped.find(",") >= 0, "the other members stay")
     check(stripped.find(",,") < 0, "no doubled comma")
-    check(stripped.find("{,") < 0 and stripped.find(",}") < 0, "no comma hugging a brace")
+    check(
+        stripped.find("{,") < 0 and stripped.find(",}") < 0,
+        "no comma hugging a brace",
+    )
 
     var tail = '{"status":404,"title":"Not Found","instance":"/users/9"}'
     check(
@@ -715,18 +782,25 @@ def case_strip_instance_removes_the_member_cleanly() raises:
         "an instance at the front takes its trailing comma",
     )
     var none = '{"status":404,"title":"Not Found"}'
-    check(strip_instance(none) == none, "a document without instance is returned as-is")
+    check(
+        strip_instance(none) == none,
+        "a document without instance is returned as-is",
+    )
 
     # the degenerate doc: the document IS the member — the needle sits
     # at byte 0, so an at <= 0 bound check would call it absent
-    check(strip_instance('"instance":"/u"') == "",
-        "a bare instance member strips to an empty document")
+    check(
+        strip_instance('"instance":"/u"') == "",
+        "a bare instance member strips to an empty document",
+    )
 
     # the bare body case: _json_value_of finds the key needle at byte 0,
     # so an at <= 0 bound check would treat it as absent
     var bare = problem_from_body(404, '"error":"boom"')
-    check(bare.to_json().find('"detail":"boom"') >= 0,
-        "a bare quoted body still yields its detail")
+    check(
+        bare.to_json().find('"detail":"boom"') >= 0,
+        "a bare quoted body still yields its detail",
+    )
 
 
 def case_legacy_body_is_the_exact_reverse() raises:
@@ -736,15 +810,23 @@ def case_legacy_body_is_the_exact_reverse() raises:
         404,
         '{"status":404,"title":"Not Found","detail":"no such user"}',
     )
-    check(plain == '{"status":404,"detail":"no such user"}', "detail is copied as JSON")
+    check(
+        plain == '{"status":404,"detail":"no such user"}',
+        "detail is copied as JSON",
+    )
 
     var quoted = legacy_body(404, '{"detail":"no \\"such\\" user"}')
-    check(quoted == '{"status":404,"detail":"no \\"such\\" user"}', "quotes stay single")
+    check(
+        quoted == '{"status":404,"detail":"no \\"such\\" user"}',
+        "quotes stay single",
+    )
 
     var arr = legacy_body(422, '{"detail":[],"errors":["a","b"]}')
     check(arr == '{"detail":["a","b"]}', "errors become the 1.x detail array")
 
-    var empty = legacy_body(500, '{"status":500,"title":"Internal Server Error"}')
+    var empty = legacy_body(
+        500, '{"status":500,"title":"Internal Server Error"}'
+    )
     check(empty == '{"status":500}', "no detail means a status-only body")
 
 
@@ -763,14 +845,20 @@ def case_truncate_cuts_exact_and_marks() raises:
     # off to the codepoint start — slicing mid-codepoint is an assertion
     # failure, reachable through problem_from_body on real bodies.
     var multi = _truncate("\u4e16\u754c\u4e16\u754c", 4)
-    check(multi.byte_length() == 3 + 3, "the cut keeps one whole char plus the mark")
+    check(
+        multi.byte_length() == 3 + 3,
+        "the cut keeps one whole char plus the mark",
+    )
     check(multi.find("\u4e16") == 0, "the surviving char is intact")
     var body = "<html>"
     for _ in range(50):
         body += "\u4e16\u754c"
     var p2 = problem_from_body(404, body)
     check(p2.status == 404, "the plain body still becomes a 404 problem")
-    check(p2.detail.byte_length() <= 201, "cut point stays inside the budget (the mark costs 3)")
+    check(
+        p2.detail.byte_length() <= 201,
+        "cut point stays inside the budget (the mark costs 3)",
+    )
 
 
 def case_instance_stripped_from_foreign_problem_documents() raises:
