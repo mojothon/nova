@@ -1,0 +1,8 @@
+{
+ "src/nova/core/fsio.mojo#auto": {
+  "crashed": 4,
+  "date": "2026-12-03 03:16",
+  "killed": 16,
+  "total": 20
+ }
+}

@@ -8636,6 +8636,27 @@ def audit_whitelist():
         print(f"    {e}")
     return not (stale or dup or residue)
 
+
+STATUS_FILE = ROOT / ".mutation_status.json"
+
+
+def _load_status() -> dict:
+    try:
+        return json.loads(STATUS_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def _save_status(entry: dict) -> None:
+    try:
+        st = _load_status()
+        st[entry["module"] + "#" + entry["mode"]] = {
+            k: v for k, v in entry.items() if k != "module" and k != "mode"
+        }
+        STATUS_FILE.write_text(json.dumps(st, indent=1, sort_keys=True))
+    except Exception as e:
+        print(f"status persist failed: {e}", file=sys.stderr)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--module", required=False, help="module key or path")
@@ -8658,8 +8679,25 @@ def main():
     args = ap.parse_args()
 
     if args.list:
+        st = _load_status()
+        auto_state = {}
+        for k, v in st.items():
+            m, mode = k.rsplit("#", 1)
+            if mode == "auto":
+                auto_state[m] = v
         for m, (t, rules) in MUTANTS.items():
-            print(f"{m}  ({len(rules)} mutants, {t})")
+            line = f"{m}  ({len(rules)} curated mutants, {t})"
+            v = auto_state.get(m)
+            if v is None:
+                line += "  [auto: --]"
+            elif v.get("total", 0) == 0:
+                line += "  [auto: baseline-fail]"
+            else:
+                surv = v.get("total", 0) - v.get("killed", 0) - v.get("crashed", 0)
+                tag = "CLEAN" if surv == 0 else f"DIRTY:{surv}SURV"
+                line += f"  [auto: {tag} {v['date']}]"
+        # noqa: E501 on purpose
+            print(line)
         return
 
     if args.audit_whitelist:
@@ -8727,6 +8765,9 @@ def main():
         print(f"BASELINE-FAIL: the unmutated suite is not green ({b_status})",
               file=sys.stderr)
         print((b_detail or "")[-400:], file=sys.stderr)
+        _save_status({"module": mod, "mode": "baseline-fail",
+                      "total": len(rules), "killed": 0, "crashed": 0,
+                      "date": time.strftime("%Y-%m-%d %H:%M")})
         if args.json:
             print(json.dumps({"module": mod, "mode": "baseline-fail",
                               "killed": 0, "total": len(rules),
@@ -8792,6 +8833,9 @@ def main():
     killed = sum(1 for r in strict if r["status"] == "KILLED")
     crashed = sum(1 for r in results if r["status"] == "CRASHED")
     total = len(strict)
+    _save_status({"module": mod, "mode": "auto" if args.auto else "curated",
+                  "total": total, "killed": killed, "crashed": crashed,
+                  "date": time.strftime("%Y-%m-%d %H:%M")})
     if args.json:
         print(json.dumps({"module": mod, "mode": "auto" if args.auto else "curated",
                           "killed": killed, "total": total, "crashed": crashed,

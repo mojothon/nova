@@ -2330,6 +2330,14 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## --list 状态可视化(368 轮)
+**mutate.py 新增探测状态持久化**:每次探测把
+{total/killed/crashed/date} 写入 .mutation_status.json;
+--list 现按 module 显示 [auto: CLEAN|DIRTY:N|baseline-fail|
+--] 列(CLEAN 口径 = total-killed-crashed==0,crashed 也算
+死)。/tmp 历史 json 已被清理,状态从此轮起积累(fsio
+CLEAN 首条;20=16K+4C+3B)。fast 过。
+
 ## 白名复核续(367 轮)
 **四大白名头复核全过**:sqlite_ffi(1/36)、pg/_ffi(28/35)、
 mcp/types(2/13)、http/client(17/30)——全部良性,无瘦身项。
