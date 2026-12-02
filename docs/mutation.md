@@ -2330,6 +2330,15 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 带 tag 面重扫(379 轮)
+#tag 匹配 bug 修复后的受影响面复查:三个白名大头面
+重跑 --auto——redis_client 76=45K+30B+0S、pg/_ffi 35=
+6K+28B+0S、sqlite_ffi 36=35K+1B+0S,**全 0 SURV**:
+历史白名与修复后 matcher 判定完全一致,修复前人工
+处理无遗漏(修复前白名不生效→SURV 全量显示→逐条
+验证过,无假 CLEAN)。补 378 轮遗漏的棘轮基线行提交。
+fast 过。
+
 ## #tag 白名匹配 bug + app_handler 双面清零(378 轮)
 **工具 bug(重大)**:#tag 面(#bodylimit)的 benign 匹配失效
 ——mod 含 tag 时键拼成 `mojo#tag#auto` 双井号永不命中,

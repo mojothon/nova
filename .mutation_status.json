@@ -28,5 +28,23 @@
   "date": "2026-12-03 03:38",
   "killed": 3,
   "total": 3
+ },
+ "src/nova/orm/pg/_ffi.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 07:40",
+  "killed": 6,
+  "total": 7
+ },
+ "src/nova/orm/sqlite_ffi.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 07:43",
+  "killed": 35,
+  "total": 35
+ },
+ "src/nova/tasks/redis_client.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 07:34",
+  "killed": 45,
+  "total": 46
  }
 }

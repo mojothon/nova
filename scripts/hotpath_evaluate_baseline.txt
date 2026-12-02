@@ -225,3 +225,4 @@ src/nova/ws/bus.mojo 0
 src/nova/ws/heartbeat.mojo 0
 src/nova/ws/__init__.mojo 0
 src/nova/ws/room.mojo 0
+src/nova/assembly/__init__.mojo 0
