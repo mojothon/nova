@@ -1,4 +1,10 @@
 {
+ "src/nova/agent/state_cell.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:12",
+  "killed": 4,
+  "total": 4
+ },
  "src/nova/agent/state_cell.mojo#gate#curated": {
   "crashed": 0,
   "date": "2026-12-03 10:57",
@@ -142,6 +148,42 @@
   "date": "2026-12-03 03:38",
   "killed": 3,
   "total": 3
+ },
+ "src/nova/observability/trace/context.mojo#bounds#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:10",
+  "killed": 5,
+  "total": 5
+ },
+ "src/nova/observability/trace/context.mojo#charset#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:11",
+  "killed": 5,
+  "total": 5
+ },
+ "src/nova/observability/trace/context.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:08",
+  "killed": 4,
+  "total": 4
+ },
+ "src/nova/observability/trace/context.mojo#parent#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:11",
+  "killed": 2,
+  "total": 2
+ },
+ "src/nova/observability/trace/native.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:12",
+  "killed": 4,
+  "total": 4
+ },
+ "src/nova/observability/trace/native.mojo#tracestate#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 11:12",
+  "killed": 4,
+  "total": 4
  },
  "src/nova/orm/pg/_ffi.mojo#auto": {
   "crashed": 1,

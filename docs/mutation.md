@@ -2330,6 +2330,11 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## trace 系七面清零(384 轮)
+trace context(主/bounds/charset/parent)、native(主/
+tracestate)、state_cell 主面 curated 探测:28 条全 K、
+0 SURV。fast 过。
+
 ## app.mojo 九面收口(383 轮)
 curated 口径五面全杀(openapidocs 4/4、rawpost 1/1、
 startup 1/1、state_cell#gate 1/1、#global 4/4)。
