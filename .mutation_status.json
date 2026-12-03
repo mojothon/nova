@@ -11,6 +11,18 @@
   "killed": 2,
   "total": 3
  },
+ "src/nova/assembly/app_handler.mojo#legacy#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 08:00",
+  "killed": 7,
+  "total": 8
+ },
+ "src/nova/assembly/app_handler.mojo#purelane#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 08:08",
+  "killed": 2,
+  "total": 3
+ },
  "src/nova/core/fsio.mojo#auto": {
   "crashed": 4,
   "date": "2026-12-03 03:16",

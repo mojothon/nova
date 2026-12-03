@@ -2330,6 +2330,12 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## app_handler 四面收口(380 轮)
+#legacy/#purelane 两面 --auto 首跑:#legacy 17=7K+9B+0S、
+#purelane 17=2K+14B+0S——**app_handler 四测试口径全 CLEAN**
+(testclient/bodylimit/legacy/purelane,--list 四行全绿)
+matcher 对带 tag 面完全生效。fast 过。
+
 ## 带 tag 面重扫(379 轮)
 #tag 匹配 bug 修复后的受影响面复查:三个白名大头面
 重跑 --auto——redis_client 76=45K+30B+0S、pg/_ffi 35=
