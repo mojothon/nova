@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## app.mojo 九面收口(383 轮)
+curated 口径五面全杀(openapidocs 4/4、rawpost 1/1、
+startup 1/1、state_cell#gate 1/1、#global 4/4)。
+--auto 口径:#lifecycle/#openapi 各 16=0K+5B+11S——11 条
+全为 openapi 路由豁免/SSL 守卫域外,8 条唯一行 flip 手动
+test_openapi_auto exit 0 + 3 条 #cmp2 同模式入白名。
+**踩坑:note 首行误含 anchor 导致自重复行**(integrity
+1006/1005 抓出)——白名插入脚本 note 不应再含锚行。
+integrity 1005=1005 audit 全 healthy。fast 过。
+
 ## 补漏六面(382 轮)
 negotiation#cond 78=62K+16B+0S、#etag 78=61K+17B+0S、
 #auto 78=62K+16B+0S;json_escape#scan 56=49K+6B+0S、

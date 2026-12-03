@@ -1,4 +1,46 @@
 {
+ "src/nova/agent/state_cell.mojo#gate#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:57",
+  "killed": 1,
+  "total": 1
+ },
+ "src/nova/agent/state_cell.mojo#global#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:57",
+  "killed": 4,
+  "total": 4
+ },
+ "src/nova/app.mojo#lifecycle#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 11:00",
+  "killed": 0,
+  "total": 11
+ },
+ "src/nova/app.mojo#openapi#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 11:02",
+  "killed": 0,
+  "total": 11
+ },
+ "src/nova/app.mojo#openapidocs#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:52",
+  "killed": 4,
+  "total": 4
+ },
+ "src/nova/app.mojo#rawpost#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:52",
+  "killed": 1,
+  "total": 1
+ },
+ "src/nova/app.mojo#startup#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:54",
+  "killed": 1,
+  "total": 1
+ },
  "src/nova/assembly/app_handler.mojo#auto": {
   "crashed": 1,
   "date": "2026-12-03 07:08",
