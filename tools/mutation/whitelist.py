@@ -1863,6 +1863,9 @@ BENIGN_SURVIVORS = {
     "src/nova/assembly/app_handler.mojo#auto: line 595 flip 'if len(resp.body) > 0:'",
     "src/nova/assembly/app_handler.mojo#auto: line 597 flip 'if String(resp.headers.get(\"Content-Type\")).byte_length() > 0:'",
     "src/nova/assembly/app_handler.mojo#auto: line 602 flip 'if allow.byte_length() > 0:'",
+    # query 295 (381 轮): _exec_first 无 limit 时补 1;flip 后改写已有 limit,
+    # 但 fetch_one 只取一行——功能等价,手动 test_orm exit 0。
+    "src/nova/orm/query.mojo#auto: line 295 flip 'if self._limit_value == 0:'",
     # orm/mysql auto flips (208 轮定性): line 186 (last_row_id > 0)
     # guards a cursor.lastrowid read that only executes against a
     # real MySQL server — unreachable in the offline DSN unit

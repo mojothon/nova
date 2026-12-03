@@ -47,6 +47,54 @@
   "killed": 6,
   "total": 7
  },
+ "src/nova/orm/query.mojo#bare#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 08:59",
+  "killed": 25,
+  "total": 25
+ },
+ "src/nova/orm/query.mojo#groupby#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 09:02",
+  "killed": 25,
+  "total": 25
+ },
+ "src/nova/orm/query.mojo#limoff#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 08:52",
+  "killed": 25,
+  "total": 25
+ },
+ "src/nova/orm/query.mojo#ops#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 08:56",
+  "killed": 25,
+  "total": 25
+ },
+ "src/nova/orm/query.mojo#orderby#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 09:05",
+  "killed": 25,
+  "total": 25
+ },
+ "src/nova/orm/query.mojo#proj#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 08:41",
+  "killed": 25,
+  "total": 26
+ },
+ "src/nova/orm/query.mojo#updexec#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 08:49",
+  "killed": 25,
+  "total": 25
+ },
+ "src/nova/orm/query.mojo#wherejoins#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 09:08",
+  "killed": 25,
+  "total": 25
+ },
  "src/nova/orm/sqlite_ffi.mojo#auto": {
   "crashed": 0,
   "date": "2026-12-03 07:43",

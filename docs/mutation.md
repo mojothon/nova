@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## query 八面清零(381 轮)
+orm/query 七个 tag 面 + 主面 --auto 首跑,各 29=25K+4B+
+0S(proj/updexec/limoff/ops/bare/groupby/orderby/
+wherejoins)——**query 全清**。唯一 SURV:295 行
+_exec_first 无 limit 补 1 的守卫 flip——fetch_one 只取
+一行,功能等价(手动 test_orm exit 0)白名。
+**踩坑:desc 引号形式**——flip 后代码用单引号包裹,
+白名键抄成双引号永不命中(integrity 计数对账抓不到
+引号错,靠复验 SURV 暴露)。integrity 994=994。
+
 ## app_handler 四面收口(380 轮)
 #legacy/#purelane 两面 --auto 首跑:#legacy 17=7K+9B+0S、
 #purelane 17=2K+14B+0S——**app_handler 四测试口径全 CLEAN**
