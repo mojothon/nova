@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 补漏六面(382 轮)
+negotiation#cond 78=62K+16B+0S、#etag 78=61K+17B+0S、
+#auto 78=62K+16B+0S;json_escape#scan 56=49K+6B+0S、
+datetime#localnow 29=24K+3B+0S、httpdate#auto 52=
+40K+12B+0S——六面全清。**口径澄清**:#reval/#array 两面
+curated 2/2、1/1 全杀(面设计本意);其 --auto 40/17 SURV
+是域外绑定噪音(面绑 static/json_response 但 auto 集
+覆盖协商逻辑)——**curated>0 的面以 curated 为口径**。
+fast 过。
+
 ## query 八面清零(381 轮)
 orm/query 七个 tag 面 + 主面 --auto 首跑,各 29=25K+4B+
 0S(proj/updexec/limoff/ops/bare/groupby/orderby/

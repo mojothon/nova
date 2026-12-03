@@ -23,11 +23,71 @@
   "killed": 2,
   "total": 3
  },
+ "src/nova/core/datetime.mojo#localnow#auto": {
+  "crashed": 2,
+  "date": "2026-12-03 10:41",
+  "killed": 24,
+  "total": 26
+ },
  "src/nova/core/fsio.mojo#auto": {
   "crashed": 4,
   "date": "2026-12-03 03:16",
   "killed": 16,
   "total": 20
+ },
+ "src/nova/core/json_escape.mojo#scan#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 10:37",
+  "killed": 49,
+  "total": 50
+ },
+ "src/nova/http/httpdate.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 10:43",
+  "killed": 40,
+  "total": 40
+ },
+ "src/nova/http/negotiation.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 10:23",
+  "killed": 62,
+  "total": 62
+ },
+ "src/nova/http/negotiation.mojo#cond#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 09:36",
+  "killed": 62,
+  "total": 62
+ },
+ "src/nova/http/negotiation.mojo#etag#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 09:58",
+  "killed": 61,
+  "total": 61
+ },
+ "src/nova/http/negotiation.mojo#reval#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 10:15",
+  "killed": 19,
+  "total": 59
+ },
+ "src/nova/http/negotiation.mojo#reval#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:16",
+  "killed": 2,
+  "total": 2
+ },
+ "src/nova/http/responses.mojo#array#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 10:46",
+  "killed": 3,
+  "total": 20
+ },
+ "src/nova/http/responses.mojo#array#curated": {
+  "crashed": 0,
+  "date": "2026-12-03 10:47",
+  "killed": 1,
+  "total": 1
  },
  "src/nova/http/static.mojo#auto": {
   "crashed": 0,
