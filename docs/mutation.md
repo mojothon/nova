@@ -2330,6 +2330,14 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## --auto 扫尾八面(385 轮)
+md5 10=8K+2B、sha256/sha512 各 1B、router 36=22K+7B、
+py_capi 1B、i18n 两面 42+13 全清、transport 54=39K+
+15B+0S——八面 0 SURV。**踩坑:探测被 shell idle timeout
+杀时源码残留 mutant**(restore 未执行)→transport 测试
+假挂+baseline 假红;git checkout 恢复后无真回归。长探测
+改 nohup 后台+定期轮询。fast 过。
+
 ## trace 系七面清零(384 轮)
 trace context(主/bounds/charset/parent)、native(主/
 tracestate)、state_cell 主面 curated 探测:28 条全 K、

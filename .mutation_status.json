@@ -149,6 +149,18 @@
   "killed": 3,
   "total": 3
  },
+ "src/nova/i18n/core.mojo#auto#auto": {
+  "crashed": 1,
+  "date": "2026-12-03 12:44",
+  "killed": 27,
+  "total": 28
+ },
+ "src/nova/i18n/middleware.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 12:45",
+  "killed": 12,
+  "total": 12
+ },
  "src/nova/observability/trace/context.mojo#bounds#curated": {
   "crashed": 0,
   "date": "2026-12-03 11:10",
@@ -245,10 +257,52 @@
   "killed": 35,
   "total": 35
  },
+ "src/nova/py_capi.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 12:29",
+  "killed": 0,
+  "total": 0
+ },
+ "src/nova/routing/router.mojo#auto#auto": {
+  "crashed": 7,
+  "date": "2026-12-03 11:31",
+  "killed": 22,
+  "total": 29
+ },
+ "src/nova/security/md5.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 11:21",
+  "killed": 8,
+  "total": 8
+ },
+ "src/nova/security/sha256.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 11:21",
+  "killed": 0,
+  "total": 0
+ },
+ "src/nova/security/sha512.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 11:21",
+  "killed": 0,
+  "total": 0
+ },
  "src/nova/tasks/redis_client.mojo#auto": {
   "crashed": 1,
   "date": "2026-12-03 07:34",
   "killed": 45,
   "total": 46
+ },
+ "src/nova/testing/transport.mojo#auto#auto": {
+  "crashed": 0,
+  "date": "2026-12-03 14:24",
+  "killed": 39,
+  "total": 39
+ },
+ "src/nova/testing/transport.mojo#auto#baseline-fail": {
+  "crashed": 0,
+  "date": "2026-12-03 13:18",
+  "killed": 0,
+  "total": 54
  }
 }
