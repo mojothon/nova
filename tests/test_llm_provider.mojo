@@ -730,6 +730,55 @@ def test_anthropic_delta_text() raises:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+def test_anthropic_response_normalized() raises:
+    """``from_anthropic`` normalises the wire shape into the neutral
+    response: text blocks concatenated, tool_use blocks rewritten into
+    the neutral tool_calls array (type "function", arguments JSON),
+    usage read off input/output_tokens, stop_reason mapped."""
+    # Text-only: content concatenated in block order, usage mapped.
+    var v = loads(
+        '{"id":"msg_1","type":"message","role":"assistant",'
+        '"model":"claude-sonnet-4",'
+        '"content":[{"type":"text","text":"Hello!"},'
+        '{"type":"text","text":" Again"}],'
+        '"stop_reason":"end_turn",'
+        '"usage":{"input_tokens":12,"output_tokens":6}}'
+    )
+    var r = ChatResponse.from_anthropic(v)
+    assert_true(r.content == "Hello! Again", "text blocks concatenated: " + r.content)
+    assert_true(r.model == "claude-sonnet-4", "model carried")
+    assert_true(r.prompt_tokens == 12, "input_tokens -> prompt_tokens")
+    assert_true(r.completion_tokens == 6, "output_tokens -> completion_tokens")
+    assert_true(r.finish_reason == "stop", "end_turn mapped: " + r.finish_reason)
+    assert_true(r.tool_calls == "", "no tool blocks -> empty tool_calls")
+
+    # tool_use block: neutralised into the OpenAI-compatible shape.
+    var v2 = loads(
+        '{"id":"msg_2","model":"claude-sonnet-4",'
+        '"content":[{"type":"text","text":"calling"},'
+        '{"type":"tool_use","id":"t1","name":"add",'
+        '"input":{"a":1,"b":2}}],'
+        '"stop_reason":"tool_use",'
+        '"usage":{"input_tokens":3,"output_tokens":4}}'
+    )
+    var r2 = ChatResponse.from_anthropic(v2)
+    assert_true(r2.content == "calling", "text before the tool block kept")
+    print("DEBUG tc=" + r2.tool_calls)
+    assert_true(r2.tool_calls.find('"type":"function"') >= 0,
+        "no provider spelling leak: " + r2.tool_calls)
+    assert_true(r2.tool_calls.find('"name":"add"') >= 0, "tool name carried")
+    assert_true(r2.tool_calls.find('\\\"a\\\":1') >= 0 and r2.tool_calls.find('\\\"b\\\":2') >= 0,
+        "tool arguments are the dumped input, not an empty object")
+    print("DEBUG tool_calls=" + r2.tool_calls)
+    assert_true(r2.finish_reason == "tool_calls", "tool_use stop mapped")
+
+    # Plain-string content (some proxies send it) is not dropped.
+    var v3 = loads(
+        '{"model":"m","content":"plain string","stop_reason":"end_turn"}'
+    )
+    var r3 = ChatResponse.from_anthropic(v3)
+    assert_true(r3.content == "plain string", "string content kept")
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -759,6 +808,7 @@ def main() raises:
     tests.append("test_openai_sse_frames")
     tests.append("test_frame_usage_openai")
     tests.append("test_frame_usage_anthropic")
+    tests.append("test_anthropic_response_normalized")
     tests.append("test_anthropic_delta_text")
 
     for i in range(len(tests)):
@@ -815,6 +865,8 @@ def main() raises:
                 test_frame_usage_anthropic()
             if name == "test_anthropic_delta_text":
                 test_anthropic_delta_text()
+            if name == "test_anthropic_response_normalized":
+                test_anthropic_response_normalized()
             passed += 1
             print("  PASS " + name)
         except e:

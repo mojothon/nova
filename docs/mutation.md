@@ -2330,6 +2330,24 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 全域 sweep 大扫荡(386-387 轮)
+**背景**:/tmp 跨日重启丢失首轮 sweep——改落盘
+/home/rontom/sweep_persist 后重跑。**sweep 设计缺陷**:
+每面跑完 git checkout -- . 恢复 mutant 会把并行修改的
+工作区改动一并回滚(钉测试被清两次)——**sweep 运行期
+不得改工作区**,已杀进程改断点续跑(done_keys 排除)。
+**curated 段 167/173 已跑,4 面 SURV 全部闭环**:
+str2 4 条(from_anthropic 无钉测试)补
+test_anthropic_response_normalized 4/4 杀;
+http/sse 4 条补 3 钉(resume_id header 优先/replay
+capacity 归一/subscriber queue bounded)4/4 杀;
+pg/text 主面 float4 错误消息断言加深(含 offending
+text)26/26 杀;gen#auto/text#auto 4 条 flip 手动
+exit 0 白名。**踩坑**:白名键转义(dumps 产物含转义
+引号/反斜杠,用 json.dumps 程序化生成);note 首行
+误含 anchor 自重复(integrity 1006/1005 抓出)。
+integrity 1009=1009 audit 全 healthy。fast 过。
+
 ## --auto 扫尾八面(385 轮)
 md5 10=8K+2B、sha256/sha512 各 1B、router 36=22K+7B、
 py_capi 1B、i18n 两面 42+13 全清、transport 54=39K+

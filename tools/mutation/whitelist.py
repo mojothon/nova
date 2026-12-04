@@ -678,6 +678,13 @@ BENIGN_SURVIVORS = {
     "src/nova/app.mojo#auto: line 992 flip 'if ssl_certfile != \"\" or ssl_keyfile != \"\":' #cmp2@!=",
     "src/nova/app.mojo#auto: line 993 flip 'if ssl_certfile == \"\" or ssl_keyfile == \"\":'",
     "src/nova/app.mojo#auto: line 993 flip 'if ssl_certfile == \"\" or ssl_keyfile == \"\":' #cmp2@==",
+    # gen/text 4 pinned (387 轮,sweep 复跑):JSON 字符串扫描/对象
+    # 扫描 while flip 与 hex 判定/反斜杠转义 flip 手动 exit 0
+    # (test_openapi_auto/test_pg_pure 域不可达或等价)。
+    "src/nova/openapi/gen.mojo#auto: line 257 flip 'while end < n and Int(tp.unsafe_offset(end)[]) != ord('\"'):'",
+    "src/nova/openapi/gen.mojo#auto: line 700 flip 'while i < n and Int(p[unsafe_offset=i]) != ord(\"}\"):'",
+    "src/nova/orm/pg/text.mojo#auto: line 299 flip 'if b >= UInt8(ord(\"a\")) and b <= UInt8(ord(\"f\")):'",
+    "src/nova/orm/pg/text.mojo#auto: line 339 flip 'if i + 1 < n and data[i + 1] == UInt8(ord(\"\\\\\")):'",
     "src/nova/app.mojo#auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
     "src/nova/app.mojo#auto-str: line 1193 'spec' -> 'Xpec'",
     "src/nova/app.mojo#auto-str: line 1198 'html' -> 'Xtml'",

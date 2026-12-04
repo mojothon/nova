@@ -803,7 +803,7 @@ def case_small_codec_family() raises:
         _ = decode_float32("not-a-number")
         check(False, "invalid float4 text must raise")
     except e:
-        check(String(e).find("postgres.text: invalid float4 text") >= 0,
+        check(String(e).find("invalid float4 text: 'not-a-number'") >= 0,
             "the float4 rejection names its type: " + String(e))
 
     check(is_infinite("infinity") and is_infinite("-infinity"),

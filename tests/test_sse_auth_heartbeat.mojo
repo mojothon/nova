@@ -32,6 +32,12 @@ from flare.net import SocketAddr, IpAddr
 from nova.core.request import NovaRequest
 from nova.http.sse import (
     sse_bearer_ok,
+    sse_resume_id,
+    sse_event_with_id,
+    SseReplayBuffer,
+    new_subscriber_queue,
+    subscriber_queue_full,
+    SSE_SUBSCRIBER_QUEUE_MAX,
     sse_unauthorized,
     SseHeartbeatConfig,
     HeartbeatSseChannel,
@@ -347,6 +353,61 @@ def test_sync_sse_stream_custom_content_type() raises:
     )
 
 
+def test_sse_resume_id_header_priority() raises:
+    """``Last-Event-ID`` header wins over the ``lastEventId`` query.
+
+    WHATWG § 9.2.6: a reconnecting EventSource sends the header;
+    the query param is the fallback for clients/proxies that strip it.
+    """
+    var h = HeaderMap()
+    h.set("Last-Event-ID", "from-header")
+    var both = _make_req("/events?lastEventId=from-query", h^)
+    assert_true(
+        sse_resume_id(both) == "from-header",
+        "header outranks query, got " + sse_resume_id(both),
+    )
+    var qonly = _make_req("/events?lastEventId=from-query")
+    assert_true(
+        sse_resume_id(qonly) == "from-query",
+        "query fallback works, got " + sse_resume_id(qonly),
+    )
+    var fresh = _make_req("/events")
+    assert_true(sse_resume_id(fresh) == "", "fresh connection is blank")
+
+
+def test_sse_replay_buffer_capacity() raises:
+    """Replay buffer: nonsense capacity clamps to 1, and the FIFO
+    drops the oldest event past the bound (size never exceeds it)."""
+    var clamped = SseReplayBuffer(capacity=0)
+    assert_true(clamped.capacity() == 1, "capacity=0 clamps to 1")
+    var buf = SseReplayBuffer(capacity=2)
+    for i in range(3):
+        buf.push(sse_event_with_id("e" + String(i), "payload"))
+    assert_true(buf.size() == 2, "size capped at capacity")
+
+
+def test_subscriber_queue_bounded() raises:
+    """Subscriber queue honours the documented bound; the fullness
+    check fires exactly at the cap, not before."""
+    var sub = Python.dict()
+    _ = sub.__setitem__("queue", value=new_subscriber_queue())
+    var q = sub.get(PythonObject("queue"))
+    var maxlen = Python.import_module("builtins").getattr(q, "maxlen")
+    assert_true(
+        Int(py=maxlen) == SSE_SUBSCRIBER_QUEUE_MAX,
+        "deque maxlen is the documented bound",
+    )
+    assert_true(
+        not subscriber_queue_full(sub),
+        "an empty queue is not full",
+    )
+    for i in range(SSE_SUBSCRIBER_QUEUE_MAX):
+        _ = q.append(PythonObject(i))
+    assert_true(
+        subscriber_queue_full(sub),
+        "the fullness check fires at the cap",
+    )
+
 def main() raises:
     var total = 0
     var passed = 0
@@ -368,6 +429,9 @@ def main() raises:
     tests.append("test_heartbeat_eos_after_close")
     tests.append("test_heartbeat_cancel")
     tests.append("test_heartbeat_response_headers")
+    tests.append("test_sse_resume_id_header_priority")
+    tests.append("test_sse_replay_buffer_capacity")
+    tests.append("test_subscriber_queue_bounded")
 
     for i in range(len(tests)):
         var name = tests[i]
@@ -406,6 +470,12 @@ def main() raises:
                 test_heartbeat_cancel()
             if name == "test_heartbeat_response_headers":
                 test_heartbeat_response_headers()
+            if name == "test_sse_resume_id_header_priority":
+                test_sse_resume_id_header_priority()
+            if name == "test_sse_replay_buffer_capacity":
+                test_sse_replay_buffer_capacity()
+            if name == "test_subscriber_queue_bounded":
+                test_subscriber_queue_bounded()
             passed += 1
             print("  PASS " + name)
         except e:
