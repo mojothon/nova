@@ -2330,6 +2330,17 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 剩余面收尾+reval 绑定错配修复(399 轮)
+app_handler×4(17 条各面全清)/negotiation#cond 78=62K+16B/
+negotiation#etag 78=61K+17B/mcp/client 1 INVALID 全清。
+**negotiation#reval 78=19K+19B+40 SURV——查明是绑定**
+**测试错配**:registry 把 #reval 绑到 test_static(域外),
+**q 值重评 mutant 全部域外幸存;改绑 test_negotiation 后**
+**复跑 78=62K+16B+0 SURV 全清(36 条翻真杀)**。
+**教训:tag 面绑定测试必须与该 tag 语义匹配,域外绑定**
+**会让 SURV 假象掩盖真杀**。多绑定模块复查 10 个,其余
+均为合理 tag 设计。integrity 1121=1121(白名未动)。
+
 ## span/ws/model/devtools/a2a/health 深扫(398 轮)
 trace/span、devtools 无 auto 条目;ws/app 1=0K+1B、
 orm/model 4=4K、a2a/http 7=6K+1B、health 5=5K——

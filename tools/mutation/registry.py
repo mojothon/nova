@@ -2371,7 +2371,12 @@ MUTANTS = {
          'if c0 >= 97 and c0 <= 122:\n        pass\n    if c1 >= 65 and c1 <= 90:',
          'month name first-letter case fold dropped'),
     ]),
-    "src/nova/http/negotiation.mojo#reval": ("tests/test_static.mojo", [
+    # 399 轮:绑定测试从 test_static 改为 test_negotiation——reval 的
+    # q 值重评/条件请求语义由 test_negotiation 钉(test_static 对这些
+    # mutant 是域外,--auto 40 条 SURV 全是域外噪音;换绑后其中 36
+    # 条被 test_negotiation 真杀)。#etag 的两条 date mutant 语义归属
+    # 此面,绑定测试同理改为 test_negotiation。
+    "src/nova/http/negotiation.mojo#reval": ("tests/test_negotiation.mojo", [
         ('return last_modified <= since', 'return last_modified < since',
          'second-equal date no longer answers 304'),
         ('if last_modified < 0 or if_modified_since.byte_length() == 0:',
