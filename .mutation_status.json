@@ -149,6 +149,12 @@
   "killed": 2,
   "total": 2
  },
+ "src/nova/http/client.mojo#baseline-fail": {
+  "crashed": 0,
+  "date": "2026-12-04 22:50",
+  "killed": 0,
+  "total": 30
+ },
  "src/nova/http/httpdate.mojo#auto#auto": {
   "crashed": 0,
   "date": "2026-12-03 10:43",
@@ -287,11 +293,29 @@
   "killed": 32,
   "total": 36
  },
+ "src/nova/mcp/sse.mojo#baseline-fail": {
+  "crashed": 0,
+  "date": "2026-12-04 22:32",
+  "killed": 0,
+  "total": 14
+ },
+ "src/nova/mcp/types.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 22:43",
+  "killed": 11,
+  "total": 11
+ },
  "src/nova/middlewares/compression.mojo#auto": {
   "crashed": 0,
   "date": "2026-12-04 22:20",
   "killed": 29,
   "total": 49
+ },
+ "src/nova/middlewares/configs.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 22:50",
+  "killed": 0,
+  "total": 0
  },
  "src/nova/middlewares/pipeline.mojo#curated": {
   "crashed": 0,
@@ -322,6 +346,12 @@
   "date": "2026-12-04 19:31",
   "killed": 2,
   "total": 4
+ },
+ "src/nova/observability/trace/context.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 22:32",
+  "killed": 5,
+  "total": 56
  },
  "src/nova/observability/trace/context.mojo#bounds#curated": {
   "crashed": 0,
@@ -364,6 +394,12 @@
   "date": "2026-12-04 19:47",
   "killed": 68,
   "total": 69
+ },
+ "src/nova/orm/migration.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 22:50",
+  "killed": 22,
+  "total": 25
  },
  "src/nova/orm/pg/_ffi.mojo#auto": {
   "crashed": 1,
@@ -562,6 +598,12 @@
   "date": "2026-12-03 07:34",
   "killed": 45,
   "total": 46
+ },
+ "src/nova/tasks/types.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 22:43",
+  "killed": 0,
+  "total": 0
  },
  "src/nova/testing/transport.mojo#auto#auto": {
   "crashed": 0,
