@@ -113,6 +113,12 @@
   "killed": 62,
   "total": 62
  },
+ "src/nova/http/negotiation.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-04 16:33",
+  "killed": 2,
+  "total": 2
+ },
  "src/nova/http/negotiation.mojo#etag#auto": {
   "crashed": 0,
   "date": "2026-12-03 09:58",
@@ -178,6 +184,12 @@
   "date": "2026-12-04 11:13",
   "killed": 4,
   "total": 4
+ },
+ "src/nova/mcp/client.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 16:42",
+  "killed": 8,
+  "total": 17
  },
  "src/nova/observability/trace/context.mojo#bounds#curated": {
   "crashed": 0,

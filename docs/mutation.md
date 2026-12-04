@@ -2330,6 +2330,21 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## sweep 全域收官(388 轮)
+215 面全跑完(213 sweep+negotiation/mcp/client 补跑——
+**踩坑:'\n'.join 清单无尾换行,while read 跳过最后一**
+**行**,两面漏跑补齐)。SURV 总账 82 条(上轮 13+本轮
+69)全闭环:69 条 --auto SURV 批量手动验证全 EQUIV
+(exit 0)入白名——auto mutant 集中在 logger(14)/
+llm-types(20)/mcp-client(9)/worker(5)等面,均
+域外绑定或等价。**批量脚本三踩坑**:mutate.py 无
+--list-tests(改 registry 拿绑定测试);desc 无
+#cmpK 后缀时 mut_op 须=FLIP[原 op](首版误用整行
+code 致 29 INVALID 假象);脚本内变量顺序(tgt 须在
+ORIG 读取后)。总账:215 面=4094 条 killed+benign,
+82 SURV 全闭环,0 剩余。integrity 1078=1078 audit
+全 healthy;fast 过。
+
 ## 全域 sweep 大扫荡(386-387 轮)
 **背景**:/tmp 跨日重启丢失首轮 sweep——改落盘
 /home/rontom/sweep_persist 后重跑。**sweep 设计缺陷**:
