@@ -2330,6 +2330,13 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## pg/i18n/compression 深扫(396 轮)
+pg/connection 39=5K+34B、pg/params 0(auto 无条目)、
+pg/sqlstate 12=10K+2B、i18n/middleware 13=12K+1B、
+responses 21=20K+1B 全清;**compression 49=29K+20
+SURV**(q-value 解析器字符循环)——20 条批量验证全
+EQUIV 白名。integrity 1121=1121 audit 全 healthy。
+
 ## 流解析/problem/mcp/graphql 深扫(395 轮)
 llm/streaming 6=4K+1B、llm/provider/sse 37=20K+16B、
 http/problem 63=47K+15B、mcp/dispatch 31=29K+2B、
