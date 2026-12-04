@@ -2330,6 +2330,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 安全面深扫二批+check 缓冲根修(390-391 轮)
+jwt 21=16K+5 SURV(全是 < vs <= 边界等价:expiry/nbf
+恰好相同时刻)/csrf 5=3K+2 SURV(等价)/blowfish 2=
+1B+0S/blowfish_tables 0 条——7 条批量 EQUIV 白名。
+**check.mojo 根修**:check 失败经 Python sys.stderr.write
+——pipe 下块缓冲,abort 不 flush→FAIL 消息随机丢失→
+mutate 判 CRASHED/偶发 SURVIVED(hash:87/89 复跑
+rc-4 与 rc0 交替实锤)。346 轮改 stderr 只对了一半——
+Python 层 stderr 依旧缓冲。改 os.write(2, msg.encode())
+原始 syscall 直写,三连复验 FAIL 稳定出现;hash 复验
+21=14K+0S+0C 全清。integrity 1097=1097;fast 过。
+
 ## 项目评价+高风险面深度抽查(389 轮)
 **评价**:src 228 文件 70089 行/tests 179 文件
 72449 行(比率 1.03);1117 提交(11 月以来 518);

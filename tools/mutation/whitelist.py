@@ -773,6 +773,16 @@ BENIGN_SURVIVORS = {
     "src/nova/middlewares/ratelimit.mojo#auto: line 310 flip 'if base < 0:'",
     "src/nova/middlewares/ratelimit.mojo#auto: line 314 flip 'if stripe >= STRIPES:'",
     "src/nova/middlewares/ratelimit.mojo#auto: line 319 flip 'if owner == 0:'",
+    # 391 轮安全面深扫二批(jwt/csrf/blowfish×2):jwt 5 SURV
+    # 全是 < vs <= 边界等价(expiry/nbf 恰好相同时刻),csrf 2
+    # 条 query 剥离/豁免路径等价;blowfish 1B,tables 0 条。
+    "src/nova/security/jwt.mojo#auto: line 276 flip 'if _expiry_of(claims) < _now_unix():'",
+    "src/nova/security/jwt.mojo#auto: line 283 flip 'if _claim_epoch(claims, \"nbf\") > _now_unix():'",
+    "src/nova/security/jwt.mojo#auto: line 307 flip 'if n > 0 and p[unsafe_offset=0] == 45:  # '-''",
+    "src/nova/security/jwt.mojo#auto: line 356 flip 'while i < n:'",
+    "src/nova/security/jwt.mojo#auto: line 365 flip 'if start >= end:'",
+    "src/nova/security/csrf.mojo#auto: line 83 flip 'if qmark != -1:'",
+    "src/nova/security/csrf.mojo#auto: line 86 flip 'if config.exempt_paths[i] == req_path:'",
     "src/nova/app.mojo#auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
     "src/nova/app.mojo#auto-str: line 1193 'spec' -> 'Xpec'",
     "src/nova/app.mojo#auto-str: line 1198 'html' -> 'Xtml'",

@@ -9,7 +9,7 @@ test runners catch genuine regressions.
 """
 
 from std.os import abort
-from std.python import Python
+from std.python import Python, PythonObject
 
 
 def check(cond: Bool, msg: String = "check failed") raises:
@@ -28,9 +28,15 @@ def check(cond: Bool, msg: String = "check failed") raises:
         # buffer on pipe runners, and abort() below does not flush it —
         # mutation probes (tools/mutate.py) key off "FAIL" in the
         # captured output, and a buffered-away FAIL turned real kills
-        # into phantom SURVIVED rows (measured 346 轮).  stderr is
-        # unbuffered, so the message survives the abort.
-        var err = Python.import_module("sys").stderr
-        _ = err.write("\n*** NOVA TEST FAIL: " + msg + "\n")
-        _ = err.write("    (aborting — exit 132; fix before trusting this suite)\n\n")
+        # into phantom SURVIVED rows (measured 346 轮).  Python's
+        # sys.stderr is *block-buffered* on pipes too, so even the
+        # stderr route could lose the message on abort (measured 391
+        # 轮: hash.mojo digit-guard mutants flapped between KILLED
+        # and phantom SURVIVED depending on whether the 8 KiB buffer
+        # happened to flush before the trap).  os.write(2, ...) is a
+        # raw syscall: nothing between us and the probe's pipe.
+        var osmod = Python.import_module("os")
+        var fail_msg = ("\n*** NOVA TEST FAIL: " + msg + "\n"
+            + "    (aborting — exit 132; fix before trusting this suite)\n\n")
+        _ = osmod.write(2, PythonObject(fail_msg).encode())
         abort()

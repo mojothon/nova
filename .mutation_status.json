@@ -317,10 +317,34 @@
   "killed": 5,
   "total": 5
  },
+ "src/nova/security/blowfish.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 18:46",
+  "killed": 0,
+  "total": 1
+ },
+ "src/nova/security/blowfish_tables.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 18:46",
+  "killed": 0,
+  "total": 0
+ },
+ "src/nova/security/csrf.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 18:46",
+  "killed": 3,
+  "total": 5
+ },
  "src/nova/security/hash.mojo#auto": {
   "crashed": 0,
-  "date": "2026-12-04 18:18",
-  "killed": 13,
+  "date": "2026-12-04 19:00",
+  "killed": 14,
+  "total": 14
+ },
+ "src/nova/security/jwt.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 18:44",
+  "killed": 16,
   "total": 21
  },
  "src/nova/security/md5.mojo#auto#auto": {
