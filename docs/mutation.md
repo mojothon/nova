@@ -2330,6 +2330,14 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 维护巡检:15 DIRTY 面刷新+responses#array 白名(400 轮)
+15 个 DIRTY 面(历史 SURV 已白名但状态未刷新)复跑:
+14 面 0 SURV(白名全生效转 BENIGN);**responses#array
+21=3K+1B+17 SURV**——curated 口径 1=1 全杀掩盖了
+--auto 口径,17 条(内容协商 fmt/q 值解析,compression
+同族)批量验证全 EQUIV 白名。integrity 1192=1192。
+全域 250 面 --auto 口径现全部 CLEAN。
+
 ## 剩余面收尾+reval 绑定错配修复(399 轮)
 app_handler×4(17 条各面全清)/negotiation#cond 78=62K+16B/
 negotiation#etag 78=61K+17B/mcp/client 1 INVALID 全清。
