@@ -23,6 +23,8 @@ src/nova/agent/tool.mojo 0
 src/nova/agent/types.mojo 0
 src/nova/agent/vendor.mojo 0
 src/nova/app.mojo 0
+src/nova/assembly/app_handler.mojo 0
+src/nova/assembly/__init__.mojo 0
 src/nova/cache/__init__.mojo 0
 src/nova/cache/redis_cache.mojo 0
 src/nova/cache/store.mojo 0
@@ -40,12 +42,10 @@ src/nova/concurrent.mojo 0
 src/nova/core/backpressure.mojo 0
 src/nova/core/clock.mojo 0
 src/nova/core/datetime.mojo 0
-src/nova/http/exception.mojo 0
 src/nova/core/fsio.mojo 0
 src/nova/core/__init__.mojo 0
 src/nova/core/json_escape.mojo 0
 src/nova/core/lifecycle.mojo 0
-src/nova/middlewares/pipeline.mojo 0
 src/nova/core/mmap.mojo 0
 src/nova/core/optional_deps.mojo 0
 src/nova/core/rand.mojo 0
@@ -69,7 +69,6 @@ src/nova/graphql/__init__.mojo 0
 src/nova/graphql/parser.mojo 0
 src/nova/graphql/types.mojo 0
 src/nova/grpc/__init__.mojo 0
-src/nova/assembly/app_handler.mojo 0
 src/nova/http/auth.mojo 0
 src/nova/http/body.mojo 0
 src/nova/http/cancel.mojo 0
@@ -77,12 +76,14 @@ src/nova/http/client.mojo 0
 src/nova/http/cookie.mojo 0
 src/nova/http/encoding.mojo 0
 src/nova/http/error.mojo 0
+src/nova/http/exception.mojo 0
 src/nova/http/form.mojo 0
 src/nova/http/handler.mojo 0
 src/nova/http/headers.mojo 0
 src/nova/http/http3.mojo 0
 src/nova/http/httpdate.mojo 0
 src/nova/http/__init__.mojo 0
+src/nova/http/keepalive.mojo 0
 src/nova/http/multipart.mojo 0
 src/nova/http/negotiation.mojo 0
 src/nova/http/offload.mojo 0
@@ -131,6 +132,7 @@ src/nova/middlewares/cors.mojo 0
 src/nova/middlewares/__init__.mojo 0
 src/nova/middlewares/legacy_errors.mojo 0
 src/nova/middlewares/logger.mojo 0
+src/nova/middlewares/pipeline.mojo 0
 src/nova/middlewares/problem.mojo 0
 src/nova/middlewares/ratelimit.mojo 0
 src/nova/middlewares/recovery.mojo 0
@@ -225,4 +227,3 @@ src/nova/ws/bus.mojo 0
 src/nova/ws/heartbeat.mojo 0
 src/nova/ws/__init__.mojo 0
 src/nova/ws/room.mojo 0
-src/nova/assembly/__init__.mojo 0

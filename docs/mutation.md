@@ -2330,6 +2330,21 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 池复用专项修复:KeepAliveConn 替代 flare with_pool(402 轮)
+**根因确认**:flare 0.4.1/0.4.2 的 with_pool 均不复用
+(最小实验 3 请求 on-conn 全 1),0.3.1 无法装进 mojo 1.2。
+**修复**:src/nova/http/keepalive.mojo——KeepAliveConn
+(单 TcpStream + 手写 HTTP/1.1 wire + Content-Length/
+chunked 响应解析 + Connection: close 重连),手法同 SSE
+订阅;PooledTransport 改持 KeepAliveConn;flare
+HeaderMap 不可遍历,per-request 头由连接自己维护
+(MCP session/bearer 每 RPC 同步)。
+**实证**:policy pinned 断言(rides same connection)
+恢复绿;MCP 26/26(含 pool maxPerConn>=5)全绿;
+mcp-sse/llm-e2e/a2a-client 回归绿。
+**gates 加第 9 道 http-policy**(池断言防再静默)。
+integrity 1192=1192。
+
 ## --list 公式修正+池复用回归发现(401 轮)
 **mutate.py --list 公式修正**:surv=total-killed-crashed
 把 INVALID-COMPILE 也算成 SURV,产生 5 面 DIRTY 假象——

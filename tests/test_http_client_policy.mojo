@@ -53,6 +53,7 @@ from nova.http.client import (
     _default_forcelist,
     _is_idempotent_method,
 )
+from nova.http.keepalive import KeepAliveConn
 
 comptime _BASE_KEY = "_nova_test_retry_base"
 
@@ -471,8 +472,9 @@ def case_pooled_transport_reuses_its_connection() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var plain = HttpClient(base_url=base, timeout_ms=5_000)
-    var pool = ArcPointer[HttpClient](plain^.with_pool())
+    # 402 轮:flare 0.4.x 的 with_pool 不再复用(见 PooledTransport
+    # docstring),池改持 nova 自己的 KeepAliveConn。
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
     var first = request_pooled(pool, cfg, Method.GET, base + "/count")
     var second = request_pooled(pool, cfg, Method.GET, base + "/count")
     var n_second = _reqs_on_conn(second)
@@ -501,8 +503,7 @@ def case_pooled_transport_runs_the_same_policy() raises:
     _reset(base)
     var cfg = ClientConfig(base)
     cfg.set_retry(_no_jitter(3))
-    var plain = HttpClient(base_url=base, timeout_ms=5_000)
-    var pool = ArcPointer[HttpClient](plain^.with_pool())
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
     var resp = request_pooled(pool, cfg, Method.GET, base + "/flaky")
     check(resp.status == 200, "the pooled path sees the eventual success")
     check(

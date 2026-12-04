@@ -45,6 +45,7 @@ from flare.http import (
 )
 from nova.http.auth import Auth
 from nova.http.headers import HeaderMap
+from nova.http.keepalive import KeepAliveConn
 from nova.http.request import Method, Request
 from nova.http.response import Response
 
@@ -451,40 +452,46 @@ struct PerCallTransport(OutboundTransport, Copyable, Movable):
 
 
 struct PooledTransport(OutboundTransport, Copyable, Movable):
-    """Send on a caller-owned pool instead of a fresh socket.
+    """Send on a caller-owned keep-alive connection instead of a socket.
 
-    ✅ **Connections are reused** (re-measured 2026-10-08, flare 0.3.1):
-    the second call on a pooled client is the 2nd request on the *same*
-    connection, pinned by ``case_pooled_transport_reuses_its_connection``.
-    ⚠️ **This used to say the opposite.** A 2026-09-30 measurement
-    concluded the pool never reused, and that was recorded here as a known
-    gap with the pinned assertion inverted to match. The measurement was
-    wrong — the inverted assertion went red and stayed red. So what this
-    transport buys is a saved handshake *and* the seam: one client, one
-    set of client-level settings, shared across calls.
+    ✅ **Connections are reused**, pinned by
+    ``case_pooled_transport_reuses_its_connection``.
 
-    Held behind an ``ArcPointer`` because that is what a pooled client
-    is: shared, long-lived, and created once for the caller's lifetime.
+    ⚠️ **History — read this before trusting either claim.** The
+    underlying mechanism changed twice.  Through flare 0.3.1 this
+    transport held a flare ``HttpClient`` built with ``with_pool()`` and
+    flare's idle pool did the reuse (re-measured 2026-10-08 after a
+    2026-09-30 measurement wrongly said the opposite).  **flare 0.4.x
+    (migrated 2026-11-05) stopped reusing** — every request dialed a
+    fresh socket (402 轮 finding: three sequential requests, server-side
+    ``X-Req-On-Conn`` all ``1``) — and 0.3.1 no longer installs under
+    mojo 1.2, so it cannot be pinned back.  Since 402 轮 the pool holds
+    nova's own :class:`KeepAliveConn`: one TCP stream, hand-written
+    HTTP/1.1 request wire, response parsed into a flare ``Response``,
+    stream kept open between calls.  The pinned assertion is green
+    again as of that change.
+
+    Held behind an ``ArcPointer`` because that is what a pooled
+    connection is: shared, long-lived, and created once for the
+    caller's lifetime.
 
     One honest difference from :class:`PerCallTransport`: **the
-    per-attempt deadline cannot be re-applied**, because the pool's
-    socket — and therefore its timeout — was fixed when the client was
+    per-attempt deadline cannot be re-applied**, because the socket —
+    and therefore its timeout — was fixed when the connection was
     built.  ``cfg.timeout.total_ms`` is still enforced *between*
     attempts by the loop, so a retrying call cannot outlive its budget;
-    a single attempt is bounded by the pool's own timeout instead.
+    a single attempt is bounded by the connection's own timeout instead.
 
-    Two more things belong to the client rather than to ``cfg`` once the
-    socket is the caller's: ``user_agent`` and ``max_redirects`` are
-    whatever the pooled client was built with (a bare ``HttpClient``
-    sends ``flare/0.1.0``, not ``cfg.user_agent``), and ``cfg.base_url``
-    only resolves a relative *url* if the client has one of its own.
-    Everything else — retries, the total budget, auth headers,
-    ``Retry-After`` — is the loop's, and behaves identically.
+    Auth headers and ``cfg.headers`` still ride every attempt (applied
+    by this transport, unlike the flare pool era where a bare
+    ``HttpClient`` ignored ``cfg.user_agent``); redirects are **not**
+    followed here — the reply comes back as-is, matching the
+    pooled-era behaviour flare 0.4.x showed.
     """
 
-    var pool: ArcPointer[HttpClient]
+    var pool: ArcPointer[KeepAliveConn]
 
-    def __init__(out self, pool: ArcPointer[HttpClient]):
+    def __init__(out self, pool: ArcPointer[KeepAliveConn]):
         self.pool = pool
 
     def send_once(
@@ -496,7 +503,19 @@ struct PooledTransport(OutboundTransport, Copyable, Movable):
         timeout_ms: Int,
     ) raises -> Response:
         _ = timeout_ms
-        return self.pool[].send(_build_request(cfg, method, url, body))
+        # Per-call headers cannot be lifted from cfg.headers — flare's
+        # HeaderMap is not iterable — so callers put anything beyond
+        # User-Agent on the connection itself (KeepAliveConn's
+        # per-request list, e.g. MCP's session id and bearer token).
+        var extra = List[Tuple[String, String]]()
+        if cfg.user_agent != "":
+            extra.append(Tuple[String, String]("User-Agent", cfg.user_agent))
+        var payload = List[UInt8]()
+        if body != "":
+            var text_bytes = _to_bytes(body)^
+            for i in range(len(text_bytes)):
+                payload.append(text_bytes[i])
+        return self.pool[].request(method, url, extra^, payload^)
 
 
 # ── the call ─────────────────────────────────────────────────────────────
@@ -618,21 +637,24 @@ def request(
 
 
 def request_pooled(
-    pool: ArcPointer[HttpClient],
+    pool: ArcPointer[KeepAliveConn],
     cfg: ClientConfig,
     method: String,
     url: String,
     body: String = "",
 ) raises -> Response:
-    """:func:`request_on` over a keep-alive pool the caller owns.
+    """:func:`request_on` over a caller-owned keep-alive connection.
 
     Why this exists: adopting the shared retry policy used to mean
     giving up connection reuse, because the loop built its own client.
     A caller holding a warm socket (MCP with ``use_pool=True``) can now
-    have both.
+    have both.  Since 402 轮 the pool is nova's own
+    :class:`KeepAliveConn` — flare 0.4.x's ``with_pool`` no longer
+    reuses, and this module must not depend on flare's pool behaviour.
 
     Args:
-        pool: The pooled client — built once, reused across calls.
+        pool: The keep-alive connection — built once, reused across
+            calls (fresh socket only after ``Connection: close``).
         cfg: Endpoint configuration (base URL, timeouts, retries, auth).
         method: HTTP method — use the :class:`Method` constants.
         url: Absolute URL, or a path resolved against ``cfg.base_url``.

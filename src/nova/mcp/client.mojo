@@ -41,8 +41,9 @@ from flare.tcp import TcpStream
 from flare.http import HttpDownload, Response
 
 from nova.http.client import (
-    ClientConfig, HttpClient, RetryPolicy, Timeout, request, request_pooled,
+    ClientConfig, RetryPolicy, Timeout, request, request_pooled,
 )
+from nova.http.keepalive import KeepAliveConn
 from nova.http.request import Method
 
 from nova.mcp.types import (
@@ -203,10 +204,10 @@ struct McpClient(Movable, Copyable):
     """A client connection to one remote MCP server.
 
     Thread/connection model: with ``use_pool=False`` (default) each RPC
-    opens its own one-shot ``HttpClient`` (``Connection: close``) —
+    opens its own one-shot request socket (``Connection: close``) —
     ideal for low-rate LLM-driven tool calls where the per-call dial
     cost is negligible.  With ``use_pool=True`` the client owns one
-    keep-alive-pooled ``HttpClient`` (flare ``with_pool``) for its
+    keep-alive connection (nova's own ``KeepAliveConn``) for its
     lifetime: RPCs reuse a single warm TCP connection to cleartext
     ``http://`` servers.  Copies never share the pool — every copy
     builds its own transport — and one instance is single-threaded, so
@@ -232,7 +233,7 @@ struct McpClient(Movable, Copyable):
     var connected: Bool
     var next_id: Int
     var bearer_token: String
-    var _pooled: ArcPointer[HttpClient]
+    var _pooled: ArcPointer[KeepAliveConn]
     var _pool_ready: Bool
     var _tools_cache: List[McpTool]
     var _tools_cached: Bool
@@ -253,7 +254,7 @@ struct McpClient(Movable, Copyable):
             client_name: Client name sent in ``initialize``.
             client_version: Client version sent in ``initialize``.
             timeout_ms: Per-RPC HTTP timeout in milliseconds.
-            use_pool: Use one keep-alive-pooled ``HttpClient`` held for
+            use_pool: Use one keep-alive connection held for
                 the client's lifetime (RPCs reuse a warm connection)
                 instead of a one-shot connection per RPC.  The pooled
                 transport is allocated lazily on the first RPC.
@@ -282,8 +283,8 @@ struct McpClient(Movable, Copyable):
         self.connected = False
         self.next_id = 0
         self.bearer_token = ""
-        self._pooled = ArcPointer[HttpClient](
-            HttpClient(timeout_ms=self.timeout_ms)
+        self._pooled = ArcPointer[KeepAliveConn](
+            KeepAliveConn(self.base_url, self.timeout_ms)
         )
         self._pool_ready = False
         self._tools_cache = List[McpTool]()
@@ -313,8 +314,8 @@ struct McpClient(Movable, Copyable):
         self.connected = copy.connected
         self.next_id = copy.next_id
         self.bearer_token = copy.bearer_token
-        self._pooled = ArcPointer[HttpClient](
-            HttpClient(timeout_ms=self.timeout_ms)
+        self._pooled = ArcPointer[KeepAliveConn](
+            KeepAliveConn(self.base_url, self.timeout_ms)
         )
         self._pool_ready = False
         # Discovery cache is not shared: a copy is a fresh client with its
@@ -323,15 +324,21 @@ struct McpClient(Movable, Copyable):
         self._tools_cached = False
 
     def _upgrade_to_pooled(mut self) raises:
-        """Rebuild the stored transport as a keep-alive pool.
+        """Build the transport's keep-alive connection.
 
-        ``with_pool`` (which allocates the pool) is the only raising step
-        in transport setup, so it is deferred here — called from a
-        raising context on the first pooled RPC — instead of from the
-        non-raising constructors.
+        ``TcpStream.connect`` (which opens the socket) is the only
+        raising step in transport setup, so it is deferred here — called
+        from a raising context on the first pooled RPC — instead of from
+        the non-raising constructors.  Since 402 轮 the connection is
+        nova's own :class:`KeepAliveConn`: flare 0.4.x's ``with_pool``
+        no longer reuses connections, and MCP's RPC count per session
+        makes that a real per-RPC handshake cost.
         """
-        var http = HttpClient(timeout_ms=self.timeout_ms)
-        self._pooled = ArcPointer[HttpClient](http^.with_pool())
+        var conn = KeepAliveConn(self.base_url, self.timeout_ms)
+        conn.set_request_header("Content-Type", "application/json")
+        conn.set_request_header("Accept", "application/json, text/event-stream")
+        conn.set_request_header("MCP-Protocol-Version", MCP_PROTO_VERSION)
+        self._pooled = ArcPointer[KeepAliveConn](conn^)
         self._pool_ready = True
 
     def with_bearer(mut self, token: String) raises -> McpClient:
@@ -750,6 +757,19 @@ struct McpClient(Movable, Copyable):
         if self.use_pool:
             if not self._pool_ready:
                 self._upgrade_to_pooled()
+            # session state rides every request: sync the two headers
+            # that change over the client's lifetime onto the connection
+            # (flare's HeaderMap cannot be iterated, so the connection
+            # keeps its own per-request list)
+            self._pooled[].set_request_header("MCP-Session-Id", self.session_id)
+            if self.session_id == "":
+                self._pooled[].drop_request_header("MCP-Session-Id")
+            if self.bearer_token != "":
+                self._pooled[].set_request_header(
+                    "Authorization", "Bearer " + self.bearer_token
+                )
+            else:
+                self._pooled[].drop_request_header("Authorization")
             return self._finish(
                 request_pooled(
                     self._pooled, cfg, Method.POST, self.base_url, body
