@@ -2330,6 +2330,12 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## span/ws/model/devtools/a2a/health 深扫(398 轮)
+trace/span、devtools 无 auto 条目;ws/app 1=0K+1B、
+orm/model 4=4K、a2a/http 7=6K+1B、health 5=5K——
+**6 面全清 0 SURV,无需白名**。深扫累计(389-398):
+33 面。integrity 1175=1175。
+
 ## trace/migration 深扫(397 轮)
 trace/context 56=5K+51 SURV(traceparent/tracestate 字符
 解析器,hash/compression 同类)——51 条批量全 EQUIV 白名;

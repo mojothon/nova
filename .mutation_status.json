@@ -1,4 +1,10 @@
 {
+ "src/nova/a2a/http.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 23:17",
+  "killed": 6,
+  "total": 6
+ },
  "src/nova/agent/http_pipeline.mojo#auto": {
   "crashed": 0,
   "date": "2026-12-04 20:05",
@@ -130,6 +136,12 @@
   "date": "2026-12-04 20:36",
   "killed": 1,
   "total": 1
+ },
+ "src/nova/devtools/panel.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 23:16",
+  "killed": 0,
+  "total": 0
  },
  "src/nova/gateway.mojo#curated": {
   "crashed": 0,
@@ -329,6 +341,12 @@
   "killed": 4,
   "total": 9
  },
+ "src/nova/observability/health.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 23:18",
+  "killed": 5,
+  "total": 5
+ },
  "src/nova/observability/logger.mojo#auto": {
   "crashed": 1,
   "date": "2026-12-04 19:51",
@@ -389,6 +407,12 @@
   "killed": 4,
   "total": 4
  },
+ "src/nova/observability/trace/span.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 23:12",
+  "killed": 0,
+  "total": 0
+ },
  "src/nova/openapi/gen.mojo#auto#auto": {
   "crashed": 1,
   "date": "2026-12-04 19:47",
@@ -400,6 +424,12 @@
   "date": "2026-12-04 22:50",
   "killed": 22,
   "total": 25
+ },
+ "src/nova/orm/model.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 23:15",
+  "killed": 4,
+  "total": 4
  },
  "src/nova/orm/pg/_ffi.mojo#auto": {
   "crashed": 1,
@@ -616,5 +646,11 @@
   "date": "2026-12-03 13:18",
   "killed": 0,
   "total": 54
+ },
+ "src/nova/ws/app.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 23:12",
+  "killed": 0,
+  "total": 0
  }
 }
