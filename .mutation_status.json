@@ -191,6 +191,12 @@
   "killed": 8,
   "total": 17
  },
+ "src/nova/middlewares/ratelimit.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 18:18",
+  "killed": 4,
+  "total": 9
+ },
  "src/nova/observability/trace/context.mojo#bounds#curated": {
   "crashed": 0,
   "date": "2026-12-03 11:10",
@@ -304,6 +310,18 @@
   "date": "2026-12-03 11:31",
   "killed": 22,
   "total": 29
+ },
+ "src/nova/security/bcrypt_pbkdf.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 18:22",
+  "killed": 5,
+  "total": 5
+ },
+ "src/nova/security/hash.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 18:18",
+  "killed": 13,
+  "total": 21
  },
  "src/nova/security/md5.mojo#auto#auto": {
   "crashed": 0,

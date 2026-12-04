@@ -758,6 +758,21 @@ BENIGN_SURVIVORS = {
     "src/nova/mcp/client.mojo#auto: line 716 flip 'if params_json != \"\":'",
     "src/nova/mcp/client.mojo#auto: line 734 flip 'if self.session_id != \"\":'",
     "src/nova/mcp/client.mojo#auto: line 736 flip 'if self.bearer_token != \"\":'",
+    # 389 轮高风险面 --auto 深度抽查(安全域):hash 8 SURV
+    # 中 1 条复跑确认真 KILLED(sweep 误报)不入白名,其余
+    # 7 条 + ratelimit 5 条批量验证全 EQUIV。
+    "src/nova/security/hash.mojo#auto: line 91 flip 'if c >= 65 and c <= 70:'",
+    "src/nova/security/hash.mojo#auto: line 91 flip 'if c >= 65 and c <= 70:' #cmp2@<=",
+    "src/nova/security/hash.mojo#auto: line 141 flip 'if c < 48 or c > 57:' #cmp2@>",
+    "src/nova/security/hash.mojo#auto: line 242 flip 'if hashed.byte_length() >= 3:'",
+    "src/nova/security/hash.mojo#auto: line 244 flip 'if p[unsafe_offset=0] == 36 and p[unsafe_offset=1] == 50:'",
+    "src/nova/security/hash.mojo#auto: line 244 flip 'if p[unsafe_offset=0] == 36 and p[unsafe_offset=1] == 50:' #cmp2@==",
+    "src/nova/security/hash.mojo#auto: line 279 flip 'if rounds <= 0:'",
+    "src/nova/middlewares/ratelimit.mojo#auto: line 274 flip 'if refill < 0:'",
+    "src/nova/middlewares/ratelimit.mojo#auto: line 277 flip 'if avail > cap:'",
+    "src/nova/middlewares/ratelimit.mojo#auto: line 310 flip 'if base < 0:'",
+    "src/nova/middlewares/ratelimit.mojo#auto: line 314 flip 'if stripe >= STRIPES:'",
+    "src/nova/middlewares/ratelimit.mojo#auto: line 319 flip 'if owner == 0:'",
     "src/nova/app.mojo#auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
     "src/nova/app.mojo#auto-str: line 1193 'spec' -> 'Xpec'",
     "src/nova/app.mojo#auto-str: line 1198 'html' -> 'Xtml'",

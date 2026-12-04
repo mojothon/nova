@@ -2330,6 +2330,19 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 项目评价+高风险面深度抽查(389 轮)
+**评价**:src 228 文件 70089 行/tests 179 文件
+72449 行(比率 1.03);1117 提交(11 月以来 518);
+51 docs+3 examples;registry 250 面。域分布 orm 12.6k/
+http 7.1k/agent 6.6k/mcp 4.2k/observability 4.2k/llm
+3.8k/security 3.3k。白名 1078 条(1076 auto+2 curated)。
+**深度抽查 3 安全面**(hash/ratelimit/bcrypt-pbkdf):
+bcrypt 10=5K+5B+0S 全清;hash 21=13K+8 SURV——
+其中 89 行 `c<=102→c<102` **复跑确认真 KILLED(sweep
+误报)**,不白名;其余 7+ratelimit 5 共 12 条批量 EQUIV
+白名。**教训:sweep SURV 偶发误报(残留态),复跑确认**
+才白名。integrity 1090=1090 audit 全 healthy;fast 过。
+
 ## sweep 全域收官(388 轮)
 215 面全跑完(213 sweep+negotiation/mcp/client 补跑——
 **踩坑:'\n'.join 清单无尾换行,while read 跳过最后一**
