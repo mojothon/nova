@@ -2330,6 +2330,13 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 流解析/problem/mcp/graphql 深扫(395 轮)
+llm/streaming 6=4K+1B、llm/provider/sse 37=20K+16B、
+http/problem 63=47K+15B、mcp/dispatch 31=29K+2B、
+graphql/parser 1(INVALID)——**5 面全清 0 SURV,
+无需白名**。深扫累计(389-395):20 面全清+1 bug 根修。
+integrity 1101=1101。
+
 ## observability/session/rand 深扫(394 轮)
 otlp 8=6K+2B、session/middleware 18=14K+3B、
 core/rand 1=1K、orm/pool_session 1=1K——

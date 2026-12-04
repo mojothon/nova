@@ -137,6 +137,12 @@
   "killed": 0,
   "total": 0
  },
+ "src/nova/graphql/parser.mojo#baseline-fail": {
+  "crashed": 0,
+  "date": "2026-12-04 21:58",
+  "killed": 0,
+  "total": 118
+ },
  "src/nova/http/auth.mojo#auto": {
   "crashed": 0,
   "date": "2026-12-04 20:04",
@@ -185,6 +191,12 @@
   "killed": 2,
   "total": 2
  },
+ "src/nova/http/problem.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 21:36",
+  "killed": 47,
+  "total": 48
+ },
  "src/nova/http/responses.mojo#array#auto": {
   "crashed": 0,
   "date": "2026-12-03 10:46",
@@ -227,6 +239,18 @@
   "killed": 12,
   "total": 12
  },
+ "src/nova/llm/provider/sse.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 21:18",
+  "killed": 20,
+  "total": 21
+ },
+ "src/nova/llm/streaming.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 20:44",
+  "killed": 4,
+  "total": 5
+ },
  "src/nova/llm/types.mojo#str2#curated": {
   "crashed": 0,
   "date": "2026-12-04 11:13",
@@ -238,6 +262,12 @@
   "date": "2026-12-04 16:42",
   "killed": 8,
   "total": 17
+ },
+ "src/nova/mcp/dispatch.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 21:58",
+  "killed": 29,
+  "total": 29
  },
  "src/nova/mcp/oauth.mojo#auto": {
   "crashed": 0,
