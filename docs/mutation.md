@@ -2330,6 +2330,18 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## --list 公式修正+池复用回归发现(401 轮)
+**mutate.py --list 公式修正**:surv=total-killed-crashed
+把 INVALID-COMPILE 也算成 SURV,产生 5 面 DIRTY 假象——
+status 记 invalid 字段,公式扣除;5 面重跑全 CLEAN。
+**池复用回归发现**:mcp/client baseline-fail(6/6 稳定红)
+深挖——http/client 的 pinned 断言 'second pooled call
+rides same connection' 同样红——**flare 0.3.1→0.4.2
+升级(11-05)后 with_pool 连接复用失效**(10-08 实测
+0.3.1 复用 OK)。gates fast 不含这两个测试,静默数周。
+真实性能回归,待专项修;修好后 gates 加池断言道。
+integrity 1192=1192。
+
 ## 维护巡检:15 DIRTY 面刷新+responses#array 白名(400 轮)
 15 个 DIRTY 面(历史 SURV 已白名但状态未刷新)复跑:
 14 面 0 SURV(白名全生效转 BENIGN);**responses#array
