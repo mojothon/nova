@@ -1,4 +1,10 @@
 {
+ "src/nova/agent/multi.mojo#curated": {
+  "crashed": 1,
+  "date": "2026-12-04 19:53",
+  "killed": 4,
+  "total": 5
+ },
  "src/nova/agent/state_cell.mojo#curated": {
   "crashed": 0,
   "date": "2026-12-03 11:12",
@@ -71,6 +77,12 @@
   "killed": 2,
   "total": 3
  },
+ "src/nova/core/datetime.mojo#auto#auto": {
+  "crashed": 2,
+  "date": "2026-12-04 19:33",
+  "killed": 24,
+  "total": 26
+ },
  "src/nova/core/datetime.mojo#curated": {
   "crashed": 0,
   "date": "2026-12-04 11:07",
@@ -89,11 +101,23 @@
   "killed": 16,
   "total": 20
  },
+ "src/nova/core/fsio.mojo#auto#auto": {
+  "crashed": 4,
+  "date": "2026-12-04 19:30",
+  "killed": 16,
+  "total": 20
+ },
  "src/nova/core/json_escape.mojo#scan#auto": {
   "crashed": 1,
   "date": "2026-12-03 10:37",
   "killed": 49,
   "total": 50
+ },
+ "src/nova/gateway.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-04 19:48",
+  "killed": 0,
+  "total": 0
  },
  "src/nova/http/httpdate.mojo#auto#auto": {
   "crashed": 0,
@@ -191,11 +215,29 @@
   "killed": 8,
   "total": 17
  },
+ "src/nova/middlewares/pipeline.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-04 19:33",
+  "killed": 0,
+  "total": 0
+ },
  "src/nova/middlewares/ratelimit.mojo#auto": {
   "crashed": 0,
   "date": "2026-12-04 18:18",
   "killed": 4,
   "total": 9
+ },
+ "src/nova/observability/logger.mojo#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 19:51",
+  "killed": 23,
+  "total": 24
+ },
+ "src/nova/observability/registry.mojo#global#curated": {
+  "crashed": 2,
+  "date": "2026-12-04 19:31",
+  "killed": 2,
+  "total": 4
  },
  "src/nova/observability/trace/context.mojo#bounds#curated": {
   "crashed": 0,
@@ -233,11 +275,35 @@
   "killed": 4,
   "total": 4
  },
+ "src/nova/openapi/gen.mojo#auto#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 19:47",
+  "killed": 68,
+  "total": 69
+ },
  "src/nova/orm/pg/_ffi.mojo#auto": {
   "crashed": 1,
   "date": "2026-12-03 07:40",
   "killed": 6,
   "total": 7
+ },
+ "src/nova/orm/pg/_ffi.mojo#auto#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 19:58",
+  "killed": 6,
+  "total": 7
+ },
+ "src/nova/orm/pg/result.mojo#auto#auto": {
+  "crashed": 1,
+  "date": "2026-12-04 19:53",
+  "killed": 5,
+  "total": 6
+ },
+ "src/nova/orm/pg/text.mojo#auto#auto": {
+  "crashed": 7,
+  "date": "2026-12-04 19:25",
+  "killed": 80,
+  "total": 89
  },
  "src/nova/orm/pg/text.mojo#curated": {
   "crashed": 0,
@@ -293,6 +359,12 @@
   "killed": 25,
   "total": 25
  },
+ "src/nova/orm/rowvalue.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-04 20:00",
+  "killed": 0,
+  "total": 0
+ },
  "src/nova/orm/sqlite_ffi.mojo#auto": {
   "crashed": 0,
   "date": "2026-12-03 07:43",
@@ -322,6 +394,12 @@
   "date": "2026-12-04 18:46",
   "killed": 0,
   "total": 1
+ },
+ "src/nova/security/blowfish.mojo#curated": {
+  "crashed": 0,
+  "date": "2026-12-04 19:48",
+  "killed": 4,
+  "total": 4
  },
  "src/nova/security/blowfish_tables.mojo#auto": {
   "crashed": 0,

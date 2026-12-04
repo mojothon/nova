@@ -2330,6 +2330,16 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## 历史 CRASHED 重扫(392 轮)
+13 面 26 条历史 CRASHED 重扫(check 根修后):
+**blowfish 1 条 CRASHED→KILLED**(4/4 全杀)——
+check 根修首个实证(真杀此前被判 CRASHED)。
+rowvalue(2)/pipeline(2)/gateway(1) 5 条无法重现——
+registry 条目已在清零轮移除,旧 json 是历史残留。
+其余 8 面 20 条 CRASHED 重扫后依旧——真 crash
+(mutant 段错误,测试未钉住该路径),按 mutate 哲学
+不算分不入白名,维持现状。integrity 1097=1097。
+
 ## 安全面深扫二批+check 缓冲根修(390-391 轮)
 jwt 21=16K+5 SURV(全是 < vs <= 边界等价:expiry/nbf
 恰好相同时刻)/csrf 5=3K+2 SURV(等价)/blowfish 2=
