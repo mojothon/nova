@@ -1,8 +1,20 @@
 {
+ "src/nova/agent/http_pipeline.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 20:05",
+  "killed": 5,
+  "total": 5
+ },
  "src/nova/agent/multi.mojo#curated": {
   "crashed": 1,
   "date": "2026-12-04 19:53",
   "killed": 4,
+  "total": 5
+ },
+ "src/nova/agent/pipeline.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 20:09",
+  "killed": 5,
   "total": 5
  },
  "src/nova/agent/state_cell.mojo#curated": {
@@ -119,6 +131,12 @@
   "killed": 0,
   "total": 0
  },
+ "src/nova/http/auth.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 20:04",
+  "killed": 2,
+  "total": 2
+ },
  "src/nova/http/httpdate.mojo#auto#auto": {
   "crashed": 0,
   "date": "2026-12-03 10:43",
@@ -214,6 +232,12 @@
   "date": "2026-12-04 16:42",
   "killed": 8,
   "total": 17
+ },
+ "src/nova/mcp/oauth.mojo#auto": {
+  "crashed": 0,
+  "date": "2026-12-04 20:23",
+  "killed": 32,
+  "total": 36
  },
  "src/nova/middlewares/pipeline.mojo#curated": {
   "crashed": 0,

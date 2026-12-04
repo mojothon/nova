@@ -2330,6 +2330,13 @@ flip 后形态('Xthread_join' 非 'Xhread_join' —— flip 规则
 空文件 version.mojo。str 面清零总账 **178 面**
 (167 + 十一面)。
 fast(1485ms) + full(213s) gates 过。
+## auth/agent 系深扫(393 轮)
+http/auth 2=2K 全清;agent/http_pipeline 5=5K 全清;
+agent/pipeline 5=5K 全清;mcp/oauth 36=32K+4 SURV
+(171 scope 比较/233 字符串查找/244+504 expiry >= vs >
+边界)——4 条手动验证全 EQUIV 白名。integrity
+1101=1101 audit 全 healthy;fast 过。
+
 ## 历史 CRASHED 重扫(392 轮)
 13 面 26 条历史 CRASHED 重扫(check 根修后):
 **blowfish 1 条 CRASHED→KILLED**(4/4 全杀)——

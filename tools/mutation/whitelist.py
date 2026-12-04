@@ -783,6 +783,13 @@ BENIGN_SURVIVORS = {
     "src/nova/security/jwt.mojo#auto: line 365 flip 'if start >= end:'",
     "src/nova/security/csrf.mojo#auto: line 83 flip 'if qmark != -1:'",
     "src/nova/security/csrf.mojo#auto: line 86 flip 'if config.exempt_paths[i] == req_path:'",
+    # 393 轮 auth/agent 系深扫:auth 2/2、http_pipeline 5/5、
+    # pipeline 5/5 全杀;oauth 4 SURV 全等价(scope 比较、
+    # 字符串查找、expiry >= vs > 边界)。
+    "src/nova/mcp/oauth.mojo#auto: line 171 flip 'if previous != require:'",
+    "src/nova/mcp/oauth.mojo#auto: line 233 flip 'if sp < 0:'",
+    "src/nova/mcp/oauth.mojo#auto: line 244 flip 'if _py_now() >= exp:'",
+    "src/nova/mcp/oauth.mojo#auto: line 504 flip 'if now >= exp:'",
     "src/nova/app.mojo#auto-str: line 993 ' or ssl_keyfile == ' -> 'Xor ssl_keyfile == '",
     "src/nova/app.mojo#auto-str: line 1193 'spec' -> 'Xpec'",
     "src/nova/app.mojo#auto-str: line 1198 'html' -> 'Xtml'",
