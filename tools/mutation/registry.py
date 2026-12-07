@@ -1870,6 +1870,16 @@ MUTANTS = {
     # mock(钉端口解析)、/count 与 /flaky(钉状态行/头解析)
     # 都在那里。
     "src/nova/http/keepalive.mojo": ("tests/test_http_client_policy.mojo", [
+    # 409 轮:1xx 中间响应。钉:跳过判定、101 例外、余量保留。
+    ('                    if interim >= 100 and interim < 200 and interim != 101:',
+     '                    if False:',
+     'interim replies are returned as the final answer'),
+    ('                    if interim >= 100 and interim < 200 and interim != 101:',
+     '                    if interim >= 100 and interim < 200:',
+     '101 is skipped like an interim reply, losing the upgraded socket'),
+    ('                        buf = keep^',
+     '                        buf = List[UInt8]()',
+     'the final reply bytes riding the same segment are dropped too'),
     # 408 轮:重复响应头。钉:append 保留多值、头名两侧空白剥除
     # (不剥则 Set-Cookie 名字带空格,get_all 取不到)。
     ('            resp.headers.append(name, value)',

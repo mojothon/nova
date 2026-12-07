@@ -632,6 +632,25 @@ def case_interim_1xx_replies_are_skipped() raises:
         "two 103 Early Hints are skipped — body=" + h.text(),
     )
 
+    var u = request_pooled(pool, cfg, Method.GET, base + "/upgrade")
+    check(
+        u.status == 101,
+        "101 terminates the exchange and surfaces as the reply",
+    )
+    # 该连接此前已服务 3 个请求,101 是第 4 个——复用本身正常。
+    check(
+        _reqs_on_conn(u) == 4,
+        "the upgrade rides the reused connection — actual="
+        + String(_reqs_on_conn(u)),
+    )
+    # 升级后的 socket 不回池:下一条请求的连接计数从 1 重新开始。
+    var fresh = request_pooled(pool, cfg, Method.GET, base + "/count")
+    check(
+        fresh.status == 200 and _reqs_on_conn(fresh) == 1,
+        "the next request dials a fresh connection after an upgrade — actual="
+        + String(_reqs_on_conn(fresh)),
+    )
+
 
 def case_repeated_response_headers_all_survive() raises:
     """408 轮:重复响应头全部保留,set 覆盖只留最后一个。

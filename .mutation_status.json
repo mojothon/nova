@@ -194,10 +194,10 @@
  },
  "src/nova/http/keepalive.mojo#curated": {
   "crashed": 0,
-  "date": "2026-12-07 15:53",
+  "date": "2026-12-07 17:24",
   "invalid": 0,
-  "killed": 11,
-  "total": 11
+  "killed": 13,
+  "total": 14
  },
  "src/nova/http/negotiation.mojo#auto#auto": {
   "crashed": 0,

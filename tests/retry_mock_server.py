@@ -159,6 +159,19 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if path == "/upgrade":
+            # 101 Switching Protocols——终结 HTTP 交换,连接不复用;
+            # 客户端若把 101 当中间响应跳过,升级套接字就丢了。
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.wfile.write(
+                b"HTTP/1.1 101 Switching Protocols\r\n"
+                + b"Upgrade: websocket\r\n"
+                + b"X-Req-On-Conn: " + str(n).encode() + b"\r\n"
+                + b"Connection: Upgrade\r\n\r\n"
+            )
+            self.close_connection = True
+            return
         if path == "/interim-100":
             # 409 轮:先发 100 Continue 再发最终 200——客户端必须丢弃
             # 中间响应,否则真响应滞留连接,后续请求全部错位。
