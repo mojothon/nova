@@ -1077,24 +1077,24 @@ BENIGN_SURVIVORS = {
     # 403 轮:402 轮 PooledTransport 改造后 http/client --auto
     # 32=14K+18 SURV,18 条(backoff 边界/防御分支/retry 循环,
     # 行号漂移的旧等价条目+UA 头条件)批量复验全 EQUIV 白名。
-    "src/nova/http/client.mojo#auto: line 69 flip 'if ms > 0:'",
-    "src/nova/http/client.mojo#auto: line 156 flip 'if attempts < 1:'",
-    "src/nova/http/client.mojo#auto: line 163 flip 'if remaining_ms > 0 and remaining_ms < want:' #cmp2@<",
-    "src/nova/http/client.mojo#auto: line 232 flip 'if backoff_factor > 0.0:'",
-    "src/nova/http/client.mojo#auto: line 272 flip 'if n < 1:'",
-    "src/nova/http/client.mojo#auto: line 280 flip 'if self.max_backoff_ms > 0 and ms > self.max_backoff_ms:' #cmp2@>",
-    "src/nova/http/client.mojo#auto: line 287 flip 'if cap <= 0:'",
-    "src/nova/http/client.mojo#auto: line 293 flip 'if self.rng_state == 0:'",
-    "src/nova/http/client.mojo#auto: line 330 flip 'if hint > wait:'",
-    "src/nova/http/client.mojo#auto: line 332 flip 'if self.max_backoff_ms > 0 and wait > self.max_backoff_ms:' #cmp2@>",
-    "src/nova/http/client.mojo#auto: line 511 flip 'if cfg.user_agent != \"\":'",
-    "src/nova/http/client.mojo#auto: line 585 flip 'if retries < 0:'",
-    "src/nova/http/client.mojo#auto: line 592 flip 'if attempt > 0:'",
-    "src/nova/http/client.mojo#auto: line 593 flip 'if wait_ms > 0:'",
-    "src/nova/http/client.mojo#auto: line 595 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:'",
-    "src/nova/http/client.mojo#auto: line 595 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:' #cmp2@>=",
-    "src/nova/http/client.mojo#auto: line 604 flip 'if total_ms > 0:'",
-    "src/nova/http/client.mojo#auto: line 612 flip 'if attempt >= retries or not policy.retry_on_error:'",
+    "src/nova/http/client.mojo#auto: line 74 flip 'if ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 161 flip 'if attempts < 1:'",
+    "src/nova/http/client.mojo#auto: line 168 flip 'if remaining_ms > 0 and remaining_ms < want:' #cmp2@<",
+    "src/nova/http/client.mojo#auto: line 237 flip 'if backoff_factor > 0.0:'",
+    "src/nova/http/client.mojo#auto: line 277 flip 'if n < 1:'",
+    "src/nova/http/client.mojo#auto: line 285 flip 'if self.max_backoff_ms > 0 and ms > self.max_backoff_ms:' #cmp2@>",
+    "src/nova/http/client.mojo#auto: line 292 flip 'if cap <= 0:'",
+    "src/nova/http/client.mojo#auto: line 296 flip 'if self.rng_state == 0:'",
+    "src/nova/http/client.mojo#auto: line 335 flip 'if hint > wait:'",
+    "src/nova/http/client.mojo#auto: line 337 flip 'if self.max_backoff_ms > 0 and wait > self.max_backoff_ms:' #cmp2@>",
+    "src/nova/http/client.mojo#auto: line 516 flip 'if cfg.user_agent != \"\":'",
+    "src/nova/http/client.mojo#auto: line 590 flip 'if retries < 0:'",
+    "src/nova/http/client.mojo#auto: line 597 flip 'if attempt > 0:'",
+    "src/nova/http/client.mojo#auto: line 598 flip 'if wait_ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 600 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:'",
+    "src/nova/http/client.mojo#auto: line 600 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:' #cmp2@>=",
+    "src/nova/http/client.mojo#auto: line 609 flip 'if total_ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 617 flip 'if attempt >= retries or not policy.retry_on_error:'",
     # mcp/dispatch 批 26 (320 轮): 87 跨引号段;225/296/407/438
     #   raise 消息被 handler 泛化为 Internal error 不透传;475
     #   timeout 已被手写变异覆盖;262/269 logging/sampling caps
@@ -1720,6 +1720,10 @@ BENIGN_SURVIVORS = {
     # 这条(斜杠 Location 失去 base 解析)在 mutant 下双斜杠
     # 路径被本机 Python http.server 归一化,mock 平台怪癖等价。
     "src/nova/http/client.mojo#a slash-prefixed Location loses its base resolution",
+    # 406 轮:deflate 喂 gzip 解码器——flare 的 decompress_gzip
+    # 用 zlib inflate 32+15 自动检测,能解 zlib wrapper 的流
+    # (probe 实测 29B zlib → 21B 原文),等价。
+    "src/nova/http/client.mojo#deflate bodies are fed to the gzip decoder",
 
     # ws/app auto flips (250 轮定性): line 20 是模块 docstring 里的
     # echo 示例代码,非可执行路径 —— 突变无观察面(文件正文无分支):

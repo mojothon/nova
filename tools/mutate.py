@@ -204,6 +204,14 @@ def build_and_run(src_rel: str, test_rel: str, timeout: int):
         return "INVALID-COMPILE", (b.stderr or b.stdout).decode(errors="replace")[-800:]
     run_env = dict(os.environ)
     run_env["LD_LIBRARY_PATH"] = str(ROOT / ".pixi/envs/default/lib")
+    # 406 轮:mojo runtime resolves some extern libs (libflare_brotli.so)
+    # through an absolute <CONDA_PREFIX>/lib path baked at build time.
+    # An inherited CONDA_PREFIX from the caller's shell (e.g. a base
+    # anaconda with no flare libs) then dlopens a missing file and the
+    # whole suite dies before any assertion — a BASELINE-FAIL that looks
+    # like the mutant's fault.  Pin the prefix to the pixi env the build
+    # itself used.
+    run_env["CONDA_PREFIX"] = str(ROOT / ".pixi/envs/default")
     # A bare env (only LD_LIBRARY_PATH) makes some tests die earlier than
     # any assertion — the mutant then looks like a segfault instead of a
     # caught regression.  Inherit the caller's environment.

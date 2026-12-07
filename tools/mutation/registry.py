@@ -405,13 +405,27 @@ MUTANTS = {
          'the builder swaps the flag spellings'),
     ]),
     "src/nova/http/client.mojo": ("tests/test_http_client_policy.mojo", [
+        # 406 轮:deflate/brotli 分派。钉每分支走对解压器、
+        # 未知编码直通(不猜语义)。
+        ('    elif enc == "deflate":',
+         '    elif enc == "deflate_zlib":',
+         'deflate bodies fall through unhandled'),
+        ('    elif enc == "br":',
+         '    elif enc == "brotli":',
+         'brotli bodies fall through unhandled'),
+        ('        inflated = _enc_decompress_deflate(resp.body)',
+         '        inflated = _enc_decompress_gzip(resp.body)',
+         'deflate bodies are fed to the gzip decoder'),
+        ('    elif enc == "br":\n        inflated = _enc_decompress_brotli(resp.body)',
+         '    elif enc == "br":\n        inflated = _enc_decompress_deflate(resp.body)',
+         'brotli bodies are fed to the deflate decoder'),
         # 405 轮:响应 gzip 透明解压。钉:头判定、解压本体、
         # 头修正(Content-Encoding/Content-Length)。
-        ('    if String(enc.strip().lower()) != "gzip":',
-         '    if String(enc.strip().lower()) == "gzip":',
-         'the gzip gate inverts — compressed bodies leak unmuffled'),
-        ('    var inflated = _enc_decompress_gzip(resp.body)',
-         '    var inflated = List[UInt8]()',
+        ('    if enc == "" or enc == "identity":',
+         '    if True:',
+         'the identity gate swallows every encoding — nothing inflates'),
+        ('        inflated = _enc_decompress_gzip(resp.body)',
+         '        inflated = List[UInt8]()',
          'the body ships empty under an identity label'),
         ('    resp.headers.set("Content-Encoding", "identity")',
          '    resp.headers.set("Content-Encoding", "gzip")',
