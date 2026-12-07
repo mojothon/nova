@@ -2345,6 +2345,27 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 池路径重定向跟随(404 轮)
+**功能缺口**:池路径 3xx 原样返回(HttpClient fresh-socket
+路径跟随),同一应用两条路径行为分裂。request_pooled 补
+重定向循环:301/302 POST 降级 GET、303 一律 GET 丢 body、
+307/308 保留方法与 body;超 max_redirects 返回最后响应
+(不抛);跨 host 绝对 Location 原样返回(KeepAliveConn
+绑定单一 origin)。绝对 Location 同 origin 判定复用
+keepalive 的 _split_base_url(别名 import,避免双实现)。
+**mock 六端点**:/redir-count /redir-303 /redir-307
+/redir-self(自指链) /redir-rel(无斜杠) /redir-abs;
+重定向端点必须先排干 POST body——残留字节污染复用连接
+的下一条请求行,BaseHTTPRequestHandler 回 HTML 错误页。
+**curated 8=7K+1 BENIGN**(斜杠 Location 失去 base 解析:
+本机 Python http.server 归一化多斜杠 path,mock 平台怪癖
+等价,白名)。
+**事故×2 记档**:变异跑收尾的习惯性 git checkout -- src/
+两次冲毁未提交的重定向实现(mock/测试/registry 幸存,
+出现'测试在实现无'的必现红)。教训:含未提交改动时轮次
+中途禁用 checkout;新功能写完立即提交保护(a11ccb8)。
+gates 9 道全过;integrity 1216=1216;--list 0 DIRTY。
+
 ## keepalive.mojo 注册+402 轮改动面刷新(403 轮)
 **keepalive.mojo(402 轮新模块)注册变异面**:curated 6=6
 全杀;--auto 39=13K+26 SURV,新增 chunked/EOF 定界/
