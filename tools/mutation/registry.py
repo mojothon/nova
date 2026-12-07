@@ -1870,14 +1870,25 @@ MUTANTS = {
     # mock(钉端口解析)、/count 与 /flaky(钉状态行/头解析)
     # 都在那里。
     "src/nova/http/keepalive.mojo": ("tests/test_http_client_policy.mojo", [
+    # 407 轮:1xx/204/304 无体判定。钉:forbids 判定、头块即停、
+    # 状态行解析(归零会把所有回复当无体)。
+    ('    return status < 200 or status == 204 or status == 304',
+     '    return False',
+     'body-forbidding statuses fall back to reading their Content-Length'),
+    ('    if _status_forbids_body(_status_of_head(_slice_text(buf, 0, header_end))):',
+     '    if False:',
+     'a 304 waits for the phantom body its Content-Length promised'),
+    ('        return _parse_int_or_zero(String(rest[byte=0:sp2]))',
+     '        return 0',
+     'the status line number reads as zero — every reply looks bodyless'),
         ('            wire += "Connection: keep-alive\\r\\n"',
          '            wire += "Connection: close\\r\\n"',
          'every request declares close, so nothing can be reused'),
         ('            if close_conn:',
          '            if True:',
          'the connection is dropped after every response'),
-        ('                    status = _parse_int_or_zero(String(rest[byte=0:sp2]))',
-         '                    status = 200',
+        ('        return _parse_int_or_zero(String(rest[byte=0:sp2]))',
+         '        return 200',
          'the status line number is ignored — 503 retries as success'),
         ('            var colon = line.find(":")',
          '            var colon = line.find(":zz")',
