@@ -2345,6 +2345,27 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 无体状态 1xx/204/304(407 轮)
+**真 bug**:KeepAliveConn 的 no_body 只认 HEAD。RFC 9110
+规定 1xx/204/304 永无体,且 304 的 Content-Length 描述的是
+选定表现而非本消息——按它读字节会吃掉复用连接上的下一条
+响应,或挂到 EOF。修:_status_forbids_body 判定 + _reply_
+complete 头块即停 + 体提取按 status 跳过 + 越界钳制
+(stop=min(header_end+4+want, len(buf)));状态行解析抽
+_status_of_head 与 _read_response 共用(去重复)。
+**mock**:/not-modified(304+CL:1234,/no-content(204),
+do_HEAD(同头无体);计数写回 PER_CONN 的坑单列(裸 socket
+复现 X-Req-On-Conn 不递增)。
+**测试**:304 后 /count 完整到达同连接(on-conn=2)、204 后
+同(4)、HEAD 只读头。
+**curated 9=9K 全杀**:新增 3 条(判定归 False/提前完成取消/
+状态号归零);老'状态行被忽略'条目随 inline 解析合流失配,
+更新到 _status_of_head 新形态后仍杀。
+**行号漂移**:keepalive 14 条 auto 键(新增 helper 行数膨胀)
+pattern 重定位(sp2/colon 双匹配按上下文取:sp2 取 reason
+分支 461、colon 取 header 循环 470),audit 1217/stale 0。
+gates 9 道全过;--list 0 DIRTY。
+
 ## deflate/brotli 透明解压+行号漂移刷新(406 轮)
 **功能**:_maybe_inflate 从只认 gzip 扩为三编码分派
 (gzip/deflate/br,空值与 identity 直通,未知编码不猜语义原样
