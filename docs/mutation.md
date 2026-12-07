@@ -2345,6 +2345,21 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 1xx 中间响应跳过(409 轮)
+**真 bug**:读循环把 100 Continue/103 Early Hints 当最终响应
+返回——真 200 滞留连接,复用后续请求全部错位(RFC 9110:1xx
+不终结交换)。修:_reply_complete 拦截后按 status 丢弃中间
+头块;101 例外(协议切换终结交换,close_conn 永不复用)。
+**首版踩坑**:100 与 200 同一 TCP 分段到达,清空整个 buf 把
+最终响应字节也丢了 → recv 挂起;改为只丢到中间头块末、
+保留余量字节继续循环(裸 socket 复现定位)。
+**mock**:/interim-100、/interim-103(手工 wire 两段写),
+/upgrade(101+close_connection)。断言:真 200 到达、中间头
+不泄漏、连接复用继续、升级后下条请求新连接计数重置 1。
+**curated 14=14K 全杀**:跳过取消、101 例外移除(mock 钉:
+101 终结交换、升级 socket 不回池)、余量丢弃(同分段字节)。keepalive 5 条 auto 行号重定位(新增拦截块 +20 行);audit
+1217/0;gates 9 道全过;--list 0 DIRTY。
+
 ## 重复响应头保留(408 轮)
 **真 bug**:_read_response 的 header 解析用 headers.set,重复
 同名头互相覆盖——登录响应的多枚 Set-Cookie 只剩最后一枚。
