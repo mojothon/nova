@@ -2345,6 +2345,27 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## deflate/brotli 透明解压+行号漂移刷新(406 轮)
+**功能**:_maybe_inflate 从只认 gzip 扩为三编码分派
+(gzip/deflate/br,空值与 identity 直通,未知编码不猜语义原样
+通过);encoding.mojo 转发 decompress_deflate/decompress_brotli
+(probe:bro 6B→2B roundtrip;deflate 29B zlib→21B 原文)。
+**mock 两端点**:/deflate(zlib 格式)、/br(python 侧缺 brotli
+时 501,测试跳过非红);测试钉 body+identity 重标+长度 21+
+连接复用。
+**工具补丁(mutate.py)**:运行子进程继承 shell 的
+CONDA_PREFIX(anaconda base),mojo runtime 据此以绝对路径
+dlopen <prefix>/lib/libflare_brotli.so 失败 → 整面 BASELINE-FAIL
+假红;run_env 固定 CONDA_PREFIX 到 pixi env。
+**curated 16=14K+2 BENIGN**:新增 deflate/br 4 条(3 杀+1 白:
+deflate 喂 gzip 解码器——flare 用 zlib inflate 32+15 自动检测,
+probe 实测能解 zlib wrapper,等价);405 两条旧 pattern 随
+_maybe_inflate 重构失配,更新到新形态后转杀。
+**行号漂移**:import 增 5 行使 client.mojo 18 条 auto 白名键
+漂移(audit stale=18),按 pattern 在源码精确定位重写行号
+(rng_state 双匹配取外层),audit 恢复 healthy 1217/stale 0。
+gates 9 道全过;integrity 1217=1217;--list 0 DIRTY。
+
 ## 响应 gzip 透明解压(405 轮)
 **功能缺口**:encoding.mojo 只有压缩转发(compress_gzip/
 compress_brotli),客户端收到 Content-Encoding: gzip 的响应
