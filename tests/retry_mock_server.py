@@ -130,6 +130,24 @@ class Handler(BaseHTTPRequestHandler):
         n_body = int(self.headers.get("Content-Length", 0) or 0)
         if n_body:
             self.rfile.read(n_body)
+        if path == "/gzip":
+            # gzip 压缩响应——405 轮客户端透明解压的钉子;只在客户端
+            # 声明 Accept-Encoding: gzip 时才压缩。
+            n_body = int(self.headers.get("Content-Length", 0) or 0)
+            if n_body:
+                self.rfile.read(n_body)
+            import gzip as _gzip
+            payload = _gzip.compress(b"gzipped-body-content")
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.send_response(200)
+            self.send_header("X-Req-On-Conn", str(n))
+            self.send_header("X-Conns", str(CONNS["n"]))
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path == "/redir-count":
             self.send_response(302)
             self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))

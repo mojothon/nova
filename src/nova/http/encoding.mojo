@@ -6,4 +6,8 @@ window onto Flare's HTTP stack; application code should never import
 """
 
 from flare.http import Encoding
-from flare.http.encoding import compress_gzip, compress_brotli
+from flare.http.encoding import (
+    compress_brotli,
+    compress_gzip,
+    decompress_gzip,
+)

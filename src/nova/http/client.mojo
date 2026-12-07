@@ -46,6 +46,7 @@ from flare.http import (
 from nova.http.auth import Auth
 from nova.http.headers import HeaderMap
 from nova.http.keepalive import KeepAliveConn, _split_base_url as _ka_split_base_url
+from nova.http.encoding import decompress_gzip as _enc_decompress_gzip
 from nova.http.request import Method, Request
 from nova.http.response import Response
 
@@ -633,7 +634,8 @@ def request(
     policy from :func:`request_on` decides the rest.
     """
     var transport = PerCallTransport()
-    return request_on(transport, cfg, method, url, body)
+    var resp = request_on(transport, cfg, method, url, body)
+    return _maybe_inflate(resp^)
 
 
 def request_pooled(
@@ -676,6 +678,7 @@ def request_pooled(
     var redirects = 0
     while True:
         var resp = request_on(transport, cfg, current_method, current_url, current_body)
+        resp = _maybe_inflate(resp^)
         var st = resp.status
         if (
             st != 301 and st != 302 and st != 303 and st != 307 and st != 308
@@ -701,6 +704,30 @@ def request_pooled(
         if st == 303 or ((st == 301 or st == 302) and current_method == "POST"):
             current_method = "GET"
             current_body = ""
+
+
+def _maybe_inflate(var resp: Response) raises -> Response:
+    """Transparent gzip response inflation (405 轮).
+
+    A server that received ``Accept-Encoding: gzip`` may answer with
+    ``Content-Encoding: gzip``; callers then see a body they cannot
+    read.  Inflate it here and fix up the describing headers, so both
+    transports hand callers a body in the bytes they actually asked
+    for.  Servers that never declare gzip are untouched — the header
+    read is the only cost on the common path.
+
+    ``owned`` rather than ``mut``: the result is returned to the
+    caller, and a ``mut`` borrow cannot be moved out.
+    """
+    var enc = resp.headers.get("Content-Encoding")
+    if String(enc.strip().lower()) != "gzip":
+        return resp^
+    var inflated = _enc_decompress_gzip(resp.body)
+    var inflated_len = len(inflated)
+    resp.body = inflated^
+    resp.headers.set("Content-Encoding", "identity")
+    resp.headers.set("Content-Length", String(inflated_len))
+    return resp^
 
 
 def _now_ms() -> Int:

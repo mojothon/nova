@@ -546,6 +546,49 @@ def case_keepalive_chunked_eof_header_semantics() raises:
     pool[].drop_request_header("X-Probe")
 
 
+def case_pooled_inflates_gzip_responses() raises:
+    """405 轮:Content-Encoding: gzip 响应透明解压。
+
+    服务器对声明了 Accept-Encoding: gzip 的请求回压缩 body;
+    调用方拿到的 body 必须是解压后的字节,_maybe_inflate 在
+    池路径出口统一处理,并修正 Content-Encoding/Content-Length
+    头。声明了但服务器没压缩(identity)的响应原样通过。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    # 声明 Accept-Encoding: gzip → 响应解压,连接复用延续。
+    pool[].set_request_header("Accept-Encoding", "gzip")
+    var g = request_pooled(pool, cfg, Method.GET, base + "/gzip")
+    check(
+        g.status == 200 and g.text() == "gzipped-body-content",
+        "a gzip body inflates transparently — actual=" + g.text(),
+    )
+    var g2 = request_pooled(pool, cfg, Method.GET, base + "/gzip")
+    check(
+        _reqs_on_conn(g2) == 2,
+        "an inflated reply does not poison the connection",
+    )
+
+    # 普通端点不受影响(服务器没压缩 → 原样)。
+    var plain = request_pooled(pool, cfg, Method.GET, base + "/count")
+    check(
+        plain.status == 200,
+        "an identity reply passes through untouched",
+    )
+    pool[].drop_request_header("Accept-Encoding")
+
+    # 非池路径同样解压(PerCallTransport 出口也过 _maybe_inflate)。
+    var fresh_cfg = ClientConfig(base)
+    fresh_cfg.set_header("Accept-Encoding", "gzip")
+    var fresh = request(fresh_cfg, Method.GET, base + "/gzip")
+    check(
+        fresh.status == 200 and fresh.text() == "gzipped-body-content",
+        "the per-call transport inflates too — actual=" + fresh.text(),
+    )
+
+
 def case_pooled_follows_redirects() raises:
     """池路径的重定向跟随——404 轮补的行为缺口。
 
@@ -788,6 +831,7 @@ def main() raises:
     case_total_budget_stops_the_loop()
     case_pooled_transport_reuses_its_connection()
     case_keepalive_chunked_eof_header_semantics()
+    case_pooled_inflates_gzip_responses()
     case_pooled_follows_redirects()
     case_pooled_transport_runs_the_same_policy()
     case_request_json_sets_the_json_header_pair()
