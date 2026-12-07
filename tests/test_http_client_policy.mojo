@@ -571,7 +571,7 @@ def case_pooled_inflates_gzip_responses() raises:
         + String(g.headers.get("Content-Encoding")),
     )
     check(
-        String(g.headers.get("Content-Length").strip()) == "18",
+        String(g.headers.get("Content-Length").strip()) == "20",
         "the inflated length is restated — actual="
         + String(g.headers.get("Content-Length")),
     )

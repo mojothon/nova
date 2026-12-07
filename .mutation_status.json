@@ -169,9 +169,9 @@
  },
  "src/nova/http/client.mojo#baseline-fail": {
   "crashed": 0,
-  "date": "2026-12-07 09:36",
+  "date": "2026-12-07 11:43",
   "killed": 0,
-  "total": 8
+  "total": 12
  },
  "src/nova/http/client.mojo#curated": {
   "crashed": 0,
