@@ -599,6 +599,56 @@ def case_pooled_inflates_gzip_responses() raises:
     )
 
 
+def case_pooled_inflates_deflate_and_brotli() raises:
+    """406 轮:Content-Encoding deflate / br 同样透明解压。
+
+    gzip 之外的两种编码走同一出口 _maybe_inflate 的 elif 分支;
+    未知编码(identity 或编造的扩展名)原样通过——不猜语义,
+    猜错会破坏本来完好的 body。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    pool[].set_request_header("Accept-Encoding", "deflate")
+    var d = request_pooled(pool, cfg, Method.GET, base + "/deflate")
+    check(
+        d.status == 200 and d.text() == "deflated-body-content",
+        "a deflate body inflates transparently — actual=" + d.text(),
+    )
+    check(
+        String(d.headers.get("Content-Encoding").strip().lower()) == "identity",
+        "the deflated body relabels as identity",
+    )
+    check(
+        String(d.headers.get("Content-Length").strip()) == "21",
+        "the deflated length is restated — actual="
+        + String(d.headers.get("Content-Length")),
+    )
+    check(
+        _reqs_on_conn(d) == 1 and _reqs_on_conn(
+            request_pooled(pool, cfg, Method.GET, base + "/deflate")
+        ) == 2,
+        "deflate replies keep the connection reusable",
+    )
+
+    # brotli:mock 侧 python 缺 brotli 时端点回 501,跳过而非红。
+    pool[].set_request_header("Accept-Encoding", "br")
+    var b = request_pooled(pool, cfg, Method.GET, base + "/br")
+    if b.status == 501:
+        print("  skipped: mock python lacks brotli")
+    else:
+        check(
+            b.status == 200 and b.text() == "brotli-body-content",
+            "a brotli body inflates transparently — actual=" + b.text(),
+        )
+        check(
+            String(b.headers.get("Content-Encoding").strip().lower()) == "identity",
+            "the brotli body relabels as identity",
+        )
+    pool[].drop_request_header("Accept-Encoding")
+
+
 def case_pooled_follows_redirects() raises:
     """池路径的重定向跟随——404 轮补的行为缺口。
 
@@ -842,6 +892,7 @@ def main() raises:
     case_pooled_transport_reuses_its_connection()
     case_keepalive_chunked_eof_header_semantics()
     case_pooled_inflates_gzip_responses()
+    case_pooled_inflates_deflate_and_brotli()
     case_pooled_follows_redirects()
     case_pooled_transport_runs_the_same_policy()
     case_request_json_sets_the_json_header_pair()

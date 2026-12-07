@@ -148,6 +148,43 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if path == "/deflate":
+            # deflate(zlib 格式)压缩响应——406 轮三编码解压的钉子。
+            n_body = int(self.headers.get("Content-Length", 0) or 0)
+            if n_body:
+                self.rfile.read(n_body)
+            import zlib as _zlib
+            payload = _zlib.compress(b"deflated-body-content")
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.send_response(200)
+            self.send_header("X-Req-On-Conn", str(n))
+            self.send_header("Content-Encoding", "deflate")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if path == "/br":
+            # brotli 压缩响应——依赖 libbrotli,环境缺失时 501 让
+            # 测试跳过(CI 的 pixi env 默认带 brotli)。
+            n_body = int(self.headers.get("Content-Length", 0) or 0)
+            if n_body:
+                self.rfile.read(n_body)
+            try:
+                import brotli as _brotli
+            except ImportError:
+                self._send(501, "brotli unavailable")
+                return
+            payload = _brotli.compress(b"brotli-body-content")
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.send_response(200)
+            self.send_header("X-Req-On-Conn", str(n))
+            self.send_header("Content-Encoding", "br")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path == "/redir-count":
             self.send_response(302)
             self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))

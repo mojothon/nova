@@ -9,5 +9,7 @@ from flare.http import Encoding
 from flare.http.encoding import (
     compress_brotli,
     compress_gzip,
+    decompress_brotli,
+    decompress_deflate,
     decompress_gzip,
 )
