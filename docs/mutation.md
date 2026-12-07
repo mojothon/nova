@@ -2345,6 +2345,21 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 重复响应头保留(408 轮)
+**真 bug**:_read_response 的 header 解析用 headers.set,重复
+同名头互相覆盖——登录响应的多枚 Set-Cookie 只剩最后一枚。
+修:set→append(HeaderMap.append 保留多值,get 仍返首个,单值
+头读取语义不变;get_all 见全部)。probe 实测 append/get/set
+三者语义与 get_all 返回 List[String]。
+**mock**:/multi-cookie 发两枚 Set-Cookie(session+theme)。
+**测试**:get_all==2、两值保序保值、get 返首值、
+Content-Length 单值语义不变。
+**curated 11=11K 全杀**:append→set(原 bug 回归)杀;
+value-strip 去掉(值带前导空格)杀;name-strip 去掉等价白名
+——wire 头名两侧本无空白,现有测试不可辨——但该条目随后
+因 mutant 被换下而成为 stale,一并删除(白名只与在场 mutant
+成对)。audit 1217/0;--list 0 DIRTY;gates 9 道全过。
+
 ## 无体状态 1xx/204/304(407 轮)
 **真 bug**:KeepAliveConn 的 no_body 只认 HEAD。RFC 9110
 规定 1xx/204/304 永无体,且 304 的 Content-Length 描述的是
