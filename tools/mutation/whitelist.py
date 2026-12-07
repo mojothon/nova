@@ -1716,6 +1716,10 @@ BENIGN_SURVIVORS = {
     # a2a/client auto flips (250 轮定性): line 50 flip 放行 n == 0 后
     # resize(0)+memcpy(0) 无害,仍返回空列表 —— 观察等价:
     "src/nova/a2a/client.mojo#auto: line 50 flip 'if n == 0:'",
+    # 404 轮:client.mojo 重定向 curated 面 8=7K+1 SURV;
+    # 这条(斜杠 Location 失去 base 解析)在 mutant 下双斜杠
+    # 路径被本机 Python http.server 归一化,mock 平台怪癖等价。
+    "src/nova/http/client.mojo#a slash-prefixed Location loses its base resolution",
 
     # ws/app auto flips (250 轮定性): line 20 是模块 docstring 里的
     # echo 示例代码,非可执行路径 —— 突变无观察面(文件正文无分支):

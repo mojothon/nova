@@ -546,6 +546,65 @@ def case_keepalive_chunked_eof_header_semantics() raises:
     pool[].drop_request_header("X-Probe")
 
 
+def case_pooled_follows_redirects() raises:
+    """池路径的重定向跟随——404 轮补的行为缺口。
+
+    402 轮池复用修复后,池路径 3xx 原样返回(HttpClient 的
+    fresh-socket 路径跟随重定向),同一个应用两条路径行为分裂;
+    本 case 钉住跟随语义:302 GET 跳转、303 POST 降级为 GET
+    丢 body、307 保留方法与 body、自指链跟随到上限后原样返回、
+    无斜杠相对 Location 解析。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    # 302 GET → /count:跟随,连接复用延续(重定向响应+目标响应
+    # 都在同一条连接上)。
+    var r1 = request_pooled(pool, cfg, Method.GET, base + "/redir-count")
+    check(
+        r1.status == 200,
+        "302 Location /count is followed to a 200 — status="
+        + String(r1.status) + " body=" + r1.text(),
+    )
+
+    # 303 POST → GET,body 丢弃:echo 回显 "|"(无探针头+空 body)。
+    var r2 = request_pooled(
+        pool, cfg, Method.POST, base + "/redir-303", "payload"
+    )
+    check(
+        r2.status == 200 and r2.text() == "|",
+        "303 demotes POST to GET and drops the body — actual=" + r2.text(),
+    )
+
+    # 307 POST → 方法与 body 都保留。
+    pool[].set_request_header("X-Probe", "keep")
+    var r3 = request_pooled(
+        pool, cfg, Method.POST, base + "/redir-307", "payload"
+    )
+    check(
+        r3.status == 200 and r3.text() == "keep|payload",
+        "307 preserves method and body — actual=" + r3.text(),
+    )
+    pool[].drop_request_header("X-Probe")
+
+    # 无斜杠相对 Location → base + "/" + loc。
+    var r4 = request_pooled(pool, cfg, Method.GET, base + "/redir-rel")
+    check(
+        r4.status == 200,
+        "a slash-less relative Location resolves against the base",
+    )
+
+    # 自指链:跟随到 cfg.max_redirects 上限后原样返回最后的响应。
+    var cap_cfg = ClientConfig(base)
+    cap_cfg.max_redirects = 3
+    var r5 = request_pooled(pool, cap_cfg, Method.GET, base + "/redir-self")
+    check(
+        r5.status == 302,
+        "a self-redirect loop beyond max_redirects returns as-is",
+    )
+
+
 def case_pooled_transport_runs_the_same_policy() raises:
     """A warm socket is not a way to opt out of the retry policy."""
     var base = _start_server()
@@ -729,6 +788,7 @@ def main() raises:
     case_total_budget_stops_the_loop()
     case_pooled_transport_reuses_its_connection()
     case_keepalive_chunked_eof_header_semantics()
+    case_pooled_follows_redirects()
     case_pooled_transport_runs_the_same_policy()
     case_request_json_sets_the_json_header_pair()
     case_client_helpers_gate_resend_and_build_the_request()

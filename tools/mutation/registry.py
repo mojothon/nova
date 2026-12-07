@@ -405,6 +405,20 @@ MUTANTS = {
          'the builder swaps the flag spellings'),
     ]),
     "src/nova/http/client.mojo": ("tests/test_http_client_policy.mojo", [
+        # 404 轮:池路径重定向跟随。钉跟随语义:3xx 判定、303 降级、
+        # 301/302 POST→GET、相对 Location 解析。
+        ('            st != 301 and st != 302 and st != 303 and st != 307 and st != 308',
+         '            st != 999',
+         'every 3xx is followed away from its original reply'),
+        ('        if st == 303 or ((st == 301 or st == 302) and current_method == "POST"):',
+         '        if st == 999:',
+         '303 no longer demotes POST to GET with the body dropped'),
+        ('        elif loc.startswith("/"):',
+         '        elif False:',
+         'a slash-prefixed Location loses its base resolution'),
+        ('        if redirects >= cfg.max_redirects:',
+         '        if False:',
+         'a self-redirect loop spins past the cap forever'),
         ('var m = method.strip().upper()',
          'var m = method.strip()',
          'method case stops being normalised at the resend gate'),
@@ -414,8 +428,8 @@ MUTANTS = {
         ('out.append(429)',
          'out.append(430)',
          '429 leaves the default forcelist'),
-        ('if body != "":',
-         'if False:',
+        ('if body != "":\n            var text_bytes = _to_bytes(body)^',
+         'if False:\n            var text_bytes = _to_bytes(body)^',
          "the request body is silently dropped"),
     ]),
     "src/nova/graphql/parser.mojo": ("tests/test_graphql.mojo", [

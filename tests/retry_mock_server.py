@@ -124,6 +124,57 @@ class Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(n).decode() if n else ""
             self._send(200, probe + "|" + body)
             return
+        # 重定向端点在读取请求体之前必须把 body 排干(若有),否则
+        # 残留字节会在下一条复用连接的请求行前出现,BaseHTTP
+        # RequestHandler 解析失败回 HTML 错误页。
+        n_body = int(self.headers.get("Content-Length", 0) or 0)
+        if n_body:
+            self.rfile.read(n_body)
+        if path == "/redir-count":
+            self.send_response(302)
+            self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))
+            self.send_header("Location", "/count")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/redir-303":
+            self.send_response(303)
+            self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))
+            self.send_header("Location", "/echo")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/redir-307":
+            self.send_response(307)
+            self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))
+            self.send_header("Location", "/echo")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/redir-self":
+            # 自指重定向——跟随到 cfg.max_redirects 上限后原样返回。
+            self.send_response(302)
+            self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))
+            self.send_header("Location", "/redir-self")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/redir-rel":
+            # 无斜杠相对 Location——按 base + "/" + loc 解析。
+            self.send_response(302)
+            self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))
+            self.send_header("Location", "count")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/redir-abs":
+            # 绝对 Location(同 origin)——换 URL 继续,同连接复用。
+            self.send_response(302)
+            self.send_header("X-Req-On-Conn", str(PER_CONN.get(self.connection, 0) + 1))
+            self.send_header("Location", self.headers.get("Host", "") and "http://" + self.headers.get("Host", "") + "/count" or "/count")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self._send(404, "no such route")
 
     do_POST = do_GET

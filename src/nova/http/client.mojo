@@ -45,7 +45,7 @@ from flare.http import (
 )
 from nova.http.auth import Auth
 from nova.http.headers import HeaderMap
-from nova.http.keepalive import KeepAliveConn
+from nova.http.keepalive import KeepAliveConn, _split_base_url as _ka_split_base_url
 from nova.http.request import Method, Request
 from nova.http.response import Response
 
@@ -664,7 +664,43 @@ def request_pooled(
         Error: transport failure, or the total budget exhausted.
     """
     var transport = PooledTransport(pool)
-    return request_on(transport, cfg, method, url, body)
+    # 404 轮:池路径补重定向跟随——HttpClient(fresh-socket)跟随
+    # 重定向而池路径原样返回,同一个应用两条路径行为分裂。
+    # 301/302 传统把 POST 降级为 GET(业界惯例),303 一律 GET
+    # 且丢弃 body,307/308 保留方法与 body;超上限返回最后的
+    # 响应(不抛),跨 host 的绝对 Location 同样原样返回——
+    # KeepAliveConn 绑定单一 origin,换 host 意味着放弃复用。
+    var current_url = url
+    var current_method = method
+    var current_body = body
+    var redirects = 0
+    while True:
+        var resp = request_on(transport, cfg, current_method, current_url, current_body)
+        var st = resp.status
+        if (
+            st != 301 and st != 302 and st != 303 and st != 307 and st != 308
+        ):
+            return resp^
+        var loc = resp.headers.get("Location")
+        if loc == "":
+            return resp^
+        if redirects >= cfg.max_redirects:
+            return resp^
+        if loc.startswith("http://") or loc.startswith("https://"):
+            # 绝对 Location:同 origin 才继续,跨 host 原样返回。
+            var parts = _ka_split_base_url(loc)
+            var cur_parts = _ka_split_base_url(cfg.base_url)
+            if parts[0] != cur_parts[0] or parts[1] != cur_parts[1]:
+                return resp^
+        elif loc.startswith("/"):
+            loc = cfg.base_url + loc
+        else:
+            loc = cfg.base_url + "/" + loc
+        redirects += 1
+        current_url = loc
+        if st == 303 or ((st == 301 or st == 302) and current_method == "POST"):
+            current_method = "GET"
+            current_body = ""
 
 
 def _now_ms() -> Int:
