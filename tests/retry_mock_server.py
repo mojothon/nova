@@ -159,6 +159,20 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if path == "/multi-cookie":
+            # 408 轮:多个同名响应头必须全部保留(登录场景多 Set-Cookie,
+            # set 只留最后一个 → 丢 cookie)。
+            payload = b"ok"
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.send_response(200)
+            self.send_header("X-Req-On-Conn", str(n))
+            self.send_header("Set-Cookie", "session=abc123; Path=/; HttpOnly")
+            self.send_header("Set-Cookie", "theme=dark; Path=/")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path == "/not-modified":
             # 304——Content-Length 描述的是选定表现,不是本消息体;
             # 客户端必须读完头就停,否则会吃掉连接上的下一条响应。

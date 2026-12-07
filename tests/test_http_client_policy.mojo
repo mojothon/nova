@@ -599,6 +599,42 @@ def case_pooled_inflates_gzip_responses() raises:
     )
 
 
+def case_repeated_response_headers_all_survive() raises:
+    """408 轮:重复响应头全部保留,set 覆盖只留最后一个。
+
+    登录响应常带多枚 Set-Cookie;``set`` 会把前几枚静默吞掉。
+    本 case 钉:get_all 见到两枚、get 仍取第一枚(单值头语义不变)。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    var r = request_pooled(pool, cfg, Method.GET, base + "/multi-cookie")
+    check(r.status == 200, "the multi-cookie reply arrives")
+    var all = r.headers.get_all("Set-Cookie")
+    check(
+        len(all) == 2,
+        "both Set-Cookie headers survive — got " + String(len(all)),
+    )
+    check(
+        all[0] == "session=abc123; Path=/; HttpOnly",
+        "the first cookie keeps its order — actual=" + all[0],
+    )
+    check(
+        all[1] == "theme=dark; Path=/",
+        "the second cookie keeps its value — actual=" + all[1],
+    )
+    check(
+        r.headers.get("Set-Cookie") == all[0],
+        "get still returns the first value for singleton readers",
+    )
+    # 单值头语义不变:Content-Length 照旧读第一个值。
+    check(
+        r.headers.get("Content-Length") == "2",
+        "singleton headers read as before",
+    )
+
+
 def case_bodyless_statuses_stop_at_headers() raises:
     """407 轮:1xx/204/304 永无 body,即使带 Content-Length。
 
@@ -935,6 +971,7 @@ def main() raises:
     case_pooled_transport_reuses_its_connection()
     case_keepalive_chunked_eof_header_semantics()
     case_pooled_inflates_gzip_responses()
+    case_repeated_response_headers_all_survive()
     case_bodyless_statuses_stop_at_headers()
     case_pooled_inflates_deflate_and_brotli()
     case_pooled_follows_redirects()

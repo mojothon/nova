@@ -471,7 +471,12 @@ struct KeepAliveConn(Movable):
                 continue
             var name = String(String(line[byte=0:colon]).strip())
             var value = String(String(line[byte=colon + 1:]).strip())
-            resp.headers.set(name, value)
+            # append, not set: repeated headers are legal and load-bearing
+            # (``Set-Cookie`` above all — a login reply sets several and
+            # ``set`` would leave only the last one).  ``get`` still
+            # returns the first value, so singleton headers read as
+            # before; ``get_all`` sees every one (408 轮).
+            resp.headers.append(name, value)
 
         var head_lower = head.lower()
         var chunked = (
