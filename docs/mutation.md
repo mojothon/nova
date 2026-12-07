@@ -2345,6 +2345,21 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 响应 gzip 透明解压(405 轮)
+**功能缺口**:encoding.mojo 只有压缩转发(compress_gzip/
+compress_brotli),客户端收到 Content-Encoding: gzip 的响应
+后 body 不可读。nova.http.encoding 增转发 decompress_gzip
+(flare 有,roundtrip probe 验证 22B→2B);client.mojo 加
+_maybe_inflate(owned Response 出口统一处理:解压 body、
+Content-Encoding→identity、Content-Length 重述),两条传输
+路径(request/request_pooled)出口都过它。
+**测试**:mock /gzip 端点(仅声明 Accept-Encoding 时压缩),
+解压断言 + header 修正断言(Content-Encoding=identity、
+Content-Length=20)+ 非池路径同样解压 + 连接复用不污染。
+**curated 12=11K+1 BENIGN**(新增 gzip 4 条全杀;头修正
+两条最初 SURV 因测试未断言头,补断言后转杀)。
+gates 9 道全过;integrity 1216=1216;--list 0 DIRTY。
+
 ## 池路径重定向跟随(404 轮)
 **功能缺口**:池路径 3xx 原样返回(HttpClient fresh-socket
 路径跟随),同一应用两条路径行为分裂。request_pooled 补

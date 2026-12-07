@@ -175,9 +175,9 @@
  },
  "src/nova/http/client.mojo#curated": {
   "crashed": 0,
-  "date": "2026-12-07 11:42",
-  "invalid": 1,
-  "killed": 8,
+  "date": "2026-12-07 11:53",
+  "invalid": 0,
+  "killed": 11,
   "total": 11
  },
  "src/nova/http/httpdate.mojo#auto#auto": {
