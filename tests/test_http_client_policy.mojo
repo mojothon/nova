@@ -497,6 +497,55 @@ def case_pooled_transport_reuses_its_connection() raises:
     )
 
 
+def case_keepalive_chunked_eof_header_semantics() raises:
+    """KeepAliveConn 的三条非 CL 响应路径与 per-request 头语义。
+
+    403 轮注册 keepalive.mojo 变异面时 --auto 31 条 SURV 暴露
+    mock 只有 CL 响应——chunked 解析、EOF 定界、per-request 头
+    替换/删除、POST body wire 全部无钉。本 case 补四类场景。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    # ── chunked:terminal 0 块探测 + 尺寸重组,且响应后连接仍可复用 ──
+    var c1 = request_pooled(pool, cfg, Method.GET, base + "/chunked")
+    check(
+        c1.status == 200 and c1.text() == "chunk-a chunk-b",
+        "chunked body reassembles in order — actual=" + c1.text(),
+    )
+    var c2 = request_pooled(pool, cfg, Method.GET, base + "/chunked")
+    check(
+        _reqs_on_conn(c2) == 2,
+        "a chunked reply does not poison the connection",
+    )
+
+    # ── EOF 定界:body 正确,且 close 判定生效(下一次请求重拨) ──
+    var e1 = request_pooled(pool, cfg, Method.GET, base + "/eofclose")
+    check(
+        e1.status == 200 and e1.text() == "eof-body",
+        "EOF-delimited body reads in full — actual=" + e1.text(),
+    )
+    var e2 = request_pooled(pool, cfg, Method.GET, base + "/eofclose")
+    check(
+        _reqs_on_conn(e2) == 1,
+        "after Connection: close the next call redials a fresh socket",
+    )
+
+    # ── per-request 头:set 替换同名、drop 删除、POST body 走 wire ──
+    pool[].set_request_header("X-Probe", "first")
+    pool[].set_request_header("X-Probe", "second")
+    pool[].set_request_header("X-Once", "gone")
+    pool[].drop_request_header("X-Once")
+    var p = request_pooled(pool, cfg, Method.POST, base + "/echo", "payload")
+    check(
+        p.text() == "second|payload",
+        "replaced header wins, dropped header absent, POST body rides — actual="
+        + p.text(),
+    )
+    pool[].drop_request_header("X-Probe")
+
+
 def case_pooled_transport_runs_the_same_policy() raises:
     """A warm socket is not a way to opt out of the retry policy."""
     var base = _start_server()
@@ -679,6 +728,7 @@ def main() raises:
     case_gives_up_after_the_last_retry()
     case_total_budget_stops_the_loop()
     case_pooled_transport_reuses_its_connection()
+    case_keepalive_chunked_eof_header_semantics()
     case_pooled_transport_runs_the_same_policy()
     case_request_json_sets_the_json_header_pair()
     case_client_helpers_gate_resend_and_build_the_request()

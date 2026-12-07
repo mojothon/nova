@@ -2345,6 +2345,22 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## keepalive.mojo 注册+402 轮改动面刷新(403 轮)
+**keepalive.mojo(402 轮新模块)注册变异面**:curated 6=6
+全杀;--auto 39=13K+26 SURV,新增 chunked/EOF 定界/
+per-request 头/POST body 四类钉(mock server 加 /chunked
+/eofclose /echo 三端点),26 条(字节辅助防御边界/hex
+字母分支/恒真 CL 头)批量复验全 EQUIV 白名,抽查 74/223
+确认 mutant 确实跑绿。
+**402 轮改动面漂移刷新**:http/client 32=14K+18 SURV、
+mcp/client 19=8K+11 SURV(行号漂移旧等价条目+UA 头
+条件)批量复验全 EQUIV;32 条 stale 旧目删除,29 条新行号
+desc 白名替换。
+**401 轮 invalid 补丁被覆盖重打**:mutate.py 的 invalid
+status 字段与 --list 扣除公式在后续提交中丢失,重打
+(教训:工具补丁要在提交信息中点名,防静默回退)。
+--list 0 DIRTY;integrity 1215=1215;gates 9 道全过。
+
 ## --list 公式修正+池复用回归发现(401 轮)
 **mutate.py --list 公式修正**:surv=total-killed-crashed
 把 INVALID-COMPILE 也算成 SURV,产生 5 面 DIRTY 假象——

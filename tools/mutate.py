@@ -491,7 +491,8 @@ def main():
             elif v.get("total", 0) == 0:
                 line += "  [auto: baseline-fail]"
             else:
-                surv = v.get("total", 0) - v.get("killed", 0) - v.get("crashed", 0)
+                surv = (v.get("total", 0) - v.get("killed", 0)
+                        - v.get("crashed", 0) - v.get("invalid", 0))
                 tag = "CLEAN" if surv == 0 else f"DIRTY:{surv}SURV"
                 line += f"  [auto: {tag} {v['date']}]"
         # noqa: E501 on purpose
@@ -639,8 +640,14 @@ def main():
     killed = sum(1 for r in strict if r["status"] == "KILLED")
     crashed = sum(1 for r in results if r["status"] == "CRASHED")
     total = len(strict)
+    # 401 轮(403 轮重打:被后续提交覆盖):INVALID-COMPILE/INVALID-
+    # PATTERN 条目既非 killed 也非 crashed,但占 total——旧 --list
+    # 公式 surv = total - killed - crashed 把它们算成 SURV,产生
+    # DIRTY 假象。status 记 invalid 数,--list 扣除。
+    invalid = sum(1 for r in strict if r["status"].startswith("INVALID"))
     _save_status({"module": mod, "mode": "auto" if args.auto else "curated",
                   "total": total, "killed": killed, "crashed": crashed,
+                  "invalid": invalid,
                   "date": time.strftime("%Y-%m-%d %H:%M")})
     if args.json:
         print(json.dumps({"module": mod, "mode": "auto" if args.auto else "curated",

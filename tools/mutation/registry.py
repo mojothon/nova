@@ -1822,6 +1822,31 @@ MUTANTS = {
          'if b <= _CONTROL_LIMIT or b >= _ASCII_LIMIT or b == _QUOTE or b == _BACKSLASH:',
          'a space is treated as a control byte in the tail'),
     ]),
+    # 403 轮:池复用专项修复的新模块(KeepAliveConn 替代 flare
+    # with_pool,见 PooledTransport docstring)。绑定
+    # test_http_client_policy——pinned 池复用断言、随机高端口
+    # mock(钉端口解析)、/count 与 /flaky(钉状态行/头解析)
+    # 都在那里。
+    "src/nova/http/keepalive.mojo": ("tests/test_http_client_policy.mojo", [
+        ('            wire += "Connection: keep-alive\\r\\n"',
+         '            wire += "Connection: close\\r\\n"',
+         'every request declares close, so nothing can be reused'),
+        ('            if close_conn:',
+         '            if True:',
+         'the connection is dropped after every response'),
+        ('                    status = _parse_int_or_zero(String(rest[byte=0:sp2]))',
+         '                    status = 200',
+         'the status line number is ignored — 503 retries as success'),
+        ('            var colon = line.find(":")',
+         '            var colon = line.find(":zz")',
+         'header names never split from their values'),
+        ('        host = _byte_slice_to(authority, colon)',
+         '        host = authority',
+         'the port stays inside the Host header sent on the wire'),
+        ('        port = UInt16(Int(port_str))',
+         '        port = 80',
+         'a random high mock port dials port 80 instead'),
+    ]),
     "src/nova/http/negotiation.mojo#cond": ("tests/test_negotiation.mojo", [
         ('    return last_modified <= since',
          '    return last_modified < since',

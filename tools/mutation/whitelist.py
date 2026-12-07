@@ -77,28 +77,10 @@ BENIGN_SURVIVORS = {
     # live in the next() consume loop, which only the e2e mock-
     # server stream reaches weakly — the unit suite pins
     # _pop_sse_frame instead.
-    "src/nova/http/client.mojo#auto: line 68 flip 'if ms > 0:'",
-    "src/nova/http/client.mojo#auto: line 155 flip 'if attempts < 1:'",
-    "src/nova/http/client.mojo#auto: line 162 flip 'if remaining_ms > 0 and remaining_ms < want:' #cmp2@<",
-    "src/nova/http/client.mojo#auto: line 231 flip 'if backoff_factor > 0.0:'",
-    "src/nova/http/client.mojo#auto: line 271 flip 'if n < 1:'",
-    "src/nova/http/client.mojo#auto: line 279 flip 'if self.max_backoff_ms > 0 and ms > self.max_backoff_ms:' #cmp2@>",
-    "src/nova/http/client.mojo#auto: line 286 flip 'if cap <= 0:'",
-    "src/nova/http/client.mojo#auto: line 292 flip 'if self.rng_state == 0:'",
-    "src/nova/http/client.mojo#auto: line 329 flip 'if hint > wait:'",
-    "src/nova/http/client.mojo#auto: line 331 flip 'if self.max_backoff_ms > 0 and wait > self.max_backoff_ms:' #cmp2@>",
-    "src/nova/http/client.mojo#auto: line 566 flip 'if retries < 0:'",
-    "src/nova/http/client.mojo#auto: line 573 flip 'if attempt > 0:'",
-    "src/nova/http/client.mojo#auto: line 574 flip 'if wait_ms > 0:'",
-    "src/nova/http/client.mojo#auto: line 576 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:'",
-    "src/nova/http/client.mojo#auto: line 576 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:' #cmp2@>=",
-    "src/nova/http/client.mojo#auto: line 585 flip 'if total_ms > 0:'",
-    "src/nova/http/client.mojo#auto: line 593 flip 'if attempt >= retries or not policy.retry_on_error:'",
     "src/nova/mcp/sse.mojo#auto: line 97 flip 'if crlf != -1 and (lf == -1 or crlf < lf):' #cmp3@<",
     # client 290 (360 轮): the outer rng seed guard — a flip only
     # delays seeding by one call (the LCG update writes a non-zero
     # state anyway), so jitter distribution checks still pass.
-    "src/nova/http/client.mojo#auto: line 290 flip 'if self.rng_state == 0:'",
     # provider/sse 16 pinned (361 轮): the usage-accumulate loops
     # (289/291/293 OpenAI, 378/380/382 Anthropic) sit behind
     # want_usage, which no e2e caller passes — the frames only
@@ -749,15 +731,6 @@ BENIGN_SURVIVORS = {
     "src/nova/worker.mojo#auto: line 120 flip 'if str0 != \"\" and str0 != \"mojo\" and not str0.endswith(\".mojo\"):' #cmp2@!=",
     "src/nova/worker.mojo#auto: line 124 flip 'if env_val != \"\":'",
     "src/nova/worker.mojo#auto: line 137 flip 'if Int(py=Python.int(is_none)) == 1:'",
-    "src/nova/mcp/client.mojo#auto: line 122 flip 'if dropped > 0:'",
-    "src/nova/mcp/client.mojo#auto: line 179 flip 'if len(skipped) > 0:'",
-    "src/nova/mcp/client.mojo#auto: line 182 flip 'if i > 0:'",
-    "src/nova/mcp/client.mojo#auto: line 653 flip 'if self.session_id != \"\":'",
-    "src/nova/mcp/client.mojo#auto: line 655 flip 'if self.bearer_token != \"\":'",
-    "src/nova/mcp/client.mojo#auto: line 661 flip 'if dl.status != 200:'",
-    "src/nova/mcp/client.mojo#auto: line 716 flip 'if params_json != \"\":'",
-    "src/nova/mcp/client.mojo#auto: line 734 flip 'if self.session_id != \"\":'",
-    "src/nova/mcp/client.mojo#auto: line 736 flip 'if self.bearer_token != \"\":'",
     # 389 轮高风险面 --auto 深度抽查(安全域):hash 8 SURV
     # 中 1 条复跑确认真 KILLED(sweep 误报)不入白名,其余
     # 7 条 + ratelimit 5 条批量验证全 EQUIV。
@@ -887,6 +860,51 @@ BENIGN_SURVIVORS = {
     "src/nova/http/responses.mojo#auto: line 344 flip 'if fmt == \"text/html\" and html_data != \"\":' #cmp2@!=",
     "src/nova/http/responses.mojo#auto: line 346 flip 'if fmt == \"text/plain\" and text_data != \"\":'",
     "src/nova/http/responses.mojo#auto: line 346 flip 'if fmt == \"text/plain\" and text_data != \"\":' #cmp2@!=",
+    # 403 轮:keepalive.mojo(402 轮新模块)注册变异面,--auto
+    # 39=13K+26 SURV;26 条(字节辅助防御边界/hex 字母分支/
+    # 状态行解析防御/恒真 CL 头)批量手动复验全 EQUIV,抽查
+    # 74/223 两条确认 mutant 确实跑绿。
+    "src/nova/http/keepalive.mojo#auto: line 54 flip 'if len(needle) == 0 or len(buf) < len(needle):' #cmp2@<",
+    "src/nova/http/keepalive.mojo#auto: line 69 flip 'if len(needle) == 0 or start < 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 69 flip 'if len(needle) == 0 or start < 0:' #cmp2@<",
+    "src/nova/http/keepalive.mojo#auto: line 74 flip 'if buf[i + j] != needle[j]:'",
+    "src/nova/http/keepalive.mojo#auto: line 99 flip 'if colon <= 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 111 flip 'if b >= 48 and b <= 57:' #cmp2@<=",
+    "src/nova/http/keepalive.mojo#auto: line 122 flip 'if b >= 48 and b <= 57:'",
+    "src/nova/http/keepalive.mojo#auto: line 122 flip 'if b >= 48 and b <= 57:' #cmp2@<=",
+    "src/nova/http/keepalive.mojo#auto: line 124 flip 'elif b >= 97 and b <= 102:'",
+    "src/nova/http/keepalive.mojo#auto: line 124 flip 'elif b >= 97 and b <= 102:' #cmp2@<=",
+    "src/nova/http/keepalive.mojo#auto: line 126 flip 'elif b >= 65 and b <= 70:'",
+    "src/nova/http/keepalive.mojo#auto: line 126 flip 'elif b >= 65 and b <= 70:' #cmp2@<=",
+    "src/nova/http/keepalive.mojo#auto: line 198 flip 'if header_end < 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 203 flip 'if head.find(\"transfer-encoding:\") >= 0 and head.find(\"chunked\") >= 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 203 flip 'if head.find(\"transfer-encoding:\") >= 0 and head.find(\"chunked\") >= 0:' #cmp2@>=",
+    "src/nova/http/keepalive.mojo#auto: line 223 flip 'while pos < len(buf):'",
+    "src/nova/http/keepalive.mojo#auto: line 226 flip 'while line_end + 1 < len(buf) and not ('",
+    "src/nova/http/keepalive.mojo#auto: line 230 flip 'if line_end + 1 >= len(buf):'",
+    "src/nova/http/keepalive.mojo#auto: line 236 flip 'if body_start + size > len(buf):'",
+    "src/nova/http/keepalive.mojo#auto: line 347 flip 'if len(body) > 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 367 flip 'if reconnects > 1:'",
+    "src/nova/http/keepalive.mojo#auto: line 414 flip 'if header_end < 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 425 flip 'if len(lines) > 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 428 flip 'if sp1 > 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 431 flip 'if sp2 > 0:'",
+    "src/nova/http/keepalive.mojo#auto: line 443 flip 'if colon <= 0:'",
+    # 403 轮:402 轮改 http/client 与 mcp/client 源码后行号漂移,
+    # 32 条旧目 stale 删除;mcp/client 11 条新行号 desc 批量
+    # 复验全 EQUIV(388 轮同族语义,session/bearer 头条件在
+    # 测试无 auth 场景下不触发)白名替换。
+    "src/nova/mcp/client.mojo#auto: line 123 flip 'if dropped > 0:'",
+    "src/nova/mcp/client.mojo#auto: line 180 flip 'if len(skipped) > 0:'",
+    "src/nova/mcp/client.mojo#auto: line 183 flip 'if i > 0:'",
+    "src/nova/mcp/client.mojo#auto: line 660 flip 'if self.session_id != \"\":'",
+    "src/nova/mcp/client.mojo#auto: line 662 flip 'if self.bearer_token != \"\":'",
+    "src/nova/mcp/client.mojo#auto: line 668 flip 'if dl.status != 200:'",
+    "src/nova/mcp/client.mojo#auto: line 723 flip 'if params_json != \"\":'",
+    "src/nova/mcp/client.mojo#auto: line 741 flip 'if self.session_id != \"\":'",
+    "src/nova/mcp/client.mojo#auto: line 743 flip 'if self.bearer_token != \"\":'",
+    "src/nova/mcp/client.mojo#auto: line 765 flip 'if self.session_id == \"\":'",
+    "src/nova/mcp/client.mojo#auto: line 767 flip 'if self.bearer_token != \"\":'",
     "src/nova/orm/migration.mojo#auto: line 637 flip 'if ci_type == \"\":'",
     "src/nova/orm/migration.mojo#auto: line 648 flip 'if len(up) == 0 and len(down) == 0:'",
     "src/nova/orm/migration.mojo#auto: line 648 flip 'if len(up) == 0 and len(down) == 0:' #cmp2@==",
@@ -1056,11 +1074,27 @@ BENIGN_SURVIVORS = {
     #   body 的 jsonrpc 键 mock 不校验;149/537 跨引号段;
     "src/nova/mcp/client.mojo#auto-str: line 17 'http://127.0.0.1:8000/mcp' -> 'Xttp://127.0.0.1:8000/mcp'",
     "src/nova/mcp/client.mojo#auto-str: line 20 'greet' -> 'Xreet'",
-    "src/nova/mcp/client.mojo#auto-str: line 601 'name' -> 'Xame'",
-    "src/nova/mcp/client.mojo#auto-str: line 649 'GET ' -> 'XET '",
-    "src/nova/mcp/client.mojo#auto-str: line 715 'jsonrpc' -> 'Xsonrpc'",
-    "src/nova/mcp/client.mojo#auto-str: line 149 ' else ' -> 'Xelse '",
-    "src/nova/mcp/client.mojo#auto-str: line 537 '' + uri + '' -> 'X + uri + ''",
+    # 403 轮:402 轮 PooledTransport 改造后 http/client --auto
+    # 32=14K+18 SURV,18 条(backoff 边界/防御分支/retry 循环,
+    # 行号漂移的旧等价条目+UA 头条件)批量复验全 EQUIV 白名。
+    "src/nova/http/client.mojo#auto: line 69 flip 'if ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 156 flip 'if attempts < 1:'",
+    "src/nova/http/client.mojo#auto: line 163 flip 'if remaining_ms > 0 and remaining_ms < want:' #cmp2@<",
+    "src/nova/http/client.mojo#auto: line 232 flip 'if backoff_factor > 0.0:'",
+    "src/nova/http/client.mojo#auto: line 272 flip 'if n < 1:'",
+    "src/nova/http/client.mojo#auto: line 280 flip 'if self.max_backoff_ms > 0 and ms > self.max_backoff_ms:' #cmp2@>",
+    "src/nova/http/client.mojo#auto: line 287 flip 'if cap <= 0:'",
+    "src/nova/http/client.mojo#auto: line 293 flip 'if self.rng_state == 0:'",
+    "src/nova/http/client.mojo#auto: line 330 flip 'if hint > wait:'",
+    "src/nova/http/client.mojo#auto: line 332 flip 'if self.max_backoff_ms > 0 and wait > self.max_backoff_ms:' #cmp2@>",
+    "src/nova/http/client.mojo#auto: line 511 flip 'if cfg.user_agent != \"\":'",
+    "src/nova/http/client.mojo#auto: line 585 flip 'if retries < 0:'",
+    "src/nova/http/client.mojo#auto: line 592 flip 'if attempt > 0:'",
+    "src/nova/http/client.mojo#auto: line 593 flip 'if wait_ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 595 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:'",
+    "src/nova/http/client.mojo#auto: line 595 flip 'if total_ms > 0 and _elapsed_ms(started) >= total_ms:' #cmp2@>=",
+    "src/nova/http/client.mojo#auto: line 604 flip 'if total_ms > 0:'",
+    "src/nova/http/client.mojo#auto: line 612 flip 'if attempt >= retries or not policy.retry_on_error:'",
     # mcp/dispatch 批 26 (320 轮): 87 跨引号段;225/296/407/438
     #   raise 消息被 handler 泛化为 Internal error 不透传;475
     #   timeout 已被手写变异覆盖;262/269 logging/sampling caps

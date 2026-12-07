@@ -89,6 +89,41 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/always503":
             self._send(503, "unavailable")
             return
+        if path == "/chunked":
+            # chunked 编码响应(无 Content-Length)——KeepAliveConn 的
+            # chunked 解析路径(terminal 0 块探测 + 尺寸重组)。
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.send_response(200)
+            self.send_header("X-Req-On-Conn", str(n))
+            self.send_header("X-Conns", str(CONNS["n"]))
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for part in (b"chunk-a ", b"chunk-b"):
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if path == "/eofclose":
+            # 无 Content-Length + Connection: close —— KeepAliveConn 的
+            # EOF 定界路径,响应后连接作废(下一次请求重拨)。
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.send_response(200)
+            self.send_header("X-Req-On-Conn", str(n))
+            self.send_header("X-Conns", str(CONNS["n"]))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"eof-body")
+            self.close_connection = True
+            return
+        if path == "/echo":
+            # 回显探针头与请求体——KeepAliveConn 的 per_request 头
+            # 替换/删除语义与 POST body wire 的钉子。
+            probe = self.headers.get("X-Probe", "")
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            body = self.rfile.read(n).decode() if n else ""
+            self._send(200, probe + "|" + body)
+            return
         self._send(404, "no such route")
 
     do_POST = do_GET
