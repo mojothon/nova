@@ -67,6 +67,17 @@ class Handler(BaseHTTPRequestHandler):
     def _counted(self):
         COUNTED["n"] += 1
 
+    def do_HEAD(self):
+        # HEAD 与 GET 同头不同体——407 轮无体状态钉子:客户端
+        # 必须只读头块,残留体字节会污染复用连接的下一条响应。
+        n = PER_CONN.get(self.connection, 0) + 1
+        PER_CONN[self.connection] = n
+        self.send_response(200)
+        self.send_header("X-Req-On-Conn", str(n))
+        self.send_header("X-Conns", str(CONNS["n"]))
+        self.send_header("Content-Length", "1")
+        self.end_headers()
+
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/count":
@@ -147,6 +158,25 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+            return
+        if path == "/not-modified":
+            # 304——Content-Length 描述的是选定表现,不是本消息体;
+            # 客户端必须读完头就停,否则会吃掉连接上的下一条响应。
+            n304 = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n304
+            self.send_response(304)
+            self.send_header("X-Req-On-Conn", str(n304))
+            self.send_header("ETag", "\"v1\"")
+            self.send_header("Content-Length", "1234")
+            self.end_headers()
+            return
+        if path == "/no-content":
+            # 204——同理无 body;不带任何 framing 头,客户端读头即停。
+            n204 = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n204
+            self.send_response(204)
+            self.send_header("X-Req-On-Conn", str(n204))
+            self.end_headers()
             return
         if path == "/deflate":
             # deflate(zlib 格式)压缩响应——406 轮三编码解压的钉子。

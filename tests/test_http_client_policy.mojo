@@ -599,6 +599,49 @@ def case_pooled_inflates_gzip_responses() raises:
     )
 
 
+def case_bodyless_statuses_stop_at_headers() raises:
+    """407 轮:1xx/204/304 永无 body,即使带 Content-Length。
+
+    304 的 Content-Length 描述的是选定表现(RFC 9110),不是本消息;
+    按它读字节会吃掉复用连接上的下一条响应,或挂到 EOF。本 case
+    钉:304(带 CL: 1234)/204 读完头即停、body 空、连接复用延续、
+    紧随的 /count 响应完整；HEAD 同样只读头。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    var nm = request_pooled(pool, cfg, Method.GET, base + "/not-modified")
+    check(
+        nm.status == 304 and len(nm.body) == 0,
+        "a 304 with Content-Length: 1234 stops at the headers — body len="
+        + String(len(nm.body)),
+    )
+    # 若 304 读多了,下一条响应会被吞掉、这里拿不到 200。
+    var after1 = request_pooled(pool, cfg, Method.GET, base + "/count")
+    check(
+        after1.status == 200 and _reqs_on_conn(after1) == 2,
+        "the reply after a 304 arrives intact on the same connection",
+    )
+
+    var nc = request_pooled(pool, cfg, Method.GET, base + "/no-content")
+    check(
+        nc.status == 204 and len(nc.body) == 0,
+        "a 204 carries no body",
+    )
+    var after2 = request_pooled(pool, cfg, Method.GET, base + "/count")
+    check(
+        after2.status == 200 and _reqs_on_conn(after2) == 4,
+        "the reply after a 204 arrives intact on the same connection",
+    )
+
+    var h = request_pooled(pool, cfg, Method.HEAD, base + "/count")
+    check(
+        h.status == 200 and len(h.body) == 0,
+        "HEAD reads only the head block",
+    )
+
+
 def case_pooled_inflates_deflate_and_brotli() raises:
     """406 轮:Content-Encoding deflate / br 同样透明解压。
 
@@ -892,6 +935,7 @@ def main() raises:
     case_pooled_transport_reuses_its_connection()
     case_keepalive_chunked_eof_header_semantics()
     case_pooled_inflates_gzip_responses()
+    case_bodyless_statuses_stop_at_headers()
     case_pooled_inflates_deflate_and_brotli()
     case_pooled_follows_redirects()
     case_pooled_transport_runs_the_same_policy()

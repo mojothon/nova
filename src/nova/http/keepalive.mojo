@@ -185,6 +185,32 @@ def _str_to_bytes(text: String) -> List[UInt8]:
     return out^
 
 
+def _status_of_head(head: String) -> Int:
+    """The numeric status from a ``HTTP/1.1 200 OK`` line (0 if absent)."""
+    var lines = head.split("\r\n")
+    if len(lines) == 0:
+        return 0
+    var sl = String(lines[0])
+    var sp1 = sl.find(" ")
+    if sp1 <= 0:
+        return 0
+    var rest = String(sl[byte=sp1 + 1:])
+    var sp2 = rest.find(" ")
+    if sp2 > 0:
+        return _parse_int_or_zero(String(rest[byte=0:sp2]))
+    return _parse_int_or_zero(rest)
+
+
+def _status_forbids_body(status: Int) -> Bool:
+    """RFC 9110: 1xx, 204 and 304 replies never carry a body (407 轮).
+
+    A 304 may still name ``Content-Length`` — it describes the selected
+    representation, not this message.  Reading that many bytes would eat
+    into the next reply on a keep-alive connection, or hang until EOF.
+    """
+    return status < 200 or status == 204 or status == 304
+
+
 def _reply_complete(buf: List[UInt8], no_body: Bool) -> Bool:
     """Is there a whole response in ``buf`` already?
 
@@ -193,11 +219,15 @@ def _reply_complete(buf: List[UInt8], no_body: Bool) -> Bool:
     ``Content-Length`` (headers + that many body bytes).  A reply with
     none of these is EOF-delimited and only complete when the read hit
     zero — the caller handles that via the read loop's ``n <= 0`` exit.
+    Statuses that forbid a body (1xx/204/304) are complete at the header
+    terminator regardless of the framing headers they carry.
     """
     var header_end = _find_bytes(buf, _crlfcrlf())
     if header_end < 0:
         return False
     if no_body:
+        return True
+    if _status_forbids_body(_status_of_head(_slice_text(buf, 0, header_end))):
         return True
     var head = _slice_text(buf, 0, header_end).lower()
     if head.find("transfer-encoding:") >= 0 and head.find("chunked") >= 0:
@@ -420,7 +450,7 @@ struct KeepAliveConn(Movable):
         var head = _slice_text(buf, 0, header_end)
         var lines = head.split("\r\n")
         # status line: "HTTP/1.1 200 OK"
-        var status = 0
+        var status = _status_of_head(head)
         var reason = ""
         if len(lines) > 0:
             var sl = String(lines[0])
@@ -429,10 +459,7 @@ struct KeepAliveConn(Movable):
                 var rest = String(sl[byte=sp1 + 1:])
                 var sp2 = rest.find(" ")
                 if sp2 > 0:
-                    status = _parse_int_or_zero(String(rest[byte=0:sp2]))
                     reason = String(rest[byte=sp2 + 1:])
-                else:
-                    status = _parse_int_or_zero(rest)
         var resp = Response(
             status=status, reason=reason, body=List[UInt8](),
             version="HTTP/1.1",
@@ -451,7 +478,7 @@ struct KeepAliveConn(Movable):
             head_lower.find("transfer-encoding:") >= 0
             and head_lower.find("chunked") >= 0
         )
-        if no_body:
+        if no_body or _status_forbids_body(status):
             pass
         elif chunked:
             var decoded = _decode_chunked(buf, header_end)
@@ -461,7 +488,10 @@ struct KeepAliveConn(Movable):
             var cl_text = _header_value_in(buf, header_end, "content-length")
             if cl_text != "":
                 var want = _parse_int_or_zero(cl_text)
-                for i in range(header_end + 4, header_end + 4 + want):
+                var stop = header_end + 4 + want
+                if stop > len(buf):
+                    stop = len(buf)
+                for i in range(header_end + 4, stop):
                     resp.body.append(buf[i])
             elif eof:
                 # EOF-delimited: everything after the head block is body
