@@ -405,6 +405,20 @@ MUTANTS = {
          'the builder swaps the flag spellings'),
     ]),
     "src/nova/http/client.mojo": ("tests/test_http_client_policy.mojo", [
+        # 405 轮:响应 gzip 透明解压。钉:头判定、解压本体、
+        # 头修正(Content-Encoding/Content-Length)。
+        ('    if String(enc.strip().lower()) != "gzip":',
+         '    if String(enc.strip().lower()) == "gzip":',
+         'the gzip gate inverts — compressed bodies leak unmuffled'),
+        ('    var inflated = _enc_decompress_gzip(resp.body)',
+         '    var inflated = List[UInt8]()',
+         'the body ships empty under an identity label'),
+        ('    resp.headers.set("Content-Encoding", "identity")',
+         '    resp.headers.set("Content-Encoding", "gzip")',
+         'the inflated body still claims gzip'),
+        ('    resp.headers.set("Content-Length", String(inflated_len))',
+         '    resp.headers.set("Content-Length", "0")',
+         'the inflated length reads zero'),
         # 404 轮:池路径重定向跟随。钉跟随语义:3xx 判定、303 降级、
         # 301/302 POST→GET、相对 Location 解析。
         ('            st != 301 and st != 302 and st != 303 and st != 307 and st != 308',

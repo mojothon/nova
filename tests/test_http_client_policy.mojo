@@ -565,6 +565,16 @@ def case_pooled_inflates_gzip_responses() raises:
         g.status == 200 and g.text() == "gzipped-body-content",
         "a gzip body inflates transparently — actual=" + g.text(),
     )
+    check(
+        String(g.headers.get("Content-Encoding").strip().lower()) == "identity",
+        "the inflated body no longer claims gzip — actual="
+        + String(g.headers.get("Content-Encoding")),
+    )
+    check(
+        String(g.headers.get("Content-Length").strip()) == "18",
+        "the inflated length is restated — actual="
+        + String(g.headers.get("Content-Length")),
+    )
     var g2 = request_pooled(pool, cfg, Method.GET, base + "/gzip")
     check(
         _reqs_on_conn(g2) == 2,
