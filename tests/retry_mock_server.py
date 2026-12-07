@@ -159,6 +159,47 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if path == "/interim-100":
+            # 409 轮:先发 100 Continue 再发最终 200——客户端必须丢弃
+            # 中间响应,否则真响应滞留连接,后续请求全部错位。
+            n_body = int(self.headers.get("Content-Length", 0) or 0)
+            if n_body:
+                self.rfile.read(n_body)
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.wfile.write(
+                b"HTTP/1.1 100 Continue\r\nX-Hint: interim\r\n\r\n"
+            )
+            payload = b"final-body"
+            self.wfile.write(
+                b"HTTP/1.1 200 OK\r\n"
+                + b"X-Req-On-Conn: " + str(n).encode() + b"\r\n"
+                + b"Content-Type: text/plain\r\n"
+                + b"Content-Length: " + str(len(payload)).encode() + b"\r\n"
+                + b"\r\n" + payload
+            )
+            return
+        if path == "/interim-103":
+            # 103 Early Hints 同理(多枚中间响应)。
+            n_body = int(self.headers.get("Content-Length", 0) or 0)
+            if n_body:
+                self.rfile.read(n_body)
+            n = PER_CONN.get(self.connection, 0) + 1
+            PER_CONN[self.connection] = n
+            self.wfile.write(
+                b"HTTP/1.1 103 Early Hints\r\nLink: </style.css>\r\n\r\n"
+            )
+            self.wfile.write(
+                b"HTTP/1.1 103 Early Hints\r\nLink: </app.js>\r\n\r\n"
+            )
+            payload = b"after-hints"
+            self.wfile.write(
+                b"HTTP/1.1 200 OK\r\n"
+                + b"X-Req-On-Conn: " + str(n).encode() + b"\r\n"
+                + b"Content-Length: " + str(len(payload)).encode() + b"\r\n"
+                + b"\r\n" + payload
+            )
+            return
         if path == "/multi-cookie":
             # 408 轮:多个同名响应头必须全部保留(登录场景多 Set-Cookie,
             # set 只留最后一个 → 丢 cookie)。

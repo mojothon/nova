@@ -431,6 +431,26 @@ struct KeepAliveConn(Movable):
         var bufp = unsafe_alloc[UInt8](_READ_CHUNK)
         while True:
             if _reply_complete(buf, no_body):
+                # 1xx replies (100 Continue, 103 Early Hints) are interim —
+                # RFC 9110: they never terminate request/response exchange.
+                # If we returned one, the real reply would stay in the
+                # connection and desync every later request on it.  101 is
+                # the exception: it terminates the HTTP exchange (the
+                # protocol is switching underneath us).
+                var probe_end = _find_bytes(buf, _crlfcrlf())
+                if probe_end >= 0:
+                    var interim = _status_of_head(
+                        _slice_text(buf, 0, probe_end)
+                    )
+                    if interim >= 100 and interim < 200 and interim != 101:
+                        # The final reply often arrives in the same TCP
+                        # segment — drop only through the interim head
+                        # block, keep whatever follows it.
+                        var keep = List[UInt8]()
+                        for i in range(probe_end + 4, len(buf)):
+                            keep.append(buf[i])
+                        buf = keep^
+                        continue
                 break
             var n = s.read(bufp, _READ_CHUNK)
             if n <= 0:
@@ -509,6 +529,10 @@ struct KeepAliveConn(Movable):
                 close_conn = True
                 return resp^
         if eof:
+            close_conn = True
+        elif status == 101:
+            # Switching Protocols: HTTP ends here, another protocol takes
+            # the socket — never offer it back to the pool.
             close_conn = True
         else:
             # HeaderMap.get returns "" for an absent header

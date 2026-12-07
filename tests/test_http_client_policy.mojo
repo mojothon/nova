@@ -599,6 +599,40 @@ def case_pooled_inflates_gzip_responses() raises:
     )
 
 
+def case_interim_1xx_replies_are_skipped() raises:
+    """409 轮:1xx 中间响应(100/103)丢弃,读到最终响应为止。
+
+    RFC 9110:1xx 不终结请求/响应交换。若把 100 当最终响应返回,
+    真 200 滞留连接,后续每个请求都读到错位的字节流。101 例外
+    (协议切换终结交换,连接不复用)。
+    """
+    var base = _start_server()
+    var cfg = ClientConfig(base)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+
+    var r = request_pooled(pool, cfg, Method.GET, base + "/interim-100")
+    check(
+        r.status == 200 and r.text() == "final-body",
+        "the reply after 100 Continue is the real 200 — status="
+        + String(r.status) + " body=" + r.text(),
+    )
+    check(
+        r.headers.get("X-Hint") == "",
+        "interim headers do not leak onto the final reply",
+    )
+    var next = request_pooled(pool, cfg, Method.GET, base + "/count")
+    check(
+        next.status == 200 and _reqs_on_conn(next) == 2,
+        "the connection survives an interim reply — reuse continues",
+    )
+
+    var h = request_pooled(pool, cfg, Method.GET, base + "/interim-103")
+    check(
+        h.status == 200 and h.text() == "after-hints",
+        "two 103 Early Hints are skipped — body=" + h.text(),
+    )
+
+
 def case_repeated_response_headers_all_survive() raises:
     """408 轮:重复响应头全部保留,set 覆盖只留最后一个。
 
@@ -971,6 +1005,7 @@ def main() raises:
     case_pooled_transport_reuses_its_connection()
     case_keepalive_chunked_eof_header_semantics()
     case_pooled_inflates_gzip_responses()
+    case_interim_1xx_replies_are_skipped()
     case_repeated_response_headers_all_survive()
     case_bodyless_statuses_stop_at_headers()
     case_pooled_inflates_deflate_and_brotli()
