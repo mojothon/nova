@@ -1870,6 +1870,14 @@ MUTANTS = {
     # mock(钉端口解析)、/count 与 /flaky(钉状态行/头解析)
     # 都在那里。
     "src/nova/http/keepalive.mojo": ("tests/test_http_client_policy.mojo", [
+    # 408 轮:重复响应头。钉:append 保留多值、头名两侧空白剥除
+    # (不剥则 Set-Cookie 名字带空格,get_all 取不到)。
+    ('            resp.headers.append(name, value)',
+     '            resp.headers.set(name, value)',
+     'later Set-Cookie headers overwrite the earlier ones'),
+    ('            var value = String(String(line[byte=colon + 1:]).strip())',
+     '            var value = String(line[byte=colon + 1:])',
+     'header values keep their leading space'),
     # 407 轮:1xx/204/304 无体判定。钉:forbids 判定、头块即停、
     # 状态行解析(归零会把所有回复当无体)。
     ('    return status < 200 or status == 204 or status == 304',

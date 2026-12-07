@@ -890,6 +890,9 @@ BENIGN_SURVIVORS = {
     "src/nova/http/keepalive.mojo#auto: line 458 flip 'if sp1 > 0:'",
     "src/nova/http/keepalive.mojo#auto: line 461 flip 'if sp2 > 0:'",
     "src/nova/http/keepalive.mojo#auto: line 470 flip 'if colon <= 0:'",
+    # 408 轮:头名 strip 去掉——wire 头名两侧本无空白(mock 亦不发
+    # 畸形 'Name : v'),现有测试集不可辨,等价。
+    "src/nova/http/keepalive.mojo#header names keep whitespace — lookups miss them all",
     # 403 轮:402 轮改 http/client 与 mcp/client 源码后行号漂移,
     # 32 条旧目 stale 删除;mcp/client 11 条新行号 desc 批量
     # 复验全 EQUIV(388 轮同族语义,session/bearer 头条件在
