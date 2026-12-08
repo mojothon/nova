@@ -218,3 +218,9 @@ tests/.run_tests.filtered.sh
 tests/.bench_baseline
 
 research_*.md
+
+# run_tests.sh 的 nova_build 缓存产物(编译成功留下 <out>.stamp,
+# 编译失败留下 <out>.buildlog)与变异运行状态缓存 —— 均不入库
+*.stamp
+*.buildlog
+.mutation_status.json
