@@ -2361,7 +2361,18 @@ many.txt;且前次失败遗留的 http.server 从 12-03 占着固定
 (第 13 道,预算 2700s);fast 档保持 9 道给 pre-push。
 此前全量只在 ci.yml 的 test-full job 跑,本地 gating 看不见。
 实测 pixi run test 300s / 268 OK / 0 FAIL;audit 1217/0;
---list 0 DIRTY;gates fast 9 道全过。
+--list 0 DIRTY。
+**加门禁炸出更深欠账**:全 gates --full 首跑 zero-warning 红——
+`mojo precompile nova` 直接 parse error:keepalive.mojo:312 的
+`__moveinit__(out self, owned old: Self)` 是 Mojo 1.2 已移除的
+旧语法(402 轮引入,只被惰性实例化掩盖)。删除该手写 move
+init(Movable 声明自动生成的足够),并清掉此后露出的 20+ 条
+无效转移 `^` / 中文句号 docstring 摘要(src 与 404-409 轮写的
+test_http_client_policy),precompile 0 warning、零警告门 PASS。
+keepalive 7 条 auto 行号随删行 -7 重定位,audit 恢复 1217/0。
+**终态:gates --full 13 道全过(655s),全量 268 OK/0 FAIL;
+fast 9 道、zero-warning、doc-snippets、doc-refs、full-suite
+全绿。**
 
 ## 1xx 中间响应跳过(409 轮)
 **真 bug**:读循环把 100 Continue/103 Early Hints 当最终响应
