@@ -27,7 +27,8 @@ Usage::
     app.after_request(AfterRequestHook(add_header))
 """
 
-from nova.http import Response
+# 同 core/request.mojo：从定义处导入，避开 nova.http 聚合入口的循环。
+from nova.http.response import Response
 
 
 # ── Application-level Hooks ────────────────────────────────────────────

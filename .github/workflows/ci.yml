@@ -804,3 +804,39 @@ jobs:
           name: mutation-reports
           path: /tmp/mut_*.json
           if-no-files-found: warn
+
+  # Dockerfile 冒烟：此前 CI 从不 docker build，镜像里少 -Xlinker 三件套、
+  # 容器监听回环导致"假健康"等问题一直没被发现。挂 nightly + 手动触发，
+  # 不挤 push 主流程（一次 pixi install + 编译约 10-20 分钟）。
+  docker-smoke:
+    name: Docker image smoke (nightly)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 3 * * *'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - name: Build image
+        run: docker build -t nova:smoke .
+      - name: Run container and verify health
+        run: |
+          docker run -d --name nova-smoke -p 18080:8080 nova:smoke --workers 2
+          # healthcheck 在容器内跑；再从宿主侧确认端口可达（防"假健康"）。
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health > /tmp/nova_health.json 2>/dev/null; then
+              cat /tmp/nova_health.json
+              echo "health OK"
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:18080/health | grep -q '"status"'
+      - name: Check non-root user
+        run: |
+          U=$(docker exec nova-smoke id -u)
+          echo "container uid=$U"
+          test "$U" != "0"
+      - name: Cleanup
+        if: always()
+        run: docker rm -f nova-smoke || true

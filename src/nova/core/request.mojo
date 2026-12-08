@@ -7,9 +7,13 @@ receive a single ``NovaRequest`` with all request data already resolved.
 
 from std.python import Python, PythonObject
 from nova.core.scope import RequestScope
-from nova.http import Request, FormData, parse_form_urlencoded
-from nova.http import MultipartForm, MultipartPart, parse_multipart_form_data
-from nova.http import Cookie, CookieJar, parse_cookie_header
+# Import wire types from their defining submodules, NOT the nova.http
+# aggregate: that package's __init__ pulls in http3/client/sse, which import
+# nova.core.request — importing it here would close a core<->http cycle.
+from nova.http.request import Request
+from nova.http.form import FormData, parse_form_urlencoded
+from nova.http.multipart import MultipartForm, MultipartPart, parse_multipart_form_data
+from nova.http.cookie import Cookie, CookieJar, parse_cookie_header
 from json.prelude import loads, Value
 from std.collections import Dict, List, Optional
 

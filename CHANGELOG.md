@@ -38,6 +38,15 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **第三周·发布工程（前半）**：新增 `.github/workflows/release.yml` —— tag（`v<VERSION>`）驱动
+  `build → publish → gh release` 自动化：先校验 tag 与 `VERSION` 单一来源一致（防误发），
+  再 `pixi run build` + `pixi run publish`（`PREFIX_API_KEY` 来自 secrets，缺失即失败、不产出半发布版本），
+  最后 `gh release create --generate-notes`；保留 workflow_dispatch 供重发。
+- **Dockerfile 加固 + CI 冒烟**：改为多阶段构建（build/runtime）、base image 按 digest pin
+  （`pixi@sha256:0c2f32f…`）、runtime 以**非 root** `www-data` 运行（与 `deploy/nova.service` 一致）。
+  同时修复原 Dockerfile 少 `-Xlinker` 三件套的隐藏 bug（此前 CI 从不 `docker build` 故而一直未暴露）。
+  CI 新增 `docker-smoke` job（nightly + 手动触发）：构建镜像 → 宿主侧 `/health` 可达性（防"假健康"）→ `id -u != 0`。
+
 - **第二周文档补齐（可信度）**：新增三份此前缺失的关键文档，均进 mkdocs 导航与 README 文档表。
   ① `docs/deployment.md` —— 首次把分散在 `Dockerfile` / `deploy/nova.service` / `worker.md` / `production-toolkit.md`
   的部署资产串成一条路径（编译 → 预检 → systemd/Docker/反代 → 多 worker 状态边界 → 上线清单）。
@@ -48,6 +57,18 @@
   ③ `docs/from-fastapi.md` —— 兑现 README 核心卖点，FastAPI 概念逐一映射 Nova（路由/Pydantic→Schema/
   Depends→di/async→多 worker），两段 Mojo 示例代码实测编译通过。
   另修 `docs/devtools.md` 的「见部署文档」死引用为真实链接；README 文档表补三份入口。
+
+### Changed
+- **打断 `core ↔ http` 聚合入口循环**：`core/request.mojo` 与 `core/lifecycle.mojo` 原先从 `nova.http`
+  聚合入口导入 wire 类型，而该入口会 re-export `http3`/`client`/`sse`（它们又 import `nova.core.request`），
+  形成双向依赖。现改为从定义处直接导入（`nova.http.{request,form,multipart,cookie,response}`，
+  均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
+
+### Deferred
+- **validation/serialization 接进分发器**：未在本轮实施。现有 `Schema.validate()` 由 handler 显式调用、
+  返回 422，功能完整且有 500+ 行测试；"接进分发器"需给 `RouteRecord`/所有 `add_route` 加 schema 字段、
+  改 `app_handler` 的 terminal 调用路径、约定 validated 数据的传递位置——属破坏性公共 API 变更，
+  应按 SemVer 专门规划（含下游验证），不宜与发布工程同批交付。需要时另开一轮 TDD 实施。
 
 ### Fixed
 - **文档与工程止损（第一周 7 项）**：一批影响新手可用性与可信度的问题集中修复。
