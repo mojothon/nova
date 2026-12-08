@@ -2345,6 +2345,24 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 两个全量红 + 全量测试入门禁(410 轮)
+**事故**:e4c4b7c(sweep 大扫荡 curated 段)把 mutant 形态
+`len(keys) >= max_expanded_nodes - ...` 误提交为源码——
+graphql/types.mojo 的 dict 邻居边界从此多拒一个恰好容纳的
+案例,全量测试 graphql wave witness 逃逸异常。还原为 `>`
+(与 list 分支的 `>` 一致).mutate.py 本身有 try/finally +
+signal 还原,事故来自手工 sweep 闭环时把 mutant 当修复提交。
+**agent-toolkit 红**:测试请求 /a.txt 但临时工作区只写了
+many.txt;且前次失败遗留的 http.server 从 12-03 占着固定
+端口 18471、cwd 指向旧目录,持续返回 404。补 a.txt + 清理
+残留进程;两单测转绿。隐患:固定端口在失败时无 finally 回收,
+留待后续按需改造随机端口。
+**门禁**:全量测试(pixi run test)加入 gates.sh --full 档
+(第 13 道,预算 2700s);fast 档保持 9 道给 pre-push。
+此前全量只在 ci.yml 的 test-full job 跑,本地 gating 看不见。
+实测 pixi run test 300s / 268 OK / 0 FAIL;audit 1217/0;
+--list 0 DIRTY;gates fast 9 道全过。
+
 ## 1xx 中间响应跳过(409 轮)
 **真 bug**:读循环把 100 Continue/103 Early Hints 当最终响应
 返回——真 200 滞留连接,复用后续请求全部错位(RFC 9110:1xx

@@ -6,8 +6,13 @@
 # 两周无人发现 —— 不是门禁失效，是没有一个「一次跑完、红了一眼看见」的入口。
 #
 # 两种模式：
-#   bash scripts/gates.sh          # fast：5 道静态门禁，~4–10s，挂在 pre-push 上
-#   bash scripts/gates.sh --full   # full：fast + 零警告 + 文档片段，CI 跑这一档
+#   bash scripts/gates.sh          # fast：静态门禁 + 冒烟，~60–80s，挂在 pre-push 上
+#   bash scripts/gates.sh --full   # full：fast + 零警告 + 文档 + 全量测试，CI 跑这一档
+#
+# 410 轮：全量测试 (pixi run test) 进 --full 档。此前它只在 ci.yml 的
+# test-full job 里跑，本地 gating 看不见 —— 2026-12-07 的 graphql
+# / agent-toolkit 两个红就是本地全量才抓到、gates 全程沉默。CI 的
+# test-full job 保留作独立兜底（并行 job，wall clock 不增加）。
 #
 # 实测（2026-11-03，本机 8 核，且同时有一个 CI 作业在抢核）：
 #   fast  4.5 s（bare-assert 0.1 / ffi 0.1 / hotpath 2.5 / deprecation 0.05 / version 0.06）
@@ -68,11 +73,14 @@ add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only
 add "mojo-smoke" "辅助 mojo 编译冒烟" "bash scripts/mojo_smoke_gate.sh" "${MOJO_SMOKE_TIMEOUT:-1800}"
 add "python-sdk" "Python SDK 单测" "python3 sdk/python/test_nova_agent.py"
 
-# ── full：多出来的两道都要过编译器 ─────────────────────────────────────
+# ── full：多出来的几道都要过编译器/全量 ────────────────────────────────
 if [ "$MODE" = "full" ]; then
   add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh" "$ZERO_WARNING_TIMEOUT"
   add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
   add "doc-refs" "文档引用" "python3 scripts/docs_ref_check.py"
+  # 本地热缓存实测 ~12 min（冷缓存翻倍）——必须走 pixi task，裸 bash
+  # 调 run_tests.sh 时 MOJO_BIN 会落到没有 stdlib 的 mojo（ci.yml 同坑）。
+  add "full-suite" "全量测试" "pixi run test" "${FULL_SUITE_TIMEOUT:-2700}"
 fi
 
 echo "门禁（$MODE）：${#names[@]} 道"
