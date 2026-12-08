@@ -451,7 +451,7 @@ def _validate_input(variables: PythonObject, limits: GraphQLLimits, query_bytes:
             raise Error("GraphQL input depth budget exceeded")
         if _py_is_dict(obj):
             var keys = _py_keys(obj)
-            if len(keys) >= limits.max_expanded_nodes - nodes - len(depths):
+            if len(keys) > limits.max_expanded_nodes - nodes - len(depths):
                 raise Error("GraphQL input node budget exceeded")
             for i in range(len(keys)):
                 total_bytes += String(keys[i]).byte_length()

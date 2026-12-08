@@ -345,6 +345,10 @@ def test_grep_cap_and_bash_failure() raises:
     )
 
     var br = invoke_builtin("bash", '{"command":"exit 3"}', root)
+    # The throwaway http.server below must have a real file to fetch.
+    var srv_file = py_open(PythonObject(root + "/a.txt"), PythonObject("w"))
+    _ = srv_file.write(PythonObject("hello from nova"))
+    _ = srv_file.close()
     # web_fetch SUCCESS path: both guard variants reject every URI
     # when or->and flips (a URL never starts with both schemes), so
     # only a real successful fetch kills that mutant. Serve the
