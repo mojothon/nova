@@ -136,9 +136,9 @@ platforms = ["linux-64"]
 
 [dependencies]
 
-mojo = ">=1.0.0"
+mojo = ">=1.2.0,<2"
 
-nova = ">=1.0.0,<1.1"
+nova = ">=5.0.2,<6"
 
 python = ">=3.10,<=3.14"
 

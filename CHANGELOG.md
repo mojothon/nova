@@ -86,6 +86,14 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **两份教程的起步 pixi.toml 装了就跑不起来**：`docs/tutorial.md` 与 `docs/tutorial-bookmarks.md`
+  的示例依赖仍写 `nova = ">=1.0.0,<1.1"` / `mojo = ">=1.0.0"`，而当前发布是 5.0.2——读者照抄
+  `pixi install` 直接解算失败（`<1.1` 匹配不到 5.0.2）。改为 `nova = ">=5.0.2,<6"` /
+  `mojo = ">=1.2.0,<2"`（后者与 version.md 5.0.1 的 run-pin 教训一致，防解到 1.1.0 final 编译不过）。
+  `tutorial-bookmarks.md` 另有 `[project]`→`[workspace]`（pixi 0.81 已弃用旧名）与 channels
+  补全（原只有 `modular-community`，缺 max/conda-forge/mojo-force，nova 及其依赖解析不到）。
+  两处配置均用 `pixi lock` 实测解析到 `nova-5.0.2`。
+
 - **文档与工程止损（第一周 7 项）**：一批影响新手可用性与可信度的问题集中修复。
   ① **文档版本口径四处打架**：`getting-started.md`（写 `Mojo 1.0.0` / `mojo>=1.0.0,<1.1`）、
   `tutorial.md`（`nova 0.12+`）、`tutorial-bookmarks.md`（`Nova 0.13`）、`support.md`（`5.0.0` / `Mojo 1.0.0`）

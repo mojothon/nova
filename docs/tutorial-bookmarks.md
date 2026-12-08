@@ -82,14 +82,20 @@ docs/examples/bookmarks-tutorial/
 教程的 `pixi.toml` 声明了对 Nova 的依赖与三个任务:
 
 ```toml
-[project]
+[workspace]
 name = "nova-bookmarks-tutorial"
 version = "0.1.0"
-channels = ["https://repo.prefix.dev/modular-community"]
+channels = [
+  "https://conda.modular.com/max",
+  "https://conda.anaconda.org/conda-forge",
+  "https://repo.prefix.dev/modular-community",
+  "https://prefix.dev/mojo-force",
+]
 platforms = ["linux-64"]
 
 [dependencies]
-nova = ">=1.0.0,<1.1"
+mojo = ">=1.2.0,<2"
+nova = ">=5.0.2,<6"
 
 [tasks]
 run = "mojo run src/main.mojo"
