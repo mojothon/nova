@@ -18,6 +18,7 @@ from std.memory import ArcPointer
 from nova.routing.router import Router, ANY_METHOD
 from nova.routing.group import RouterGroup
 from nova.core.request import NovaRequest
+from nova.validation import Schema
 from nova.middlewares.pipeline import MiddlewareHandler, Pipeline
 from nova.http.exception import (
     ExceptionHandler, HTTPErrorInfo, _parse_http_error,
@@ -164,6 +165,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a GET route.
 
@@ -179,6 +181,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -188,6 +193,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -198,6 +204,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a POST route.
 
@@ -213,6 +220,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -222,6 +232,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -232,6 +243,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a PUT route.
 
@@ -247,6 +259,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -256,6 +271,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -266,6 +282,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a DELETE route.
 
@@ -281,6 +298,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -290,6 +310,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -300,6 +321,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a PATCH route.
 
@@ -315,6 +337,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -324,6 +349,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -334,6 +360,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a OPTIONS route.
 
@@ -349,6 +376,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -358,6 +388,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -368,6 +399,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a HEAD route.
 
@@ -383,6 +415,9 @@ struct Nova(Movable):
                 about an arbitrary handler, so it has to be declared;
                 the payoff is that the request can be served without
                 holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body before this handler and injects the
+                validated values into ``req.validated`` (422 on failure).
         """
         var router = self.router.take()
         router.add_route(
@@ -392,6 +427,7 @@ struct Nova(Movable):
             max_concurrent=max_concurrent,
             name=name,
             python_free=python_free,
+            schema=schema^,
         )
         self.router = Optional(router^)
 
@@ -402,6 +438,7 @@ struct Nova(Movable):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Register a catch-all route — **every** method, not just the
         seven with a helper.
@@ -420,6 +457,8 @@ struct Nova(Movable):
             python_free: Promise that this route never reaches CPython
                 (see :meth:`Router.add_route`); the request can then be
                 served without holding the GIL.
+            schema: Optional body ``Schema`` — when given, the dispatcher
+                validates the body and injects values into ``req.validated``.
 
         Note:
             A catch-all cannot be expressed in OpenAPI, so it is left out
@@ -430,6 +469,7 @@ struct Nova(Movable):
         router.add_route(
             String(ANY_METHOD), path, handler,
             max_concurrent=max_concurrent, name=name,
+            schema=schema^,
         )
         self.router = Optional(router^)
 

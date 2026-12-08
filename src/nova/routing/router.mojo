@@ -8,6 +8,8 @@ from nova.core.backpressure import ConcurrencyGate
 from nova.core.request import NovaRequest
 from nova.routing.raw import RawRouter
 from nova.routing.url_for import build_path, build_query
+from nova.validation import Schema
+from nova.http.problem import problem
 
 
 comptime ANY_METHOD = "*"
@@ -98,12 +100,22 @@ struct RouteHandler(Movable):
     the same pattern Flare uses with ``FnHandler``.
     """
     var f: def(NovaRequest) raises thin -> Response
+    var schema: Optional[Schema]
+    """Optional body schema. When present the dispatcher validates the JSON
+    body before calling ``f`` and injects the result into ``req.validated``.
+    ``Optional`` keeps plain routes exactly as they were — no parsing cost,
+    no behaviour change."""
 
     @always_inline
-    def __init__(out self, f: def(NovaRequest) raises thin -> Response):
+    def __init__(
+        out self,
+        f: def(NovaRequest) raises thin -> Response,
+        var schema: Optional[Schema] = Optional[Schema](),
+    ):
         """Wrap ``f`` as a route handler. Inlined so the indirection
         layer is eliminated — the same pattern Flare uses with FnHandler."""
         self.f = f
+        self.schema = schema^
 
 
 struct RouteNode(Movable):
@@ -181,6 +193,7 @@ struct Router(Movable, Handler):
         max_concurrent: Int = 0,
         name: String = "",
         python_free: Bool = False,
+        var schema: Optional[Schema] = Optional[Schema](),
     ) raises:
         """Insert a route into the segment trie.
 
@@ -208,6 +221,11 @@ struct Router(Movable, Handler):
                 prove that about an arbitrary closure, so it has to be
                 declared; see
                 :meth:`~nova.assembly.app_handler.NovaAppHandler.python_free`.
+            schema: Optional body ``Schema``. When given, the dispatcher
+                validates the request body before the handler and injects
+                the validated field dict into ``req.validated``; a failure
+                short-circuits to a 422 response without ever calling the
+                handler. Routes without one are unchanged.
         """
         if name.byte_length() > 0:
             if self.named.find(name):
@@ -248,7 +266,7 @@ struct Router(Movable, Handler):
 
         # Bind the handler on the final node
         var h_idx = len(self.handlers)
-        self.handlers.append(RouteHandler(handler))
+        self.handlers.append(RouteHandler(handler, schema^))
         self.nodes[curr_idx].handler_idx = h_idx
         if max_concurrent > 0:
             self.limits[h_idx] = ConcurrencyGate(max_concurrent)
@@ -535,6 +553,19 @@ struct Router(Movable, Handler):
             )
         var handler_idx = handler_idx_opt.take()
         var nova_req = NovaRequest(req, params^)
+        # Same declared-schema gate as the full app pipeline (bypassing
+        # middlewares here, but validation must still hold).
+        var route_schema = self.handlers[handler_idx].schema.copy()
+        if route_schema:
+            try:
+                var result = route_schema.value().validate(nova_req.json())
+                if not result.is_ok():
+                    return result.error_response()
+                nova_req.validated = result.unwrap()
+            except e:
+                var p = problem(422)
+                p.detail = String("Invalid JSON body: " + String(e))
+                return p.to_response()
         return self.handlers[handler_idx].f(nova_req)
 
     # ── Route introspection (OpenAPI derivation) ────────────────────────────

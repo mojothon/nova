@@ -322,6 +322,30 @@ struct NovaAppHandler(OffloadHandler, Movable):
                 self.router.handlers[handler_idx].f,
             )
             var nova_req = NovaRequest(req, params^, self.trusted_proxies)
+
+            # 2a. Declared-schema validation (FastAPI-style auto-422).
+            # Runs on the assembled NovaRequest, before the pipeline core:
+            # a body that fails validation never reaches the handler.  The
+            # validated field dict is injected into req.validated so the
+            # handler skips the validate/is_ok/unwrap boilerplate.  Routes
+            # registered without a schema keep the exact old path.
+            var route_schema = self.router.handlers[handler_idx].schema.copy()
+            if route_schema:
+                try:
+                    var result = route_schema.value().validate(nova_req.json())
+                    if not result.is_ok():
+                        var invalid = result.error_response()
+                        gate.release()
+                        return self._apply_after_hooks(invalid^, 0)
+                    nova_req.validated = result.unwrap()
+                except e:
+                    # Malformed / non-JSON body -> 422, never a 500.
+                    gate.release()
+                    var bad = _default_error_response(
+                        422, "Invalid JSON body: " + String(e)
+                    )
+                    return self._apply_after_hooks(bad^, 0)
+
             try:
                 var resp = pipeline.next(nova_req^)
                 gate.release()

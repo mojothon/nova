@@ -747,6 +747,7 @@ echo ""
 echo "--- 32. Request-body Validation (nova.validation) ---"
 
 run_case "test_validation.mojo" "request-body validation (Field/Schema/422 error responses)" "/tmp/nova_validation_test.log"
+run_case "test_validation_dispatch.mojo" "dispatcher-wired validation (schema=, req.validated, auto-422)" "/tmp/nova_validation_dispatch_test.log"
 
 # ---------------------------------------------------------------------------
 # 33. Package facade (src/nova/__init__.mojo re-exports + import propagation)

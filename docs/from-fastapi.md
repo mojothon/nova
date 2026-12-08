@@ -67,33 +67,33 @@ pixi run mojo build -I src main.mojo -o app
 
 ## 请求体校验：Pydantic → Schema
 
-FastAPI 靠函数签名 + Pydantic 模型自动生成校验；Nova 需要在 handler 里显式搭一个 `Schema`，用 `Field` 描述约束，然后 `validate(req.json())`：
+FastAPI 靠函数签名 + Pydantic 模型自动生成校验。Nova 用 `Field` 描述约束、`Schema` 收起来，在**注册路由时**通过 `schema=` 交给分发器：校验失败自动返回 422，成功则把字段值注入 `req.validated`——handler 里不再有 `validate` / `is_ok` / `unwrap` 样板代码。
 
 ```mojo
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.http import Response
 from nova.http.responses import json
+from nova import Schema, Field
 
 
-def create_item(req: NovaRequest) raises -> Response:
-    from nova import Schema, Field
+def item_schema() raises -> Schema:
     var schema = Schema()
     var name = Field.required()
     name.min_length(1)
     name.max_length(32)
     schema.field("name", name)
+    return schema^
 
-    var result = schema.validate(req.json())
-    if not result.is_ok():
-        return result.error_response()   # 422 + FastAPI 风格 detail
-    var data = result.unwrap()           # Dict[String, String]
-    return json('{"name":"' + data["name"] + '"}')
+
+def create_item(req: NovaRequest) raises -> Response:
+    # 分发器已校验并注入，直接读即可
+    return json('{"name":"' + req.validated["name"] + '"}')
 
 
 def main() raises:
     var app = Nova()
-    app.post("/items", create_item)
+    app.post("/items", create_item, schema=item_schema())
     app.run(port=8080)
 ```
 
@@ -113,8 +113,9 @@ def create(item: Item):
 **关键差异**：
 
 - `Field.required()` / `Field.optional(default)` 是工厂，约束方法（`.min_length` / `.max_length` / `.of_type` / `.enum_values`）**原地改 self、不成链**；
-- `unwrap()` 拿到的是**字符串字典**——数字/布尔走原始 JSON 文本，字符串去引号。要整数自己转；
-- 未声明的字段被**静默忽略**（刻意的向前兼容），不是错误。
+- `req.validated` 是**字符串字典**——数字/布尔走原始 JSON 文本，字符串去引号。要整数自己转（或改用 `parse_body[T]` 做类型化反序列化）；
+- 未声明的字段被**静默忽略**（刻意的向前兼容），不是错误；
+- 422 错误体是 RFC 9457 风格（`errors[]` 扩展成员），每个字段条目保留 `loc` / `msg` / `type`，与 FastAPI 的 `detail[]` 形状相近但不完全相同。
 
 详见 [请求体校验](validation.md)。
 

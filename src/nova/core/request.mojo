@@ -78,6 +78,17 @@ struct NovaRequest(Movable):
     ``HeaderMap`` (which has no public iteration API)."""
     var state: Dict[String, String]
     """Request-scoped context bag for middleware-to-handler data flow."""
+    var validated: Dict[String, String]
+    """Field values validated by a route's declared ``Schema``.
+
+    Populated by the dispatcher **before** the handler runs when the route
+    was registered with ``schema=``.  Values are the schema's coerced
+    strings (see ``ValidationResult.unwrap``); absent when the route has no
+    schema, so handlers on plain routes never pay for a dict build.  This
+    is why ``validation`` is wired into the dispatcher instead of left as
+    a hand-called helper: one declaration at registration, no per-handler
+    ``validate``/``is_ok``/``unwrap`` boilerplate.
+    """
     var scope: RequestScope
     """Request-scoped Mojo values — the Python-free counterpart of ``di``.
 
@@ -135,6 +146,7 @@ struct NovaRequest(Movable):
         self.query_params = Dict[String, String]()
         self.headers = Dict[String, String]()
         self.state = Dict[String, String]()
+        self.validated = Dict[String, String]()
         self.scope = RequestScope()
         # DI scope / overrides start unmaterialised (``PythonObject()`` is
         # ``None``).  Building two Python dicts here used to be the only

@@ -38,6 +38,18 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **validation 接进分发器（`schema=` 声明式校验）**：路由注册新增可选 `schema=` 参数
+  （`get`/`post`/`put`/`delete`/`patch`/`options`/`head`/`any` 全部支持，默认 `Optional()` 向后兼容）。
+  分发器在 handler 执行前校验请求体：失败直接返回 RFC 9457 风格 422（handler 不被调用），
+  成功把校验后的字段字典注入 `req.validated`，省掉每 handler 的 `validate`/`is_ok`/`unwrap` 样板。
+  改动面：`NovaRequest` 加 `validated` 字段、`RouteHandler` 加 `Optional[Schema]`（Schema 加 `Copyable`）、
+  `Router.add_route` 与 app 8 个方法透传、`app_handler` 主路径与 `Router.dispatch` 各加一处前置校验
+  （畸形 JSON → 422 而非 500）。`serialization.parse_body[T]` 保持独立（handler 无类型化参数注入点，
+  无法真正"自动"接线），文档中说明配合用法。TDD 新增 `tests/test_validation_dispatch.mojo` 5 组
+  （合法注入 / 非法 422 / 缺字段 422 / 畸形 JSON 422 / 无 schema 路由不变），先红后绿；
+  `test-validation-dispatch` task + run_tests.sh case；受影响测试（router/middleware/package-facade/
+  serialization/validation）全过，fast 门禁 10 道通过。
+
 - **第三周·发布工程（前半）**：新增 `.github/workflows/release.yml` —— tag（`v<VERSION>`）驱动
   `build → publish → gh release` 自动化：先校验 tag 与 `VERSION` 单一来源一致（防误发），
   再 `pixi run build` + `pixi run publish`（`PREFIX_API_KEY` 来自 secrets，缺失即失败、不产出半发布版本），
@@ -63,12 +75,6 @@
   聚合入口导入 wire 类型，而该入口会 re-export `http3`/`client`/`sse`（它们又 import `nova.core.request`），
   形成双向依赖。现改为从定义处直接导入（`nova.http.{request,form,multipart,cookie,response}`，
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
-
-### Deferred
-- **validation/serialization 接进分发器**：未在本轮实施。现有 `Schema.validate()` 由 handler 显式调用、
-  返回 422，功能完整且有 500+ 行测试；"接进分发器"需给 `RouteRecord`/所有 `add_route` 加 schema 字段、
-  改 `app_handler` 的 terminal 调用路径、约定 validated 数据的传递位置——属破坏性公共 API 变更，
-  应按 SemVer 专门规划（含下游验证），不宜与发布工程同批交付。需要时另开一轮 TDD 实施。
 
 ### Fixed
 - **文档与工程止损（第一周 7 项）**：一批影响新手可用性与可信度的问题集中修复。

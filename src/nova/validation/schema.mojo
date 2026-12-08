@@ -127,7 +127,7 @@ struct ValidationError(Movable, Copyable):
         return arr^
 
 
-struct Schema(Movable):
+struct Schema(Movable, Copyable):
     """Collection of ``FieldConfig`` rules for validating JSON bodies.
 
     Build a schema by calling ``field(name, config)`` for each

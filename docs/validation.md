@@ -37,6 +37,43 @@ def main() raises:
     app.run(port=8080)
 ```
 
+## 推荐：把 Schema 交给分发器（`schema=`）
+
+上面的写法要 handler 自己 `validate` / `is_ok` / `unwrap`。更省事的做法是在**注册路由时**声明 schema：分发器会在 handler 执行前自动校验请求体，失败直接返回 422（handler 根本不会被调用），成功则把校验后的字段值注入 `req.validated`：
+
+```mojo
+from nova import Nova, NovaRequest, Response, Schema, Field
+from nova.http.responses import json
+
+
+def build_user_schema() raises -> Schema:
+    var schema = Schema()
+    var name = Field.required()
+    name.min_length(1)
+    name.max_length(32)
+    schema.field("name", name)
+    return schema^
+
+
+# handler 里不再有 validate/is_ok/unwrap —— 分发器已经做完并注入 req.validated
+def create_user(req: NovaRequest) raises -> Response:
+    return json('{"name":"' + req.validated["name"] + '"}')
+
+
+def main() raises:
+    var app = Nova()
+    app.post("/users", create_user, schema=build_user_schema())
+    app.run(port=8080)
+```
+
+要点：
+
+- `schema=` 对 `get` / `post` / `put` / `delete` / `patch` / `options` / `head` / `any` 全部可用，缺省不传时行为与以前完全一致；
+- 校验失败返回 RFC 9457 风格的 422（`errors[]` 扩展成员），错误形状与手写 `result.error_response()` 相同；
+- 非法 JSON（解析失败）也返回 422，不会变成 500；
+- `req.validated` 是 `Dict[String, String]`，值是校验时统一后的字符串（数字/布尔按其 JSON 文本读取）；
+- 需要按类型反序列化成 struct 时，用 `nova.serialization.parse_body[T](req)` —— 它做同样的校验，额外把字段转成目标类型，返回 `BodyResult[T]`（`unwrap()` / `error_response()`）。
+
 
 
 ## `Field`（即 `FieldConfig`）
