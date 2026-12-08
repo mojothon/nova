@@ -2345,6 +2345,22 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 文档发布就绪审计(2026-12-08,提交 0346842)
+用户决策:暂缓 GitHub Pages 发布(私有仓库+免费计划不支持,
+且需先确认开发过程无泄露、文档完备)。
+泄露审计:站点 docs/ 内部页(plans/*、mutation/release/ci)
+用 mkdocs exclude_docs 排除,严格构建确认 0 内部页(61 页);
+清理 version.md 内部轮次、benchmarks 347 轮/commit hash/
+待办注记、gateway 死链、support 重复链接、对外文档的私有
+仓库 blob 链接改站内相对链接;research_*/PLAN.md 不被站点引用。
+完备化:README 重写为出版级排版(9 章目录、移除对比表/路线图/
+CI 事故/缺口编号);新增 concepts.md(核心概念)、http-client.md
+(调用外部 HTTP 服务);index.md 加新手引导表、去对比表。
+验证:mkdocs build --strict 过、nav 50 项全存在、站内 0 断链、
+docs_ref_check 212 引用全解析、gates --full 13 道全过(557s)。
+待办:确认无泄露后,若发布需把仓库转 Public + 启用 Pages
+(free 计划仅支持 public repo Pages),或走第三方静态托管。
+
 ## 5.0.2 发布(2026-12-08)
 用户决策:从当前 main 打包发 5.0.2 PATCH,CHANGELOG 只列 404–410,
 接受版本号与实际内容不符(含 5.0.1 后全部 595 提交),已在 CHANGELOG
