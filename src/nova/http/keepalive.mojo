@@ -1,4 +1,4 @@
-"""nova 生产 HTTP/1.1 keep-alive 客户端连接 —— flare 0.4.x 池的替代。
+"""Nova production HTTP/1.1 keep-alive connection — replaces flare's pool.
 
 **为什么存在**：flare 0.4.x 的 ``HttpClient.with_pool()`` 名义上提供
 idle 连接池,实测(402 轮,2026-12-05)三个顺序请求的服务器统计
@@ -136,7 +136,7 @@ def _byte_slice(text: String, start: Int) -> String:
     var bs = text.as_bytes()
     for i in range(start, len(bs)):
         out.append(bs[i])
-    return String(unsafe_from_utf8=Span[UInt8, _](out^))
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
 
 
 def _byte_slice_to(text: String, end: Int) -> String:
@@ -145,7 +145,7 @@ def _byte_slice_to(text: String, end: Int) -> String:
     var bs = text.as_bytes()
     for i in range(0, end if end < len(bs) else len(bs)):
         out.append(bs[i])
-    return String(unsafe_from_utf8=Span[UInt8, _](out^))
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
 
 
 def _split_base_url(url: String) raises -> Tuple[String, UInt16, String]:
@@ -309,13 +309,6 @@ struct KeepAliveConn(Movable):
         self.stream = Optional[TcpStream](None)
         self.per_request = List[Tuple[String, String]]()
 
-    def __moveinit__(out self, owned old: Self):
-        self.base_url = old.base_url^
-        self.host = old.host^
-        self.port = old.port
-        self.timeout_ms = old.timeout_ms
-        self.stream = old.stream^
-        self.per_request = old.per_request^
 
     def set_request_header(mut self, name: String, value: String):
         """Add or replace one header on every request from now on."""
@@ -342,8 +335,8 @@ struct KeepAliveConn(Movable):
         var parts = _split_base_url(self.base_url)
         self.host = String(parts[0])
         self.port = UInt16(parts[1])
-        if self.stream^:
-            var stale = self.stream.take()^
+        if self.stream:
+            var stale = self.stream.take()
             stale.close()
         var s = TcpStream.connect(self.host, self.port, self.timeout_ms)
         s.set_recv_timeout(self.timeout_ms)
@@ -369,7 +362,7 @@ struct KeepAliveConn(Movable):
         var path = _split_base_url(url)[2]
         var reconnects = 0
         while True:
-            if not (self.stream^):
+            if not (self.stream):
                 self._dial()
             var wire = method + " " + path + " HTTP/1.1\r\n"
             wire += "Host: " + self.host + ":" + String(Int(self.port)) + "\r\n"
@@ -382,13 +375,13 @@ struct KeepAliveConn(Movable):
                 var kv = self.per_request[i]
                 wire += kv[0] + ": " + kv[1] + "\r\n"
             wire += "\r\n"
-            var payload = _str_to_bytes(wire)^
+            var payload = _str_to_bytes(wire)
             for i in range(len(body)):
                 payload.append(body[i])
-            var s = self.stream.take()^
+            var s = self.stream.take()
             var write_failed = False
             try:
-                s.write_all(payload^)
+                s.write_all(payload)
             except:
                 write_failed = True
             if write_failed:
@@ -543,7 +536,7 @@ struct KeepAliveConn(Movable):
 
     def close(mut self):
         """Drop the cached stream (the next ``request`` re-dials)."""
-        if self.stream^:
-            var s = self.stream.take()^
+        if self.stream:
+            var s = self.stream.take()
             s.close()
         self.stream = Optional[TcpStream](None)

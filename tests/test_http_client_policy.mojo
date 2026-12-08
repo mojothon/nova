@@ -474,7 +474,7 @@ def case_pooled_transport_reuses_its_connection() raises:
     var cfg = ClientConfig(base)
     # 402 轮:flare 0.4.x 的 with_pool 不再复用(见 PooledTransport
     # docstring),池改持 nova 自己的 KeepAliveConn。
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
     var first = request_pooled(pool, cfg, Method.GET, base + "/count")
     var second = request_pooled(pool, cfg, Method.GET, base + "/count")
     var n_second = _reqs_on_conn(second)
@@ -498,7 +498,7 @@ def case_pooled_transport_reuses_its_connection() raises:
 
 
 def case_keepalive_chunked_eof_header_semantics() raises:
-    """KeepAliveConn 的三条非 CL 响应路径与 per-request 头语义。
+    """KeepAliveConn 的三条非 CL 响应路径与 per-request 头语义.
 
     403 轮注册 keepalive.mojo 变异面时 --auto 31 条 SURV 暴露
     mock 只有 CL 响应——chunked 解析、EOF 定界、per-request 头
@@ -506,7 +506,7 @@ def case_keepalive_chunked_eof_header_semantics() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     # ── chunked:terminal 0 块探测 + 尺寸重组,且响应后连接仍可复用 ──
     var c1 = request_pooled(pool, cfg, Method.GET, base + "/chunked")
@@ -547,7 +547,7 @@ def case_keepalive_chunked_eof_header_semantics() raises:
 
 
 def case_pooled_inflates_gzip_responses() raises:
-    """405 轮:Content-Encoding: gzip 响应透明解压。
+    """405 轮:Content-Encoding: gzip 响应透明解压.
 
     服务器对声明了 Accept-Encoding: gzip 的请求回压缩 body;
     调用方拿到的 body 必须是解压后的字节,_maybe_inflate 在
@@ -556,7 +556,7 @@ def case_pooled_inflates_gzip_responses() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     # 声明 Accept-Encoding: gzip → 响应解压,连接复用延续。
     pool[].set_request_header("Accept-Encoding", "gzip")
@@ -600,7 +600,7 @@ def case_pooled_inflates_gzip_responses() raises:
 
 
 def case_interim_1xx_replies_are_skipped() raises:
-    """409 轮:1xx 中间响应(100/103)丢弃,读到最终响应为止。
+    """409 轮:1xx 中间响应(100/103)丢弃,读到最终响应为止.
 
     RFC 9110:1xx 不终结请求/响应交换。若把 100 当最终响应返回,
     真 200 滞留连接,后续每个请求都读到错位的字节流。101 例外
@@ -608,7 +608,7 @@ def case_interim_1xx_replies_are_skipped() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     var r = request_pooled(pool, cfg, Method.GET, base + "/interim-100")
     check(
@@ -653,14 +653,14 @@ def case_interim_1xx_replies_are_skipped() raises:
 
 
 def case_repeated_response_headers_all_survive() raises:
-    """408 轮:重复响应头全部保留,set 覆盖只留最后一个。
+    """408 轮:重复响应头全部保留,set 覆盖只留最后一个.
 
     登录响应常带多枚 Set-Cookie;``set`` 会把前几枚静默吞掉。
     本 case 钉:get_all 见到两枚、get 仍取第一枚(单值头语义不变)。
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     var r = request_pooled(pool, cfg, Method.GET, base + "/multi-cookie")
     check(r.status == 200, "the multi-cookie reply arrives")
@@ -689,7 +689,7 @@ def case_repeated_response_headers_all_survive() raises:
 
 
 def case_bodyless_statuses_stop_at_headers() raises:
-    """407 轮:1xx/204/304 永无 body,即使带 Content-Length。
+    """407 轮:1xx/204/304 永无 body,即使带 Content-Length.
 
     304 的 Content-Length 描述的是选定表现(RFC 9110),不是本消息;
     按它读字节会吃掉复用连接上的下一条响应,或挂到 EOF。本 case
@@ -698,7 +698,7 @@ def case_bodyless_statuses_stop_at_headers() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     var nm = request_pooled(pool, cfg, Method.GET, base + "/not-modified")
     check(
@@ -732,7 +732,7 @@ def case_bodyless_statuses_stop_at_headers() raises:
 
 
 def case_pooled_inflates_deflate_and_brotli() raises:
-    """406 轮:Content-Encoding deflate / br 同样透明解压。
+    """406 轮:Content-Encoding deflate / br 同样透明解压.
 
     gzip 之外的两种编码走同一出口 _maybe_inflate 的 elif 分支;
     未知编码(identity 或编造的扩展名)原样通过——不猜语义,
@@ -740,7 +740,7 @@ def case_pooled_inflates_deflate_and_brotli() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     pool[].set_request_header("Accept-Encoding", "deflate")
     var d = request_pooled(pool, cfg, Method.GET, base + "/deflate")
@@ -782,7 +782,7 @@ def case_pooled_inflates_deflate_and_brotli() raises:
 
 
 def case_pooled_follows_redirects() raises:
-    """池路径的重定向跟随——404 轮补的行为缺口。
+    """池路径的重定向跟随——404 轮补的行为缺口.
 
     402 轮池复用修复后,池路径 3xx 原样返回(HttpClient 的
     fresh-socket 路径跟随重定向),同一个应用两条路径行为分裂;
@@ -792,7 +792,7 @@ def case_pooled_follows_redirects() raises:
     """
     var base = _start_server()
     var cfg = ClientConfig(base)
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
 
     # 302 GET → /count:跟随,连接复用延续(重定向响应+目标响应
     # 都在同一条连接上)。
@@ -846,7 +846,7 @@ def case_pooled_transport_runs_the_same_policy() raises:
     _reset(base)
     var cfg = ClientConfig(base)
     cfg.set_retry(_no_jitter(3))
-    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000)^^)
+    var pool = ArcPointer[KeepAliveConn](KeepAliveConn(base, 5_000))
     var resp = request_pooled(pool, cfg, Method.GET, base + "/flaky")
     check(resp.status == 200, "the pooled path sees the eventual success")
     check(

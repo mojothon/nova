@@ -517,10 +517,10 @@ struct PooledTransport(OutboundTransport, Copyable, Movable):
             extra.append(Tuple[String, String]("User-Agent", cfg.user_agent))
         var payload = List[UInt8]()
         if body != "":
-            var text_bytes = _to_bytes(body)^
+            var text_bytes = _to_bytes(body)
             for i in range(len(text_bytes)):
                 payload.append(text_bytes[i])
-        return self.pool[].request(method, url, extra^, payload^)
+        return self.pool[].request(method, url, extra, payload)
 
 
 # ── the call ─────────────────────────────────────────────────────────────
