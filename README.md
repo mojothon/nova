@@ -4,8 +4,13 @@
 
 **面向 Mojo 的高性能 Web 框架，兼具 FastAPI 的开发体验与系统级语言的运行性能。**
 
+*A high-performance web framework in Mojo — FastAPI-like ergonomics, systems-level speed, built-in MCP/A2A agent stack, and zero-cost Python interoperability.*
+
+[![Stars](https://img.shields.io/github/stars/mojothon/nova?style=flat-square)](https://github.com/mojothon/nova/stargazers)
+[![Version](https://img.shields.io/badge/Version-5.0.2-blue.svg?style=flat-square)](https://github.com/mojothon/nova/releases)
+[![Release](https://img.shields.io/github/v/release/mojothon/nova?style=flat-square)](https://github.com/mojothon/nova/releases)
 [![Mojo](https://img.shields.io/badge/Mojo-1.2.0-FF4B4B.svg?style=flat-square&logo=mojo)](https://www.modular.com/mojo)
-[![Version](https://img.shields.io/badge/Version-5.0.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Docs](https://img.shields.io/badge/docs-online-blue.svg?style=flat-square)](https://mojothon.github.io/nova/)
 [![License](https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square)](LICENSE)
 
 </div>
