@@ -31,14 +31,6 @@ extra:
       link: https://github.com/mojothon
       name: mojothon 
 
-# Public site only: internal development records stay in the repository
-# but must not be built into the published site (they are reachable by
-# direct URL even when absent from nav).
-exclude_docs: |
-  plans/
-  mutation.md
-  release.md
-  ci.md
 
 validation:
   # mkdocs 1.6+ 才有。页内锚点失效默认只是 INFO —— 严格模式下也不算失败,
@@ -114,5 +106,6 @@ nav:
   - 性能基准: benchmarks.md
   - 慢端点隔离: slow-endpoints.md
   - 版本记录: version.md
+  - 弃用账本: deprecations.md
   - 支持政策与维护承诺: support.md
   - 迁移指南: migration-guide.md

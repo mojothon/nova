@@ -42,7 +42,7 @@ REF_RE = re.compile(
 TUTORIAL_PAGES = {"docs/tutorial.md", "docs/tutorial-bookmarks.md"}
 
 # Frozen archives: their references are historical, not current-tree.
-EXEMPT_DIRS = ("docs/plans/",)
+EXEMPT_DIRS = ()
 
 
 def main() -> int:

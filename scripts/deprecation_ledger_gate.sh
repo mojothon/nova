@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # V2-11 deprecation-ledger gate — 让「deprecated 面必须记账」这件事有机器会说话。
 #
-# 规则来源 docs/plans/roadmap-v2.md 的 V2-11：一处被标记为 deprecated 的面，
+# 规则来源 docs/deprecations.md：一处被标记为 deprecated 的面，
 # 必须同时出现在三个地方，少一处本 gate 就红：
 #
 #   ① 源码：`@deprecated <符号>: <理由>`（docstring 一行，可 grep）
 #   ② CHANGELOG：`### Deprecated` 区有一条
-#   ③ roadmap V2-11 的账本表：写明「哪个 MAJOR 删除」
+#   ③ 弃用账本表：写明「哪个 MAJOR 删除」
 #
 # 反向也查：账本里记着的符号若源码里已无标记（删了、或标记被摘了），同样红 ——
 # 账本只装**还活着**的待删清单，任一边单独留着都是过期信息。
@@ -23,7 +23,7 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
 SRC_DIR="src"
-ROADMAP="docs/plans/roadmap-v2.md"
+ROADMAP="docs/deprecations.md"
 CHANGELOG="CHANGELOG.md"
 
 RED='\033[0;31m'
@@ -99,7 +99,7 @@ for sym in "${marker_symbols[@]:-}"; do
     [ -n "$sym" ] || continue
     # ③ 账本
     if ! printf '%s\n' "${ledger_symbols[@]:-}" | grep -qxF "$sym"; then
-        failures+=("标记了 \`$sym\` 但 roadmap V2-11 的账本表里没有 —— 补一行（写明删除版本），或摘掉源码里的 @deprecated")
+        failures+=("标记了 \`$sym\` 但 弃用账本表里没有 —— 补一行（写明删除版本），或摘掉源码里的 @deprecated")
     fi
     # ② CHANGELOG
     if [ -z "$changelog_deprecated" ]; then

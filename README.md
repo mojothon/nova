@@ -169,7 +169,7 @@ Nova 自 0.4.0 起遵循语义化版本：
 - **本地门禁**：`pixi run gates`（快速档）；`bash scripts/gates.sh --full`（完整档，含全量测试）
 - **CI**：构建、门禁聚合、全量测试与性能门禁
 
-测试与质量保障的细节见 [测试](docs/testing.md) 与 [CI](docs/ci.md)。
+测试与质量保障的细节见 [测试](docs/testing.md)。
 
 ---
 
