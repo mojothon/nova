@@ -14,6 +14,7 @@ from nova.http import Response, HeaderMap
 from nova.app import Nova
 from nova.core.request import NovaRequest
 from nova.validation.field import FieldConfig
+from nova.validation import Schema
 from std.testing import assert_true
 from nova.openapi.gen import (
     SchemaComponent,
@@ -107,6 +108,47 @@ def _test_emit_openapi_from_router() raises:
     check('"paths":{' in json_str, "missing paths")
     check('"/users"' in json_str, "missing /users path")
     print("PASS: emit_openapi_from_router has valid structure")
+
+
+def _test_declared_schema_becomes_request_body() raises:
+    """A route's declared validation schema also documents its requestBody.
+
+    Validation and OpenAPI must be同源: one ``schema=`` declaration at
+    registration drives both the dispatcher's 422 gate and the generated
+    ``requestBody`` schema — the FastAPI experience Nova promises.
+    """
+    var schema = Schema()
+    var name = FieldConfig.required()
+    name.min_length(1)
+    name.max_length(32)
+    schema.field("name", name)
+
+    var router = Router()
+    router.add_route("POST", "/users", _create_user, schema=Optional(schema^))
+
+    var json_str = emit_openapi_from_router(router, "Test API", "1.0.0")
+    check(
+        '"requestBody"' in json_str,
+        "declared schema should emit a requestBody in OpenAPI",
+    )
+    check(
+        '"name"' in json_str and '"minLength":1' in json_str,
+        "requestBody schema should carry the declared field constraints",
+    )
+    print("PASS: declared schema -> OpenAPI requestBody (validation/doc 同源)")
+
+
+def _test_no_schema_route_has_no_request_body() raises:
+    """Back-compat: routes without a schema stay schema-less in OpenAPI."""
+    var router = Router()
+    router.add_route("POST", "/users", _create_user)
+
+    var json_str = emit_openapi_from_router(router, "Test API", "1.0.0")
+    check(
+        '"requestBody"' not in json_str,
+        "no-schema route must not grow a requestBody",
+    )
+    print("PASS: no-schema route unchanged in OpenAPI")
 
 
 def _test_path_tag() raises:
@@ -684,6 +726,8 @@ def main() raises:
     print("=== OpenAPI Auto-Derivation Tests ===")
     _test_auto_route_descs()
     _test_emit_openapi_from_router()
+    _test_declared_schema_becomes_request_body()
+    _test_no_schema_route_has_no_request_body()
     _test_path_tag()
     _test_emit_json_has_security()
     _test_full_field_emission()

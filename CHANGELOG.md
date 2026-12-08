@@ -38,6 +38,15 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **校验与 OpenAPI 同源（`schema=` 进文档）**：上一轮接进分发器的路由 `schema=`，现在也作为
+  OpenAPI `requestBody` 的数据源——一份声明，校验（失败 422）与 `/docs` 契约两处消费，杜绝对不上。
+  改动：`RouteMeta` 携带 `Optional[Schema]`、`walk_routes`/`_dfs_walk` 传递 handlers 填充、
+  `auto_route_descs` 对有 schema 的路由调 `desc.body_schema(...)`（`Schema.fields` 即
+  `List[FieldConfig]`，与既有 `_emit_request_schema` 输入同型）。无 schema 路由零行为变化。
+  TDD 在 `test_openapi_auto.mojo` 加两组（带 schema → 有 requestBody + 字段约束；无 schema →
+  无 requestBody），先红后绿；openapi/router/validation-dispatch/openapi-docs 回归全过。
+  文档：`openapi.md` 推导规则与「当前边界」更新、新增「校验与文档同源」小节；`validation.md` 修正旧说法。
+
 - **validation 接进分发器（`schema=` 声明式校验）**：路由注册新增可选 `schema=` 参数
   （`get`/`post`/`put`/`delete`/`patch`/`options`/`head`/`any` 全部支持，默认 `Optional()` 向后兼容）。
   分发器在 handler 执行前校验请求体：失败直接返回 RFC 9457 风格 422（handler 不被调用），

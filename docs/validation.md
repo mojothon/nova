@@ -129,4 +129,4 @@ def main() raises:
 
 ## 什么时候不用它
 
-`nova.validation` 面向的是**扁平的、以字符串为出口**的 JSON 对象：嵌套结构、数组、带格式的类型（邮箱、日期）都得先自己解开。它也不是 OpenAPI 的请求体数据源——`/docs` 里的形状来自路由声明，见 [openapi.md](openapi.md)。
+`nova.validation` 面向的是**扁平的、以字符串为出口**的 JSON 对象：嵌套结构、数组、带格式的类型（邮箱、日期）都得先自己解开。用 `schema=` 在注册路由时声明时，这份校验也会成为 `/docs` 里该接口 `requestBody` 的数据源（校验与文档同源，见 [openapi.md](openapi.md)）；若只在 handler 内手动 `validate()`，则不参与文档生成。

@@ -176,9 +176,30 @@ var spec = emit_openapi_from_router(router, "My API", "1.0.0")
 ```
 
 推导规则：`method`/`path` 取注册原值;`tag` 取路径首段(`/users/{id}` → `Users`)。
-这是最快出活的路子,但产物是轻量描述——不包含请求/响应体 schema,也不做路径参数
-(如 `{id}`)的类型标注。需要 schema 深度时请改用手工 `RouteDesc` + `struct_json_schema`,
-或直接依赖 Nova 的托管入口(便于之后补 metadata)。
+**若路由注册时声明了 `schema=`，该 schema 的字段约束会一并生成为 `requestBody`
+的 JSON Schema**（校验与文档同源，见下）。其余仍为轻量描述——不做响应体 schema，
+也不做路径参数(如 `{id}`)的类型标注。需要响应 schema 深度时请用手工 `RouteDesc` +
+`struct_json_schema`,或直接依赖 Nova 的托管入口(便于之后补 metadata)。
+
+### 校验与文档同源（`schema=`）
+
+注册路由时声明请求体 `Schema`，分发器用它做前置校验（失败 422），OpenAPI 自动推导
+也会用它生成 `requestBody`——同一份声明，两处消费，不会出现"文档写的和实际校验不一致"：
+
+```mojo
+var schema = Schema()
+var name = Field.required()
+name.min_length(1)
+schema.field("name", name)
+
+app.post("/users", create_user, schema=Optional(schema^))
+
+var router = app.router.take()
+var spec = emit_openapi_from_router(router, "My API", "1.0.0")
+# spec 里 POST /users 带 requestBody，字段约束来自上面这个 schema
+```
+
+未声明 `schema=` 的路由保持原样（不产生 `requestBody`），文档契约由手工 `RouteDesc` 决定。
 
 ## 当前边界
 
@@ -186,6 +207,6 @@ var spec = emit_openapi_from_router(router, "My API", "1.0.0")
   `SecurityScheme(kind="http")` 与 per-route `auth()` 组合表达。
 - `struct_json_schema` 反射覆盖标量与 `List`/`Optional`;嵌套 `List[struct]` 的 items
   暂输出空对象,可用 `set_response_schema` / `set_request_schema` 手工片段兜底。
-- 托管出来的文档来自路由走查(轻量),不会把请求处理函数体内的解析逻辑(如 JSON body
-  字段)自动写进 schema——需要精确契约的接口请在应用内绑定 `RouteDesc` 或自行托管
-  自定义 `/openapi.json` 端点(`mount_openapi_docs()` 对已有端点自动让位)。
+- 自动推导的 `requestBody` 来自路由声明的 `schema=`（若声明）——它描述的是**入参校验**，
+  不含响应体；响应契约仍需手工 `RouteDesc` 或 `struct_json_schema`。没有任何声明的路由
+  不会凭空出现请求体 schema。

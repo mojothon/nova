@@ -73,20 +73,26 @@ struct RouteMeta(Movable, Copyable):
         method: HTTP method in uppercase (``GET``, ``POST``, ...).
         path: URI template with ``{param}`` placeholders.
         path_params: Names of path parameters in registration order.
+        schema: The route's declared body ``Schema``, if any. Carried here
+            so introspection (OpenAPI) can document the same validation
+            the dispatcher enforces — one declaration, two consumers.
     """
     var method: String
     var path: String
     var path_params: List[String]
+    var schema: Optional[Schema]
 
     def __init__(
         out self,
         method: String,
         path: String,
         var path_params: List[String],
+        var schema: Optional[Schema] = Optional[Schema](),
     ):
         self.method = method
         self.path = path
         self.path_params = path_params^
+        self.schema = schema^
 
 
 struct RouteHandler(Movable):
@@ -582,7 +588,7 @@ struct Router(Movable, Handler):
         var path_buf = List[String]()
         var param_buf = List[String]()
         _dfs_walk(
-            self.nodes, node_idx=0,
+            self.nodes, self.handlers, node_idx=0,
             method_buf=method_buf, path_buf=path_buf,
             param_buf=param_buf, routes=out,
         )
@@ -629,6 +635,7 @@ struct _WalkFrame(Movable):
 
 def _dfs_walk(
     nodes: List[RouteNode],
+    handlers: List[RouteHandler],
     node_idx: Int,
     mut method_buf: List[String],
     mut path_buf: List[String],
@@ -702,8 +709,17 @@ def _dfs_walk(
                 var params_copy = List[String]()
                 for i in range(len(param_buf)):
                     params_copy.append(param_buf[i])
+                # Carry the declared schema so OpenAPI can document the
+                # same validation the dispatcher enforces.
+                var h_idx = nodes[curr_idx].handler_idx
+                var route_schema = handlers[h_idx].schema.copy()
                 routes.append(
-                    RouteMeta(method=method, path=path, path_params=params_copy^)
+                    RouteMeta(
+                        method=method,
+                        path=path,
+                        path_params=params_copy^,
+                        schema=route_schema^,
+                    )
                 )
 
         var n_children = len(nodes[curr_idx].children)

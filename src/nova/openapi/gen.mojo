@@ -763,6 +763,12 @@ def auto_route_descs(router: Router) raises -> List[RouteDesc]:
         var tag = _path_tag(meta.path)
         if tag.byte_length() > 0:
             desc.tag = tag
+        # Validation/doc 同源: a route that declared a body Schema at
+        # registration documents the same field constraints here, so the
+        # generated requestBody matches what the dispatcher actually
+        # enforces (a 422 gate).  Routes without one stay schema-less.
+        if meta.schema:
+            desc.body_schema(meta.schema.value().fields.copy())
         descs.append(desc^)
     return descs^
 
