@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a documented `nova = ">=X[,<Y]"` constraint excludes VERSION.
+"""Fail when a documented dependency constraint cannot install this release.
 
 `check_version_sync.sh` compares exact version *strings* (README badge,
 Dockerfile label, version.mojo, ...).  It cannot see dependency
@@ -8,15 +8,27 @@ both `docs/tutorial.md` and `docs/tutorial-bookmarks.md` still said
 `nova = ">=1.0.0,<1.1"` when VERSION was already 5.0.2.  A reader who
 copied the snippet got a resolver error on the very first `pixi install`,
 which no gate caught because the string "5.0.2" never appeared there.
+The same drift then survived in the downloadable example projects under
+`docs/examples/*/pixi.toml`, which a non-recursive `docs/*.md` glob
+never opened.
 
-So this gate reads VERSION, finds every `nova = ">=..."` constraint in
-the docs (and README), and checks VERSION actually satisfies it:
+Three checks, all static (no network, no solver):
 
-    nova = ">=5.0.2,<6"   -> 5.0.2 in [5.0.2, 6)   ok
-    nova = ">=1.0.0,<1.1" -> 5.0.2 not in range     FAIL
-    nova = ">=5.0"        -> 5.0.2 in [5.0, +inf)   ok (no upper bound)
+1. ``nova`` range — every ``nova = ">=X[,<Y]"`` must contain VERSION:
 
-Run with `--selftest` to assert the range logic itself on fixtures.
+       nova = ">=5.0.2,<6"   -> 5.0.2 in [5.0.2, 6)   ok
+       nova = ">=1.0.0,<1.1" -> 5.0.2 not in range     FAIL
+       nova = ">=5.0"        -> 5.0.2 in [5.0, +inf)   ok (no upper bound)
+
+2. ``mojo`` range — the two forms a reader copies must sit inside the
+   published run-pin in ``src/recipe.yaml`` (tighter is fine, looser is
+   not: a looser range promises compilers that reject ``nova.mojoc``).
+
+3. channel presence — a manifest declaring nova must list the channel
+   nova is actually uploaded to (``prefix.dev/mojo-force``).  Without it
+   the pin is unresolvable no matter how correct the range is.
+
+Run with ``--selftest`` to assert the range logic itself on fixtures.
 """
 
 from __future__ import annotations
@@ -49,6 +61,13 @@ MOJO_CMD = re.compile(
 MOJO_RECIPE = re.compile(
     r'^\s*-\s*mojo\s*>=\s*([0-9][0-9.]*)\s*,\s*<\s*([0-9][0-9.]*)', re.M
 )
+
+# Where nova itself is uploaded (scripts/publish.sh: `rattler-build upload
+# prefix -c mojo-force`).  A manifest that declares nova but omits this
+# channel cannot resolve it at all — the bookmarks tutorial shipped that
+# way on 2026-12-08, listing only modular-community.  Interval arithmetic
+# can't see it, so check it statically here (no network, no flakiness).
+PUBLISH_CHANNEL = "prefix.dev/mojo-force"
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -154,6 +173,22 @@ def scan_mojo(files: list[str], recipe_lower: tuple[int, ...],
     return problems
 
 
+def scan_channels(files: list[str]) -> list[str]:
+    """Flag manifests that pin nova without listing where nova is published."""
+    problems: list[str] = []
+    for path in files:
+        with io.open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if not CONSTRAINT.search(text):
+            continue
+        if PUBLISH_CHANNEL not in text:
+            problems.append(
+                f"{path}: declares nova but never lists \"{PUBLISH_CHANNEL}\" "
+                f"in its channels — `pixi install` cannot resolve nova"
+            )
+    return problems
+
+
 def selftest() -> int:
     """Pin the range logic on fixtures — the gate must not be silently wrong."""
     easy = parse_version("5.0.2")
@@ -206,6 +241,28 @@ def selftest() -> int:
     return 0
 
 
+def collect_files() -> list[str]:
+    """Every published doc surface a reader may copy a constraint from.
+
+    Recursive on purpose: the tutorials ship downloadable example projects
+    as real files under ``docs/examples/*/pixi.toml`` (mkdocs copies the
+    tree into the site).  Those carried the same stale ``>=1.0.0,<1.1``
+    after the inline snippets were fixed — a non-recursive glob over
+    ``docs/*.md`` never looked at them.
+
+    Hidden directories are skipped: ``docs/examples/*/.pixi`` holds local
+    solver state (gigabytes, ten thousand files) that ``.gitignore``
+    already excludes and mkdocs never publishes.
+    """
+    out: set[str] = set()
+    for pattern in ("docs/**/*.md", "docs/**/*.toml", "README.md"):
+        for path in glob.glob(pattern, recursive=True):
+            if any(part.startswith(".") for part in path.split("/")):
+                continue
+            out.add(path)
+    return sorted(out)
+
+
 def main() -> int:
     if "--selftest" in sys.argv[1:]:
         return selftest()
@@ -213,9 +270,7 @@ def main() -> int:
     with io.open("VERSION", encoding="utf-8") as fh:
         version = parse_version(fh.read())
 
-    files = sorted(glob.glob("docs/*.md"))
-    if glob.glob("README.md"):
-        files.append("README.md")
+    files = collect_files()
 
     problems = scan(files, version)
 
@@ -232,6 +287,7 @@ def main() -> int:
     recipe_lower = parse_version(match.group(1))
     recipe_upper = parse_version(match.group(2))
     problems += scan_mojo(files, recipe_lower, recipe_upper)
+    problems += scan_channels(files)
 
     if problems:
         print("documented dependency constraints disagree with the release "

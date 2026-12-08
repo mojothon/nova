@@ -101,6 +101,16 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **可下载的示例工程仍钉着过期依赖（`docs/examples/*/pixi.toml`）**：上一轮修了两份教程正文里的
+  `pixi.toml` 代码块，但同源的**独立示例文件**（随站点发布、读者可直接下载）还写着
+  `mojo = ">=1.0.0"` / `nova = ">=1.0.0,<1.1"`——从下载入口进的读者照样 `pixi install` 失败。
+  已改为 `>=1.2.0,<2` / `>=5.0.2,<6`，两份配置均用 `pixi lock` 实测解析到 `nova-5.0.2`。
+  顺带堵住 `doc-version` 门禁的三个盲区：①扫描面从 `docs/*.md` 改为**递归**（`docs/**/*.md` +
+  `docs/**/*.toml`，跳过 `.pixi` 等点目录），示例文件不再漏；②新增 **channel 存在性**检查——
+  凡声明 `nova` 的文件必须列出 `prefix.dev/mojo-force`（nova 的发布渠道，`scripts/publish.sh`），
+  这正是 bookmarks 教程当天缺 channel 那类不可解算问题，区间算术看不出来；③错误信息在
+  nova/mojo/channel 三类问题间已区分，直接指到 file:line。全部静态检查，无网络依赖。
+
 - **两份教程的起步 pixi.toml 装了就跑不起来**：`docs/tutorial.md` 与 `docs/tutorial-bookmarks.md`
   的示例依赖仍写 `nova = ">=1.0.0,<1.1"` / `mojo = ">=1.0.0"`，而当前发布是 5.0.2——读者照抄
   `pixi install` 直接解算失败（`<1.1` 匹配不到 5.0.2）。改为 `nova = ">=5.0.2,<6"` /
