@@ -8,7 +8,11 @@ copyright: Copyright &copy; <a target=_blanks href="https://github.com/mojothon/
 
 theme:
   name: shadocs
-  logo: '/images/logo.png'
+  # custom_dir 覆盖 favicon/logo 的 URL 解析：shadocs 直接输出原值、不过 |url 过滤器，
+  # 会导致 GitHub Pages 项目站点(/nova/ 子路径)下 /images/logo.png 指向域名根而 404。
+  # overrides/ 里给两处加 |url，自动适配线上子路径与本地 serve 根路径。
+  custom_dir: overrides
+  logo: 'images/logo.png'
   favicon: favicon.ico
   icon:
     repo: fontawesome/brands/github

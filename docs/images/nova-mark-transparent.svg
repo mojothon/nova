@@ -1,21 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nova logo">
   <title>Nova</title>
   <defs>
-    <linearGradient id="nv-coral" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FF7A59"/>
+    <linearGradient id="nv-coral" gradientUnits="userSpaceOnUse" x1="0" y1="164" x2="0" y2="348">
+      <stop offset="0" stop-color="#FF8A63"/>
       <stop offset="1" stop-color="#FF4B4B"/>
     </linearGradient>
-    <linearGradient id="nv-blue" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#4DB8FF"/>
+    <linearGradient id="nv-blue" gradientUnits="userSpaceOnUse" x1="0" y1="164" x2="0" y2="348">
+      <stop offset="0" stop-color="#5BC2FF"/>
       <stop offset="1" stop-color="#1E7FE0"/>
     </linearGradient>
-    <linearGradient id="nv-flow" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FF6A50"/>
-      <stop offset="0.5" stop-color="#FF4B7B"/>
+    <linearGradient id="nv-flow" gradientUnits="userSpaceOnUse" x1="168" y1="164" x2="344" y2="348">
+      <stop offset="0" stop-color="#FF8A63"/>
+      <stop offset="0.5" stop-color="#FF5577"/>
       <stop offset="1" stop-color="#2E9BF0"/>
     </linearGradient>
   </defs>
-  <rect x="140" y="136" width="56" height="240" rx="16" fill="url(#nv-coral)"/>
-  <rect x="316" y="136" width="56" height="240" rx="16" fill="url(#nv-blue)"/>
-  <path d="M196 152 C 258 216, 258 272, 314 338" fill="none" stroke="url(#nv-flow)" stroke-width="56" stroke-linecap="round"/>
+  <g stroke-width="56" stroke-linecap="round" fill="none">
+    <path d="M168 348 L168 164" stroke="url(#nv-coral)"/>
+    <path d="M344 348 L344 164" stroke="url(#nv-blue)"/>
+    <path d="M168 164 C 222 210, 290 302, 344 348" stroke="url(#nv-flow)"/>
+  </g>
 </svg>

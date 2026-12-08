@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{# 覆盖 shadocs 主题的入口模板：仅修正 favicon 与 logo 的路径解析。
+   shadocs 的 base.html 直接输出 {{ config.theme.logo }} 原值、不经过 mkdocs
+   的 |url 过滤器，导致 GitHub Pages 项目站点（部署在 /nova/ 子路径）下
+   /images/logo.png 指向域名根而非 /nova/images/logo.png（404）。
+   favicon 同理：主题读 config.site_favicon（未设置），回落到自带默认图标，
+   我们的 theme.favicon 从未生效。
+   这里给两处都加上 |url，让它同时适配线上子路径与本地 mkdocs serve 根路径。 #}
+
+{%- block site_meta %}
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"> {% if page and page.is_homepage %}
+    <meta name="description" content="{{ config.site_description }}">{% endif %} {% if config.site_author %}
+    <meta name="author" content="{{ config.site_author }}">{% endif %}
+    <link rel="shortcut icon" href="{{ 'favicon.ico'|url }}">
+{%- endblock %}
+
+{%- block site_name %}
+<a href="{{ nav.homepage.url|url }}"><img src="{{ config.theme.logo|url }}" alt="Nova">
+    <div class="brand">{{ config.site_name }} 文档</div>
+</a> {%- endblock %}

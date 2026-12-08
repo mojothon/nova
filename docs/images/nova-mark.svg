@@ -1,26 +1,48 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nova logo mark">
   <title>Nova</title>
   <defs>
-    <linearGradient id="nv-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0B1929"/>
-      <stop offset="1" stop-color="#152B45"/>
+    <linearGradient id="nv-bg" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#0E1F33"/>
+      <stop offset="1" stop-color="#0A1728"/>
     </linearGradient>
-    <linearGradient id="nv-coral" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FF7A59"/>
+    <radialGradient id="nv-glow" cx="0.5" cy="0.42" r="0.62">
+      <stop offset="0" stop-color="#1D3B5C" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#1D3B5C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="nv-coral" gradientUnits="userSpaceOnUse" x1="0" y1="164" x2="0" y2="348">
+      <stop offset="0" stop-color="#FF8A63"/>
       <stop offset="1" stop-color="#FF4B4B"/>
     </linearGradient>
-    <linearGradient id="nv-blue" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#4DB8FF"/>
+    <linearGradient id="nv-blue" gradientUnits="userSpaceOnUse" x1="0" y1="164" x2="0" y2="348">
+      <stop offset="0" stop-color="#5BC2FF"/>
       <stop offset="1" stop-color="#1E7FE0"/>
     </linearGradient>
-    <linearGradient id="nv-flow" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FF6A50"/>
-      <stop offset="0.5" stop-color="#FF4B7B"/>
+    <linearGradient id="nv-flow" gradientUnits="userSpaceOnUse" x1="168" y1="164" x2="344" y2="348">
+      <stop offset="0" stop-color="#FF8A63"/>
+      <stop offset="0.5" stop-color="#FF5577"/>
       <stop offset="1" stop-color="#2E9BF0"/>
     </linearGradient>
+    <!-- 3D sheen: 左上打光，白色高光渐隐 -->
+    <linearGradient id="nv-sheen" gradientUnits="userSpaceOnUse" x1="150" y1="140" x2="300" y2="330">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="nv-clip">
+      <g stroke-width="56" stroke-linecap="round" fill="none">
+        <path d="M168 348 L168 164"/>
+        <path d="M344 348 L344 164"/>
+        <path d="M168 164 C 222 210, 290 302, 344 348"/>
+      </g>
+    </clipPath>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#nv-bg)"/>
-  <rect x="140" y="136" width="56" height="240" rx="16" fill="url(#nv-coral)"/>
-  <rect x="316" y="136" width="56" height="240" rx="16" fill="url(#nv-blue)"/>
-  <path d="M196 152 C 258 216, 258 272, 314 338" fill="none" stroke="url(#nv-flow)" stroke-width="56" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="112" fill="url(#nv-glow)"/>
+  <g stroke-width="56" stroke-linecap="round" fill="none">
+    <path d="M168 348 L168 164" stroke="url(#nv-coral)"/>
+    <path d="M344 348 L344 164" stroke="url(#nv-blue)"/>
+    <path d="M168 164 C 222 210, 290 302, 344 348" stroke="url(#nv-flow)"/>
+  </g>
+  <!-- 高光层：裁剪在 N 形状内 -->
+  <rect width="512" height="512" fill="url(#nv-sheen)" clip-path="url(#nv-clip)"/>
 </svg>
