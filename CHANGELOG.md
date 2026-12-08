@@ -218,7 +218,7 @@
     各验一次。
   - ⚠️ 仍未解决、也不假装解决：自托管 runner 是单点（机器关着，定时任务连「红」都不存在），
     钩子只保护本机工作区、可被绕过，私有仓库的外部通道只剩 GitHub 失败邮件。见
-    [docs/ci.md](docs/ci.md) 第七节。
+    docs/ci.md 第七节。
 
 - **PG/MySQL 故障注入套件（`scripts/db_faults.sh` + `tests/test_db_faults.mojo`）**，并接入 CI 新 job
   `external-db`（该 job 同时跑 `db_smoke.sh` —— 此前 CI 里**没有**任何外部数据库的 job，连 happy path
@@ -972,7 +972,7 @@
   仍要 Redis（第 2 条不变，本条只修进程内的挤占）。
 
 ### Fixed
-- **README「诚实的局限性」第 3 条与实现相反**：自 4.0.0 起（[V2-17](docs/plans/roadmap-v2.md) 结算）`TaskBroker` 的 `reliable` 默认已是 `True`，`enqueue` / `consume` 这组朴素 API 由可靠路径提供服务（reserve → ack，租约超时回收重投），而旧文案仍以现在时写着「默认那条路（`consume`）仍然会丢」——读者照它做会以为默认会丢任务。已改为陈述当前语义，并保留「`reliable=False` 那条路仍然会丢」（这才是本条留在清单里的理由）、两条诚实限制（at-least-once、崩溃残留的是租约不是任务）以及「升 4.0.0 前先排空旧队列，两条路径键空间不互通」。代码、测试（`tests/test_broker_reliable_switch.mojo`）与 roadmap 三处原本都已跟上，只有 README 没跟上。
+- **README「诚实的局限性」第 3 条与实现相反**：自 4.0.0 起（V2-17 结算）`TaskBroker` 的 `reliable` 默认已是 `True`，`enqueue` / `consume` 这组朴素 API 由可靠路径提供服务（reserve → ack，租约超时回收重投），而旧文案仍以现在时写着「默认那条路（`consume`）仍然会丢」——读者照它做会以为默认会丢任务。已改为陈述当前语义，并保留「`reliable=False` 那条路仍然会丢」（这才是本条留在清单里的理由）、两条诚实限制（at-least-once、崩溃残留的是租约不是任务）以及「升 4.0.0 前先排空旧队列，两条路径键空间不互通」。代码、测试（`tests/test_broker_reliable_switch.mojo`）与 roadmap 三处原本都已跟上，只有 README 没跟上。
 - **`docs/support.md`「当前已知限制」标着「当前版本（1.0.0）」**，已更正为 5.0.0，并说明该清单自 1.0 起维护、此后每条按当前版本复核。
 - **`docs/support.md` 的 gRPC 条仍写着「按拍板 DS-2 排 1.1」**，该排期已过期——至今（5.0.0）仍是手写 wire codec（`src/nova/grpc/__init__.mojo` 明说本项目无 `.proto` 编译器）。已改为标注排期过期、需要请提 issue 重新排期，避免读成「下一版就有」。
 - **README「演进路线图」把 WASM 技术验证（方向五）与迁移指南与版本化文档（方向六）写成「剩余低优先项」**，而 `PLAN.md` 收尾清单里两项均已结算（WASM 经评估关闭；`docs/migration-guide.md` 与 `docs/version.md` 已交付）。已改为陈述结算结果。
@@ -1275,7 +1275,7 @@
   **不是配置问题** —— 于是棘轮门禁、零警告门禁、教程逐章 smoke、131 段测试这些**从未被第二个执行点验证过**。
   自托管 runner 不消耗 Actions 计费分钟，所以账单挡不住它，是当前唯一能立刻恢复绿灯的路。
   ⚠️ 该表达式**未经实跑验证**（写下它时 CI 因上述原因无法启动任何 job）；不生效时把
-  `vars.CI_RUNNER || 'ubuntu-latest'` 换回固定标签即可。步骤见新增的 [docs/ci.md](docs/ci.md)，
+  `vars.CI_RUNNER || 'ubuntu-latest'` 换回固定标签即可。步骤见当时新增的 CI 文档，
   缺口本身记在 README 已知缺口第 14 条。
 - **cache 中间件：每请求命中 99 µs → 1.0 µs（约 99×），并解锁 `python_free`（条目搬出 Python）**：这是换**载体**的一步 —— 上一项消掉的是"每请求编译 Python 源码"，这一项消掉的是"每请求碰 Python"本身。
   - 条目现在住在纯 Mojo 的 store 里（`nova/cache/store.mojo`）：**`mmap` 家里只存一个指针**，真正的条目是 Mojo 堆上的普通值（跟 `observability/trace/native.mojo` 的 span store 同一个手法，也是从那儿学的）。这样 `String` / `List[UInt8]` 想多长就多长 —— **没有 chunk allocator 要写，也没有响应体大小上限**。进程级共享靠固定地址，线程安全靠家里那个 `pthread_mutex_t`（`mmap` 零填充正好等于 `PTHREAD_MUTEX_INITIALIZER`），不再借 `threading.Lock`。
@@ -1964,7 +1964,7 @@
 ## [2.0.0] - 2026-09-22 — 三条 🟥 必做收口：默认错误形状 → RFC 9457（V2-01）、A2A task 存储脱 dict（V2-13）、graphql resolver 返回值契约（V2-14）
 
 自 1.0.0（2026-09-07）冻结 API 以来的第一个 MAJOR。三条 🟥 都是「默认形状与返回值契约」，可以合并讲成一次迁移：
-**错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型**。迁移逐条见[迁移指南](docs/migration-guide.md)与 roadmap 的 [V2 清单](docs/plans/roadmap-v2.md)。
+**错误体默认换形状、A2A task 不再是 dict、graphql resolver 要声明返回类型**。迁移逐条见[迁移指南](docs/migration-guide.md)与 roadmap 的 V2 清单。
 
 ### Breaking Changes
 

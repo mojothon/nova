@@ -133,7 +133,7 @@ pixi run mojo run main.mojo --workers 4
 
 ## 5. 文档导航
 
-文档按使用场景组织，可从 [文档首页](docs/index.md) 开始浏览。
+完整文档发布在 **https://mojothon.github.io/nova/**，也可从 [文档首页](docs/index.md) 在仓库内浏览。文档按使用场景组织：
 
 | 场景 | 入口 |
 | :--- | :--- |
