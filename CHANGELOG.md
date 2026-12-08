@@ -46,6 +46,12 @@
   CI 的 `gates-full` 与本地 pre-push 自动覆盖；另加 `pixi run gate-doc-version` 便于单跑。
   负向实测：注入 `>=1.0.0,<1.1` 后精确报出 `docs/tutorial.md:2037`。顺带修 `pixi.toml`
   门禁注释里写死的「5 道 / ~7s」（早已过期，fast 现为 11 道）。
+  **同一门禁还管 mojo**：从 `src/recipe.yaml` 读发布包的 mojo run-pin（`>=1.2.0,<2`），
+  校验文档里读者会照抄的两种形态（`mojo = ">=X,<Y"` 与 `pixi add nova "mojo>=X,<Y"`）
+  必须是该 run-pin 的**子集**——可以更紧（如仓库开发自锁 `<1.3`），不能更松（更松等于承诺
+  了 `nova.mojoc` 装不上的编译器版本）。正文里的历史表述（migration-guide 的 `mojo>=1.0.0`、
+  orm.md 提到社区绑定 `mojo>=1.1`）刻意不匹配，避免误报。自检从 6 条扩到 12 条；
+  负向实测两形态分别报出 `docs/tutorial.md:139` 与 `README.md:53`。
 
 - **校验与 OpenAPI 同源（`schema=` 进文档）**：上一轮接进分发器的路由 `schema=`，现在也作为
   OpenAPI `requestBody` 的数据源——一份声明，校验（失败 422）与 `/docs` 契约两处消费，杜绝对不上。

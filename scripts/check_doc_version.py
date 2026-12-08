@@ -32,6 +32,24 @@ CONSTRAINT = re.compile(
     r'\bnova\s*=\s*">=\s*([0-9][0-9.]*)\s*(?:,\s*<\s*([0-9][0-9.]*))?\s*"'
 )
 
+# Mojo's floor is set by the *published* package (src/recipe.yaml run deps),
+# not by this repo's dev pin.  Only the two forms a reader actually copies
+# are checked: a manifest line `mojo = ">=1.2.0,<2"` and the command
+# `pixi add nova "mojo>=1.2.0,<2"`.  Prose (e.g. migration notes quoting
+# the 0.5-era `mojo>=1.0.0`, or a remark about community bindings needing
+# `mojo>=1.1`) is deliberately NOT matched — flagging it would be a false
+# positive against text that is not an install instruction.
+MOJO_TOML = re.compile(
+    r'\bmojo\s*=\s*">=\s*([0-9][0-9.]*)\s*(?:,\s*<\s*([0-9][0-9.]*))?\s*"'
+)
+MOJO_CMD = re.compile(
+    r'pixi\s+add\s+nova\s+"mojo\s*>=\s*([0-9][0-9.]*)\s*(?:,\s*<\s*([0-9][0-9.]*))?\s*"'
+)
+# The authoritative published constraint, e.g. `    - mojo >= 1.2.0,<2`.
+MOJO_RECIPE = re.compile(
+    r'^\s*-\s*mojo\s*>=\s*([0-9][0-9.]*)\s*,\s*<\s*([0-9][0-9.]*)', re.M
+)
+
 
 def parse_version(text: str) -> tuple[int, ...]:
     """'5.0.2' -> (5, 0, 2).  Non-numeric tails are an error, not a guess."""
@@ -51,6 +69,24 @@ def constraint_allows(version: tuple[int, ...], lower: tuple[int, ...],
     if version < lower:
         return False
     if upper is not None and not version < upper:
+        return False
+    return True
+
+
+def is_subset(dlo: tuple[int, ...], dhi: tuple[int, ...] | None,
+              rlo: tuple[int, ...], rhi: tuple[int, ...] | None) -> bool:
+    """True when the documented range lies inside the package's run-pin.
+
+    Docs may be *tighter* than the package (pinning a minor, say), but must
+    never be *looser*: a looser range promises versions the shipped
+    ``nova.mojoc`` rejects at load time ("precompiled file is incompatible
+    with the current version of the Mojo compiler").
+    """
+    if dlo < rlo:
+        return False
+    if dhi is None:
+        return False          # unbounded top can always exceed rhi
+    if rhi is not None and not dhi <= rhi:
         return False
     return True
 
@@ -83,6 +119,41 @@ def scan(files: list[str], version: tuple[int, ...]) -> list[str]:
     return problems
 
 
+def scan_mojo(files: list[str], recipe_lower: tuple[int, ...],
+              recipe_upper: tuple[int, ...] | None) -> list[str]:
+    """Flag documented mojo ranges that exceed the package's run-pin."""
+    problems: list[str] = []
+    for path in files:
+        with io.open(path, encoding="utf-8") as fh:
+            for lineno, line in enumerate(fh, 1):
+                for pattern in (MOJO_TOML, MOJO_CMD):
+                    for match in pattern.finditer(line):
+                        try:
+                            lower = parse_version(match.group(1))
+                            upper = (parse_version(match.group(2))
+                                     if match.group(2) else None)
+                        except ValueError as exc:
+                            problems.append(
+                                f"{path}:{lineno}: unparseable mojo "
+                                f"constraint ({exc}): {line.strip()}"
+                            )
+                            continue
+                        if not is_subset(lower, upper,
+                                         recipe_lower, recipe_upper):
+                            doc = f">={match.group(1)}"
+                            if match.group(2):
+                                doc += f",<{match.group(2)}"
+                            pin = ">=" + ".".join(map(str, recipe_lower))
+                            if recipe_upper is not None:
+                                pin += ",<" + ".".join(map(str, recipe_upper))
+                            problems.append(
+                                f"{path}:{lineno}: mojo \"{doc}\" is wider "
+                                f"than the package run-pin \"{pin}\" "
+                                f"(src/recipe.yaml)"
+                            )
+    return problems
+
+
 def selftest() -> int:
     """Pin the range logic on fixtures — the gate must not be silently wrong."""
     easy = parse_version("5.0.2")
@@ -106,10 +177,32 @@ def selftest() -> int:
         print(f"  {status} >={lower_s}"
               f"{',' + '<' + upper_s if upper_s else ''}"
               f" allows 5.0.2 -> {got} (want {want})")
+    # Subset logic: docs may tighten the package range, never widen it.
+    rlo, rhi = parse_version("1.2.0"), parse_version("2")
+    subset_cases = [
+        # (doc lower, doc upper, should_be_subset)
+        ("1.2.0", "2", True),    # identical to the run-pin
+        ("1.2.0", "1.3", True),  # tighter minor — installable
+        ("1.0.0", "2", False),   # lower than the package supports
+        ("1.2.0", None, False),  # no upper bound — can drift past <2
+        ("1.2.0", "3", False),   # upper beyond the package's
+        ("1.3.0", "2", True),
+    ]
+    for dlo_s, dhi_s, want in subset_cases:
+        got = is_subset(parse_version(dlo_s),
+                        parse_version(dhi_s) if dhi_s else None, rlo, rhi)
+        status = "ok  " if got == want else "FAIL"
+        if got != want:
+            failed += 1
+        print(f"  {status} doc >= {dlo_s}"
+              f"{',<' + dhi_s if dhi_s else ''}"
+              f" within >={rlo}..{rhi} -> {got} (want {want})")
+
+    total = len(cases) + len(subset_cases)
     if failed:
         print(f"selftest: {failed} assertion(s) failed", file=sys.stderr)
         return 1
-    print(f"selftest: {len(cases)} assertion(s) passed")
+    print(f"selftest: {total} assertion(s) passed")
     return 0
 
 
@@ -125,17 +218,36 @@ def main() -> int:
         files.append("README.md")
 
     problems = scan(files, version)
+
+    # The package's own mojo run-pin is the authority for what a reader may
+    # install; a documented range wider than it names versions the shipped
+    # nova.mojoc cannot load.
+    with io.open("src/recipe.yaml", encoding="utf-8") as fh:
+        match = MOJO_RECIPE.search(fh.read())
+    if match is None:
+        print("check_doc_version: no `- mojo >=X,<Y` run-pin found in "
+              "src/recipe.yaml — cannot validate documented mojo ranges",
+              file=sys.stderr)
+        return 1
+    recipe_lower = parse_version(match.group(1))
+    recipe_upper = parse_version(match.group(2))
+    problems += scan_mojo(files, recipe_lower, recipe_upper)
+
     if problems:
-        print("documented nova constraints exclude the current VERSION "
-              f"{'.'.join(map(str, version))}:", file=sys.stderr)
+        print("documented dependency constraints disagree with the release "
+              f"(VERSION {'.'.join(map(str, version))}):", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
-        print("fix the pixi.toml snippet so a reader's `pixi install` "
-              "resolves this release", file=sys.stderr)
+        print("fix the snippet so a reader's `pixi install` resolves a "
+              "version this package actually supports", file=sys.stderr)
         return 1
 
-    print(f"documented nova constraints all include VERSION "
-          f"{'.'.join(map(str, version))} ({len(files)} file(s) scanned)")
+    mojo_pin = ">=" + ".".join(map(str, recipe_lower))
+    if recipe_upper is not None:
+        mojo_pin += ",<" + ".".join(map(str, recipe_upper))
+    print(f"documented constraints ok: nova includes VERSION "
+          f"{'.'.join(map(str, version))}, mojo within {mojo_pin} "
+          f"({len(files)} file(s) scanned)")
     return 0
 
 
