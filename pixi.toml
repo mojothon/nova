@@ -1,5 +1,5 @@
 [workspace]
-authors = ["llango<rontomai@gmail.com>"]
+authors = ["llango <rontomai@gmail.com>"]
 license = "MIT"
 channels = [
     "https://conda.modular.com/max/", 
