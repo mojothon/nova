@@ -2345,6 +2345,19 @@ mcp-sse/llm-e2e/a2a-client 回归绿。
 **gates 加第 9 道 http-policy**(池断言防再静默)。
 integrity 1192=1192。
 
+## 5.0.2 发布(2026-12-08)
+用户决策:从当前 main 打包发 5.0.2 PATCH,CHANGELOG 只列 404–410,
+接受版本号与实际内容不符(含 5.0.1 后全部 595 提交),已在 CHANGELOG
+段首+release notes 如实注记,不作为先例。
+流程:版本 bump 六副本同步(pixi.toml/recipe/README/Dockerfile/
+version.mojo/docs/version.md);gates --full 13 道全过(1092s);
+make build 真打包(8.24 MiB,depends pin 核对一致,含 nova.mojoc);
+包内冒烟(版本/Nova()/三解码器/Python interop);PUBLISH_DRY_RUN
+确认仅 _1 后 pixi run publish 上传;干净 pixi 环境两频道安装 nova
+5.0.2+flare 0.4.2+json 0.2.1+mojo 1.2.0,mojo run 冒烟全过。
+坑:干净环境预装 python 会选 3.15 与 mojo 1.2 冲突,不要预装。
+tag v5.0.2 + main 均已推送(pre-push fast 9 道自动全过)。
+
 ## 两个全量红 + 全量测试入门禁(410 轮)
 **事故**:e4c4b7c(sweep 大扫荡 curated 段)把 mutant 形态
 `len(keys) >= max_expanded_nodes - ...` 误提交为源码——
