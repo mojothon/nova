@@ -224,3 +224,6 @@ research_*.md
 *.stamp
 *.buildlog
 .mutation_status.json
+
+# 本地开发台账/记忆与工具链（含嵌套 git 仓库，绝不入库）
+.codebuddy/
