@@ -15,7 +15,7 @@
 
 ## 你会需要什么
 
-- 一个能跑 Nova 0.13 的环境。教程工程自带 `pixi.toml`,用 pixi 即可:
+- 一个能跑 Nova 5.x 的环境。教程工程自带 `pixi.toml`,用 pixi 即可:
   `pixi install` 之后,所有命令走 `pixi run`。
 - 基础知识:Mojo 1.0 语法(结构体、`fn`/`def`、`raises`)、Python 互操作
   (`Python.evaluate`、`PythonObject`)。如果你是从零开始,建议先读
@@ -98,7 +98,7 @@ test = "mojo run src/test_bookmarks.mojo"
 ```
 
 `pixi install` 之后,`pixi run mojo build` 使用的就是与教程兼容的 Nova
-0.13。依赖本机内核源码开发的读者,也可以把仓库 `src/` 用 `-I` 指进来,
+5.x。依赖本机内核源码开发的读者,也可以把仓库 `src/` 用 `-I` 指进来,
 行为一致。
 
 ### 1.2 main.mojo:装配一切的地方
@@ -421,7 +421,7 @@ def index_page(req: NovaRequest) raises -> Response:
 
 这里首次出现两个关键决策:
 
-- **为什么用 Python dict 传上下文**:Nova 0.13 的
+- **为什么用 Python dict 传上下文**:Nova 5.x 的
   `TemplateResponse.jinja2(name, ctx, status)` 接受 Python dict 作为模板
   上下文。Jinja2 在 Python 侧求值,Mojo 对象(尤其结构体属性)不能直接
   进模板,所以先包成 dict。

@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LOCK="pixi.lock"
-OUT="DEPENDENCIES.md"
+# 第二个参数可覆盖输出路径（供 check_sbom_sync.sh 生成到临时文件做比对）。
+OUT="${2:-DEPENDENCIES.md}"
 if [ ! -f "$LOCK" ]; then
   echo "ERROR: $LOCK not found (run pixi install first)" >&2
   exit 1

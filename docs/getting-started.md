@@ -2,8 +2,8 @@
 
 ## 环境要求
 
-- Mojo 1.0.0 final 或更高版本
-- pixi 包管理器（推荐）或 pip
+- Mojo 1.2.0 或更高版本（预编译包由 Mojo 1.2.0 构建）
+- [pixi](https://pixi.sh) 包管理器
 
 ## 两种使用方式
 
@@ -20,8 +20,14 @@ cd nova
 # 使用 pixi 安装依赖
 pixi install
 
-# 验证安装
-pixi run mojo run -I src -e "from nova import Nova; print('Nova OK')"
+# 验证安装：编译并 JIT 运行一个最小探针（不启动服务）
+cat > /tmp/nova_probe.mojo <<'EOF'
+from nova import Nova
+def main() raises:
+    var app = Nova()
+    print("Nova OK")
+EOF
+pixi run mojo run -I src /tmp/nova_probe.mojo
 ```
 
 ## 方式 B：作为已发布依赖创建独立应用（推荐）
@@ -66,14 +72,15 @@ channels = [
 ### 4. 安装依赖
 
 ```bash
-pixi add nova "mojo>=1.0.0,<1.1"
+pixi add nova "mojo>=1.2.0,<2"
 pixi install
 ```
 
 验证安装：
 
 ```bash
-pixi run mojo build -I ${PREFIX}/lib/mojo -e "from nova import Nova; print('Nova OK')"
+# 发布包里 nova.mojoc 已在 mojo 默认搜索路径中，无需 -I
+pixi run mojo run main.mojo
 ```
 
 ### 5. 编写应用入口
@@ -94,10 +101,10 @@ def main() raises:
 
 ### 6. 编译并运行
 
-编译时用 `-I ${PREFIX}/lib/mojo` 指向预编译包所在目录（`${PREFIX}` 在 pixi run 环境下即 `.pixi/envs/default`）：
+发布的 `nova.mojoc` 已在 mojo 默认搜索路径中，直接编译即可（不需要写 `-I`）：
 
 ```bash
-pixi run mojo build -I ${PREFIX}/lib/mojo -o app main.mojo
+pixi run mojo build -o app main.mojo
 ./app
 ```
 
@@ -112,8 +119,9 @@ pixi run mojo build -I ${PREFIX}/lib/mojo -o app main.mojo
 创建 `main.mojo`：
 
 ```mojo
-from nova import Nova
+from nova.app import Nova
 from nova.core.request import NovaRequest
+from nova.http import Response
 from nova.http.responses import json, text
 
 def hello(req: NovaRequest) raises -> Response:
@@ -162,18 +170,17 @@ myapp/
 ## 应用入口
 
 ```mojo
-from nova import Nova
 from nova.app import Nova
+from nova.middlewares import LoggerMiddleware
+from app.routers.api import api_router
 
 def main() raises:
     var app = Nova()
 
     # 注册中间件
-    from nova.middlewares import LoggerMiddleware
     app.add_middleware(LoggerMiddleware())
 
     # 注册路由组
-    from app.routers.api import api_router
     app.include_router(api_router)
 
     # 注册生命周期钩子

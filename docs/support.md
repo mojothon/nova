@@ -47,16 +47,16 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 ## 六、当前已知限制 (Known Limitations)
 
-以下为当前版本（**5.0.0**，Mojo 1.0 工具链）已确认的限制与平台承诺，选型前请核对。这份清单自 1.0 起维护：当时把 1.1/边界项目（.proto 编译器，拍板 DS-2 排 1.1；Mojo 语言与生态层限制）正式固化为「1.0 已知限制」（非缺陷）；此后每条按当前版本复核，已消除或已变动的就地在条目内标注。
+以下为当前版本（**5.0.2**，Mojo 1.2 工具链）已确认的限制与平台承诺，选型前请核对。这份清单自 1.0 起维护：当时把 1.1/边界项目（.proto 编译器，拍板 DS-2 排 1.1；Mojo 语言与生态层限制）正式固化为「1.0 已知限制」（非缺陷）；此后每条按当前版本复核，已消除或已变动的就地在条目内标注。
 
 - **语言级 async/await 尚未落地**：Mojo 尚无语义化协程/`async`/`await`，Nova 不提供「语言内 async 函数」形态。高并发由三条既有路径承载——多 Worker 进程（`--workers N`，SO_REUSEPORT 内核连接分发）、flare 异步 I/O 事件循环（HTTP/WS 不占线程）、异步 ORM（`AsyncEngine`：PostgreSQL=asyncpg 事件循环池；SQLite/MySQL=后台线程池后端）。待 Mojo 上游 async/await 就绪后评估原生并发模型升级（见下方路线图「跨轨底层演进项」）。
 - **Windows 不受支持**：依赖 epoll/kqueue 语义、`/proc` 进程管理（worker 生命周期经 `/proc/<pid>/cmdline` 解析）与 POSIX 信号；正式支持平台为 Linux x86_64（macOS 生态轨样例偶测，不承诺）。Windows 原生支持跟进随上游生态就绪推进。
-- **编译环境**：须 Mojo 1.0.0 final（conda channel: max）与 pixi 管理的完整运行时（Python 3.14 + MAX）；跨机裸执行编译产物须显式导出 `CONDA_PREFIX` / `MODULAR_HOME` / `LD_LIBRARY_PATH` / `PYTHONHOME` / `MOJO_PYTHON_LIBRARY`（缺省即报错，详见 DEPENDENCIES.md 与运行日志常见问题）。
-- **Mojo 版本上界需由使用方显式声明**：nova 5.0.0 的预编译包（`nova.mojoc`）由 **Mojo 1.0.0** 构建，而发行包的 mojo 约束是 `>=1.0.0,<2,!=1.1.0.dev*` —— 它排得掉 `1.1.0.dev*`，**排不掉 1.1.0 final**。于是 `pixi add nova` 在 channel 里已有 Mojo 1.1.0 时会解析到它，一编译就报 `Mojo precompiled file is incompatible with the current version of the Mojo compiler`（预编译模块天然绑定构建它的编译器版本，属工具链约束，非缺陷）。⚠️ **新建 pixi 工程请照[快速上手](getting-started.md)显式带上界**：`pixi add nova "mojo>=1.0.0,<1.1"`。这条限制是 CI 的 `downstream-verify` job 首次真跑时实证的 —— 它原先也只声明 `nova`，同样落到了 1.1.0。
+- **编译环境**：须 Mojo 1.2.0（conda channel: max）与 pixi 管理的完整运行时（Python 3.14 + MAX）；跨机裸执行编译产物须显式导出 `CONDA_PREFIX` / `MODULAR_HOME` / `LD_LIBRARY_PATH` / `PYTHONHOME` / `MOJO_PYTHON_LIBRARY`（缺省即报错，详见 DEPENDENCIES.md 与运行日志常见问题）。
+- **Mojo 版本区间需由使用方显式声明**：nova 5.0.2 的预编译包（`nova.mojoc`）由 **Mojo 1.2.0** 构建，发行包的 mojo 约束是 `>=1.2.0,<2`。预编译模块天然绑定构建它的编译器版本——编译器比 `nova.mojoc` 旧会直接拒绝加载，报 `Mojo precompiled file is incompatible with the current version of the Mojo compiler`（属工具链约束，非缺陷）。⚠️ **新建 pixi 工程请照[快速上手](getting-started.md)显式带上界**：`pixi add nova "mojo>=1.2.0,<2"`，不要省略上界。这条限制是 CI 的 `downstream-verify` job 首次真跑时实证的。
 - **GPU 推理**：`nova.llm.MaxEngineProvider` GPU 路径要求 NVIDIA driver ≥ 580（或设 `MODULAR_NVPTX_COMPILER_PATH` 指向系统 `ptxas`）+ 共享主机显式 `CUDA_VISIBLE_DEVICES` 选卡；量化编码须用 `"bfloat16"`。CPU 路径无此约束。
 - **ORM Bool 读取边界**：SQLite 驱动按存储类别返回 Bool 列（0/1 整数）；`TypedRow[T]` 提供类型化读取（`get_bool` 原生接受 0/1/bool），裸 tuple 消费仍须显式转换——Mojo↔Python interop 边界，非缺陷。
-- **性能声明的可复现前提**：性能数字均为 first-party 实测——当前基线（Nova 1.0.0 内核，2026-09-07 采集）：1 worker 92,690 / 4 workers 339,097 QPS（`deploy/bench-repro` 一键可复现）；历史 0.11.1 快照 31k/117k 方法学不同（带完整中间件链），见 [benchmarks.md](benchmarks.md)「测试环境」与「第三方可复现基准」；复现须对齐对应快照与 `wrk` 压测方法，第三方独立复现结果方可作对比基准。
-- **gRPC 无 .proto 编译器**：protobuf 消息以手写 wire codec（`ProtoWriter` / `ProtoReader`）表达（低层恒写、默认值省略策略自管），暂无 schema 文件生成器（见 docs/grpc.md）。⚠️ 这条在 1.0 发布时按拍板 DS-2「排 1.1」，**该排期已过期**——至今（5.0.0）仍是手写 codec；它不是缺陷，但也不是「下一版就有」，需要请提 issue 重新排期。
+- **性能声明的可复现前提**：性能数字均为 first-party 实测——当前基线（Nova 内核，2026-09-07 采集）：1 worker 92,690 / 4 workers 339,097 QPS（`deploy/bench-repro` 一键可复现）；历史 0.11.1 快照 31k/117k 方法学不同（带完整中间件链），见 [benchmarks.md](benchmarks.md)「测试环境」与「第三方可复现基准」；复现须对齐对应快照与 `wrk` 压测方法，第三方独立复现结果方可作对比基准。
+- **gRPC 无 .proto 编译器**：protobuf 消息以手写 wire codec（`ProtoWriter` / `ProtoReader`）表达（低层恒写、默认值省略策略自管），暂无 schema 文件生成器（见 docs/grpc.md）。⚠️ 这条在 1.0 发布时按拍板 DS-2「排 1.1」，**该排期已过期**——至今（5.0.2）仍是手写 codec；它不是缺陷，但也不是「下一版就有」，需要请提 issue 重新排期。
 
 ## 七、路线图（双轨：内核轨 MINOR 增量 + 生态轨并行）
 

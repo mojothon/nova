@@ -21,3 +21,23 @@
 <a href="{{ nav.homepage.url|url }}"><img src="{{ config.theme.logo|url }}" alt="Nova">
     <div class="brand">{{ config.site_name }} 文档</div>
 </a> {%- endblock %}
+
+{#- Mojo 语法高亮：highlight.js 9.x 的 CDN 语言包里没有 mojo。
+   加 hljs_languages: mojo 只会去拉一个不存在的 mojo.min.js（404 且无高亮）。
+   Mojo 的语法（关键字/字符串/注释/数字）与 Python 高度接近，这里把
+   language-mojo 的代码块交给 python 规则重新高亮 —— 视觉上可用，且不依赖
+   不存在的语言文件。等 highlight.js 官方收录 mojo（或改 CDN 版本）后可删。 #}
+{%- block extrahead %}
+{{ super() }}
+<script>
+  // initHighlightingOnLoad 已把能识别的块高亮完；mojo 块被跳过。
+  // 等 hljs 就绪后，把 language-mojo 当 python 再高亮一次。
+  document.addEventListener("DOMContentLoaded", function () {
+    if (typeof hljs === "undefined") return;
+    document.querySelectorAll("pre code.language-mojo, pre code.lang-mojo").forEach(function (el) {
+      el.classList.add("language-python");
+      hljs.highlightBlock(el);
+    });
+  });
+</script>
+{%- endblock %}

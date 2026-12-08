@@ -38,6 +38,24 @@
   两条 JIT 符号面）通过。
 
 ### Fixed
+- **文档与工程止损（第一周 7 项）**：一批影响新手可用性与可信度的问题集中修复。
+  ① **文档版本口径四处打架**：`getting-started.md`（写 `Mojo 1.0.0` / `mojo>=1.0.0,<1.1`）、
+  `tutorial.md`（`nova 0.12+`）、`tutorial-bookmarks.md`（`Nova 0.13`）、`support.md`（`5.0.0` / `Mojo 1.0.0`）
+  与新基线 `mojo>=1.2.0,<2` 冲突 —— 照 `getting-started` 抄会装到 Mojo 1.1，触发已知的
+  `Mojo precompiled file is incompatible` 报错；统一为 `mojo>=1.2.0,<2` / `Nova 5.x`。
+  ② **`getting-started.md` 坏命令**：`mojo run -e`（mojo 无 `-e`）、`-I ${PREFIX}/lib/mojo`（`$PREFIX` 不存在，
+  应为 `$CONDA_PREFIX`）、示例缺 `from nova.http import Response` —— 逐字照抄编译失败，全部改正并实测编译通过。
+  ③ **`Makefile` 的 `upload`/`publish` 是坏的**：`export PREFIX_API_KEY=... & bash scripts/publish.sh` 里的 `&`
+  把 export 丢进后台子 shell，key 传不进 `publish.sh`，必然失败 —— 改为 `pixi run publish`（env 注入 key）；
+  `make clean` 补清根目录残留产物（`nova` / `nova_server` / `*.mojoc` / `oauth.db`）。
+  ④ **`sdk/python/` 缺 README**：`pyproject.toml` 声明 `readme = "README.md"` 但文件不存在，`pip install .` 报错 —— 补齐。
+  ⑤ **SBOM 漂移**：`DEPENDENCIES.md` 停在 flare 0.2.0 / json 0.1.1 / 85 包，实际 lock 是 0.4.2 / 0.2.1 / 96 包 ——
+  重新生成，并新增 `scripts/check_sbom_sync.sh` + 接入 `gates.sh` fast 档（`sbom-sync`），防再次漂移。
+  ⑥ **删除垃圾文件 `gh-settings.yaml`**：一份 GitHub 404 页的无障碍树抓取残留（11KB），已被 git 跟踪。
+  ⑦ **docs 站 `mojo` 代码块零高亮**：highlight.js 无 mojo 语言包 —— `overrides/main.html` 把 `language-mojo`
+  按 python 规则补高亮；并新增 `pixi run docs-serve` / `pixi run sbom` task。
+  另修 `ci.yml` benchmark job 的 `-o nova`（写仓库根污染 checkout → `/tmp/nova`）。
+
 - **core.datetime ISO-8601 解析日历校验**（行为正确性修复）：`_parse_iso_ms` 建立在 Hinnant days_from_civil 纯算术上，从不校验日历——`2020-13-01` 被静默滚成 2021-01-01、`2020-02-30` 变 2020-03-01、`1900-02-29`（非闰世纪年）变 1900-03-01，CPython `fromisoformat` 对全部 raise。任务历史时长按这些时间戳差值计算，错一个月属静默数据损坏。现校验 month/day 范围（含闰年规则），错误信息 `month/day out of range`。新增 `tests/test_core_datetime.mojo` 6 组：锚点逐毫秒对齐 CPython、小数秒截断语义、日历校验（1900/2100 拒绝、2000/2024 接受）、坏形状拒绝、`iso_diff_ms` 已知差值、now 形状 + 往返 <1s。TDD 先红后绿；变异验证闰年规则退化 → 红。
 
 - **CLI 横幅与 `--help` 自报上一个版本号**（`src/nova/version.mojo`）：`__version__` 副本停在 `5.0.0`，

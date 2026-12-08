@@ -68,6 +68,7 @@ add "ffi-signature" "external_call 签名" "python3 scripts/check_external_call_
 add "hotpath" "热路径 evaluate" "bash scripts/hotpath_evaluate_gate.sh"
 add "deprecation" "弃用账本" "bash scripts/deprecation_ledger_gate.sh"
 add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
+add "sbom-sync" "SBOM 与 lock 同步" "bash scripts/check_sbom_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only test_http_client_policy.mojo"
 add "mojo-smoke" "辅助 mojo 编译冒烟" "bash scripts/mojo_smoke_gate.sh" "${MOJO_SMOKE_TIMEOUT:-1800}"

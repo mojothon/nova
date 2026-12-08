@@ -427,8 +427,10 @@ jobs:
           fi
       - name: Build server binary
         # 同 Compile gate:少了 -Xlinker 三件套会 undefined reference 而链接失败。
+        # -o 显式落到 /tmp:不带 -o 或写相对路径会把产物写进工作区根目录 checkout 根,
+        # 污染 checkout(见 Compile gate 同款注释)。
         run: |
-          pixi run mojo build -I src src/main.mojo -o nova \
+          pixi run mojo build -I src src/main.mojo -o /tmp/nova \
             -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
       - name: Multi-worker scalability gate (wrk, min 60k QPS)
         run: |
@@ -437,7 +439,7 @@ jobs:
           # Scale workers to runner cores (4-worker target ~118k QPS on 8 cores)
           CORES=$(nproc)
           WORKERS=$(( CORES > 4 ? 4 : CORES ))
-          ./nova --workers "$WORKERS" > /tmp/nova_bench.log 2>&1 &
+          /tmp/nova --workers "$WORKERS" > /tmp/nova_bench.log 2>&1 &
           PID=$!
           trap "kill $PID 2>/dev/null || true" EXIT
           for i in $(seq 1 30); do

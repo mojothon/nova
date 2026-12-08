@@ -18,10 +18,13 @@ package:
 	pixi run mojo precompile src/nova/ -o nova.mojoc
 
 upload:
-	export PREFIX_API_KEY=${PREFIX_API_KEY} & bash scripts/publish.sh
+	# 走 pixi 任务:它用 env 把 PREFIX_API_KEY 注入 publish.sh。
+	# 旧写法 `export PREFIX_API_KEY=... & bash ...` 里的 `&` 把 export 丢进
+	# 后台子 shell,key 传不到 publish.sh,必然报 "PREFIX_API_KEY is not set"。
+	pixi run publish
 
 publish:
-	export PREFIX_API_KEY=${PREFIX_API_KEY} & bash scripts/publish.sh
+	pixi run publish
 
 build:
 	# 走 pixi 任务,不要在这里直接调 rattler-build:recipe 的 build script 用宿主
@@ -32,10 +35,13 @@ build:
 	pixi run build
 
 doc:
-	mkdocs serve
+	# mkdocs 在 pixi 环境里,裸 shell 无此命令。
+	pixi run mkdocs serve
 
 shell:
 	pixi shell
 
 clean:
-	rm -rf output/
+	# output/ 是 rattler-build 产物;其余是 precompile / build / 运行时留在仓库根的残留
+	# (均被 .gitignore 忽略,但不会自动消失)。
+	rm -rf output/ nova nova_server *.mojoc oauth.db
