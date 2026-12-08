@@ -25,7 +25,7 @@
 #               json+flare 产物取 C4/C5 本地 output 当频道
 #
 # PENDING 不计通过：工具不可得 / 上游阻塞只是"这次探不到"。报告必须落到
-# research/platform-probe/ 并提交，才算证据（与 plinthos 同一规矩）。
+# /tmp/nova-platform-probe/；仓库不保留过程日志，CI 经 artifact/summary 交付证据。
 #
 # 退出码：0 = 探完（结论可以是 blocked/pending）· 1 = 探出可行动问题 ·
 #         2 = 用法错误。
@@ -61,7 +61,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null || echo unknown)"
 TODAY="$(date +%Y-%m-%d 2>/dev/null || date)"
 if [ -z "$OUT" ]; then
-    OUT="$REPO_ROOT/research/platform-probe/osx-arm64-chain-$TODAY.txt"
+    OUT="/tmp/nova-platform-probe/osx-arm64-chain-$TODAY.txt"
 fi
 mkdir -p "$(dirname "$OUT")" 2>/dev/null
 

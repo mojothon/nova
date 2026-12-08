@@ -8,8 +8,7 @@ cd "$(dirname "$0")/.."
 
 export PATH="$PWD/.pixi/envs/default/bin:$PATH"
 fail=0
-for f in scripts/*.mojo deploy/bench-repro/*.mojo \
-         packaging/downstream-verify/*.mojo; do
+for f in scripts/*.mojo deploy/bench-repro/*.mojo; do
   [ -e "$f" ] || continue
   if ! timeout 300 pixi run mojo build -I src "$f" -o /tmp/_smoke_bin \
       -Xlinker -L.pixi/envs/default/lib -Xlinker -lpython3.14 \

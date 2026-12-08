@@ -613,8 +613,7 @@ jobs:
   # C2 频道现状、C3 lock 门、C4 json 构建彩排(--install-mojo / --build-json)。
   # 规矩(承 plinthos probe-macos 同款):
   #  ① job 名必须带 `probe-`:只产情报,不等于"可生产分发";
-  #  ② 报告不提交就不算证据:summary + artifact;提交到
-  #     research/platform-probe/ 后才作为链条状态表的可机读证据;
+  #  ② 报告经 CI summary + artifact 交付,不入库(过程日志不留仓库);
   #  ③ 依赖树当前必然未通(json/flare 无 osx 构建)⇒ continue-on-error,
   #     PENDING 不计通过。
   probe-osx:
