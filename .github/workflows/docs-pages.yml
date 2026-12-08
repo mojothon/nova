@@ -1,33 +1,15 @@
 name: Docs site (GitHub Pages)
 
-# 把文档站发布到 GitHub Pages。**手动触发** —— 不是每次 push 都发,因为三条前提
-# 没有一条是这个仓库自己能决定的:
+# 把文档站发布到 GitHub Pages。仓库已转 Public、Pages 已启用（免费计划下
+# Pages 仅支持 public 仓库），每次 push 到 main 自动重建并发布；也保留手动
+# dispatch 供按需重发。
 #
-#   0. **当前决定(2026-09-28):暂不公开发布**。文档站先只走 CI artifact
-#      (`nova-docs-site`)与本地 `mkdocs serve`。下面三条是要公开时才需要解决的。
-#
-#   1. 本仓库是**私有的**,而 GitHub Pages 站点是**公开的**:仓库设成私有并不会让
-#      站点跟着私有(除非用 Enterprise 的访问控制)。发布 = 把文档公开出去。
-#   2. 私有仓库开 Pages 需要 **Pro / Team / Enterprise** 付费计划;免费计划下
-#      Settings → Pages 里根本没有 "GitHub Actions" 这个 Source 可选。
-#   3. 文档里有指向本仓库源码的链接 —— 2026-09-28 把 13 条站点内死链(../README.md
-#      这类指向 docs/ 之外的相对链接)改成了 `https://github.com/mojothon/nova/blob/main/...`。
-#      仓库私有 ⇒ 这些链接对外部读者是 **404**。这正是当天在修的「站点死链」,
-#      只是换了个视角:文件存在,但读者够不到。要公开发布,先处理这批链接。
-#
-# 不发布也能看站点:CI 的 `docs-build` job 每次都把构建好的站点挂成 artifact
-# (`nova-docs-site`,保留 30 天);本地则是 `pixi run mkdocs serve`
-# (pixi.toml 的 [pypi-dependencies] 里有 mkdocs + shadocs)。
-#
-# 启用步骤(一次性):Settings → Pages → Source 选 "GitHub Actions",
-# 然后在本页 Actions 里手动 Run workflow。
-#
-# 实测(2026-10-10,run 38011902684,手动 dispatch):本 workflow 有史以来第一次被执行。
-# `Build docs` 那步**绿**;停在 `configure-pages` —— `Get Pages site failed` /
-# `HttpError: Not Found`,即 Pages 未启用,对应上面第 2 条前提,**不是 workflow 写错**。
-# 这一次也揪出一个真 bug:`mkdocs build --site-url` 这个选项**根本不存在**(见下面那步的注释)。
-
+# 站点地址：https://mojothon.github.io/nova/
+# 站点只构建 docs/；内部开发文档（plans / mutation / release / ci）已从仓库
+# 移除。站点内链接全部为站内相对链接，不依赖私有仓库可达性。
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
