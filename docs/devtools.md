@@ -43,7 +43,7 @@ app.run()
 
 `GET /__nova__/` 返回单文件 HTML 面板（内联 CSS/JS，无外部 CDN 依赖，离线/内网可用）：顶部四张计数卡（routes / requests / orm / timelines + ORM profiling 状态徽章），下方 Requests / Routes / ORM Queries / Middleware 四张表格。浏览器直接 fetch 上述 JSON 端点渲染，默认每 2s 自动刷新（可关），也可手动刷新。
 
-面板面向调试环境设计，带两道防线：响应携带 `Content-Security-Policy`（仅同源 fetch 与内联 script/style，禁 object/base 外链），且所有渲染值（请求 path、SQL、params 等可被应用日志污染的内容）经前端 HTML 转义——未转义渲染等同存储型 XSS 汇点。注意 `/__nova__/*` 属调试端点，生产部署应确保其不可达（见部署文档）。
+面板面向调试环境设计，带两道防线：响应携带 `Content-Security-Policy`（仅同源 fetch 与内联 script/style，禁 object/base 外链），且所有渲染值（请求 path、SQL、params 等可被应用日志污染的内容）经前端 HTML 转义——未转义渲染等同存储型 XSS 汇点。注意 `/__nova__/*` 属调试端点，生产部署应确保其不可达（见[部署指南](deployment.md)）。
 
 ## 中间件行为
 

@@ -37,6 +37,18 @@
   透明环境实测 `pixi install` + 包内编译冒烟（含 Python interop / json 外部依赖
   两条 JIT 符号面）通过。
 
+### Added
+- **第二周文档补齐（可信度）**：新增三份此前缺失的关键文档，均进 mkdocs 导航与 README 文档表。
+  ① `docs/deployment.md` —— 首次把分散在 `Dockerfile` / `deploy/nova.service` / `worker.md` / `production-toolkit.md`
+  的部署资产串成一条路径（编译 → 预检 → systemd/Docker/反代 → 多 worker 状态边界 → 上线清单）。
+  其中 doctor 的调用方式实测发现 `nova serve --doctor` 命令并未装成 pixi task，文档给出已验证可用的
+  顶层 wrapper 编译方案，不把不存在的命令写进文档。
+  ② `docs/troubleshooting.md` —— 收录仓库里真实出现过的报错（mojoc 不兼容、PyGILState 链接失败、
+  `$PREFIX` 错、`mojo run -e`、AddressInUse、容器假健康、Mojo 线程碰 Python 挂死等），按症状→原因→修复组织。
+  ③ `docs/from-fastapi.md` —— 兑现 README 核心卖点，FastAPI 概念逐一映射 Nova（路由/Pydantic→Schema/
+  Depends→di/async→多 worker），两段 Mojo 示例代码实测编译通过。
+  另修 `docs/devtools.md` 的「见部署文档」死引用为真实链接；README 文档表补三份入口。
+
 ### Fixed
 - **文档与工程止损（第一周 7 项）**：一批影响新手可用性与可信度的问题集中修复。
   ① **文档版本口径四处打架**：`getting-started.md`（写 `Mojo 1.0.0` / `mojo>=1.0.0,<1.1`）、

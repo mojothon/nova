@@ -142,12 +142,12 @@ pixi run mojo run main.mojo --workers 4
 
 | 场景 | 入口 |
 | :--- | :--- |
-| 安装、第一个应用、项目结构 | [安装与起步](docs/getting-started.md) · [教程](docs/tutorial.md) |
+| 安装、第一个应用、项目结构 | [安装与起步](docs/getting-started.md) · [教程](docs/tutorial.md) · [从 FastAPI 迁移](docs/from-fastapi.md) |
 | 路由、请求、响应、中间件、校验 | [路由](docs/routing.md) · [请求](docs/requests.md) · [响应](docs/responses.md) · [中间件](docs/middleware.md) · [校验](docs/validation.md) |
 | 数据访问与缓存 | [ORM](docs/orm.md) · [查询构建器](docs/orm-query.md) · [会话](docs/orm-session.md) · [缓存](docs/cache.md) · [Redis](docs/redis.md) |
 | 实时通信 | [WebSocket](docs/websockets.md) · [SSE](docs/sse.md) · [Datastar](docs/datastar.md) |
 | AI Agent | [AI 栈概览](docs/ai-stack.md) · [MCP](docs/mcp.md) · [A2A](docs/a2a.md) · [LLM Provider](docs/llm.md) |
-| 部署与运维 | [架构](docs/architecture.md) · [多 Worker](docs/worker.md) · [可观测性](docs/observability.md) · [安全](docs/security.md) · [生产工具箱](docs/production-toolkit.md) |
+| 部署与运维 | [生产部署](docs/deployment.md) · [故障排查](docs/troubleshooting.md) · [架构](docs/architecture.md) · [多 Worker](docs/worker.md) · [可观测性](docs/observability.md) · [安全](docs/security.md) · [生产工具箱](docs/production-toolkit.md) |
 | 参考 | [异常处理](docs/exception-handling.md) · [OpenAPI](docs/openapi.md) · [测试](docs/testing.md) · [迁移指南](docs/migration-guide.md) · [版本记录](docs/version.md) |
 
 ---
