@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="#"><img src="https://img.shields.io/badge/Mojo-1.0.0%20final-FF4B4B.svg?style=flat-square&logo=mojo" alt="Mojo Version"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Version-5.0.1-blue.svg?style=flat-square" alt="Nova Version"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Version-5.0.2-blue.svg?style=flat-square" alt="Nova Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/Engine-Flare-blue.svg?style=flat-square" alt="Engine"></a>
   <a href="docs/benchmarks.md"><img src="https://img.shields.io/badge/Performance-117.6k%20QPS%20%C2%B7%204%20workers%20%C2%B7%20plaintext%20%C2%B7%20with%20middleware%20chain-brightgreen.svg?style=flat-square" alt="Performance: 117.6k QPS · 4 workers · 明文 · 带完整中间件链（裸热路径另有一套 339k 基线，方法学不同，不可互比）"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-gray.svg?style=flat-square" alt="License"></a>
@@ -30,7 +30,7 @@
 - 在 `1.0.0` 之前（0.x 阶段），任何 0.x.y → 0.x.z 升级都视为可包含不兼容变更的版本，但在 **同一次版本号内**（例如 0.4.0 → 0.4.1）保证不引入破坏性变更。
 - **自 1.0.0（2026-09-07）起**：不兼容变更只在 MAJOR 递增时引入，MINOR 与 PATCH 严格向后兼容（API 与行为双承诺）。公共 API 冻结范围以 `nova` 包顶层导出面为准；0.x 阶段全部破坏性变更（含 1.0.0 收口的最后两处）已封存于 [迁移指南](docs/migration-guide.md)。
 - 变更明细始终记录于 [CHANGELOG.md](CHANGELOG.md)，遵循 Keep a Changelog 规范。
-- ⚠️ **5.0.0 已发布（当前 5.0.1），其中含两处破坏性变更 —— 从 4.x 升级前先看这两条**。
+- ⚠️ **5.0.0 已发布（当前 5.0.2），其中含两处破坏性变更 —— 从 4.x 升级前先看这两条**。
   cache 改造删掉了两个名字，影响面其实**很小**（删掉的 `get()` 在仓库内只有测试用，`CacheEntry` 至今零调用点），
   但**冻结面的形状确实变了** —— 按 1.0.0 起自己写下的承诺，那就只能走 MAJOR，不能因为「用的人少」降成 MINOR。
   从 4.x 升级前请先看这两条（5.0.0 的两处破坏）：

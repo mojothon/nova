@@ -6,14 +6,14 @@
 # 生产镜像必须携带完整运行时环境。
 #
 # 构建：
-#   docker build -t nova:5.0.1 .
+#   docker build -t nova:5.0.2 .
 # 运行（含 --workers 多进程模式）：
-#   docker run --rm -p 8080:8080 nova:5.0.1 --workers 4
+#   docker run --rm -p 8080:8080 nova:5.0.2 --workers 4
 
 FROM ghcr.io/prefix-dev/pixi:latest
 
 LABEL org.opencontainers.image.title="Nova Web Framework" \
-      org.opencontainers.image.version="5.0.1" \
+      org.opencontainers.image.version="5.0.2" \
       org.opencontainers.image.description="High-performance Mojo web framework" \
       org.opencontainers.image.licenses="MIT"
 
