@@ -68,6 +68,11 @@ add "ffi-signature" "external_call 签名" "python3 scripts/check_external_call_
 add "hotpath" "热路径 evaluate" "bash scripts/hotpath_evaluate_gate.sh"
 add "deprecation" "弃用账本" "bash scripts/deprecation_ledger_gate.sh"
 add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
+# 版本号同步只管「精确字符串」（badge/label/version.mojo）；文档里 pixi.toml
+# 片段的**依赖约束**是另一回事：`nova = ">=1.0.0,<1.1"` 不含 "5.0.2"
+# 这个字符串，上面的门禁看不见，但读者照抄 pixi install 直接解算失败
+# （2026-12-08 两份教程实测）。这条门禁读 VERSION 检查约束区间是否覆盖它。
+add "doc-version" "文档版本约束" "python3 scripts/check_doc_version.py --selftest && python3 scripts/check_doc_version.py"
 add "sbom-sync" "SBOM 与 lock 同步" "bash scripts/check_sbom_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only test_http_client_policy.mojo"

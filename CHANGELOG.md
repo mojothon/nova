@@ -38,6 +38,15 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **新增 `doc-version` 门禁（防文档依赖约束漂移）**：上一轮修的两份教程 `nova = ">=1.0.0,<1.1"`
+  与 VERSION 5.0.2 冲突，此前没有任何门禁能自动发现——`version-sync` 只比对精确版本字符串，
+  而约束区间里根本不含 "5.0.2" 这个字符串。新增 `scripts/check_doc_version.py`：读 VERSION，
+  扫 `docs/*.md` + README 里所有 `nova = ">=X[,<Y]"`，断言 VERSION 落在区间内；带 `--selftest`
+  用 6 条 fixture 钉住区间比较逻辑（门禁自身的门禁）。接入 `scripts/gates.sh` fast 档（实测 98ms），
+  CI 的 `gates-full` 与本地 pre-push 自动覆盖；另加 `pixi run gate-doc-version` 便于单跑。
+  负向实测：注入 `>=1.0.0,<1.1` 后精确报出 `docs/tutorial.md:2037`。顺带修 `pixi.toml`
+  门禁注释里写死的「5 道 / ~7s」（早已过期，fast 现为 11 道）。
+
 - **校验与 OpenAPI 同源（`schema=` 进文档）**：上一轮接进分发器的路由 `schema=`，现在也作为
   OpenAPI `requestBody` 的数据源——一份声明，校验（失败 422）与 `/docs` 契约两处消费，杜绝对不上。
   改动：`RouteMeta` 携带 `Optional[Schema]`、`walk_routes`/`_dfs_walk` 传递 handlers 填充、
