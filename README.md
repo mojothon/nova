@@ -1,6 +1,6 @@
 <div align="center">
 
-# Nova
+<img src="docs/images/nova-logo.png" alt="Nova" width="420">
 
 **面向 Mojo 的高性能 Web 框架，兼具 FastAPI 的开发体验与系统级语言的运行性能。**
 

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nova logo mark">
+  <title>Nova</title>
+  <defs>
+    <linearGradient id="nv-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1929"/>
+      <stop offset="1" stop-color="#152B45"/>
+    </linearGradient>
+    <linearGradient id="nv-coral" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF7A59"/>
+      <stop offset="1" stop-color="#FF4B4B"/>
+    </linearGradient>
+    <linearGradient id="nv-blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4DB8FF"/>
+      <stop offset="1" stop-color="#1E7FE0"/>
+    </linearGradient>
+    <linearGradient id="nv-flow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF6A50"/>
+      <stop offset="0.5" stop-color="#FF4B7B"/>
+      <stop offset="1" stop-color="#2E9BF0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#nv-bg)"/>
+  <rect x="140" y="136" width="56" height="240" rx="16" fill="url(#nv-coral)"/>
+  <rect x="316" y="136" width="56" height="240" rx="16" fill="url(#nv-blue)"/>
+  <path d="M196 152 C 258 216, 258 272, 314 338" fill="none" stroke="url(#nv-flow)" stroke-width="56" stroke-linecap="round"/>
+</svg>
