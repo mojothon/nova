@@ -1,21 +1,25 @@
 # Nova Web Framework
 
-基于 [Mojo](https://www.modular.com/mojo) 语言的下一代高性能 Web 框架（完整运行于 **Mojo 1.0.0 final**）。融合 FastAPI 的开发体验与系统级语言性能。
+基于 [Mojo](https://www.modular.com/mojo) 语言的下一代高性能 Web 框架（完整运行于 **Mojo 1.2.0**）。融合 FastAPI 的开发体验与系统级语言性能。
 
 ## 为什么选择 Nova
 
-Nova 打破 Web 开发中"开发效率"与"运行性能"的二元对立。借助 Mojo 的编译时优化和 Flare 异步 I/O 引擎，单 Worker 实测 **31,182 QPS**、4 Worker **117,614 QPS**（SO_REUSEPORT 内核级分发，扩展比 3.77x），同时提供 Python 生态零成本互操作。
+Nova 把 FastAPI 式的开发体验与系统级语言的运行性能放在一起：普通 Mojo 函数就是处理器，没有装饰器或基类约束；底层是 Flare 异步 I/O 引擎与 Arena Segment Trie 路由。同时提供 Python 生态零成本互操作。
 
-| 维度 | Nova (Mojo) | FastAPI (Python) |
-|------|-------------|------------------|
-| 单 Worker QPS | ~31,182 | ~4,000-7,000 |
-| 4 Worker QPS | ~117,614 | 受 GIL 限制 |
+## 性能概览
 
-> 上表是 0.11.1 **带完整中间件链**的基线；另一套**裸热路径**基线是单 Worker 92,690 / 4 Worker 339,097（`deploy/bench-repro/`，方法学不同，不可与上表直接比较）。TLS 路径的并发上限单列于 [docs/benchmarks.md](benchmarks.md)。
-| 运行时 | Flare (epoll/kqueue) | Uvicorn/asyncio |
-| 路由算法 | Arena Segment Trie | 正则匹配 |
-| 类型系统 | 编译期检查 | 运行时 Pydantic |
-| 数据库 | 原生 ORM（同步 + 异步 AsyncEngine：PG/SQLite/MySQL 三后端） | SQLAlchemy/asyncpg |
+在统一硬件上以 `wrk`（keep-alive、回环、带完整中间件链）压测，单 Worker 实测 **31,182 QPS**，4 Worker **117,614 QPS**（SO_REUSEPORT 内核分发，扩展比 3.77x）。
+
+> 以上是「明文 + 完整中间件链」的基线；另有一套裸热路径基线，方法学不同、不可直接比较。TLS 路径的并发上限单独列于[性能基准](benchmarks.md)。所有数字均为 first-party 自测，口径与复现步骤见[性能基准](benchmarks.md)。
+
+## 从这里开始
+
+| 你的目标 | 入口 |
+| :--- | :--- |
+| 安装并运行第一个应用 | [安装与起步](getting-started.md) |
+| 理解 Nova 的组成与请求流程 | [核心概念](concepts.md) |
+| 按章节构建完整应用 | [教程](tutorial.md) |
+| 从外部 HTTP 客户端调用 API | [调用外部 HTTP 服务](http-client.md) |
 
 ## 核心特性
 

@@ -112,7 +112,7 @@ def elevate(req: NovaRequest) raises -> Response:
 | `backend` | `"memory"` | `"memory"` 或 `"redis"` |
 | `redis` | `"127.0.0.1:6379"` | Redis 地址(`host:port`) |
 
-`secure` 自 2.0 起默认 `true`（V2-15 的安全默认值翻转）：**代价写在前面** —— 纯 HTTP 的开发环境收不到会话 Cookie（浏览器不回传，`localhost` 上表现为「登录不上」），本地开发请 `mount_session(app, secret=..., secure=False)`。生产请保留默认，并与 `SameSite=Strict/Lax` 组合使用。
+`secure` 自 2.0 起默认 `true`（的安全默认值翻转）：**代价写在前面** —— 纯 HTTP 的开发环境收不到会话 Cookie（浏览器不回传，`localhost` 上表现为「登录不上」），本地开发请 `mount_session(app, secret=..., secure=False)`。生产请保留默认，并与 `SameSite=Strict/Lax` 组合使用。
 
 ## 后端选型
 

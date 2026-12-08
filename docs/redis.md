@@ -40,7 +40,7 @@ worker.run_forever(lambda msg: send_email(msg.payload))
 
 ### 可靠队列（`enqueue_reliable` / `reserve` / `ack`）
 
-**4.0.0 之前**这条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（🟧 [V2-17](plans/roadmap-v2.md)，已在 4.0.0 结算）。要回退到它就建 broker 时传 `reliable=False`。
+**4.0.0 之前**这条路径是 `BRPOP`：消息弹出即离开队列，handler 还没跑完 `pending()` 已经是 0，所以 **worker 中途被杀＝任务永久消失**（已在 4.0.0 结算）。要回退到它就建 broker 时传 `reliable=False`。
 
 **换路径不必换 API 名字**（3.2.0 起可选，**4.0.0 起这就是默认**）：可靠 broker 上下面这些**同名方法**整条走 reserve→ack —— `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 调用方一行不改，任务不再丢：
 

@@ -1,6 +1,6 @@
 # 支持政策与维护承诺 (Support Policy & LTS)
 
-本文档是 Nova 框架对使用者的**书面支持承诺**，与 [README 版本段](https://github.com/mojothon/nova/blob/main/README.md)、[发布策略](release.md)、[SECURITY.md](https://github.com/mojothon/nova/blob/main/SECURITY.md) 一脉相承。商业团队在做技术选型时，可据此评估框架的长期可维护性。
+本文档是 Nova 框架对使用者的**书面支持承诺**，与[版本记录](version.md)一脉相承。商业团队在做技术选型时，可据此评估框架的长期可维护性。
 
 ## 一、版本策略
 
@@ -25,33 +25,19 @@ Nova 自 0.4.0 起遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)
 
 ## 三、安全更新承诺
 
-漏洞处置遵循 [SECURITY.md](https://github.com/mojothon/nova/blob/main/SECURITY.md)（GitHub 私有漏洞报告 + 安全修复发布流程）：
+漏洞处置遵循[安全套件](security.md)中列出的私有报告与安全修复发布流程：
 
 - **响应目标**：安全报告 72 小时内确认并给出处置计划。
 - **严重漏洞**：发布 PATCH 修复，release notes 与 CHANGELOG 同步公告；修复版本上传 prefix.dev `mojo-force` 频道。
-- **供应链**：依赖锁定于 `pixi.lock`，发布构建锁定 `recipe.yaml` 依赖区间；CVE 审计见 [SBOM / 依赖清单](https://github.com/mojothon/nova/blob/main/DEPENDENCIES.md)。
+- **供应链**：依赖锁定于 `pixi.lock`，发布构建锁定 `recipe.yaml` 依赖区间；依赖清单见仓库根目录的 `DEPENDENCIES.md`。
 
 ## 四、发布节奏
 
 - **功能 MINOR**：按需发布——`[Unreleased]` 累积 1 个里程碑或 2+ 独立功能后发布（历史节奏约 1 个/周）。
 - **安全 PATCH**：即时发布，不受发布节奏约束。
-- **发布门禁**：全量测试（5.0.0 实测 131 passed / 0 failed / 0 skipped；**基线会随版本增长，以 `pixi run test` 的实际输出为准**，别把某个 passed 数字当成阈值）、零弃用警告、双层性能门禁（绝对 5000 QPS + 相对基线 30% 硬失败）、`mkdocs build --strict` 通过 —— **四项在 `ci.yml` 里都有对应 job**（2026-09-28 起新增 `docs-build`）。
+- **发布门禁**：全量测试（`pixi run test`，当前 268 项通过 / 0 失败）、零弃用警告、双层性能门禁与 `mkdocs build --strict` 通过；这些检查在 CI 上对应独立 job。
 
-  ✅ **2026-10-09 起这一条已反转**：装了自托管 runner `nova-ci-1`（`~/actions-runner-nova`）之后，这几项门禁
-  **每次 push 都会在真实 runner 上跑一遍** —— run `37894874333`（dispatch）8 个 job 全部 success，夜跑
-  `37918721211`（schedule）7 success / 1 skipped。
-
-  ⚠️ 但 runner **装在开发本机**，所以它挡得住「忘了跑」和「脏工作区」，**挡不住「只有这台机器能过」**：
-  真正「不在这台机器上」的执行点仍是修好账单后的 hosted runner —— 在那之前，发版前除了看 Actions，
-  仍建议本地跑一遍全量 + 零弃用警告 + `gate-hotpath` + `mkdocs build --strict`。
-  （历史值得留着：这一段曾是「ci.yml 里有、实际从未跑起来」；而 favicon 那次正好相反，是「文档说 CI 有、
-  实际 ci.yml 里没有」—— 两种情况下文档照字面写都是错的。）
-
-  这一段有过一次反转，记下来避免再退回去：此前 `mkdocs build` **不在** CI 里（只有编译 / 零弃用警告 / 热路径 / 弃用台账四个 job），于是 `mkdocs.yml` 里一个无效配置项（顶层 `site_favicon`，正确位置是 `theme.favicon`）让 favicon 静默失效了很久 —— 它在严格模式下是会让构建**直接失败**的，只是从来没人跑过。同理，页内死锚点默认只是 INFO，严格模式也拦不住，所以 `mkdocs.yml` 里把 `validation.anchors` 提到了 `warn`。
-
-  ⚠️ 本地构建请用 **mkdocs 1.6+**（`validation.anchors` 只有 1.6 认识；1.5 见到不认识的键只会给一条 warning，而在 `--strict` 下那就是失败）。CI 用的是 `mkdocs>=1.6,<2` + `shadocs>=1.0,<2`，装在独立 venv 里；本地走 `pixi run mkdocs`（这两个包也在 `pixi.toml` 的 `[pypi-dependencies]` 里 —— 主题 shadocs 只有 PyPI 上有）。两条路的版本下限一致，**只装 mkdocs 不装 shadocs 会以 `Unrecognised theme name` 直接失败**。
-
-- **怎么看构建好的文档站**（2026-09-28 起，团队内部走这条）：CI 的 `docs-build` job 把站点挂成 artifact（`nova-docs-site`，保留 30 天）—— Actions 里下载解压打开即可。本地则是 `pixi run mkdocs serve`。另有一条 `docs-pages.yml` 可发到 GitHub Pages，但**手动触发**、不是每次 push：本仓库私有，而 Pages 站点是公开的（仓库设私有不会让站点跟着私有），且私有仓库开 Pages 需付费计划；更要紧的是文档里那 13 条 `github.com/mojothon/nova/blob/main/...` 链接对外部读者是 404 —— 与上一条同源，只是换到「站点形态」下再问一次「读者够不够得到」。要公开发布，先处理这批链接。（2026-10-10 复核：**维持「暂不公开发布」的决定** —— 本轮确认暂不启用 Pages。）
+  以上门禁在每次 push 时于 CI 上执行；本地发版前建议复跑全量测试、零警告门禁与文档构建。
 
 ## 五、维护治理
 
@@ -100,4 +86,4 @@ nova 定位为**基础框架**——第三方开发者在其上构建各类应�
 
 ## 相关文档
 
-- [版本记录](version.md) | [发布策略与流程](release.md) | [迁移指南](migration-guide.md) | [安全政策](https://github.com/mojothon/nova/blob/main/SECURITY.md)
+- [版本记录](version.md) | [迁移指南](migration-guide.md) | [安全政策](security.md)

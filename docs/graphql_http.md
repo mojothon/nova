@@ -128,7 +128,7 @@ schema.batch_loader(
 {"data": null, "errors": [{"message": "Unknown field: nope"}]}
 ```
 
-`errors` 的每个元素都是对象：`{"message": ...}`，字段级失败另带 `path`（如 `{"message": "Resolver error for field: boom", "path": ["boom"]}`）。2.0 之前引擎在 schema 路径上直接拼裸字符串，而 HTTP 层的 400 与 SSE 的 error 帧用的是对象——三种形状描述同一件事，文档里写的是裸字符串那个；V2-14 统一成规范要的对象。响应体现在由 `json.Value` 渲染，分隔符是紧凑的（无空格）；按字节比对 `": "` 的代码要改成解析后比较。
+`errors` 的每个元素都是对象：`{"message": ...}`，字段级失败另带 `path`（如 `{"message": "Resolver error for field: boom", "path": ["boom"]}`）。2.0 之前引擎在 schema 路径上直接拼裸字符串，而 HTTP 层的 400 与 SSE 的 error 帧用的是对象——三种形状描述同一件事，文档里写的是裸字符串那个；统一成规范要的对象。响应体现在由 `json.Value` 渲染，分隔符是紧凑的（无空格）；按字节比对 `": "` 的代码要改成解析后比较。
 
 ## Subscription（SSE 轮询流）
 

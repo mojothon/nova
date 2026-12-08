@@ -37,7 +37,7 @@ cd nova
 pixi run build   # 生成 output/linux-64/nova-<version>-*.conda 与 repodata.json
 ```
 
-也可直接使用线上发布的 nova channel（见 docs/release.md）。
+也可直接使用线上发布的 nova channel（见[版本记录](version.md)）。
 
 ### 2. 创建并初始化独立项目
 

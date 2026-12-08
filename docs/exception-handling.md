@@ -29,7 +29,7 @@ def get_user(req: NovaRequest) raises -> Response:
 ## 默认就是 RFC 9457 problem+json
 
 **框架自己产生的错误**一律是 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
-`application/problem+json`，不挂中间件也是——这是 2.0 的默认值（V2-01）。
+`application/problem+json`，不挂中间件也是——这是 2.0 的默认值。
 1.x 的默认形状 `{"status": N, "detail": "..."}` 至此退休，想回去用一句：
 
 ```mojo
@@ -80,11 +80,11 @@ app.add_middleware(problems.install())   # 在 CSRF 内侧，看不到它的 403
 ```
 
 因为 2.0 里 CSRF 的 403 **自己就是** problem 文档。会拒绝的中间件（CSRF、限流）各自产出文档，
-这是 V2-01 的另一半：**客户端看到的形状不再由装配顺序决定**。
+这是 的另一半：**客户端看到的形状不再由装配顺序决定**。
 对照断言在 `tests/test_problem_details.mojo` 的
 `case_a_rejecting_middleware_owns_its_own_shape`——两种顺序产出的 body 逐字节相同。
 
-「路由不匹配」现在是两种响应（V2-02 起）：**路径不存在** → `404`；**路径存在而动词没注册**
+「路由不匹配」现在是两种响应（起）：**路径不存在** → `404`；**路径存在而动词没注册**
 → `405` 且必带 `Allow`。两者都走这里的错误分发。
 
 ### 回退的那个一行都管什么事

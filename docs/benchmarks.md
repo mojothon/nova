@@ -35,11 +35,11 @@
 
 版本与依赖的精确锁定以根目录 `VERSION` 与 `pixi.lock` 为准；重新复现基准时请核对上表版本，避免跨版本数据不可比。
 
-## 2026-12 复测快照（347 轮）
+## 2026-12 复测快照
 
-0.5.0 的 demo app 迁往 nova-demo 仓库（提交 22960e0）后，
+0.5.0 的 demo app 迁往独立的 nova-demo 仓库后，
 `benchmark.sh` 的 Phase 3-5 对精简后的 `main.mojo` 长期 404。
-本轮以自足目标 `scripts/bench_app.mojo` 恢复负载形态：users 
+本次复测以自足目标 `scripts/bench_app.mojo` 恢复负载形态：users 
 CRUD 直连 libsqlite3 FFI（WAL + 内存库），**每请求建立连接**
 （连接建立计入测量路径），三段写入/读取路由与批量化语义保留。
 
@@ -278,7 +278,7 @@ python3 tests/bench.py --baseline               # 记录当前基线
 
 1. **本基准衡量的是框架热路径**：`GET /` 只读场景剥离了业务逻辑、数据库 I/O 与序列化成本。真实应用吞吐受业务负载支配，本数据代表框架本身的性能上限。
 2. **硬件依赖**：绝对 QPS 随 CPU 代际、核心数、内存带宽变化。扩展比（3.77x）与相对量级更具参考意义。
-3. **未覆盖场景**：WebSocket、SSE 流式、静态文件等各有独立基准，不在本报告范围内。TLS 的并发吞吐已单列一节（见下「TLS（HTTPS）并发上限 —— V2-18 实测」），HTTP/2 只有互通测试（`tests/run_tests.sh` section 53 的 ALPN `h2` 门禁），没有吞吐数字。
+3. **未覆盖场景**：WebSocket、SSE 流式、静态文件等各有独立基准，不在本报告范围内。TLS 的并发吞吐已单列一节（见下「TLS（HTTPS）并发上限 —— 实测」），HTTP/2 只有互通测试（`tests/run_tests.sh` section 53 的 ALPN `h2` 门禁），没有吞吐数字。
 4. **跨框架横向对比通道**：TechEmpower Framework Benchmarks 已于 2026-03-24 官方退役（GitHub issue #10932，仓库归档只读、不再接受 PR），外部榜单通道关闭；跨语言对比以本报告「第三方可复现基准」一节的独立复现方法学为准绳。
 
 ## 数据出处
@@ -303,7 +303,7 @@ python3 tests/bench.py --baseline               # 记录当前基线
 
 > **两套基线怎么读**：31k / 117k 是 0.11.1 的**带中间件链**数字（`scripts/benchmark.sh`，README 表格引用的就是它）；92,690 / 339,097 是 1.0.0 的**裸热路径**数字（`deploy/bench-repro/`）。同一份文档里两个量级都是对的，差的是中间件链，不是内核退步——引用时必须带上方法学。
 
-## TLS（HTTPS）并发上限 —— V2-18 实测（2026-09-23）
+## TLS（HTTPS）并发上限 —— 实测（2026-09-23）
 
 `serve_tls` 是一个串行 accept 循环（一次只推进一条连接），而此前所有已发布吞吐都是明文路径的数字——README 曾直白写着 TLS 下的并发能力「从未测量」。本节就是那次测量：同一份 harness app（`GET /` → `Hello, Nova!`）分别跑在明文与 TLS 上，同一台机器、同一支压测脚本、同一组 wrk 参数。
 
@@ -376,7 +376,7 @@ python3 tests/bench.py --baseline               # 记录当前基线
 
 ### 4.1.2：多进程 × 并发派发（2026-09-25）
 
-上一节的三行都是**一个进程**。进程模型那一半（V2-18 里「得走多进程」的那条路）此前只在理论上是通的：`nova serve --workers N` 拉起的 N 个子进程共享同一个端口需要 `SO_REUSEPORT`，而这个开关只能由 app 自己传 —— `src/main.mojo` 一直是自己传的，**所以 demo 能扩、别人家的 app 第二个进程直接 `AddressInUse`**。4.1.2 起由 `Nova.run` 替每个 app 判断（`is_worker_mode()`），于是「多进程能扩几分」才变成一个可以量的问题。同一支 wrk、同一张证书、同一台机器、同一份 harness（`WORKERS=N pixi run bash scripts/bench_tls_lane.sh`，100 并发 / `-t4 -d10s` / keep-alive）：
+上一节的三行都是**一个进程**。进程模型那一半（里「得走多进程」的那条路）此前只在理论上是通的：`nova serve --workers N` 拉起的 N 个子进程共享同一个端口需要 `SO_REUSEPORT`，而这个开关只能由 app 自己传 —— `src/main.mojo` 一直是自己传的，**所以 demo 能扩、别人家的 app 第二个进程直接 `AddressInUse`**。4.1.2 起由 `Nova.run` 替每个 app 判断（`is_worker_mode()`），于是「多进程能扩几分」才变成一个可以量的问题。同一支 wrk、同一张证书、同一台机器、同一份 harness（`WORKERS=N pixi run bash scripts/bench_tls_lane.sh`，100 并发 / `-t4 -d10s` / keep-alive）：
 
 | lane | workers | QPS | p99 | 相对 1 worker |
 | :--- | ---: | ---: | ---: | ---: |
@@ -393,4 +393,4 @@ python3 tests/bench.py --baseline               # 记录当前基线
 1. **多进程确实能扩，但远不是线性的** —— 串行 2.11×、python lane 1.41×（4 workers）。两个固有损耗：连接线程仍要过 GIL（python lane），以及 8 核机器上服务端与 wrk 客户端本身就在抢核。
 2. **python lane 1→2 workers 几乎没涨**（18.1k → 18.2k）值得单独看：一个进程足够吃满当时可用的核，第二个进程上来是分 CPU 而不是加 CPU。核数增加才看得见收益。
 3. **raw lane 加进程反而降**（101k → 86k）：单进程已经把这条 lane 跑满，多进程只是互相争抢。raw lane 不需要进程模型。
-4. ⚠️ **这批绝对值不可引用**：采集时同机 load average 冲到 17.45（8 核），除服务端与 wrk 外还有常驻负载。同样的 python lane 单行在较低负载的日子测得 27,066（见上一节），本次单 worker 只有 18,104 —— **差的就是噪声**。上表的用途是**相对形状**（同一轮内横向比 workers），不是服务器上限；干净的绝对 TLS 基线仍待空闲机器重采（V2-18「测量留下的两个待办」第 ① 条，尚未结算）。
+4. ⚠️ **这批绝对值不可引用**：采集时同机 load average 冲到 17.45（8 核），除服务端与 wrk 外还有常驻负载。同样的 python lane 单行在较低负载的日子测得 27,066（见上一节），本次单 worker 只有 18,104 —— **差的就是噪声**。上表的用途是**相对形状**（同一轮内横向比 workers），不是服务器上限；干净的绝对 TLS 基线仍待空闲机器重采（将在空闲机器上重采）。

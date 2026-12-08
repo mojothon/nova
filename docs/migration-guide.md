@@ -2,7 +2,7 @@
 
 本指南汇总 Nova 0.x 阶段(0.1.x–1.0.0)的全部破坏性变更与机械性升级步骤,面向在 0.x 阶段跟随框架升级、需要同步更新应用代码的开发者。0.x 阶段按 SemVer 允许次版本间存在不兼容变更;自 1.0.0(2026-09-07)起不兼容变更只在 MAJOR 递增时引入,公共 API 冻结范围以 `nova` 包顶层导出面为准,0.x 阶段全部变更已在此封存。
 
-完整变更明细见 [CHANGELOG.md](https://github.com/mojothon/nova/blob/main/CHANGELOG.md);版本策略与兼容性承诺见 [README 版本段](https://github.com/mojothon/nova/blob/main/README.md)。
+变更明细见[版本记录](version.md)；版本策略与兼容性承诺见[支持承诺](support.md)。
 
 ## 一、版本与兼容性承诺
 
@@ -58,7 +58,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ### 4.0.0（2026-09-24）
 
-- **任务队列默认可靠（V2-17 剩下的那一半）**：`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，
+- **任务队列默认可靠（剩下的那一半）**：`TaskBroker` 的 `reliable` 默认由 `False` 翻成 `True`，
   `enqueue` / `consume` / `retry_or_dlq` / `pending` / `flush` 这几个**同名方法**在默认 broker 上整条
   改走 reserve → ack。
 
@@ -85,7 +85,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 
 ### 3.0.0（2026-09-23）
 
-- **四条安全默认值翻转（V2-15）**：会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的
+- **四条安全默认值翻转**：会话 cookie 的 `Secure`、`production()` 的 CSP、CSRF token 的常量时间比较、JWT 的
   `nbf` —— 四条过去「能开但默认不开」，现在默认都开。四条退出开关都在原地，角色从「开启」变成「关闭」：
 
   | 你想要 | 改前（默认） | 改后（默认） | 退回旧行为 |
@@ -157,8 +157,8 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   assert_true(String(v["status"].string_value()) == "completed", "...")
   ```
 
-  task 详情与 agent card 本次未动，仍由存储侧的 Python dict 序列化 —— 所以上面的旧写法**对它们依然可用**。这处不一致会随 V2-13 的本体（task 存储离开 Python dict）一并消失。
-- **A2A 的 task 存储离开 Python dict（V2-13）**：`A2AAgent.tasks` 过去是挂在 `sys` 上的一个 Python dict，
+  task 详情与 agent card 本次未动，仍由存储侧的 Python dict 序列化 —— 所以上面的旧写法**对它们依然可用**。这处不一致会随 的本体（task 存储离开 Python dict）一并消失。
+- **A2A 的 task 存储离开 Python dict**：`A2AAgent.tasks` 过去是挂在 `sys` 上的一个 Python dict，
   `mount()` 把它**按引用**交给 HTTP 层，`get_task()` 又把它原样往外发 —— 于是「存储」与「序列化」是同一个
   对象，调用方拿到的 dict 就是存着的那份。现在存储是 Mojo 的 `TaskTable`，`get_task()` 返回 `Task`：
 
@@ -188,7 +188,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   `input-required` 这类自设状态照旧不被 `completed` 覆盖；③ **task 文档多了一个 `messages` 成员**（对话
   轮次）。此前只有 HTTP 层建的 task 带它，现在一律带上；并且 task 详情也改由 `json.Value` 渲染，于是上面
   那条「紧凑印刷形态」现在同样适用于 `GET /tasks/{id}` 与 SSE 帧 —— 按字符串匹配响应体的代码要改成解析后比较。
-- **GraphQL：resolver 有显性返回契约，错误元素统一成对象（V2-14）**：两件独立的事，一起发。
+- **GraphQL：resolver 有显性返回契约，错误元素统一成对象**：两件独立的事，一起发。
 
   | 你想要 | 改前 | 改后 |
   | --- | --- | --- |
@@ -221,9 +221,9 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   ```
 
   带 `data` 的执行结果信封本次**没有**动 —— 它仍由 Python dict 序列化，上面的旧写法对口它依然有效。这一处
-  不一致会随 V2-14 的本体（给 resolver 一个显式返回契约）一并消失。
+  不一致会随 的本体（给 resolver 一个显式返回契约）一并消失。
 
-- **`/docs` 与 `/openapi.json` 要显式开启**（V2-04）：改之前，`Nova.run()` 会在启动前悄悄把这两条路由
+- **`/docs` 与 `/openapi.json` 要显式开启**：改之前，`Nova.run()` 会在启动前悄悄把这两条路由
   挂上去 —— 应用里凭空多出两条没人注册过的路径。现在默认不挂：
 
   | 你想要 | 改前 | 改后 |
@@ -251,7 +251,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   以前这条代价由所有应用默认承担，现在只有说了要的应用承担。把 `/docs` 或 `/openapi.json` 当健康探针
   /监控目标的部署，改成自己挂一个 handler（这样路径与状态码都是你定的），或者显式开启托管。
 
-- **限流的 `rate` 开始参与判定**（V2-06）：改之前请求路径只读 `burst`（窗口固定 1 秒），`rate` 存进配置却没人
+- **限流的 `rate` 开始参与判定**：改之前请求路径只读 `burst`（窗口固定 1 秒），`rate` 存进配置却没人
   读 —— 那时「每秒上限」实际是 `burst`。现在是令牌桶，两个参数各管一件事：
 
   | 参数 | 改前 | 改后 |
@@ -272,7 +272,7 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
   `RateLimitMiddleware(per_client=True)`（默认仍是全进程一个桶），key 取 `client_ip()`，反代后面要先
   `set_trusted_proxies(...)`。`Retry-After` 的值仍是 `1`，没变。
 
-- **路径存在而方法没注册：404 → 405 + `Allow`**（V2-02）：改之前，写错动词和写错路径在客户端看来是
+- **路径存在而方法没注册：404 → 405 + `Allow`**：改之前，写错动词和写错路径在客户端看来是
   同一个 404 —— `POST /orders`（这条路只注册了 GET）和 `GET /nope` 拿到一模一样的响应。现在两者分开：
 
   | 请求 | 改前 | 改后 |
@@ -449,6 +449,6 @@ Nova 自 0.4.0 起正式启用语义化版本 2.0.0。在 0.x 阶段(PATCH 前�
 ## 相关文档
 
 - [安装与起步(方式 B 独立应用)](getting-started.md)
-- [发布流程](release.md)
 - [版本记录](version.md)
-- [完整变更明细](https://github.com/mojothon/nova/blob/main/CHANGELOG.md)
+- [版本记录](version.md)
+- [版本记录与变更明细](version.md)

@@ -31,6 +31,15 @@ extra:
       link: https://github.com/mojothon
       name: mojothon 
 
+# Public site only: internal development records stay in the repository
+# but must not be built into the published site (they are reachable by
+# direct URL even when absent from nav).
+exclude_docs: |
+  plans/
+  mutation.md
+  release.md
+  ci.md
+
 validation:
   # mkdocs 1.6+ 才有。页内锚点失效默认只是 INFO —— 严格模式下也不算失败,
   # 于是死锚点可以静默存在很久(2026-09-28 在 plans/roadmap-v2.md 里一次性修掉 21 条:
@@ -56,6 +65,8 @@ nav:
     - 带登录的书签应用(实战): tutorial-bookmarks.md
   - 快速入门:
     - 安装与起步: getting-started.md
+    - 核心概念: concepts.md
+    - 调用外部 HTTP 服务: http-client.md
   - 核心功能:
     - 路由系统: routing.md
     - 请求处理: requests.md
@@ -105,8 +116,3 @@ nav:
   - 版本记录: version.md
   - 支持政策与维护承诺: support.md
   - 迁移指南: migration-guide.md
-  - CI 与自托管 Runner: ci.md
-  - 发布流程: release.md
-  - 战略决策: plans/strategy-v1.md
-  - 2.0 待办清单（冻结面债务）: plans/roadmap-v2.md
-  - 2.0 发布范围提案: plans/v2-release-scope.md
