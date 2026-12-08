@@ -96,6 +96,44 @@ Nova 的发布渠道形态：
   已纳入 `check_version_sync.sh`）；`publish.sh` 在同版本多 build 时会把旧 build 一起上传
   （改为每组取最高 build，并加 dry-run）。
 
+## 5.0.2 Release Notes（2026-12-08）
+
+**2026-12-08 发布 5.0.2**——出站 HTTP/1.1 客户端协议正确性收口，404–410 七个轮次。
+
+**范围决策（用户确认）**：从当前 `main` 打包，版本号按用户决策取 PATCH；
+CHANGELOG `[5.0.2]` 段逐条列 404–410，其余 5.0.1 之后累积的提交仍留 `[Unreleased]`。
+包内实际含 5.0.1 之后全部 595 个提交（含 MCP OAuth 身份边界等 breaking 条目），
+这是用户明确接受的「版本号与实际内容不符」——已在 CHANGELOG 段首与本节如实注记，
+不作为后续版本的先例。
+
+Fixed（详见 CHANGELOG `[5.0.2]`）：
+
+- 404 池路径重定向跟随；405 gzip 透明解压；406 deflate/brotli 透明解压；
+  407 1xx/204/304 无体判定；408 重复响应头保留；409 1xx 中间响应跳过 + 101 升级；
+  410 两个全量红（graphql mutant 误提交还原 / agent-toolkit）+ 全量测试入门禁 +
+  402 轮遗留 Mojo 旧语法与无效转移告警清零。
+
+流程：
+
+- **门禁**：`bash scripts/gates.sh --full` 13 道全过（1092 s）——含 version-sync、
+  zero-warning、doc-snippets/doc-refs，以及本轮新入 full 档的 full-suite（全量 268 OK / 0 FAIL）。
+  无破坏性变更在新的 5.0.2 段内，不触发教程复核；`[Unreleased]` 中存档的 breaking
+  条目属此前已落地内容，本版不改变其兼容状态。
+- **打包**：`make build` 真跑（source/script 未改但版本位改了，按清单验证产物）。
+  产物 `nova-5.0.2-hb0f4dca_1.conda`（8.24 MiB），`info/index.json` 解包核对：
+  version 5.0.2 / build_number 1；depends `mojo >=1.2.0,<2`、`json >=0.2.1,<0.3`、
+  `flare >=0.4.2,<0.5`、`max >=26.5.0,<27,!=26.6.0.dev.*`，与配方一致；载荷含 `nova.mojoc`。
+- **上传前包内冒烟**：解包 `pkg-nova-…tar.zst`，用包内 mojoc 跑版本串 `5.0.2`、
+  `Nova()` 构造、gzip/deflate/brotli 解码器、Python interop（JIT 符号面）——全过。
+- **上传**：先 `PUBLISH_DRY_RUN=1 bash scripts/publish.sh` 确认仅选 `_1`（跳过 14 份旧产物），
+  再 `pixi run publish` 上传成功。
+- **干净环境验证（清单第 6 步）**：透明 pixi 项目（max + mojo-force 两频道）
+  `pixi add "mojo>=1.2.0,<2" "nova=5.0.2"` 成功，装到 nova 5.0.2 `_1` + flare 0.4.2 +
+  json 0.2.1 + mojo 1.2.0 + python 3.14.10。包内 `mojo run` 冒烟覆盖：版本串、`Nova()`、
+  三解码器（本次改动的 HTTP 面）、`std.python` Python interop（4.1.0 曾死在 JIT 符号面）。
+  注：预先 `pixi add python` 会选 3.15，与 mojo 1.2 的 `python <3.15` 冲突——
+  干净环境不要预装 python，让解算器选。
+
 ## 5.0 Release Notes（归档）
 
 **2026-10-08 发布 5.0.0**——缓存条目搬离 Python，以及一场全站的 Python 接触面清零。
