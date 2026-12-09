@@ -1,5 +1,10 @@
 # nova_sdk — Python client for the nova Agent HTTP API
 
+> **Legacy source-tree mirror.** New projects should use the packaged
+> `nova-agent` SDK at `sdk/python` (`pip install ./sdk/python`,
+> `from nova_agent import NovaAgentClient`). This copy is kept for in-tree
+> compatibility only; it is not published or covered by the SDK gate.
+
 a dependency-free Python client for the HTTP surface nova exposes
 through `nova.agent.http.register_agent_http(app, path_prefix="/agent")`.
 

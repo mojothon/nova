@@ -51,6 +51,7 @@ GETTING_STARTED = "docs/getting-started.md"
 CONTRIBUTING = "CONTRIBUTING.md"
 WORKER_LAUNCHER = "start_workers.sh"
 NOVA_SERVICE = "deploy/nova.service"
+LEGACY_SDK_README = "src/nova_sdk/README.md"
 RUN_MAIN_MOJO = re.compile(r'\bpixi\s+run\s+mojo\s+run\s+main\.mojo\b')
 ADD_NOVA = re.compile(r'\bpixi\s+add\s+nova\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
@@ -213,6 +214,18 @@ def check_doc_struct_constructors() -> list[str]:
     return problems
 
 
+def check_legacy_sdk_pointer() -> list[str]:
+    """The unshipped src/nova_sdk copy must point at the packaged SDK."""
+    with io.open(LEGACY_SDK_README, encoding="utf-8") as fh:
+        head = "\n".join(fh.readlines()[:5])
+    if "sdk/python" not in head or "nova_agent" not in head:
+        return [
+            f"{LEGACY_SDK_README}: top 5 lines must point to "
+            "sdk/python/nova_agent (nova-agent package)"
+        ]
+    return []
+
+
 def check_hardcoded_flare_path() -> list[str]:
     """Test runners must not pin the flare source tree to one developer's box."""
     problems = []
@@ -289,6 +302,7 @@ def main() -> int:
     problems += check_getting_started_python_pin(GETTING_STARTED)
     problems += check_dev_python_pin()
     problems += check_hardcoded_flare_path()
+    problems += check_legacy_sdk_pointer()
     problems += check_doc_struct_constructors()
 
     if problems:

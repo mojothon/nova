@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **两套 Python SDK 并存且没有方向指引**：`src/nova_sdk` 是早期源码树副本（无 `pyproject.toml`、
+  无测试、不被任何任务或文档引用），维护中的 SDK 是 `sdk/python/nova_agent`（包名 `nova-agent`，
+  有 pyproject、README、单测与 `python-sdk` 门禁）。不删除旧代码，仅在 `src/nova_sdk/README.md`
+  顶部和模块 docstring 标明 legacy 并指向新包。`check_example_tasks.py` 新增
+  `check_legacy_sdk_pointer()`，要求旧 README 前 5 行出现 `sdk/python` 与 `nova_agent`；
+  修复前报红，修复后绿。
+
 - **测试 runner 写死开发者本机路径**：`tests/run_tests.sh`（1 处，sqlite FFI 用例）和
   `tests/run_tests_local.sh`（60 处）里硬编码 `/home/rontom/mojo_project/flare/src`。统一改为
   `FLARE_SRC="${NOVA_FLARE_SRC:-<原绝对路径>}"`，默认值保持本机行为不变，换机器时用环境变量覆盖。

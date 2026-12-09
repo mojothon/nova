@@ -1,6 +1,10 @@
-"""nova_sdk — dependency-free Python client for the nova Agent HTTP API.
+"""nova_sdk — legacy in-tree Python client for the nova Agent HTTP API.
 
-P2 ⑫.  Wraps the HTTP surface mounted by ``nova.agent.http.register_agent_http``
+New projects should use the packaged ``nova-agent`` SDK under ``sdk/python``
+(``from nova_agent import NovaAgentClient``).  This mirror is kept only for
+existing source-tree imports.
+
+Wraps the HTTP surface mounted by ``nova.agent.http.register_agent_http``
 (``POST /agent``, ``POST /agent/stream``, approval endpoints, task and event
 listing).  Uses only the Python standard library, so it works against any
 deployment of a compiled nova server over plain JSON/SSE.
