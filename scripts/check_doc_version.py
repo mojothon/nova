@@ -10,7 +10,9 @@ copied the snippet got a resolver error on the very first `pixi install`,
 which no gate caught because the string "5.0.2" never appeared there.
 The same drift then survived in the downloadable example projects under
 `docs/examples/*/pixi.toml`, which a non-recursive `docs/*.md` glob
-never opened.
+never opened.  Scanning therefore also covers manifests outside docs that
+are installed verbatim: the `nova create` template, CI's downstream-verify
+manifest, and this repo's own `pixi.toml` (see `CONSTRAINT_SURFACES`).
 
 Three checks, all static (no network, no solver):
 
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import glob
 import io
+import os
 import re
 import sys
 
@@ -263,6 +266,32 @@ def collect_files() -> list[str]:
     return sorted(out)
 
 
+# Constraints that are not under `docs/` but are still installed verbatim by a
+# reader or by CI.  They drifted while only docs were scanned: the scaffold
+# template generated an uninstallable project, and the downstream-verify
+# manifest once pinned mojo without an upper bound, breaking its smoke compile.
+CONSTRAINT_SURFACES = (
+    "src/nova/cli/scaffold.mojo",
+    ".github/workflows/ci.yml",
+    "pixi.toml",
+)
+# Deliberately excluded: deploy/bench-repro/pixi.toml pins nova 0.13.1 to
+# reproduce a historical benchmark.  It is a frozen reproduction recipe, not an
+# install instruction, so checking it against today's release would be wrong.
+
+
+def collect_constraint_surfaces() -> list[str]:
+    """Docs plus generated/CI manifests whose pins must match this release."""
+    files = collect_files()
+    for path in CONSTRAINT_SURFACES:
+        if not os.path.isfile(path):
+            raise SystemExit(
+                f"check_doc_version: missing constraint surface {path}"
+            )
+        files.append(path)
+    return sorted(set(files))
+
+
 def main() -> int:
     if "--selftest" in sys.argv[1:]:
         return selftest()
@@ -270,7 +299,7 @@ def main() -> int:
     with io.open("VERSION", encoding="utf-8") as fh:
         version = parse_version(fh.read())
 
-    files = collect_files()
+    files = collect_constraint_surfaces()
 
     problems = scan(files, version)
 

@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **约束门禁仍未覆盖三类“会被原样安装”的 manifest**：`doc-version` 之前只扫 `docs/**` 与
+  README，`nova create` 的模板（`src/nova/cli/scaffold.mojo`）、CI `downstream-verify` 里 heredoc
+  生成的 manifest、以及仓库自身 `pixi.toml` 的 mojo 约束都不在扫描面内——它们漂移时门禁看不见。
+  现通过显式 `CONSTRAINT_SURFACES` 纳入（扫描 60 → 63 文件）；逐个改坏实测：模板/CI 分别报
+  `file:line`，仓库 pin 低于 recipe 下界时也报 `pixi.toml:113 ... wider than the package run-pin`。
+  `deploy/bench-repro/pixi.toml` 刻意排除：它是复现历史基准的冻结配置，不是安装指令。
+
 - **`nova create` 生成的工程从第一步就装不上**：`src/nova/cli/scaffold.mojo` 的 manifest 模板写
   `[project]`（pixi 已弃用）、不声明 `platforms`（`pixi install` 直接 `unsupported-platform`）、
   **完全不声明 `nova` 依赖**、channels 只列两项（缺 nova 发布渠道 `mojo-force`），还把 mojo 钉在

@@ -71,7 +71,8 @@ add "version-sync" "版本号同步" "bash scripts/check_version_sync.sh"
 # 版本号同步只管「精确字符串」（badge/label/version.mojo）；文档里 pixi.toml
 # 片段的**依赖约束**是另一回事：`nova = ">=1.0.0,<1.1"` 不含 "5.0.2"
 # 这个字符串，上面的门禁看不见，但读者照抄 pixi install 直接解算失败
-# （2026-12-08 两份教程实测）。这条门禁读 VERSION 检查约束区间是否覆盖它。
+# （2026-12-08 两份教程实测）。这条门禁读 VERSION 检查约束区间是否覆盖它，
+# 扫描面除 docs 外还包括 nova create 模板、CI downstream manifest、仓库 pixi.toml。
 add "doc-version" "文档版本约束" "python3 scripts/check_doc_version.py --selftest && python3 scripts/check_doc_version.py"
 # 教程示例用 ORM/SQLite：JIT 的 mojo run 补不上 sqlite3/PyGIL 符号，必须
 # build 时带双库链接参数。tutorial_smoke 用 -I src 编译，看不见这条路径。
