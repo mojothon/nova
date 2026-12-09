@@ -16,7 +16,7 @@
 
 ## 测试 (Testing)
 
-- [ ] 本地单测通过：`pixi run mojo run -I src tests/test_<module>.mojo`
+- [ ] 本地单测通过：`bash tests/run_tests.sh --only test_<module>.mojo`（或 `pixi run test-<module>`）
 - [ ] lint 0（src 与 tests 无弃用 / docstring 警告）
 - [ ] 涉及外部依赖时优雅跳过（无外部环境时 CI 保持绿色）
 - [ ] 如涉及用户可见行为变更，CHANGELOG.md 与文档已更新

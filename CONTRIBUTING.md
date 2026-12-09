@@ -44,9 +44,9 @@ pixi run test
 单个模块测试：
 
 ```bash
-pixi run mojo run -I src tests/test_<module>.mojo     # 裸 JIT
-pixi run test-<module>                                # 走 runner,编译产物带缓存
-bash tests/run_tests.sh --only test_<module>.mojo     # 同上,显式指定文件
+bash tests/run_tests.sh --only test_<module>.mojo     # 推荐：AOT runner,编译产物带缓存
+pixi run test-<module>                                # 同上,已注册的常用入口
+pixi run mojo run -I src tests/test_<module>.mojo     # 仅调试：裸 JIT,慢且可能偶发失败
 ```
 
 ⚠️ **别绕开 `pixi run` 直接调 `bash tests/run_tests.sh`** —— pixi 会注入 `MODULAR_HOME`（`$PWD/.pixi/envs/default/share/max`），mojo 靠它定位 `std`。没有它，编译器对**任何**文件都报 `unable to locate module 'std'`（连带 `print` 也成了 unknown declaration），于是每个需要真编译的段落都红 —— **而这个红与被测代码没有任何关系**。它阴险的地方在于：命中编译缓存的段落仍然照绿（`nova_fresh` 会跳过它们），所以「全量看着是绿的、单独拎一段出来却红了」通常就是这个原因，而不是代码回归（2026-09-28 误判过一次：同一个 mojo 二进制、同一份 `std.mojoc` 做过 md5 对照才看出差别只在这一支环境变量）。非要绕开 pixi 就把 `MODULAR_HOME` 一并带上。

@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **贡献文档把裸 JIT 当成推荐测试路径**：`docs/testing.md` 把 `pixi run mojo run` 列为第一条并称与
+  runner “等价”，`CONTRIBUTING.md` 同样把 JIT 排在最前，`.github/PULL_REQUEST_TEMPLATE.md` 更是
+  只要求 JIT。runner 早已改成 AOT + 产物缓存，正是为了绕开 JIT 的慢与偶发失败。三处改为
+  `bash tests/run_tests.sh --only ...` / `pixi run test-<module>` 优先，JIT 降为“仅调试”。
+  实测 `test_testclient.mojo` 的 JIT 与 runner 均为 12/12 通过。
+
 - **`pixi run dev` 热重载在生成工程里连坏三层**：`--reload` 走 `Runner.run_with_reload()`，
   ① 生成 manifest 没声明 `watchdog`；② 发布包不带 `src/nova_reload_handler.py`；③ 主循环用
   `libc_nanosleep_ms` 不释放 GIL，watchdog 线程根本收不到事件。生成模板现补充 `dev` task、

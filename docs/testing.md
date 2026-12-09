@@ -193,10 +193,12 @@ def assert_true(cond: Bool, msg: String = "") raises:
 单个测试文件:
 
 ```bash
-pixi run mojo run -I src tests/test_testclient.mojo      # 裸 JIT,最贴近"我自己跑一个文件"
-pixi run test-sse                                        # pixi 任务(test-* 共 61 个,都走 runner;2026-09-28 清点)
-bash tests/run_tests.sh --only test_testclient.mojo      # 与上一个等价,直接指定文件名
+pixi run test-sse                                        # 推荐：pixi 任务(test-* 共 61 个,都走 AOT runner;2026-09-28 清点)
+bash tests/run_tests.sh --only test_testclient.mojo      # 推荐：同一个 AOT runner,直接指定文件名
+pixi run mojo run -I src tests/test_testclient.mojo      # 仅调试：裸 JIT 单文件,慢且可能偶发失败
 ```
+
+> 日常与提 PR 前用前两条；裸 JIT 只适合临时看一个文件，别把它当稳定门禁。
 
 完整测试套件:
 
