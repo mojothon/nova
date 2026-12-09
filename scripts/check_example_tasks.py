@@ -29,6 +29,7 @@ bare JIT lines stay legal as debugging aids.
 
 from __future__ import annotations
 
+import glob
 import io
 import re
 import sys
@@ -170,6 +171,48 @@ def check_dev_python_pin() -> list[str]:
     return problems
 
 
+def check_doc_struct_constructors() -> list[str]:
+    """Structs with var fields need __init__ if a docs snippet constructs them."""
+    problems = []
+    pages = sorted(glob.glob("docs/**/*.md", recursive=True)) + ["README.md"]
+    for path in pages:
+        try:
+            text = io.open(path, encoding="utf-8").read()
+        except OSError:
+            continue
+        for block in re.finditer(r'```mojo\n(.*?)```', text, re.S):
+            code = block.group(1)
+            lines = code.splitlines()
+            i = 0
+            while i < len(lines):
+                match = re.match(r'struct\s+(\w+)[^:]*:\s*$', lines[i])
+                if not match:
+                    i += 1
+                    continue
+                name = match.group(1)
+                j = i + 1
+                body = []
+                while j < len(lines):
+                    line = lines[j]
+                    if line.strip() and not line.startswith((" ", "\t")):
+                        break
+                    body.append(line)
+                    j += 1
+                body_text = "\n".join(body)
+                has_var = re.search(r'^\s+var\s+\w+', body_text, re.M)
+                if has_var and "def __init__" not in body_text:
+                    rest = "\n".join(lines[:i] + lines[j:])
+                    inst = re.search(rf'\b{name}\s*\(\s*[^)\s]', rest)
+                    if inst:
+                        line = text[:block.start() + 1].count("\n") + i + 1
+                        problems.append(
+                            f"{path}:{line}: struct {name} has var fields "
+                            "but no __init__, yet is instantiated"
+                        )
+                i = j
+    return problems
+
+
 def main() -> int:
     problems: list[str] = []
     checked = 0
@@ -231,6 +274,7 @@ def main() -> int:
     problems += check_getting_started_order(GETTING_STARTED)
     problems += check_getting_started_python_pin(GETTING_STARTED)
     problems += check_dev_python_pin()
+    problems += check_doc_struct_constructors()
 
     if problems:
         print("ORM tutorial tasks would fail for a reader:", file=sys.stderr)

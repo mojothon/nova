@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/responses.md` 的 JSON 示例同样缺构造函数**：`struct User(Movable)` 只有 `var` 字段，
+  没有 `__init__`，正文却写 `User(id=1, name="Alice", active=True)` 并传给 `json_response`。
+  补上显式构造函数后，把片段包进 `main()` 实测 build rc=0。`check_example_tasks.py` 新增
+  `check_doc_struct_constructors()`：按缩进取完整 struct 体，若只有 `var` 字段、无 `__init__`
+  却出现带参数的实例化即失败；修复前精确报 `docs/responses.md:29`，修复后绿。
+
 - **`docs/index.md` 的快速示例编译不过**：`struct User(Movable)` 只有 `var` 字段，没有显式
   `__init__`，正文却写 `User(id=1, name="Alice")`；实测报
   `invalid initialization: missing required argument: 'move'`。补上构造函数后实测启动成功，

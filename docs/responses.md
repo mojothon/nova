@@ -32,6 +32,11 @@ struct User(Movable):
     var name: String
     var active: Bool
 
+    def __init__(out self, id: Int, name: String, active: Bool):
+        self.id = id
+        self.name = name
+        self.active = active
+
 var user = User(id=1, name="Alice", active=True)
 var resp = json_response(user)                  # {"id": 1, "name": "Alice", "active": true}
 
