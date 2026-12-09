@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **脚手架验证只查字符串，模板 API 漂移看不见**：`test_cli_unit` 能断言 `[workspace]`/`platforms`/
+  nova pin/`%NAME%` 等文本，但生成器若引用已改名或删除的 API，字符串断言仍绿、读者 `pixi run build`
+  才炸。新增 `scripts/scaffold_smoke_gate.sh`：源码编 CLI → `nova create smoke_app` → 用仓库源码包
+  编译生成的 app（不 `pixi install`，无网络；热缓存 19s），接入 fast 档（14 → 15 道）。负向实测：
+  把模板的 `from nova import Nova` 改成不存在的符号，门禁直接报生成工程 `main.mojo:19` 的
+  `use of unknown declaration 'Nova'`。
+
 - **`nova create` 生成的 `models.mojo` 残留 `%NAME%`**：模板写入口少了占位符替换，生成的
   `src/app/models.mojo` 首行是 `"""Application models for %NAME%."""`。不报错、不影响编译，
   但把未替换的模板变量交给了读者。已改为经 `_tmpl_replace` 写入，并在 `test_cli_unit.mojo`

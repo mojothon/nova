@@ -83,6 +83,9 @@ add "cli-docs" "CLI 预检文档" "python3 scripts/check_cli_docs.py"
 # nova create 生成的 manifest 曾装不上（[project]/无 platforms/缺 nova 依赖/
 # mojo>=24.5/裸 JIT），单测已断言生成内容，但 CI 没有 test-cli task。
 add "cli-unit" "CLI 脚手架单测" "bash tests/run_tests.sh --only test_cli_unit.mojo"
+# 单测只断言生成文本；模板引用改名/删除的 API 时仍会绿。这里真编译一遍
+# CLI + 生成工程（不 pixi install，无网络），19s 热缓存。
+add "scaffold-smoke" "生成工程编译冒烟" "bash scripts/scaffold_smoke_gate.sh" "${SCAFFOLD_SMOKE_TIMEOUT:-900}"
 add "sbom-sync" "SBOM 与 lock 同步" "bash scripts/check_sbom_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only test_http_client_policy.mojo"
