@@ -11,8 +11,8 @@ therefore compile first, with both libraries linked:
         -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./todo-api
 
 `docs/examples/<tutorial>/pixi.toml`, the matching `docs/tutorial*.md`
-snippets, and the examples' READMEs are the surfaces a reader copies.
-Prose commands matter too:
+snippets, the examples' READMEs, and the `docs/deployment.md` demo are the
+surfaces a reader copies.  Prose commands matter too:
 `pixi run mojo run src/main.mojo` bypasses the linked task and fails the
 same way, so it is rejected as well.  `tutorial_smoke.sh` compiles with
 `-I src`, so it never exercises the published-package link path and cannot
@@ -33,13 +33,16 @@ PYTHON_PIN = re.compile(r'^\s*python\s*=\s*"(?:>=\s*)?(\d+)\.(\d+)')
 LINK_PYTHON = re.compile(r'-lpython(\d+)\.(\d+)')
 # Prose snippets are copied too: `pixi run mojo run src/main.mojo` bypasses
 # the linked task and fails on sqlite3/PyGIL even though the manifest is right.
-JIT_FILE = re.compile(r'\bmojo\s+run\s+\S+\.mojo\b')
+JIT_FILE = re.compile(r'\bmojo\s+run\b[^\n]*?\.mojo\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/todo-tutorial/README.md",
              "docs/examples/bookmarks-tutorial/pixi.toml",
              "docs/examples/bookmarks-tutorial/README.md",
              "docs/tutorial.md",
-             "docs/tutorial-bookmarks.md")
+             "docs/tutorial-bookmarks.md",
+             # The repo demo also pulls HTTP/3/SQLite symbols; its JIT line
+             # fails with `Symbols not found: PyGILState_*`.
+             "docs/deployment.md")
 REQUIRED = ("-Xlinker", "-L$CONDA_PREFIX/lib", "-lpython3.14", "-lsqlite3")
 
 
@@ -103,7 +106,7 @@ def main() -> int:
             print(f"  {problem}", file=sys.stderr)
         return 1
     print(f"example tasks ok: {checked} task line(s) in "
-          f"{len(TUTORIALS)} tutorial surfaces")
+          f"{len(TUTORIALS)} reader surfaces")
     return 0
 
 

@@ -26,15 +26,17 @@ Nova 的编译产物**不是**静态链接的单文件。它在运行时仍依�
 开发树里两种方式二选一：
 
 ```bash
-# JIT 运行（开发/验证用，不产生二进制）
-pixi run mojo run -I src src/main.mojo --workers 4
+# 开发/验证也必须先编译（JIT 解析不了 PyGILState_*）
+pixi run mojo build -I src src/main.mojo -o nova-dev \
+  -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3 && \
+  ./nova-dev --workers 4
 
 # 编译成生产二进制（systemd / Docker 用）
 pixi run mojo build -I src src/main.mojo -o /opt/nova/nova \
   -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
 ```
 
-> **为什么带 `-Xlinker` 三件套**：`src/main.mojo` 通过 `nova.http` 拉入了 HTTP/3（GIL 互操作）与 SQLite 符号，裸 `mojo build` 会 `undefined reference to PyGILState_Ensure` 而链接失败。普通用户示例（只 import `Nova` / `json` / `text`）不需要这三个参数。CI 的 `Build server binary` 步骤用的就是上面这条命令。
+> **为什么带 `-Xlinker` 三件套**：`src/main.mojo` 通过 `nova.http` 拉入了 HTTP/3（GIL 互操作）与 SQLite 符号，裸 `mojo build` 会 `undefined reference to PyGILState_Ensure` 而链接失败；JIT（`mojo run`）更直接报 `Symbols not found: [ PyGILState_Release, PyGILState_Ensure ]`，所以开发验证也必须走上面的 `mojo build`。普通用户示例（只 import `Nova` / `json` / `text`）不需要这三个参数。CI 的 `Build server binary` 步骤用的就是上面这条命令。
 
 ## 二、运行方式
 

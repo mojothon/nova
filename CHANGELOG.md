@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/deployment.md` 的 JIT 启动指令实测直接失败**：文档一边解释 demo 拉入 HTTP/3/SQLite
+  符号必须带 `-Xlinker`，一边把 `pixi run mojo run -I src src/main.mojo --workers 4` 列为开发选项。
+  实测报 `JIT session error: Symbols not found: [ PyGILState_Release, PyGILState_Ensure ]`。
+  改为开发验证也走 `mojo build` + 双库参数 + 执行，并把实测错误写进说明。
+  `check_example_tasks.py` 的 JIT 正则放宽到支持 `-I src` 前置参数，扫描面加入该文档；
+  实测编译 + 起服返回 200 / `Hello, Nova!`。
+
 - **示例 README 的章节快照仍教裸 JIT**：上一轮只修了 `pixi.toml` 与两份教程正文，
   `docs/examples/{todo,bookmarks}-tutorial/README.md` 里还有 3 处
   `pixi run mojo run ch2/ch3/ch6/src/....mojo`。这些快照都是 ORM 应用，裸 JIT 解析不了
