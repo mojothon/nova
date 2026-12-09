@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **贡献文档里残留会过期的通过数**：`CONTRIBUTING.md` 仍写「5.0.0 实测 131 passed /
+  0 failed / 0 skipped」，而当前全量测试是 161 passed / 3 skipped。改为「以当次 CI 结果为准」；
+  `docs/version.md` 的历史发布记录保留原样。`check_example_tasks.py` 新增
+  `check_no_live_pass_count()`，扫描活文档中的 `N passed / M failed`，修复前报 `CONTRIBUTING.md:41`，
+  修复后绿。清代理后完整档 20 道全绿（753s，含 zero-warning / doc-snippets / full-suite）。
+
 - **两套 Python SDK 并存且没有方向指引**：`src/nova_sdk` 是早期源码树副本（无 `pyproject.toml`、
   无测试、不被任何任务或文档引用），维护中的 SDK 是 `sdk/python/nova_agent`（包名 `nova-agent`，
   有 pyproject、README、单测与 `python-sdk` 门禁）。不删除旧代码，仅在 `src/nova_sdk/README.md`

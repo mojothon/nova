@@ -240,6 +240,19 @@ def check_hardcoded_flare_path() -> list[str]:
     return problems
 
 
+def check_no_live_pass_count() -> list[str]:
+    """Live contributor docs should not pin a suite result that goes stale."""
+    problems = []
+    with io.open(CONTRIBUTING, encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            if re.search(r"\b\d+\s+passed\s*/\s*\d+\s+failed", line):
+                problems.append(
+                    f"{CONTRIBUTING}:{lineno}: live docs pin a pass count; "
+                    "defer to CI results"
+                )
+    return problems
+
+
 def main() -> int:
     problems: list[str] = []
     checked = 0
@@ -303,6 +316,7 @@ def main() -> int:
     problems += check_dev_python_pin()
     problems += check_hardcoded_flare_path()
     problems += check_legacy_sdk_pointer()
+    problems += check_no_live_pass_count()
     problems += check_doc_struct_constructors()
 
     if problems:
