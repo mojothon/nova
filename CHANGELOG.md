@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`tutorial-bookmarks.md` 正文 7 处命令绕过链接任务**：同一文件 manifest 已正确用
+  `mojo build ... -lpython3.14 -lsqlite3`，正文却反复教 `pixi run mojo run src/main.mojo`（含
+  `ch6/` 阶段快照的入口与测试）。裸 JIT 解析不了 sqlite3/PyGIL，读者照抄就挂。普通运行改为
+  `pixi run run`，第六章快照改为显式 build + 双库参数 + 执行。
+  `check_example_tasks.py` 同步拒绝四个教程面正文里的 `mojo run <file>.mojo`（7 条先全红，
+  修复后绿），此前只检查 manifest task 行。
+
 - **脚手架编译冒烟只覆盖 `main.mojo`，`make:model` 生成代码无人编译**：模板若引用改名/删除的
   ORM API，字符串断言与入口冒烟照样绿。把 `scripts/scaffold_smoke_gate.sh` 改成双模式：默认仍只
   编 `create` 生成的 app（fast/pre-push），`--model` 走 `nova make:model Probe title:String` 并编译

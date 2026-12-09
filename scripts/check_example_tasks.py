@@ -11,9 +11,11 @@ therefore compile first, with both libraries linked:
         -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./todo-api
 
 `docs/examples/<tutorial>/pixi.toml` and the matching `docs/tutorial*.md`
-snippets are the surfaces a reader copies.  `tutorial_smoke.sh` compiles
-with `-I src`, so it never exercises the published-package link path and
-cannot catch this drift — hence this static check.
+snippets are the surfaces a reader copies.  Prose commands matter too:
+`pixi run mojo run src/main.mojo` bypasses the linked task and fails the
+same way, so it is rejected as well.  `tutorial_smoke.sh` compiles with
+`-I src`, so it never exercises the published-package link path and cannot
+catch this drift — hence this static check.
 
 Simple apps (e.g. getting-started's hello world) are deliberately out of
 scope: they do not pull in the SQLite/Python symbols.
@@ -28,6 +30,9 @@ import sys
 TASK_LINE = re.compile(r'^\s*(run|build|test)\s*=\s*"([^"]+)"\s*$')
 PYTHON_PIN = re.compile(r'^\s*python\s*=\s*"(?:>=\s*)?(\d+)\.(\d+)')
 LINK_PYTHON = re.compile(r'-lpython(\d+)\.(\d+)')
+# Prose snippets are copied too: `pixi run mojo run src/main.mojo` bypasses
+# the linked task and fails on sqlite3/PyGIL even though the manifest is right.
+JIT_FILE = re.compile(r'\bmojo\s+run\s+\S+\.mojo\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/bookmarks-tutorial/pixi.toml",
              "docs/tutorial.md",
@@ -66,6 +71,12 @@ def main() -> int:
                     pins.append(((pin.group(1), pin.group(2)), lineno))
                 match = TASK_LINE.match(line)
                 if not match:
+                    if JIT_FILE.search(line):
+                        problems.append(
+                            f"{path}:{lineno}: prose runs a .mojo file with "
+                            "bare `mojo run` — copy-paste JIT cannot resolve "
+                            "sqlite3/PyGIL; use the linked build task"
+                        )
                     continue
                 checked += 1
                 cmd = match.group(2)

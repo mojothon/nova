@@ -176,7 +176,7 @@ def main() raises:
 ### 1.3 现在运行它
 
 ```bash
-pixi run mojo run src/main.mojo
+pixi run run
 # Nova Bookmarks(第一章)运行在 http://127.0.0.1:8000
 ```
 
@@ -561,7 +561,7 @@ cwd 在工程根,`templates/` 与 `static/` 都在那里,所以解析没问题�
 ### 2.6 现在运行它
 
 ```bash
-pixi run mojo run src/main.mojo
+pixi run run
 ```
 
 浏览器打开 http://127.0.0.1:8000/:你看到带样式的落地页,顶栏有两个按钮。
@@ -964,7 +964,7 @@ def main() raises:
 ### 3.6 现在运行它
 
 ```bash
-pixi run mojo run src/main.mojo
+pixi run run
 ```
 
 浏览器走一遍:注册(先故意填错几次看错误回显)→ 注册成功自动登录 →
@@ -1187,7 +1187,7 @@ app.post("/bookmarks/delete", delete_bookmark_post)
 ### 4.7 现在运行它
 
 ```bash
-pixi run mojo run src/main.mojo
+pixi run run
 ```
 
 浏览器走完整流程:注册 → 直接落在 `/bookmarks`(空态)→ 加两条书签 →
@@ -1769,7 +1769,7 @@ print("书签教程冒烟测试全部通过:11 项断言 green")
 跑测试(注意 cwd 必须在工程根 —— 模板与 db 都相对 cwd):
 
 ```bash
-pixi run mojo run ch6/src/test_bookmarks.mojo
+pixi run mojo build ch6/src/test_bookmarks.mojo -o bookmarks-ch6-test -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./bookmarks-ch6-test
 # 书签教程冒烟测试全部通过:11 项断言 green
 ```
 
@@ -1778,7 +1778,7 @@ pixi run mojo run ch6/src/test_bookmarks.mojo
 手工验收第六章应用:
 
 ```bash
-pixi run mojo run ch6/src/main.mojo
+pixi run mojo build ch6/src/main.mojo -o bookmarks-ch6 -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./bookmarks-ch6
 # Nova Bookmarks 运行在 http://127.0.0.1:8000
 ```
 
@@ -2027,7 +2027,7 @@ pixi run test
 ### 7.5 现在运行它
 
 ```bash
-pixi run mojo run src/main.mojo
+pixi run run
 # Nova Bookmarks 运行在 http://127.0.0.1:8000
 ```
 
