@@ -50,6 +50,7 @@ GETTING_STARTED = "docs/getting-started.md"
 CONTRIBUTING = "CONTRIBUTING.md"
 WORKER_LAUNCHER = "start_workers.sh"
 RUN_MAIN_MOJO = re.compile(r'\bpixi\s+run\s+mojo\s+run\s+main\.mojo\b')
+ADD_NOVA = re.compile(r'\bpixi\s+add\s+nova\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/todo-tutorial/README.md",
              "docs/examples/bookmarks-tutorial/pixi.toml",
@@ -134,6 +135,20 @@ def check_getting_started_order(path: str) -> list[str]:
     return []
 
 
+def check_getting_started_python_pin(path: str) -> list[str]:
+    """The published build links libpython3.14, so the reader must pin it."""
+    with io.open(path, encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            if ADD_NOVA.search(line):
+                if "python" in line and "3.14" in line:
+                    return []
+                return [
+                    f"{path}:{lineno}: `pixi add nova` does not pin "
+                    "python>=3.14,<3.15; builds link libpython3.14"
+                ]
+    return []
+
+
 def main() -> int:
     problems: list[str] = []
     checked = 0
@@ -193,6 +208,7 @@ def main() -> int:
                 )
 
     problems += check_getting_started_order(GETTING_STARTED)
+    problems += check_getting_started_python_pin(GETTING_STARTED)
 
     if problems:
         print("ORM tutorial tasks would fail for a reader:", file=sys.stderr)

@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/getting-started.md` 安装依赖时没锁 Python**：只写了 `pixi add nova "mojo>=1.2.0,<2"`，
+  但生成工程锁 `python>=3.14,<3.15`、发布构建链 `-lpython3.14`，解析器可能选到旧版 Python 导致
+  `cannot find -lpython3.14`。安装命令补上 `"python>=3.14,<3.15"`，`support.md` 同步两个上界。
+  `check_example_tasks.py` 新增该 pin 检查：修复前报 line 75，修复后绿。临时工程实测
+  `pixi add` 语法可用，解析到 Python 3.14.11。
+
 - **`docs/worker.md` 与 `start_workers.sh` 仍用裸 JIT / 不存在的 `./nova`**：worker 页五处
   `mojo run -I src src/main.mojo` 实测报 `Symbols not found: [ PyGILState_Release, PyGILState_Ensure ]`；
   启动脚本默认 `./nova` 且两处构建提示无双库参数。改为先带 `-lpython3.14 -lsqlite3` 编译出

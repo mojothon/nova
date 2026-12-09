@@ -72,7 +72,8 @@ channels = [
 ### 4. 安装依赖
 
 ```bash
-pixi add nova "mojo>=1.2.0,<2"
+# 显式锁 Python 3.14：发布构建链 libpython3.14，解析器可能选到旧版
+pixi add nova "mojo>=1.2.0,<2" "python>=3.14,<3.15"
 pixi install
 ```
 
