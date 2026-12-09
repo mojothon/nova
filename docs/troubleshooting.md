@@ -33,13 +33,17 @@
 ### `command not found: mojo` / `mkdocs` / `nova`
 
 - **症状**：在裸 shell 里敲 `mojo` / `mkdocs` / `nova` 找不到命令。
-- **原因**：这些工具装在 pixi 环境里，不在系统 `PATH`。CLI 的 `nova` 可执行文件目前**尚未**注册为 pixi task（`nova serve --doctor` 直接敲会失败，见 [部署指南](deployment.md) 的实测 wrapper 方案）。
+- **原因**：这些工具装在 pixi 环境里，不在系统 `PATH`。仓库根目前也**没有**注册 `nova` task，直接敲 `nova serve --doctor` 会失败（见 [部署指南](deployment.md) 的实测 wrapper 方案）。`nova create` 生成的工程则自带 CLI wrapper、`pixi run cli` 与 `pixi run dev`，不用找 PATH 里的 `nova`。
 - **修复**：命令统一走 `pixi run`：
 
   ```bash
   pixi run mojo --version
   pixi run mkdocs serve          # `make doc` 内部也走这条
   pixi run gates                 # 门禁
+
+  # 生成工程内可直接用 CLI wrapper：
+  pixi run cli --help
+  pixi run cli serve --doctor
   ```
 
   若是 CI 的 `mojo build` 找不到 mojo：确认调用走的是 `pixi run` 而不是裸 `bash`（构建脚本依赖 pixi 激活后的 `MODULAR_HOME`）。

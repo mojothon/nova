@@ -101,6 +101,11 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/troubleshooting.md` 没跟上工程内 CLI task**：页面仍只说“`nova` 未注册为 pixi task，
+  直接敲会失败”，但 `nova create` 生成的工程已自带 CLI wrapper 与 `pixi run cli` / `pixi run dev`。
+  排障说明改为区分“仓库根没有 `nova` task”和“生成工程内用 `pixi run cli`”，并给出
+  `pixi run cli --help` / `pixi run cli serve --doctor` 示例。
+
 - **贡献文档把裸 JIT 当成推荐测试路径**：`docs/testing.md` 把 `pixi run mojo run` 列为第一条并称与
   runner “等价”，`CONTRIBUTING.md` 同样把 JIT 排在最前，`.github/PULL_REQUEST_TEMPLATE.md` 更是
   只要求 JIT。runner 早已改成 AOT + 产物缓存，正是为了绕开 JIT 的慢与偶发失败。三处改为
