@@ -110,6 +110,7 @@ def _scaffold_tree_ok(
             "'welcome_json': '\"message\": \"Welcome to probe_app!\"' in rd(p + '/src/main.mojo'),"
             "'model_tables': ('return \"posts\"' in rd(p + '/src/app/models.mojo') and "
             "'return \"users\"' in rd(p + '/src/app/models.mojo')),"
+            "'models_substituted': '%NAME%' not in rd(p + '/src/app/models.mojo'),"
             # The generated manifest is the project's first `pixi install`.
             # A perfect source tree means nothing if the manifest cannot
             # resolve the framework or link the app (2026-12-09: the old
@@ -430,6 +431,10 @@ def main() raises:
     check(
         _dict_bool(verdict, "model_tables"),
         "the generated models pin their table names",
+    )
+    check(
+        _dict_bool(verdict, "models_substituted"),
+        "the generated models must not keep the %NAME% placeholder",
     )
     check(
         _dict_bool(verdict, "manifest_workspace"),

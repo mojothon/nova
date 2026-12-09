@@ -54,7 +54,8 @@ def create_project(name: String) raises:
     _py_write(name + "/src/main.mojo", _tmpl_replace(_MAIN_TEMPLATE, name))
     _py_write(name + "/src/app/__init__.mojo", "")
     _py_write(name + "/src/app/controllers/__init__.mojo", "")
-    _py_write(name + "/src/app/models.mojo", _MODELS_TEMPLATE)
+    _py_write(name + "/src/app/models.mojo",
+              _tmpl_replace(_MODELS_TEMPLATE, name))
 
     print("")
     print("Project created! Next steps:")

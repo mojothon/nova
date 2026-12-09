@@ -101,6 +101,11 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`nova create` 生成的 `models.mojo` 残留 `%NAME%`**：模板写入口少了占位符替换，生成的
+  `src/app/models.mojo` 首行是 `"""Application models for %NAME%."""`。不报错、不影响编译，
+  但把未替换的模板变量交给了读者。已改为经 `_tmpl_replace` 写入，并在 `test_cli_unit.mojo`
+  增加 `%NAME%` 残留断言（先红灯后修复）；实测新工程三个模板文件均无占位符。
+
 - **约束门禁仍未覆盖三类“会被原样安装”的 manifest**：`doc-version` 之前只扫 `docs/**` 与
   README，`nova create` 的模板（`src/nova/cli/scaffold.mojo`）、CI `downstream-verify` 里 heredoc
   生成的 manifest、以及仓库自身 `pixi.toml` 的 mojo 约束都不在扫描面内——它们漂移时门禁看不见。
