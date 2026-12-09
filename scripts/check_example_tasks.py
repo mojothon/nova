@@ -49,6 +49,7 @@ STALE_NOVA_BIN = re.compile(r'(?m)^\s*\./nova\s+')
 GETTING_STARTED = "docs/getting-started.md"
 CONTRIBUTING = "CONTRIBUTING.md"
 WORKER_LAUNCHER = "start_workers.sh"
+NOVA_SERVICE = "deploy/nova.service"
 RUN_MAIN_MOJO = re.compile(r'\bpixi\s+run\s+mojo\s+run\s+main\.mojo\b')
 ADD_NOVA = re.compile(r'\bpixi\s+add\s+nova\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
@@ -216,7 +217,7 @@ def main() -> int:
     # CONTRIBUTING's JIT lines are legitimate debug commands, so it is not in
     # TUTORIALS.  Its build commands and the launcher script's build hints
     # still need the same link flags as the demos.
-    for path in TUTORIALS + (CONTRIBUTING, WORKER_LAUNCHER):
+    for path in TUTORIALS + (CONTRIBUTING, WORKER_LAUNCHER, NOVA_SERVICE):
         for lineno, cmd in logical_commands(path):
             if not BUILD_FILE.search(cmd):
                 continue

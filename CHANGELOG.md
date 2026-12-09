@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`deploy/nova.service` 的安装说明漏了链接参数**：注释里的
+  `mojo build -I src src/main.mojo -o /opt/nova/nova` 没有 `-lpython3.14 -lsqlite3`，运维照抄
+  会卡在 `PyGILState_*` 链接失败。补上双库参数（`-L` 用 `$PWD/.pixi/envs/default/lib`）。
+  `check_example_tasks.py` 把 `deploy/nova.service` 纳入 build 检查；修复前精确报 line 10，
+  修复后绿，文档里的确切命令实测 build rc=0。
+
 - **开发树仍声称支持 Python 3.10–3.14**：`CONTRIBUTING.md` 与根 `pixi.toml` 都允许 3.10，但
   发布构建链写死 `-lpython3.14`，生成工程锁 `>=3.14,<3.15`，`docs/support.md` 也明确编译环境
   要 Python 3.14。两处统一改为 3.14；`pixi lock` 无需变动。`check_example_tasks.py` 新增
