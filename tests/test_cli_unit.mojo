@@ -127,6 +127,11 @@ def _scaffold_tree_ok(
             "'manifest_no_ancient_mojo': '>=24.5' not in rd(p + '/pixi.toml'),"
             "'manifest_link_libs': ('-lpython3.14' in rd(p + '/pixi.toml') and "
             "'-lsqlite3' in rd(p + '/pixi.toml')),"
+            # The build task links libpython3.14 explicitly.  A manifest
+            # allowing 3.10–3.14 can resolve a different libpython and then
+            # fail at link time, so the python pin must match the linker.
+            "'manifest_python_matches_linker': "
+            "'python = \">=3.14,<3.15\"' in rd(p + '/pixi.toml'),"
             "'manifest_builds_before_run': "
             "'mojo build' in rd(p + '/pixi.toml') and "
             "'mojo run' not in rd(p + '/pixi.toml'),"
@@ -460,6 +465,10 @@ def main() raises:
     check(
         _dict_bool(verdict, "manifest_link_libs"),
         "generated build task must link libpython and libsqlite3",
+    )
+    check(
+        _dict_bool(verdict, "manifest_python_matches_linker"),
+        "generated python pin must match the libpython3.14 the task links",
     )
     check(
         _dict_bool(verdict, "manifest_builds_before_run"),

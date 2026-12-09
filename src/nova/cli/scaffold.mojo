@@ -281,7 +281,7 @@ run = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker 
 build = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3"
 
 [dependencies]
-python = ">=3.10,<=3.14"
+python = ">=3.14,<3.15"
 mojo = ">=1.2.0,<2"
 nova = ">=%VERSION%,<%NEXT_MAJOR%"
 """

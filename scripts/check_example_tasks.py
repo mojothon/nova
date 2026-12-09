@@ -26,6 +26,8 @@ import re
 import sys
 
 TASK_LINE = re.compile(r'^\s*(run|build|test)\s*=\s*"([^"]+)"\s*$')
+PYTHON_PIN = re.compile(r'^\s*python\s*=\s*"(?:>=\s*)?(\d+)\.(\d+)')
+LINK_PYTHON = re.compile(r'-lpython(\d+)\.(\d+)')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/bookmarks-tutorial/pixi.toml",
              "docs/tutorial.md",
@@ -55,14 +57,31 @@ def main() -> int:
     problems: list[str] = []
     checked = 0
     for path in TUTORIALS:
+        pins: list[tuple[tuple[str, str], int]] = []
+        links: set[tuple[str, str]] = set()
         with io.open(path, encoding="utf-8") as fh:
             for lineno, line in enumerate(fh, 1):
+                pin = PYTHON_PIN.match(line)
+                if pin:
+                    pins.append(((pin.group(1), pin.group(2)), lineno))
                 match = TASK_LINE.match(line)
                 if not match:
                     continue
                 checked += 1
+                cmd = match.group(2)
+                links.update(LINK_PYTHON.findall(cmd))
                 problems += check_line(path, lineno,
-                                       match.group(1), match.group(2))
+                                       match.group(1), cmd)
+
+        # A task linking libpython3.14 cannot work in an env the manifest lets
+        # resolve Python 3.10: the linker has no libpython3.14 to find.
+        for link in sorted(links):
+            if not any(pin == link for pin, _ in pins):
+                where = ", ".join(f"line {lineno}" for _, lineno in pins) or "never"
+                problems.append(
+                    f"{path}: tasks link libpython{link[0]}.{link[1]}, but the "
+                    f"python pin ({where}) does not require that minor"
+                )
 
     if problems:
         print("ORM tutorial tasks would fail for a reader:", file=sys.stderr)

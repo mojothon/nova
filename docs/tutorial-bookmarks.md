@@ -96,6 +96,7 @@ platforms = ["linux-64"]
 [dependencies]
 mojo = ">=1.2.0,<2"
 nova = ">=5.0.2,<6"
+python = ">=3.14,<3.15"
 
 [tasks]
 run = "mojo build src/main.mojo -o bookmarks-app -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./bookmarks-app"

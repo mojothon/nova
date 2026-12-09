@@ -101,6 +101,15 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **Python 约束与链接参数不一致（脚手架 + 两份示例 + 两份教程）**：manifest 允许
+  `python >=3.10,<=3.14`，但 build/run/test 任务硬编码 `-lpython3.14`。环境一旦解析到
+  3.10–3.13，就没有 `libpython3.14` 可链接，读者第一步 `pixi run build` 直接失败。
+  `nova create` 模板、todo/bookmarks 两个可下载示例、`tutorial.md` 统一收紧为
+  `python = ">=3.14,<3.15"`；`tutorial-bookmarks.md` 的 snippet 漏了 python 依赖，一并补上。
+  `check_example_tasks.py` 新增一致性检查：任务链接 `libpythonX.Y` 时，同一教程面的 python
+  pin 必须把下界钉到同一 minor（4 个面先全红，修复后绿）。实测 todo 示例 `pixi install` +
+  `pixi run build` 通过；脚手架生成工程同样 install/build 通过。
+
 - **脚手架验证只查字符串，模板 API 漂移看不见**：`test_cli_unit` 能断言 `[workspace]`/`platforms`/
   nova pin/`%NAME%` 等文本，但生成器若引用已改名或删除的 API，字符串断言仍绿、读者 `pixi run build`
   才炸。新增 `scripts/scaffold_smoke_gate.sh`：源码编 CLI → `nova create smoke_app` → 用仓库源码包

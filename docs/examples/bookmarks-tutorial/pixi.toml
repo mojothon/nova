@@ -17,7 +17,7 @@ nova = ">=5.0.2,<6"
 # 此处显式声明保留亦无害(在 0.13.0 上亦自足)。
 bcrypt = ">=5.0.0,<6"
 jinja2 = ">=3.1.6,<4"
-python = ">=3.10,<=3.14"
+python = ">=3.14,<3.15"
 
 [tasks]
 run = "mojo build src/main.mojo -o bookmarks-app -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./bookmarks-app"
