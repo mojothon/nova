@@ -79,6 +79,9 @@ add "example-tasks" "示例任务链接" "python3 scripts/check_example_tasks.py
 # CLI 预检：wrapper 必须 exit(run_cli()) 传退出码，doctor 必须走 pixi run
 # （发布包不提供 nova 可执行文件，直接跑二进制还会让 compiler 项误报）
 add "cli-docs" "CLI 预检文档" "python3 scripts/check_cli_docs.py"
+# nova create 生成的 manifest 曾装不上（[project]/无 platforms/缺 nova 依赖/
+# mojo>=24.5/裸 JIT），单测已断言生成内容，但 CI 没有 test-cli task。
+add "cli-unit" "CLI 脚手架单测" "bash tests/run_tests.sh --only test_cli_unit.mojo"
 add "sbom-sync" "SBOM 与 lock 同步" "bash scripts/check_sbom_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only test_http_client_policy.mojo"

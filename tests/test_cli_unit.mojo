@@ -109,7 +109,33 @@ def _scaffold_tree_ok(
             "'honours_launcher_host': 'getenv(\"NOVA_HOST\"' in rd(p + '/src/main.mojo'),"
             "'welcome_json': '\"message\": \"Welcome to probe_app!\"' in rd(p + '/src/main.mojo'),"
             "'model_tables': ('return \"posts\"' in rd(p + '/src/app/models.mojo') and "
-            "'return \"users\"' in rd(p + '/src/app/models.mojo'))"
+            "'return \"users\"' in rd(p + '/src/app/models.mojo')),"
+            # The generated manifest is the project's first `pixi install`.
+            # A perfect source tree means nothing if the manifest cannot
+            # resolve the framework or link the app (2026-12-09: the old
+            # template had [project], no platforms, no nova dep, only two
+            # channels, mojo >=24.5 and a bare JIT task — install failed
+            # outright). These are structural invariants, not pinned
+            # versions, so they survive a release bump.
+            "'manifest_workspace': ('[workspace]' in rd(p + '/pixi.toml') and "
+            "'[project]' not in rd(p + '/pixi.toml')),"
+            "'manifest_platforms': 'platforms = [\"linux-64\"]' in rd(p + '/pixi.toml'),"
+            "'manifest_publish_channel': "
+            "'https://prefix.dev/mojo-force' in rd(p + '/pixi.toml'),"
+            "'manifest_declares_nova': 'nova = \">=' in rd(p + '/pixi.toml'),"
+            "'manifest_no_ancient_mojo': '>=24.5' not in rd(p + '/pixi.toml'),"
+            "'manifest_link_libs': ('-lpython3.14' in rd(p + '/pixi.toml') and "
+            "'-lsqlite3' in rd(p + '/pixi.toml')),"
+            "'manifest_builds_before_run': "
+            "'mojo build' in rd(p + '/pixi.toml') and "
+            "'mojo run' not in rd(p + '/pixi.toml'),"
+            # The published package has no `nova` executable, so the
+            # generated entry must point at the task that works after a
+            # plain `pixi install`, not at a CLI binary the reader lacks.
+            "'runnable_instruction': "
+            "'pixi run run' in rd(p + '/src/main.mojo') and "
+            "'nova run --reload' not in rd(p + '/src/main.mojo') and "
+            "'pixi run mojo' not in rd(p + '/src/main.mojo')"
             "}"
         )(os, probe, Python.evaluate("lambda f: open(f).read()"))
         return verdict
@@ -404,6 +430,40 @@ def main() raises:
     check(
         _dict_bool(verdict, "model_tables"),
         "the generated models pin their table names",
+    )
+    check(
+        _dict_bool(verdict, "manifest_workspace"),
+        "generated pixi.toml must use [workspace], not deprecated [project]",
+    )
+    check(
+        _dict_bool(verdict, "manifest_platforms"),
+        "generated pixi.toml must declare linux-64 (otherwise pixi install "
+        "fails with unsupported-platform)",
+    )
+    check(
+        _dict_bool(verdict, "manifest_publish_channel"),
+        "generated pixi.toml must list mojo-force, where nova is published",
+    )
+    check(
+        _dict_bool(verdict, "manifest_declares_nova"),
+        "generated pixi.toml must declare nova itself",
+    )
+    check(
+        _dict_bool(verdict, "manifest_no_ancient_mojo"),
+        "generated pixi.toml must not use the pre-1.0 mojo >=24.5 pin",
+    )
+    check(
+        _dict_bool(verdict, "manifest_link_libs"),
+        "generated build task must link libpython and libsqlite3",
+    )
+    check(
+        _dict_bool(verdict, "manifest_builds_before_run"),
+        "generated run task must build first (JIT cannot link external libs)",
+    )
+    check(
+        _dict_bool(verdict, "runnable_instruction"),
+        "generated entry must document pixi run run, not a nova binary "
+        "the published package does not ship",
     )
 
     print("PASS: cli scaffold roundtrip (create_project in temp dir)")

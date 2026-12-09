@@ -3,6 +3,7 @@
 from std.python import Python, PythonObject
 
 from nova.core.fsio import write_file_text
+from nova.version import __version__
 
 
 # ── create myapp ───────────────────────────────────────────────────────
@@ -38,7 +39,15 @@ def create_project(name: String) raises:
     var ctrl_dir = pathlib.Path(name + "/src/app/controllers")
     ctrl_dir.mkdir(parents=True)
 
-    _py_write(name + "/pixi.toml", _tmpl_replace(_PIXI_TEMPLATE, name))
+    # The manifest's nova pin comes from this package's own version, never
+    # from a literal in the template: a scaffold that ships a stale pin is
+    # worse than no scaffold — `pixi install` fails on the very first step.
+    # Upper bound is the next major, matching the tutorial manifests.
+    var parts = PythonObject(__version__).split(".")
+    var major = Int(py=Python.import_module("builtins").int(parts[0]))
+    var next_major = String(major + 1)
+    _py_write(name + "/pixi.toml",
+              _pixi_manifest(name, __version__, next_major))
     # Note: no src/__init__.mojo.  An __init__.mojo at the include root
     # makes mojo treat that directory as the package itself, and every
     # sibling package (app.*) then becomes unresolvable under ``-I src``.
@@ -51,7 +60,7 @@ def create_project(name: String) raises:
     print("Project created! Next steps:")
     print("  cd " + name)
     print("  pixi install")
-    print("  nova run --reload")
+    print("  pixi run run")
 
 
 # ── make:model Name field:Type ... ─────────────────────────────────────
@@ -230,31 +239,58 @@ def _tmpl_replace(template: StringLiteral, name: String) raises -> String:
     )
 
 
+def _pixi_manifest(
+    name: String, version: String, next_major: String
+) raises -> String:
+    """Render the project manifest with this build's actual version."""
+    var text = String(
+        PythonObject(String(_PIXI_TEMPLATE)).replace(
+            PythonObject("%NAME%"), PythonObject(name)
+        )
+    )
+    text = String(
+        PythonObject(text).replace(
+            PythonObject("%VERSION%"), PythonObject(version)
+        )
+    )
+    return String(
+        PythonObject(text).replace(
+            PythonObject("%NEXT_MAJOR%"), PythonObject(next_major)
+        )
+    )
+
+
 # ── Templates ──────────────────────────────────────────────────────────
 
 
-comptime _PIXI_TEMPLATE = """[project]
+comptime _PIXI_TEMPLATE = """[workspace]
 name = "%NAME%"
 version = "0.1.0"
 description = "Nova web application"
-channels = ["conda-forge", "https://conda.modular.com/max"]
+channels = [
+  "https://conda.modular.com/max",
+  "https://conda.anaconda.org/conda-forge",
+  "https://repo.prefix.dev/modular-community",
+  "https://prefix.dev/mojo-force",
+]
+platforms = ["linux-64"]
 
 [tasks]
-mojo = "mojo run -I src src/main.mojo"
-build = "mojo build src/main.mojo -o server"
-serve = "./server"
+run = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./server"
+build = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3"
 
 [dependencies]
-python = ">=3.10"
-mojo = {version = ">=24.5", channel = "https://conda.modular.com/max"}
+python = ">=3.10,<=3.14"
+mojo = ">=1.2.0,<2"
+nova = ">=%VERSION%,<%NEXT_MAJOR%"
 """
 
 comptime _MAIN_TEMPLATE = '''"""Application entry point for %NAME%.
 
 Run::
 
-    pixi run mojo
-    nova run --reload
+    pixi install
+    pixi run run
 """
 
 from std.os import getenv

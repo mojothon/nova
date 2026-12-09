@@ -101,6 +101,19 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`nova create` 生成的工程从第一步就装不上**：`src/nova/cli/scaffold.mojo` 的 manifest 模板写
+  `[project]`（pixi 已弃用）、不声明 `platforms`（`pixi install` 直接 `unsupported-platform`）、
+  **完全不声明 `nova` 依赖**、channels 只列两项（缺 nova 发布渠道 `mojo-force`），还把 mojo 钉在
+  `>=24.5`（当前是 1.2.0）、`run` task 用裸 JIT（ORM 应用解析不到 sqlite3/PyGIL 符号）。
+  改为 `[workspace]` + `platforms` + 四源 channels + 读者可真正解析的 nova/mojo 区间 +
+  「`mojo build` 带双库参数再执行」，并在生成入口里提示 `pixi run run`（不再是发布包里没有的
+  `nova run --reload` 和已删除的 `pixi run mojo` task）。nova 下界取自 `nova.version.__version__`、
+  上界取下一个 major，避免模板里再写死版本。
+  `tests/test_cli_unit.mojo` 新增生成 manifest 与运行提示的结构性断言（先红灯后修复）；
+  该单测原先没有 CI task，现接入 `cli-unit` 门禁（CI `gates-full` 与 pre-push 共用）。
+  端到端实测：当前源码编译的 CLI 生成工程 → `pixi install` → `pixi run build` → `pixi run run`
+  起服成功，lock 解析到 `nova-5.0.2`。
+
 - **文档里的 CLI 预检命令是坏的（退出码丢失 + PATH 误报）**：`docs/deployment.md` 给的 wrapper 写
   `_ = run_cli()`，把 `run_cli()` 返回的退出码丢掉——实测 `--doctor` 报告 `ok:false / exit_code:1`
   时 shell 仍拿到 0，靠 `&&` 搭的部署门禁形同虚设。改为仓库自身 `src/main_cli.mojo` 的正确写法
