@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/dev.md` / `docs/production-toolkit.md` 没跟上工程内 CLI 与 watchdog 实现**：`dev.md`
+  仍称 CLI 热重载基于 `os.stat` 零依赖轮询，且让发布包用户自己构建 wrapper；`production-toolkit.md`
+  的预检前提也只给源码 wrapper。改为：CLI `serve --reload` 用 watchdog + 生成工程自带的
+  `src/nova_reload_handler.py`，`nova create` 工程直接用 `pixi run cli` / `pixi run dev`；
+  两页补上生成工程内等价命令与 `pixi run cli serve --doctor` 示例。
+
 - **`docs/troubleshooting.md` 没跟上工程内 CLI task**：页面仍只说“`nova` 未注册为 pixi task，
   直接敲会失败”，但 `nova create` 生成的工程已自带 CLI wrapper 与 `pixi run cli` / `pixi run dev`。
   排障说明改为区分“仓库根没有 `nova` task”和“生成工程内用 `pixi run cli`”，并给出

@@ -1,12 +1,8 @@
 # 开发工具与热重载（`nova.cli`）
 
-`nova` CLI 提供项目脚手架、模型生成与进程管理；热重载开发服务器基于轮询式文件监控（`os.stat`，零外部依赖），改码即重启。
+`nova` CLI 提供项目脚手架、模型生成与进程管理；CLI 的 `serve --reload` 使用 watchdog + 生成工程自带的 `src/nova_reload_handler.py`（1 秒去抖），改 `.mojo` 文件即重启。`nova.cli.dev.DevServer` 另有一套 `os.stat` 轮询实现，但不是 CLI 的默认路径。
 
-> **CLI 的可用性（先读这段）**：`nova` 可执行文件**不在已发布的 conda 包里**——`pixi install` 后
-> PATH 中并没有 `nova` 命令。下面的命令适用于**持有仓库源码**、自行构建 CLI 的开发者
-> （构建方法见 [deployment.md](deployment.md) 的「写一个顶层 wrapper」示例）。
-> 发布包用户若要跑应用，用 `mojo build` + `./app` 即可，见 [getting-started.md](getting-started.md)；
-> 若要 `serve --doctor` 这类 CLI 能力，按 [deployment.md](deployment.md) 从源码构建 CLI wrapper。
+> **CLI 的可用性（先读这段）**：`nova` 可执行文件**不在已发布 conda 包的 PATH 中**。如果你用 `nova create` 生成了工程，直接跑工程内的 `pixi run cli <子命令>` 与 `pixi run dev` 即可，不需要自己构建 wrapper。只有在仓库源码上开发 CLI 时，才需要按 [deployment.md](deployment.md) 的「写一个顶层 wrapper」示例自行编译；下面的 `nova ...` 命令适用于那种场景。发布包用户跑应用见 [getting-started.md](getting-started.md)。
 
 ## CLI 命令
 
@@ -19,6 +15,15 @@ nova run --workers 8                     # 生产：8 worker
 nova run --port 9000 --workers 4         # 自定义端口 + 多 worker
 nova run --entry src/main.mojo           # 指定入口文件（默认 src/main.mojo）
 nova --help                              # 帮助
+```
+
+生成工程内的等价入口（无需 PATH 中的 `nova`）：
+
+```bash
+pixi run cli make:model User name:String role:String
+pixi run run                             # 编译并启动
+pixi run dev                             # 对应 nova run --reload
+pixi run cli serve --workers 8           # 对应 nova run --workers 8
 ```
 
 | 选项 | 说明 | 默认值 |
