@@ -341,11 +341,11 @@ def main() -> int:
     problems += check_doc_struct_constructors()
 
     if problems:
-        print("ORM tutorial tasks would fail for a reader:", file=sys.stderr)
+        print("reader-facing docs and repo checks failed:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
-    print(f"example tasks ok: {checked} task line(s) in "
+    print(f"example tasks and reader checks ok: {checked} task line(s) in "
           f"{len(TUTORIALS)} reader surfaces")
     return 0
 

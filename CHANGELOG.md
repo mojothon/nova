@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`check_example_tasks.py` 的提示语已名不副实**：脚本从只查 ORM tutorial 扩到覆盖 Python pin、
+  链接参数、systemd 单元、flare 路径、旧 SDK 指针、活文档数字、脚本 Usage 等，但失败时仍打印
+  `ORM tutorial tasks would fail for a reader:`，成功时也只说 `example tasks ok`。改为
+  `reader-facing docs and repo checks failed:` / `example tasks and reader checks ok:`；无门禁
+  依赖旧字符串，fast 15 道全绿。
+
 - **`tests/run_tests_local.sh` 的 Usage 头仍指向 `tests/run_tests.sh`**：头部是复制主 runner
   时留下的，照着敲会跑错脚本。改为指向自身，并补一句 `NOVA_FLARE_SRC` 覆盖说明。
   `check_example_tasks.py` 新增 `check_script_usage_headers()`，扫描 `scripts/` / `tests/` /
