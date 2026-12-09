@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/responses.md` 响应函数片段缺类型导入**：首个 `mojo` fence 里三个 handler 都写了
+  `NovaRequest` 与 `Response`，却只导入了 `json/text/html`，读者照抄会得到
+  `use of unknown declaration 'NovaRequest' / 'Response'`。补上 `from nova import NovaRequest, Response`，
+  并给该块加 `# nova-smoke` 标记纳入 `docs_snippet_smoke.sh`：提取器按定义块补 `main`，
+  修复前 `responses__1.mojo` 报 6 处 unknown declaration，修复后 9 个标记块全部零警告编译通过。
+
 - **全量测试的 `session-store` 段落先于 Redis 启动**：`test_session_store.mojo` 无条件跑两个
   Redis case，但 `tests/run_tests.sh` 在第 46 节就运行它，私有 redis-server 到第 66 节才启动；
   干净环境全量测试必报 `redis: connect(127.0.0.1:6399) failed`。拆出 `46a` 段落，在该段内

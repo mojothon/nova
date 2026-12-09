@@ -5,6 +5,8 @@ Nova 提供了丰富的响应构建器，覆盖 JSON、文本、HTML、模板渲
 ## 基础响应
 
 ```mojo
+# nova-smoke
+from nova import NovaRequest, Response
 from nova.http.responses import json, text, html
 
 # JSON
