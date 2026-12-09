@@ -37,7 +37,12 @@ from nova.cli.interpreter import (
     py_version_part,
 )
 from nova.cli.commands import parse_and_run
-from nova.cli.runner import Runner, _exit_code_or_minus_one, _probe_port
+from nova.cli.runner import (
+    Runner,
+    _exit_code_or_minus_one,
+    _probe_port,
+    _sleep_ms_yielding,
+)
 from nova.testing.check import check
 from nova.utils.logging import LOG_LEVEL_ERROR
 
@@ -329,6 +334,31 @@ def case_run_once_failure_returns_one() raises:
     _ = os_mod.rmdir(d)
     _ = os_mod.chdir(saved)
 
+def case_sleep_yields_gil() raises:
+    """The reload poll must let the Python watchdog thread run.
+
+    ``libc usleep`` holds the GIL; a Python thread cannot set the signal
+    until the main loop wakes.  ``time.sleep`` releases it.  The flag is
+    read *before* join so a GIL-holding sleep cannot pass by accident.
+    """
+    var threading = Python.import_module("threading")
+    var time = Python.import_module("time")
+    var box = Python.list()
+    box.append(False)
+    var make_thread = Python.evaluate(
+        "lambda box, threading, time: threading.Thread("
+        "target=lambda: (time.sleep(0.05), box.__setitem__(0, True)))"
+    )
+    var thread = make_thread(box, threading, time)
+    thread.start()
+    _sleep_ms_yielding(250)
+    var ran_during_sleep = box[0].__bool__()
+    thread.join()
+    check(ran_during_sleep,
+          "reload sleep must release the GIL so watchdog can signal")
+    print("PASS: reload sleep yields the GIL")
+
+
 def main() raises:
     print()
     print("=== cli runner/interpreter regression net ===")
@@ -345,6 +375,7 @@ def main() raises:
     case_await_ready_true_on_listener()
     case_await_ready_false_when_worker_dies()
     case_parse_and_run_help_is_zero()
+    case_sleep_yields_gil()
 
     print()
     print("all cli runner cases passed")

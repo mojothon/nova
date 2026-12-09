@@ -7,8 +7,6 @@ from flare.tcp import TcpStream
 from nova.cli.interpreter import link_flags
 from nova.utils.logging import Logger, LOG_LEVEL_INFO
 
-from flare.runtime._libc_time import libc_nanosleep_ms
-
 comptime READY_TIMEOUT_MS: Int = 10_000
 """How long the launcher waits for the app to accept connections."""
 comptime READY_POLL_MS: Int = 100
@@ -20,6 +18,12 @@ comptime READY_PROBE_HOST: String = "127.0.0.1"
 def _sleep_ms(ms: Int):
     """Sleep via libc ``usleep`` (no Python hop)."""
     _ = external_call["usleep", c_int, c_int](c_int(ms * 1000))
+
+
+def _sleep_ms_yielding(ms: Int) raises:
+    """Sleep through Python so the watchdog observer thread gets the GIL."""
+    var time = Python.import_module("time")
+    _ = time.sleep(PythonObject(ms) / PythonObject(1000))
 
 
 def _probe_port(port: Int) -> Bool:
@@ -290,7 +294,7 @@ struct Runner:
         # Main loop: poll the signal every 500ms
         var keep_running = True
         while keep_running:
-            _ = libc_nanosleep_ms(500)
+            _sleep_ms_yielding(500)
             if signal_box[0].__bool__():
                 signal_box[0] = False
                 self.logger.info("Reloading...")
@@ -304,7 +308,7 @@ struct Runner:
 
                 # Clear the signal after a reload so the build artifact
                 # cannot trigger a second reload
-                _ = libc_nanosleep_ms(1500)
+                _sleep_ms_yielding(1500)
                 signal_box[0] = False
 
         observer.stop()

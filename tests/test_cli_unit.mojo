@@ -154,7 +154,19 @@ def _scaffold_tree_ok(
             "'cli_wrapper': "
             "'from nova.cli.nova_cli import run_cli' in "
             "rd(p + '/tools/nova_cli.mojo') and "
-            "'exit(run_cli())' in rd(p + '/tools/nova_cli.mojo')"
+            "'exit(run_cli())' in rd(p + '/tools/nova_cli.mojo'),"
+            # --reload goes through Runner.run_with_reload(), which imports
+            # Python watchdog.  The generated project must declare it or
+            # `pixi run dev` dies with `No module named 'watchdog'`.
+            "'dev_task': "
+            "'dev = \"mojo build tools/nova_cli.mojo' in rd(p + '/pixi.toml') and "
+            "'serve --reload' in rd(p + '/pixi.toml'),"
+            "'dev_watchdog_dep': 'watchdog = \">' in rd(p + '/pixi.toml'),"
+            # Runner.run_with_reload() imports this from `src/`; the published
+            # package does not ship it, so the generator must emit it.
+            "'reload_handler': "
+            "'class NovaReloadHandler' in "
+            "rd(p + '/src/nova_reload_handler.py')"
             "}"
         )(os, probe, Python.evaluate("lambda f: open(f).read()"))
         return verdict
@@ -523,6 +535,18 @@ def main() raises:
     check(
         _dict_bool(verdict, "cli_wrapper"),
         "generated CLI wrapper must import run_cli and exit with its code",
+    )
+    check(
+        _dict_bool(verdict, "dev_task"),
+        "generated project must expose pixi run dev with hot reload",
+    )
+    check(
+        _dict_bool(verdict, "dev_watchdog_dep"),
+        "generated project must declare watchdog for --reload",
+    )
+    check(
+        _dict_bool(verdict, "reload_handler"),
+        "generated project must carry src/nova_reload_handler.py",
     )
 
     print("PASS: cli scaffold roundtrip (create_project in temp dir)")

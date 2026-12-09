@@ -20,6 +20,7 @@ def create_project(name: String) raises:
                 nova_cli.mojo
             src/
                 main.mojo
+                nova_reload_handler.py
                 app/
                     __init__.mojo
                     models.mojo
@@ -62,6 +63,7 @@ def create_project(name: String) raises:
     _py_write(name + "/src/app/models.mojo",
               _tmpl_replace(_MODELS_TEMPLATE, name))
     _py_write(name + "/tools/nova_cli.mojo", _CLI_WRAPPER_TEMPLATE)
+    _py_write(name + "/src/nova_reload_handler.py", _RELOAD_HANDLER_TEMPLATE)
     _py_write(name + "/.gitignore",
               "nova-cli\nserver\n*.db\n*.db-shm\n*.db-wal\n")
 
@@ -70,6 +72,7 @@ def create_project(name: String) raises:
     print("  cd " + name)
     print("  pixi install")
     print("  pixi run run")
+    print("  pixi run dev          # hot reload")
     print("  pixi run cli --help   # make:model / serve --doctor, no PATH binary needed")
 
 
@@ -295,17 +298,21 @@ channels = [
   "https://repo.prefix.dev/modular-community",
   "https://prefix.dev/mojo-force",
 ]
+# The published release matrix is linux-64 today; osx-arm64 is still a manual
+# probe and Mojo has no Windows build, so do not widen this blindly.
 platforms = ["linux-64"]
 
 [tasks]
 run = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./server"
 build = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3"
 cli = "mojo build tools/nova_cli.mojo -o nova-cli -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./nova-cli"
+dev = "mojo build tools/nova_cli.mojo -o nova-cli -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./nova-cli serve --reload --entry src/main.mojo"
 
 [dependencies]
 python = ">=3.14,<3.15"
 mojo = ">=1.2.0,<2"
 nova = ">=%VERSION%,<%NEXT_MAJOR%"
+watchdog = ">=6.0.0,<7"
 """
 
 comptime _CLI_WRAPPER_TEMPLATE = '''"""Nova CLI for this project.
@@ -322,12 +329,53 @@ def main() raises:
     exit(run_cli())
 '''
 
+comptime _RELOAD_HANDLER_TEMPLATE = '''"""Nova hot-reload file watcher."""
+
+import time
+
+from watchdog.events import FileSystemEventHandler
+
+
+class NovaReloadHandler(FileSystemEventHandler):
+    """Set the signal box when a .mojo file changes, with a debounce window."""
+
+    DEBOUNCE_SECONDS = 1.0
+
+    def __init__(self, signal_box: list):
+        super().__init__()
+        self._box = signal_box
+        self._last_trigger = 0.0
+
+    def _should_trigger(self, path: str) -> bool:
+        if not path.endswith(".mojo"):
+            return False
+        now = time.monotonic()
+        if now - self._last_trigger < self.DEBOUNCE_SECONDS:
+            return False
+        self._last_trigger = now
+        return True
+
+    def on_modified(self, event):
+        if not event.is_directory and self._should_trigger(str(event.src_path)):
+            print("Nova: file changed: " + str(event.src_path))
+            self._box[0] = True
+
+    def on_created(self, event):
+        if not event.is_directory and self._should_trigger(str(event.src_path)):
+            print("Nova: file created: " + str(event.src_path))
+            self._box[0] = True
+'''
+
 comptime _MAIN_TEMPLATE = '''"""Application entry point for %NAME%.
 
 Run::
 
     pixi install
     pixi run run
+
+Dev::
+
+    pixi run dev    # hot reload
 """
 
 from std.os import getenv

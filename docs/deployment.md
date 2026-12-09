@@ -37,6 +37,10 @@ pixi run mojo build -I src src/main.mojo -o /opt/nova/nova \
 ```
 
 > **为什么带 `-Xlinker` 三件套**：`src/main.mojo` 通过 `nova.http` 拉入了 HTTP/3（GIL 互操作）与 SQLite 符号，裸 `mojo build` 会 `undefined reference to PyGILState_Ensure` 而链接失败；JIT（`mojo run`）更直接报 `Symbols not found: [ PyGILState_Release, PyGILState_Ensure ]`，所以开发验证也必须走上面的 `mojo build`。普通用户示例（只 import `Nova` / `json` / `text`）不需要这三个参数。CI 的 `Build server binary` 步骤用的就是上面这条命令。
+>
+> **平台边界**：发布矩阵目前仍以 `linux-64` 为主；`osx-arm64` 走手动 `probe-osx` 链，Windows 没有 Mojo 构建。`nova create` 因此只声明 `platforms = ["linux-64"]`，不要在没有发布件的情况下盲目加平台。
+>
+> **reload 版本提示**：`pixi run dev` 的 reload 循环在本仓库 main 已修复 GIL 卡住问题，但 5.0.2 及更早的发布包仍会只起服、不重载；遇到时先 `pixi update` 到包含该修复的 nova 版本。
 
 ## 二、运行方式
 
@@ -95,7 +99,7 @@ worker 数的经验起点是 `min(核数, 4)`；`--workers` 超过核数时 doct
 
 编译完、上线前，应在目标机器用同一套环境回答"现在能不能起得来"。框架内置了 `--doctor` 预检（JSON 报告，16+ 项检查：入口文件、libpython、link-path、端口占用、host 暴露、worker 数等），它不 bind、不 fork、不二次 import 应用：
 
-> ⚠️ **现状说明**：`nova` 可执行文件目前**未安装到 pixi task / PATH**，`production-toolkit.md` 里写的 `nova serve --doctor` 直接敲会 `command not found`。由 `nova create` 生成的工程自带 `tools/nova_cli.mojo` 与 `pixi run cli` task，可在工程内跑 `pixi run cli make:model ...` / `pixi run cli serve --doctor`。下面给出一条**实测可跑**的本地调用方式（Mojo 禁止包内 `main`，CLI 被导出为可导入的 `run_cli()` 函数，需要一个顶层 wrapper）。
+> ⚠️ **现状说明**：`nova` 可执行文件目前**未安装到 pixi task / PATH**，`production-toolkit.md` 里写的 `nova serve --doctor` 直接敲会 `command not found`。由 `nova create` 生成的工程自带一个 CLI wrapper、`pixi run cli` 与 `pixi run dev` task，可在工程内跑 `pixi run cli make:model ...` / `pixi run cli serve --doctor`，或用 `pixi run dev` 热重载。下面给出一条**实测可跑**的本地调用方式（Mojo 禁止包内 `main`，CLI 被导出为可导入的 `run_cli()` 函数，需要一个顶层 wrapper）。
 >
 > wrapper 里**必须 `exit(run_cli())`**：`run_cli()` 返回进程退出码，写成 `_ = run_cli()` 会把它丢掉——`--doctor` 报告 `ok:false` 时 shell 仍拿到 0，CI 预检永远绿灯（仓库自身的 `src/main_cli.mojo` 就是正确写法）。发布包用户无需 `-I src`：已实测仅凭安装好的 `nova` 包即可编译。
 

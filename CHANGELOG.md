@@ -101,6 +101,15 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`pixi run dev` 热重载在生成工程里连坏三层**：`--reload` 走 `Runner.run_with_reload()`，
+  ① 生成 manifest 没声明 `watchdog`；② 发布包不带 `src/nova_reload_handler.py`；③ 主循环用
+  `libc_nanosleep_ms` 不释放 GIL，watchdog 线程根本收不到事件。生成模板现补充 `dev` task、
+  `watchdog` 依赖和自包含 handler；`runner.mojo` 改用 `time.sleep` 释放 GIL，并加
+  `case_sleep_yields_gil` 回归测试（改回 libc sleep 会红）。源码 CLI 实测完整走通
+  File changed → Reloading → Build SUCCESS → Reload complete。5.0.2 及更早发布包仍需
+  `pixi update` 才能获得该修复。跨平台评估结论：发布矩阵仍以 linux-64 为主，模板继续只声明
+  linux-64，并在部署文档写清 osx-arm64/Windows 边界。
+
 - **发布包没有 `nova` 可执行文件，但 CLI 能力又是教程/预检的一部分**：本轮决定**不为此改
   recipe 发新包**（需要重新构建并验证 run-deps，无法只靠文档兑现），改为让 `nova create`
   生成的工程自带 `tools/nova_cli.mojo` 和 `pixi run cli` task。读者 `pixi install` 后即可
