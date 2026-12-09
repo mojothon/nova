@@ -97,6 +97,10 @@ if [ "$MODE" = "full" ]; then
   add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh" "$ZERO_WARNING_TIMEOUT"
   add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
   add "doc-refs" "文档引用" "python3 scripts/docs_ref_check.py"
+  # make:model 生成的模型 API 漂移字符串断言看不见；编译驱动要 ~90s，
+  # 比 create 入口冒烟（~19s，已在 fast 档）贵得多，因此只放 full。
+  add "model-smoke" "生成模型编译冒烟" \
+    "bash scripts/scaffold_smoke_gate.sh --model" "${MODEL_SMOKE_TIMEOUT:-900}"
   # 本地热缓存实测 ~12 min（冷缓存翻倍）——必须走 pixi task，裸 bash
   # 调 run_tests.sh 时 MOJO_BIN 会落到没有 stdlib 的 mojo（ci.yml 同坑）。
   add "full-suite" "全量测试" "pixi run test" "${FULL_SUITE_TIMEOUT:-2700}"

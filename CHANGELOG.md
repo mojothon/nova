@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **脚手架编译冒烟只覆盖 `main.mojo`，`make:model` 生成代码无人编译**：模板若引用改名/删除的
+  ORM API，字符串断言与入口冒烟照样绿。把 `scripts/scaffold_smoke_gate.sh` 改成双模式：默认仍只
+  编 `create` 生成的 app（fast/pre-push），`--model` 走 `nova make:model Probe title:String` 并编译
+  一个驱动调用 `values()` / `columns()` / `table_name()`（约 70–90s，只放 `gates.sh --full`）。
+  负向实测：把生成模板的 `from nova.orm import NovaModel` 改成不存在的符号，`--model` 报
+  `probe_model.mojo:9 use of unknown declaration 'NovaModel'`；恢复后绿。
+
 - **Python 约束与链接参数不一致（脚手架 + 两份示例 + 两份教程）**：manifest 允许
   `python >=3.10,<=3.14`，但 build/run/test 任务硬编码 `-lpython3.14`。环境一旦解析到
   3.10–3.13，就没有 `libpython3.14` 可链接，读者第一步 `pixi run build` 直接失败。
