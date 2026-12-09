@@ -67,6 +67,19 @@ def create_project(name: String) raises:
 # ── make:model Name field:Type ... ─────────────────────────────────────
 
 
+def make_model_next_steps(name: String, snake: String) -> String:
+    """Reader-facing steps after generating ``<snake>_model.mojo``.
+
+    Pure so tests can pin the exact import path without capturing stdout.
+    """
+    var steps = "Use it from your entry point:\n"
+    steps = steps + "  from app." + snake + "_model import " + name + "\n"
+    steps = steps + "  engine.create_table[" + name + "]()"
+    if name == "User":
+        steps = steps + "\n  Note: src/app/models.mojo already ships a sample User; replace it before importing this one."
+    return steps
+
+
 def make_model(args: List[String]) raises:
     """Generate a ``NovaModel`` struct from CLI arguments.
 
@@ -81,7 +94,8 @@ def make_model(args: List[String]) raises:
         return
 
     var name = args[0]
-    var table = _to_snake(name) + "s"
+    var snake = _to_snake(name)
+    var table = snake + "s"
 
     # Parse fields using Python lists (Mojo tuples can't be PythonObject)
     var py_builtins = Python.import_module("builtins")
@@ -112,14 +126,12 @@ def make_model(args: List[String]) raises:
     if not out_dir.exists().__bool__():
         out_dir.mkdir(parents=True)
 
-    var out_path = "src/app/" + _to_snake(name) + "_model.mojo"
+    var out_path = "src/app/" + snake + "_model.mojo"
     _py_write(out_path, code)
 
     print("Model created: " + out_path)
     print("")
-    print("Don't forget to:")
-    print("  1. Import in src/app/__init__.mojo")
-    print("  2. Register: engine.create_table[" + name + "]()")
+    print(make_model_next_steps(name, snake))
 
 
 # ── Model code generation ──────────────────────────────────────────────

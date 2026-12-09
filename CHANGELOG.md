@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`make:model` 的后续提示与生成工程接线不符**：旧提示让读者 import 到
+  `src/app/__init__.mojo`，但入口实际导入 `app.models`；生成 `User` 还会与模板自带的示例
+  `User` 重名，提示里毫无说明。抽出纯函数 `make_model_next_steps()` 生成“从
+  `app.<snake>_model` 导入 + `engine.create_table` 注册”的步骤，并仅在 `User` 时警告替换
+  示例模型。单测新增 4 条断言（先红灯后修复），实测 CLI 输出正确。
+
 - **部署文档的人工 fallback 启动了一个不存在的二进制**：`docs/deployment.md` 的“最小人工门禁”
   写的是 `./nova --workers 1`，但发布包从不提供 `nova` 可执行文件。改成用前面编译步骤产出的
   `./nova-dev`（生产环境为 `/opt/nova/nova`），并把 `./nova` 加入 `check_example_tasks.py` 的

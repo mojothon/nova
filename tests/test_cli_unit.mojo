@@ -23,7 +23,11 @@ from nova.cli.commands import (
     version_string,
 )
 from nova.cli.options import parse_serve_options
-from nova.cli.scaffold import create_project, make_model
+from nova.cli.scaffold import (
+    create_project,
+    make_model,
+    make_model_next_steps,
+)
 from nova.cli.nova_cli import _dispatch
 from nova.testing.check import check
 from nova.version import __version__
@@ -301,6 +305,29 @@ def test_make_model_materialises_snake_file() raises:
         )(shutil, tmpdir)
     print("PASS: make_model writes the plural snake file with typed fields")
 
+
+def test_make_model_next_steps() raises:
+    """The generator must point at the module it actually wrote.
+
+    The old hint said to import in `src/app/__init__.mojo`, but the entry
+    imports `app.models`; a generated `User` also collided with the sample
+    model already in that file.  The hint is now a pure function so both
+    paths are pinned without capturing stdout.
+    """
+    var steps = make_model_next_steps("BlogPost", "blog_post")
+    check(_contains(steps, "from app.blog_post_model import BlogPost"),
+          "next steps import the generated module, not app/__init__")
+    check(_contains(steps, "engine.create_table[BlogPost]()"),
+          "next steps show table registration")
+    check(not _contains(steps, "__init__.mojo"),
+          "the stale __init__ hint is gone")
+
+    var user = make_model_next_steps("User", "user")
+    check(_contains(user, "models.mojo already ships a sample User"),
+          "generating User warns about the bundled sample model")
+    print("PASS: make_model next steps point at the generated module")
+
+
 def test_doctor_flag_parses() raises:
     """--doctor sets the doctor option, verbatim flag."""
     var args = List[String]()
@@ -385,6 +412,7 @@ def main() raises:
     test_doctor_flag_parses()
     test_serve_option_parsing()
     test_make_model_materialises_snake_file()
+    test_make_model_next_steps()
 
     # 1. Help paths must return without constructing a Runner.
     _ = parse_and_run(_help_args("--help"))
