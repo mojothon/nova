@@ -93,23 +93,27 @@ worker 数的经验起点是 `min(核数, 4)`；`--workers` 超过核数时 doct
 
 编译完、上线前，应在目标机器用同一套环境回答"现在能不能起得来"。框架内置了 `--doctor` 预检（JSON 报告，16+ 项检查：入口文件、libpython、link-path、端口占用、host 暴露、worker 数等），它不 bind、不 fork、不二次 import 应用：
 
-> ⚠️ **现状说明**：`nova` 可执行文件目前**未安装到 pixi task / PATH**，`production-toolkit.md` 里写的 `nova serve --doctor` 直接敲会 `command not found`。下面给出一条**实测可跑**的本地调用方式（Mojo 禁止包内 `main`，CLI 被导出为可导入的 `run_cli()` 函数，需要一个顶层 wrapper；这条命令已在本机编译运行验证）。
+> ⚠️ **现状说明**：`nova` 可执行文件目前**未安装到 pixi task / PATH**，`production-toolkit.md` 里写的 `nova serve --doctor` 直接敲会 `command not found`。下面给出一条**实测可跑**的本地调用方式（Mojo 禁止包内 `main`，CLI 被导出为可导入的 `run_cli()` 函数，需要一个顶层 wrapper）。
+>
+> wrapper 里**必须 `exit(run_cli())`**：`run_cli()` 返回进程退出码，写成 `_ = run_cli()` 会把它丢掉——`--doctor` 报告 `ok:false` 时 shell 仍拿到 0，CI 预检永远绿灯（仓库自身的 `src/main_cli.mojo` 就是正确写法）。发布包用户无需 `-I src`：已实测仅凭安装好的 `nova` 包即可编译。
 
 ```bash
 # 1) 写一个顶层 wrapper（CLI 入口是 nova.cli.nova_cli.run_cli()，不是 main）
 cat > /tmp/nova_cli.mojo <<'EOF'
+from std.sys import exit
 from nova.cli.nova_cli import run_cli
 
 def main() raises:
-    _ = run_cli()
+    exit(run_cli())
 EOF
 
-# 2) 编译成 CLI 二进制
+# 2) 编译成 CLI 二进制（仓库内用 -I src；只装了发布包则去掉 -I src）
 pixi run mojo build -I src /tmp/nova_cli.mojo -o /tmp/nova-cli \
   -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
 
 # 3) 跑预检（输出 JSON 报告，阻塞项失败时退出码 1）
-/tmp/nova-cli serve --doctor --port 8080 --workers 4
+#    必须走 pixi run：直接执行二进制时 mojo 不在 PATH，doctor 的 compiler 项会误报 fail
+pixi run /tmp/nova-cli serve --doctor --port 8080 --workers 4
 ```
 
 `pixi run test-serve-doctor` 跑的是 doctor 的契约测试（不产出 CLI 二进制）。报告里 `ok: false` 时按每条 `checks[].fix` 处理——比如端口被占用时 `checks[].name` 为 `port-free`、`status` 为 `fail`。

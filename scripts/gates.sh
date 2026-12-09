@@ -76,6 +76,9 @@ add "doc-version" "文档版本约束" "python3 scripts/check_doc_version.py --s
 # 教程示例用 ORM/SQLite：JIT 的 mojo run 补不上 sqlite3/PyGIL 符号，必须
 # build 时带双库链接参数。tutorial_smoke 用 -I src 编译，看不见这条路径。
 add "example-tasks" "示例任务链接" "python3 scripts/check_example_tasks.py"
+# CLI 预检：wrapper 必须 exit(run_cli()) 传退出码，doctor 必须走 pixi run
+# （发布包不提供 nova 可执行文件，直接跑二进制还会让 compiler 项误报）
+add "cli-docs" "CLI 预检文档" "python3 scripts/check_cli_docs.py"
 add "sbom-sync" "SBOM 与 lock 同步" "bash scripts/check_sbom_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only test_http_client_policy.mojo"

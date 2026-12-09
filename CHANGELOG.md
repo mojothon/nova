@@ -101,6 +101,17 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **文档里的 CLI 预检命令是坏的（退出码丢失 + PATH 误报）**：`docs/deployment.md` 给的 wrapper 写
+  `_ = run_cli()`，把 `run_cli()` 返回的退出码丢掉——实测 `--doctor` 报告 `ok:false / exit_code:1`
+  时 shell 仍拿到 0，靠 `&&` 搭的部署门禁形同虚设。改为仓库自身 `src/main_cli.mojo` 的正确写法
+  `from std.sys import exit; exit(run_cli())`（实测失败命令 rc=1、help/create rc=0）。
+  另：文档第 3 步直接执行二进制，使 doctor 的 `compiler` 项因 `mojo` 不在 PATH 而误报 fail；
+  改为 `pixi run /tmp/nova-cli ...`（实测同一 app 项目从 ok:false 变 ok:true）。
+  `docs/production-toolkit.md` 教裸 `nova serve --doctor`（发布包根本不提供 `nova` 可执行文件），
+  已改为通过 `$CLI` + `pixi run` 并指向 deployment.md 的前置条件。
+  顺带实测：发布包用户编译 wrapper **无需 `-I src`**（CLI 模块随包预编译），已在文档中注明。
+  新增 `cli-docs` 门禁静态拦截这两类写法（55 文件，~10ms）。
+
 - **可下载的教程示例读者跑不起来（JIT 链接坑）**：`docs/examples/{todo,bookmarks}-tutorial/pixi.toml`
   与两份教程正文的 `pixi.toml` 片段里，`run`/`test` 用裸 `mojo run src/...`——发布包应用在 JIT 路径下
   解析不到 `sqlite3_*` / `PyGILState_*`；`-Xlinker` 对 JIT 无效，`LD_LIBRARY_PATH` 也不够，`build`

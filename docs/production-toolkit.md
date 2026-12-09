@@ -137,10 +137,16 @@ var db = driver.connect("sqlite:///app.db")   # 打开即 WAL + foreign_keys
 
 一次调用输出一份 JSON 报告，回答一个问题：**现在 `nova serve` 能不能起得来**。
 
+> **前置条件**：`nova` 可执行文件不在发布包 PATH 中，直接敲会 `command not found`。
+> 先按 [deployment.md 的「部署前预检」段](deployment.md) 写出 CLI wrapper 并编译；
+> 下面用 `$CLI` 代指那份二进制。预检必须走 `pixi run`（否则 `mojo` 不在 PATH，
+> `compiler` 项会误报 fail），且 wrapper 必须 `exit(run_cli())` 传递退出码，
+> 否则失败时 shell 仍拿到 0、`&&` 门禁形同虚设。
+
 ```bash
-nova serve --doctor                      # 默认 src/main.mojo:8080
-nova serve --doctor --port 9000 --workers 4
-nova serve --doctor && nova serve        # 作为部署门禁
+pixi run $CLI serve --doctor                      # 默认 src/main.mojo:8080
+pixi run $CLI serve --doctor --port 9000 --workers 4
+pixi run $CLI serve --doctor && pixi run $CLI serve   # 作为部署门禁
 ```
 
 报告结构：
