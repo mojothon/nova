@@ -6,8 +6,9 @@ payload encoding round trips, the non-string-value compatibility
 spelling, ``ttl_sec=0`` expiry, lazy deletion, the sweep's return
 value, and the redis address parser.
 
-Covered here, fully offline (the memory backend only; redis needs a
-live server and is probed in ``test_session.mojo``):
+Covered here (memory backend fully offline; the two Redis cases need a
+live server on ``NOVA_REDIS_PORT`` (default 6399), started by
+``tests/run_tests.sh`` section 46a):
 
 * ``_encode_data`` / ``_decode_data`` round trip — empty dict, empty
   values, multi-byte values (Chinese + emoji), quotes and backslashes
@@ -48,6 +49,11 @@ from nova.session.store import (
     session_memory_of,
 )
 from nova.testing.check import check
+
+
+def _redis_port() raises -> Int:
+    var getenv = Python.evaluate("lambda k, d: __import__('os').environ.get(k, d)")
+    return Int(py=getenv("NOVA_REDIS_PORT", "6399"))
 
 
 # ── payload encoding ──────────────────────────────────────────────
@@ -318,7 +324,7 @@ def case_memory_handle_roundtrip_and_missing_cell() raises:
 
 def case_redis_store_struct_roundtrip() raises:
     """The struct API must share one key prefix with the dispatch layer."""
-    var rs = RedisSessionStore("127.0.0.1", 6399)
+    var rs = RedisSessionStore("127.0.0.1", _redis_port())
     _ = rs.set("sid-st", '{"d": {"user": "erin"}, "e": 9999999999}', 60)
     var got = rs.get("sid-st")
     check(got is not None, "struct set makes the payload readable")
@@ -338,7 +344,7 @@ def case_redis_backend_roundtrip() raises:
     """
     var data = Dict[String, String]()
     data["user"] = "carol"
-    var addr = "127.0.0.1:6399"
+    var addr = "127.0.0.1:" + String(_redis_port())
     _store_set("redis", "sid-x", data, 60, addr, Optional[Pointer[UInt8, MutUntrackedOrigin]]())
 
     var out = Dict[String, String]()

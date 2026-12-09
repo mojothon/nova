@@ -896,8 +896,52 @@ rm -f /tmp/nova_datetime_test.log
 run_case "test_routing_raw.mojo" "routing-raw (key/lookup/methods_for + admission gate)" "/tmp/nova_routing_raw_test.log"
 rm -f /tmp/nova_routing_raw_test.log
 
+# ---------------------------------------------------------------------------
+# 46a. Session store regression (memory + two live Redis cases)
+#     Needs a throwaway private redis-server; the later Redis sections use the
+#     same port pattern.  Previously this case ran before any server existed.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 46a. Session store regression ---"
+
+REDIS_PORT="${NOVA_REDIS_PORT:-6399}"
+SESSION_REDIS_STARTED=0
+if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+    echo "  (reusing existing redis-server on 127.0.0.1:$REDIS_PORT)"
+else
+    if ! pixi run redis-server --port "$REDIS_PORT" --save '' --appendonly no \
+        --daemonize yes --dir /tmp >/tmp/nova_redis_session_store.log 2>&1; then
+        log_fail "redis-server startup for session-store"
+        cat /tmp/nova_redis_session_store.log
+        exit 2
+    fi
+    SESSION_REDIS_STARTED=1
+    for i in $(seq 1 10); do
+        if pixi run redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1; then
+            break
+        fi
+        if [ "$i" -eq 10 ]; then
+            log_fail "redis-server readiness probe for session-store"
+            exit 2
+        fi
+        sleep 0.5
+    done
+    echo "  (started throwaway redis-server on 127.0.0.1:$REDIS_PORT)"
+fi
+
 run_case "test_session_store.mojo" "session-store (payload roundtrip / TTL expiry / sweep / addr parser)" "/tmp/nova_session_store_test.log"
 rm -f /tmp/nova_session_store_test.log
+
+if [ "$SESSION_REDIS_STARTED" -eq 1 ]; then
+    pixi run redis-cli -p "$REDIS_PORT" shutdown nosave >/dev/null 2>&1 || true
+    echo "  (stopped throwaway redis-server)"
+fi
+
+# ---------------------------------------------------------------------------
+# 46b. Agent HTTP surface and permission suites (continued from section 46)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 46b. Agent HTTP and permissions ---"
 
 run_case "test_http_auth.mojo" "http-auth (ApiKeyAuth no-op semantics / apply replaces / Bearer+Basic)" "/tmp/nova_http_auth_test.log"
 rm -f /tmp/nova_http_auth_test.log

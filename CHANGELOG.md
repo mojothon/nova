@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **全量测试的 `session-store` 段落先于 Redis 启动**：`test_session_store.mojo` 无条件跑两个
+  Redis case，但 `tests/run_tests.sh` 在第 46 节就运行它，私有 redis-server 到第 66 节才启动；
+  干净环境全量测试必报 `redis: connect(127.0.0.1:6399) failed`。拆出 `46a` 段落，在该段内
+  按其它 Redis 测试的既有模式启动/停止 throwaway server；补 `46b` 边界保留后续 agent 用例。
+  `test_session_store.mojo` 改用 `NOVA_REDIS_PORT`（默认 6399）而非硬编码，docstring 同步。
+  清掉环境里失效的 `*_PROXY` 后全量测试 161 passed / 0 failed / 3 skipped。
+
 - **`docs/responses.md` 的 JSON 示例同样缺构造函数**：`struct User(Movable)` 只有 `var` 字段，
   没有 `__init__`，正文却写 `User(id=1, name="Alice", active=True)` 并传给 `json_response`。
   补上显式构造函数后，把片段包进 `main()` 实测 build rc=0。`check_example_tasks.py` 新增
