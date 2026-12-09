@@ -56,6 +56,10 @@ struct User(Movable):
     var id: Int
     var name: String
 
+    def __init__(out self, id: Int, name: String):
+        self.id = id
+        self.name = name
+
 def get_user(req: NovaRequest) raises -> Response:
     var user = User(id=1, name="Alice")
     return json_response(user)

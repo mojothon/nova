@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/index.md` 的快速示例编译不过**：`struct User(Movable)` 只有 `var` 字段，没有显式
+  `__init__`，正文却写 `User(id=1, name="Alice")`；实测报
+  `invalid initialization: missing required argument: 'move'`。补上构造函数后实测启动成功，
+  `GET /users/1` 返回 `{"id":1,"name":"Alice"}`。`scripts/mojo_smoke_gate.sh` 新增快速入口
+  片段编译：提取 `README.md` 与 `docs/index.md` 的首个 `mojo` fence，用与主二进制相同的
+  双库参数 build；旧版 `docs/index.md` 片段已复现上述编译错误。
+
 - **`deploy/nova.service` 的安装说明漏了链接参数**：注释里的
   `mojo build -I src src/main.mojo -o /opt/nova/nova` 没有 `-lpython3.14 -lsqlite3`，运维照抄
   会卡在 `PyGILState_*` 链接失败。补上双库参数（`-L` 用 `$PWD/.pixi/envs/default/lib`）。
