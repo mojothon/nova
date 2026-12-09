@@ -3,7 +3,7 @@
 #
 # 编译应用入口(拉全 src 依赖闭包)与全部测试文件,把 stderr 中出现的
 # Mojo 弃用警告(deprecated)视为失败。弃用警告是机械性回归信号:
-# 一旦出现,先清理再合入(见 docs/release.md 门禁清单)。
+# 一旦出现,先清理再合入(见 CONTRIBUTING.md「零警告门禁」)。
 #
 # Usage:
 #   scripts/zero_warning_gate.sh

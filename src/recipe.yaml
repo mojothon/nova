@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
-# 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 docs/release.md 流程核对)。
+# 注意:package.version 必须与根目录 VERSION 文件同步(发布前按 CONTRIBUTING.md「发布流程」核对)。
 context:
   version: "5.0.2"
 
@@ -139,7 +139,7 @@ requirements:
   run_constraints:
     # ── 可选 Python 依赖(conda 的 extras 语义:不强装,装了才按区间约束)──
     # 历史要说清楚:0.13.1 正是为了避免「干净环境 import 失败 → 500」把这两个补成
-    # run 依赖(见 docs/release.md 0.13.1 段)。2026-09-20 按 V2-12 改回可选:
+    # run 依赖(历史发布说明见 CHANGELOG.md)。2026-09-20 按 V2-12 改回可选:
     #   ① nova 本体是 Mojo 包 —— 装 nova 不该顺带拖两个 CPython 包;
     #   ② 缺失不再是无信息量的 500 —— nova.core.optional_deps.require_python_module
     #      会报「缺哪个包 / 它负责什么 / 怎么装」,只有真用到的人才看得到它。

@@ -28,6 +28,7 @@ Exit codes: 0 clean, 1 missing reference.
 import glob
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +44,11 @@ TUTORIAL_PAGES = {"docs/tutorial.md", "docs/tutorial-bookmarks.md"}
 
 # Frozen archives: their references are historical, not current-tree.
 EXEMPT_DIRS = ()
+
+# Deleted on purpose in 0058612; the release checklist now lives in
+# CONTRIBUTING.md.  Comments/scripts may still point at the old path.
+# CHANGELOG is history and keeps its original wording.
+DELETED_REFS = ("docs/release.md",)
 
 
 def main() -> int:
@@ -67,6 +73,21 @@ def main() -> int:
                 if os.path.exists(os.path.join(base, p)):
                     continue
             missing.append((rel, p))
+
+    tracked = subprocess.check_output(
+        ["git", "ls-files"], cwd=ROOT, text=True).splitlines()
+    for rel in tracked:
+        if (rel in ("CHANGELOG.md", "scripts/docs_ref_check.py")
+                or rel.startswith("docs/")):
+            continue
+        path = os.path.join(ROOT, rel)
+        if not os.path.isfile(path):
+            continue
+        text = open(path, errors="replace").read()
+        for stale in DELETED_REFS:
+            if stale in text:
+                missing.append((rel, stale))
+
     print(f"docs ref check: {checked} references scanned")
     if missing:
         for f, p in missing:

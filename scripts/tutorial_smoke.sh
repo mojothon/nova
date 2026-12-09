@@ -9,7 +9,7 @@
 # 那一份)。教程是用户第一接触面,每章的可执行代码状态由
 # docs/examples/<tutorial> 的 chN 快照 + 终点态承载并在此逐章编译——
 # 任何破坏性 API 变更若未同步更新教程配套代码,此门禁即在 CI 拦截
-# (见 docs/release.md 教程复核)。正文内嵌代码块含教学性裁剪片段,
+# (见 CONTRIBUTING.md「CI 门禁」)。正文内嵌代码块含教学性裁剪片段,
 # 不参与编译(抽取编译不可行,见 docs/examples/README.md)。
 #
 # 覆盖核对(2026-09-23 加):docs/examples 下的每个 .mojo 要么是编译/运行

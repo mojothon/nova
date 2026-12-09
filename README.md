@@ -169,7 +169,7 @@ Nova 自 0.4.0 起遵循语义化版本：
 
 ## 7. 测试与质量
 
-- **全量测试**：`pixi run test`，最近一次运行 268 项通过、0 失败
+- **全量测试**：`pixi run test`（或 `bash scripts/gates.sh --full`）；通过项数以当次 CI/Actions 结果为准
 - **零警告门禁**：`bash scripts/zero_warning_gate.sh`，源码与测试全库 0 警告
 - **本地门禁**：`pixi run gates`（快速档）；`bash scripts/gates.sh --full`（完整档，含全量测试）
 - **CI**：构建、门禁聚合、全量测试与性能门禁

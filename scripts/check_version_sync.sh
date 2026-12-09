@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fail when the version is not the same everywhere it is supposed to be.
 #
-# VERSION is the single source (docs/release.md).  Everything else is a
+# VERSION is the single source (CONTRIBUTING.md).  Everything else is a
 # copy, and copies drift: README's badge still said 5.0.0 and the
 # Dockerfile still said 0.4.0 while VERSION was already 5.0.1.  The
 # release checklist asks a human to compare them by hand, which is
@@ -43,6 +43,6 @@ chk version.mojo "$(sed -n 's/^comptime __version__ = "\([0-9][0-9.]*\)".*/\1/p'
 if [ "$fail" -eq 0 ]; then
     echo "version in sync: $want"
 else
-    echo "version drifted — VERSION is the single source (docs/release.md)" >&2
+    echo "version drifted — VERSION is the single source (CONTRIBUTING.md)" >&2
 fi
 exit $fail

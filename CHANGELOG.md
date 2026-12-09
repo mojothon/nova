@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **活跃文件仍引用已删除的 `docs/release.md`**：该文档在 `0058612` 被有意删除，发布流程现落在
+  `CONTRIBUTING.md`，但 `check_version_sync.sh`、`tutorial_smoke.sh`、`zero_warning_gate.sh` 与
+  `src/recipe.yaml` 仍有 6 处指向旧路径的注释/提示。全部改指 `CONTRIBUTING.md` 对应小节
+  （历史发布说明指 `CHANGELOG.md`）。`docs_ref_check.py` 新增 `DELETED_REFS` 检查：
+  扫描非 CHANGELOG、非自身的活跃跟踪文件，命中即红；修复前报 3 个文件，修复后绿。
+  顺带去掉 README「最近一次 268 项通过」的硬编码数字，改为以当次 CI 结果为准。
+
 - **`docs/getting-started.md` 安装依赖时没锁 Python**：只写了 `pixi add nova "mojo>=1.2.0,<2"`，
   但生成工程锁 `python>=3.14,<3.15`、发布构建链 `-lpython3.14`，解析器可能选到旧版 Python 导致
   `cannot find -lpython3.14`。安装命令补上 `"python>=3.14,<3.15"`，`support.md` 同步两个上界。
