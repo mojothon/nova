@@ -213,6 +213,20 @@ def check_doc_struct_constructors() -> list[str]:
     return problems
 
 
+def check_hardcoded_flare_path() -> list[str]:
+    """Test runners must not pin the flare source tree to one developer's box."""
+    problems = []
+    stale = "/home/rontom/mojo_project/flare/src"
+    for path in ("tests/run_tests.sh", "tests/run_tests_local.sh"):
+        with io.open(path, encoding="utf-8") as fh:
+            for lineno, line in enumerate(fh, 1):
+                if stale in line and "NOVA_FLARE_SRC:-" not in line:
+                    problems.append(
+                        f"{path}:{lineno}: hardcoded flare path; use $NOVA_FLARE_SRC"
+                    )
+    return problems
+
+
 def main() -> int:
     problems: list[str] = []
     checked = 0
@@ -274,6 +288,7 @@ def main() -> int:
     problems += check_getting_started_order(GETTING_STARTED)
     problems += check_getting_started_python_pin(GETTING_STARTED)
     problems += check_dev_python_pin()
+    problems += check_hardcoded_flare_path()
     problems += check_doc_struct_constructors()
 
     if problems:

@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **测试 runner 写死开发者本机路径**：`tests/run_tests.sh`（1 处，sqlite FFI 用例）和
+  `tests/run_tests_local.sh`（60 处）里硬编码 `/home/rontom/mojo_project/flare/src`。统一改为
+  `FLARE_SRC="${NOVA_FLARE_SRC:-<原绝对路径>}"`，默认值保持本机行为不变，换机器时用环境变量覆盖。
+  `check_example_tasks.py` 新增 `check_hardcoded_flare_path()`，允许唯一的可配置默认行，
+  修复前报 61 处，修复后绿；sqlite FFI 段落实测仍全部通过。
+
 - **`docs/responses.md` 响应函数片段缺类型导入**：首个 `mojo` fence 里三个 handler 都写了
   `NovaRequest` 与 `Response`，却只导入了 `json/text/html`，读者照抄会得到
   `use of unknown declaration 'NovaRequest' / 'Response'`。补上 `from nova import NovaRequest, Response`，

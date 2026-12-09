@@ -17,6 +17,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+# Flare source lives outside this repo; override on other machines.
+FLARE_SRC="${NOVA_FLARE_SRC:-/home/rontom/mojo_project/flare/src}"
+
 # Ensure compiled .so libraries are discoverable (libflare_tls.so,
 # libflare_rustls_quic.so, etc.) — they live in the pixi env and in
 # src/build/ as a bare-checkout fallback.
@@ -96,7 +99,7 @@ echo ""
 # ---------------------------------------------------------------------------
 echo "--- 1. Mojo Serialization Tests ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_serialization.mojo" 2>&1 | tee /tmp/nova_ser_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_serialization.mojo" 2>&1 | tee /tmp/nova_ser_test.log; then
     log_pass "serialization (compile-time)"
 else
     log_fail "serialization (compile-time)"
@@ -109,7 +112,7 @@ fi
 echo ""
 echo "--- 2. Mojo ORM Tests ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_orm.mojo" 2>&1 | tee /tmp/nova_orm_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_orm.mojo" 2>&1 | tee /tmp/nova_orm_test.log; then
     log_pass "ORM integration"
 else
     log_fail "ORM integration"
@@ -122,7 +125,7 @@ fi
 echo ""
 echo "--- 3. ORM Relationships & Migrations ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_rel_mig.mojo" 2>&1 | tee /tmp/nova_rel_mig_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_rel_mig.mojo" 2>&1 | tee /tmp/nova_rel_mig_test.log; then
     log_pass "ORM relationships & migrations"
 else
     log_fail "ORM relationships & migrations"
@@ -135,7 +138,7 @@ fi
 echo ""
 echo "--- 4. DI Container ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_di.mojo" 2>&1 | tee /tmp/nova_di_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_di.mojo" 2>&1 | tee /tmp/nova_di_test.log; then
     log_pass "DI container"
 else
     log_fail "DI container"
@@ -148,7 +151,7 @@ fi
 echo ""
 echo "--- 5. Router ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_router.mojo" 2>&1 | tee /tmp/nova_router_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_router.mojo" 2>&1 | tee /tmp/nova_router_test.log; then
     log_pass "router"
 else
     log_fail "router"
@@ -161,7 +164,7 @@ fi
 echo ""
 echo "--- 6. Middleware ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_middleware.mojo" 2>&1 | tee /tmp/nova_mw_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_middleware.mojo" 2>&1 | tee /tmp/nova_mw_test.log; then
     log_pass "middleware"
 else
     log_fail "middleware"
@@ -174,7 +177,7 @@ fi
 echo ""
 echo "--- 7. JWT ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_jwt.mojo" 2>&1 | tee /tmp/nova_jwt_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_jwt.mojo" 2>&1 | tee /tmp/nova_jwt_test.log; then
     log_pass "JWT"
 else
     log_fail "JWT"
@@ -187,7 +190,7 @@ fi
 echo ""
 echo "--- 8. OpenAPI ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_openapi.mojo" 2>&1 | tee /tmp/nova_openapi_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_openapi.mojo" 2>&1 | tee /tmp/nova_openapi_test.log; then
     log_pass "OpenAPI"
 else
     log_fail "OpenAPI"
@@ -200,7 +203,7 @@ fi
 echo ""
 echo "--- 9. SSE ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_sse.mojo" 2>&1 | tee /tmp/nova_sse_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_sse.mojo" 2>&1 | tee /tmp/nova_sse_test.log; then
     log_pass "SSE"
 else
     log_fail "SSE"
@@ -213,7 +216,7 @@ fi
 echo ""
 echo "--- 10. TestClient ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_testclient.mojo" 2>&1 | tee /tmp/nova_testclient_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_testclient.mojo" 2>&1 | tee /tmp/nova_testclient_test.log; then
     log_pass "TestClient"
 else
     log_fail "TestClient"
@@ -226,7 +229,7 @@ fi
 echo ""
 echo "--- 11. JSON Response ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_json_response.mojo" 2>&1 | tee /tmp/nova_json_resp_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_json_response.mojo" 2>&1 | tee /tmp/nova_json_resp_test.log; then
     log_pass "JSON Response"
 else
     log_fail "JSON Response"
@@ -239,7 +242,7 @@ fi
 echo ""
 echo "--- 12. Exception Handler ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_exception.mojo" 2>&1 | tee /tmp/nova_exception_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_exception.mojo" 2>&1 | tee /tmp/nova_exception_test.log; then
     log_pass "Exception Handler"
 else
     log_fail "Exception Handler"
@@ -252,7 +255,7 @@ fi
 echo ""
 echo "--- 13. Lifecycle Hooks ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_lifecycle.mojo" 2>&1 | tee /tmp/nova_lifecycle_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_lifecycle.mojo" 2>&1 | tee /tmp/nova_lifecycle_test.log; then
     log_pass "Lifecycle Hooks"
 else
     log_fail "Lifecycle Hooks"
@@ -265,7 +268,7 @@ fi
 echo ""
 echo "--- 14. Middleware Library ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_middlewares.mojo" 2>&1 | tee /tmp/nova_mw_lib_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_middlewares.mojo" 2>&1 | tee /tmp/nova_mw_lib_test.log; then
     log_pass "middleware library"
 else
     log_fail "middleware library"
@@ -278,7 +281,7 @@ fi
 echo ""
 echo "--- 15. Connection Pool ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_pool.mojo" 2>&1 | tee /tmp/nova_pool_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_pool.mojo" 2>&1 | tee /tmp/nova_pool_test.log; then
     log_pass "connection pool"
 else
     log_fail "connection pool"
@@ -291,7 +294,7 @@ fi
 echo ""
 echo "--- 16. Body Size Limit ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_body_limit.mojo" 2>&1 | tee /tmp/nova_body_limit_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_body_limit.mojo" 2>&1 | tee /tmp/nova_body_limit_test.log; then
     log_pass "body size limit"
 else
     log_fail "body size limit"
@@ -304,7 +307,7 @@ fi
 echo ""
 echo "--- 17. Content Negotiation ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_negotiation.mojo" 2>&1 | tee /tmp/nova_negotiation_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_negotiation.mojo" 2>&1 | tee /tmp/nova_negotiation_test.log; then
     log_pass "content negotiation"
 else
     log_fail "content negotiation"
@@ -317,7 +320,7 @@ fi
 echo ""
 echo "--- 18. Static Files ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_static.mojo" 2>&1 | tee /tmp/nova_static_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_static.mojo" 2>&1 | tee /tmp/nova_static_test.log; then
     log_pass "static files"
 else
     log_fail "static files"
@@ -330,7 +333,7 @@ fi
 echo ""
 echo "--- 19. Template Engine ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_template.mojo" 2>&1 | tee /tmp/nova_template_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_template.mojo" 2>&1 | tee /tmp/nova_template_test.log; then
     log_pass "template engine"
 else
     log_fail "template engine"
@@ -343,7 +346,7 @@ fi
 echo ""
 echo "--- 20. OpenAPI Auto ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_openapi_auto.mojo" 2>&1 | tee /tmp/nova_openapi_auto_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_openapi_auto.mojo" 2>&1 | tee /tmp/nova_openapi_auto_test.log; then
     log_pass "OpenAPI auto-derivation"
 else
     log_fail "OpenAPI auto-derivation"
@@ -356,7 +359,7 @@ fi
 echo ""
 echo "--- 21. WebSocket Rooms ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_wsroom.mojo" 2>&1 | tee /tmp/nova_wsroom_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_wsroom.mojo" 2>&1 | tee /tmp/nova_wsroom_test.log; then
     log_pass "WebSocket rooms"
 else
     log_fail "WebSocket rooms"
@@ -369,7 +372,7 @@ fi
 echo ""
 echo "--- 22. MCP Server ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_mcp.mojo" 2>&1 | tee /tmp/nova_mcp_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_mcp.mojo" 2>&1 | tee /tmp/nova_mcp_test.log; then
     log_pass "MCP server"
 else
     log_fail "MCP server"
@@ -382,7 +385,7 @@ fi
 echo ""
 echo "--- 23. LLM Provider ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_llm_provider.mojo" 2>&1 | tee /tmp/nova_llm_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_llm_provider.mojo" 2>&1 | tee /tmp/nova_llm_test.log; then
     log_pass "LLM provider"
 else
     log_fail "LLM provider"
@@ -395,7 +398,7 @@ fi
 echo ""
 echo "--- 24. SSE Streaming ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_sse_streaming.mojo" 2>&1 | tee /tmp/nova_sse_streaming_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_sse_streaming.mojo" 2>&1 | tee /tmp/nova_sse_streaming_test.log; then
     log_pass "SSE streaming"
 else
     log_fail "SSE streaming"
@@ -408,7 +411,7 @@ fi
 echo ""
 echo "--- 25. SSE Auth & Heartbeat ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_sse_auth_heartbeat.mojo" 2>&1 | tee /tmp/nova_sse_auth_heartbeat_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_sse_auth_heartbeat.mojo" 2>&1 | tee /tmp/nova_sse_auth_heartbeat_test.log; then
     log_pass "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)"
 else
     log_fail "sse-auth-heartbeat (Bearer/query auth + interval heartbeat)"
@@ -421,7 +424,7 @@ fi
 echo ""
 echo "--- 26. Anthropic LLM Provider ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_llm_anthropic.mojo" 2>&1 | tee /tmp/nova_llm_anthropic_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_llm_anthropic.mojo" 2>&1 | tee /tmp/nova_llm_anthropic_test.log; then
     log_pass "anthropic-llm (native HTTP provider + mock e2e)"
 else
     log_fail "anthropic-llm (native HTTP provider + mock e2e)"
@@ -434,7 +437,7 @@ fi
 echo ""
 echo "--- 27. OpenAI LLM Provider (native HTTP) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_llm_openai_e2e.mojo" 2>&1 | tee /tmp/nova_llm_openai_e2e_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_llm_openai_e2e.mojo" 2>&1 | tee /tmp/nova_llm_openai_e2e_test.log; then
     log_pass "openai-llm-e2e (native HTTP provider + mock e2e)"
 else
     log_fail "openai-llm-e2e (native HTTP provider + mock e2e)"
@@ -447,7 +450,7 @@ fi
 echo ""
 echo "--- 28. Streaming Response (background + NDJSON) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_streaming.mojo" 2>&1 | tee /tmp/nova_streaming_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_streaming.mojo" 2>&1 | tee /tmp/nova_streaming_test.log; then
     log_pass "streaming (background producer + NDJSON + builder)"
 else
     log_fail "streaming (background producer + NDJSON + builder)"
@@ -460,7 +463,7 @@ fi
 echo ""
 echo "--- 29. Distributed Tracing (W3C traceparent + spans) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_tracing.mojo" 2>&1 | tee /tmp/nova_tracing_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_tracing.mojo" 2>&1 | tee /tmp/nova_tracing_test.log; then
     log_pass "tracing (W3C traceparent + span tree + middleware)"
 else
     log_fail "tracing (W3C traceparent + span tree + middleware)"
@@ -473,7 +476,7 @@ fi
 echo ""
 echo "--- 30. File Log Rotation (size-rotating NDJSON sink) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_logfile.mojo" 2>&1 | tee /tmp/nova_logfile_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_logfile.mojo" 2>&1 | tee /tmp/nova_logfile_test.log; then
     log_pass "file logging (RotatingFileHandler + backup cap + close/reconfigure)"
 else
     log_fail "file logging (RotatingFileHandler + backup cap + close/reconfigure)"
@@ -486,7 +489,7 @@ fi
 echo ""
 echo "--- 31. W3C tracestate (vendor state propagation) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_tracestate.mojo" 2>&1 | tee /tmp/nova_tracestate_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_tracestate.mojo" 2>&1 | tee /tmp/nova_tracestate_test.log; then
     log_pass "tracestate (parse/validate/build + upsert/remove + middleware pass-through)"
 else
     log_fail "tracestate (parse/validate/build + upsert/remove + middleware pass-through)"
@@ -499,7 +502,7 @@ fi
 echo ""
 echo "--- 32. Request-body Validation (nova.validation) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_validation.mojo" 2>&1 | tee /tmp/nova_validation_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_validation.mojo" 2>&1 | tee /tmp/nova_validation_test.log; then
     log_pass "request-body validation (Field/Schema/422 error responses)"
 else
     log_fail "request-body validation (Field/Schema/422 error responses)"
@@ -512,7 +515,7 @@ fi
 echo ""
 echo "--- 33. Package facade (from nova import ... top-level re-exports) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_package_facade.mojo" 2>&1 | tee /tmp/nova_facade_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_package_facade.mojo" 2>&1 | tee /tmp/nova_facade_test.log; then
     log_pass "package facade (top-level re-exports + Field alias + Nova/TestClient)"
 else
     log_fail "package facade (top-level re-exports + Field alias + Nova/TestClient)"
@@ -525,7 +528,7 @@ fi
 echo ""
 echo "--- 34. Background Tasks ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_background_tasks.mojo" 2>&1 | tee /tmp/nova_bg_tasks_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_background_tasks.mojo" 2>&1 | tee /tmp/nova_bg_tasks_test.log; then
     log_pass "background tasks"
 else
     log_fail "background tasks"
@@ -538,7 +541,7 @@ fi
 echo ""
 echo "--- 35. Event Bus ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_event_bus.mojo" 2>&1 | tee /tmp/nova_event_bus_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_event_bus.mojo" 2>&1 | tee /tmp/nova_event_bus_test.log; then
     log_pass "event bus"
 else
     log_fail "event bus"
@@ -551,7 +554,7 @@ fi
 echo ""
 echo "--- 36. Security ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_security.mojo" 2>&1 | tee /tmp/nova_security_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_security.mojo" 2>&1 | tee /tmp/nova_security_test.log; then
     log_pass "security (CSRF + headers)"
 else
     log_fail "security (CSRF + headers)"
@@ -564,7 +567,7 @@ fi
 echo ""
 echo "--- 37. Response Cache ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_response_cache.mojo" 2>&1 | tee /tmp/nova_cache_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_response_cache.mojo" 2>&1 | tee /tmp/nova_cache_test.log; then
     log_pass "response cache"
 else
     log_fail "response cache"
@@ -577,7 +580,7 @@ fi
 echo ""
 echo "--- 38. API Versioning ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_api_versioning.mojo" 2>&1 | tee /tmp/nova_api_ver_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_api_versioning.mojo" 2>&1 | tee /tmp/nova_api_ver_test.log; then
     log_pass "API versioning"
 else
     log_fail "API versioning"
@@ -590,7 +593,7 @@ fi
 echo ""
 echo "--- 39. Hot Reload ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_hot_reload.mojo" 2>&1 | tee /tmp/nova_hot_reload_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_hot_reload.mojo" 2>&1 | tee /tmp/nova_hot_reload_test.log; then
     log_pass "hot reload"
 else
     log_fail "hot reload"
@@ -603,7 +606,7 @@ fi
 echo ""
 echo "--- 40. Migration V2 ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_migration_v2.mojo" 2>&1 | tee /tmp/nova_mig_v2_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_migration_v2.mojo" 2>&1 | tee /tmp/nova_mig_v2_test.log; then
     log_pass "migration v2"
 else
     log_fail "migration v2"
@@ -616,7 +619,7 @@ fi
 echo ""
 echo "--- 41. DevTools ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_devtools.mojo" 2>&1 | tee /tmp/nova_devtools_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_devtools.mojo" 2>&1 | tee /tmp/nova_devtools_test.log; then
     log_pass "devtools"
 else
     log_fail "devtools"
@@ -629,7 +632,7 @@ fi
 echo ""
 echo "--- 42. GraphQL ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_graphql.mojo" 2>&1 | tee /tmp/nova_graphql_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_graphql.mojo" 2>&1 | tee /tmp/nova_graphql_test.log; then
     log_pass "graphql"
 else
     log_fail "graphql"
@@ -642,7 +645,7 @@ fi
 echo ""
 echo "--- 43. A2A Protocol ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_a2a.mojo" 2>&1 | tee /tmp/nova_a2a_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_a2a.mojo" 2>&1 | tee /tmp/nova_a2a_test.log; then
     log_pass "A2A protocol"
 else
     log_fail "A2A protocol"
@@ -655,7 +658,7 @@ fi
 echo ""
 echo "--- 44. Observability ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_observability.mojo" 2>&1 | tee /tmp/nova_observability_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_observability.mojo" 2>&1 | tee /tmp/nova_observability_test.log; then
     log_pass "observability (metrics + health + structured logs)"
 else
     log_fail "observability (metrics + health + structured logs)"
@@ -668,7 +671,7 @@ fi
 echo ""
 echo "--- 45. MCP Client ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_mcp_client.mojo" 2>&1 | tee /tmp/nova_mcp_client_test.log; then
     log_pass "MCP client (handshake + tools + resources + SSE)"
 else
     log_fail "MCP client (handshake + tools + resources + SSE)"
@@ -681,28 +684,28 @@ fi
 echo ""
 echo "--- 46. Agent Orchestration Engine ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent.mojo" 2>&1 | tee /tmp/nova_agent_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent.mojo" 2>&1 | tee /tmp/nova_agent_test.log; then
     log_pass "agent (LLM tool-calling loop over MCP tools)"
 else
     log_fail "agent (LLM tool-calling loop over MCP tools)"
     cat /tmp/nova_agent_test.log
 fi
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_http.mojo" 2>&1 | tee /tmp/nova_agent_http_test.log; then
     log_pass "agent-http (POST /agent endpoint over TestClient)"
 else
     log_fail "agent-http (POST /agent endpoint over TestClient)"
     cat /tmp/nova_agent_http_test.log
 fi
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_hitl.mojo" 2>&1 | tee /tmp/nova_agent_hitl_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_hitl.mojo" 2>&1 | tee /tmp/nova_agent_hitl_test.log; then
     log_pass "agent-hitl (approval lifecycle over POST /agent)"
 else
     log_fail "agent-hitl (approval lifecycle over POST /agent)"
     cat /tmp/nova_agent_hitl_test.log
 fi
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_persist.mojo" 2>&1 | tee /tmp/nova_agent_persist_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_persist.mojo" 2>&1 | tee /tmp/nova_agent_persist_test.log; then
     log_pass "agent-persist (SQLite durability: approvals/tasks/SSE history)"
 else
     log_fail "agent-persist (SQLite durability: approvals/tasks/SSE history)"
@@ -721,7 +724,7 @@ if [ "$RUN_API" -eq 1 ]; then
     # in imported modules (auth.mojo, models.mojo, etc.).
     if [ ! -f "$PROJECT_ROOT/nova" ] || find "$PROJECT_ROOT/src" -name "*.mojo" -newer "$PROJECT_ROOT/nova" 2>/dev/null | grep -q .; then
         echo "Building Nova server (source changes detected)..."
-        if ! pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -I /home/rontom/mojo_project/flare/src -o "$PROJECT_ROOT/nova" 2>&1; then
+        if ! pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -I "$FLARE_SRC" -o "$PROJECT_ROOT/nova" 2>&1; then
             log_fail "server build"
             exit 3
         fi
@@ -776,7 +779,7 @@ fi
 echo ""
 echo "--- 48. A2A Client ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_a2a_client.mojo" 2>&1 | tee /tmp/nova_a2a_client_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_a2a_client.mojo" 2>&1 | tee /tmp/nova_a2a_client_test.log; then
     log_pass "A2A client (card + tasks + messages + artifacts)"
 else
     log_fail "A2A client (card + tasks + messages + artifacts)"
@@ -789,7 +792,7 @@ fi
 echo ""
 echo "--- 49. Agent Peer Routing ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_peers.mojo" 2>&1 | tee /tmp/nova_agent_peers_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_peers.mojo" 2>&1 | tee /tmp/nova_agent_peers_test.log; then
     log_pass "agent-peers (call_agent tool routes subtasks to peer agents)"
 else
     log_fail "agent-peers (call_agent tool routes subtasks to peer agents)"
@@ -802,7 +805,7 @@ fi
 echo ""
 echo "--- 50. Agent Pipeline Orchestration ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_pipeline.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_pipeline.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_test.log; then
     log_pass "agent-pipeline (sequential + parallel groups + output recording)"
 else
     log_fail "agent-pipeline (sequential + parallel groups + output recording)"
@@ -815,7 +818,7 @@ fi
 echo ""
 echo "--- 51. Agent Pipeline HTTP ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_pipeline_http.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_http_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_pipeline_http.mojo" 2>&1 | tee /tmp/nova_agent_pipeline_http_test.log; then
     log_pass "agent-pipeline-http (register_pipeline + background runs + persistence)"
 else
     log_fail "agent-pipeline-http (register_pipeline + background runs + persistence)"
@@ -828,7 +831,7 @@ fi
 echo ""
 echo "--- 52. Multi-Agent Orchestration ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_agent_multi.mojo" 2>&1 | tee /tmp/nova_agent_multi_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_agent_multi.mojo" 2>&1 | tee /tmp/nova_agent_multi_test.log; then
     log_pass "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)"
 else
     log_fail "agent-multi (MultiAgentOrchestrator decompose + parallel + aggregate)"
@@ -851,7 +854,7 @@ if [ "$RUN_API" -eq 1 ]; then
     fi
 
     # Build the dedicated HTTPS test server (blocks, so run as a binary).
-    if ! pixi run mojo build -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/https_server.mojo" \
+    if ! pixi run mojo build -I src -I "$FLARE_SRC" "$SCRIPT_DIR/https_server.mojo" \
         -o /tmp/nova_https_test 2>&1; then
         log_fail "https server build"
         exit 3
@@ -925,7 +928,7 @@ fi
 echo ""
 echo "--- 54. LLM Extra Providers (multi-vendor + cost + fallback) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_llm_extra.mojo" 2>&1 | tee /tmp/nova_llm_extra_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_llm_extra.mojo" 2>&1 | tee /tmp/nova_llm_extra_test.log; then
     log_pass "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)"
 else
     log_fail "llm-extra (multi-vendor providers + token estimation + cost ledger + fallback)"
@@ -941,7 +944,7 @@ if [ "$RUN_API" -eq 1 ]; then
 
     # Build if needed
     if [ ! -f "$PROJECT_ROOT/nova" ]; then
-        pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -I /home/rontom/mojo_project/flare/src -o "$PROJECT_ROOT/nova"
+        pixi run mojo build "$PROJECT_ROOT/src/main.mojo" -I "$FLARE_SRC" -o "$PROJECT_ROOT/nova"
     fi
 
     # Start server with 4 workers for benchmark
@@ -985,7 +988,7 @@ fi
 echo ""
 echo "--- 56. OTLP Export (zero-SDK OTLP/HTTP exporter) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_otlp.mojo" 2>&1 | tee /tmp/nova_otlp_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_otlp.mojo" 2>&1 | tee /tmp/nova_otlp_test.log; then
     log_pass "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)"
 else
     log_fail "otlp-export (OTLP/HTTP+JSON payload + mock collector + async)"
@@ -998,7 +1001,7 @@ fi
 echo ""
 echo "--- 57. AsyncEngine (asyncpg-backed async ORM) ---"
 
-if pixi run mojo run -I src -I /home/rontom/mojo_project/flare/src "$SCRIPT_DIR/test_async_orm.mojo" 2>&1 | tee /tmp/nova_async_orm_test.log; then
+if pixi run mojo run -I src -I "$FLARE_SRC" "$SCRIPT_DIR/test_async_orm.mojo" 2>&1 | tee /tmp/nova_async_orm_test.log; then
     if grep -q "SKIP:" /tmp/nova_async_orm_test.log; then
         log_skip "async-orm (asyncpg or PostgreSQL unavailable)"
     else

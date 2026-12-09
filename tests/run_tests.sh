@@ -28,6 +28,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+# Flare source lives outside this repo; override on other machines.
+FLARE_SRC="${NOVA_FLARE_SRC:-/home/rontom/mojo_project/flare/src}"
+
 # Ensure compiled .so libraries are discoverable (libflare_tls.so,
 # libflare_rustls_quic.so, etc.) — they live in the pixi env and in
 # src/build/ as a bare-checkout fallback.
@@ -1352,7 +1355,7 @@ run_case "test_gateway_wsgi_asgi.mojo" "wsgi-asgi gateway (PEP 3333 + ASGI 3.0 b
 echo ""
 echo "--- 63. SQLite FFI Driver (pure-Mojo bind loop) ---"
 
-if nova_build "$SCRIPT_DIR/test_sqlite_ffi.mojo" /tmp/nova_sqlite_ffi_test -I /home/rontom/mojo_project/flare/src -Xlinker -lsqlite3 2>&1; then
+if nova_build "$SCRIPT_DIR/test_sqlite_ffi.mojo" /tmp/nova_sqlite_ffi_test -I "$FLARE_SRC" -Xlinker -lsqlite3 2>&1; then
     if /tmp/nova_sqlite_ffi_test 2>&1 | tee /tmp/nova_sqlite_ffi_test.log; then
         log_pass "sqlite-ffi (CRUD/types/executemany fast path/transactions)"
     else
