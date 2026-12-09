@@ -101,6 +101,14 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/benchmarks.md` 的源码复现路径漏了链接参数**：两处 `mojo build -I src src/main.mojo -o nova`
+  没有 `-lpython3.14 -lsqlite3`，实测报 `undefined reference to PyGILState_Ensure/Release`。
+  改为带双库参数；`-L` 用 `$PWD/.pixi/envs/default/lib` 而非 `$CONDA_PREFIX/lib`——bash 在 `pixi run`
+  激活环境前就展开后者，会拿到系统 anaconda 的 lib 目录。另在命令块说明该坑。
+  `check_example_tasks.py` 把 `benchmarks.md` 纳入第 8 个读者面，并新增逻辑行 build 检查
+  （合并反斜杠续行）；修复前精确报 line 225/246，修复后绿。`./nova` 检查收窄到 deployment：
+  基准里的 `./nova` 是本地构建产物，不是缺失的发布文件。
+
 - **`docs/getting-started.md` 的安装验证引用了尚未创建的文件**：方式 B 第 4 步在写 `main.mojo`
   之前就让玩家跑 `pixi run mojo run main.mojo`，照抄必然 `file not found`。改为用独立最小探针
   `/tmp/nova_probe.mojo` 验证发布包（实测输出 `Nova OK`），真正的应用仍在第 5 步创建。

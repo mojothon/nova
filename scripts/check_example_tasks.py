@@ -11,8 +11,9 @@ therefore compile first, with both libraries linked:
         -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./todo-api
 
 `docs/examples/<tutorial>/pixi.toml`, the matching `docs/tutorial*.md`
-snippets, the examples' READMEs, and the `docs/deployment.md` demo are the
-surfaces a reader copies.  Prose commands matter too:
+snippets, the examples' READMEs, the `docs/deployment.md` demo, and the
+`docs/benchmarks.md` source-reproduction commands are the surfaces a reader
+copies.  Prose commands matter too:
 `pixi run mojo run src/main.mojo` bypasses the linked task and fails the
 same way, so it is rejected as well.  `tutorial_smoke.sh` compiles with
 `-I src`, so it never exercises the published-package link path and cannot
@@ -36,6 +37,10 @@ LINK_PYTHON = re.compile(r'-lpython(\d+)\.(\d+)')
 # Prose snippets are copied too: `pixi run mojo run src/main.mojo` bypasses
 # the linked task and fails on sqlite3/PyGIL even though the manifest is right.
 JIT_FILE = re.compile(r'\bmojo\s+run\b[^\n]*?\.mojo\b')
+BUILD_FILE = re.compile(r'\bmojo\s+build\b[^\n]*?\.mojo\b')
+# Prose build snippets must link the same two libs as the task lines.  A
+# backslash-continued command is checked as one logical line.
+PROSE_REQUIRED = ("-Xlinker", "-L", "-lpython3.14", "-lsqlite3")
 # The fallback gate in deployment.md used to start `./nova`, a binary the
 # published package does not ship.  The dev build produces `./nova-dev`.
 STALE_NOVA_BIN = re.compile(r'(?m)^\s*\./nova\s+')
@@ -49,7 +54,10 @@ TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/tutorial-bookmarks.md",
              # The repo demo also pulls HTTP/3/SQLite symbols; its JIT line
              # fails with `Symbols not found: PyGILState_*`.
-             "docs/deployment.md")
+             "docs/deployment.md",
+             # Same demo, compiled for the benchmark: the source path needs
+             # the identical link flags even though it never runs the JIT.
+             "docs/benchmarks.md")
 REQUIRED = ("-Xlinker", "-L$CONDA_PREFIX/lib", "-lpython3.14", "-lsqlite3")
 
 
@@ -69,6 +77,29 @@ def check_line(path: str, lineno: int, name: str, cmd: str) -> list[str]:
                 f"{', '.join(missing)} (published package link failure)"
             )
     return problems
+
+
+def logical_commands(path: str) -> list[tuple[int, str]]:
+    """Join backslash-continued shell lines, keeping the first line number."""
+    result: list[tuple[int, str]] = []
+    buf = ""
+    start = 0
+    with io.open(path, encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            stripped = line.rstrip("\n")
+            if not buf:
+                start = lineno
+                buf = stripped
+            else:
+                buf += " " + stripped.strip()
+            if buf.rstrip().endswith("\\"):
+                buf = buf.rstrip()[:-1]
+            else:
+                result.append((start, buf))
+                buf = ""
+    if buf:
+        result.append((start, buf))
+    return result
 
 
 def check_getting_started_order(path: str) -> list[str]:
@@ -115,7 +146,10 @@ def main() -> int:
                             "bare `mojo run` — copy-paste JIT cannot resolve "
                             "sqlite3/PyGIL; use the linked build task"
                         )
-                    if STALE_NOVA_BIN.search(line):
+                    # In benchmarks.md `./nova` is the locally built binary,
+                    # not a shipped fallback; only the deployment doc lies.
+                    if (path == "docs/deployment.md"
+                            and STALE_NOVA_BIN.search(line)):
                         problems.append(
                             f"{path}:{lineno}: fallback starts `./nova`, which "
                             "is not shipped; use the built `./nova-dev`"
@@ -135,6 +169,17 @@ def main() -> int:
                 problems.append(
                     f"{path}: tasks link libpython{link[0]}.{link[1]}, but the "
                     f"python pin ({where}) does not require that minor"
+                )
+
+    for path in TUTORIALS:
+        for lineno, cmd in logical_commands(path):
+            if not BUILD_FILE.search(cmd):
+                continue
+            missing = [flag for flag in PROSE_REQUIRED if flag not in cmd]
+            if missing:
+                problems.append(
+                    f"{path}:{lineno}: prose build omits "
+                    f"{', '.join(missing)} (published package link failure)"
                 )
 
     problems += check_getting_started_order(GETTING_STARTED)

@@ -222,7 +222,10 @@ CI 中 Worker 数按 runner 核数缩放（`WORKERS = min(4, nproc)`），8 核 
 
 ```bash
 # 1. 编译应用（注意：`pixi run build` 是 conda 打包 task，压测复现须用 mojo build 直接编译）
-pixi run mojo build -I src src/main.mojo -o nova
+#    -L 用 $PWD/.pixi/envs/default/lib：bash 会在 pixi 激活前展开 $CONDA_PREFIX，
+#    那样会拿到系统 python 的 lib 目录，找不到 libpython3.14。
+pixi run mojo build -I src src/main.mojo -o nova \
+  -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
 
 # 2. 启动 4-Worker 服务（SO_REUSEPORT 内核分发；单进程基准用 `./nova`）
 ./nova --workers 4
@@ -243,7 +246,8 @@ brew install wrk               # macOS
 ### 编译并启动
 
 ```bash
-pixi run mojo build -I src src/main.mojo -o nova
+pixi run mojo build -I src src/main.mojo -o nova \
+  -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
 ./nova --workers 4
 ```
 
@@ -289,7 +293,7 @@ python3 tests/bench.py --baseline               # 记录当前基线
 
 ## First-party 属性声明
 
-本报告全部性能数值均为 **first-party 自测**：由本仓库作者在「测试环境」单台 i7-9700K（Linux x86_64）上以 `wrk` 4.1.0 测得，对应「软件版本快照」所列版本（Nova 0.11.1 / Mojo 1.0.0 final / MAX 26.5.0），**尚未经第三方独立复现**。对外引用（文档、对比、评审材料）请同时注明：① first-party 属性；② 软件版本快照；③ 硬件环境（绝对 QPS 不可跨机器直接对比）。两种独立复现路径：源码路径按快照版本 `pixi install` 后 `pixi run mojo build` → `./nova --workers 4` → `bash scripts/benchmark.sh`；**无工具链路径**用 `deploy/bench-repro/`（docker 一键，仅依赖发布的 Nova 包，见下节）。任何第三方复现结果与本文档口径一致时，方可用于跨框架横向对比。
+本报告全部性能数值均为 **first-party 自测**：由本仓库作者在「测试环境」单台 i7-9700K（Linux x86_64）上以 `wrk` 4.1.0 测得，对应「软件版本快照」所列版本（Nova 0.11.1 / Mojo 1.0.0 final / MAX 26.5.0），**尚未经第三方独立复现**。对外引用（文档、对比、评审材料）请同时注明：① first-party 属性；② 软件版本快照；③ 硬件环境（绝对 QPS 不可跨机器直接对比）。两种独立复现路径：源码路径按快照版本 `pixi install` 后 `mojo build`（须带 `-lpython3.14 -lsqlite3`，同[部署指南](deployment.md)）→ `./nova --workers 4` → `bash scripts/benchmark.sh`；**无工具链路径**用 `deploy/bench-repro/`（docker 一键，仅依赖发布的 Nova 包，见下节）。任何第三方复现结果与本文档口径一致时，方可用于跨框架横向对比。
 
 ## 第三方可复现基准（2026-09-07）
 
