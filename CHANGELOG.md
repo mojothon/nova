@@ -101,6 +101,11 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **部署文档的人工 fallback 启动了一个不存在的二进制**：`docs/deployment.md` 的“最小人工门禁”
+  写的是 `./nova --workers 1`，但发布包从不提供 `nova` 可执行文件。改成用前面编译步骤产出的
+  `./nova-dev`（生产环境为 `/opt/nova/nova`），并把 `./nova` 加入 `check_example_tasks.py` 的
+  过期二进制检查。实测 `/health` 返回 200。
+
 - **`docs/deployment.md` 的 JIT 启动指令实测直接失败**：文档一边解释 demo 拉入 HTTP/3/SQLite
   符号必须带 `-Xlinker`，一边把 `pixi run mojo run -I src src/main.mojo --workers 4` 列为开发选项。
   实测报 `JIT session error: Symbols not found: [ PyGILState_Release, PyGILState_Ensure ]`。

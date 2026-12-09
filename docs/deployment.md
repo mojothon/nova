@@ -123,8 +123,8 @@ pixi run /tmp/nova-cli serve --doctor --port 8080 --workers 4
 没有 doctor 可用时，最小人工门禁是：
 
 ```bash
-# 1) 二进制能起、health 能应答
-./nova --workers 1 > /tmp/nova.log 2>&1 &
+# 1) 用上面编出的 ./nova-dev 起服（生产环境换成 /opt/nova/nova）
+./nova-dev --workers 1 > /tmp/nova.log 2>&1 &
 curl -fsS http://127.0.0.1:8080/health
 # 2) 端口确实被占用（确认不是空跑）
 ss -ltnp | grep ':8080'

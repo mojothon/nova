@@ -34,6 +34,9 @@ LINK_PYTHON = re.compile(r'-lpython(\d+)\.(\d+)')
 # Prose snippets are copied too: `pixi run mojo run src/main.mojo` bypasses
 # the linked task and fails on sqlite3/PyGIL even though the manifest is right.
 JIT_FILE = re.compile(r'\bmojo\s+run\b[^\n]*?\.mojo\b')
+# The fallback gate in deployment.md used to start `./nova`, a binary the
+# published package does not ship.  The dev build produces `./nova-dev`.
+STALE_NOVA_BIN = re.compile(r'(?m)^\s*\./nova\s+')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/todo-tutorial/README.md",
              "docs/examples/bookmarks-tutorial/pixi.toml",
@@ -82,6 +85,11 @@ def main() -> int:
                             f"{path}:{lineno}: prose runs a .mojo file with "
                             "bare `mojo run` — copy-paste JIT cannot resolve "
                             "sqlite3/PyGIL; use the linked build task"
+                        )
+                    if STALE_NOVA_BIN.search(line):
+                        problems.append(
+                            f"{path}:{lineno}: fallback starts `./nova`, which "
+                            "is not shipped; use the built `./nova-dev`"
                         )
                     continue
                 checked += 1
