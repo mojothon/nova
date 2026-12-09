@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/worker.md` 与 `start_workers.sh` 仍用裸 JIT / 不存在的 `./nova`**：worker 页五处
+  `mojo run -I src src/main.mojo` 实测报 `Symbols not found: [ PyGILState_Release, PyGILState_Ensure ]`；
+  启动脚本默认 `./nova` 且两处构建提示无双库参数。改为先带 `-lpython3.14 -lsqlite3` 编译出
+  `nova-dev`，三种模式都跑 `./nova-dev`；脚本默认二进制同步改为 `./nova-dev`，错误提示给完整命令。
+  `check_example_tasks.py` 把 `worker.md` 纳入 JIT/build 扫描、`start_workers.sh` 纳入 build 扫描；
+  修复前精确报 worker.md 5 条 + 脚本 2 条，修复后绿。实测启动脚本 `/health` 返回 200。
+
 - **`CONTRIBUTING.md` 三处构建命令漏链接参数**：`mojo build -I src src/main.mojo -o nova`
   在贡献指南里出现三次都没带 `-lpython3.14 -lsqlite3`，贡献者照抄会在链接阶段报
   `undefined reference to PyGILState_*`。三处补上双库参数（`-L` 用 `$PWD/.pixi/envs/default/lib`，

@@ -48,6 +48,7 @@ PROSE_REQUIRED = ("-Xlinker", "-L", "-lpython3.14", "-lsqlite3")
 STALE_NOVA_BIN = re.compile(r'(?m)^\s*\./nova\s+')
 GETTING_STARTED = "docs/getting-started.md"
 CONTRIBUTING = "CONTRIBUTING.md"
+WORKER_LAUNCHER = "start_workers.sh"
 RUN_MAIN_MOJO = re.compile(r'\bpixi\s+run\s+mojo\s+run\s+main\.mojo\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/todo-tutorial/README.md",
@@ -60,7 +61,10 @@ TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/deployment.md",
              # Same demo, compiled for the benchmark: the source path needs
              # the identical link flags even though it never runs the JIT.
-             "docs/benchmarks.md")
+             "docs/benchmarks.md",
+             # Worker-mode page also runs the repo demo; its five JIT lines
+             # hit the same PyGIL symbol failure.
+             "docs/worker.md")
 REQUIRED = ("-Xlinker", "-L$CONDA_PREFIX/lib", "-lpython3.14", "-lsqlite3")
 
 
@@ -175,15 +179,16 @@ def main() -> int:
                 )
 
     # CONTRIBUTING's JIT lines are legitimate debug commands, so it is not in
-    # TUTORIALS, but its build commands must link the same libs as the demos.
-    for path in TUTORIALS + (CONTRIBUTING,):
+    # TUTORIALS.  Its build commands and the launcher script's build hints
+    # still need the same link flags as the demos.
+    for path in TUTORIALS + (CONTRIBUTING, WORKER_LAUNCHER):
         for lineno, cmd in logical_commands(path):
             if not BUILD_FILE.search(cmd):
                 continue
             missing = [flag for flag in PROSE_REQUIRED if flag not in cmd]
             if missing:
                 problems.append(
-                    f"{path}:{lineno}: prose build omits "
+                    f"{path}:{lineno}: build command omits "
                     f"{', '.join(missing)} (published package link failure)"
                 )
 
