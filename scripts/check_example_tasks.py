@@ -23,6 +23,8 @@ Simple apps (e.g. getting-started's hello world) are deliberately out of
 scope: they do not pull in the SQLite/Python symbols.  One separate check
 does apply to `docs/getting-started.md`: its install-verification step must
 not run `main.mojo` before the page has actually written that file.
+`CONTRIBUTING.md` build commands are checked for the link flags too, but its
+bare JIT lines stay legal as debugging aids.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ PROSE_REQUIRED = ("-Xlinker", "-L", "-lpython3.14", "-lsqlite3")
 # published package does not ship.  The dev build produces `./nova-dev`.
 STALE_NOVA_BIN = re.compile(r'(?m)^\s*\./nova\s+')
 GETTING_STARTED = "docs/getting-started.md"
+CONTRIBUTING = "CONTRIBUTING.md"
 RUN_MAIN_MOJO = re.compile(r'\bpixi\s+run\s+mojo\s+run\s+main\.mojo\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/todo-tutorial/README.md",
@@ -171,7 +174,9 @@ def main() -> int:
                     f"python pin ({where}) does not require that minor"
                 )
 
-    for path in TUTORIALS:
+    # CONTRIBUTING's JIT lines are legitimate debug commands, so it is not in
+    # TUTORIALS, but its build commands must link the same libs as the demos.
+    for path in TUTORIALS + (CONTRIBUTING,):
         for lineno, cmd in logical_commands(path):
             if not BUILD_FILE.search(cmd):
                 continue

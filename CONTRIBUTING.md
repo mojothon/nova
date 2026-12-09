@@ -24,13 +24,16 @@
 
 ```bash
 pixi install        # 安装依赖
-pixi run mojo build -I src src/main.mojo -o nova   # 构建主二进制
+# 构建主二进制（src/main.mojo 引用 PyGIL/sqlite 符号，必须链接双库）
+pixi run mojo build -I src src/main.mojo -o nova \
+  -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
 ```
 
 ## 构建
 
 ```bash
-pixi run mojo build -I src src/main.mojo -o nova
+pixi run mojo build -I src src/main.mojo -o nova \
+  -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3
 ```
 
 ## 测试
@@ -115,7 +118,7 @@ CI 门禁（`.github/workflows/ci.yml`）：
 1. 更新 CHANGELOG.md（将 `[Unreleased]` 内容整理为版本号段，遵循 Keep a Changelog）。
 2. bump 根目录 `VERSION` 文件，并同步 `pixi.toml` 的 `version` 字段。
 3. 打 tag（格式 `v<semver>`，如 `v0.5.0`）。
-4. 构建产物并验证：`pixi run mojo build -I src src/main.mojo -o nova`。
+4. 构建产物并验证：`pixi run mojo build -I src src/main.mojo -o nova -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3`。
 
 版本语义遵循 README「版本与兼容性承诺」（SemVer 2.0.0；0.x 阶段 `0.x.y → 0.x.z` 内不引入破坏性变更）。
 

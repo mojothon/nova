@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`CONTRIBUTING.md` 三处构建命令漏链接参数**：`mojo build -I src src/main.mojo -o nova`
+  在贡献指南里出现三次都没带 `-lpython3.14 -lsqlite3`，贡献者照抄会在链接阶段报
+  `undefined reference to PyGILState_*`。三处补上双库参数（`-L` 用 `$PWD/.pixi/envs/default/lib`，
+  避免 `$CONDA_PREFIX` 被 bash 提前展开）。`check_example_tasks.py` 把 `CONTRIBUTING.md` 纳入
+  build 检查但不纳入 JIT 检查——单文件裸 JIT 仍是合法调试手段；修复前精确报
+  line 27/33/118，修复后绿。
+
 - **`docs/benchmarks.md` 的源码复现路径漏了链接参数**：两处 `mojo build -I src src/main.mojo -o nova`
   没有 `-lpython3.14 -lsqlite3`，实测报 `undefined reference to PyGILState_Ensure/Release`。
   改为带双库参数；`-L` 用 `$PWD/.pixi/envs/default/lib` 而非 `$CONDA_PREFIX/lib`——bash 在 `pixi run`
