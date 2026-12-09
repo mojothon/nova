@@ -19,7 +19,7 @@
 
 ```bash
 pixi install                       # 建好教程环境(mojo + 发布的 nova)
-pixi run mojo run ch2/src/main.mojo        # 跑某一章的服务
+pixi run mojo build ch2/src/main.mojo -o todo-ch2 -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./todo-ch2  # 跑某一章的服务
 pixi run run                       # 跑终点态服务(src/main.mojo)
 pixi run test                      # 终点态端到端测试(src/test_todo.mojo)
 ```
@@ -28,4 +28,5 @@ pixi run test                      # 终点态端到端测试(src/test_todo.mojo
 
 - 环境依赖已声明 `bcrypt`/`jinja2`(发布的 nova 包 run-deps 不含它们,但 `nova.security.hash` 与 `TemplateResponse.jinja2` 运行时需要);教程根出现新 `pixi.lock` 属运行产物,勿提交。
 - 服务或测试会在工作目录生成 SQLite 文件(`todo.db`/`test_todo.db` 等,含 `-shm`/`-wal`),属本地运行产物,删除即可。
+- 阶段快照里的 ORM 应用也必须 `mojo build` 带 `-lpython3.14`/`-lsqlite3`;裸 JIT 解析不了这两个库的符号。
 - 仓库 CI 的 `pixi run tutorial-smoke` 会逐章编译本教程并跑终点态冒烟,与正文代码保持同步。

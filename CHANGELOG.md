@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **示例 README 的章节快照仍教裸 JIT**：上一轮只修了 `pixi.toml` 与两份教程正文，
+  `docs/examples/{todo,bookmarks}-tutorial/README.md` 里还有 3 处
+  `pixi run mojo run ch2/ch3/ch6/src/....mojo`。这些快照都是 ORM 应用，裸 JIT 解析不了
+  sqlite3/PyGIL。README 改为显式 `mojo build` + 双库参数 + 执行，并补一句阶段快照的说明。
+  `check_example_tasks.py` 的扫描面从 4 扩到 6（加入两份 README），3 条先全红后绿。
+
 - **`tutorial-bookmarks.md` 正文 7 处命令绕过链接任务**：同一文件 manifest 已正确用
   `mojo build ... -lpython3.14 -lsqlite3`，正文却反复教 `pixi run mojo run src/main.mojo`（含
   `ch6/` 阶段快照的入口与测试）。裸 JIT 解析不了 sqlite3/PyGIL，读者照抄就挂。普通运行改为

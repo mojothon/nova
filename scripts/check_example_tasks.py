@@ -10,8 +10,9 @@ therefore compile first, with both libraries linked:
         -Xlinker -L$CONDA_PREFIX/lib \\
         -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./todo-api
 
-`docs/examples/<tutorial>/pixi.toml` and the matching `docs/tutorial*.md`
-snippets are the surfaces a reader copies.  Prose commands matter too:
+`docs/examples/<tutorial>/pixi.toml`, the matching `docs/tutorial*.md`
+snippets, and the examples' READMEs are the surfaces a reader copies.
+Prose commands matter too:
 `pixi run mojo run src/main.mojo` bypasses the linked task and fails the
 same way, so it is rejected as well.  `tutorial_smoke.sh` compiles with
 `-I src`, so it never exercises the published-package link path and cannot
@@ -34,7 +35,9 @@ LINK_PYTHON = re.compile(r'-lpython(\d+)\.(\d+)')
 # the linked task and fails on sqlite3/PyGIL even though the manifest is right.
 JIT_FILE = re.compile(r'\bmojo\s+run\s+\S+\.mojo\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
+             "docs/examples/todo-tutorial/README.md",
              "docs/examples/bookmarks-tutorial/pixi.toml",
+             "docs/examples/bookmarks-tutorial/README.md",
              "docs/tutorial.md",
              "docs/tutorial-bookmarks.md")
 REQUIRED = ("-Xlinker", "-L$CONDA_PREFIX/lib", "-lpython3.14", "-lsqlite3")
