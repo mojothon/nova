@@ -76,11 +76,18 @@ pixi add nova "mojo>=1.2.0,<2"
 pixi install
 ```
 
-验证安装：
+验证安装（此时还没写 `main.mojo`，用一个最小探针即可）：
 
 ```bash
+cat > /tmp/nova_probe.mojo <<'EOF'
+from nova import Nova
+
+def main() raises:
+    var app = Nova()
+    print("Nova OK")
+EOF
 # 发布包里 nova.mojoc 已在 mojo 默认搜索路径中，无需 -I
-pixi run mojo run main.mojo
+pixi run mojo run /tmp/nova_probe.mojo
 ```
 
 ### 5. 编写应用入口

@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`docs/getting-started.md` 的安装验证引用了尚未创建的文件**：方式 B 第 4 步在写 `main.mojo`
+  之前就让玩家跑 `pixi run mojo run main.mojo`，照抄必然 `file not found`。改为用独立最小探针
+  `/tmp/nova_probe.mojo` 验证发布包（实测输出 `Nova OK`），真正的应用仍在第 5 步创建。
+  `check_example_tasks.py` 新增顺序检查：首次 `mojo run main.mojo` 必须晚于首个 `def main()`
+  出现；修复前精确报 `line 83`，修复后绿。
+
 - **开发机 `HTTP_PROXY` 让两条本地回环测试门禁假失败**：`NO_PROXY` 只有 CIDR 写法
   `127.0.0.0/8`，Python `urllib` 与 flare 都不按 CIDR 绕过，把 127.0.0.1 stub 请求送到
   `127.0.0.1:42913`，`python-sdk` 7/8 error、`http-policy` 整段 NetworkError。

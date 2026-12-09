@@ -19,7 +19,9 @@ same way, so it is rejected as well.  `tutorial_smoke.sh` compiles with
 catch this drift — hence this static check.
 
 Simple apps (e.g. getting-started's hello world) are deliberately out of
-scope: they do not pull in the SQLite/Python symbols.
+scope: they do not pull in the SQLite/Python symbols.  One separate check
+does apply to `docs/getting-started.md`: its install-verification step must
+not run `main.mojo` before the page has actually written that file.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ JIT_FILE = re.compile(r'\bmojo\s+run\b[^\n]*?\.mojo\b')
 # The fallback gate in deployment.md used to start `./nova`, a binary the
 # published package does not ship.  The dev build produces `./nova-dev`.
 STALE_NOVA_BIN = re.compile(r'(?m)^\s*\./nova\s+')
+GETTING_STARTED = "docs/getting-started.md"
+RUN_MAIN_MOJO = re.compile(r'\bpixi\s+run\s+mojo\s+run\s+main\.mojo\b')
 TUTORIALS = ("docs/examples/todo-tutorial/pixi.toml",
              "docs/examples/todo-tutorial/README.md",
              "docs/examples/bookmarks-tutorial/pixi.toml",
@@ -65,6 +69,31 @@ def check_line(path: str, lineno: int, name: str, cmd: str) -> list[str]:
                 f"{', '.join(missing)} (published package link failure)"
             )
     return problems
+
+
+def check_getting_started_order(path: str) -> list[str]:
+    """The install check must not run a file the page has not written yet."""
+    first_run: int | None = None
+    first_def: int | None = None
+    in_mojo_fence = False
+    with io.open(path, encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            if first_run is None and RUN_MAIN_MOJO.search(line):
+                first_run = lineno
+            if line.strip() == "```mojo":
+                in_mojo_fence = True
+            elif in_mojo_fence and line.strip() == "```":
+                in_mojo_fence = False
+            elif (in_mojo_fence and first_def is None
+                  and re.match(r'\s*def\s+main\s*\(', line)):
+                first_def = lineno
+
+    if first_run is not None and first_def is not None and first_run < first_def:
+        return [
+            f"{path}:{first_run}: verifies install by running main.mojo "
+            f"before the page writes it (first `def main()` at line {first_def})"
+        ]
+    return []
 
 
 def main() -> int:
@@ -107,6 +136,8 @@ def main() -> int:
                     f"{path}: tasks link libpython{link[0]}.{link[1]}, but the "
                     f"python pin ({where}) does not require that minor"
                 )
+
+    problems += check_getting_started_order(GETTING_STARTED)
 
     if problems:
         print("ORM tutorial tasks would fail for a reader:", file=sys.stderr)
