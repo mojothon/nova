@@ -6,7 +6,7 @@
 # 两周无人发现 —— 不是门禁失效，是没有一个「一次跑完、红了一眼看见」的入口。
 #
 # 两种模式：
-#   bash scripts/gates.sh          # fast：静态门禁 + 冒烟，~60–80s，挂在 pre-push 上
+#   bash scripts/gates.sh          # fast：静态门禁 + 冒烟，分钟级，挂在 pre-push 上
 #   bash scripts/gates.sh --full   # full：fast + 零警告 + 文档 + 全量测试，CI 跑这一档
 #
 # 410 轮：全量测试 (pixi run test) 进 --full 档。此前它只在 ci.yml 的
@@ -97,8 +97,8 @@ if [ "$MODE" = "full" ]; then
   add "zero-warning" "零警告" "bash scripts/zero_warning_gate.sh" "$ZERO_WARNING_TIMEOUT"
   add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
   add "doc-refs" "文档引用" "python3 scripts/docs_ref_check.py"
-  # make:model 生成的模型 API 漂移字符串断言看不见；编译驱动要 ~90s，
-  # 比 create 入口冒烟（~19s，已在 fast 档）贵得多，因此只放 full。
+  # make:model 生成的模型 API 漂移字符串断言看不见；编译驱动是分钟级，
+  # 比 create 入口冒烟（秒级，已在 fast 档）贵得多，因此只放 full。
   add "model-smoke" "生成模型编译冒烟" \
     "bash scripts/scaffold_smoke_gate.sh --model" "${MODEL_SMOKE_TIMEOUT:-900}"
   # 本地热缓存实测 ~12 min（冷缓存翻倍）——必须走 pixi task，裸 bash

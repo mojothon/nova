@@ -101,6 +101,10 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`scripts/gates.sh` 的活注释里有会过期的耗时数字**：头部写 fast `~60–80s`，
+  模型冒烟注释写 `~90s` / `~19s`，但本机实测 fast 已达 141–281s。改为「分钟级」/「秒级」
+  相对描述；带日期的 `实测（2026-11-03…）` 历史快照保留。清代理后完整档 20/20 全绿（753s）。
+
 - **贡献文档里残留会过期的通过数**：`CONTRIBUTING.md` 仍写「5.0.0 实测 131 passed /
   0 failed / 0 skipped」，而当前全量测试是 161 passed / 3 skipped。改为「以当次 CI 结果为准」；
   `docs/version.md` 的历史发布记录保留原样。`check_example_tasks.py` 新增
