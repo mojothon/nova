@@ -149,6 +149,26 @@ def check_getting_started_python_pin(path: str) -> list[str]:
     return []
 
 
+def check_dev_python_pin() -> list[str]:
+    """Dev docs/manifest must not promise Python 3.10: builds link 3.14."""
+    problems = []
+    with io.open(CONTRIBUTING, encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            if "Python 3.10" in line:
+                problems.append(
+                    f"{CONTRIBUTING}:{lineno}: docs promise Python 3.10; "
+                    "published builds link libpython3.14"
+                )
+    with io.open("pixi.toml", encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            if line.startswith("python =") and "3.10" in line:
+                problems.append(
+                    f"pixi.toml:{lineno}: root env allows Python 3.10; "
+                    "generated projects and build flags require 3.14"
+                )
+    return problems
+
+
 def main() -> int:
     problems: list[str] = []
     checked = 0
@@ -209,6 +229,7 @@ def main() -> int:
 
     problems += check_getting_started_order(GETTING_STARTED)
     problems += check_getting_started_python_pin(GETTING_STARTED)
+    problems += check_dev_python_pin()
 
     if problems:
         print("ORM tutorial tasks would fail for a reader:", file=sys.stderr)

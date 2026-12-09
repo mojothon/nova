@@ -17,7 +17,7 @@
 ## 开发环境
 
 - Mojo 1.0.0+（包管理使用 pixi，见 `pixi.toml`）
-- Python 3.10–3.14（Python 互操作运行时）
+- Python 3.14（由 pixi 锁定；发布构建链 `-lpython3.14`）
 - 依赖：`max >= 26.5.0,<27`、`watchdog`、`bcrypt`、`jinja2`
 
 首次使用：

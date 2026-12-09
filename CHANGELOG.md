@@ -101,6 +101,12 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **开发树仍声称支持 Python 3.10–3.14**：`CONTRIBUTING.md` 与根 `pixi.toml` 都允许 3.10，但
+  发布构建链写死 `-lpython3.14`，生成工程锁 `>=3.14,<3.15`，`docs/support.md` 也明确编译环境
+  要 Python 3.14。两处统一改为 3.14；`pixi lock` 无需变动。`check_example_tasks.py` 新增
+  `check_dev_python_pin()`，扫描贡献文档与根 manifest 中的 `3.10`，修复前精确报
+  `CONTRIBUTING.md:20` 与 `pixi.toml:114`，修复后绿。
+
 - **活跃文件仍引用已删除的 `docs/release.md`**：该文档在 `0058612` 被有意删除，发布流程现落在
   `CONTRIBUTING.md`，但 `check_version_sync.sh`、`tutorial_smoke.sh`、`zero_warning_gate.sh` 与
   `src/recipe.yaml` 仍有 6 处指向旧路径的注释/提示。全部改指 `CONTRIBUTING.md` 对应小节
