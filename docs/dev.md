@@ -2,6 +2,12 @@
 
 `nova` CLI 提供项目脚手架、模型生成与进程管理；热重载开发服务器基于轮询式文件监控（`os.stat`，零外部依赖），改码即重启。
 
+> **CLI 的可用性（先读这段）**：`nova` 可执行文件**不在已发布的 conda 包里**——`pixi install` 后
+> PATH 中并没有 `nova` 命令。下面的命令适用于**持有仓库源码**、自行构建 CLI 的开发者
+> （构建方法见 [deployment.md](deployment.md) 的「写一个顶层 wrapper」示例）。
+> 发布包用户若要跑应用，用 `mojo build` + `./app` 即可，见 [getting-started.md](getting-started.md)；
+> 若要 `serve --doctor` 这类 CLI 能力，按 [deployment.md](deployment.md) 从源码构建 CLI wrapper。
+
 ## CLI 命令
 
 ```bash

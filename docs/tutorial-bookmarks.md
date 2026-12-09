@@ -98,9 +98,9 @@ mojo = ">=1.2.0,<2"
 nova = ">=5.0.2,<6"
 
 [tasks]
-run = "mojo run src/main.mojo"
-build = "mojo build src/main.mojo -o build/bookmarks"
-test = "mojo run src/test_bookmarks.mojo"
+run = "mojo build src/main.mojo -o bookmarks-app -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./bookmarks-app"
+build = "mojo build src/main.mojo -o bookmarks-app -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3"
+test = "mojo build src/test_bookmarks.mojo -o bookmarks-test -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./bookmarks-test"
 ```
 
 `pixi install` 之后,`pixi run mojo build` 使用的就是与教程兼容的 Nova

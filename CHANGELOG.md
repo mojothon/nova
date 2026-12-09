@@ -101,6 +101,18 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **可下载的教程示例读者跑不起来（JIT 链接坑）**：`docs/examples/{todo,bookmarks}-tutorial/pixi.toml`
+  与两份教程正文的 `pixi.toml` 片段里，`run`/`test` 用裸 `mojo run src/...`——发布包应用在 JIT 路径下
+  解析不到 `sqlite3_*` / `PyGILState_*`；`-Xlinker` 对 JIT 无效，`LD_LIBRARY_PATH` 也不够，`build`
+  任务同样缺库。四处统一改成「`mojo build` 带 `-L$CONDA_PREFIX/lib -lpython3.14 -lsqlite3` 后再执行」。
+  `tutorial_smoke.sh` 用 `-I src` 编译，从不走发布包链接路径，所以这处读者故障它看不见。
+  端到端实测：todo 的 build/test/run 全过；bookmarks 的 build/run/test（13 项断言）全过。
+  新增 `example-tasks` 门禁（`scripts/check_example_tasks.py`）静态拦截裸 `mojo run` 与缺库参数。
+- **`docs/dev.md` 的 CLI 前提缺失**：发布包安装后 PATH 中并没有 `nova` 可执行文件（CLI 源码
+  `nova.cli.nova_cli.run_cli()` 需自行写 wrapper 编译），但文档直接教 `nova create` / `nova run`
+  等命令。已在页首补上可用性说明，指向 `deployment.md` 的 wrapper 做法与 `getting-started.md`
+  的发布包用法。
+
 - **可下载的示例工程仍钉着过期依赖（`docs/examples/*/pixi.toml`）**：上一轮修了两份教程正文里的
   `pixi.toml` 代码块，但同源的**独立示例文件**（随站点发布、读者可直接下载）还写着
   `mojo = ">=1.0.0"` / `nova = ">=1.0.0,<1.1"`——从下载入口进的读者照样 `pixi install` 失败。
