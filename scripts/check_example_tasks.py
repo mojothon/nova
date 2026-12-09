@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import glob
 import io
+import os
 import re
 import sys
 
@@ -253,6 +254,25 @@ def check_no_live_pass_count() -> list[str]:
     return problems
 
 
+def check_script_usage_headers() -> list[str]:
+    """A script's Usage block must name that script, not a sibling copy."""
+    problems = []
+    paths = sorted(
+        glob.glob("scripts/*.sh")
+        + glob.glob("tests/*.sh")
+        + glob.glob("deploy/*.sh")
+    )
+    for path in paths:
+        lines = io.open(path, encoding="utf-8").read().splitlines()[:12]
+        match = re.search(r"#\s*Usage:\s*\n((?:#.*\n?)+)", "\n".join(lines) + "\n")
+        if not match:
+            continue
+        base = os.path.basename(path)
+        if base not in match.group(1):
+            problems.append(f"{path}: Usage block does not mention {base}")
+    return problems
+
+
 def main() -> int:
     problems: list[str] = []
     checked = 0
@@ -317,6 +337,7 @@ def main() -> int:
     problems += check_hardcoded_flare_path()
     problems += check_legacy_sdk_pointer()
     problems += check_no_live_pass_count()
+    problems += check_script_usage_headers()
     problems += check_doc_struct_constructors()
 
     if problems:

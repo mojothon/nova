@@ -101,6 +101,11 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **`tests/run_tests_local.sh` 的 Usage 头仍指向 `tests/run_tests.sh`**：头部是复制主 runner
+  时留下的，照着敲会跑错脚本。改为指向自身，并补一句 `NOVA_FLARE_SRC` 覆盖说明。
+  `check_example_tasks.py` 新增 `check_script_usage_headers()`，扫描 `scripts/` / `tests/` /
+  `deploy/` 下带 `Usage:` 块的 `.sh`，要求块内出现自身文件名；修复前该脚本被点名，修复后绿。
+
 - **`scripts/gates.sh` 的活注释里有会过期的耗时数字**：头部写 fast `~60–80s`，
   模型冒烟注释写 `~90s` / `~19s`，但本机实测 fast 已达 141–281s。改为「分钟级」/「秒级」
   相对描述；带日期的 `实测（2026-11-03…）` 历史快照保留。清代理后完整档 20/20 全绿（753s）。

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Nova CI Test Runner — compile and run all tests.
+# Nova local test runner — legacy in-tree variant of tests/run_tests.sh.
+# It imports the external flare source tree; set NOVA_FLARE_SRC on other machines.
 #
 # Usage:
-#   tests/run_tests.sh          # Run all tests
-#   tests/run_tests.sh --no-api # Skip HTTP API tests (compile-only)
+#   tests/run_tests_local.sh          # Run the local suite
+#   tests/run_tests_local.sh --no-api # Skip HTTP API tests (compile-only)
 #
 # Exit codes:
 #   0 — all tests passed
