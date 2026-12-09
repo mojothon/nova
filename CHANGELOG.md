@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **发布包没有 `nova` 可执行文件，但 CLI 能力又是教程/预检的一部分**：本轮决定**不为此改
+  recipe 发新包**（需要重新构建并验证 run-deps，无法只靠文档兑现），改为让 `nova create`
+  生成的工程自带 `tools/nova_cli.mojo` 和 `pixi run cli` task。读者 `pixi install` 后即可
+  `pixi run cli make:model ...` / `pixi run cli serve --doctor`，无需 PATH 中的 `nova`。
+  同时生成 `.gitignore` 忽略 `nova-cli`/`server`/SQLite 产物。单测新增 2 条结构断言
+  （先红灯后修复）；实测生成工程 `pixi install` + `pixi run cli --help` 成功。
+
 - **`make:model` 的后续提示与生成工程接线不符**：旧提示让读者 import 到
   `src/app/__init__.mojo`，但入口实际导入 `app.models`；生成 `User` 还会与模板自带的示例
   `User` 重名，提示里毫无说明。抽出纯函数 `make_model_next_steps()` 生成“从

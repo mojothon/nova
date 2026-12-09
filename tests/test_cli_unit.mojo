@@ -145,7 +145,16 @@ def _scaffold_tree_ok(
             "'runnable_instruction': "
             "'pixi run run' in rd(p + '/src/main.mojo') and "
             "'nova run --reload' not in rd(p + '/src/main.mojo') and "
-            "'pixi run mojo' not in rd(p + '/src/main.mojo')"
+            "'pixi run mojo' not in rd(p + '/src/main.mojo'),"
+            # No `nova` binary ships in the package; the project carries a
+            # wrapper and a task so `pixi run cli make:model ...` works after
+            # a plain `pixi install`.
+            "'in_project_cli_task': "
+            "'cli = \"mojo build tools/nova_cli.mojo' in rd(p + '/pixi.toml'),"
+            "'cli_wrapper': "
+            "'from nova.cli.nova_cli import run_cli' in "
+            "rd(p + '/tools/nova_cli.mojo') and "
+            "'exit(run_cli())' in rd(p + '/tools/nova_cli.mojo')"
             "}"
         )(os, probe, Python.evaluate("lambda f: open(f).read()"))
         return verdict
@@ -506,6 +515,14 @@ def main() raises:
         _dict_bool(verdict, "runnable_instruction"),
         "generated entry must document pixi run run, not a nova binary "
         "the published package does not ship",
+    )
+    check(
+        _dict_bool(verdict, "in_project_cli_task"),
+        "generated project must expose pixi run cli without a PATH binary",
+    )
+    check(
+        _dict_bool(verdict, "cli_wrapper"),
+        "generated CLI wrapper must import run_cli and exit with its code",
     )
 
     print("PASS: cli scaffold roundtrip (create_project in temp dir)")

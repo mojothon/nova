@@ -15,6 +15,9 @@ def create_project(name: String) raises:
     Creates:
         <name>/
             pixi.toml
+            .gitignore
+            tools/
+                nova_cli.mojo
             src/
                 main.mojo
                 app/
@@ -38,6 +41,8 @@ def create_project(name: String) raises:
     app_dir.mkdir(parents=True)
     var ctrl_dir = pathlib.Path(name + "/src/app/controllers")
     ctrl_dir.mkdir(parents=True)
+    var tools_dir = pathlib.Path(name + "/tools")
+    tools_dir.mkdir(parents=True)
 
     # The manifest's nova pin comes from this package's own version, never
     # from a literal in the template: a scaffold that ships a stale pin is
@@ -56,12 +61,16 @@ def create_project(name: String) raises:
     _py_write(name + "/src/app/controllers/__init__.mojo", "")
     _py_write(name + "/src/app/models.mojo",
               _tmpl_replace(_MODELS_TEMPLATE, name))
+    _py_write(name + "/tools/nova_cli.mojo", _CLI_WRAPPER_TEMPLATE)
+    _py_write(name + "/.gitignore",
+              "nova-cli\nserver\n*.db\n*.db-shm\n*.db-wal\n")
 
     print("")
     print("Project created! Next steps:")
     print("  cd " + name)
     print("  pixi install")
     print("  pixi run run")
+    print("  pixi run cli --help   # make:model / serve --doctor, no PATH binary needed")
 
 
 # ── make:model Name field:Type ... ─────────────────────────────────────
@@ -291,12 +300,27 @@ platforms = ["linux-64"]
 [tasks]
 run = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./server"
 build = "mojo build src/main.mojo -o server -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3"
+cli = "mojo build tools/nova_cli.mojo -o nova-cli -Xlinker -L$CONDA_PREFIX/lib -Xlinker -lpython3.14 -Xlinker -lsqlite3 && ./nova-cli"
 
 [dependencies]
 python = ">=3.14,<3.15"
 mojo = ">=1.2.0,<2"
 nova = ">=%VERSION%,<%NEXT_MAJOR%"
 """
+
+comptime _CLI_WRAPPER_TEMPLATE = '''"""Nova CLI for this project.
+
+The published package has no `nova` binary, so this wrapper is built by the
+project's `cli` task.  Run it with `pixi run cli make:model Probe title:String`
+or `pixi run cli serve --doctor`.
+"""
+from std.sys import exit
+from nova.cli.nova_cli import run_cli
+
+
+def main() raises:
+    exit(run_cli())
+'''
 
 comptime _MAIN_TEMPLATE = '''"""Application entry point for %NAME%.
 
