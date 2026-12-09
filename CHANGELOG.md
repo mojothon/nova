@@ -101,6 +101,13 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **开发机 `HTTP_PROXY` 让两条本地回环测试门禁假失败**：`NO_PROXY` 只有 CIDR 写法
+  `127.0.0.0/8`，Python `urllib` 与 flare 都不按 CIDR 绕过，把 127.0.0.1 stub 请求送到
+  `127.0.0.1:42913`，`python-sdk` 7/8 error、`http-policy` 整段 NetworkError。
+  `sdk/python/test_nova_agent.py` 在 `setUpClass` 精确加入 `127.0.0.1` 到 no_proxy 并在
+  `tearDownClass` 恢复；`tests/run_tests.sh` 新增 `unit_run_no_proxy`，只让 `nova_run` 子进程
+  清空代理（PASS/FAIL 计数仍留在父 shell）。强制 `HTTP_PROXY=http://127.0.0.1:1` 复测两处均绿。
+
 - **`docs/dev.md` / `docs/production-toolkit.md` 没跟上工程内 CLI 与 watchdog 实现**：`dev.md`
   仍称 CLI 热重载基于 `os.stat` 零依赖轮询，且让发布包用户自己构建 wrapper；`production-toolkit.md`
   的预检前提也只给源码 wrapper。改为：CLI `serve --reload` 用 watchdog + 生成工程自带的

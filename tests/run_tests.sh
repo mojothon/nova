@@ -1935,6 +1935,26 @@ unit_run() {                         # $1=文件名 $2=标签 $3=日志路径
     fi
 }
 
+# Loopback network tests must not inherit the dev machine's HTTP_PROXY.
+# Python/nc treat no_proxy `127.0.0.0/8` as an opaque suffix, not CIDR, so a
+# proxy pointing at 127.0.0.1:42913 swallows the stub requests.  Clear the
+# proxy only inside the child nova_run; log_pass/log_fail stay in this shell
+# so FAIL/PASS counters are not lost in a subshell.
+unit_run_no_proxy() {                # $1=文件名 $2=标签 $3=日志路径
+    local name="$1" label="$2" logf="$3"
+    if (
+        export HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy=""
+        export ALL_PROXY="" all_proxy="" NO_PROXY="" no_proxy=""
+        nova_run "$SCRIPT_DIR/$name"
+    ) > "$logf" 2>&1; then
+        log_pass "$label"
+        rm -f "$logf"
+    else
+        cat "$logf"
+        log_fail "$label"
+    fi
+}
+
 unit_run test_graceful_unit.mojo "graceful serve_graceful(timeout_ms=0) raises" /tmp/nova_graceful_unit.log
 unit_run test_logging_unit.mojo "utils/logging level filter (NDJSON file sink)" /tmp/nova_logging_unit.log
 unit_run test_request.mojo "NovaRequest.header 大小写回退（ASCII 折叠）" /tmp/nova_request_unit.log
@@ -2102,7 +2122,7 @@ unit_run test_python_free_lane.mojo "python-free lanes (raw-only app, raw hit in
 # ---------------------------------------------------------------------------
 echo ""
 echo "--- 97. Outbound HTTP policy (budgets, backoff, auth, retry loop) ---"
-unit_run test_http_client_policy.mojo "outbound http policy (timeout split, backoff caps, status gate, Retry-After, retry counts)" /tmp/nova_http_client_policy.log
+unit_run_no_proxy test_http_client_policy.mojo "outbound http policy (timeout split, backoff caps, status gate, Retry-After, retry counts)" /tmp/nova_http_client_policy.log
 
 # ---------------------------------------------------------------------------
 # 98. HTTP/2 cleartext (h2c) — the fallback when UDP/443 (QUIC) is blocked

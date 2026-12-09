@@ -9,6 +9,7 @@ reject/status/tasks) and drive the client against it.  Run:
 
 import io
 import json
+import os
 import sys
 import threading
 import unittest
@@ -81,6 +82,17 @@ class _Stub(BaseHTTPRequestHandler):
 class NovaAgentClientTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # urllib honours HTTP_PROXY; Python's bypass check does not understand
+        # CIDR entries like `127.0.0.0/8`, only exact hosts.  CI/dev machines
+        # with a proxy would otherwise send these loopback requests to it.
+        cls._no_proxy = {key: os.environ.get(key)
+                         for key in ("no_proxy", "NO_PROXY")}
+        for key, old in cls._no_proxy.items():
+            entries = [part for part in (old or "").split(",") if part]
+            if "127.0.0.1" not in entries:
+                entries.append("127.0.0.1")
+            os.environ[key] = ",".join(entries)
+
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
@@ -89,6 +101,11 @@ class NovaAgentClientTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
+        for key, old in cls._no_proxy.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
 
     def _client(self):
         return NovaAgentClient(f"http://127.0.0.1:{self.port}")
