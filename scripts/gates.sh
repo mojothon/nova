@@ -86,11 +86,14 @@ add "cli-unit" "CLI 脚手架单测" "bash tests/run_tests.sh --only test_cli_un
 # 单测只断言生成文本；模板引用改名/删除的 API 时仍会绿。这里真编译一遍
 # CLI + 生成工程（不 pixi install，无网络），19s 热缓存。
 add "scaffold-smoke" "生成工程编译冒烟" "bash scripts/scaffold_smoke_gate.sh" "${SCAFFOLD_SMOKE_TIMEOUT:-900}"
+# starter 模板是「复制即用」路径，README/pixi.toml 的提示语也必须真能跑。
+add "starter-smoke" "starter 模板编译冒烟" "bash scripts/starter_smoke_gate.sh" "${STARTER_SMOKE_TIMEOUT:-900}"
 add "sbom-sync" "SBOM 与 lock 同步" "bash scripts/check_sbom_sync.sh"
 add "orm-smoke" "ORM 集成冒烟" "bash tests/run_tests.sh --only test_orm.mojo"
 add "http-policy" "出站 HTTP 策略+池断言" "bash tests/run_tests.sh --only test_http_client_policy.mojo"
 add "mojo-smoke" "辅助 mojo 编译冒烟" "bash scripts/mojo_smoke_gate.sh" "${MOJO_SMOKE_TIMEOUT:-1800}"
 add "python-sdk" "Python SDK 单测" "python3 sdk/python/test_nova_agent.py"
+add "pypi-cli" "PyPI starter CLI 单测" "python3 packaging/nova-cli/test_cli.py"
 
 # ── full：多出来的几道都要过编译器/全量 ────────────────────────────────
 if [ "$MODE" = "full" ]; then

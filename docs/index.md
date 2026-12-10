@@ -17,6 +17,7 @@ Nova 把 FastAPI 式的开发体验与系统级语言的运行性能放在一起
 | 你的目标 | 入口 |
 | :--- | :--- |
 | 安装并运行第一个应用 | [安装与起步](getting-started.md) |
+| 5 分钟内复制一个可运行的 JSON API | [starter 模板](https://github.com/mojothon/nova/blob/main/templates/starter/README.md) |
 | 理解 Nova 的组成与请求流程 | [核心概念](concepts.md) |
 | 按章节构建完整应用 | [教程](tutorial.md) |
 | 从外部 HTTP 客户端调用 API | [调用外部 HTTP 服务](http-client.md) |

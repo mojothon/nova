@@ -354,11 +354,19 @@ def test_grep_cap_and_bash_failure() raises:
     # only a real successful fetch kills that mutant. Serve the
     # workspace itself with a throwaway static file server.
     var sub = Python.import_module("subprocess")
+    # Pick a free port at runtime: a hard-coded port can be held by a stale
+    # http.server from an earlier run, producing a misleading 404 here.
+    var port = Int(
+        py=Python.evaluate(
+            "lambda: (lambda s: (s.bind(('127.0.0.1', 0)), "
+            "s.getsockname()[1], s.close())[1])(__import__('socket').socket())"
+        )()
+    )
     var args = Python.list()
     _ = args.append(PythonObject("python"))
     _ = args.append(PythonObject("-m"))
     _ = args.append(PythonObject("http.server"))
-    _ = args.append(PythonObject("18471"))
+    _ = args.append(PythonObject(String(port)))
     _ = args.append(PythonObject("--bind"))
     _ = args.append(PythonObject("127.0.0.1"))
     var proc = sub.Popen(
@@ -368,7 +376,10 @@ def test_grep_cap_and_bash_failure() raises:
         cwd=PythonObject(root),
     )
     _ = Python.evaluate("lambda m: m.sleep(0.5)")(Python.import_module("time"))
-    var fetched = invoke_builtin("web_fetch", '{"url":"http://127.0.0.1:18471/a.txt"}', root)
+    var url = "http://127.0.0.1:" + String(port) + "/a.txt"
+    var fetched = invoke_builtin(
+        "web_fetch", '{"url":"' + url + '"}', root
+    )
     _assert_true(
         fetched.find("hello from nova") >= 0,
         "a real http fetch returns the served body: " + fetched,

@@ -5,6 +5,18 @@
 - Mojo 1.2.0 或更高版本（预编译包由 Mojo 1.2.0 构建）
 - [pixi](https://pixi.sh) 包管理器
 
+## 安装矩阵
+
+| 你的目标 | 渠道 | 一条命令 | 适用范围 |
+| :--- | :--- | :--- | :--- |
+| 直接拿可运行工程 | 仓库 starter 模板 | `cp -r templates/starter ~/myapp && cd ~/myapp && pixi install && pixi run dev` | Linux x86-64，需 pixi |
+| 直接拿可运行工程（发布后） | PyPI `nova-starter-cli` | `pip install nova-starter-cli && nova-starter new myapp` | Python 3.10+；仓库维护者配置 `PYPI_API_TOKEN` 后手动触发发布 |
+| 把框架装进自己的项目 | conda `mojo-force` | `pixi workspace channel add https://prefix.dev/mojo-force && pixi add nova "mojo>=1.2.0,<2" "python>=3.14,<3.15"` | Linux x86-64，预编译 `nova.mojoc` |
+| 调用 Agent HTTP API | PyPI `nova-agent` | `pip install nova-agent` | Python 3.10+，与 Mojo 框架独立 |
+| 开发/调试框架本身 | 源码 | `git clone https://github.com/mojothon/nova.git && cd nova && pixi install` | 以 `-I src` 引用源码 |
+
+目前验证平台是 Linux x86-64；macOS / Windows 尚未验证。
+
 ## 两种使用方式
 
 - **方式 A（开发者模式）**：克隆 nova 仓库，以 `-I src` 引用源码，适合框架开发与调试。

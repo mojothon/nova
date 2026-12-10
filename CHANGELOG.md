@@ -38,6 +38,16 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **官方 starter 模板（`templates/starter`）**：issue #1。单文件应用含 `/health` 与 SQLite CRUD
+  （list/create/get/delete），自带 `pixi.toml` 的 `dev`/`build`/`test` tasks、README 的 5 分钟复制命令
+  与 TestClient 冒烟测试。新增 `starter-smoke` 门禁，真编译 app/test 并跑进程内 CRUD 冒烟；
+  README、`docs/index.md`、`docs/examples/README.md` 均有入口。
+- **多渠道安装矩阵与 PyPI starter CLI 脚手架**：issue #2。`docs/getting-started.md` 增加 conda /
+  PyPI / 源码 / Agent SDK 四条渠道矩阵；新增 `packaging/nova-cli`（`nova-starter new NAME`，纯 stdlib，
+  包内嵌模板副本），`pypi-cli` 门禁校验 CLI 与包内模板同步；`.github/workflows/publish-pypi.yml`
+  支持配置 `PYPI_API_TOKEN` 后手动发布；CONTRIBUTING 发布流程纳入 conda tag 与 PyPI 手动两条路径。
+  当前尚未真正发布到 PyPI（缺 token），仓库内模板可直接使用。
+
 - **新增 `doc-version` 门禁（防文档依赖约束漂移）**：上一轮修的两份教程 `nova = ">=1.0.0,<1.1"`
   与 VERSION 5.0.2 冲突，此前没有任何门禁能自动发现——`version-sync` 只比对精确版本字符串，
   而约束区间里根本不含 "5.0.2" 这个字符串。新增 `scripts/check_doc_version.py`：读 VERSION，
@@ -101,6 +111,10 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **agent-toolkit 的 `web_fetch` 测试被残留 http.server 干扰**：测试硬编码 18471 端口，
+  若上次运行留下服务，新服务静默绑定失败，请求打到旧目录返回 404，全量测试偶发红。改为运行时用
+  socket 分配空闲端口，再启动 http.server 并 fetch 该端口；复测该段落 1 passed。
+
 - **`check_example_tasks.py` 的提示语已名不副实**：脚本从只查 ORM tutorial 扩到覆盖 Python pin、
   链接参数、systemd 单元、flare 路径、旧 SDK 指针、活文档数字、脚本 Usage 等，但失败时仍打印
   `ORM tutorial tasks would fail for a reader:`，成功时也只说 `example tasks ok`。改为

@@ -119,6 +119,8 @@ CI 门禁（`.github/workflows/ci.yml`）：
 2. bump 根目录 `VERSION` 文件，并同步 `pixi.toml` 的 `version` 字段。
 3. 打 tag（格式 `v<semver>`，如 `v0.5.0`）。
 4. 构建产物并验证：`pixi run mojo build -I src src/main.mojo -o nova -Xlinker -L"$PWD/.pixi/envs/default/lib" -Xlinker -lpython3.14 -Xlinker -lsqlite3`。
+5. conda 包由 tag 触发 [Release workflow](.github/workflows/release.yml) 自动发布到 `mojo-force`（需 `PREFIX_API_KEY`）。
+6. PyPI CLI 单独发布：更新 `packaging/nova-cli/pyproject.toml` 版本后，配置 `PYPI_API_TOKEN` 并在 Actions 手动触发 [Publish nova-starter-cli to PyPI](.github/workflows/publish-pypi.yml)；不要依赖 tag 自动发布，避免 token 未配置时卡住 conda release。
 
 版本语义遵循 README「版本与兼容性承诺」（SemVer 2.0.0；0.x 阶段 `0.x.y → 0.x.z` 内不引入破坏性变更）。
 

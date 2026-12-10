@@ -1,6 +1,6 @@
 # 教程配套代码(docs/examples)
 
-本目录承载 Nova 两篇叙事式教程的配套完整工程与逐章快照。正文教程才是「先做后解释」的主线,这里是你卡住时对照的完整答案,建议先亲手敲一遍再翻阅。
+本目录承载 Nova 两篇叙事式教程的配套完整工程与逐章快照。正文教程才是「先做后解释」的主线,这里是你卡住时对照的完整答案,建议先亲手敲一遍再翻阅。只想立刻拿到可运行工程、不想逐章学习的话,用仓库根的 [`templates/starter`](https://github.com/mojothon/nova/blob/main/templates/starter/README.md)（5 分钟复制即用）。
 
 - [第一篇:从零开始构建 Todo API(todo-tutorial)](todo-tutorial/README.md)—— 正文 [`docs/tutorial.md`](../tutorial.md)
 - [第二篇:带登录与页面的书签应用(bookmarks-tutorial)](bookmarks-tutorial/README.md)—— 正文 [`docs/tutorial-bookmarks.md`](../tutorial-bookmarks.md)

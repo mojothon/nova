@@ -58,7 +58,9 @@ pixi run mojo --version
 
 > Mojo 编译器比 `nova.mojoc` 旧会直接拒绝加载。上界的 `mojo>=1.2.0,<2` 不要省略。
 
-完整安装说明（含源码模式、项目结构与验证步骤）见 [安装与起步](docs/getting-started.md)。
+不想手动建工程？发布后可用 `pip install nova-starter-cli && nova-starter new myapp` 复制官方 starter（纯 Python CLI，内含模板副本）；未发布前直接从仓库复制 [templates/starter](templates/starter/README.md)。Agent SDK 另见 `pip install nova-agent`。
+
+完整安装说明（含源码模式、多渠道矩阵与验证步骤）见 [安装与起步](docs/getting-started.md)。
 
 ---
 
@@ -142,7 +144,7 @@ pixi run mojo run main.mojo --workers 4
 
 | 场景 | 入口 |
 | :--- | :--- |
-| 安装、第一个应用、项目结构 | [安装与起步](docs/getting-started.md) · [教程](docs/tutorial.md) · [从 FastAPI 迁移](docs/from-fastapi.md) |
+| 安装、第一个应用、项目结构 | [安装与起步](docs/getting-started.md) · [5 分钟 starter 模板](templates/starter/README.md) · [教程](docs/tutorial.md) · [从 FastAPI 迁移](docs/from-fastapi.md) |
 | 路由、请求、响应、中间件、校验 | [路由](docs/routing.md) · [请求](docs/requests.md) · [响应](docs/responses.md) · [中间件](docs/middleware.md) · [校验](docs/validation.md) |
 | 数据访问与缓存 | [ORM](docs/orm.md) · [查询构建器](docs/orm-query.md) · [会话](docs/orm-session.md) · [缓存](docs/cache.md) · [Redis](docs/redis.md) |
 | 实时通信 | [WebSocket](docs/websockets.md) · [SSE](docs/sse.md) · [Datastar](docs/datastar.md) |
