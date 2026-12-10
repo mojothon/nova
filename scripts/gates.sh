@@ -102,6 +102,7 @@ if [ "$MODE" = "full" ]; then
   add "doc-snippets" "文档片段" "bash scripts/docs_snippet_smoke.sh"
   add "doc-refs" "文档引用" "python3 scripts/docs_ref_check.py"
   add "seo-docs" "SEO 教程与 sitemap" "python3 scripts/check_seo_docs.py"
+  add "showcase-docs" "社区案例模板与入口" "python3 scripts/check_showcase_docs.py"
   # make:model 生成的模型 API 漂移字符串断言看不见；编译驱动是分钟级，
   # 比 create 入口冒烟（秒级，已在 fast 档）贵得多，因此只放 full。
   add "model-smoke" "生成模型编译冒烟" \

@@ -38,6 +38,12 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **社区案例收集骨架（issue #4 进展）**：新增 `docs/showcase.md`，给出统一案例模板与
+  [投稿入口](https://github.com/mojothon/nova/issues/new?template=showcase.md)；新增
+  `.github/ISSUE_TEMPLATE/showcase.md` 要求填写场景、环境、Nova/Mojo 版本、真实指标与可引用原话。
+  README、docs 首页和 mkdocs 导航均加入 Showcase 入口；新增 `showcase-docs` 门禁校验模板字段、
+  投稿链接与案例条目的环境/版本元数据。当前不编造案例，等真实投稿核实后合入。
+
 - **SEO 友好教程与中文入口（issue #6）**：新增三篇独立 URL 的教程型长文：
   `docs/tutorial-first-api.md`（写第一个 Mojo API + 部署）、`docs/tutorial-fastapi-migration.md`
   （逐段迁移对照）、`docs/tutorial-agent-service.md`（MCP/A2A agent 服务）；每篇含中英标题/摘要、
