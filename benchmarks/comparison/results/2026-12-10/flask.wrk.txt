@@ -1,0 +1,10 @@
+Running 10s test @ http://127.0.0.1:8092/health
+  8 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    24.52ms   11.02ms  88.49ms   72.30%
+    Req/Sec   330.65     86.26     0.88k    66.38%
+  26353 requests in 10.01s, 3.57MB read
+Requests/sec:   2633.03
+Transfer/sec:    365.13KB
+P99_MS: 60.266
+MEAN_MS: 24.517

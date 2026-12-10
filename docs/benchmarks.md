@@ -2,6 +2,8 @@
 
 本报告记录 Nova 框架的可复现性能基准：在统一硬件上使用 `wrk`（keep-alive）进行极限压力测试的结果、多 Worker 扩展性分析、分层负载解读，以及 CI 中持续守护的性能门禁。
 
+只读最小路由的跨框架对照（Nova / FastAPI / Flask，同机同负载）见[框架对比](comparison.md)；本页的中间件链与 SQLite 写入数字与之口径不同，不可直接比较。
+
 ## 执行摘要
 
 - 单 Worker（8 线程 / 400 连接 / 10s，keep-alive）实测 **31,182 QPS**。

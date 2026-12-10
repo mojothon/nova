@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-10",
+  "environment": {
+    "cpu": "Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz",
+    "os": "Linux-6.2.0-34-generic-x86_64-with-glibc2.35",
+    "wrk": "debian/4.1.0-3build1",
+    "nova_version": "5.0.2",
+    "python_sidecar": {
+      "fastapi": "0.166.0",
+      "uvicorn": "0.56.0",
+      "Flask": "3.1.3",
+      "waitress": "3.0.2",
+      "pydantic": "2.14.4",
+      "starlette": "1.10.0"
+    },
+    "load": {
+      "threads": 8,
+      "connections": 64,
+      "duration": "10s",
+      "path": "/health"
+    }
+  },
+  "frameworks": {
+    "nova": {
+      "requests_per_sec": 101952.07,
+      "p99_ms": 3.039,
+      "mean_ms": 0.678,
+      "cold_start_ms": 111
+    },
+    "fastapi": {
+      "requests_per_sec": 2819.94,
+      "p99_ms": 47.811,
+      "mean_ms": 22.808,
+      "cold_start_ms": 332
+    },
+    "flask": {
+      "requests_per_sec": 2633.03,
+      "p99_ms": 60.266,
+      "mean_ms": 24.517,
+      "cold_start_ms": 219
+    }
+  }
+}

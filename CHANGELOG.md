@@ -38,6 +38,13 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **可复现的跨框架对比页（issue #3）**：新增 `docs/comparison.md` 与
+  `benchmarks/comparison/`：等价的 `/health` + `/api/items` 在 Nova / FastAPI / Flask 上实现，
+  `run.sh` 固定依赖版本、预热后 `wrk -t8 -c64 -d10s`，原始日志与聚合结果存
+  `results/2026-12-10/`。实测 Nova 101,952 RPS / P99 3.039ms，FastAPI 2,820 RPS，
+  Flask 2,633 RPS；明确标注这是无 DB/中间件的框架开销下界，与完整中间件链基准不可比。
+  新增 `bench-docs` 门禁，要求页面数字与原始结果、三处入口链接一致。
+
 - **首次贡献路径与模板（issue #5）**：`CONTRIBUTING.md` 新增「第一次贡献」30 分钟路径（挑
   `good first issue` → `pixi install` → fast 门禁 → 分支 → PR）；新增 docs issue 模板；
   PR 模板要求 `bash scripts/gates.sh` 全绿，用户可见变更另跑 `--full`。同步创建 5 个
