@@ -4,6 +4,7 @@
 
 ## 目录
 
+- [第一次贡献](#第一次贡献)
 - [开发环境](#开发环境)
 - [构建](#构建)
 - [测试](#测试)
@@ -13,6 +14,19 @@
 - [分支与 Pull Request](#分支与-pull-request)
 - [发布流程](#发布流程)
 - [安全与行为准则](#安全与行为准则)
+
+## 第一次贡献
+
+想从 0 到第一个 PR，按这条 30 分钟路径走：
+
+1. 在 issue 列表筛 `good first issue`，挑一个未被认领的任务，在 issue 下留言“我来”。
+2. Fork 后克隆：`git clone <你的 fork> && cd nova && pixi install`。
+3. 跑一次 `bash scripts/gates.sh`，确认 fast 档全绿（本地环境就绪）。
+4. 建分支：`docs/<topic>`、`fix/<topic>` 或 `test/<topic>`。
+5. 改完再跑 `bash scripts/gates.sh`；若涉及用户可见行为，另跑 `bash scripts/gates.sh --full`。
+6. 按 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 写 PR，关联 issue，等 CI 全绿。
+
+提 issue 请用 [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) 下的模板（bug / feature / docs）；安全漏洞不要公开建 issue，见 [SECURITY.md](SECURITY.md)。
 
 ## 开发环境
 

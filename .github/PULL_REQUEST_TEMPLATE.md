@@ -16,6 +16,8 @@
 
 ## 测试 (Testing)
 
+- [ ] `bash scripts/gates.sh` 全绿（fast 档，pre-push 必跑）
+- [ ] 用户可见行为变更另跑 `bash scripts/gates.sh --full`
 - [ ] 本地单测通过：`bash tests/run_tests.sh --only test_<module>.mojo`（或 `pixi run test-<module>`）
 - [ ] lint 0（src 与 tests 无弃用 / docstring 警告）
 - [ ] 涉及外部依赖时优雅跳过（无外部环境时 CI 保持绿色）

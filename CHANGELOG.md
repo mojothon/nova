@@ -38,6 +38,15 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **首次贡献路径与模板（issue #5）**：`CONTRIBUTING.md` 新增「第一次贡献」30 分钟路径（挑
+  `good first issue` → `pixi install` → fast 门禁 → 分支 → PR）；新增 docs issue 模板；
+  PR 模板要求 `bash scripts/gates.sh` 全绿，用户可见变更另跑 `--full`。同步创建 5 个
+  `good first issue`（#7–#11），覆盖文档入口、门禁速查、CLI 测试等低风险任务。
+- **PyPI 渠道真正打通（issue #2 收尾）**：修复 `publish-pypi.yml` 中 twine 只读
+  `TWINE_USERNAME`/`TWINE_PASSWORD` 的问题，配置仓库 secret 后手动发布
+  `nova-starter-cli 0.1.0`；隔离 venv 实测 `pip install` → `nova-starter --version` →
+  `nova-starter new smoke` 端到端通过。
+
 - **官方 starter 模板（`templates/starter`）**：issue #1。单文件应用含 `/health` 与 SQLite CRUD
   （list/create/get/delete），自带 `pixi.toml` 的 `dev`/`build`/`test` tasks、README 的 5 分钟复制命令
   与 TestClient 冒烟测试。新增 `starter-smoke` 门禁，真编译 app/test 并跑进程内 CRUD 冒烟；
