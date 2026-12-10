@@ -5,30 +5,22 @@ Agent-to-Agent (A2A) 协议实现：基于 AgentCard / Task / Skill 三件套的
 ## 快速开始（Agent 端）
 
 ```mojo
+from std.python import Python
 from nova import Nova
-from nova.a2a import A2AAgent, Skill
+from nova.a2a import A2AAgent
 
 var app = Nova()
 
 # 声明 Agent：name + 对外 url（AgentCard 会暴露给对端）
 var agent = A2AAgent("assistant", "http://localhost:8000/a2a")
 
-# 注册技能：入参/出参为 JSON schema 字符串
-var skill = Skill(
-    name="web_search",
-    description="Search the web",
-    input_schema='{"type": "object", "properties": {"q": {"type": "string"}}}',
-    output_schema='{"type": "object"}',
-)
-agent.add_skill(skill)
-
-# 订阅任务事件：任务被创建/更新时回调
-agent.on_event("task", fn(event) raises:
-    print("task event:", event)
-)
+# 注册技能：handler 是 Python 函数 (params, task) -> result
+var handler = Python.evaluate("lambda p, t: {'result': p.get('q', '')}")
+agent.add_skill("web_search", "Search the web", handler,
+                description="Search the web")
 
 # 挂载 /a2a 端点：POST（任务管理）+ GET（SSE 流）
-agent.mount(mut app, "/a2a")
+agent.mount(app, "/a2a")
 ```
 
 `A2AAgent(name, url, description="", db_path="")`：`url` 是本 Agent 对外可达地址，写入 AgentCard；`db_path` 非空时任务写入 SQLite（默认 `:memory:`）。

@@ -38,6 +38,12 @@
   两条 JIT 符号面）通过。
 
 ### Added
+- **SEO 友好教程与中文入口（issue #6）**：新增三篇独立 URL 的教程型长文：
+  `docs/tutorial-first-api.md`（写第一个 Mojo API + 部署）、`docs/tutorial-fastapi-migration.md`
+  （逐段迁移对照）、`docs/tutorial-agent-service.md`（MCP/A2A agent 服务）；每篇含中英标题/摘要、
+  可复制命令、内链与可编译片段。新增 `site_url`、canonical/OG/Twitter meta、`docs/sitemap.xml`
+  （57 个 URL）、`docs/robots.txt` 与 `seo-docs` 门禁，README / docs 首页均加教程入口。
+
 - **可复现的跨框架对比页（issue #3）**：新增 `docs/comparison.md` 与
   `benchmarks/comparison/`：等价的 `/health` + `/api/items` 在 Nova / FastAPI / Flask 上实现，
   `run.sh` 固定依赖版本、预热后 `wrk -t8 -c64 -d10s`，原始日志与聚合结果存
@@ -127,6 +133,10 @@
   均为 flare 纯 re-export、不依赖任何 `nova.*`），循环消除；全量编译 + fast 门禁 10 道通过。
 
 ### Fixed
+- **A2A 参考页示例漂移**：`docs/a2a.md` 仍用已不存在的 `Skill(...)` 构造与
+  `agent.mount(mut app, ...)`；按当前 API 改为 `agent.add_skill(...)` 与
+  `agent.mount(app, ...)`，新增教程的可编译片段也据此修正。
+
 - **agent-toolkit 的 `web_fetch` 测试被残留 http.server 干扰**：测试硬编码 18471 端口，
   若上次运行留下服务，新服务静默绑定失败，请求打到旧目录返回 404，全量测试偶发红。改为运行时用
   socket 分配空闲端口，再启动 http.server 并 fetch 该端口；复测该段落 1 passed。

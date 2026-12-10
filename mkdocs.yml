@@ -1,6 +1,7 @@
 site_name: Nova
 site_author: mojothon
-site_description: a web framework using mojo language.
+site_description: Nova 是基于 Mojo 的高性能 Web 框架，提供 FastAPI 式开发体验、SQLite/PostgreSQL ORM、中间件与 AI Agent 栈。Nova is a high-performance Mojo web framework with FastAPI-like DX.
+site_url: https://mojothon.github.io/nova/
 
 repo_url: https://github.com/mojothon/nova
 edit_uri: edit/main/docs
@@ -58,6 +59,9 @@ nav:
   - 首页: index.md
   - 教程:
     - 从零开始:构建你的第一个 Nova 应用: tutorial.md
+    - 用 Nova 写第一个 Mojo API（含部署）: tutorial-first-api.md
+    - 从 FastAPI 迁移到 Nova:逐段对照: tutorial-fastapi-migration.md
+    - Nova + MCP/A2A:做一个可用的 agent 服务: tutorial-agent-service.md
     - 带登录的书签应用(实战): tutorial-bookmarks.md
     - 从 FastAPI 迁移: from-fastapi.md
   - 快速入门:

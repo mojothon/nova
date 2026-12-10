@@ -11,9 +11,22 @@
 {%- block site_meta %}
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0"> {% if page and page.is_homepage %}
-    <meta name="description" content="{{ config.site_description }}">{% endif %} {% if config.site_author %}
-    <meta name="author" content="{{ config.site_author }}">{% endif %}
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {%- set desc = page.meta.get('description', config.site_description) if page and page.meta else config.site_description %}
+    <meta name="description" content="{{ desc }}">
+    {%- if config.site_author %}
+    <meta name="author" content="{{ config.site_author }}">
+    {%- endif %}
+    {%- if config.site_url and page %}
+    {%- set slug = page.file.src_path | replace('.md', '') %}
+    {%- set canonical = config.site_url if slug == 'index' else config.site_url ~ slug ~ '/' %}
+    <link rel="canonical" href="{{ canonical }}">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="{{ canonical }}">
+    <meta property="og:title" content="{{ page.title }}">
+    <meta property="og:description" content="{{ desc }}">
+    <meta name="twitter:card" content="summary">
+    {%- endif %}
     <link rel="shortcut icon" href="{{ 'favicon.ico'|url }}">
 {%- endblock %}
 
